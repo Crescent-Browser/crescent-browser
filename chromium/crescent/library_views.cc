@@ -2550,6 +2550,7 @@ class SpaceProfileChip : public views::LabelButton {
   SetEnabledTextColors(SkColor(tokens.text));SetTextColor(views::Button::STATE_DISABLED,SkColorSetA(tokens.text,120));
   SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(2,9)));
   SetMinSize(gfx::Size(0,24));
+  label()->SetElideBehavior(gfx::ELIDE_TAIL);
   SetFocusBehavior(FocusBehavior::ALWAYS);
   SetHorizontalAlignment(gfx::ALIGN_CENTER);
   UpdateLook();
@@ -3100,7 +3101,7 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   page->Track("edit:"+key,icon_button);
   auto* space_title=header->AddChildView(std::make_unique<LibraryTextButton>(show_space,name));
   space_title->SetEnabledTextColors(SkColor(tokens.text));
-  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);space_title->SetMinSize(gfx::Size(24,28));space_title->label()->SetElideBehavior(gfx::ELIDE_TAIL);
+  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);space_title->SetMinSize(gfx::Size(24,28));
   space_title->GetViewAccessibility().SetName(u"Show Space: "+name);
   hl->SetFlexForView(space_title,1);page->Track("title:"+key,space_title);
   // Right-click on the header: the Space's menu, which has Delete Space.
@@ -3112,7 +3113,6 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   const auto profile_name=LocalProfileDisplayName(profile);
   auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,10),tokens));
   // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
-  chip->label()->SetElideBehavior(gfx::ELIDE_TAIL);
   chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),88),24));
   chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
     if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
