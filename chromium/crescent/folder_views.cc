@@ -2134,6 +2134,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
              ":S" + FolderSortId(ReadFolderSort(*folder)) + (ReadFoldersFirst(*folder) ? "f" : "m");
       const auto placement = ReadOutlinePlacement(*folder);
       key += ":" + placement.before_pin.value_or("~") + ":" + base::NumberToString(placement.slot.value_or(-1));
+      // A Live Folder's header shows its program's last failure (the mark) or why it stopped updating (the tooltip): a run that changes them draws the folder again.
+      if (const LiveFolderNotice notice = NoticeForLiveFolder(browser, id); notice.mark || !notice.tooltip.empty())
+        key += (notice.mark ? ":!" : ":?") + base::UTF16ToUTF8(notice.tooltip);
       if (const auto it = kept_tabs.find(id); it != kept_tabs.end())
         for (const int32_t tab : it->second) key += ":k" + base::NumberToString(tab);
       if (const auto it = pins.find(id); it != pins.end()) for (auto* tab : it->second) {
