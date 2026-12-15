@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Arc's Peek (crescent/peek.h, research/crest/peek-design.md).
 #include "crescent/peek.h"
+#include "crescent/boost_engine.h"
 #include "crescent/url_display.h"
 
 #include <algorithm>
@@ -556,6 +557,7 @@ void PeekController::Open(tabs::TabInterface* source, const content::OpenURLPara
   Close(source);  // One Peek per source tab.
   auto entry = std::make_unique<PeekEntry>();
   entry->contents = content::WebContents::Create(content::WebContents::CreateParams(browser_->GetProfile()));
+  AttachBoosts(entry->contents.get());  // the card's page gets its site's Boosts (crescent/boost_engine.h)
   entry->delegate = std::make_unique<PeekDelegate>(this, source);
   entry->contents->SetDelegate(entry->delegate.get());
   entry->detached = std::make_unique<PeekView>(this, source, entry->contents.get());
@@ -601,6 +603,7 @@ void PeekController::Adopt(base::WeakPtr<tabs::TabInterface> source, std::unique
   PeekEntry& entry = *it->second;
   if (!entry.view()) return;
   contents->SetDelegate(entry.delegate.get());
+  AttachBoosts(contents.get());
   entry.view()->SetPage(contents.get());
   std::swap(entry.contents, contents);
   // The new page was created visible; it runs only while its card shows.

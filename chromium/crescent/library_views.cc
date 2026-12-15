@@ -2568,13 +2568,13 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page) {
  auto* top=rail->AddChildView(std::make_unique<views::View>());top->SetPreferredSize(gfx::Size(1,50));navigation->SetFlexForView(top,1);
  struct Section {LibraryPage page;const char16_t* label;raw_ptr<const gfx::VectorIcon> icon;};
  const Section sections[]={{LibraryPage::kMedia,u"Media",&vector_icons::kPhotoIcon},{LibraryPage::kDownloads,u"Downloads",&vector_icons::kDownloadIcon},
- {LibraryPage::kEasels,u"Easels",&vector_icons::kEditSquareIcon},{LibraryPage::kSpaces,u"Spaces",&kTabIcon},
+ {LibraryPage::kSpaces,u"Spaces",&kTabIcon},
  {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon}};
  for(const auto& section:sections) {
   auto* button=rail->AddChildView(std::make_unique<LibraryNavButton>(base::BindRepeating([](Window w,LibraryPage page){
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,LibraryPage page){if(w) ShowLibraryPage(w.get(),page);},w,page));
   },browser->GetWeakPtr(),section.page),section.label,*section.icon,page==section.page));
-  if(section.page==LibraryPage::kEasels || section.page==LibraryPage::kBoosts) {button->SetEnabled(false);button->SetTooltipText(u"Editor planned for later");}
+  if(section.page==LibraryPage::kBoosts) {button->SetEnabled(false);button->SetTooltipText(u"Editor planned for later");}
  }
  auto* bottom=rail->AddChildView(std::make_unique<views::View>());navigation->SetFlexForView(bottom,1);
  auto* back=rail->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window w){
