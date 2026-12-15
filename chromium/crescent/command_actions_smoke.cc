@@ -9,6 +9,7 @@
 //   * a program is filled from the window as it is when its step runs, and a filled path is checked again (an empty {title} cannot make `..`);
 //   * `notify`, `wait: false`, `timeout`, the id and the declaring file the runner is given;
 //   * what is refused before anything starts: a private window, programs that are off, a place this computer lacks, text that is missing, a step that is gone;
+//   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
 // Each test ends with the number of checks and failures, as the other smokes do.
 #include <stdio.h>
@@ -351,15 +352,21 @@ void TheChainStopsAfterTwoMinutes(base::test::TaskEnvironment& env) {
   Check(Joined(host->log).find("never.example") == std::string::npos && host->notices.size() == 1, "the program's own end, much later, changes nothing");
   Check(actions.running_for_testing() == 0, "nothing is left running");
 
-  // Steps that are each fast, and together are not: the chain stops between two of them.
-  std::string waits;
-  for (int i = 0; i < 25; ++i) waits += std::string(i ? "," : "") + "{\"wait_ms\": 5000}";
-  host = HostWith("{\"commands\": [{\"id\": \"user.slow\", \"title\": \"Slow\", \"steps\": [" + waits + ", {\"open\": \"https://late.example/\"}]}]}");
+  // Steps that each end in time, and together do not. A chain has at most 20 steps, and a wait is at most 5 seconds, so waits alone cannot make 120 seconds: ten 5-second
+  // waits (50 seconds) and four programs of 20 seconds each (80) are 130, and the page after them is never opened.
+  std::string slow;
+  for (int i = 0; i < 10; ++i) slow += "{\"wait_ms\": 5000}, ";
+  for (int i = 0; i < 4; ++i) slow += "{\"run\": [\"scripts/work\"]}, ";
+  host = HostWith("{\"commands\": [{\"id\": \"user.slow\", \"title\": \"Slow\", \"steps\": [" + slow + "{\"open\": \"https://late.example/\"}]}]}");
+  host->programs["scripts/work"] = {0, base::Seconds(20), ""};
   ended = false;
-  Check(Start(actions, host, "user.slow", &outcome, &ended).empty(), "a chain of twenty-five 5-second waits starts");
-  env.FastForwardBy(base::Seconds(130));
+  Check(Start(actions, host, "user.slow", &outcome, &ended).empty(), "a chain of ten 5-second waits and four 20-second programs starts");
+  env.FastForwardBy(base::Seconds(119));
+  Check(!ended && host->requests.size() == 4, "119 seconds in, it is waiting for the fourth program");
+  env.FastForwardBy(base::Seconds(11));
   Check(ended && !outcome.ok && outcome.reason == "it ran past 120 seconds" && Joined(host->log).find("late.example") == std::string::npos,
         "it stops after 120 seconds, and the last step does not run: " + outcome.reason);
+  Check(host->cancelled.size() == 1 && host->cancelled[0] == 4, "…and the program it was waiting for is cancelled");
   Check(host->notices.size() == 1, "…with one notice");
 }
 
@@ -368,7 +375,7 @@ void TheChainStopsAfterTwoMinutes(base::test::TaskEnvironment& env) {
 void AProgramIsFilledFromTheWindowWhenItsStepRuns(base::test::TaskEnvironment& env) {
   CommandActions actions;
   auto host = HostWith(R"({"commands": [
-    {"id": "user.note", "title": "Note", "run": ["scripts/note", "{url}", "{host}", "{title}", "{space}", "{query}", "{downloads}/n-{title}.md"], "timeout": 10},
+    {"id": "user.note", "title": "Note", "run": ["scripts/note", "{url}", "{host}", "{title}", "{space}", "{query}", "{downloads}/n-{title}.md"], "aliases": ["nt"], "timeout": 10},
     {"id": "user.chain", "title": "Chain", "steps": [{"wait_ms": 100}, {"run": ["scripts/note", "{title}"]}]}]})");
   CommandRunOutcome outcome;
   bool ended = false;
@@ -560,6 +567,30 @@ void WhatIsRefusedBeforeAnythingStarts(base::test::TaskEnvironment& env) {
   Check(!Start(actions, host, "user.docs").empty(), "a window that is gone runs nothing");
 }
 
+// ---- A provider is not run ----
+
+// The browser runs four of the five kinds: a url, an open, a steps and a run entry. A provider (live rows in the bar) comes in a later version, so the runner refuses one
+// before anything starts, and a step that names one (the core already refuses that when the file is read; the file can change while the chain is waiting) is told so.
+void AProviderIsNotRun(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [
+    {"id": "user.issues", "title": "Issues", "aliases": ["is"], "provider": {"run": ["scripts/issues", "{query}"]}},
+    {"id": "user.chain", "title": "Chain", "steps": ["split.create", {"open": "https://after.example/"}]}]})");
+  Check(host->entries.size() == 2 && host->entries[0].kind == config::CommandKind::kProvider && !config::CommandRunsInBrowser(host->entries[0]), "a provider reads cleanly and the browser does not run it");
+  std::string refused = Start(actions, host, "user.issues", nullptr, nullptr, u"login");
+  Check(refused == "Issues: the browser does not run a provider yet" && host->notices.size() == 1 && host->notices[0] == refused && host->log.empty() && host->requests.empty(),
+        "Return on a provider starts nothing and says why: " + refused);
+  Check(actions.running_for_testing() == 0, "…and nothing is left running");
+  // A chain whose step names the provider (the entry's id was written into the step after the file was read).
+  host->notices.clear();
+  host->entries[1].steps[0].command = "user.issues";
+  refused = Start(actions, host, "user.chain");
+  Check(refused == "Chain: step 1 names user.issues, which is a provider; a step cannot run a provider" && host->notices.size() == 1 && host->log.empty(),
+        "a step that names a provider refuses the chain, before anything runs: " + refused);
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->log.empty() && actions.running_for_testing() == 0, "…and nothing happened later");
+}
+
 void TheWindowGoingAwayEndsAChain(base::test::TaskEnvironment& env) {
   CommandActions actions;
   auto host = HostWith(R"({"commands": [{"id": "user.go", "title": "Go", "steps": [{"open": "https://a.example/"}, {"wait_ms": 100}, {"open": "https://b.example/"}]}]})");
@@ -690,6 +721,7 @@ int main(int argc, char** argv) {
   TheNoticeFollowsNotify(env);
   AProgramThatIsNotWaitedForSaysSoWhenItFails(env);
   WhatIsRefusedBeforeAnythingStarts(env);
+  AProviderIsNotRun(env);
   TheWindowGoingAwayEndsAChain(env);
   AnOpenThatFollowsACommandIsToldSo(env);
   APlainOpenEntryKeepsTheBarsChoice(env);
