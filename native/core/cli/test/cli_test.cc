@@ -2409,6 +2409,14 @@ void MenusFiles(const Sandbox& box) {
   Result waits = RunCli(box, {"config", "check", "--dir", folder.string()});
   Check(waits.out.find("does not run yet") == std::string::npos, "a row for a steps entry is not said to be left out of the command bar");
   Check(waits.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
+  // A row for a provider is kept too, and the check says the command bar leaves it out: the browser does not run a provider yet.
+  Write(folder / "commands.jsonc",
+        "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.find\", \"title\": \"Find\", \"aliases\": [\"f\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{query}\"] } } ] }\n");
+  Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.find]\ncommand = \"user.find\"\n");
+  Result provider_row = RunCli(box, {"config", "check", "--dir", folder.string()});
+  Check(provider_row.out.find("user.find is an entry the browser does not run yet, so the command bar leaves this row out") != std::string::npos,
+        "a row for a provider is kept and said to be left out of the command bar");
+  Check(provider_row.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + " ] }\n");
 
   // A node that is wrong is a warning for that node, with the file named; the others still apply.
