@@ -91,6 +91,7 @@
 #include "crescent/space_create_policy.h"
 #include "crescent/space_delete_policy.h"
 #include "crescent/space_operations.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/prism_mark.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/themes.h"
