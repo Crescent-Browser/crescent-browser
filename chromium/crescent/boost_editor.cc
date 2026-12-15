@@ -233,6 +233,21 @@ class CodeView : public views::View {
 BEGIN_METADATA(CodeView)
 END_METADATA
 
+// A font tile: "Aa" in the family it stands for.
+class FontTile : public LibraryTextButton {
+  METADATA_HEADER(FontTile, LibraryTextButton)
+
+ public:
+  FontTile(PressedCallback callback, const gfx::FontList& font) : LibraryTextButton(std::move(callback), u"Aa") {
+    label()->SetFontList(font);
+    SetBorder(views::CreateEmptyBorder(gfx::Insets()));
+    SetPreferredSize(gfx::Size(kTileSize, kTileSize));
+    SetMinSize(gfx::Size(kTileSize, kTileSize));
+  }
+};
+BEGIN_METADATA(FontTile)
+END_METADATA
+
 // ---- The panel ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 // The editor's own state is `boost_`, a copy of the stored Boost that it changes and writes back (at once for a click, at most every 100 ms for a drag).
@@ -304,13 +319,10 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
         row = grid->AddChildView(std::make_unique<views::View>());
         row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
       }
-      auto* tile = row->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::FontPicked, base::Unretained(this), std::string(font.key)), u"Aa"));
-      tile->SetBorder(views::CreateEmptyBorder(gfx::Insets()));
-      tile->SetPreferredSize(gfx::Size(kTileSize, kTileSize));
-      tile->SetMinSize(gfx::Size(kTileSize, kTileSize));
       const std::string preview = font.preview;
-      tile->label()->SetFontList(preview.empty() ? gfx::FontList().DeriveWithSizeDelta(1)
-                                                 : gfx::FontList({preview}, gfx::Font::NORMAL, 14, gfx::Font::Weight::NORMAL));
+      auto* tile = row->AddChildView(std::make_unique<FontTile>(
+          base::BindRepeating(&BoostEditorPanel::FontPicked, base::Unretained(this), std::string(font.key)),
+          preview.empty() ? gfx::FontList().DeriveWithSizeDelta(1) : gfx::FontList({preview}, gfx::Font::NORMAL, 14, gfx::Font::Weight::NORMAL)));
       tile->SetTooltipText(base::UTF8ToUTF16(font.key));
       tile->GetViewAccessibility().SetName(u"Font: " + base::UTF8ToUTF16(font.key));
       tiles_.push_back({font.key, tile});
@@ -644,7 +656,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   raw_ptr<LibraryTextButton> tint_ = nullptr;
   raw_ptr<LibraryTextButton> invert_ = nullptr;
   raw_ptr<LibraryTextButton> off_ = nullptr;
-  std::vector<std::pair<std::string, raw_ptr<LibraryTextButton>>> tiles_;
+  std::vector<std::pair<std::string, raw_ptr<FontTile>>> tiles_;
   raw_ptr<LibraryTextButton> size_ = nullptr;
   raw_ptr<LibraryTextButton> case_ = nullptr;
   raw_ptr<LibraryTextButton> zap_ = nullptr;

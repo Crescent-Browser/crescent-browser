@@ -137,7 +137,7 @@ class BoostPageHelper : public content::WebContentsObserver, public content::Web
     if (!frame || !frame->IsRenderFrameLive() || frame->IsErrorDocument()) return;
     const GURL& url = contents->GetLastCommittedURL();
     if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return;
-    const std::string host = url.host();
+    const std::string host(url.host());
     const std::vector<boost::Boost>& all = BoostHub::For(profile_)->Boosts();
     const std::vector<const boost::Boost*> active = boost::ActiveFor(all, host);
     const std::string css = boost::BuildStylesheetFor(active);

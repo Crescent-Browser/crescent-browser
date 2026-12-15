@@ -19,6 +19,7 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "cc/paint/paint_flags.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -74,7 +75,7 @@ using Window = base::WeakPtr<BrowserWindowInterface>;
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBoostNameField);
 
-int64_t NowMs() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
+int64_t BoostNowMs() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
 // The site the page's icon is asked of.
 GURL SiteOf(const std::string& host) { return GURL("https://" + host + "/"); }
@@ -290,7 +291,7 @@ class BoostsView : public views::View, public views::TextfieldController, public
     search_->GetViewAccessibility().SetName(u"Search Boosts");
     search_->set_controller(this);
     new_ = header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostsView::NewBoost, weak_.GetWeakPtr()), u"New Boost", true));
-    new_->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(vector_icons::kAddIcon, kColorToolbarButtonIcon, 18));
+    new_->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(kAddIcon, kColorToolbarButtonIcon, 18));
     new_->GetViewAccessibility().SetName(u"New Boost for this site");
     auto scroll = std::make_unique<views::ScrollView>();
     crescent::UseSubtleScrollBars(scroll.get());
@@ -478,7 +479,7 @@ std::string HostForNewBoost(BrowserWindowInterface* browser) {
   if (!contents) return {};
   const GURL& url = contents->GetLastCommittedURL();
   if (!url.SchemeIsHTTPOrHTTPS() || !boost::IsValidHost(url.host())) return {};
-  return url.host();
+  return std::string(url.host());
 }
 
 bool NewBoostForActivePage(BrowserWindowInterface* browser) {
@@ -486,7 +487,7 @@ bool NewBoostForActivePage(BrowserWindowInterface* browser) {
   if (host.empty()) return false;
   PrefService* prefs = browser->GetProfile()->GetPrefs();
   std::vector<boost::Boost> list = boost::ReadBoosts(prefs);
-  boost::Boost made = boost::NewBoost(base::Uuid::GenerateRandomV4().AsLowercaseString(), host, NowMs());
+  boost::Boost made = boost::NewBoost(base::Uuid::GenerateRandomV4().AsLowercaseString(), host, BoostNowMs());
   const std::string id = made.id;
   if (boost::AddBoost(&list, std::move(made)) != boost::AddResult::kAdded || !boost::WriteBoosts(prefs, list)) return false;
   OpenBoostEditor(browser, id);
