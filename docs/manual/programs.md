@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**Nothing uses this yet.** Crescent can run a program, but no command, provider, Live Folder or widget asks it to. Commands that run come in a later release. The switch and the rules are here now, so you can read them before then.
+**Live Folders use this today.** A Live Folder that a program fills ([Live Folders](live-folders.md)) starts its program under these rules. No command, provider or widget asks for one yet: commands that run come in a later release. The switch and the rules are here now, so you can read them before then.
 
 ## Run my programs
 
@@ -46,4 +46,4 @@ A provider, Live Folder or widget that prints more than it may keep **fails**: C
 
 ## What `config-status.json` says
 
-When entries name programs, `config-status.json` has a `programs` list: for each its `kind`, `id`, `file` and `program`, why it is skipped (`skipped`), and how it last ended (`lastRun`: the time, the exit code or the words "timed out", "printed more than 64 KiB" or "the program's end could not be read", and the last line of its error output). A run is shown only on the entry that names the same file on the disk as the run did, with every link followed: if `scripts/` is a link that you point at another folder, the new program does not show the old one's run. With nothing declared the list is not there.
+When entries name programs, `config-status.json` has a `programs` list (a Live Folder's program is there with the kind `live_folder`, and `liveFolders` says how each folder did): for each its `kind`, `id`, `file` and `program`, why it is skipped (`skipped`), and how it last ended (`lastRun`: the time, the exit code or the words "timed out", "printed more than 64 KiB" or "the program's end could not be read", and the last line of its error output). A run is shown only on the entry that names the same file on the disk as the run did, with every link followed: if `scripts/` is a link that you point at another folder, the new program does not show the old one's run. With nothing declared the list is not there.

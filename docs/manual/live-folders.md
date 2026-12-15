@@ -1,0 +1,116 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+# Live Folders
+
+A Live Folder is a folder in the sidebar that fills itself. Crescent has two kinds:
+
+* A **feed** folder follows an RSS or Atom address. Make one from the Space menu: **Live Folders > Feed (RSS or Atom)…**.
+* A **program** folder is filled by one of your own programs. You declare it in `live-folders.toml` in [your config folder](config-folder.md). This page is about that kind.
+
+The program prints a list of pages as JSON. Crescent shows them as pins that are not loaded until you open one. The next time the program runs, pins whose page went away close, and new pages appear.
+
+Programs run only when **Settings > Advanced > Programs > Run my programs** is on, and only for files and programs that meet the rules in [Programs Crescent runs](programs.md).
+
+## Declare one
+
+Each folder is a table called `live.<id>`. The id is the table's name: lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 48 bytes.
+
+```toml
+# live-folders.toml
+[live.review]
+name = "Review"                     # the folder's name when Crescent makes it
+space = "Work"                      # a Space's name in the Profile
+run = ["scripts/prs-to-review"]     # the program and its arguments
+every = "10m"                       # optional: 5m to 24h, default 30m
+max_items = 25                      # optional: 1 to 50, default 25
+# profile = "Personal"              # optional: one Profile only
+```
+
+| Key | What it is |
+| --- | --- |
+| `name` | The folder's name, 1 to 200 bytes on one line. You can rename the folder afterwards. |
+| `space` | The name of a Space in the Profile, as the sidebar shows it. Capital letters do not matter. |
+| `profile` | Optional. A Profile's name. Without it, every Profile that has the Space gets the folder. |
+| `run` | The program and its arguments, a list of text. No shell, and no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path (see [Programs Crescent runs](programs.md#what-a-program-must-be)). |
+| `every` | How often, as a number and a unit: `5m`, `90m`, `2h`, `1d`. From 5 minutes to 24 hours. Default 30 minutes. |
+| `max_items` | How many pages the folder keeps, 1 to 50. Default 25. |
+
+A table that is wrong in any way is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables are used. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** when you ask.
+
+## What the program prints
+
+JSON on its standard output, at most 256 KiB, in either shape:
+
+```json
+[ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" },
+  { "title": "Update the docs",    "url": "https://github.com/acme/app/pull/815" } ]
+```
+
+```json
+{ "items": [ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" } ] }
+```
+
+* `url` is needed. It is an `http` or `https` address, at most 2,048 bytes, with no user name or password and no space.
+* `title` is optional. Without one, Crescent shows the site's name. A title is cut at 300 bytes and line breaks become spaces.
+* An item of any other shape is left out and counted. The first item with an address wins; the same address again is ignored.
+* A comment or a comma after the last item does no harm.
+* An empty list is an answer: the folder empties. Anything else that is not a list of items is a failure (see below).
+
+For example, with the GitHub command-line tool, `scripts/prs-to-review` can be:
+
+```sh
+#!/bin/sh
+exec gh search prs --review-requested=@me --state=open --json title,url
+```
+
+`gh search prs --json title,url` prints exactly the first shape.
+
+**Print a stable address for each item.** Crescent knows an item by its address. If the address changes each time (a time, a counter or a tracking part in it), every run makes new items and closes the old ones. Print the same address for the same thing.
+
+## What the folder does with the answer
+
+* A new address becomes a pin that is not loaded. It opens when you click it.
+* An address that is no longer listed closes its pin in every window.
+* A page you close stays closed while the program keeps listing it. It comes back only after the program stops listing it and lists it again later.
+* The pins you made in the folder are yours. Crescent never closes, moves or renames them. If you pinned a page that the program lists too, the program does not add it again.
+* A pin that is not loaded takes the program's latest title.
+* The items are not sent to your other computers or your phone. Each computer runs the program itself. The folder itself, and the pins you made in it, are synced like any folder.
+
+## When it runs
+
+* The first time a window of the Profile is open and the Space is there, Crescent makes the folder, once for each id, at the top level of that Space. Then it runs the program. It makes no folder where the Space is missing: the warning says "live.review: no Space named Work in this Profile".
+* After that the program runs when it is due. Crescent looks every five minutes, so a time is kept to within a few minutes. One run serves every window of the Profile.
+* Nothing runs when no window of the Profile is open, and nothing runs in a private or guest window.
+* **Refresh Now** in the folder's menu runs it at once. It is in the menu of a feed folder too.
+* Saving the file makes new folders and runs their programs within a few seconds.
+
+## When the program fails
+
+A run fails when the program exits with a code that is not 0, takes more than 30 seconds, prints more than 256 KiB, prints something that is not JSON, or prints JSON that is not a list of items. A program that never started is a failure too, and the words say why (for example "Turn on Run my programs in Settings > Advanced").
+
+* The folder keeps what it had.
+* Crescent tries again after 5, 10 and 20 minutes, then every `every`. It never waits longer than `every`.
+* A small warning mark shows on the folder after the first failure of a folder that has never loaded, and after the third failure in a row of one that has. Hover it to read why:
+
+  `Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10.`
+
+* The mark goes at the next run that works.
+
+## Delete and change
+
+* **Delete Folder** removes the folder as any folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the Space menu: **Live Folders**, then the entry's name.
+* If you take the entry out of the file, the folder stays and stops updating. Its tooltip says "Not updating: live-folders.toml has no [live.review]".
+* If you change `name`, nothing happens to a folder that exists. The folder follows the entry by its id, whatever you called it.
+* An entry with `profile` for another Profile does not touch this Profile's folder; the folder's tooltip says which Profile the entry is for.
+
+## What `config-status.json` says
+
+`liveFolders` lists each folder: its `id`, the `profile`, when it `lastRun`, when it was last updated (`lastOk`), how many `items` it has and how many were `skipped`, and a `problem` when the entry could not make or run the folder. The program is in `programs` as well, with the kind `live_folder`.
+
+## `local/live-folders.toml`
+
+`local/live-folders.toml` is another file of the same shape for this computer only. A table there replaces the shared table with the same id as a whole. `crescent config check` reads it. **The browser does not read it yet**, as it does not read the other `local/` files.
+
+## Limits
+
+* At most 50 tables, 50 items a folder, 256 KiB of output and 30 seconds a run.
+* One Live Folder program at a time on this computer. Others wait, and 64 refreshes can wait.

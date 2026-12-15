@@ -112,6 +112,6 @@ If you move or delete Crescent Browser, run `crescent skills remove` first. Link
 
 ## What an agent can do with them
 
-With the skills, an agent can change anything that lives in your config folder: add, change and remove settings, link rules, command-bar entries and shortcuts, and write or adjust a theme. It checks each change with `crescent config check` and reads `config-status.json` to see what the browser made of it. It cannot do more than the files allow: it cannot approve code that came from somewhere else, read your pages, or change your Profiles. A request the files cannot do is declined in plain words, without a workaround. A theme an agent writes is applied from Settings, where you choose it.
+With the skills, an agent can change anything that lives in your config folder: add, change and remove settings, link rules, command-bar entries, shortcuts and Live Folders that a program fills, and write or adjust a theme. It checks each change with `crescent config check` and reads `config-status.json` to see what the browser made of it. It cannot do more than the files allow: it cannot approve code that came from somewhere else, read your pages, or change your Profiles. A request the files cannot do is declined in plain words, without a workaround. A theme an agent writes is applied from Settings, where you choose it.
 
 The paths of Codex, the shared agents folder, Pi and Gemini CLI have not been confirmed against those tools' own documentation yet; Claude Code's is. If one of them does not pick up the skills, tell us which folder it reads.
