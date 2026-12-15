@@ -8,7 +8,10 @@
 //     extension's own enabled state). The rules are the converted lists, merged (tools/filter_lists_dnr.py): ads and trackers are two ranges of ids
 //     turned on and off together, cookie banners a third; a site turned off is one allowAllRequests rule for that page. They are dynamic rules because
 //     Chromium does not index the static rulesets of a component extension.
-//  2. It answers the content script (content_script.js): which element-hiding selectors apply to the page's host. It keeps nothing of the question.
+//  2. It keeps the cookie-banner hiding data where pages read it themselves. A page's content script reads the selectors for its own host (and, as the page gets ids and classes, the
+//     generic ones for those) straight from chrome.storage.local, in a keyed form this worker writes (the hiding index, below), so loading a page does not start this worker or keep
+//     it awake. The 1.5 MB list is parsed here only when that index is written (an install, an update of the lists, a change of the index's format, a missing or damaged index) and
+//     when a page finds no usable index and asks (the message path below, which stays as the fallback and as the way the index gets repaired). It keeps nothing of a question.
 //
 // The installed rules are the truth. Every pass reads them back (getDynamicRules) and compares them with what the switches and the list of sites require; the record
 // of what this worker installed (APPLIED_KEY) is only a shortcut that says "these ids, this many, this fingerprint", and is trusted only while the installed rules
@@ -434,7 +437,11 @@ function domainChain(host) {
   return chain;
 }
 
-// The selectors that apply to a host, and, when `tokens` (ids as "#id", classes as ".class" the page has) are given, the ones that go with those tokens.
+// An own property of a plain object read from JSON, as a list ("constructor" and "__proto__" are not the names of a list).
+const own = (object, key) => (object && typeof object === 'object' && Object.prototype.hasOwnProperty.call(object, key) && Array.isArray(object[key]) ? object[key] : []);
+
+// The selectors that apply to a host, and, when `tokens` (ids as "#id", classes as ".class" the page has) are given, the ones that go with those tokens. This is the answer for a
+// page that found no usable index (the fallback); content_script.js works out the same answer from the index, and tests/content_blocking_script.test.mjs holds the two equal.
 async function selectorsFor(host, tokens) {
   const state = await readState();
   if (!state.cookieBanners || state.sitesOff.includes(siteKey(host))) return {on: false, selectors: []};
@@ -442,16 +449,255 @@ async function selectorsFor(host, tokens) {
   const chain = domainChain(String(host).toLowerCase());
   if (chain.some(domain => data.noHiding.includes(domain))) return {on: true, selectors: []};
   const excluded = new Set();
-  for (const domain of chain) for (const selector of data.exceptions[domain] || []) excluded.add(selector);
+  for (const domain of chain) for (const selector of own(data.exceptions, domain)) excluded.add(selector);
   const generic = !chain.some(domain => data.noGeneric.includes(domain));
   const found = [];
   if (!tokens) {
     if (generic) found.push(...data.genericAlways);
-    for (const domain of chain) found.push(...(data.sites[domain] || []));
+    for (const domain of chain) found.push(...own(data.sites, domain));
   } else if (generic) {
-    for (const token of tokens) found.push(...(data.genericByToken[token] || []));
+    for (const token of tokens) found.push(...own(data.genericByToken, token));
   }
   return {on: true, selectors: [...new Set(found)].filter(selector => !excluded.has(selector))};
+}
+
+// ---- the hiding index: what a page reads without asking this worker
+//
+// The same data as hiding-cookie-banners.json, one chrome.storage.local key for each thing a page looks up (content_script.js holds the other half of this layout):
+//   ch:i          the index: {format, version, sites, tokens}. Written LAST, and removed FIRST: a page that finds it can trust the keys below, one that does not asks the worker.
+//   ch:g          {a: genericAlways, h: noHiding, n: noGeneric}: what every page reads (a few KB).
+//   ch:x          the exceptions of every domain, {l: [the distinct selector lists], d: {domain: index into l}} (28 KB on the real list: 1,111 domains, 277 distinct lists). Every page
+//                 reads it with the index, so a page never applies generic selectors without the exceptions that go with its host. It is validated with the index.
+//   ch:s:<domain> {s: the selectors for that domain}. A page reads the keys of its domain chain.
+//   ch:t:<token>  the generic selectors that go with a token ("#id" or ".class"). A page reads the keys of the tokens it has.
+// `version` names the format and the hiding list (its sequence and SHA-256 from lists-manifest.json): another version, or another format, is rewritten.
+// A value is always a whole list of selectors of one version, so a page that reads a mixture of two versions can only hide what one of them names (see content_script.js).
+// A ch:s or ch:t value that is not what this worker writes is damage: the page does not use it and asks, and the worker that answers sees that the keys of that page are right and
+// writes the index again if they are not. A key that is simply missing cannot be told from a domain with no entry, and costs only hiding (a missing exception is not possible: ch:x).
+const HIDING_FORMAT = 'ch2';
+const HIDING_INDEX_KEY = 'ch:i';
+const HIDING_GENERIC_KEY = 'ch:g';
+const HIDING_EXCEPTIONS_KEY = 'ch:x';
+const HIDING_SITE_PREFIX = 'ch:s:';
+const HIDING_TOKEN_PREFIX = 'ch:t:';
+const HIDING_PREFIX = 'ch:';
+const HIDING_CHUNK = 1000;                     // keys in one storage.local.set or remove call: each call is one message to the browser, and one batch written there
+const INDEX_RETRY_MS = [60000, 600000, 3600000];   // after a failed write: how long to wait before writing again (1 minute, 10 minutes, then an hour)
+
+const selectorList = value => (Array.isArray(value) ? value.filter(selector => typeof selector === 'string') : []);
+const objectOf = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+
+// The value of one site key, or undefined when the domain has no selectors of its own.
+function siteValue(data, domain) {
+  const selectors = selectorList(own(objectOf(data && data.sites), domain));
+  return selectors.length ? {s: selectors} : undefined;
+}
+
+// The value of one token key, or undefined.
+function tokenValue(data, token) {
+  const selectors = selectorList(own(objectOf(data && data.genericByToken), token));
+  return selectors.length ? selectors : undefined;
+}
+
+// {l, d}: the exceptions of every domain that has any, the distinct lists once.
+function exceptionTable(data) {
+  const exceptions = objectOf(data && data.exceptions);
+  const lists = [];
+  const at = new Map();
+  const d = Object.create(null);                 // a domain named "__proto__" is a key here, not the prototype
+  for (const domain of Object.keys(exceptions)) {
+    const selectors = selectorList(exceptions[domain]);
+    if (!selectors.length) continue;
+    const text = JSON.stringify(selectors);
+    if (!at.has(text)) { at.set(text, lists.length); lists.push(selectors); }
+    d[domain] = at.get(text);
+  }
+  return {l: lists, d};
+}
+
+// Every key of the index but ch:i, as {key: value}.
+function hidingEntries(data) {
+  const entries = {};
+  for (const domain of Object.keys(objectOf(data && data.sites))) {
+    const value = siteValue(data, domain);
+    if (value) entries[HIDING_SITE_PREFIX + domain] = value;
+  }
+  for (const token of Object.keys(objectOf(data && data.genericByToken))) {
+    const value = tokenValue(data, token);
+    if (value) entries[HIDING_TOKEN_PREFIX + token] = value;
+  }
+  entries[HIDING_EXCEPTIONS_KEY] = exceptionTable(data);
+  entries[HIDING_GENERIC_KEY] = {a: selectorList(data && data.genericAlways), h: selectorList(data && data.noHiding), n: selectorList(data && data.noGeneric)};
+  return entries;
+}
+
+function hidingVersion(manifest) {
+  const entry = (manifest.lists || []).find(list => list.file === 'hiding-cookie-banners.json');
+  return HIDING_FORMAT + ':' + manifest.sequence + ':' + (entry && entry.sha256 || '');
+}
+
+function usableGeneric(value) {
+  return Boolean(value) && typeof value === 'object' && ['a', 'h', 'n'].every(key => Array.isArray(value[key]) && value[key].every(selector => typeof selector === 'string'));
+}
+
+// The one rule for ch:x, which content_script.js applies to the domains it reads: `l` is an array of arrays of strings, `d` is a plain object whose every value is an integer that
+// is an index into `l`. A table that is not so is damage, and the index is written again.
+function usableExceptions(value) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.l) || !value.d || typeof value.d !== 'object' || Array.isArray(value.d)) return false;
+  if (!value.l.every(list => Array.isArray(list) && list.every(selector => typeof selector === 'string'))) return false;
+  return Object.keys(value.d).every(domain => Number.isInteger(value.d[domain]) && value.d[domain] >= 0 && value.d[domain] < value.l.length);
+}
+
+// Is the index there, of this format and version, with the keys every page reads? (The keys in between were written before the index, which is the last write.)
+async function hidingIndexIsCurrent(version) {
+  const stored = await chrome.storage.local.get([HIDING_INDEX_KEY, HIDING_GENERIC_KEY, HIDING_EXCEPTIONS_KEY]);
+  const index = stored[HIDING_INDEX_KEY];
+  return Boolean(index) && typeof index === 'object' && index.format === HIDING_FORMAT && index.version === version && usableGeneric(stored[HIDING_GENERIC_KEY])
+    && usableExceptions(stored[HIDING_EXCEPTIONS_KEY]);
+}
+
+async function storedKeys() {
+  const area = chrome.storage.local;
+  return typeof area.getKeys === 'function' ? area.getKeys() : Object.keys(await area.get(null));
+}
+
+// The order is the protocol. The index goes first, so that from here on a page finds none and asks the worker (which answers from the list itself); then the keys of an older list
+// that are no longer in the list are removed (so that the old list does not hold the quota while the new one is written), the keys follow, and the index is written last. A worker
+// stopped anywhere in between leaves no index, and the next one writes it all again. Nothing is read back: a key written is a key written.
+async function writeHidingIndex(data, version) {
+  const area = chrome.storage.local;
+  const entries = hidingEntries(data);
+  const names = Object.keys(entries);
+  await area.remove(HIDING_INDEX_KEY);
+  const fresh = new Set(names);
+  const stale = (await storedKeys()).filter(key => key.startsWith(HIDING_PREFIX) && key !== HIDING_INDEX_KEY && !fresh.has(key));
+  for (let i = 0; i < stale.length; i += HIDING_CHUNK) await area.remove(stale.slice(i, i + HIDING_CHUNK));
+  for (let i = 0; i < names.length; i += HIDING_CHUNK) {
+    const part = {};
+    for (const name of names.slice(i, i + HIDING_CHUNK)) part[name] = entries[name];
+    await area.set(part);
+  }
+  const sites = names.filter(name => name.startsWith(HIDING_SITE_PREFIX)).length;
+  await area.set({[HIDING_INDEX_KEY]: {format: HIDING_FORMAT, version, sites, tokens: names.length - sites - 2}});
+}
+
+// Writes the index when it is not there as it should be (or when `force`: a page found a key of its own that is not right). One at a time. The list is parsed only when the index is
+// written (and not kept: a page that asks parses it for itself, in hiding()).
+//
+// A write that failed is tried again only after a wait that grows: 1 minute, then 10 minutes, then an hour. The wait is kept for the list version in storage.session (memory, gone
+// when the browser quits, not readable by content scripts, which the extension never gives access to it), so that a worker that was stopped for being idle and starts again for the
+// next page does not write 34,000 keys at its first question; a worker also keeps its own copy and does not read the record for every question. A new version of the lists, or a
+// browser start, tries at once. If the record cannot be read or written, the worker behaves as without it: it tries. Until the wait is over the worker answers the pages that ask,
+// from the list, as it did before the index existed. Only a write that worked clears the count (a check that finds the index in place does not: a forced rewrite that failed before
+// it touched the index leaves it in place, and its next failure must wait longer, not a minute again). A worker that cannot read the manifest does not know the version: it waits a
+// minute itself and leaves the record alone, so that the wait kept for the version still holds for the next worker.
+const HIDING_RETRY_KEY = 'crescentHidingRetry';   // {version, failures, retryAt} in chrome.storage.session
+let indexing = null;
+let writeEpoch = 0;                              // counts the starts and ends of writes: odd while one runs; a comparison made across one is not believed
+let retry = null;                                // this worker's copy of the record
+let forceQueued = false;                         // a forced rewrite asked for while a check was running: made when it ends, unless that check wrote the index
+
+async function loadRetry(version) {
+  if (retry && retry.version === version) return retry;
+  let record = null;
+  try {
+    record = (await chrome.storage.session.get(HIDING_RETRY_KEY))[HIDING_RETRY_KEY];
+  } catch (error) {
+    record = null;
+  }
+  const good = Boolean(record) && typeof record === 'object' && record.version === version && Number.isSafeInteger(record.failures) && record.failures >= 0 && Number.isFinite(record.retryAt);
+  retry = good ? {version, failures: record.failures, retryAt: record.retryAt} : {version, failures: 0, retryAt: 0};
+  return retry;
+}
+
+async function keepRetry(record) {
+  retry = record;
+  try {
+    if (record.failures > 0) await chrome.storage.session.set({[HIDING_RETRY_KEY]: record});
+    else await chrome.storage.session.remove(HIDING_RETRY_KEY);
+  } catch (error) {
+    log('the wait after a failed index write could not be kept', error);
+  }
+}
+
+function ensureHidingIndex(force = false) {
+  if (indexing) {
+    if (force) forceQueued = true;
+    return indexing;
+  }
+  if (retry && Date.now() < retry.retryAt) return Promise.resolve();
+  const startEpoch = writeEpoch;
+  indexing = (async () => {
+    let version = '';
+    try {
+      version = hidingVersion(await readJson('lists-manifest.json'));
+      const wait = await loadRetry(version);
+      if (Date.now() < wait.retryAt) return;
+      if (force || !(await hidingIndexIsCurrent(version))) {
+        writeEpoch += 1;
+        try {
+          await writeHidingIndex(await readJson('hiding-cookie-banners.json'), version);
+        } finally {
+          writeEpoch += 1;
+        }
+        if (wait.failures > 0 || wait.retryAt > 0) await keepRetry({version, failures: 0, retryAt: 0});
+      }
+    } catch (error) {
+      log('the cookie-banner index could not be written', error);
+      if (!version) {
+        retry = {version: '', failures: 0, retryAt: Date.now() + INDEX_RETRY_MS[0]};   // the version is not known: this worker waits, the record is left as it is
+        return;
+      }
+      const failures = retry && retry.version === version ? retry.failures : 0;
+      await keepRetry({version, failures: failures + 1, retryAt: Date.now() + INDEX_RETRY_MS[Math.min(failures, INDEX_RETRY_MS.length - 1)]});
+    }
+  })().finally(() => {
+    indexing = null;
+    if (forceQueued) {
+      forceQueued = false;
+      if (writeEpoch === startEpoch) ensureHidingIndex(true);     // that check did not write: the forced rewrite is made now (the wait still applies); its promise is the new `indexing`
+    }
+  });
+  return indexing;
+}
+
+// Are the keys a page reads (its domain chain: the site keys, and its exceptions in ch:x; for a question about tokens, those tokens) what the list says? Compared one by one, never
+// as a whole: the browser stores an object with its keys in order, not in the order they were written, so ch:x is compared domain by domain.
+async function keysAreDamaged(host, tokens) {
+  const data = await hiding();
+  const chain = domainChain(String(host).toLowerCase());
+  const want = {};
+  for (const domain of chain) want[HIDING_SITE_PREFIX + domain] = siteValue(data, domain);
+  for (const token of tokens || []) want[HIDING_TOKEN_PREFIX + token] = tokenValue(data, token);
+  const stored = await chrome.storage.local.get([...Object.keys(want), HIDING_EXCEPTIONS_KEY]);
+  if (Object.keys(want).some(key => JSON.stringify(stored[key]) !== JSON.stringify(want[key]))) return true;
+  const table = stored[HIDING_EXCEPTIONS_KEY];
+  if (!usableExceptions(table)) return true;
+  for (const domain of chain) {
+    const exceptions = selectorList(own(objectOf(data && data.exceptions), domain));
+    const has = Object.prototype.hasOwnProperty.call(table.d, domain);
+    if (exceptions.length === 0 ? has : !has || JSON.stringify(table.l[table.d[domain]]) !== JSON.stringify(exceptions)) return true;
+  }
+  return false;
+}
+
+// A page asks the worker only when it found no usable index or a key of its own that is not what the worker writes. After the answer: see that the index is there, and that those keys
+// are right; if they are not, write the index again, once. Many pages that report damage at once cause one rewrite, not one each: those that find a check or a write running wait for
+// it and compare afterwards, a comparison across which a write began or ended is not believed (a half-written index is not damage), and a forced rewrite asked for while a check runs
+// is made when it ends unless that check wrote. Waiting for a check is not a round; only a write seen, or this question's one forced rewrite, is.
+async function repairIfDamaged(host, tokens) {
+  await ensureHidingIndex();
+  let forced = false;
+  for (let rounds = 0; rounds < 6;) {
+    if (indexing) { await indexing; continue; }
+    const epoch = writeEpoch;
+    const damaged = await keysAreDamaged(host, tokens);
+    if (epoch !== writeEpoch) { rounds += 1; continue; }
+    if (!damaged || forced) return;               // a rewrite that did not put it right failed (its wait is kept) or the list differs: not tried again for this question
+    forced = true;
+    rounds += 1;
+    await ensureHidingIndex(true);
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -459,12 +705,16 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const url = new URL(sender.url || sender.tab.url || 'about:blank');
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   const host = url.hostname;
+  // A page that asks has found no usable index (or an update of it is under way, or a key of its own that is damaged): answer it, and see that the index is right for the pages after it.
+  const repair = tokens => repairIfDamaged(host, tokens).catch(error => log('the cookie-banner index could not be checked', error));
   if (message.t === 'page') {
+    repair(null);
     selectorsFor(host, null).then(respond, () => respond({on: false, selectors: []}));
     return true;
   }
   if (message.t === 'tokens' && Array.isArray(message.tokens)) {
     const tokens = message.tokens.filter(t => typeof t === 'string' && t.length < 120).slice(0, 5000);
+    repair(tokens);
     selectorsFor(host, tokens).then(respond, () => respond({on: false, selectors: []}));
     return true;
   }
@@ -481,11 +731,13 @@ function verifyOnce() {
     if (!vouched || changed) reconcileSoon('verify');
   }, () => reconcileSoon('verify'));
 }
-chrome.runtime.onInstalled.addListener(() => { reconcileSoon('full'); });
-chrome.runtime.onStartup.addListener(() => { verifyOnce(); });
+chrome.runtime.onInstalled.addListener(() => { reconcileSoon('full'); ensureHidingIndex(); });
+chrome.runtime.onStartup.addListener(() => { verifyOnce(); ensureHidingIndex(); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes[STATE_KEY]) reconcileSoon('change');
 });
 // A service worker that starts for any other reason (a page's message after it was stopped for being idle) checks that the rules are the wanted ones only if no pass has run
-// to its end in this browser session; the session storage is emptied when the browser quits, so every browser start has its pass.
+// to its end in this browser session; the session storage is emptied when the browser quits, so every browser start has its pass. The same start sees to the hiding index (a
+// new version of the lists, which restarts the worker, is rewritten here; one that is there as it should be costs a read of the manifest and of two keys).
 verifyOnce();
+ensureHidingIndex();

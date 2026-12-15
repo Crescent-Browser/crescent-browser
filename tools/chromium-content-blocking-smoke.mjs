@@ -137,19 +137,29 @@ async function start(profile, extraArgs = [], url = 'about:blank') {
   return browser;
 }
 
-// The extension's service worker, attached on its own session. It sleeps when idle, so a page that asks it a question wakes it.
+// The service worker targets of the extension that are running now. A worker that has gone idle has no target (an attached DevTools session keeps a worker running).
+const runningWorkers = async browser => (await browser.cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${EXT_ID}/`));
+
+// The extension's service worker, attached on its own session. It sleeps when idle. A page wakes it only when the page finds no usable hiding index in storage (it reads its
+// selectors there and does not ask the worker), so the page load below wakes it on a new Profile only; the browser's own start of the worker is what is usually found, and if it is
+// not there the browser is asked to start it.
 async function worker(browser) {
   const {cdp} = browser;
-  const find = async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${EXT_ID}/`));
+  const find = async () => (await runningWorkers(browser))[0];
   let target = await find();
   if (!target) {
     const wake = await H.openTab(browser, `http://fixture.test:${PORT}/page.html`);
+    // the ServiceWorker domain exists on a page's session, not on the browser's
+    await wake.send('ServiceWorker.enable').catch(() => {});
+    await wake.send('ServiceWorker.startWorker', {scopeURL: `chrome-extension://${EXT_ID}/`}).catch(() => {});
     target = await waitFor(find, {timeout: 30000, what: 'the blocking extension\'s service worker'});
     await wake.close();
   }
   const {sessionId} = await cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
   await cdp.send('Runtime.enable', {}, sessionId);
   return {
+    // lets go of the worker, so that it can go idle
+    async detach() { await cdp.send('Target.detachFromTarget', {sessionId}).catch(() => {}); },
     async eval(expression) {
       const r = await cdp.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, sessionId, 60000);
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -292,6 +302,50 @@ try {
       ok('A_BANNER_THAT_ARRIVES_LATE_WITH_ITS_LOCK_IS_HIDDEN_AND_UNLOCKED', late);
       await tab.close();
       ok('NO_NETWORK_AT_ALL_BUT_THE_FIXTURE_ON_START', await finish(browser, profile));
+    }
+
+    // --- 1b. Loading pages does not wake the service worker: a page reads its selectors from the index in chrome.storage.local, and the worker, once it has written the index and the
+    // rules, goes idle and stays idle through page loads (ids and classes included: a page that changes asks nobody either). The wait is the idle time of an extension's service
+    // worker (about 30 s) and some more.
+    {
+      const IDLE_MS = 35000;
+      const profile = await newProfile('worker-sleeps');
+      const browser = await start(profile);
+      const sw = await worker(browser);
+      const index = await waitFor(() => sw.eval(`chrome.storage.local.get('ch:i').then(r => r['ch:i'] || null)`), {timeout: 60000, what: 'the hiding index'});
+      assert.equal(index.format, 'ch2');
+      await waitFor(async () => (await dynamicCount(sw)) === EXPECTED_RULES, {timeout: 60000, what: `${EXPECTED_RULES} dynamic rules`});
+      const stored = await sw.eval(`(async () => { const keys = (await chrome.storage.local.getKeys()).filter(k => k.startsWith('ch:')); return {keys: keys.length, bytesInUse: await chrome.storage.local.getBytesInUse(null)}; })()`);
+      assert.equal(stored.keys, index.sites + index.tokens + 3, JSON.stringify([index, stored]));
+      await sw.detach();
+      await waitFor(async () => (await runningWorkers(browser)).length === 0, {timeout: 120000, step: 1000, what: 'the service worker to go idle after the install'});
+      // From here the worker's life is watched, not sampled: a page's session (the ServiceWorker domain exists on a page's session, not on the browser's) is told every change of
+      // the extension's worker version and its running status, for the whole of the page loads and the idle time. A worker that starts and stops again between two samples is seen.
+      const watcher = await H.openTab(browser, 'about:blank');
+      const lifecycle = [];
+      const stopListening = browser.cdp.on(m => {
+        if (m.sessionId !== watcher.sessionId || m.method !== 'ServiceWorker.workerVersionUpdated') return;
+        for (const v of m.params.versions || []) if (String(v.scriptURL || '').startsWith(`chrome-extension://${EXT_ID}/`)) lifecycle.push({at: Date.now(), status: v.runningStatus, version: v.versionId});
+      });
+      await watcher.send('ServiceWorker.enable');
+      await waitFor(() => lifecycle.length > 0, {timeout: 15000, what: 'the ServiceWorker domain to report the extension\'s worker (it reports every worker of the Profile when it is enabled); if it never does, this check cannot see a start'});
+      assert.ok(lifecycle.every(e => e.status === 'stopped'), 'the extension\'s worker is idle when the watch begins: ' + JSON.stringify(lifecycle));
+      const since = Date.now();
+      const pages = [];
+      for (const [host, path] of [['fixture.test', '/page.html'], [SITE_DOMAIN, '/page.html'], ['fixture.test', '/lock.html'], ['fixture.test', '/late.html'], ['other.test', '/page.html']]) {
+        const {tab} = await load(browser, host, path, {settle: 2500});
+        pages.push({host, path, cookieBanner: await shows(tab, COOKIE_ID)});
+        await tab.close();
+      }
+      assert.deepEqual(pages.slice(0, 2).map(p => p.cookieBanner), ['none', 'none'], 'the banners are hidden by a page that read its selectors from storage: ' + JSON.stringify(pages));
+      await sleep(IDLE_MS);
+      stopListening();
+      const awake = lifecycle.filter(e => e.at >= since && (e.status === 'starting' || e.status === 'running'));
+      assert.deepEqual(awake, [], 'the extension\'s service worker started after the index was written and it had gone idle: ' + JSON.stringify(lifecycle));
+      assert.deepEqual(await runningWorkers(browser), [], 'the service worker is running after the page loads and its idle time');
+      await watcher.close();
+      ok('LOADING_PAGES_DOES_NOT_WAKE_THE_SERVICE_WORKER', {pages, idleMs: IDLE_MS, lifecycleEvents: lifecycle.length, indexKeys: stored.keys, storageBytesInUse: stored.bytesInUse, index});
+      await finish(browser, profile);
     }
 
     // --- 2. Switches off, from the preferences (the browser's mirror is what tells the extension).
