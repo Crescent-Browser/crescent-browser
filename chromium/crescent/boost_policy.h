@@ -9,6 +9,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -91,10 +92,8 @@ inline bool ParseCase(std::string_view text, TextCase* out) {
 }
 
 // The sizes the Size button cycles through, and the next after `percent` (an unknown value starts again at 100).
-inline const std::vector<int>& ScaleSteps() {
-  static const std::vector<int> steps = {90, 100, 110, 125, 150};
-  return steps;
-}
+inline constexpr std::array<int, 5> kScaleSteps = {90, 100, 110, 125, 150};
+inline const std::array<int, 5>& ScaleSteps() { return kScaleSteps; }
 inline bool IsKnownScale(int percent) {
   const auto& steps = ScaleSteps();
   return std::find(steps.begin(), steps.end(), percent) != steps.end();
@@ -126,8 +125,7 @@ struct Font {
   const char* stack;
   const char* preview;
 };
-inline const std::vector<Font>& Fonts() {
-  static const std::vector<Font> fonts = {
+inline constexpr std::array<Font, 18> kFonts = {{
       {"System UI", "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif", ""},
       {"Serif", "\"Iowan Old Style\", \"Times New Roman\", Times, serif", "Times New Roman"},
       {"Monospace", "ui-monospace, Menlo, Consolas, \"DejaVu Sans Mono\", monospace", "Menlo"},
@@ -146,9 +144,8 @@ inline const std::vector<Font>& Fonts() {
       {"Optima", "Optima, Candara, \"Segoe UI\", sans-serif", "Optima"},
       {"Avenir", "\"Avenir Next\", Avenir, \"Segoe UI\", sans-serif", "Avenir Next"},
       {"Comic Sans MS", "\"Comic Sans MS\", \"Chalkboard SE\", cursive", "Comic Sans MS"},
-  };
-  return fonts;
-}
+}};
+inline const std::array<Font, 18>& Fonts() { return kFonts; }
 inline const Font* FindFont(std::string_view key) {
   for (const Font& font : Fonts())
     if (key == font.key) return &font;
@@ -422,7 +419,7 @@ inline bool UndoZapped(Boost* b) {
 // `text` as a double-quoted JavaScript string literal that cannot end the script early or be read as markup (a "<", the line and paragraph separators and every control
 // character are written as escapes). The input must be valid UTF-8 (every stored value is).
 inline std::string JsLiteral(std::string_view text) {
-  static const char kHex[] = "0123456789abcdef";
+  constexpr std::string_view kHex = "0123456789abcdef";
   std::string out = "\"";
   for (size_t i = 0; i < text.size(); ++i) {
     const unsigned char c = static_cast<unsigned char>(text[i]);
