@@ -423,7 +423,7 @@ void ConfigCheck(const Sandbox& box) {
   Result warning_text = RunCli(box, {"config", "check", "--dir", warned.string()});
   CheckHas(warning_text.out, "warning: appearance.tab_size", "warnings are listed in words too");
 
-  // open, steps and run are checked here. The browser does not run them yet.
+  // open, steps and run are checked here.
   const fs::path forms = box.root / "forms";
   Write(forms / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com\" } ] }\n");
   Write(forms / "local" / "commands.jsonc",
@@ -2382,12 +2382,13 @@ void MenusFiles(const Sandbox& box) {
   Check(document.GetInteger({"warningCount"}) == 0, "no warnings: a row may name an entry of commands.jsonc");
   Check(FileNamed(document, "local/menus.toml") == nullptr, "a missing local/menus.toml is not listed");
 
-  // A row for an entry the browser does not run yet (a steps entry) is kept and says why the command bar leaves it out: it is not refused as "no such entry".
+  // A row for a steps entry is kept and the check has nothing to say about it: the browser runs every kind of entry, so it is neither refused as "no such entry" nor
+  // left out of the command bar.
   const std::string board_entry = "{ \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" }";
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.board\", { \"wait_ms\": 100 }] } ] }\n");
   Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.chain]\ncommand = \"user.chain\"\n");
   Result waits = RunCli(box, {"config", "check", "--dir", folder.string()});
-  CheckHas(waits.out, "menu.work.chain: user.chain is an entry the browser does not run yet", "a row for a steps entry says the browser does not run it");
+  Check(waits.out.find("does not run yet") == std::string::npos, "a row for a steps entry is not said to be left out of the command bar");
   Check(waits.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + " ] }\n");
 
@@ -2636,23 +2637,23 @@ void LocalFiles(const Sandbox& box) {
           "a shared chain whose page is replaced by a local chain says so, on the shared file: " + JoinLines(lines));
   }
 
-  // keybindings.toml may name an entry that is not run yet. That is not an error: the check says the line is not used.
+  // keybindings.toml may name an entry of any kind: a run entry's key is as good as a page entry's. Only a name that is no entry at all is said.
   const fs::path inert = box.root / "keys-inert";
   Write(inert / "commands.jsonc",
         "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com/page\" }, { \"id\": \"user.note\", \"title\": \"Note\", \"run\": [\"/bin/echo\"] } ] }\n");
   Write(inert / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.page\"\n\"Mod+Alt+L\" = \"user.note\"\n\"Mod+Alt+M\" = \"user.nope\"\n");
   {
     Result run = RunCli(box, {"config", "check", "--json", "--dir", inert.string()});
-    CheckCode(run.code, 0, "a key that names an entry that is not run yet is not an error");
+    CheckCode(run.code, 0, "a key that names an entry of any kind is not an error");
     const std::vector<std::string> lines = FileWarnings(FileNamed(Json(run.out, "inert keys"), "keybindings.toml"));
-    Check(lines.size() == 2, "two lines say something: " + JoinLines(lines));
+    Check(lines.size() == 1, "one line says something: " + JoinLines(lines));
     bool inert_line = false, no_entry = false, page_line = false;
     for (const std::string& line : lines) {
-      inert_line = inert_line || (line.find("line 3") != std::string::npos && line.find("\"user.note\" is not a url entry") != std::string::npos && line.find("this line is not used") != std::string::npos);
+      inert_line = inert_line || line.find("line 3") != std::string::npos;
       no_entry = no_entry || (line.find("line 4") != std::string::npos && line.find("commands.jsonc has no entry \"user.nope\"") != std::string::npos);
       page_line = page_line || line.find("line 2") != std::string::npos;
     }
-    Check(inert_line && no_entry && !page_line, "the run entry's key is said not to be used, the missing entry is still missing, and the page entry's key is fine: " + JoinLines(lines));
+    Check(!inert_line && no_entry && !page_line, "the run entry's key and the page entry's key are fine, and the missing entry is still missing: " + JoinLines(lines));
   }
 
   // local/ is a link to a folder that is not there. The files under it are not "missing".

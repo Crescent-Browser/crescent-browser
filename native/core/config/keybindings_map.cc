@@ -324,7 +324,7 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
       } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
         binding.target = KeyTarget::kEntry;
       } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
-        // The entry is there, and this version does not run it from a key. The line is read, says so, and binds nothing.
+        // The entry is there, and the browser does not run it from a key (no kind waits while every kind runs). The line is read, says so, and binds nothing.
         warnings.Add(line, Quoted(id) + " is not a url entry, and this version runs only a url entry from a key, so this line is not used");
         continue;
       } else if (id.starts_with("user.") || id.starts_with("crescent.")) {

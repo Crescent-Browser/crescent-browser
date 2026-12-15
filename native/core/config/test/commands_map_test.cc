@@ -1051,8 +1051,8 @@ void PathArguments() {
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"open\": {\"path\": \"{downloads}/notes-{date}\"}}", "entry 1: {date} is not a placeholder here", "an open path takes no date");
 
   // What the file says is checked as it is written, with a word in the place of each placeholder that is not a place. What a placeholder brings when the command runs can
-  // undo that: an empty {title} turns `{downloads}/..{title}/x` into a real `..` and `{title}/notes` into `/notes`. Both are accepted here, and the runner (PR 3.4) must check
-  // each argument again after filling, with CheckFilledPathArgument, before it starts a program.
+  // undo that: an empty {title} turns `{downloads}/..{title}/x` into a real `..` and `{title}/notes` into `/notes`. Both are accepted here, and the runner checks each
+  // argument again after filling (FillRunArguments, tested in "filling a run" below), before it starts a program.
   for (const char* written : {"{downloads}/..{title}/x", "{title}/notes"}) {
     const std::string entry = std::string("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"") + written + "\"]}";
     CommandsResolved r = ResolveWith("{\"commands\": [" + entry + "]}", known);
@@ -1115,6 +1115,277 @@ void PlaceholderWarnings() {
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"{path:Finance}/x\"]}", "entry 1: {path:Finance} is not a place name", "a place name that is not a name");
 }
 
+
+// Filling a run (FillRunArguments): what the browser starts a program with. The check after filling is the 3.3 contract: a place that does not resolve, and a text that
+// turns an argument into a path, refuse the run.
+CommandContext RunContext() {
+  CommandContext context;
+  context.home = "/srv/home";
+  context.downloads = "/srv/home/Downloads";
+  context.documents = "/srv/home/Documents";
+  context.desktop = "/srv/home/Desktop";
+  context.config_folder = "/srv/home/.config/crescent";
+  context.paths.push_back({"notes", "~/Documents/Notes"});
+  context.paths.push_back({"tools", "/opt/tools"});
+  return context;
+}
+
+RunTexts PageTexts() {
+  RunTexts texts;
+  texts.query = "what is a monad";
+  texts.url = "https://example.com/a?b=1";
+  texts.host = "example.com";
+  texts.title = "My page";
+  texts.space = "Work";
+  texts.date = "2026-12-13";
+  texts.time = "141502";
+  return texts;
+}
+
+std::string Join(const std::vector<std::string>& parts) {
+  std::string out;
+  for (const std::string& part : parts) out += (out.empty() ? "" : "|") + part;
+  return out;
+}
+
+void FillingARun() {
+  g_section = "filling a run";
+  const CommandContext context = RunContext();
+  // Each element is one argument; a value is put in as it is, never split, never escaped.
+  FilledRun run = FillRunArguments({"scripts/add-note", "{url}", "{title}", "{query}", "{host}-{space}", "{date}T{time}"}, PageTexts(), context);
+  Check(run.ok && Join(run.argv) == "scripts/add-note|https://example.com/a?b=1|My page|what is a monad|example.com-Work|2026-12-13T141502", "every placeholder of 0.6 is filled: " + run.problem + Join(run.argv));
+  RunTexts dashed = PageTexts();
+  dashed.title = "--help; rm -rf /";
+  run = FillRunArguments({"/bin/echo", "{title}"}, dashed, context);
+  Check(run.ok && run.argv.size() == 2 && run.argv[1] == "--help; rm -rf /", "a title that looks like an option or a command stays one argument, unescaped: " + run.problem);
+  RunTexts with_nul = PageTexts();
+  with_nul.title = std::string("a\0b", 3);
+  run = FillRunArguments({"/bin/echo", "{title}"}, with_nul, context);
+  Check(run.ok && run.argv[1] == "a", "a value is cut at its first NUL");
+
+  // The places: a {path:name}, a folder word and ~/ are put in as the full path; the program may be a place or scripts/<name>.
+  run = FillRunArguments({"{path:tools}/run", "{path:notes}/{date}.md", "{downloads}/n-{time}", "~/x", "{documents}", "{desktop}/{title}", "{home}"}, PageTexts(), context);
+  Check(run.ok && Join(run.argv) == "/opt/tools/run|/srv/home/Documents/Notes/2026-12-13.md|/srv/home/Downloads/n-141502|~/x|/srv/home/Documents|/srv/home/Desktop/My page|/srv/home",
+        "the places are put in as full paths: " + run.problem + Join(run.argv));
+  run = FillRunArguments({"~/bin/note"}, PageTexts(), context);
+  Check(run.ok && run.argv[0] == "~/bin/note", "a program under ~/ is given as it is written; the runner resolves it");
+
+  // The 3.3 contract: an empty {title} is a real value, and what it makes is checked again.
+  RunTexts empty_title = PageTexts();
+  empty_title.title = "";
+  run = FillRunArguments({"/bin/echo", "{downloads}/..{title}/x"}, empty_title, context);
+  Check(!run.ok && run.problem == "argument 1: a path cannot contain ..", "an empty {title} that turns {downloads}/..{title}/x into .. is refused: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "{title}/notes"}, empty_title, context);
+  Check(!run.ok && run.problem.find("a placeholder made this argument a path") != std::string::npos, "an empty {title} that turns {title}/notes into /notes is refused: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "{downloads}/..{title}/x"}, PageTexts(), context);
+  Check(run.ok, "a title that keeps it a name is fine: " + run.problem);
+  RunTexts slash_title = PageTexts();
+  slash_title.title = "/etc/passwd";
+  run = FillRunArguments({"/bin/echo", "{title}"}, slash_title, context);
+  Check(!run.ok && run.problem.find("made this argument a path") != std::string::npos, "a title that is a full path is refused in an argument that was not written as a path: " + run.problem);
+  slash_title.title = "../up";
+  run = FillRunArguments({"/bin/echo", "{path:notes}/{title}"}, slash_title, context);
+  Check(!run.ok && run.problem == "argument 1: a path cannot contain ..", "a title with .. after a place is refused: " + run.problem);
+  slash_title.title = "line\nbreak";
+  run = FillRunArguments({"/bin/echo", "{downloads}/{title}"}, slash_title, context);
+  Check(!run.ok && run.problem == "argument 1: the path has a control character", "a control character in a path is refused: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "{title}"}, slash_title, context);
+  Check(run.ok, "...but not in an argument that is not a path");
+
+  // A place that does not resolve refuses the run, and nothing is started with it left in.
+  run = FillRunArguments({"/bin/echo", "{path:finance}/x"}, PageTexts(), context);
+  Check(!run.ok && run.problem == "argument 1: choose a folder for `finance` on this computer", "an unknown {path:name}: " + run.problem);
+  run = FillRunArguments({"{path:finance}/tool"}, PageTexts(), context);
+  Check(!run.ok && run.problem.rfind("the program: ", 0) == 0, "an unknown place for the program: " + run.problem);
+  CommandContext no_folders = context;
+  no_folders.downloads.clear();
+  no_folders.home.clear();
+  run = FillRunArguments({"/bin/echo", "{downloads}/x"}, PageTexts(), no_folders);
+  Check(!run.ok && run.problem == "argument 1: the folder this path starts with is not known on this computer", "a folder word this computer was not given: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "~/x"}, PageTexts(), no_folders);
+  Check(!run.ok, "~/ with no home folder: " + run.problem);
+  CommandContext bad_place = context;
+  bad_place.paths.push_back({"broken", "relative/dir"});
+  run = FillRunArguments({"/bin/echo", "{path:broken}/x"}, PageTexts(), bad_place);
+  Check(!run.ok, "a place whose value does not resolve is refused: " + run.problem);
+
+  // The program: a bare name is refused, scripts/<name> is fine when the config folder is known.
+  run = FillRunArguments({"gh", "x"}, PageTexts(), context);
+  Check(!run.ok && run.problem.rfind("the program: ", 0) == 0, "a bare program name is refused: " + run.problem);
+  CommandContext no_config = context;
+  no_config.config_folder.clear();
+  run = FillRunArguments({"scripts/note"}, PageTexts(), no_config);
+  Check(!run.ok, "scripts/<name> with no config folder is refused: " + run.problem);
+  run = FillRunArguments({"scripts/note"}, PageTexts(), context);
+  Check(run.ok && run.argv[0] == "scripts/note", "scripts/<name> is given as it is written: " + run.problem);
+
+  // A placeholder the run was not given a text for refuses it: it is never left in an argument.
+  RunTexts nothing;
+  run = FillRunArguments({"/bin/echo", "{url}"}, nothing, context);
+  Check(!run.ok && run.problem == "it needs the tab to show a web page" && run.argv.empty(), "no web page for {url}: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "{host}"}, nothing, context);
+  Check(!run.ok && run.problem == "it needs the tab to show a web page", "no web page for {host}");
+  run = FillRunArguments({"/bin/echo", "{query}"}, nothing, context);
+  Check(!run.ok && run.problem == "it needs text after its alias", "no text for {query}: " + run.problem);
+  run = FillRunArguments({"/bin/echo", "{title}"}, nothing, context);
+  Check(!run.ok, "no tab for {title}");
+  run = FillRunArguments({"/bin/echo", "{space}"}, nothing, context);
+  Check(!run.ok, "no Space for {space}");
+  run = FillRunArguments({"/bin/echo", "{date}"}, nothing, context);
+  Check(!run.ok, "no date");
+  run = FillRunArguments({"/bin/echo", "plain"}, nothing, context);
+  Check(run.ok && Join(run.argv) == "/bin/echo|plain", "a run with no placeholder needs no text");
+
+  // The limits: at most 32 arguments, each at most 4,096 bytes once filled.
+  std::vector<std::string> many(33, "x");
+  many[0] = "/bin/echo";
+  run = FillRunArguments(many, PageTexts(), context);
+  Check(!run.ok && run.problem.find("33 arguments") != std::string::npos, "33 arguments are refused: " + run.problem);
+  many.resize(32);
+  Check(FillRunArguments(many, PageTexts(), context).ok, "32 arguments are allowed");
+  RunTexts long_title = PageTexts();
+  long_title.title = std::string(4097, 't');
+  run = FillRunArguments({"/bin/echo", "{title}"}, long_title, context);
+  Check(!run.ok && run.problem.find("4096") != std::string::npos, "a filled argument over 4,096 bytes is refused: " + run.problem);
+  long_title.title = std::string(4096, 't');
+  Check(FillRunArguments({"/bin/echo", "{title}"}, long_title, context).ok, "4,096 bytes is allowed");
+  Check(!FillRunArguments({}, PageTexts(), context).ok, "no program is refused");
+
+  // A value that itself holds a placeholder or a brace is text, not scanned again.
+  RunTexts braces = PageTexts();
+  braces.title = "{url}{path:notes}{secret:X}";
+  run = FillRunArguments({"/bin/echo", "{title}"}, braces, context);
+  Check(run.ok && run.argv[1] == "{url}{path:notes}{secret:X}", "a value is not scanned again: " + run.problem);
+  // Windows has its own paths: a drive and a slash is a path there, not on a computer that is not Windows.
+  CommandContext windows = context;
+  windows.windows = true;
+  windows.home = "C:\\Users\\example";
+  windows.config_folder = "C:\\Users\\example\\AppData\\Roaming\\crescent";
+  run = FillRunArguments({"C:\\tools\\run.exe", "{title}"}, empty_title, windows);
+  Check(run.ok, "on Windows an ordinary argument is fine: " + run.problem);
+  empty_title.title = "C:\\x";
+  run = FillRunArguments({"C:\\tools\\run.exe", "{title}"}, empty_title, windows);
+  Check(!run.ok, "a title that is a drive path is refused on Windows: " + run.problem);
+}
+
+// An open path, and what an entry needs from this computer's places: the service reads commands.jsonc without them, so the browser asks now.
+void OpenPathsAndPlaces() {
+  g_section = "open paths and places";
+  const CommandContext context = RunContext();
+  FilledPath path = FillOpenPath("{path:notes}/today", context);
+  Check(path.ok && path.path == "/srv/home/Documents/Notes/today", "a place and a sub folder: " + path.problem + path.path);
+  path = FillOpenPath("~/Documents", context);
+  Check(path.ok && path.path == "/srv/home/Documents", "~/ is the home folder: " + path.problem + path.path);
+  path = FillOpenPath("{downloads}", context);
+  Check(path.ok && path.path == "/srv/home/Downloads", "a folder word: " + path.problem + path.path);
+  path = FillOpenPath("/Volumes/Work/Finance", context);
+  Check(path.ok && path.path == "/Volumes/Work/Finance", "a full path is as it is: " + path.problem);
+  path = FillOpenPath("{path:finance}", context);
+  Check(!path.ok && path.problem == "choose a folder for `finance` on this computer", "a place this computer does not have: " + path.problem);
+  CommandContext no_downloads = context;
+  no_downloads.downloads.clear();
+  path = FillOpenPath("{downloads}/x", no_downloads);
+  Check(!path.ok, "a folder this computer was not given: " + path.problem);
+  Check(!FillOpenPath("{title}", context).ok && !FillOpenPath("a/b", context).ok && !FillOpenPath("~/../x", context).ok, "a placeholder that is no place, a relative path and .. are refused");
+  // A place whose own value has `..` in it (local/paths.toml is a file the person writes) does not get through after it is filled.
+  CommandContext up = context;
+  up.paths.emplace_back("up", "/srv/home/Documents/../Secret");
+  path = FillOpenPath("{path:up}/x", up);
+  Check(!path.ok && path.path.empty(), "a place with .. in its value is refused when it is filled: " + path.problem + path.path);
+  up.paths.emplace_back("bell", "/srv/home/Documents/a\ab");
+  path = FillOpenPath("{path:bell}/x", up);
+  Check(!path.ok && path.path.empty(), "a place with a control character in its value is refused when it is filled: " + path.problem + path.path);
+
+  CommandsResolved r = Resolve(R"({"commands": [
+    {"id": "user.finance", "title": "Finance", "open": {"path": "{path:finance}"}},
+    {"id": "user.notes", "title": "Notes", "open": {"path": "{path:notes}"}},
+    {"id": "user.page", "title": "Page", "open": "https://e.com"},
+    {"id": "user.note", "title": "Note", "run": ["{path:tools}/note", "{path:finance}/x"]},
+    {"id": "user.note_ok", "title": "Note ok", "run": ["{path:tools}/note", "{path:notes}/x"]},
+    {"id": "user.chain", "title": "Chain", "steps": ["split.create", {"open": {"path": "{path:finance}"}}]},
+    {"id": "user.chain_run", "title": "Chain run", "steps": [{"run": ["{path:tools}/note", "{path:finance}/x"]}]},
+    {"id": "user.chain_named", "title": "Chain named", "steps": ["user.finance"]},
+    {"id": "user.chain_fine", "title": "Chain fine", "steps": ["split.create", "user.notes", {"run": ["/bin/echo"]}]}
+  ]})");
+  Check(r.entries.size() == 9, "nine entries read: " + Joined(r.warnings));
+  const auto problem = [&](const char* id) {
+    for (const CommandEntry& entry : r.entries) {
+      if (entry.id == id) return CommandPlaceProblem(entry, r.entries, context);
+    }
+    return std::string("missing");
+  };
+  Check(r.entries[0].inert, "the service's flag only says that the entry names a place");
+  CheckEq(problem("user.finance"), "choose a folder for `finance` on this computer", "an open path with an unknown place");
+  CheckEq(problem("user.notes"), "", "an open path with a place this computer has");
+  CheckEq(problem("user.page"), "", "a page names no place");
+  CheckEq(problem("user.note"), "choose a folder for `finance` on this computer", "a run with an unknown place in an argument, said without the argument's number");
+  CheckEq(problem("user.note_ok"), "", "a run whose places are there");
+  CheckEq(problem("user.chain"), "choose a folder for `finance` on this computer", "a chain's open step");
+  CheckEq(problem("user.chain_run"), "choose a folder for `finance` on this computer", "a chain's run step");
+  CheckEq(problem("user.chain_named"), "choose a folder for `finance` on this computer", "a chain's step that names an entry with an unknown place");
+  CheckEq(problem("user.chain_fine"), "", "a chain whose places are all there");
+  CommandContext no_places = context;
+  no_places.paths.clear();
+  CheckEq(CommandPlaceProblem(r.entries[1], r.entries, no_places), "choose a folder for `notes` on this computer", "the same entry with no local/paths.toml");
+
+  // Which entries start a program.
+  const auto runs = [&](const char* id) {
+    for (const CommandEntry& entry : r.entries) {
+      if (entry.id == id) return CommandRunsProgram(entry, r.entries);
+    }
+    return false;
+  };
+  Check(runs("user.note") && runs("user.chain_run") && runs("user.chain_fine"), "a run, a chain with a run step and a chain with a run step after others start a program");
+  Check(!runs("user.page") && !runs("user.finance") && !runs("user.chain") && !runs("user.chain_named"), "a page, an open path and chains of commands and opens do not");
+  CommandsResolved named = Resolve(R"({"commands": [
+    {"id": "user.note", "title": "Note", "run": ["/bin/echo"]},
+    {"id": "user.chain", "title": "Chain", "steps": ["user.note"]}
+  ]})");
+  Check(named.entries.size() == 2 && CommandRunsProgram(named.entries[1], named.entries), "a chain that names a run entry starts a program");
+}
+
+// What a private or guest window does not offer (0.7): an entry that would hand the page's address, host or title to a program or another page.
+void PrivateWindow() {
+  g_section = "private window";
+  CommandsResolved r = Resolve(R"({"commands": [
+    {"id": "user.page", "title": "Page", "url": "https://e.com/{url}", "aliases": ["p"]},
+    {"id": "user.note", "title": "Note", "run": ["/bin/echo", "{title}"]},
+    {"id": "user.host", "title": "Host", "run": ["/bin/echo", "{host}"]},
+    {"id": "user.plain", "title": "Plain", "run": ["/bin/echo", "{date}"]},
+    {"id": "user.q", "title": "Q", "run": ["/bin/echo", "{query}"], "aliases": ["q"]},
+    {"id": "user.open_url", "title": "Open url", "open": "https://e.com/{url}"},
+    {"id": "user.open_title", "title": "Open title", "open": "https://e.com/{title}"},
+    {"id": "user.open_plain", "title": "Open plain", "open": {"url": "https://e.com", "in": "split"}},
+    {"id": "user.chain_plain", "title": "Plain chain", "steps": ["split.create", {"open": "https://e.com"}, {"run": ["/bin/echo", "{date}"]}]},
+    {"id": "user.chain_step", "title": "Chain with a step", "steps": ["split.create", {"run": ["/bin/echo", "{url}"]}]},
+    {"id": "user.chain_open", "title": "Chain with an open", "steps": [{"open": "https://e.com/{title}"}]},
+    {"id": "user.chain_names", "title": "Chain that names one", "steps": ["user.note"]},
+    {"id": "user.chain_names_page", "title": "Chain that names a page", "steps": ["user.page", "user.plain"]}
+  ]})");
+  Check(r.entries.size() == 13, "all thirteen entries read: " + Joined(r.warnings));
+  const auto uses = [&](const char* id) {
+    for (const CommandEntry& entry : r.entries) {
+      if (entry.id == id) return CommandUsesPageText(entry, r.entries);
+    }
+    return false;
+  };
+  Check(!uses("user.page"), "a url entry works in a private window, {url} or not");
+  Check(uses("user.note") && uses("user.host"), "a run with {title} or {host} is not offered");
+  Check(!uses("user.plain") && !uses("user.q"), "a run with only {date} or {query} is");
+  Check(uses("user.open_url") && uses("user.open_title"), "an open with {url} or {title} is not offered");
+  Check(!uses("user.open_plain"), "an open with a place and no page text is");
+  Check(!uses("user.chain_plain"), "a chain of commands, a plain open and a plain run is");
+  Check(uses("user.chain_step") && uses("user.chain_open"), "a chain with a run or an open that uses the page is not offered");
+  Check(uses("user.chain_names"), "a chain that names a run that uses the page is not offered");
+  Check(!uses("user.chain_names_page"), "a chain that names a url entry and a plain run is");
+  CommandEntry stranger;
+  stranger.kind = CommandKind::kSteps;
+  CommandStep step;
+  step.command = "user.missing";
+  stranger.steps.push_back(step);
+  Check(!CommandUsesPageText(stranger, r.entries), "a step that names nothing adds nothing");
+}
+
 void KeyIds() {
   g_section = "key ids";
   CommandsResolved r = Resolve(R"({"commands": [
@@ -1123,11 +1394,10 @@ void KeyIds() {
     {"id": "user.chain", "title": "Chain", "steps": ["split.create"]},
     {"id": "user.note", "title": "Note", "run": ["/bin/echo"]}
   ]})");
-  Check(r.entries.size() == 4 && CommandRunsInBrowser(r.entries[0]) && !CommandRunsInBrowser(r.entries[1]) && !CommandRunsInBrowser(r.entries[2]) && !CommandRunsInBrowser(r.entries[3]),
-        "the browser runs a url entry and no other kind");
+  Check(r.entries.size() == 4 && CommandRunsInBrowser(r.entries[0]) && CommandRunsInBrowser(r.entries[1]) && CommandRunsInBrowser(r.entries[2]) && CommandRunsInBrowser(r.entries[3]),
+        "the browser runs every kind of entry");
   const CommandKeyIds ids = KeyIdsOf(r.entries);
-  Check(ids.runs == std::vector<std::string>({"user.page"}) && ids.waits == std::vector<std::string>({"user.open", "user.chain", "user.note"}),
-        "a key may name every entry, and runs only the url one");
+  Check(ids.runs == std::vector<std::string>({"user.page", "user.open", "user.chain", "user.note"}) && ids.waits.empty(), "a key may name every entry, and runs each one");
 }
 
 // Two files read as one (loader.h). The shared file is commands.jsonc, the local one is this computer's.
@@ -1269,6 +1539,9 @@ int main(int argc, char** argv) {
   Judging();
   Speed();
   PathArguments();
+  FillingARun();
+  OpenPathsAndPlaces();
+  PrivateWindow();
   PlaceholderWarnings();
   KeyIds();
   Combined();
