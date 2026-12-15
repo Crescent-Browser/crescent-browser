@@ -3637,7 +3637,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Label(card,
           u"Lets commands, command-bar providers and Live Folders in your config folder start programs you wrote or chose. A program starts only if you or root own it "
           u"and nobody else can change it or the file that names it, it is named in full (nothing is looked up on PATH), and it stops when its time is up. A "
-          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. Nothing uses this yet.",
+          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. Only Live Folders use this so far.",
           true);
 #if BUILDFLAG(IS_WIN)
     Label(card, u"Programs run on macOS and Linux for now.", true);
