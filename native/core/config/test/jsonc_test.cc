@@ -368,6 +368,59 @@ void Other() {
   Check(r.value.Find("commands") && r.value.Find("commands")->IsArray() && r.value.Find("commands")->size() == 0, "an empty commands list");
 }
 
+// ParseOptions::json_array_root: a program's answer may be one list. Off (the default, and commands.jsonc), a top-level list is refused as it always was.
+void ArrayRoot() {
+  g_section = "array root";
+  ParseOptions array_root;
+  array_root.json_array_root = true;
+  const std::string list = R"([{"title": "One", "url": "https://example.com/1"}, {"url": "https://example.com/2"},])";
+
+  // Off: refused, where it always was, with the message it always had.
+  Bad(list, 1, 1, "one { } object, but it starts with \"[\"", "a list is refused by default");
+  Bad("// c\n  [1]", 2, 3, "one { } object", "the place of the refusal is the list's");
+  ParseResult off = ParseJsonc(list, ParseOptions());
+  Check(!off.ok && off.error.message.find("[ ] list") == std::string::npos, "the default message does not offer a list");
+
+  // On: the value is the array itself.
+  ParseResult on = ParseJsonc(list, array_root);
+  Check(on.ok && on.value.IsArray() && on.value.size() == 2, "a list is read as a list: " + on.error.message);
+  Check(on.ok && on.value.item(0).IsTable() && on.value.item(0).GetString({"title"}) == "One" && on.value.item(1).GetString({"url"}) == "https://example.com/2", "its items are the objects");
+  on = ParseJsonc("[]", array_root);
+  Check(on.ok && on.value.IsArray() && on.value.size() == 0, "an empty list is an empty array, not an empty object");
+  on = ParseJsonc("\xEF\xBB\xBF /* a */ [1, null, 3] // end\n", array_root);
+  Check(on.ok && on.value.IsArray() && on.value.size() == 3 && on.value.item(1).IsNull(), "a BOM, comments and a null item are read as in an object");
+
+  // On: an object is still an object, and nothing else about the parser changed.
+  on = ParseJsonc(R"({"items": [1, 2]})", array_root);
+  Check(on.ok && on.value.IsTable() && on.value.Find("items") && on.value.Find("items")->size() == 2, "an object still reads");
+  on = ParseJsonc("", array_root);
+  Check(on.ok && on.value.IsTable() && on.value.size() == 0, "an empty text is still an empty object");
+  on = ParseJsonc("  // only a comment\n", array_root);
+  Check(on.ok && on.value.IsTable() && on.value.size() == 0, "only comments is still an empty object");
+  Check(!ParseJsonc("42", array_root).ok && !ParseJsonc("\"x\"", array_root).ok && !ParseJsonc("null", array_root).ok, "a bare value is refused");
+  ParseResult text = ParseJsonc("42", array_root);
+  Check(!text.ok && text.error.message.find("{ } object or one [ ] list") != std::string::npos, "and the message offers both: " + text.error.message);
+  Check(!ParseJsonc("[1, 2] 3", array_root).ok, "a second value after the list is refused");
+  ParseResult trailing = ParseJsonc("[1]\n  x", array_root);
+  Check(!trailing.ok && trailing.error.line == 2 && trailing.error.column == 3 && trailing.error.message.find("after the closing") != std::string::npos, "text after the list is refused where it is");
+  Check(!ParseJsonc("[1, 2", array_root).ok && !ParseJsonc("[1 2]", array_root).ok, "an unclosed list and a missing comma are refused");
+
+  // On: the limits still hold for a list.
+  std::string nested;
+  for (int i = 0; i < 64; ++i) nested += "[";
+  nested += "1";
+  for (int i = 0; i < 64; ++i) nested += "]";
+  Check(ParseJsonc(nested, array_root).ok, "64 levels of list are fine");
+  Check(!ParseJsonc("[" + nested, array_root).ok, "65 are refused");
+  ParseOptions few = array_root;
+  few.max_values = 3;
+  Check(ParseJsonc("[1, 2, 3]", few).ok && !ParseJsonc("[1, 2, 3, 4]", few).ok, "max_values counts the items of a list (the list itself is the root)");
+  ParseOptions small = array_root;
+  small.max_bytes = 8;
+  Check(ParseJsonc("[1, 2]", small).ok && !ParseJsonc("[1, 2, 3, 4]", small).ok, "max_bytes holds for a list");
+  Check(!ParseJsonc("[\"\xFF\"]", array_root).ok, "invalid UTF-8 inside a list is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -385,6 +438,7 @@ int main() {
   Limits();
   Values();
   Other();
+  ArrayRoot();
   std::printf("jsonc_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

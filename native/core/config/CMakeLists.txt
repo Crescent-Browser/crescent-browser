@@ -127,3 +127,17 @@ add_executable(crescent_config_menus_test ${CMAKE_CURRENT_SOURCE_DIR}/test/menus
 target_link_libraries(crescent_config_menus_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_menus_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_menus COMMAND crescent_config_menus_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/menus.toml)
+
+# live-folders.toml and what a person's program prints for a Live Folder (v0.2 step 3, PR 3.8): the entry's keys and their limits, both JSON shapes, every kind of bad item, the
+# empty list against a failure, the retry and failure-mark rules, what an answer changes in a folder, and the liveFolders part of config-status.json. The argument is the
+# shipped default file, which the test parses.
+add_executable(crescent_config_live_folders_test ${CMAKE_CURRENT_SOURCE_DIR}/test/live_folders_map_test.cc)
+target_link_libraries(crescent_config_live_folders_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_live_folders_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_live_folders COMMAND crescent_config_live_folders_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/live-folders.toml)
+
+# "10m", "2h": the length of time a file may name (v0.2 step 3, PR 3.8).
+add_executable(crescent_config_durations_test ${CMAKE_CURRENT_SOURCE_DIR}/test/durations_test.cc)
+target_link_libraries(crescent_config_durations_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_durations_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_durations COMMAND crescent_config_durations_test)

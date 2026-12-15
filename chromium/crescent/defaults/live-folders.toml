@@ -1,0 +1,52 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for live-folders.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own Live Folders
+# go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# A Live Folder is a folder in the sidebar that one of your own programs fills. Crescent runs the program now and then; the program prints a list of pages as JSON, and the
+# folder shows them as tabs that are not loaded until you open one. Nothing here runs until you write a table of your own and turn on Run my programs in Settings > Advanced.
+#
+# Updates keep your changes, Settings never writes live-folders.toml, and a mistake in it never stops the browser. A table that is wrong is ignored on its own (every other
+# table still applies) and the problem is listed in Settings > Advanced and in config-status.json, which also says when each folder last ran and how many items it got.
+# A mistake in the file's writing itself (a bracket or a quote that is not closed) is different: the file cannot be read at all, Settings > Advanced says which line, and
+# Crescent keeps the last folders that read cleanly until the file is fixed (after a restart, there are none until then).
+#
+# Every table is called live.<id>; the id is the table's name: a-z, 0-9, _ and -, starting with a letter or a digit, at most 48 bytes (live.review).
+#
+#   name       the folder's name, 1 to 200 bytes on one line. Crescent makes the folder with this name the first time the Space is there. Rename it freely afterwards.
+#   space      the name of a Space in the Profile, as Spaces shows it. Capital letters and accents do not matter. No such Space: the table waits, and says so.
+#   profile    optional. The name of one Profile, as Profiles shows it. Without it, every Profile that has the Space gets the folder.
+#   run        the program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your config folder's
+#              scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.
+#   every      optional. How often, as a number and a unit: 5m to 24h ("10m", "2h"). Default 30m. After a failure it tries again after 5, 10 and 20 minutes, never later than this.
+#   max_items  optional. How many items the folder holds, 1 to 50. Default 25.
+#
+# The program prints JSON on its standard output, at most 256 KiB, in either shape:
+#
+#   [ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" } ]
+#   { "items": [ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" } ] }
+#
+# `url` is needed (http or https, at most 2,048 bytes, no user name or password). `title` is optional: the site's name is shown without one. Print a stable address for an
+# item: the folder keeps an item you opened or closed by its address, so an address that changes each time makes new items every time. An empty list empties the folder; a
+# program that fails, times out or prints something else leaves the folder as it was and puts a warning mark on it. The program runs for at most 30 seconds.
+# The items are not sent to your other computers or your phone. Each computer runs the program itself.
+#
+# A local/live-folders.toml in the config folder is laid over this file by id, for the folders that belong to one computer. Crescent reads it today in `crescent config check`;
+# the browser itself does not read local/ files yet.
+#
+# Each line below is a comment that shows what a Live Folder looks like.
+
+# [live.review]
+# name = "Review"
+# space = "Work"
+# run = ["scripts/prs-to-review"]
+# every = "10m"
+
+# scripts/prs-to-review could be:
+#
+#   #!/bin/sh
+#   gh search prs --review-requested=@me --state=open --json title,url
+#
+# `gh search prs --json title,url` prints exactly the first shape.

@@ -105,6 +105,8 @@ struct ParseOptions {
   int max_depth = 64;           // nesting cap for arrays, inline tables, tables and dotted keys
   size_t max_values = 100000;   // how many values (every string, number, list, table and section) the file may hold; more is a parse error, so a small file of
                                 // millions of tiny items cannot take the memory of the browser
+  bool json_array_root = false; // ParseJsonc only: the top level may also be one [ ] list, and the result is then that list. Off, a top-level list is refused, as it
+                                // is in commands.jsonc. The TOML parser ignores it. Nothing else in either parser changes
 };
 
 struct ParseResult {

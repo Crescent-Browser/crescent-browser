@@ -1,0 +1,175 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// live-folders.toml (v0.2 step 3, PR 3.8): Live Folders that a person's own program fills. The portable half: reading the `[live.<id>]` tables, reading what the program
+// prints, what an answer does to a folder, and the words the folder says when a run fails. The browser half (chromium/crescent/live_folders.cc,
+// live_folder_file_entries.cc, folder_views.cc) starts the program, keeps the folder and draws it. Design: docs/plans/v0.2/files-and-rules.md, (d) Live Folders from a script.
+//
+//   [live.review]
+//   name = "Review"                    # the folder's name when Crescent makes it
+//   space = "Work"                     # a Space's name in the Profile
+//   profile = "Personal"               # optional: only this Profile (its name as Profiles shows it); without it, every Profile that has the Space
+//   run = ["scripts/prs-to-review"]    # the program and its arguments: no shell, no placeholders in the arguments
+//   every = "10m"                      # 5m to 24h; default 30m
+//   max_items = 25                     # 1 to 50; default 25
+//
+// The id is the table's name ([a-z0-9][a-z0-9_-]{0,47}, entry_id.h). `name`, `space` and `run` are needed. A table that is wrong in any way (a key that does not exist, a
+// value of the wrong type, a name that is empty, a program that is not named in full, an `every` out of range) is ignored on its own, with one warning
+// ("live.review: every must be from 5m to 24h"; the status line and Settings put "live-folders.toml: " in front), and every other table still applies. The file as a whole never
+// fails. At most kMaxLiveFolders tables are read. local/live-folders.toml is laid over the shared file by id (OverlayEntries, "live": a local table replaces the shared one with
+// the same id as a whole).
+//
+// The program prints JSON, at most 256 KiB, in either shape (ReadLiveItems):
+//
+//   [ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" }, ... ]
+//   { "items": [ { "title": "...", "url": "..." }, ... ] }
+//
+// `url` is needed: http or https, at most 2,048 bytes, no user name or password, no space or control character. `title` is optional (the browser then shows the site's name):
+// a title that is not text is ignored, line breaks become spaces, and it is cut at 300 bytes. Other keys are ignored. An item of another shape is dropped and counted. The first
+// item with an address wins. An empty list is an answer: the folder empties. Anything that is not one of the two shapes is not an answer (a failure): the folder keeps its items.
+// What the program printed is read with the JSONC reader, so a comment or a trailing comma does no harm.
+//
+// Pure, C++20, standard library only, no exceptions, no file I/O.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "native/core/config/commands_map.h"
+#include "native/core/config/entry_id.h"
+#include "native/core/config/toml.h"
+
+namespace crescent::config {
+
+// The file this reads (loader.h's kKnownFiles has it too).
+inline constexpr char kLiveFoldersFileName[] = "live-folders.toml";
+
+inline constexpr size_t kMaxLiveFolders = 50;
+inline constexpr size_t kMaxLiveFoldersWarnings = 20;
+inline constexpr size_t kMaxLiveFolderNameBytes = 200;
+inline constexpr size_t kMaxLiveSpaceNameBytes = 768;  // as `space` in commands.jsonc
+inline constexpr int64_t kMinLiveEverySeconds = 5 * 60;
+inline constexpr int64_t kMaxLiveEverySeconds = 24 * 60 * 60;
+inline constexpr int64_t kDefaultLiveEverySeconds = 30 * 60;
+inline constexpr size_t kMinLiveItems = 1;
+inline constexpr size_t kMaxLiveItems = 50;
+inline constexpr size_t kDefaultLiveItems = 25;
+inline constexpr size_t kMaxLiveItemUrlBytes = 2048;
+inline constexpr size_t kMaxLiveItemTitleBytes = 300;
+// What a program may print (ProgramLimits::keep_bytes of a Live Folder; more is a failure of the run, never read).
+inline constexpr size_t kMaxLiveOutputBytes = 256 * 1024;
+inline constexpr char kLiveEntryKeys[] = "name, space, profile, run, every and max_items";
+
+// One `[live.<id>]` table that reads cleanly.
+struct LiveFolderEntry {
+  std::string id;
+  std::string name;     // the folder's name when Crescent makes it, trimmed
+  std::string space;    // a Space's name, trimmed, as written
+  std::string profile;  // a Profile's name, trimmed, as written; empty: every Profile
+  std::vector<std::string> argv;  // the program and its arguments, as written; argv[0] is scripts/<name>, ~/..., a place or a full path
+  int64_t every_seconds = kDefaultLiveEverySeconds;
+  size_t max_items = kDefaultLiveItems;
+  bool local_only = false;  // the program is a full path: it works on this computer only
+  bool inert = false;       // the program is {path:name} and this computer has no such place: the entry waits (it is not a mistake)
+  std::string inert_code;   // kInertNoPath when inert, else empty
+  std::string status;       // for an inert entry: "choose a folder for `finance` on this computer"
+  bool operator==(const LiveFolderEntry&) const = default;
+};
+
+struct LiveFoldersResolved {
+  std::vector<LiveFolderEntry> entries;  // the tables that read cleanly, in the file's order, at most kMaxLiveFolders
+  std::vector<std::string> warnings;     // one line per problem, in the order the file is read, at most kMaxLiveFoldersWarnings
+  size_t more_warnings = 0;              // how many more problems there were than are listed
+  const LiveFolderEntry* Find(std::string_view id) const;
+  bool operator==(const LiveFoldersResolved&) const = default;
+};
+
+// Reads the merged live-folders.toml (the shipped default overlaid by the person's file; local/live-folders.toml already laid over it where the caller reads it). Never
+// fails. `context` is the one commands.jsonc reads its programs with: without it a {path:name} is inert with no warning, and with `check_places` it is a warning too.
+LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext* context = nullptr);
+
+// ---- What a program prints ----
+
+struct LiveItem {
+  std::string url;    // trimmed, http or https, as written
+  std::string title;  // cleaned and cut; empty when the program gave none
+  bool operator==(const LiveItem&) const = default;
+};
+
+// The items of `root` (a parsed answer, JSONC with a list allowed at the top): the first `max_items` that are good, in the program's order. A top level that is a list, or an
+// object whose `items` is a list, is the shape; none for anything else (not an answer: a failure). An empty list is an empty vector (an empty folder). A bad item (not an object, no
+// text `url`, an address that is not allowed) is dropped and counted in `*skipped` (when given); so is an item whose address an earlier one has not: those are not bad, and are not counted.
+std::optional<std::vector<LiveItem>> ReadLiveItems(const Value& root, size_t max_items, size_t* skipped = nullptr);
+
+// Whether `url` is an address a Live Folder item may have, and the address as it is kept (the text trimmed). The same rule ReadLiveItems applies.
+bool IsLiveItemUrl(std::string_view url, std::string* kept = nullptr);
+
+// A program's whole output: parsed (at most kMaxLiveOutputBytes) and read. !ok is a failure and says why in `problem`: "printed text that is not JSON (line 1, column 5: ...)" or
+// "printed JSON that is not a list of items".
+struct LiveOutput {
+  bool ok = false;
+  std::vector<LiveItem> items;
+  size_t skipped = 0;
+  std::string problem;
+};
+LiveOutput ReadLiveOutput(std::string_view text, size_t max_items);
+
+// ---- Time ----
+
+// How long after a failure the folder tries again, in seconds: the first three failures in a row wait 5, 10 and 20 minutes, the fourth and later wait `every_seconds`; none
+// waits longer than `every_seconds`. `failures_before` is how many failures in a row came before this one (0 for the first).
+int64_t LiveRetrySeconds(int failures_before, int64_t every_seconds);
+
+// ---- The failure mark ----
+
+// A folder's header shows a small warning mark after the first failure of a folder that never loaded, or the third failure in a row. It goes with the next success.
+bool ShowsLiveFailureMark(bool ever_loaded, int failures_in_a_row);
+
+struct LiveFailure {
+  std::string folder;   // the folder's name as it is shown
+  std::string program;  // argv[0] as written; empty when no program was named
+  std::string what;     // how it went wrong: "exited with 1", "timed out", "printed more than 256 KiB", or the sentence of LiveOutput::problem, or why it never started
+  bool started = true;  // false: the program never started, and `what` is the reason ("Turn on Run my programs in Settings > Advanced")
+  std::string at;       // when, as a person reads a time: "10:42"
+  std::string updated;  // when the folder last took an answer, the same way; empty when it never has
+};
+// "Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10." The first sentence has "<program> <what> at <time>" for a run and "<what>" for a program that was
+// never started; the second is left out for a folder that never loaded.
+std::string LiveFailureText(const LiveFailure& failure);
+
+// ---- What an answer does to a folder ----
+
+// An item a folder holds, as its record keeps it (live_items): the identity of the pin that stands for it, its address and its title.
+struct LiveStoredItem {
+  std::string identity;
+  std::string url;
+  std::string title;
+  bool operator==(const LiveStoredItem&) const = default;
+};
+
+struct LivePlan {
+  // What the folder holds after this answer, in the program's order: the items already stored that are still listed (with the program's latest title) and the new ones.
+  std::vector<LiveStoredItem> items;
+  // The new ones: they become unloaded pins in every window. An item the person closed is still stored, so it is never here again.
+  std::vector<LiveStoredItem> added;
+  // The stored items that are not listed any more, by identity: they close in every window.
+  std::vector<std::string> removed;
+  // The stored items that are still listed with another title than the one stored: an item that is not open takes it.
+  std::vector<LiveStoredItem> retitled;
+  // How many new items were left out because the person's own pins in the folder hold the address already.
+  size_t own = 0;
+  bool operator==(const LivePlan&) const = default;
+};
+
+// `stored` is what the record held, `answer` the program's items with their addresses and titles already in the form the browser shows (address as the browser writes it,
+// the site's name for a missing title), `own_urls` the addresses of the person's own pins in the folder (pins that are not one of `stored`). A stored item keeps its identity
+// whatever the folder's id is now; a new one takes `identity_for(url)`. In one answer the first item with an address wins, and so does the first with an identity.
+LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::vector<LiveItem>& answer, const std::set<std::string>& own_urls,
+                        const std::function<std::string(const std::string& url)>& identity_for);
+
+}  // namespace crescent::config
