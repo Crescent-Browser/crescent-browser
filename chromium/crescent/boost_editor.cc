@@ -519,7 +519,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     const boost::Boost result = *stored;
     std::u16string problem;
     if (!boost::IsValid(result)) problem = u"Not saved: that change is not allowed.";
-    else if (!boost::FitsBudget(list)) problem = base::UTF8ToUTF16(boost::kBudgetMessage);
+    else if (!boost::FitsBudget(list)) problem = base::UTF8ToUTF16(std::string_view(boost::kBudgetMessage));
     if (problem.empty()) {
       base::AutoReset<bool> writing(&writing_, true);
       if (!boost::WriteBoosts(prefs, list)) problem = u"Not saved.";
