@@ -149,6 +149,14 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
 // drop in the sidebar does: before `before` (an item of `list`; empty: at the end), or first with `first`. False when it was not moved (it is not there any more, a rule orders the folder).
 bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab, const std::string& folder,
                    const std::string& from_list, const std::string& list, const std::string& before, bool first);
+// `browser` shows a Space that `left` (tabs of this window) just left: when one of them was in front, the nearest tab of the Space the window shows takes its place (a sleeping one
+// does not), or a new tab does; the window keeps showing its Space.
+void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left);
+// A pin (not a split view's) of `window` goes to Space `to_space` of its Profile at a place in it (`list` and `before` or `first`, as PlaceSpaceRow), without the window moving to that
+// Space: the Spaces page stays open. Its Space and folder are set as Move to Space sets them (so sync sees a move), it goes beside its new neighbours, and a window that had it in
+// front shows another tab of the Space it left. What to tell the person when it was not moved; empty when it was.
+std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
+                                const std::string& before, bool first);
 // The same in every window: a Space's look changed (previewed in the theme editor, saved, or the Profile's theme changed), and the cards of the Spaces page paint with it.
 void RefreshAllLibrarySpaces();
 // Whether `view` is the Library's panel or inside it: a sideways scroll there

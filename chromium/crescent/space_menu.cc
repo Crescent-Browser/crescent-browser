@@ -1492,6 +1492,274 @@ bool DeleteFolderNow(Profile* profile, const std::string& id) {
   return true;
 }
 
+
+// ------------------------------------------- Rows moved on the Spaces page --
+
+namespace {
+std::string NewFolderId() { return base::Uuid::GenerateRandomV4().AsLowercaseString(); }
+
+// The open pins of a Profile with these identities, in every window: what a move closes where it leaves (the window's copy of a pin is closed with it).
+std::vector<base::WeakPtr<content::WebContents>> PinCopies(Profile* profile, const std::set<std::string>& identities) {
+  std::vector<base::WeakPtr<content::WebContents>> out;
+  for (auto* browser : ProfileWindows(profile))
+    for (auto* tab : *browser->GetTabStripModel())
+      if (tab->IsPinned() && identities.contains(TabArchiveIdentity(tab->GetContents()))) out.push_back(tab->GetContents()->GetWeakPtr());
+  return out;
+}
+
+// An open pin as another Profile is given it (what a move to another Profile carries: its address without a user name or password, its title, name and emoji). Nothing for a page
+// that cannot be carried (an address a pin may not hold).
+std::optional<SpaceTabSpec> CarriedPin(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab->GetContents();
+  const GURL saved = SavedURL(contents);
+  const GURL url = saved.is_valid() ? saved : contents->GetVisibleURL();
+  if (PageInAMove(/*pinned=*/true, url.SchemeIsHTTPOrHTTPS(), IsSavablePinURL(url)) != MovePage::kCarried) return std::nullopt;
+  SpaceTabSpec spec;
+  spec.identity = TabArchiveIdentity(contents);
+  spec.url = DisplaySpec(url);
+  spec.title = base::UTF16ToUTF8(contents->GetTitle());
+  spec.pinned = true;
+  spec.name = PinName(contents);
+  spec.emoji = PinEmoji(contents);
+  return spec;
+}
+}  // namespace
+
+std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::string& folder, const std::string& to_space, const std::string& list,
+                                   const std::string& before, bool first) {
+  if (!window) return u"There is no window of this Profile to move it with.";
+  Profile* profile = window->GetProfile();
+  if (!CanEditSpaces(profile) || !CanUseSpaces(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* prefs = profile->GetPrefs();
+  const base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
+  const base::DictValue stored = prefs->GetDict(kSidebarFoldersPref).Clone();
+  const base::DictValue* record = FindSidebarFolder(stored, folder);
+  if (!record || !HasRealSpaceID(registry, to_space)) return u"That folder is not there any more.";
+  const std::string from_space = *record->FindString("space_id");
+  if (from_space == to_space) return u"That folder is already in this Space.";
+  if (!list.empty() && !IsFolderInSpace(stored, registry, list, to_space)) return u"That folder is not there any more.";
+  if (!FolderSubtreeFitsUnder(stored, folder, list, stored)) return u"Folders can't nest that deep";
+  if (ImportedPinsBeingMade(profile)) return u"An import is still running. Nothing was changed; try again when it has finished.";
+  auto contents = CollectFolder(profile, folder);
+  if (!contents) return u"That folder can't be moved.";
+  const std::vector<std::string> subtree_ids = FolderSubtreeIds(stored, folder);
+  const std::set<std::string> subtree(subtree_ids.begin(), subtree_ids.end());
+  // The import's records must be able to follow before anything changes: the pins it has not made yet become pins here, and its folders are marked as made natively.
+  if (const auto& library = prefs->GetDict(kImportedLibraryPref); !library.empty() && !IsValidImportedLibrary(library))
+    return u"Its imported pages could not be moved, so nothing was changed.";
+  // Imported pins not made yet, and pins no window holds, become pins of this Space first, so that they move with the others (as Delete Space's Move does).
+  TablessPins pending = PendingAsPins(profile, contents->pending_pins);
+  const TablessPins retained = CollectTablessPins(profile, "", contents->folders, {});
+  const std::set<std::string> created = pending.imported;
+  // The folders get new ids in the Space they go to (MoveSpaceFoldersInto says why); the old ones stay until every pin has moved, so the folder is whole if a move fails.
+  const auto copy = CopyFolderSubtree(stored, folder, to_space, list, NewFolderId);
+  if (!copy) return u"Its folders could not be moved, so nothing was changed.";
+  {
+    auto staged = stored.Clone();
+    for (const auto& value : copy->records) staged.FindList("folders")->Append(value.Clone());
+    if (!IsValidSidebarFolders(staged, registry)) return u"Its folders could not be moved, so nothing was changed.";
+    prefs->SetDict(kSidebarFoldersPref, std::move(staged));
+  }
+  MakeTablessPins(window, retained, from_space);
+  MakeTablessPins(window, pending, from_space);
+  // Each pin keeps its identity and when it joined its folder (the "Oldest added first" and "Newest" rules); SetTabSpace forgets both, so they are read first.
+  size_t not_moved = 0;
+  PauseSpaceRefresh(true);
+  for (auto* browser : ProfileWindows(profile)) {
+    std::vector<tabs::TabInterface*> moved;
+    for (auto* tab : *browser->GetTabStripModel())
+      if (tab->IsPinned() && subtree.contains(TabFolder(tab->GetContents()))) moved.push_back(tab);
+    for (auto* tab : moved) {
+      content::WebContents* page = tab->GetContents();
+      const PinFields before_fields = GetPinFields(page);
+      const std::string now_in = copy->renamed.at(before_fields.folder);
+      SetTabSpace(page, to_space);
+      SetTabFolder(page, now_in);
+      PinFields now = GetPinFields(page);
+      now.added_ms = before_fields.added_ms;
+      ApplyPinFields(page, now);
+      if (TabSpace(page) != to_space || TabFolder(page) != now_in) ++not_moved;
+    }
+  }
+  PauseSpaceRefresh(false);
+  {
+    // Pins made from the Profile's kept records and the import's pending pages must be tabs now, in a window; one that is not is a move that was not made.
+    const std::set<std::string> open = OpenIdentities(profile);
+    for (const SpaceTabSpec& spec : retained.specs) not_moved += open.contains(spec.identity) ? 0 : 1;
+    for (const SpaceTabSpec& spec : pending.specs) not_moved += open.contains(spec.identity) ? 0 : 1;
+    // A split view that could not be rebuilt as one native split (a pane another window holds) is a move not made, though both of its pages are open.
+    not_moved += SplitsNotJoinedNow(profile, retained) + SplitsNotJoinedNow(profile, pending);
+  }
+  for (auto* browser : ProfileWindows(profile))
+    for (auto* tab : *browser->GetTabStripModel())
+      if (tab->IsPinned() && subtree.contains(TabFolder(tab->GetContents()))) ++not_moved;
+  // A window that had one of the moved pins in front shows another tab of the Space it left: the Spaces page stays open and the window stays where it was.
+  for (auto* browser : ProfileWindows(profile)) {
+    tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+    if (active && active->IsPinned() && TabSpace(active->GetContents()) == to_space && ActiveSpace(browser) == from_space) KeepSpaceTabInFront(browser, {active});
+  }
+  if (!MayRemoveSourceSpace(not_moved)) {
+    // The folder goes only when every pin moved: it stays, with whatever did not move; what moved is in the new folders.
+    RefreshAll();
+    return u"Some of its tabs could not be moved, so the folder was kept with what is left in it.";
+  }
+  {
+    // Only the pins that really are tabs now, and the split views that really were joined, are marked as made; the import's folders of the old ones are made natively.
+    const std::set<std::string> open = OpenIdentities(profile);
+    std::set<std::string> made = ImportedPinsToMarkMade(created, open);
+    made.insert(subtree.begin(), subtree.end());
+    made.insert(pending.split_nodes.begin(), pending.split_nodes.end());
+    const std::set<std::string> joined = JoinedSplitNodes(profile, pending);
+    made.insert(joined.begin(), joined.end());
+    auto library = prefs->GetDict(kImportedLibraryPref).Clone();
+    if (MarkImportedMaterialized(library, made)) prefs->SetDict(kImportedLibraryPref, std::move(library));
+  }
+  {
+    // The old folders go (the pins in them have moved).
+    auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    if (DeleteSidebarFolder(folders, registry, folder)) prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  }
+  ForgetRetainedPins(profile, "", subtree);
+  PlaceSpaceRow(window, to_space, nullptr, copy->root, list, list, before, first);
+  RefreshAll();
+  return std::u16string();
+}
+
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first) {
+  if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
+  Profile* source = from->GetProfile();
+  Profile* target = to->GetProfile();
+  if (!CanEditSpaces(source) || !CanEditSpaces(target) || !CanUseSpaces(to)) return u"The Spaces of one of the Profiles can't be changed right now.";
+  auto* source_prefs = source->GetPrefs();
+  auto* target_prefs = target->GetPrefs();
+  const base::DictValue target_registry = target_prefs->GetDict(kWorkspaceRegistryPref).Clone();
+  const base::DictValue target_folders = target_prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (!HasRealSpaceID(target_registry, to_space)) return u"That Space is not there any more.";
+  if (!list.empty() && !IsFolderInSpace(target_folders, target_registry, list, to_space)) return u"That folder is not there any more.";
+  if (ImportedPinsBeingMade(source) || ImportedPinsBeingMade(target)) return u"An import is still running. Nothing was changed; try again when it has finished.";
+  std::vector<SpaceTabSpec> specs;              // what the other Profile is given
+  std::vector<base::WeakPtr<content::WebContents>> closing;  // the open pins here that go
+  std::set<std::string> carried;                // their identities
+  std::set<std::string> forgotten;              // the import's pending pages that leave with the folder (carried or blank)
+  std::set<std::string> source_folders_gone;    // the folders that leave (with `folder`)
+  std::optional<FolderSubtreeCopy> copy;
+  std::string root_in_target;
+  if (!is_folder) {
+    tabs::TabInterface* page = tab.get();
+    if (!page || page->GetBrowserWindowInterface() != from || !page->IsPinned() || page->IsSplit() || IsFavorite(page->GetContents()) ||
+        from->GetTabStripModel()->GetIndexOfTab(page) == TabStripModel::kNoTab)
+      return u"That tab is not there any more.";
+    auto spec = CarriedPin(page);
+    if (!spec) return u"That page can't move to another Profile.";
+    if (OpenIdentities(target).contains(spec->identity)) return u"That page is already in that Profile.";
+    spec->folder = list;
+    spec->added_ms = list.empty() ? 0 : NowMs();
+    carried.insert(spec->identity);
+    specs.push_back(std::move(*spec));
+    closing = PinCopies(source, carried);
+  } else {
+    const base::DictValue source_folders = source_prefs->GetDict(kSidebarFoldersPref).Clone();
+    if (!FindSidebarFolder(source_folders, folder)) return u"That folder is not there any more.";
+    if (!FolderSubtreeFitsUnder(source_folders, folder, list, target_folders)) return u"Folders can't nest that deep";
+    auto contents = CollectFolder(source, folder);
+    if (!contents) return u"That folder can't be moved.";
+    copy = CopyFolderSubtree(source_folders, folder, to_space, list, NewFolderId);
+    if (!copy) return u"Its folders could not be moved, so nothing was changed.";
+    source_folders_gone = contents->folders;
+    const std::set<std::string> open_there = OpenIdentities(target);
+    // The open pins, once each (every window of the Profile holds a copy), in the strip's order.
+    for (const auto& weak : contents->tabs) {
+      auto* page = weak ? tabs::TabInterface::MaybeGetFromContents(weak.get()) : nullptr;
+      if (!page) continue;
+      if (page->IsSplit()) return u"A folder with a split view can't move to another Profile yet.";
+      closing.push_back(weak);
+      const std::string identity = TabArchiveIdentity(weak.get());
+      if (!carried.insert(identity).second) continue;
+      auto spec = CarriedPin(page);
+      if (!spec) return u"One of its pages can't move to another Profile.";
+      if (open_there.contains(identity)) return u"One of its pages is already in that Profile.";
+      spec->folder = copy->renamed.at(TabFolder(weak.get()));
+      spec->added_ms = PinAddedMs(weak.get());
+      spec->snooze_until_ms = SnoozeUntil(weak.get());
+      specs.push_back(std::move(*spec));
+    }
+    // Pins no window holds (the Profile keeps them for a closed window), and imported pins not made yet: carried as they are.
+    const TablessPins retained = CollectTablessPins(source, "", contents->folders, {});
+    if (!retained.splits.empty() || !PendingAsPins(source, contents->pending_pins).splits.empty()) return u"A folder with a split view can't move to another Profile yet.";
+    for (SpaceTabSpec spec : retained.specs) {
+      if (!IsSavablePinURL(GURL(spec.url))) return u"One of its pages can't move to another Profile.";
+      spec.folder = copy->renamed.at(spec.folder);
+      specs.push_back(std::move(spec));
+    }
+    for (const ImportedPin& pin : contents->pending_pins) {
+      forgotten.insert(pin.id);
+      if (contents->blank.contains(pin.id)) continue;  // a blank page: nothing to keep
+      if (!IsSavablePinURL(GURL(pin.url))) return u"One of its pages can't move to another Profile.";
+      specs.push_back({pin.id, pin.url, pin.title, copy->renamed.at(pin.folder_id), base::UTF8ToUTF16(pin.custom_name), base::UTF8ToUTF16(pin.emoji), true});
+    }
+    // The new folders exist in the other Profile before any pin is made in one.
+    auto staged = target_folders.Clone();
+    if (staged.empty()) {
+      staged.Set("version", 1);
+      staged.Set("folders", base::ListValue());
+    }
+    for (const auto& value : copy->records) staged.FindList("folders")->Append(value.Clone());
+    if (!IsValidSidebarFolders(staged, target_registry)) return u"Its folders could not be moved, so nothing was changed.";
+    target_prefs->SetDict(kSidebarFoldersPref, std::move(staged));
+    root_in_target = copy->root;
+  }
+  // Made in the other Profile: unloaded pins, at the end of its pins (the place is given below). Its pages load with that Profile's sign-ins: no cookie or site data moves.
+  AddUnloadedSpaceTabs(to, specs, to_space);
+  const auto take_back = [&](const char16_t* why) {
+    // Nothing arrived whole: what did is closed again and the new folders go, and this Profile keeps all it had.
+    std::set<std::string> identities;
+    for (const SpaceTabSpec& spec : specs) identities.insert(spec.identity);
+    CloseTabs(PinCopies(target, identities));
+    if (copy) {
+      auto folders = target_prefs->GetDict(kSidebarFoldersPref).Clone();
+      if (DeleteSidebarFolder(folders, target_registry, copy->root)) target_prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+    }
+    RefreshAll();
+    return std::u16string(why);
+  };
+  {
+    // Every page must be a pin of that Space and folder before anything leaves here.
+    std::map<std::string, std::pair<std::string, std::string>> arrived;
+    for (auto* page : *to->GetTabStripModel())
+      if (page->IsPinned()) arrived[TabArchiveIdentity(page->GetContents())] = {SpaceForTab(to, page), TabFolder(page->GetContents())};
+    for (const SpaceTabSpec& spec : specs) {
+      const auto it = arrived.find(spec.identity);
+      if (it == arrived.end() || it->second.first != to_space || it->second.second != spec.folder)
+        return take_back(u"Not every page arrived, so nothing was moved.");
+    }
+  }
+  // The place of the row among the other Profile's: the pin beside its new neighbours, or the folder in its list.
+  if (!is_folder) {
+    tabs::TabInterface* made = nullptr;
+    for (auto* page : *to->GetTabStripModel())
+      if (page->IsPinned() && TabArchiveIdentity(page->GetContents()) == specs.front().identity) made = page;
+    if (made) PlaceSpaceRow(to, to_space, made, std::string(), list, list, before, first);
+  } else {
+    PlaceSpaceRow(to, to_space, nullptr, root_in_target, list, list, before, first);
+  }
+  // Only now does it leave here, and without a record in the Archive: it did not close, it moved.
+  CloseTabs(closing);
+  if (is_folder) {
+    auto folders = source_prefs->GetDict(kSidebarFoldersPref).Clone();
+    if (DeleteSidebarFolder(folders, source_prefs->GetDict(kWorkspaceRegistryPref), folder)) source_prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+    ForgetRetainedPins(source, "", source_folders_gone);
+    if (!forgotten.empty()) {
+      auto library = source_prefs->GetDict(kImportedLibraryPref).Clone();
+      if (TombstoneImportedNodes(library, forgotten)) source_prefs->SetDict(kImportedLibraryPref, std::move(library));
+    }
+  } else {
+    ForgetRetainedPin(source, specs.front().identity);
+  }
+  RefreshAll();
+  return std::u16string();
+}
+
 namespace {
 
 // ------------------------------------------------------------ Export into --

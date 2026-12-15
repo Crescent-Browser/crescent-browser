@@ -17,10 +17,12 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
 
 class BrowserWindowInterface;
 class Profile;
 namespace base { class FilePath; }
+namespace tabs { class TabInterface; }
 namespace gfx { class Point; }
 namespace views { class View; }
 
@@ -105,6 +107,18 @@ void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id,
 bool RemoveLastSpaceNow(BrowserWindowInterface* window, const std::string& space_id, base::RepeatingCallback<bool()> unchanged = base::RepeatingCallback<bool()>());
 // Whether every page of the Space can go into `window`'s Archive: what a Space another computer deleted has to find before it is deleted here (the ordinary one the person chooses is not asked).
 bool SpaceMayBeDeletedBySync(BrowserWindowInterface* window, const std::string& space_id);
+
+// Rows moved on the Library's Spaces page. Each returns what to tell the person when nothing (or not everything) was moved; empty when it was.
+// A folder (with its subfolders and every pin in them, the imported pins not made yet among them) of `window`'s Profile goes to Space `to_space` of the same Profile, into `list`
+// ("" its top level) before `before` (or `first`), without the window moving to that Space. The folders are made again in the Space under new ids (see CopyFolderSubtree), every pin
+// moves into them keeping when it joined its folder, and the old folders go only when every pin has moved.
+std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::string& folder, const std::string& to_space, const std::string& list,
+                                   const std::string& before, bool first);
+// A pin (`tab`, of window `from`) or a folder (`folder`) goes to Space `to_space` of another Profile, made again there from its window `to`: the pages (address, title, name, emoji)
+// and the folders (names, nesting, under new ids) are created in that Profile, and only when every page arrived are they removed here, without a record in the Archive (they did
+// not close; they moved). Cookies and site data do not move: the pages load with the other Profile's sign-ins. A split view is not carried.
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first);
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).

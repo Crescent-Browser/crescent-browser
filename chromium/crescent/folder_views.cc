@@ -4814,9 +4814,8 @@ void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder) {
 namespace {
 // What one Space's outline is read from: the window's strip, the folders, and the pins that wait to be made.
 struct OutlineSource {
-  BrowserWindowInterface* browser = nullptr;
   std::string space;
-  const base::DictValue* data = nullptr;
+  raw_ptr<const base::DictValue> data;
   SidebarFolderChildren children;
   SortPins pins;  // by list ("" the top level), in the strip's order
   std::map<std::string, std::vector<PendingSpaceRow>> pending;  // by list
@@ -4901,7 +4900,6 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
   const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);
   if (!HasSpaceID(registry, space_id)) return out;
   OutlineSource source;
-  source.browser = window;
   source.space = space_id;
   source.data = &prefs->GetDict(kSidebarFoldersPref);
   source.folders_valid = IsValidSidebarFolders(*source.data, registry);
@@ -4936,6 +4934,62 @@ bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, 
     return false;
   }
   return PlaceRowInSpace(window, space_id, tab, folder, from_list, RowPlace{list, before, first});
+}
+
+
+void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left) {
+  if (!browser || !CanUseSpaces(browser)) return;
+  auto* strip = browser->GetTabStripModel();
+  tabs::TabInterface* active = strip->GetActiveTab();
+  // Only a tab in front that is no longer in the Space the window shows (it was moved out of it).
+  if (!active || std::ranges::find(left, active) == left.end() || IsTabInActiveSpace(browser, active)) return;
+  ScopedQuietActivation quiet;
+  tabs::TabInterface* next = nullptr;
+  const int at = strip->GetIndexOfTab(active);
+  for (int d = 1; !next && d < strip->count(); ++d) {
+    for (const int index : {at + d, at - d}) {
+      if (index < 0 || index >= strip->count()) continue;
+      auto* other = strip->GetTabAtIndex(index);
+      if (std::ranges::find(left, other) == left.end() && IsTabInActiveSpace(browser, other) && !IsTabAsleep(other)) {
+        next = other;
+        break;
+      }
+    }
+  }
+  if (next) strip->ActivateTabAt(strip->GetIndexOfTab(next));
+  else EnsureSpaceSurvivor(browser, left);
+}
+
+std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
+                                const std::string& before, bool first) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* model = window->GetTabStripModel();
+  auto* prefs = window->GetProfile()->GetPrefs();
+  const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+  if (!tab || tab->GetBrowserWindowInterface() != window || !tab->IsPinned() || tab->IsSplit() || IsFavorite(tab->GetContents()) ||
+      model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  const std::string from_space = SpaceForTab(window, tab);
+  if (from_space == to_space || !HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  if (!list.empty() && !IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), spaces, list, to_space))
+    return u"That folder is not there any more.";
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  // As Move to Space does it (MoveTabsTo): the pin's Space and folder are set (the person's own change, so that sync records a move, not a close and an open).
+  PauseSpaceRefresh(true);
+  SetTabSpace(tab->GetContents(), to_space);  // leaves its folder
+  SetTabFolder(tab->GetContents(), list);
+  PauseSpaceRefresh(false);
+  // The place among the target list's pins: beside its new neighbours, and the list's folders keep theirs.
+  PlaceRowInSpace(window, to_space, tab, std::string(), list, RowPlace{list, before, first});
+  // A window that showed the Space the pin left, with the pin in front, shows another tab of that Space (a new one when it has none), and keeps showing the Space: the Spaces
+  // page stays open and the window is not moved to the Space the pin went to.
+  for (auto* browser : GetAllBrowserWindowInterfaces())
+    if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
+      tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+      if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
+    }
+  RefreshSpaces(window, /*follow_active=*/false);
+  return std::u16string();
 }
 
 }  // namespace crescent
