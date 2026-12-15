@@ -4,6 +4,10 @@ apply.cc
 desktop.cc
 publisher.cc
 desktop_replica.cc
+record_sync.cc
+record_host.cc
 theme_sync.cc
 theme_host.cc
 icon_sync.cc
+config_link.cc
+dev_record.cc

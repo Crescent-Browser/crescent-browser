@@ -1,10 +1,17 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // config-status.json and the one-line summary (see loader.h).
 #include "native/core/config/loader.h"
+#include "native/core/config/program_rules.h"
 
 #include <cstdint>
 
 namespace crescent::config {
+
+std::string StatusDeviceName(std::string_view name) {
+  // An "@" is how an email address is written, and a computer's name is shown in a file that must not hold one. The whole name goes: the part before the "@" can be the account.
+  if (name.empty() || name.find('@') != std::string_view::npos) return "Computer";
+  return std::string(name);
+}
 
 namespace {
 
@@ -61,6 +68,33 @@ void AppendEscaped(std::string* out, std::string_view text) {
   out->push_back('"');
 }
 
+std::string BuildConfigSyncJson(const ConfigSyncReport& report) {
+  std::string out = "{\"link\": ";
+  AppendEscaped(&out, report.link);
+  if (!report.devices.empty()) {
+    out += ", \"devices\": [";
+    for (size_t i = 0; i < report.devices.size(); ++i) {
+      const ConfigSyncReport::Device& device = report.devices[i];
+      if (i > 0) out += ", ";
+      out += "{\"device\": ";
+      AppendEscaped(&out, device.device);
+      out += ", \"os\": ";
+      AppendEscaped(&out, device.os);
+      out += ", \"name\": ";
+      AppendEscaped(&out, StatusDeviceName(device.name));
+      out += ", \"cfg\": " + std::to_string(device.cfg) + ", \"on\": [";
+      for (size_t j = 0; j < device.on.size(); ++j) {
+        if (j > 0) out += ", ";
+        AppendEscaped(&out, device.on[j]);
+      }
+      out += "]}";
+    }
+    out += "]";
+  }
+  out += "}";
+  return out;
+}
+
 std::string BuildThemeSyncJson(const ThemeSyncReport& report) {
   std::string out = "{\"themes\": [";
   for (size_t i = 0; i < report.themes.size(); ++i) {
@@ -105,6 +139,35 @@ std::string JsonString(std::string_view text) {
   return out;
 }
 
+bool LastRunIsOf(const ProgramLastRun& last, const ProgramEntry& entry) {
+  return last.kind == entry.kind && last.id == entry.id && last.file == entry.file && !entry.real.empty() && last.real == entry.real;
+}
+
+std::string BuildProgramsJson(const std::vector<ProgramEntry>& programs) {
+  if (programs.empty()) return "[]";
+  std::string out = "[";
+  for (size_t i = 0; i < programs.size(); ++i) {
+    const ProgramEntry& program = programs[i];
+    out += i == 0 ? "\n    {" : ",\n    {";
+    out += "\"kind\": " + JsonString(program.kind) + ", \"id\": " + JsonString(program.id) + ", \"file\": " + JsonString(program.file) +
+           ", \"program\": " + JsonString(program.program);
+    if (!program.skipped.empty()) out += ", \"skipped\": " + JsonString(program.skipped);
+    if (program.last_run.has_value()) {
+      const HookRun& run = *program.last_run;
+      out += ", \"lastRun\": {\"time\": " + JsonString(run.time) + ", \"exit\": ";
+      if (!program.over_limit.empty()) {
+        out += JsonString(program.over_limit);
+      } else {
+        out += run.outcome == HookRun::Outcome::kExited ? std::to_string(run.code) : JsonString(ProgramEndText(run));
+      }
+      out += ", \"stderr\": " + JsonString(run.last_error_line) + "}";
+    }
+    out += "}";
+  }
+  out += "\n  ]";
+  return out;
+}
+
 std::string BuildStatusJson(const StatusDocument& document) {
   std::string out = "{\n  \"version\": " + std::to_string(kStatusVersion) + ",\n  \"folder\": ";
   if (document.folder.empty()) {
@@ -113,7 +176,7 @@ std::string BuildStatusJson(const StatusDocument& document) {
     AppendEscaped(&out, document.folder);
   }
   out += ",\n  \"folderExists\": ";
-  out += document.folder_exists ? "true" : "false";
+  out += document.folder_exists_unknown ? "null" : document.folder_exists ? "true" : "false";
   if (!document.folder_error.empty()) {
     out += ",\n  \"folderError\": ";
     AppendEscaped(&out, document.folder_error);
@@ -150,9 +213,12 @@ std::string BuildStatusJson(const StatusDocument& document) {
   }
   out += document.files.empty() ? "]" : "\n  ]";
   if (document.hooks.has_value()) out += ",\n  \"hooks\": " + BuildHooksJson(*document.hooks);
+  if (!document.programs.empty()) out += ",\n  \"programs\": " + BuildProgramsJson(document.programs);
   if (!document.migrations.empty()) out += ",\n  \"migrations\": " + BuildMigrationsJson(document.migrations);
   if (!document.themes.empty()) out += ",\n  \"themes\": " + BuildThemesJson(document.themes);
   if (document.theme_sync.has_value()) out += ",\n  \"themeSync\": " + BuildThemeSyncJson(*document.theme_sync);
+  if (document.config_sync.has_value()) out += ",\n  \"configSync\": " + BuildConfigSyncJson(*document.config_sync);
+  if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);
   out += "\n}\n";
   return out;
 }

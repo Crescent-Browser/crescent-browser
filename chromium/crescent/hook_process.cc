@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/hook_process.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/logging.h"
@@ -9,6 +10,7 @@
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -44,6 +46,9 @@ constexpr size_t kDrainBytes = 1024 * 1024;
 // A pipe from the hook: the read end stays here and never waits; the end of what came through is kept.
 class Capture {
  public:
+  // `head`: keep the first `limit` bytes and stop at the first one past them; else keep the last `limit`.
+  Capture() = default;
+  Capture(size_t limit, bool head) : limit_(limit), head_(head) {}
   bool Open() {
     if (!base::CreatePipe(&read_, &write_)) return false;
     // Neither end below 3, where the new process's own input and output go, and neither kept by whatever else the browser starts.
@@ -63,17 +68,32 @@ class Capture {
       const ssize_t got = HANDLE_EINTR(read(read_.get(), buffer, sizeof(buffer)));
       if (got <= 0) break;
       total += static_cast<size_t>(got);
+      if (head_) {
+        const size_t room = limit_ - kept_.size();
+        kept_.append(buffer, std::min(room, static_cast<size_t>(got)));
+        if (static_cast<size_t>(got) > room) {
+          // More than the limit was printed: nothing more is read, and what the process writes next gets SIGPIPE.
+          over_ = true;
+          Close();
+          return;
+        }
+        continue;
+      }
       kept_.append(buffer, static_cast<size_t>(got));
-      if (kept_.size() > 2 * kHookCaptureBytes) kept_.erase(0, kept_.size() - kHookCaptureBytes);
+      if (kept_.size() > 2 * limit_) kept_.erase(0, kept_.size() - limit_);
     }
   }
   // What a hook left running writes from now on goes nowhere: it gets SIGPIPE or EPIPE.
   void Close() { read_.reset(); }
-  std::string Kept() const { return kept_.size() <= kHookCaptureBytes ? kept_ : kept_.substr(kept_.size() - kHookCaptureBytes); }
+  bool over() const { return over_; }
+  std::string Kept() const { return head_ || kept_.size() <= limit_ ? kept_ : kept_.substr(kept_.size() - limit_); }
 
  private:
   base::ScopedFD read_, write_;
   std::string kept_;
+  size_t limit_ = kHookCaptureBytes;
+  bool head_ = false;
+  bool over_ = false;
 };
 
 #if BUILDFLAG(IS_MAC)
@@ -173,30 +193,79 @@ void Signal(pid_t group, int signal_number) {
 }  // namespace
 
 struct HookProcess::State {
+  explicit State(HookCaptureOptions capture) : output(capture.output_bytes, capture.keep_head) {}
   scoped_refptr<HookProcessGroups> groups;
   pid_t pid = -1;
-  Capture output, errors;
+  Capture output;
+  Capture errors;
+  std::optional<config::HookRun> exited;  // PollExit's result, once the leader has ended and has not been reaped yet
 };
+
+void HookProcessGroups::SignalLocked(int pid, int signal_number) {
+  lock_.AssertAcquired();
+  if (!live_.contains(pid)) return;
+  told_.insert(pid);  // before the signal: the sequence that watches the process may see it end at once
+  if (observer_) observer_.Run(pid, signal_number == SIGKILL);
+  Signal(pid, signal_number);
+}
 
 void HookProcessGroups::Quit() {
   base::AutoLock lock(lock_);
   quitting_ = true;
-  for (int pid : live_) Signal(pid, SIGTERM);
+  for (int pid : live_) SignalLocked(pid, SIGTERM);
+}
+
+void HookProcessGroups::KillAll() {
+  base::AutoLock lock(lock_);
+  quitting_ = true;
+  for (int pid : live_) SignalLocked(pid, SIGKILL);
+}
+
+bool HookProcessGroups::ReapDead() {
+  base::AutoLock lock(lock_);
+  for (auto it = live_.begin(); it != live_.end();) {
+    int status = 0;
+    if (HANDLE_EINTR(waitpid(*it, &status, WNOHANG)) == 0) {
+      ++it;  // still there: the next try
+      continue;
+    }
+    // Reaped, or not ours any more (ECHILD): forgotten either way, so that its number is never signalled again.
+    told_.erase(*it);
+    it = live_.erase(it);
+  }
+  return live_.empty();
+}
+
+void HookProcessGroups::SetSignalObserverForTesting(base::RepeatingCallback<void(int, bool)> observer) {
+  base::AutoLock lock(lock_);
+  observer_ = std::move(observer);
 }
 
 // static
 std::unique_ptr<HookProcess> HookProcess::Start(scoped_refptr<HookProcessGroups> groups, const std::vector<std::string>& argv,
-                                                const std::map<std::string, std::string>& environment, const base::FilePath& folder) {
-  auto state = std::make_unique<State>();
+                                                const std::map<std::string, std::string>& environment, const base::FilePath& folder,
+                                                HookCaptureOptions capture, HookStartFailure* failure) {
+  HookStartFailure ignored = HookStartFailure::kNone;
+  HookStartFailure& why = failure ? *failure : ignored;
+  why = HookStartFailure::kFailed;
+  auto state = std::make_unique<State>(capture);
   if (argv.empty() || !state->output.Open() || !state->errors.Open()) return nullptr;
   {
-    // Held over the start, so that a quit sees every process there is.
+    // Held over the start, so that a quit sees every process there is, and a switch that is turned off is seen by the next start.
     base::AutoLock lock(groups->lock_);
-    if (groups->quitting_) return nullptr;
+    if (groups->quitting_) {
+      why = HookStartFailure::kQuitting;
+      return nullptr;
+    }
+    if (!groups->allowed_) {
+      why = HookStartFailure::kNotAllowed;
+      return nullptr;
+    }
     state->pid = Spawn(argv, environment, folder, state->output.write_fd(), state->errors.write_fd());
     if (state->pid <= 0) return nullptr;
     groups->live_.insert(state->pid);
   }
+  why = HookStartFailure::kNone;
   state->output.CloseWriteEnd();
   state->errors.CloseWriteEnd();
   state->groups = std::move(groups);
@@ -214,6 +283,7 @@ std::optional<config::HookRun> HookProcess::Poll() {
     got = HANDLE_EINTR(waitpid(state_->pid, &status, WNOHANG));
     if (got == 0) return std::nullopt;
     state_->groups->live_.erase(state_->pid);
+    state_->groups->told_.erase(state_->pid);
   }
   config::HookRun run;
   if (got != state_->pid) {
@@ -232,13 +302,98 @@ std::optional<config::HookRun> HookProcess::Poll() {
   return run;
 }
 
+std::optional<config::HookRun> HookProcess::PollExit() {
+  if (state_->exited) return state_->exited;
+  state_->output.Drain();
+  state_->errors.Drain();
+  siginfo_t info = {};
+  int error = 0;  // not 0: the end could not be read
+  {
+    // The look and the forgetting are one step under the lock a signal is sent under: after a failed look no signal can reach this number, which may be someone else's.
+    // WNOWAIT: the leader is looked at and left where it is, an ended process nobody has collected, so its number stays taken. WNOHANG: nothing waits under the lock.
+    base::AutoLock lock(state_->groups->lock_);
+    if (!state_->groups->live_.contains(state_->pid)) {
+      error = ECHILD;  // forgotten before: reaped by the groups' ReapDead at the end of a shutdown
+    } else if (HANDLE_EINTR(waitid(P_PID, static_cast<id_t>(state_->pid), &info, WEXITED | WNOHANG | WNOWAIT)) != 0) {
+      // ECHILD (someone else reaped it) or anything but EINTR: this process cannot be waited for, and "still running" for ever would keep its place in the limits for ever.
+      error = errno;
+      state_->groups->live_.erase(state_->pid);
+      state_->groups->told_.erase(state_->pid);
+    } else if (info.si_pid == 0) {
+      return std::nullopt;
+    }
+  }
+  if (error != 0) {
+    LOG(WARNING) << "Crescent programs: the end of a program could not be read: " << base::safe_strerror(error);
+    for (Capture* capture : {&state_->output, &state_->errors}) {
+      capture->Drain();
+      capture->Close();
+    }
+    config::HookRun lost;
+    lost.outcome = config::HookRun::Outcome::kUnknown;
+    state_->exited = lost;
+    return state_->exited;
+  }
+  config::HookRun run;
+  switch (info.si_code) {
+    case CLD_EXITED:
+      run.code = info.si_status;
+      break;
+    case CLD_KILLED:
+    case CLD_DUMPED:
+      run.outcome = config::HookRun::Outcome::kSignalled;
+      run.code = info.si_status;
+      break;
+    default:
+      run.outcome = config::HookRun::Outcome::kUnknown;
+      break;
+  }
+  // What was written just before the end.
+  state_->output.Drain();
+  state_->errors.Drain();
+  state_->exited = run;
+  return state_->exited;
+}
+
+HookReap HookProcess::Reap(bool unless_told) {
+  if (!state_->exited) return HookReap::kNotYet;
+  {
+    // Reaped and forgotten in one step, as Poll does it, and with the look at the note of a TERM or KILL when it is asked for.
+    base::AutoLock lock(state_->groups->lock_);
+    if (state_->groups->live_.contains(state_->pid)) {
+      if (unless_told && state_->groups->told_.contains(state_->pid)) return HookReap::kTold;
+      int status = 0;
+      if (HANDLE_EINTR(waitpid(state_->pid, &status, WNOHANG)) == 0) return HookReap::kNotYet;
+      state_->groups->live_.erase(state_->pid);
+      state_->groups->told_.erase(state_->pid);
+    }
+    // Not in the set: forgotten before (a read that failed, a shutdown's ReapDead). The number is not waited for, and nothing is reaped.
+  }
+  for (Capture* capture : {&state_->output, &state_->errors}) {
+    capture->Drain();
+    capture->Close();
+  }
+  return HookReap::kReaped;
+}
+
+bool HookProcess::Forgotten() const {
+  base::AutoLock lock(state_->groups->lock_);
+  return !state_->groups->live_.contains(state_->pid);
+}
+
+bool HookProcess::TermSent() const {
+  base::AutoLock lock(state_->groups->lock_);
+  return state_->groups->told_.contains(state_->pid);
+}
+
 void HookProcess::Stop(bool force) {
   base::AutoLock lock(state_->groups->lock_);
-  if (state_->groups->live_.contains(state_->pid)) Signal(state_->pid, force ? SIGKILL : SIGTERM);
+  state_->groups->SignalLocked(state_->pid, force ? SIGKILL : SIGTERM);
 }
 
 std::string HookProcess::Output() const { return state_->output.Kept(); }
 std::string HookProcess::Errors() const { return state_->errors.Kept(); }
+bool HookProcess::OutputOverLimit() const { return state_->output.over(); }
 
 #else  // !BUILDFLAG(IS_POSIX)
 
@@ -249,15 +404,30 @@ void HookProcessGroups::Quit() {
   quitting_ = true;
 }
 
+void HookProcessGroups::KillAll() {
+  base::AutoLock lock(lock_);
+  quitting_ = true;
+}
+
+bool HookProcessGroups::ReapDead() { return true; }
+
+void HookProcessGroups::SetSignalObserverForTesting(base::RepeatingCallback<void(int, bool)>) {}
+
 // static
 std::unique_ptr<HookProcess> HookProcess::Start(scoped_refptr<HookProcessGroups>, const std::vector<std::string>&, const std::map<std::string, std::string>&,
-                                                const base::FilePath&) {
+                                                const base::FilePath&, HookCaptureOptions, HookStartFailure* failure) {
+  if (failure) *failure = HookStartFailure::kFailed;
   return nullptr;
 }
 std::optional<config::HookRun> HookProcess::Poll() { return config::HookRun(); }
+std::optional<config::HookRun> HookProcess::PollExit() { return config::HookRun(); }
+HookReap HookProcess::Reap(bool) { return HookReap::kReaped; }
+bool HookProcess::Forgotten() const { return false; }
+bool HookProcess::TermSent() const { return false; }
 void HookProcess::Stop(bool) {}
 std::string HookProcess::Output() const { return std::string(); }
 std::string HookProcess::Errors() const { return std::string(); }
+bool HookProcess::OutputOverLimit() const { return false; }
 
 #endif  // BUILDFLAG(IS_POSIX)
 
@@ -267,6 +437,21 @@ HookProcessGroups::~HookProcessGroups() = default;
 bool HookProcessGroups::quitting() const {
   base::AutoLock lock(lock_);
   return quitting_;
+}
+
+void HookProcessGroups::SetAllowed(bool allowed) {
+  base::AutoLock lock(lock_);
+  allowed_ = allowed;
+}
+
+bool HookProcessGroups::allowed() const {
+  base::AutoLock lock(lock_);
+  return allowed_;
+}
+
+bool HookProcessGroups::HasLeaders() const {
+  base::AutoLock lock(lock_);
+  return !live_.empty();
 }
 
 HookProcess::HookProcess(std::unique_ptr<State> state) : state_(std::move(state)) {}

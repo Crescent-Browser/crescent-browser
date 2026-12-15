@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <utility>
 
+#include "native/core/config/entry_id.h"
+
 namespace crescent::config {
 
 namespace {
@@ -239,8 +241,8 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
     bool unknown_key = false;
     for (size_t k = 0; k < entry.size(); ++k) {
       const std::string& key = entry.key(k);
-      if (key != "site" && key != "contains" && key != "space" && key != "profile") {
-        warnings.Add(Route(number, "unknown key " + Quoted(key) + "; use site, contains, space and profile"));
+      if (key != "site" && key != "contains" && key != "space" && key != "profile" && key != "id") {
+        warnings.Add(Route(number, "unknown key " + Quoted(key) + "; use site, contains, space, profile and id"));
         unknown_key = true;
         break;
       }
@@ -248,7 +250,7 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
     if (unknown_key) continue;
 
     bool wrong_type = false;
-    for (const char* key : {"site", "contains", "space", "profile"}) {
+    for (const char* key : {"site", "contains", "space", "profile", "id"}) {
       const Value* value = entry.Find(key);
       if (value && !value->IsString()) {
         warnings.Add(Route(number, std::string(key) + " must be text in quotes"));
@@ -262,6 +264,13 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
     const std::string* contains = TextKey(entry, "contains", &unused);
     const std::string* space = TextKey(entry, "space", &unused);
     const std::string* profile = TextKey(entry, "profile", &unused);
+    const std::string* id = TextKey(entry, "id", &unused);
+    // The id is checked as written, never trimmed or folded: a wrong one ignores the route, so it is never changed into another id behind the person's back.
+    if (id && !IsEntryId(*id)) {
+      warnings.Add(Route(number, "id " + Quoted(*id) + " isn't an id; use lowercase letters, digits, - and _, starting with a letter or digit, at most " +
+                                     std::to_string(kMaxEntryIdBytes) + " bytes"));
+      continue;
+    }
 
     if (site && contains) {
       warnings.Add(Route(number, "has both site and contains; use one of them"));
@@ -315,8 +324,20 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
         continue;
       }
     }
+    // The last check, so only a route that reads cleanly holds its id: a route ignored for another reason does not make a later route with the same id a duplicate.
+    if (id) {
+      size_t earlier = 0;
+      for (const FileRoute& taken : result.routes) {
+        if (taken.id == *id) earlier = taken.number;
+      }
+      if (earlier != 0) {
+        warnings.Add(Route(number, "id " + Quoted(*id) + " is already used by route " + std::to_string(earlier)));
+        continue;
+      }
+    }
     FileRoute route;
     route.number = number;
+    if (id) route.id = *id;
     route.match = match;
     route.pattern = std::move(*pattern);
     route.space = std::string(space_name);

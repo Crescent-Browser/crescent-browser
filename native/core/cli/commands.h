@@ -1,0 +1,37 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The commands of the tool, one function each. Not API: cli.cc puts them in the table, and the tests call them through Run.
+#pragma once
+
+#include "native/core/cli/cli.h"
+
+namespace crescent::cli {
+
+// `crescent commands [--json]`.
+int RunCommands(const Invocation& invocation, Context& context);
+
+// `crescent config check [--json] [--dir <folder>]` (config_check.cc).
+int RunConfigCheck(const Invocation& invocation, Context& context);
+
+// `crescent skills install|status|remove` (skills.cc).
+int RunSkillsInstall(const Invocation& invocation, Context& context);
+int RunSkillsStatus(const Invocation& invocation, Context& context);
+int RunSkillsRemove(const Invocation& invocation, Context& context);
+
+// A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
+struct OldLink {
+  std::string name;
+  std::string path;
+  std::string target;
+  bool not_utf8 = false;         // the name or the path is not valid UTF-8: shown escaped, and no remove line is given (it could name another file)
+  bool target_not_utf8 = false;  // the target is not: shown escaped
+  bool has_control = false;      // the name or the path holds a terminal control character: shown escaped, and no remove line is given
+};
+OldLink MakeOldLink(const std::string& name, const std::string& skills_folder, const std::string& target);
+// How an old link is reported: a JSON object, and the lines of the text output. A remove line (`rm '<path>'`) only for a path that is valid UTF-8.
+std::string OldLinkJson(const OldLink& link);
+std::string OldLinkText(const OldLink& link);
+
+// The arguments the three skills commands share.
+std::vector<Arg> SkillsArgs(bool dry_run, bool makes_folders);
+
+}  // namespace crescent::cli

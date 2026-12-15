@@ -1,0 +1,98 @@
+---
+name: crescent
+description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, themes and hooks. Use it whenever someone wants to change how Crescent looks, behaves or responds to keys, and say plainly when a request is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, add a search shortcut to Crescent, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, group commands in the Crescent command bar, write a Crescent hook, run a script when a download finishes, name a folder on this computer, edit the Crescent config folder."
+---
+
+# Customize Crescent
+
+Crescent Browser reads its customizations from a few plain-text files in one folder, the config folder, and picks up a saved change within about a second while it runs. You change what the person asked for by editing those files. You never change Crescent itself.
+
+## Hard rules
+
+1. **Never edit anything inside the app** (`Crescent Browser.app`) **or the shipped defaults** (`Contents/Resources/defaults/`). They are read-only, and an update replaces them.
+2. **Never touch Profile data, cookies, passwords or sync keys.** That means everything in Crescent's data folder (on macOS, `~/Library/Application Support/Crescent/`) except one file you may read: `config-status.json`.
+3. **Change only files in the config folder.** Find it with `crescent config check --json` (the `status.folder` field). It is `~/.config/crescent/` unless `CRESCENT_CONFIG_DIR` or `XDG_CONFIG_HOME` says otherwise.
+4. **Back up before you edit** a file that exists: `cp settings.toml settings.toml.$(date +%s).bak`, in the config folder. The name must END in `.bak` (never `.bak.<time>`): the browser skips only names that end in `.bak`, and a copy of a hook program stays executable, so `log.bak.<time>` inside a hooks folder would run as a second hook.
+5. **Check after every edit.** Run `crescent config check`, and read `config-status.json` to see what the running browser itself saw. If either reports an error, fix it or put the backup back before you do anything else.
+6. **Ask first** before Reset (replacing a file with Crescent's example), before deleting anything, and before running anything as root. Show the person any script before you write it into `hooks/`.
+
+If `crescent` is not on your PATH, the program is inside the app: `readlink` this skill's folder to see which app it came from, and run `<that app>/Contents/MacOS/crescent`. (Usually `/Applications/Crescent Browser.app/Contents/MacOS/crescent`.) Do not create links outside the config folder yourself; tell the person how if they want one: the manual page "Agents and the command line" (`docs/manual/agents.md` in Crescent's source) says how. A file in the config folder that is a symbolic link belongs to a dotfile manager: Crescent does not write it, so edit the file it points to, and say so.
+
+## Which file?
+
+Decide what kind of change it is, then read the guide for that file.
+
+| The person wants | File | Guide |
+| --- | --- | --- |
+| A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
+| Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
+| An entry in the command bar: a page, a search, an action on the current page | `commands.jsonc` | [commands.md](commands.md) |
+| A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
+| Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
+| New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
+| A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
+| A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
+| A program that a command, provider, Live Folder or widget runs (nothing asks for one yet) | `scripts/` | [programs.md](programs.md) |
+
+**Anything else is not supported yet.** Say so plainly, and say what the nearest supported thing is, if there is one. Do not reach for a workaround: do not edit Crescent's preferences or `Local State`, do not write browser policies, do not patch the app, and do not add an extension to fake it.
+
+## How to make a change
+
+1. Run `crescent config check --json`. Note the folder and each file's `state`. If a file already has an error, tell the person before you add to it.
+2. Read the file you will change. It may not exist yet; that is normal, and you may make the folder (`mkdir -p`) and the file. Only make a folder that the check named; if it says the folder was refused, stop and tell the person why.
+3. Back it up (rule 4), then make the smallest edit that does what was asked. Keep the person's comments and layout. Do not copy Crescent's whole example file in.
+4. Run `crescent config check`. Exit 0 means every file loaded, and any warnings are listed: a warning means one line was ignored, so fix it. Exit 1 means something did not load.
+5. Tell the person what you changed, in which file, and how to undo it (the backup's name).
+
+## Example requests, as exact edits
+
+**"Make the tabs smaller."** In `settings.toml`, under `[appearance]`, set `tab_size = "compact"` (add the `[appearance]` line if the file has none).
+
+**"Put the sidebar on the right."** In `settings.toml`: `[sidebar]` and `side = "right"`.
+
+**"Open GitHub links in my Work Space."** In `links.toml`, add a rule: `[[route]]`, `site = "github.com"`, `space = "Work"`. The Space's name is as the sidebar shows it. See [links.md](links.md).
+
+**"Let me search GitHub from the command bar."** In `commands.jsonc`, add `{ "id": "user.github_search", "title": "Search GitHub", "url": "https://github.com/search?q={query}", "aliases": ["gh"] }` to the `commands` list. Then typing `gh crescent` and pressing Return searches. See [commands.md](commands.md).
+
+**"Call Archive Tab Done in the command bar."** In `menus.toml`: `[menu.tab.archive]` and `title = "Done"`. Settings > Shortcuts then lists it as "Done · Archive Tab". The menu bar keeps its own name. See [menus.md](menus.md).
+
+**"Make Cmd+Alt+9 open Find, and turn Cmd+Shift+J off."** In `keybindings.toml`, under `[all]`: `"Mod+Alt+9" = "page.find"` and `"Mod+Shift+J" = ""`. `Mod` is Cmd on macOS. See [keybindings.md](keybindings.md).
+
+**"Write down every download in a log."** Make the script `hooks/download-finished` with `chmod +x`, after showing it to the person. See [hooks.md](hooks.md).
+
+**"Give me a dark blue theme."** Use the `crescent-make-theme` skill.
+
+**"Block this website," "change how the tab strip works," "run a script on every page."** None of these is supported yet. Say so.
+
+## This computer
+
+`local/` is this computer only. `local/paths.toml` names a folder or a program here:
+
+```toml
+# local/paths.toml
+[paths]
+finance = "/Volumes/Work/Finance"
+notes = "~/Documents/Notes"
+```
+
+A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)). The browser does not open that path or start that program yet. A name that is not in this file is kept, and the check says to choose the folder on this computer.
+
+`local/commands.jsonc` and `local/menus.toml`, when they exist, are read by `crescent config check`. The running browser does not apply them yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
+
+## If Crescent will not start
+
+If Crescent will not start, tell the person to start it in safe mode. Do not edit the config folder to guess at a fix until Crescent is open.
+
+On macOS they can hold the Option key while Crescent opens. On every system they can quit and start it with `--crescent-safe-mode`, or set `CRESCENT_SAFE_MODE=1` for that start. Crescent does not read the config folder for that run. Extensions stay on. Profiles, tabs and passwords are unchanged, and so are the files. A dialog names the reason and lists what was not loaded, without opening the files.
+
+**Continue** is the default button. **Restart Normally** starts Crescent with the folder again, even if Option is still held. **Open Config Folder** shows the folder, and never makes it. Crescent also does this by itself, on macOS and Linux only: two starts in a row that each stopped or crashed before they had been open for 60 seconds make the next start a safe-mode start. A copy that was given `--user-data-dir` does not count starts.
+
+While safe mode lasts, `config-status.json` has `safeMode.on` true and `folder` null. Do not treat that as the folder being gone. The files are still in the config folder, unread for this run.
+
+Only the browser skips the folder in safe mode. `crescent config check` always reads it, `CRESCENT_SAFE_MODE` set or not, so the person can still use it to find what is wrong in a file.
+
+## Seeing what the browser saw
+
+`config-status.json` is in Crescent's data folder (on macOS `~/Library/Application Support/Crescent/`). Read it, never write it. It lists each file with its state, errors and warnings, each theme, and how each hook last ended. It is written by the running browser, so it shows what the browser itself made of your edit, including the things `crescent config check` cannot know: the names of the Profiles and Spaces, and the shortcuts saved in Settings.
+
+The full manual is in Crescent's source under `docs/manual/` (the config folder, keyboard shortcuts, themes).

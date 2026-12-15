@@ -1,0 +1,171 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Everything the command-line tool and the browser's sync file code ask of the file system goes through this file (and, for the config folder, read_regular_file.h), and nothing else in native/core/cli calls std::filesystem or POSIX for it. Every
+// question has one of three answers: present (with what it is), absent (the file system said ENOENT or ENOTDIR, and nothing else), or an error (the errno). A caller
+// never turns an error into "absent" or "present": it reports the path and the reason and the command exits 1 (3 for the config folder itself). A listing that stops
+// half-way is an error, not a shorter list.
+//
+// POSIX only (macOS and Linux; neither the tool nor this layer is built for Windows). It mirrors what the browser's half does for the config folder
+// (chromium/crescent/read_regular_file.*), so that a file that loads in the browser loads here, and a pipe or a link to nowhere is told apart without waiting on it.
+//
+// For tests, a fault hook (see ScopedFaults) can make the Nth call, or every call on a named path, fail with an errno of the test's choice.
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace crescent::fs {
+
+// ---- Faults, for tests ----
+
+// Called before each file system call with the call's name ("lstat", "stat", "open", "read", "opendir", "readdir", "readlink", "symlink", "unlink", "chmod", "access",
+// "realpath", "mkdir", "openat", "fstatat", "rename", "fstat", and, for WriteNewFile, "write" before each write(2) and "fsync" before the flush) and its path (an entry of an open folder is the folder's path joined with the entry's name). Returns 0 to let the call
+// happen, or an errno to make it fail with.
+using FaultHook = std::function<int(const std::string& op, const std::string& path)>;
+
+// While one of these lives, the hook (which must outlive it) sees every call. Run makes one from Context::fs_fault.
+class ScopedFaults {
+ public:
+  explicit ScopedFaults(const FaultHook* hook);
+  ~ScopedFaults();
+  ScopedFaults(const ScopedFaults&) = delete;
+  ScopedFaults& operator=(const ScopedFaults&) = delete;
+
+ private:
+  const FaultHook* before_ = nullptr;
+};
+
+// The words for an errno ("Permission denied").
+std::string ErrnoText(int code);
+
+// ---- Reading a file ----
+
+enum class ReadOutcome { kOk, kAbsent, kNotRegular, kTooLarge, kFailed };
+
+// Reads a regular file of at most `max_bytes`. A link is followed. The file is opened without blocking and looked at with fstat on the open descriptor, so a pipe
+// that took the file's place is never waited on. kAbsent is only ENOENT or ENOTDIR; kFailed is any other error, with its errno in *error (when given).
+ReadOutcome ReadRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error = nullptr);
+// The same for a file of ours: a link at the end is never followed (it fails, with ELOOP, as an error: not absent), and a file with more than one name is
+// kNotRegular. For a file whose bytes a person's other tools may have put elsewhere (a marker, say), where reading through a link would answer for another file.
+ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error = nullptr);
+
+// Whether two regular files hold the same bytes, read to the end with every read checked: a read that fails is an error, never the end of the file (a comparison that took
+// a failed read for the end would call two different files the same). Links are followed, as ReadRegularFile does; anything that is not a regular file, or a file over
+// `max_bytes`, is an error too. kError says nothing about whether they are the same; *error (when given) is the errno, or 0 for "not a regular file" and "too large".
+enum class Comparison { kSame, kDifferent, kError };
+Comparison CompareRegularFiles(const std::string& a, const std::string& b, size_t max_bytes, int* error = nullptr);
+
+// ---- Moving ----
+
+// Renames `from` to `to` with rename(2) and nothing else: no copy and delete when they are on different file systems (that fails, with EXDEV, and nothing is changed),
+// no looking at what is there. A file is replaced atomically; a folder only over an empty one. Returns 0 or the errno. The fault hook sees "rename" with `from`.
+int Rename(const std::string& from, const std::string& to);
+
+// ---- Writing a new file ----
+
+// Makes a file that nothing had the name of (O_EXCL, and a link at the end is never followed), with `mode` less the umask, writes `text` whole and flushes it. Returns 0 or the
+// errno of the first call that failed. *made (when given) says whether the file was created: a failed write after that leaves the file there, and only the caller may remove it;
+// a call that did not create it (EEXIST, say) never touches what is at the path. The fault hook sees "open", then "write" before each write(2), then "fsync", all with `path`.
+int WriteNewFile(const std::string& path, unsigned mode, const std::string& text, bool* made = nullptr);
+
+// ---- What a path is ----
+
+// kInaccessible is the error answer: something stopped the path from being looked at (a parent folder that cannot be searched, say); the errno is in *error.
+// It is not "absent".
+enum class PathKind { kAbsent, kFile, kFolder, kLink, kOther, kInaccessible };
+// Without following a link at the end (lstat). *hard_links (when given) is the number of names the file has (st_nlink), 0 when the answer is not kFile or
+// another kind that was looked at.
+PathKind KindOf(const std::string& path, int* error = nullptr, unsigned long* hard_links = nullptr);
+// Following links (stat): a link to a folder is a folder, and a link to nowhere is absent.
+PathKind FollowedKindOf(const std::string& path, int* error = nullptr);
+// Whether this user could write to the file (access(2) with W_OK). *error is set (and false returned) when the answer could not be had; a plain "no" (permission
+// denied, a read-only file system) is not an error.
+bool IsWritable(const std::string& path, int* error);
+// The real path with every link resolved; empty, with the errno in *error, when there is none.
+std::string Canonical(const std::string& path, int* error = nullptr);
+// Which folder is at the path now (device and inode); empty, with the errno in *error, when there is none: a folder that was swapped for another is another.
+std::string FolderIdentity(const std::string& path, int* error = nullptr);
+
+// ---- Listing ----
+
+// What a listing found. `error` is not 0 when it could not be made whole (the folder could not be opened, or a read failed after some names): `names` is then only
+// what was seen before, and must not be used as the list. `absent` is set (with error 0) by ListFolders for a path that is not there.
+struct Listing {
+  std::vector<std::string> names;
+  int error = 0;
+  bool cut_short = false;  // ListFolders: there were more than `limit` entries
+  bool absent = false;
+};
+// Every entry of `path`, folders, files and links alike, in byte order. A path that is not there is an error (ENOENT): look at it first if absence is fine.
+Listing ListEntries(const std::string& path);
+// The names of the folders in `path` (a link to a folder counts as one; a link to nowhere is not one), the first `limit` entries in directory order looked at.
+// A path that is not there, or not a folder, is absent (no error); a link to nowhere is an error. An entry that cannot be looked at is an error.
+Listing ListFolders(const std::string& path, size_t limit);
+
+// Whether a folder can be listed, and why not: kOk, kMissing (not there, or a link that leads nowhere is told apart by KindOf), kNotFolder, kDenied or kFailed.
+enum class FolderAccess { kOk, kMissing, kNotFolder, kDenied, kFailed };
+FolderAccess ProbeFolder(const std::string& path, int* error = nullptr);
+
+// ---- Working inside one folder through its open descriptor ----
+// For code that changes things: every call names an entry of this folder, never a path, so a link swapped in above it after the folder was opened cannot redirect
+// the call.
+enum class OpenResult { kOk, kMissing, kLink, kNotFolder, kDenied, kFailed };
+
+class Folder {
+ public:
+  Folder() = default;
+  Folder(const Folder&) = delete;
+  Folder& operator=(const Folder&) = delete;
+  Folder(Folder&& other) noexcept : fd_(other.fd_), path_(std::move(other.path_)) { other.fd_ = -1; }
+  Folder& operator=(Folder&& other) noexcept;
+  ~Folder();
+
+  // Opens `components` one below the other under `base` (which is opened as given, links followed: it is the person's home). No component may be a link: the first
+  // that is gives kLink with its index in *failed_at, a file in the way gives kNotFolder. A missing component is made (with `mode`) when `create`, else kMissing.
+  // The errno of a failure is in *error (when given).
+  static Folder OpenBelow(const std::string& base, const std::vector<std::string>& components, bool create, OpenResult* result, size_t* failed_at,
+                          unsigned mode = 0755, int* error = nullptr);
+
+  bool ok() const { return fd_ >= 0; }
+  // What the entry is, not following a link (like lstat); kInaccessible, with the errno in *error, when that could not be told.
+  PathKind Kind(const std::string& name, int* error = nullptr) const;
+  // The link's target; none, with the errno in *error, when it could not be read.
+  std::optional<std::string> ReadLink(const std::string& name, int* error = nullptr) const;
+  // Every entry name, in byte order. *error is not 0 when the folder could not be listed whole.
+  std::vector<std::string> Names(int* error) const;
+  // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
+  int Symlink(const std::string& target, const std::string& name) const;
+  // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.
+  int SetLinkMode(const std::string& name, unsigned mode) const;
+  int Unlink(const std::string& name) const;
+
+ private:
+  Folder(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
+  std::string Entry(const std::string& name) const;
+  int fd_ = -1;
+  std::string path_;
+};
+
+// Names and paths come from the file system as bytes, and need not be valid UTF-8 (JSON and a terminal cannot carry them, and two different names must never come out
+// the same). ValidUtf8 says whether text is; DisplayName is the text unchanged when it is, else each byte that is not part of a valid sequence written \xNN (and a
+// backslash \\). It is for showing only, never for making a path to act on.
+bool ValidUtf8(const std::string& text);
+std::string DisplayName(const std::string& text);
+// Whether valid UTF-8 text holds a character a terminal does not show as itself: C0 and C1 controls, DEL, line separators, the bidirectional marks and
+// overrides, and every default-ignorable code point (zero-width spaces, soft hyphen, variation selectors). Such a name could be shown as another one, so it never gets a remove line. ShownName is DisplayName with each byte of such a character
+// written \xNN, for showing only; the joiners, variation selectors and tags inside an emoji sequence (👩‍💻, ❤️, 1️⃣, a subdivision flag) are left as they are
+// there, since a terminal draws them as one emoji. HasControl still counts them.
+bool HasControl(const std::string& text);
+// The length in bytes of such a character starting at text[i] (with its code point in *code), or 0 when the character there is an ordinary one.
+size_t FormatCharLength(const std::string& text, size_t i, unsigned* code);
+std::string ShownName(const std::string& text);
+// JSON text with every such character above U+001F (DEL, C1, bidirectional marks, default-ignorables) written \uXXXX; C0 controls are left to the JSON
+// writer, which already escapes them. Such characters can only stand inside JSON strings, so this is safe on a whole document, and the decoded values are unchanged.
+std::string EscapeJsonFormatChars(const std::string& json);
+
+// Joins with '/' (a path that is already absolute is made by the caller).
+std::string Join(const std::string& folder, const std::string& name);
+
+}  // namespace crescent::fs

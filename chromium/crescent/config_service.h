@@ -55,6 +55,8 @@
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/loader.h>
+#include <native/core/config/menus_map.h>
+#include <native/core/config/program_rules.h>
 #include <native/core/config/theme_files.h>
 #include <native/core/config/theme_save.h>
 #include <native/core/config/toml.h>
@@ -124,9 +126,13 @@ struct ConfigThemeResult {
 using ConfigThemeCallback = base::OnceCallback<void(ConfigThemeResult)>;
 
 struct ConfigServiceOptions {
-  // The user's config folder; empty when none could be chosen (then `folder_error` says why, and only the shipped defaults apply).
+  // The user's config folder; empty when none could be chosen, and empty in safe mode (then `folder_error` says why, and only the shipped defaults apply).
   base::FilePath config_folder;
   std::string folder_error;
+  // Safe mode: the folder that was not read, so it can still be revealed. Empty otherwise.
+  base::FilePath revealed_folder;
+  // Set for a safe-mode start, and written into config-status.json. Empty otherwise.
+  std::optional<config::SafeModeStatus> safe_mode;
   // The read-only shipped defaults folder (may be empty or missing: there are then no defaults).
   base::FilePath defaults_folder;
   // Where config-status.json is written; empty: not written.
@@ -173,9 +179,12 @@ class ConfigService {
 
   // ---- The browser's one service ----
   // Chooses the folder (switch > environment > default, native/core/config/loader.h), finds the shipped defaults folder, and starts the service. Called once from
-  // the browser's startup, on the UI thread, with the user data directory (where config-status.json goes). A second call does nothing.
+  // the browser's startup, on the UI thread, with the user data directory (where config-status.json goes). A second call does nothing. A safe-mode start
+  // (crescent/safe_mode.h) leaves the folder unread.
   static void StartBrowserService(const base::FilePath& user_data_dir);
   // Stops it at shutdown: the watcher and timer are cancelled on their sequence, and a write that was already asked for finishes first (it is atomic either way).
+  // A clean quit also sets the early-exit count back to 0. Programs that are still running are told to stop here (the hooks' Detach, with the runner's Quit), and as the
+  // last step the ones that ignored it are killed (ScriptRunner::KillLeftovers).
   static void StopBrowserService();
   // The browser's service; null before StartBrowserService and after StopBrowserService.
   static ConfigService* Get();
@@ -222,7 +231,14 @@ class ConfigService {
   scoped_refptr<base::SequencedTaskRunner> file_runner() const { return file_runner_; }
   // What config-status.json says of theme sync; none while it is off.
   void SetThemeSyncReport(std::optional<config::ThemeSyncReport> report);
+  // What config-status.json says of the account link (configSync.link; never an account or an email); none while no link is stored and no sync switch is on.
+  void SetConfigSyncReport(std::optional<config::ConfigSyncReport> report);
   const std::string& folder_error() const { return options_.folder_error; }
+  // True for a start that did not read the config folder on purpose (crescent/safe_mode.h).
+  bool safe_mode_on() const { return options_.safe_mode.has_value() && options_.safe_mode->on; }
+  const std::optional<config::SafeModeStatus>& safe_mode() const { return options_.safe_mode; }
+  // The folder safe mode did not read. Empty when this is not a safe-mode start, or no folder could be chosen.
+  const base::FilePath& revealed_folder() const { return options_.revealed_folder; }
   bool folder_exists() const { return folder_exists_; }
   bool loaded() const { return loaded_; }
   const std::vector<config::FileStatus>& statuses() const { return statuses_; }
@@ -301,6 +317,16 @@ class ConfigService {
   // A hook ended (`path` under hooks/), or one was skipped (`path` empty): the folder is looked at again and the status written.
   void ReportHookRun(const std::string& path, const config::HookRun& run);
 
+  // ---- Programs ----
+  // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
+  // ReportProgramRun. Nothing declares a program yet: commands that run come in PR 3.4, which calls this each time it has read the entries. Safe to call before the first load.
+  void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs);
+  // A program ended (or could not be started). The runner (crescent/script_runner.h) tells this. The run is shown on the entry that declares that very program (same
+  // kind, id, declaring file and the real path of the program, every link followed, which is worked out for the entry when the status is written: config::LastRunIsOf), so a
+  // `local/` entry that replaces a shared one with another program, or a `scripts/` link that was pointed at another folder, does not show the other program's run. A run
+  // of a program that is not declared is remembered, and shown once it is.
+  void ReportProgramRun(config::ProgramLastRun last);
+
   // links.toml as the file sequence resolved it (config::ResolveLinks, once for each change of the file), delivered with the file's value: the UI thread never
   // resolves it again. Null before the first load.
   const config::LinksResolved* links_resolved() const { return links_.has_value() ? &*links_ : nullptr; }
@@ -308,6 +334,11 @@ class ConfigService {
   // commands.jsonc as the file sequence resolved it (config::ResolveCommands, once for each change of the file), delivered with the file's value: the UI thread never
   // resolves it again. Null before the first load.
   const config::CommandsResolved* commands_resolved() const { return commands_.has_value() ? &*commands_ : nullptr; }
+
+  // menus.toml as the file sequence resolved it (config::ResolveMenus, once for each change of the file or of commands.jsonc, whose entries a row may name), delivered
+  // with the file's value. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no menus.
+  // local/menus.toml is read by `crescent config check` and not here yet, as local/commands.jsonc is not.
+  const config::MenusResolved* menus_resolved() const { return menus_.has_value() ? &*menus_ : nullptr; }
 
   // Tests only: the platform watcher on the target of this file's symbolic link reports an error, as the system can. The folder's watcher must go on, and the
   // target's is made again by the next reload.
@@ -337,6 +368,7 @@ class ConfigService {
   std::optional<config::LinksResolved> links_;
   std::optional<config::CommandsResolved> commands_;
   std::optional<config::KeybindingsResolved> keys_;
+  std::optional<config::MenusResolved> menus_;
   config::HooksStatus hooks_;
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;

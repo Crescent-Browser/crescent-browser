@@ -94,6 +94,14 @@ class FileSettings : public ConfigObserver {
   // Tests only: no service, no values; the layers of Profiles that still exist are emptied (and tell their observers).
   void ResetForTesting();
 
+  // ---- Safe mode (crescent/safe_mode.h) ----
+  // Safe mode does not read settings.toml, so a browser-wide setting that Local State still holds from before the upgrade (one the upgrade has not moved into the file
+  // yet) would show through as if nobody had said otherwise. While this is on, the layer above Local State holds the registered default of every browser-wide
+  // setting instead, for this run only. Nothing is written to Local State or cleared from it, so the next ordinary start sees the person's own values again (and
+  // the upgrade, which does not run in safe mode, still has them to move). A Profile's settings are not touched: they never depended on the file.
+  // The browser calls this once, at startup, for the run it is in; the layers that exist already are updated at once.
+  void SetSafeModeDefaults(bool on);
+
   // ---- Settings (the window) ----
   struct RowState {
     bool in_file = false;         // the file sets this preference: it is the file's value (for every Profile, or for the whole browser)
@@ -201,6 +209,7 @@ class FileSettings : public ConfigObserver {
 
   raw_ptr<ConfigService> service_ = nullptr;
   raw_ptr<PrefService> local_state_ = nullptr;
+  bool safe_mode_defaults_ = false;
   bool upgrade_pending_ = false;
   base::FilePath upgrade_dir_;
   UpgradeCallback upgrade_done_;

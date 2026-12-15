@@ -556,6 +556,7 @@ std::vector<ShortcutKeyInEffect> ShortcutKeysOf(const ConfigService* service, Pr
 
 std::string KeybindingsCannotSave(const ConfigService* service) {
   if (!service) return "Shortcuts can't be saved in this window.";
+  if (service->safe_mode_on()) return "Can't save: Crescent is in safe mode, so it does not write to your config folder.";
   if (!service->may_change_files()) return "Can't save: this copy of Crescent runs with its own data folder, so it does not write to your config folder.";
   if (service->config_folder().empty()) return "Can't save: there is no config folder on this computer.";
   if (service->folder_linked()) return "Can't save: your config folder is a link (managed elsewhere).";

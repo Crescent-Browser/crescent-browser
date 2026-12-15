@@ -19,7 +19,8 @@
   "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libaperitif.dylib",
   "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libvk_swiftshader.dylib",
   "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libvulkan.dylib",
-  "Contents/MacOS/Crescent Browser"
+  "Contents/MacOS/Crescent Browser",
+  "Contents/MacOS/crescent"
  ],
  "symlinks": {
   "Contents/Frameworks/Crescent Browser Framework.framework/Crescent Browser Framework": "Versions/Current/Crescent Browser Framework",

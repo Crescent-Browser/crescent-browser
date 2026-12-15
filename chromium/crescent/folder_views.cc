@@ -1,8 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <functional>
 #include <limits>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include "crescent/safe_mode.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/split_widths.h"
@@ -70,8 +72,17 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "base/files/file_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/platform_util.h"
 #include "components/constrained_window/constrained_window_views.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/events/event.h"
+#include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
@@ -2671,6 +2682,79 @@ END_METADATA
 BEGIN_METADATA(CrescentFolderPanel)
 END_METADATA
 }  // namespace
+
+namespace {
+// One small message over the window, for what Open Config Folder cannot do.
+void ShowSafeModeNotice(BrowserWindowInterface* browser, const std::string& text) {
+  if (!browser || !browser->GetWindow()) return;
+  auto model = ui::DialogModel::Builder()
+      .SetTitle(u"Open Config Folder")
+      .AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(text)))
+      .AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"OK"))
+      .Build();
+  constrained_window::ShowBrowserModal(std::move(model), browser->GetWindow()->GetNativeWindow());
+}
+}  // namespace
+
+void RevealSkippedConfigFolder(BrowserWindowInterface* browser) {
+  if (!browser) return;
+  const base::FilePath folder = SafeModeNow().revealed_folder;
+  // The folder is looked at, never made: an unread folder is what safe mode is about, and nothing on disk changes here.
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&CheckConfigFolderToReveal, folder),
+      base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window, base::FilePath path, ConfigFolderReveal reveal) {
+        if (!window) return;
+        if (!reveal.exists) {
+          ShowSafeModeNotice(window.get(), reveal.notice);
+          return;
+        }
+        platform_util::OpenItem(window->GetProfile(), path, platform_util::OPEN_FOLDER, base::DoNothing());
+      }, browser->GetWeakPtr(), folder));
+}
+
+namespace {
+// Restart Normally. Nothing is changed in this process yet: Chromium may still cancel the restart (a page's beforeunload prompt), and a cancelled one must leave
+// the command line and the count as they were. RequestNormalRestart watches Chromium's restart preference for that, and EndSafeModeRun makes the command line
+// ordinary once the shutdown really happens (crescent/safe_mode.h).
+void RestartNormally() {
+  RequestNormalRestart(g_browser_process ? g_browser_process->local_state() : nullptr, prefs::kRestartLastSessionOnShutdown);
+  chrome::AttemptRestart();
+}
+}  // namespace
+
+void ShowSafeModeDialog(BrowserWindowInterface* browser) {
+  if (!browser || !SafeModeNow().on || !browser->GetWindow()) return;
+  static bool dialog_open = false;  // one dialog at a time; a plain bool has nothing to destroy at exit
+  if (dialog_open) return;
+  const SafeModeSession& session = SafeModeNow();
+  // Continue is the default button (Chromium does not let Cancel be the default on macOS). Restart Normally sits next to it, and Open Config Folder, which leaves
+  // the dialog open, is the extra button on the other side.
+  auto model = ui::DialogModel::Builder()
+      .SetTitle(base::UTF8ToUTF16(std::string_view(config::kSafeModeTitle)))
+      .AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(session.sentence)))
+      .AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(session.listing)))
+      .AddExtraButton(base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window, const ui::Event&) {
+                        if (window) RevealSkippedConfigFolder(window.get());
+                      }, browser->GetWeakPtr()),
+                      ui::DialogModel::Button::Params().SetLabel(u"Open Config Folder").SetEnabled(!session.revealed_folder.empty()))
+      .AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Continue"))
+      .AddCancelButton(base::BindOnce(&RestartNormally), ui::DialogModel::Button::Params().SetLabel(u"Restart Normally"))
+      .SetDialogDestroyingCallback(base::BindOnce([] { dialog_open = false; }))
+      .Build();
+  dialog_open = true;
+  if (!constrained_window::ShowBrowserModal(std::move(model), browser->GetWindow()->GetNativeWindow())) dialog_open = false;
+}
+
+void MaybeShowSafeModeDialog(BrowserWindowInterface* window) {
+  if (!window || !SafeModeNow().on) return;
+  static bool shown = false;
+  if (shown) return;
+  if (!window->GetWindow() || !window->GetWindow()->GetNativeWindow()) return;
+  shown = true;
+  ShowSafeModeDialog(window);
+}
+
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser) {
   auto footer = std::make_unique<SidebarFooter>();
   auto* layout = footer->SetLayoutManager(std::make_unique<views::BoxLayout>(
@@ -2690,6 +2774,17 @@ std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* 
   auto* row = footer->AddChildView(std::move(center));
   footer->set_row(row);
   layout->SetFlexForView(row, 1);
+  if (SafeModeNow().on) {
+    auto pill = std::make_unique<views::LabelButton>(
+        base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
+          if (window) ShowSafeModeDialog(window.get());
+        }, browser->GetWeakPtr()),
+        u"Safe mode");
+    pill->SetID(kSafeModePillViewID);
+    pill->SetTooltipText(base::UTF8ToUTF16(SafeModeNow().sentence));
+    pill->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    footer->AddChildView(std::move(pill));
+  }
   footer->AddChildView(std::make_unique<SidebarCreateButton>(browser));
   return footer;
 }

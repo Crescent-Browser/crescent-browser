@@ -202,6 +202,15 @@ std::vector<base::FilePath> CloudAccount::SignedInPaths(bool include_signing_out
 }
 
 // static
+std::string CloudAccount::EmailOfSignedInAccount(const std::string& account_id) {
+  if (account_id.empty()) return std::string();
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->session_ && account->phase_ == Phase::kSignedIn && account->session_->account_id == account_id) return account->session_->email;
+  }
+  return std::string();
+}
+
+// static
 bool CloudAccount::SignedInProfilesShareOneAccount() {
   std::vector<std::string> ids;
   for (const CloudAccount* account : LiveAccounts()) {

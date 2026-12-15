@@ -19,6 +19,7 @@ import { hubMove } from './vectors/hubmove.mjs';
 import { themeRecords } from './vectors/themes.mjs';
 import { openTabs } from './vectors/opentabs.mjs';
 import { iconRecords } from './vectors/icons.mjs';
+import { devRecords } from './vectors/devrecords.mjs';
 import { locateVectors } from './vectors/locate.mjs';
 import { PROTOCOL_VERSION } from '../src/envelope.mjs';
 
@@ -42,6 +43,7 @@ put('recovery.json', p.recovery);
 put('theme-records.json', themeRecords());
 put('open-tabs.json', openTabs());
 put('icon-records.json', iconRecords());
+put('dev-records.json', devRecords());
 put('locate.json', locateVectors());
 const manifest = { protocol: PROTOCOL_VERSION, note: 'sha256 of each vector file; implementations pin this to know which vectors they ran.', files: {} };
 for (const [name, text] of Object.entries(files)) {

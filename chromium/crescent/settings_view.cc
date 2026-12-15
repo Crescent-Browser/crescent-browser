@@ -15,6 +15,7 @@
 #include "crescent/prism_views.h"
 #include "crescent/themes.h"
 #include "crescent/theme_choices.h"
+#include "crescent/config_link_text.h"
 #include "crescent/theme_sync_browser.h"
 #include "crescent/space_theme_editor.h"
 #include "cc/paint/paint_shader.h"
@@ -27,6 +28,8 @@
 #include "crescent/cloud_account.h"
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
+#include "crescent/menu_file_entries.h"
+#include "crescent/safe_mode.h"
 #include "crescent/file_settings.h"
 #include "chrome/browser/platform_util.h"
 #include "crescent/cloud_account_policy.h"
@@ -140,6 +143,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/simple_combobox_model.h"
 #include "ui/base/models/dialog_model.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
@@ -1996,6 +2000,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           if (view && view->section_ == kPageAppearance) view->QueueSelect(kPageAppearance);
         }, weak_.GetWeakPtr()));
       }
+      // "Run my programs" can be changed in another window of Settings, so the row here follows the pref.
+      if (state->FindPreference(kProgramsAllowedPref)) {
+        local_changes_.Add(kProgramsAllowedPref, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+          if (view && view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+        }, weak_.GetWeakPtr()));
+      }
     }
   }
  public:
@@ -2731,6 +2741,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           if (std::string_view(name) == prefs::kConfirmToQuitEnabled)
             prefs = g_browser_process->local_state();
 #endif
+          if (std::string_view(name) == kProgramsAllowedPref) prefs = g_browser_process->local_state();  // the browser's own, never a file
           const auto* pref = prefs ? prefs->FindPreference(name) : nullptr;
           if (pref && pref->IsUserModifiable() && pref->GetValue()->is_bool())
             prefs->SetBoolean(name, button->GetIsOn());
@@ -3198,20 +3209,26 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     shortcut_rows_->RemoveAllChildViews();
     size_t shown = 0;
     for (const auto& entry : kSettingsShortcutCommands) {
+      // menus.toml can give a command a new name ("Done · Archive Tab": the old name stays so the command is still known) or take it out of the command bar. Its keys are
+      // the same either way.
+      const config::MenuNode* over = MenuFileEntries::Get().OverrideOf(entry.name);
+      const std::u16string label = MenuSettingsLabel(over, entry.label);
       // Every key the command has now, each with where it comes from. A search looks at one key at a time.
       std::u16string text;
-      bool matches = ShortcutSearchMatches(shortcut_query_, entry.label, std::u16string_view());
+      bool matches = ShortcutSearchMatches(shortcut_query_, label, std::u16string_view());
       for (const auto& key : ShortcutKeysOf(ConfigService::Get(), g_browser_process->local_state(), entry.id)) {
         const std::u16string name = key.key.GetShortcutText();
-        matches |= ShortcutSearchMatches(shortcut_query_, entry.label, name);
+        matches |= ShortcutSearchMatches(shortcut_query_, label, name);
         text += (text.empty() ? u"" : u",  ") + name + u" · " + std::u16string(ShortcutKeySourceName(key.source));
       }
       if (!matches) continue;
-      // A row is the button that edits it: the command at the start, its keys at the end.
+      // A row is the button that edits it: the command at the start (and its new name from menus.toml), its keys at the end, after the mark when the menus take the
+      // command out of the command bar. What the row says is crescent/menu_bar.h's MenuShortcutRow.
+      const MenuShortcutRowText text_of_row = MenuShortcutRow(over, entry.label, text);
       auto* row = shortcut_rows_->AddChildView(std::make_unique<SettingsNavRow>(
           base::BindRepeating(&SettingsView::EditShortcut, weak_.GetWeakPtr(), entry.id, std::u16string(entry.label)),
-          std::u16string(entry.label), u"Edit shortcut: " + std::u16string(entry.label), /*chevron=*/false, /*height=*/36));
-      row->SetTrailingText(text.empty() ? u"Unassigned" : text);
+          text_of_row.label, u"Edit shortcut: " + text_of_row.label, /*chevron=*/false, /*height=*/36));
+      row->SetTrailingText(text_of_row.trailing);
       ++shown;
     }
     if (!shown) Row(shortcut_rows_, u"No matching commands.")->title()->SetEnabledColor(kMuted);
@@ -3221,6 +3238,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void Shortcuts() {
     Label(body_, u"Perform common actions faster. Select a command to change its keyboard shortcut. Custom shortcuts apply to browser windows in every Profile on this computer.", true);
     shortcut_state_ = ShortcutPageState();
+    shortcut_menus_ = MenuFileEntries::Get().resolved();
     if (!shortcut_state_.first.empty()) Label(body_, base::UTF8ToUTF16(shortcut_state_.first), true);
     // A line of the file that does nothing (a key the system keeps, an unknown command).
     if (const std::u16string warning = ShortcutFileWarning(ConfigService::Get()); !warning.empty()) Label(body_, warning, true);
@@ -3253,7 +3271,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   // The config service tells of every file: only a change of these draws the page again.
   void ShortcutFileChanged() {
-    if (section_ == kPageShortcuts && ShortcutPageState() != shortcut_state_) QueueSelect(kPageShortcuts);
+    if (section_ == kPageShortcuts && (ShortcutPageState() != shortcut_state_ || MenuFileEntries::Get().resolved() != shortcut_menus_)) QueueSelect(kPageShortcuts);
   }
   void EditShortcut(int command, std::u16string title) {
     if (!browser_ || !GetWidget() || (shortcut_dialog_ && !shortcut_dialog_->IsClosed())) return;
@@ -3419,24 +3437,64 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* card = Card();
     auto* toggle = Bool(card, kThemeSyncSwitchName, local, kSyncThemesPref);
     const ThemeSyncHost::View state = ThemeSyncState();
+    // The link's state is not an input to the switch: a pause never disables or hides it (design 5.1). Only a switch controlled by a settings.toml that cannot be written is
+    // disabled by Bool(), as everywhere (file_settings.cc), and that is turned off in the file.
     if (const std::u16string unavailable = ThemeSyncUnavailableReason(); !unavailable.empty()) {
-      if (!local->GetBoolean(kSyncThemesPref)) toggle->SetEnabled(false);  // it can always be switched off
+      if (!ThemeSyncSwitchEnabled(/*unavailable=*/true, local->GetBoolean(kSyncThemesPref))) toggle->SetEnabled(false);  // it can always be switched off
       Note(card, unavailable);
     }
-    if (!state.problem.empty()) Note(card, base::UTF8ToUTF16(state.problem));
-    if (!state.ask_delete.empty()) {
-      Note(card, u"Every synced theme is gone from this computer: " + base::UTF8ToUTF16(base::JoinString(state.ask_delete, ", ")) +
-                     u". Delete them from your other computers too?");
-      Action(card, u"Remove them everywhere. Copies are kept.", u"Delete everywhere", ThemeSyncDeleteEverywhereAnswer());
-      Action(card, u"Put them back on this computer.", u"Bring them back", base::BindRepeating(&ThemeSyncBringBack));
-    }
-    for (const auto& [id, standing] : state.standings) {
-      if (const std::string text = sync::ThemeReasonText(standing.reason, id); !text.empty()) Note(card, base::UTF8ToUTF16(text));
+    // The account link (config_link_text.h): the note, and under a pause the one question with its button. The switch above stays: it can always be turned off.
+    const ConfigLinkTexts link = ConfigLinkTextsFor(ThemeSyncLinkText(state, ProfileAccountId()));
+    if (!link.note.empty()) Note(card, link.note);
+    if (!link.button.empty()) Action(card, link.row, link.button, base::BindRepeating(&SettingsView::ConfirmMoveThemes, weak_.GetWeakPtr()));
+    // While paused nothing is synced: no standing lines and no question about deleting.
+    if (!sync::ConfigLinkPauses(state.link)) {
+      if (!state.problem.empty()) Note(card, base::UTF8ToUTF16(state.problem));
+      if (!state.ask_delete.empty()) {
+        Note(card, u"Every synced theme is gone from this computer: " + base::UTF8ToUTF16(base::JoinString(state.ask_delete, ", ")) +
+                       u". Delete them from your other computers too?");
+        Action(card, u"Remove them everywhere. Copies are kept.", u"Delete everywhere", ThemeSyncDeleteEverywhereAnswer());
+        Action(card, u"Put them back on this computer.", u"Bring them back", base::BindRepeating(&ThemeSyncBringBack));
+      }
+      for (const auto& [id, standing] : state.standings) {
+        if (const std::string text = sync::ThemeReasonText(standing.reason, id); !text.empty()) Note(card, base::UTF8ToUTF16(text));
+      }
     }
     Label(body_,
           u"With this on, your own themes are the same on your computers, and one you delete is deleted on all of them. Replaced and deleted themes are kept in theme-backups, "
           u"in your config folder. Linked theme folders stay on this computer.",
           true);
+  }
+
+  // This window's Profile's account while it is signed in; "" when it is not, or the account service has not told its id yet.
+  std::string ProfileAccountId() {
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    return account && account->View().kind == cloud::AccountView::Kind::kSignedIn ? account->AccountId() : std::string();
+  }
+  // The question's dialog (docs/plans/v0.2/sync-phase-1.md 5.1). It names the party in use now; `Sync` checks that it still is the one before anything is written. Cancel is the
+  // default button: Return does not move anyone's themes.
+  void ConfirmMoveThemes() {
+    if (!browser_ || !GetWidget() || (config_dialog_ && !config_dialog_->IsClosed())) return;
+    const ThemeSyncHost::View state = ThemeSyncState();
+    const ConfigLinkTexts link = ConfigLinkTextsFor(ThemeSyncLinkText(state, ProfileAccountId()));
+    if (link.button.empty() || state.party_vault.empty()) return;  // nothing is paused, or no Hub answered
+    const sync::ConfigParty named{state.party_account, state.party_vault};
+    auto model = ui::DialogModel::Builder().SetTitle(link.dialog_title)
+        .AddParagraph(ui::DialogModelLabel(link.dialog_paragraph))
+        .AddOkButton(base::BindOnce(&SettingsView::MoveThemes, weak_.GetWeakPtr(), named), ui::DialogModel::Button::Params().SetLabel(link.dialog_ok))
+        .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(link.dialog_cancel))
+        .OverrideDefaultButton(ui::mojom::DialogButton::kCancel).Build();
+    config_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  // `Sync` was pressed for the party `named`. If it is no longer the party in use, nothing is written and the card is drawn again.
+  // The answer comes later, once the owner is on disk (ThemeSyncHost::MoveToParty).
+  void MoveThemes(sync::ConfigParty named) {
+    ThemeSyncMove(named, base::BindOnce(&SettingsView::MovedThemes, weak_.GetWeakPtr()));
+  }
+  void MovedThemes(ThemeSyncHost::MoveResult result) {
+    if (result == ThemeSyncHost::MoveResult::kMoved) return;
+    // Not moved: the card is drawn again. After kNotStored the host says why itself (View::move_unconfirmed: one sentence, no button, until Crescent is opened again).
+    if (section_ == kPageAccount) QueueSelect(kPageAccount);
   }
 
   void AccountPage() {
@@ -3565,6 +3623,25 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Header(u"Performance");
     Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
     ConfigFolderCard();
+    ProgramsCard();
+  }
+  // Settings > Advanced: "Run my programs" (docs/plans/v0.2/files-and-rules.md 0.5), the one switch for the programs that commands, command-bar providers and Live Folders
+  // name (crescent/script_runner.h). It is this computer's own, kept in Local State and never in a file, so that only a person in Crescent's own window can turn it on.
+  // Hooks are not under it. Nothing uses it until commands can run (v0.2 step 3, PR 3.4).
+  void ProgramsCard() {
+    PrefService* local = g_browser_process->local_state();
+    if (!local || !local->FindPreference(kProgramsAllowedPref) || browser_->GetProfile()->IsGuestSession()) return;
+    Header(u"Programs");
+    auto* card = Card();
+    Bool(card, u"Run my programs", local, kProgramsAllowedPref);
+    Label(card,
+          u"Lets commands, command-bar providers and Live Folders in your config folder start programs you wrote or chose. A program starts only if you or root own it "
+          u"and nobody else can change it or the file that names it, it is named in full (nothing is looked up on PATH), and it stops when its time is up. A "
+          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. Nothing uses this yet.",
+          true);
+#if BUILDFLAG(IS_WIN)
+    Label(card, u"Programs run on macOS and Linux for now.", true);
+#endif
   }
   // Settings > Advanced: the config folder (crescent/config_service.h): where Crescent's plain-text settings files live, a button that opens it, what state
   // they are in, and for each file with a shipped example a row with "Copy example" or "Reset…". The lines and rows follow the files while this page is open:
@@ -3581,10 +3658,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       config_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::RefreshConfigStatus, base::Unretained(this)));
     }
     const base::FilePath& folder = service->config_folder();
-    Label(card, folder.empty() ? u"No config folder is available on this computer." : base::UTF8ToUTF16(folder.AsUTF8Unsafe()), true);
+    const crescent::SafeModeSession& safe = crescent::SafeModeNow();
+    if (safe.on) {
+      Label(card, safe.revealed_folder.empty() ? u"Safe mode" : base::UTF8ToUTF16(safe.revealed_folder.AsUTF8Unsafe()), true);
+    } else {
+      Label(card, folder.empty() ? u"No config folder is available on this computer." : base::UTF8ToUTF16(folder.AsUTF8Unsafe()), true);
+    }
     auto* open = Action(card, u"Plain-text files for your own settings. Updates keep your changes.", u"Open config folder",
                         base::BindRepeating(&SettingsView::OpenConfigFolder, weak_.GetWeakPtr()));
-    open->SetEnabled(!folder.empty());  // nothing to open when no folder could be chosen; the line below says why
+    open->SetEnabled(!folder.empty() || !safe.revealed_folder.empty());  // nothing to open when no folder could be chosen; the line below says why
     for (size_t i = 0; i < config::kExampleFileCount; ++i) {
       auto* button = Action(card, u"", u"", base::BindRepeating(&SettingsView::ExampleFileAction, weak_.GetWeakPtr(), std::string(config::kExampleFiles[i])));
       config_file_buttons_[i].SetView(button);
@@ -3722,6 +3804,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::u16string ConfigStatusText() const {
     auto* service = crescent::ConfigService::Get();
     if (!service) return u"Config files are not available in this window.";
+    if (crescent::SafeModeNow().on) return base::UTF8ToUTF16(crescent::SafeModeNow().sentence);
     if (!config_folder_status_.empty()) return config_folder_status_;
     if (service->config_folder().empty()) {
       return base::UTF8ToUTF16(crescent::config::NoFolderStatusLine(service->folder_error(), service->themes()));
@@ -3752,7 +3835,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   void OpenConfigFolder() {
     auto* service = crescent::ConfigService::Get();
-    if (!service || service->config_folder().empty() || !browser_) return;
+    if (!service || !browser_) return;
+    // Safe mode did not read the folder, and shows it without making it (RevealSkippedConfigFolder says so when it is not there).
+    if (crescent::SafeModeNow().on) {
+      crescent::RevealSkippedConfigFolder(browser_.get());
+      return;
+    }
+    if (service->config_folder().empty()) return;
     service->EnsureFolderExists(base::BindOnce(
         [](base::WeakPtr<SettingsView> view, base::FilePath folder, bool exists) {
           if (!view) return;
@@ -4794,6 +4883,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription file_keys_subscription_;  // the Shortcuts page follows keybindings.toml
   base::CallbackListSubscription shortcut_file_subscription_;
   std::pair<std::string, config::KeybindingsResolved> shortcut_state_;
+  config::MenusResolved shortcut_menus_;  // menus.toml as the Shortcuts page was drawn: the names it gives commands
   base::CallbackListSubscription file_settings_subscription_;  // the page follows settings.toml's state (a link, a mistake) as well as its values
   std::map<std::string, std::u16string> file_write_failures_;  // a setting's last failed change of settings.toml, shown under its control
   // Settings > Account, signed out: the provider whose sign-in is under way ("" when none), and what it says (a sign-in that ended says how, until the next press).

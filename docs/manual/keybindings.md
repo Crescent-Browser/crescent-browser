@@ -75,7 +75,7 @@ A website may use the same key. A plain line gives the command its usual rule (t
 
 ### Your own commands
 
-A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) by its id. The key opens the entry's page in a new tab. For an entry that takes text (`{query}`), the key opens the command bar with the entry's alias typed. An entry limited to some sites does nothing elsewhere.
+A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) by its id. A `url` entry opens its page in a new tab. For an entry that takes text (`{query}`), the key opens the command bar with the entry's alias typed. An `open`, `steps` or `run` entry is read and checked, and this version does not run it from a key: a line that names one is read and does nothing (the shipped key for that command stays), and `crescent config check` and `config-status.json` say "is not a url entry". An entry limited to some sites does nothing elsewhere.
 
 ### Presets
 

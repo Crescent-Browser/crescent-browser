@@ -169,6 +169,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   // its session has no account id (an older one); with several, a session with no id cannot be told from another account's, so they do not share one. A phone of that account is let in
   // by the one Profile that links (cloud_account_policy.h: ProfileThatLinksPhones); PhoneSync asks this where it used to ask for exactly one Profile.
   static bool SignedInProfilesShareOneAccount();
+  // The email of the account `account_id` while a loaded Profile is signed in to it, "" otherwise (and for an empty id). The email is never stored for this: Settings names an account
+  // in the theme sync note only while one of its Profiles is signed in here (docs/plans/v0.2/sync-phase-1.md question 1).
+  static std::string EmailOfSignedInAccount(const std::string& account_id);
 
  private:
   class SocialAttempt;

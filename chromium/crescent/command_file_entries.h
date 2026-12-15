@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,7 @@
 #include "crescent/command_bar_scope.h"
 #include "crescent/config_service.h"
 #include "crescent/link_routing.h"
+#include "crescent/menu_bar.h"
 #include "url/gurl.h"
 #include <native/core/config/commands_map.h>
 
@@ -46,9 +48,6 @@ namespace crescent {
 // The site as Settings' "Site is" would store it (NormalizeRouteSite), for the entries' `sites`. Safe on any thread.
 std::optional<std::string> NormalizeCommandSite(std::string_view text);
 config::SiteNormalizer CommandSiteNormalizer();
-
-// The text of one row of an entry in the bar.
-inline constexpr char16_t kUserCommandNeedsText[] = u"type what to search";
 
 // A page the entry can use: an http(s) address (a pin that is not loaded is its saved address; the caller decides which address that is). Anything else gives an
 // empty GURL: the entries that need a page are then not offered.
@@ -117,21 +116,72 @@ inline int CommandEntryAliasScore(std::u16string_view word, std::u16string_view 
 }
 
 // Whether any entry has this word (as typed, any case) as an alias. An alias in the person's file wins over a search engine's keyword with the same text, so the bar does
-// not enter keyword mode for it. It does not matter where the entry is offered: the word means the entry everywhere.
-inline bool CommandEntriesHaveAlias(const std::vector<config::CommandEntry>& entries, std::u16string_view word) {
+// not enter keyword mode for it. It does not matter where the entry is offered: the word means the entry everywhere. An entry the browser does not run
+// (config::CommandRunsInBrowser: only a url entry for now) has no alias here: the bar offers nothing for it, so its word must not take a search engine's keyword away.
+// An alias that menus.toml gives an entry counts as the entry's own, and so does the alias of an entry that menus.toml hides: hidden takes an entry out of search and lists,
+// and its alias followed by a space still selects it, so the word still means the entry.
+inline bool CommandEntriesHaveAlias(const std::vector<config::CommandEntry>& entries, std::u16string_view word, const config::MenusResolved* menus = nullptr) {
   const std::u16string folded = CommandBarFold(word);
   if (folded.empty()) return false;
   for (const config::CommandEntry& entry : entries) {
+    if (!config::CommandRunsInBrowser(entry)) continue;
+    const config::MenuNode* over = MenuOverride(menus, entry.id);
     for (const std::string& alias : entry.aliases) {
+      if (CommandBarFold(base::UTF8ToUTF16(alias)) == folded) return true;
+    }
+    if (!over) continue;
+    for (const std::string& alias : over->aliases) {
       if (CommandBarFold(base::UTF8ToUTF16(alias)) == folded) return true;
     }
   }
   return false;
 }
 
+// What selects an entry that menus.toml hides: its alias (its own or menus.toml's) and a space, "doc " or "doc what is a monad". Nothing else does: a hidden entry is not
+// found by its title, and an entry with no alias (only an entry that has no {query} can lack one) is reached by its key, which runs it. These are folded.
+inline std::vector<std::u16string> CommandEntrySelectors(const config::CommandEntry& entry, const config::MenuNode* over) {
+  std::vector<std::u16string> words;
+  for (const std::string& alias : entry.aliases) words.push_back(CommandBarFold(base::UTF8ToUTF16(alias)));
+  if (over) {
+    for (const std::string& alias : over->aliases) words.push_back(CommandBarFold(base::UTF8ToUTF16(alias)));
+  }
+  return words;
+}
+
+// The word a key bound to the entry types into the bar, before a space: its first alias, else the first one menus.toml gave it. A search entry always has one (the core
+// refuses a template with no alias), and a hidden entry is selected by exactly these words (CommandEntrySelectors). Empty when the entry has none.
+inline std::u16string CommandEntryKeyWord(const config::CommandEntry& entry, const config::MenuNode* over) {
+  if (!entry.aliases.empty()) return base::UTF8ToUTF16(entry.aliases.front());
+  if (over && !over->aliases.empty()) return base::UTF8ToUTF16(over->aliases.front());
+  return std::u16string();
+}
+
+// What a key bound to an entry hands the bar that it opens: the entry, and the word it typed. The word alone does not say what the key meant: two entries can share an alias
+// (one hidden, one not), and a Crescent action or a page from history can be named by the same word. While the first word typed is still that word, the entry the key was
+// bound to leads the whole list (kCommandBarBoundEntryScore). Editing the word drops it. `word` is folded.
+inline std::string CommandEntryBoundTo(const std::string& id, std::u16string_view word, std::u16string_view typed) {
+  if (id.empty() || word.empty()) return std::string();
+  std::u16string lead;
+  base::TrimWhitespace(typed, base::TRIM_LEADING, &lead);
+  const KeywordText split = SplitKeywordText(lead);
+  return split.spaced && CommandBarFold(split.word) == word ? id : std::string();
+}
+
+// The score of the entry that a key was bound to, while the first word typed is still the key's word. It is the highest a score can be, so nothing is ahead of it: not the
+// entries that share the alias, not an action named by the same word (the exact name of "Settings" scores 1400), not a page of the history or an autocomplete match, however
+// many hits it has. The bar cuts its list of actions and merges it with the other results by score, so this one number puts the row first in both. The rows below it keep their
+// order. The row is selected at first like any first row; if the arrow keys move the selection, the bar keeps where it was moved.
+inline constexpr int kCommandBarBoundEntryScore = std::numeric_limits<int>::max();
+
 // The entries the bar offers for `typed` (the field's text as typed, not folded) on `page`, in file order, each with the score the bar ranks it by. `list_all` (the @actions
-// scope with nothing typed) offers every entry that is offered for the page, unranked. Nothing matches an empty `typed` otherwise.
-inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, bool list_all) {
+// scope with nothing typed) offers every entry that is offered for the page, unranked. Nothing matches an empty `typed` otherwise. An entry the browser does not run
+// (config::CommandRunsInBrowser: only a url entry for now) is never offered, by title, by alias or in @actions: Return on it could do nothing. `menus` (menus.toml) can
+// give an entry a new title, which the row then shows and which finds it with its own title, and more aliases. With `hidden = true` the entry is out of title search, of
+// @actions and of every list, and is still selected by its alias and a space (CommandEntrySelectors) and by its key: a key bound to a hidden search entry opens the bar with
+// its word and a space typed, and that finds it. `bound_id` (CommandEntryBoundTo; empty: none) is the entry a key opened the bar for: its row has kCommandBarBoundEntryScore,
+// which leads every other row of the bar, those of this list and the bar's own, even a template that waits for text.
+inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, bool list_all,
+                                                           const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view()) {
   std::vector<CommandEntryMatch> found;
   std::u16string trimmed;
   base::TrimWhitespace(typed, base::TRIM_ALL, &trimmed);
@@ -142,15 +192,43 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
   std::u16string rest;
   base::TrimWhitespace(split.rest, base::TRIM_ALL, &rest);
   const std::u16string word = CommandBarFold(split.word);
+  // What selects a hidden entry, worked out once for the whole list: the first word typed, as typed (a trailing space is what says the word is over, so the text is not
+  // trimmed at its end), and what follows it. An alias is one word, so only the first word can be one.
+  std::u16string lead;
+  base::TrimWhitespace(typed, base::TRIM_LEADING, &lead);
+  const KeywordText lead_split = SplitKeywordText(lead);
+  const std::u16string lead_word = lead_split.spaced ? CommandBarFold(lead_split.word) : std::u16string();
+  std::u16string lead_rest;
+  base::TrimWhitespace(lead_split.rest, base::TRIM_ALL, &lead_rest);
+  // The entry a key opened the bar for leads: whatever else the word finds, and whatever else the bar lists.
+  const auto led = [bound_id](const config::CommandEntry& entry, int score) { return !bound_id.empty() && entry.id == bound_id ? kCommandBarBoundEntryScore : score; };
   for (const config::CommandEntry& entry : entries) {
-    if (!CommandEntryOffered(entry, page)) continue;
-    const std::u16string title = base::UTF8ToUTF16(entry.title);
+    if (!config::CommandRunsInBrowser(entry) || !CommandEntryOffered(entry, page)) continue;
+    const config::MenuNode* over = MenuOverride(menus, entry.id);
+    const std::u16string own_title = base::UTF8ToUTF16(entry.title);
+    const std::u16string title = MenuShownName(over, own_title);
     CommandEntryMatch match;
     match.id = entry.id;
     match.title = title;
     match.runnable = !entry.uses_query;
     match.is_template = entry.uses_query;
     if (entry.uses_query) match.title = title + u": " + kUserCommandNeedsText;
+    if (MenuHides(over)) {
+      // Out of title search, @actions and every list: only its alias and a space select it.
+      if (lead_word.empty()) continue;
+      const std::vector<std::u16string> selectors = CommandEntrySelectors(entry, over);
+      if (std::find(selectors.begin(), selectors.end(), lead_word) == selectors.end()) continue;
+      match.score = kCommandBarAliasScore;
+      if (entry.uses_query && !lead_rest.empty()) {
+        match.text = lead_rest;
+        match.runnable = true;
+        match.title = title + u": " + lead_rest;
+        match.score = kCommandBarNameStartScore + 100;
+      }
+      match.score = led(entry, match.score);
+      found.push_back(std::move(match));
+      continue;
+    }
     if (query.empty()) {
       found.push_back(std::move(match));  // @actions, nothing typed: every entry, in file order
       continue;
@@ -159,25 +237,69 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
     if (entry.uses_query && split.spaced && !rest.empty()) {
       bool by_alias = false;
       for (const std::string& alias : entry.aliases) by_alias = by_alias || CommandBarFold(base::UTF8ToUTF16(alias)) == word;
+      if (over) {
+        for (const std::string& alias : over->aliases) by_alias = by_alias || CommandBarFold(base::UTF8ToUTF16(alias)) == word;
+      }
       if (by_alias) {
         match.text = rest;
         match.runnable = true;
         match.title = title + u": " + rest;
-        match.score = kCommandBarNameStartScore + 100;
+        match.score = led(entry, kCommandBarNameStartScore + 100);
         found.push_back(std::move(match));
         continue;
       }
     }
     // The title as an action's name is found (not its aliases: a built-in action's alias may be a prefix of what is typed, an entry's must be the word typed, below).
     int score = CommandBarActionScore(query, title, {});
+    if (over) {
+      // Typing the entry's own title still finds a renamed entry, and the new aliases find it as its own do.
+      score = std::max(score, CommandBarActionScore(query, own_title, {}));
+      for (const std::string& alias : over->aliases) score = std::max(score, CommandEntryAliasScore(word, CommandBarFold(base::UTF8ToUTF16(alias))));
+    }
     for (const std::string& alias : entry.aliases) score = std::max(score, CommandEntryAliasScore(word, CommandBarFold(base::UTF8ToUTF16(alias))));
     if (!score) continue;
-    // A row that cannot run (a template with no text yet) never leads: typing its exact title and Return still searches for it.
+    // A row that cannot run (a template with no text yet) never leads: typing its exact title and Return still searches for it. The one a key was bound to does: the key
+    // opened the bar to type its text, and Return with none does nothing (led, below).
     if (!match.runnable) score = std::min(score, kCommandBarAliasScore);
-    match.score = score;
+    match.score = led(entry, score);
     found.push_back(std::move(match));
   }
   return found;
+}
+
+// The row of one entry listed whole, as a row of a group in menus.toml shows it: nothing is typed, so a template says what to type and runs nothing. None when the
+// browser does not run the entry (config::CommandRunsInBrowser) or it is not offered for this tab's page.
+inline std::optional<CommandEntryMatch> CommandEntryListRow(const config::CommandEntry& entry, const GURL& tab_page) {
+  if (!config::CommandRunsInBrowser(entry) || !CommandEntryOffered(entry, CommandPageURL(tab_page))) return std::nullopt;
+  CommandEntryMatch match;
+  match.id = entry.id;
+  match.title = base::UTF8ToUTF16(entry.title);
+  match.runnable = !entry.uses_query;
+  match.is_template = entry.uses_query;
+  if (entry.uses_query) match.title += u": " + std::u16string(kUserCommandNeedsText);
+  return match;
+}
+
+// What a key bound to an entry does (RunCommandFileEntry in command_bar.cc does exactly this): a search entry that is offered here opens the bar with its word and a space
+// typed, so the bar waits for the text; any other entry just runs. The word is CommandEntryKeyWord, which a hidden entry is selected by.
+struct CommandEntryKeyPlan {
+  bool bar_waits_for_text = false;
+  std::u16string prefill;  // the word and a space; nothing typed when the entry has no word (it always has: the core refuses a search entry with no alias)
+  std::string bound_id;    // the entry the bar was opened for (CommandEntryBoundTo), while the first word typed is still `bound_word`
+  std::u16string bound_word;  // folded
+};
+inline CommandEntryKeyPlan PlanCommandEntryKey(const config::CommandEntry& entry, const config::MenuNode* over, const GURL& tab_page) {
+  CommandEntryKeyPlan plan;
+  if (entry.uses_query && CommandEntryOffered(entry, CommandPageURL(tab_page))) {
+    plan.bar_waits_for_text = true;
+    const std::u16string word = CommandEntryKeyWord(entry, over);
+    if (!word.empty()) {
+      plan.prefill = word + u" ";
+      plan.bound_id = entry.id;
+      plan.bound_word = CommandBarFold(word);
+    }
+  }
+  return plan;
 }
 
 // What the bar knows about itself when it lists entries (command_bar.cc fills it in; everything it decides is here, so the smoke can test it).
@@ -189,9 +311,9 @@ struct CommandBarEntryContext {
 
 // The rows of entries the bar shows for the text typed in its field, on the tab showing `tab_page` (any address; CommandPageURL is applied).
 inline std::vector<CommandEntryMatch> CommandBarEntryRows(const std::vector<config::CommandEntry>& entries, const CommandBarEntryContext& context, std::u16string_view typed,
-                                                           const GURL& tab_page) {
+                                                           const GURL& tab_page, const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view()) {
   if (context.pane || entries.empty()) return {};
-  return MatchCommandEntries(entries, typed, CommandPageURL(tab_page), context.actions_scope && CommandBarFold(typed).empty());
+  return MatchCommandEntries(entries, typed, CommandPageURL(tab_page), context.actions_scope && CommandBarFold(typed).empty(), menus, bound_id);
 }
 
 // What Return does on a row of an entry. kNothing: the row cannot run (a template with no text), or the address does not come out valid, or the entry is not offered for
@@ -208,6 +330,10 @@ inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bo
   if (!runnable) return run;
   if (!entry) {
     run.kind = CommandEntryRun::Kind::kRebuild;
+    return run;
+  }
+  if (!config::CommandRunsInBrowser(*entry)) {
+    run.problem = "this version does not run an open, steps or run entry";
     return run;
   }
   run.url = FillCommandEntryURL(*entry, text, tab_page, &run.problem);

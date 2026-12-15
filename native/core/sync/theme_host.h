@@ -2,6 +2,9 @@
 // What a computer that syncs themes keeps and decides around the plan (theme_sync.h, SPEC 6.11): the memory it saves between runs, the marker that says which
 // themes folder the memory was made with, the quiet time, the person's answers to the question about deleting, and what to say of each theme. Pure: no file I/O
 // and no clock. The browser half reads and writes the files and asks the vault (chromium/crescent/theme_sync_host.h).
+//
+// What does not know what a theme is lives in record_host.h (docs/plans/v0.2/sync-phase-1.md section 6): the marker, the memory, the passes, the quiet time, the retries and
+// the standings. Every name below is a thin call into it, or the same type under its theme name.
 #pragma once
 
 #include <cstdint>
@@ -13,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "native/core/sync/record_host.h"
 #include "native/core/sync/theme_sync.h"
 
 namespace crescent::sync {
@@ -20,36 +24,15 @@ namespace crescent::sync {
 // ---- The marker ----
 // A small file in the themes folder: a random id of that folder and a generation that counts the passes that changed the memory.
 inline constexpr char kThemeMarkerName[] = ".sync-marker";
-struct ThemeMarker {
-  std::string folder;  // 32 hex characters
-  int64_t generation = 0;
-  bool empty() const { return folder.empty(); }
-  bool operator==(const ThemeMarker&) const = default;
-};
+using ThemeMarker = RecordMarker;  // {folder, generation}
 std::string FormatThemeMarker(const ThemeMarker& marker);
 std::optional<ThemeMarker> ParseThemeMarker(std::string_view text);
 
 // ---- The memory ----
 // A theme whose files are being replaced: saved before the first of them is, and dropped once the folder is whole again. One found here after a restart was
 // interrupted: the host finishes it or puts the copy back before it reads the folder, and sends nothing of that folder meanwhile.
-struct ThemeTaking {
-  std::string from;    // the version being replaced (ThemeHash)
-  std::string to;      // the version being written
-  std::string backup;  // the name of the folder that holds `from`, under theme-backups/<id>
-  bool operator==(const ThemeTaking&) const = default;
-};
-struct ThemeMemory {
-  bool on = false;  // sync was on at the last look
-  // Where the memory was made. Another vault, device or config folder remembers nothing of this one.
-  std::string vault;
-  std::string device;
-  std::string config_folder;
-  ThemeMarker marker;
-  ThemeBase base;
-  std::set<std::string> confirmed;  // themes whose deletion the person said yes to, until it is accepted or no longer asked for
-  std::map<std::string, ThemeTaking> taking;  // by theme; they are of the config folder, whatever vault or device the rest is of
-  bool operator==(const ThemeMemory&) const = default;
-};
+using ThemeTaking = RecordTaking;  // {from, to, backup}
+using ThemeMemory = RecordMemory;  // what the host saves between runs; the base is under "themes" in the file (ThemeRecordKind)
 // Empty when it cannot be written (text that is not UTF-8).
 std::string WriteThemeMemory(const ThemeMemory& memory);
 // False for anything that is not a whole memory: then nothing is remembered, which deletes nothing.
@@ -100,54 +83,26 @@ class ThemeQuietTime {
   std::optional<int64_t> NextDue(int64_t now_ms) const;
 
  private:
-  struct Seen {
-    bool gone = false;
-    bool held = false;
-    bool loads = true;
-    ThemeContent content;
-    int64_t since = 0;
-  };
-  std::map<std::string, Seen> seen_;
+  RecordQuietTime quiet_;
 };
 
 // ---- A change here that failed ----
 // A theme that could not be written is tried again after kThemeFirstRetryMillis, then twice as long each time up to kThemeLongestRetryMillis; a different change of it
-// is tried at once.
-inline constexpr int64_t kThemeFirstRetryMillis = 5 * 1000;
-inline constexpr int64_t kThemeLongestRetryMillis = 5 * 60 * 1000;
-class ThemeRetries {
- public:
-  // `what`: says which change this is (its kind and the versions on both sides). `now_ms`: a clock that never goes back.
-  bool May(const std::string& id, const std::string& what, int64_t now_ms) const;
-  void Failed(const std::string& id, const std::string& what, int64_t now_ms);
-  void Done(const std::string& id);
-  void Keep(const std::set<std::string>& ids);  // forgets every other theme
-  // How long until the next one may be tried again; none while nothing waits.
-  std::optional<int64_t> NextDue(int64_t now_ms) const;
-
- private:
-  struct Failure {
-    std::string what;
-    int64_t wait = 0;
-    int64_t at = 0;
-  };
-  std::map<std::string, Failure> failed_;
-};
+// is tried at once. (RecordRetries: May, Failed, Done, Keep, NextDue.)
+inline constexpr int64_t kThemeFirstRetryMillis = kRecordFirstRetryMillis;
+inline constexpr int64_t kThemeLongestRetryMillis = kRecordLongestRetryMillis;
+using ThemeRetries = RecordRetries;
 
 // ---- A joined computer ----
-// How theme sync asks the replica (`call`: DesktopReplica::CallText). A command is queued there and sent at once; one an earlier try left waiting is sent before
-// the next look, since nothing else may send for a long while.
+// How theme sync asks the replica (`call`: DesktopReplica::CallText). A command the replica accepted is queued there and sent at once. Nothing else sends, except the
+// explicit `flush` (args: the vault, pinned like a command's): what an earlier try left waiting is sent, to that vault only. A question (status, records) and a refusal
+// (WRONG_VAULT, NOT_LINKED) never send, since what already waits in the queue may be a change planned for another account's vault.
 std::string AskReplicaForThemes(const std::function<std::string(const std::string&, const std::string&)>& call, const std::string& action,
                                 const std::string& args);
 
 // ---- What to say ----
-struct ThemeStanding {
-  std::string id;
-  bool synced = false;
-  std::string reason;  // ThemeStep::reason
-  bool operator==(const ThemeStanding&) const = default;
-};
-using ThemeStandings = std::map<std::string, ThemeStanding>;
+using ThemeStanding = RecordStanding;  // {id, synced, reason}
+using ThemeStandings = RecordStandings;
 // Notes one step into `now`. `recent`: the theme is only waiting out the quiet time, so what was said before stands. `done`: the step was made (or asked nothing).
 void NoteThemeStanding(const ThemeStep& step, bool recent, bool done, const ThemeStandings& before, ThemeStandings* now);
 // The themes whose deletion waits for the person.

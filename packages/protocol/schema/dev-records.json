@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/dev-records.json",
+ "title": "Values of the computer records of the settings collection (SPEC 6.13)",
+ "$defs": {
+  "key": {
+   "description": "dev.<device id>: the row of one computer; the key is its own device id (SPEC 2.3).",
+   "type": "string",
+   "pattern": "^dev\\.[A-Za-z0-9_-]{22}$"
+  },
+  "record": {
+   "description": "The value of dev.<device id>. The schema cannot check that `on` is sorted with no name twice, that `name` has no control character, or that a reader keeps names it does not know.",
+   "type": "object",
+   "required": ["v", "os", "name", "cfg", "on"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "os": { "enum": ["macos", "linux", "windows"] },
+    "name": { "type": "string", "x-minBytes": 1, "x-maxBytes": 64 },
+    "cfg": { "type": "integer", "minimum": 1, "maximum": 999 },
+    "on": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z]{1,16}$" } }
+   }
+  }
+ }
+}

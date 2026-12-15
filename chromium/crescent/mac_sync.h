@@ -78,6 +78,9 @@ struct View {
   int unsent = 0;            // commands waiting to be sent
   bool linked = false;
   base::Time last_synced;
+  // When the pull that ended at `last_synced` was ASKED of the Hub (finding 1 of the third review). What the pull holds is the Hub's state as of then, not as of `last_synced`: a
+  // callback that runs later does not make the copy newer. Theme sync's first pass after a Move plans only from a pull that began after the owner was stored.
+  base::Time pull_started;
   // Hub Profiles that no Profile here is linked to (and none is about to be): each one is an "Add" row in Settings > Account.
   struct HubProfile {
     std::string id, name;

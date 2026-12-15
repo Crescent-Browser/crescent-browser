@@ -473,6 +473,49 @@ void TestStatus() {
                                     "\"deletionWaiting\": [\"a\", \"b\"], \"problem\": \"a \\\"problem\\\"\"}") != std::string::npos,
           "each theme, what waits for the person and the problem: " + BuildStatusJson(doc));
   }
+  {  // config sync: the link's state, listed only when given, never an account or an email
+    StatusDocument doc;
+    Check(BuildStatusJson(doc).find("configSync") == std::string::npos, "no config sync: not listed");
+    doc.config_sync = ConfigSyncReport();
+    Check(BuildStatusJson(doc).find("\"configSync\": {\"link\": \"none\"}") != std::string::npos, "given, nothing judged: none");
+    for (const char* link : {"same", "other", "unknown", "none"}) {
+      doc.config_sync->link = link;
+      Check(BuildStatusJson(doc).find(std::string("\"configSync\": {\"link\": \"") + link + "\"}\n}") != std::string::npos, std::string("the state ") + link + " is the last member");
+    }
+    doc.config_sync->link = "ot\"her";
+    Check(BuildStatusJson(doc).find("\"configSync\": {\"link\": \"ot\\\"her\"}") != std::string::npos, "the text is escaped");
+    doc.theme_sync = ThemeSyncReport();
+    const std::string both = BuildStatusJson(doc);
+    Check(both.find("\"themeSync\"") < both.find("\"configSync\""), "listed after theme sync");
+  }
+  {  // config sync: the computers of the vault (SPEC 6.13), listed only when there are some
+    StatusDocument doc;
+    doc.config_sync = ConfigSyncReport();
+    doc.config_sync->link = "same";
+    Check(BuildStatusJson(doc).find("devices") == std::string::npos, "no computer known: no devices member");
+    doc.config_sync->devices.push_back({"AAAAAAAAAAAAAAAAAAAAAA", "macos", "Mac mini", 1, {"themes"}});
+    doc.config_sync->devices.push_back({"BBBBBBBBBBBBBBBBBBBBBB", "linux", "ThinkPad \"X\"\n\xe2\x80\x99s", 1, {}});
+    doc.config_sync->devices.push_back({"CCCCCCCCCCCCCCCCCCCCCC", "windows", "Desk", 999, {"mods", "themes"}});
+    const std::string json = BuildStatusJson(doc);
+    Check(json.find("\"configSync\": {\"link\": \"same\", \"devices\": [{\"device\": \"AAAAAAAAAAAAAAAAAAAAAA\", \"os\": \"macos\", \"name\": \"Mac mini\", \"cfg\": 1, \"on\": [\"themes\"]}, "
+                     "{\"device\": \"BBBBBBBBBBBBBBBBBBBBBB\", \"os\": \"linux\", \"name\": \"ThinkPad \\\"X\\\"\\n\xe2\x80\x99s\", \"cfg\": 1, \"on\": []}, "
+                     "{\"device\": \"CCCCCCCCCCCCCCCCCCCCCC\", \"os\": \"windows\", \"name\": \"Desk\", \"cfg\": 999, \"on\": [\"mods\", \"themes\"]}]}\n}") != std::string::npos,
+          "each computer, and the member is the last: " + json);
+    Check(json.find("@") == std::string::npos, "no email address in it");
+  }
+  {  // an email-like name is not written into config-status.json
+    Check(StatusDeviceName("ada@example.com") == "Computer" && StatusDeviceName("Ada <ada@example.test>") == "Computer" && StatusDeviceName("") == "Computer", "an email, and a blank name, are Computer");
+    Check(StatusDeviceName("Desk") == "Desk" && StatusDeviceName("Mac mini") == "Mac mini", "a name that is not an email is kept");
+    StatusDocument doc;
+    doc.config_sync = ConfigSyncReport();
+    doc.config_sync->link = "same";
+    doc.config_sync->devices.push_back({"AAAAAAAAAAAAAAAAAAAAAA", "macos", "ada@example.com", 1, {"themes"}});
+    doc.config_sync->devices.push_back({"BBBBBBBBBBBBBBBBBBBBBB", "linux", "Ada <ada@example.test>", 1, {}});
+    doc.config_sync->devices.push_back({"CCCCCCCCCCCCCCCCCCCCCC", "windows", "Desk", 1, {}});
+    const std::string json = BuildStatusJson(doc);
+    Check(json.find("ada@") == std::string::npos && json.find('@') == std::string::npos, "neither email is in the file: " + json);
+    Check(json.find("\"name\": \"Computer\"") != std::string::npos && json.find("\"name\": \"Desk\"") != std::string::npos, "the emails are shown as Computer, and Desk is kept");
+  }
   {  // escaping
     CheckEq(JsonString("a\"b\\c\nd\te\rf"), "\"a\\\"b\\\\c\\nd\\te\\rf\"", "basic escapes");
     CheckEq(JsonString(std::string("x\x01y\x1f", 4)), "\"x\\u0001y\\u001f\"", "control characters");

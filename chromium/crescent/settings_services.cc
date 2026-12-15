@@ -24,6 +24,12 @@
 #include "crescent/settings_features.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/config_service.h"
+#include "crescent/script_runner.h"
+#include "crescent/workspace_prefs.h"
+#include "base/callback_list.h"
+#include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
+#include "chrome/browser/lifetime/termination_notification.h"
 #include "crescent/use_both.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "ui/content_accelerators/accelerator_util.h"
@@ -371,6 +377,36 @@ void PlayInteractionFeedback(Profile* profile, bool reorder) {
 #endif
 }
 namespace {
+// "Run my programs" (Local State crescent.programs.allowed, Settings > Advanced) as the flag the program runner reads from its own sequence before every start
+// (crescent/script_runner.h): set from Local State at the first window, and again on every change. Nothing is run while it is off. One for the browser.
+class ProgramsSwitchWatch {
+ public:
+  static void Ensure(PrefService* local_state) {
+    if (!local_state) return;
+    static base::NoDestructor<ProgramsSwitchWatch> watch(local_state);
+  }
+
+ private:
+  friend class base::NoDestructor<ProgramsSwitchWatch>;
+  explicit ProgramsSwitchWatch(PrefService* local_state) : local_state_(local_state) {
+    registrar_.Init(local_state_);
+    registrar_.Add(kProgramsAllowedPref, base::BindRepeating(&ProgramsSwitchWatch::Changed, base::Unretained(this)));
+    Changed();
+    on_terminating_ = browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&ProgramsSwitchWatch::Stop, base::Unretained(this)));
+  }
+  void Changed() {
+    ScriptRunner::Get().SetAllowed(local_state_->FindPreference(kProgramsAllowedPref) && local_state_->GetBoolean(kProgramsAllowedPref));
+  }
+  // The preferences go away with the browser: nothing may start, and the observer lets go of them.
+  void Stop() {
+    registrar_.RemoveAll();
+    ScriptRunner::Get().SetAllowed(false);
+  }
+
+  raw_ptr<PrefService> local_state_;
+  PrefChangeRegistrar registrar_;
+  base::CallbackListSubscription on_terminating_;
+};
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentAutoArchive, kAutoArchive)
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentShortcutRegistration, kShortcutRegistration)
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentPageFrameWatch, kPageFrameWatch)
@@ -423,6 +459,7 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
     MoveSavedShortcuts(ConfigService::Get(), g_browser_process->local_state());
   }
   EnsureHooksBrowser(browser);
+  ProgramsSwitchWatch::Ensure(g_browser_process->local_state());
   EnsureSharedQuotes(browser);
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   if (view) {

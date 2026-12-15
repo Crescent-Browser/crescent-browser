@@ -145,19 +145,15 @@ void LoadOmarchy(const base::FilePath& omarchy_folder, const std::map<std::strin
     }
     return;
   }
-  config::ThemeStatus status;
-  if (read == ReadOutcome::kAbsent) {
-    status.id = source.id;
-    status.name = "Follow Omarchy";
-    status.error = "its colors.toml is missing";
-  } else {
-    if (read == ReadOutcome::kOk) source.palette = std::move(colors);
-    else source.palette_error = read == ReadOutcome::kTooLarge ? "larger than 64 KiB" : "it cannot be read";
-    config::UserThemeResult resolved = std::move(config::ResolveUserThemes({source}, shipped).front());
-    if (resolved.status.error.empty()) now->themes.push_back(ToUserTheme(resolved));
-    status = std::move(resolved.status);
-    status.name = "Follow Omarchy";
-  }
+  // What Follow Omarchy makes of the colours (shared with the command-line tool, native/core/config/theme_files.h).
+  config::UserThemeResult resolved = config::ResolveOmarchyTheme(
+      read == ReadOutcome::kOk ? config::OmarchyPaletteRead::kOk
+      : read == ReadOutcome::kAbsent ? config::OmarchyPaletteRead::kAbsent
+      : read == ReadOutcome::kTooLarge ? config::OmarchyPaletteRead::kTooLarge
+                                       : config::OmarchyPaletteRead::kUnreadable,
+      std::move(colors), source.light_mode_file, shipped);
+  if (resolved.status.error.empty()) now->themes.push_back(ToUserTheme(resolved));
+  config::ThemeStatus status = std::move(resolved.status);
   status.user = false;
   status.followed = true;
   if (!status.error.empty()) KeepLastGood(before, &status, now);

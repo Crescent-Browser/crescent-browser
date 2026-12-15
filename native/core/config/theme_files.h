@@ -230,4 +230,14 @@ struct UserThemeResult {
 std::vector<UserThemeResult> ResolveUserThemes(const std::vector<ThemeSource>& own, const std::map<std::string, ThemeFile, std::less<>>& shipped,
                                               const std::vector<std::string>& over = {});
 
+// ---- Follow Omarchy ----
+
+// How Omarchy's colors.toml was read: the browser (chromium/crescent/theme_files.cc) and the command-line tool each read the file and say which of these happened.
+enum class OmarchyPaletteRead { kOk, kAbsent, kTooLarge, kUnreadable };
+
+// The theme "Follow Omarchy" and its status, from what was read of Omarchy's current colors.toml. `light_mode_file`: the theme's folder holds a file named light.mode.
+// The status has its name, `followed` set and `user` unset; `theme` and `palette` are filled when `status.error` is empty. A missing colors.toml is an error here (the
+// callers decide whether a missing one is worth saying anything about).
+UserThemeResult ResolveOmarchyTheme(OmarchyPaletteRead read, std::string colors, bool light_mode_file, const std::map<std::string, ThemeFile, std::less<>>& shipped);
+
 }  // namespace crescent::config

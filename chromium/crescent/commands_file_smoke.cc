@@ -12,7 +12,7 @@
 //   * a bad entry is refused on its own with one warning (status line, config-status.json, the service's status); a file that stops parsing keeps its last good entries
 //     and names the line and column; a live edit and a deleted file change the entries; the merged file is the shipped default overlaid by the user's;
 //   * the file is never written by Crescent (a write is refused, the bytes stay), and a symbolic link is read;
-//   * the example in the brief is a good file, and the shipped default (--shipped-defaults=<path>) parses, sets nothing and has three good examples in its comments;
+//   * the example in the brief is a good file, and the shipped default (--shipped-defaults=<path>) parses, sets nothing and has seven good examples in its comments;
 //   * the browser's own start (ConfigService::StartBrowserService) attaches the entries.
 #include <stdint.h>
 #include <stdio.h>
@@ -510,7 +510,7 @@ void ABadEntryIsRefusedOnItsOwn() {
   Check(Has(warnings, "entry 2: title is empty") && Has(warnings, "entry 3: id \"crescent.three\" starts with \"crescent.\", which is only for changing an entry Crescent ships; start yours with \"user.\"") &&
             Has(warnings, "entry 4: url must start with https:// or http://") &&
             Has(warnings, "entry 5: url has {nope}, which isn't a placeholder; use {query}, {url} or {host}") &&
-            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, aliases and sites") &&
+            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, timeout, notify, aliases and sites") &&
             Has(warnings, "entry 7: uses {query} but has no aliases; add one (\"aliases\": [\"gh\"]), then type it, a space and what to fill in") &&
             Has(warnings, "entry 8: has 4 aliases; at most 3 are allowed"),
         "each warning reads as designed");
@@ -676,6 +676,49 @@ void TheLimits() {
   Check(WaitUntil([&] { return attached.Status()->state == config::FileState::kTooLarge; }), "a file over 1 MiB is not read");
 }
 
+// ---- An open, steps or run entry is read and checked but not run yet: it takes no part in the bar ----
+
+void NewKindsAreInert() {
+  World w;
+  Write(w.Commands(), R"({"commands": [
+    {"id": "user.board", "title": "Team Board", "url": "https://board.example/", "aliases": ["gh"]},
+    {"id": "user.split_board", "title": "Board in a split", "open": {"url": "https://board.example/split", "in": "split"}, "aliases": ["zz"]},
+    {"id": "user.board_chain", "title": "Board chain", "steps": ["user.board", {"wait_ms": 100}], "aliases": ["yy"]},
+    {"id": "user.board_run", "title": "Board script", "run": ["scripts/board"], "aliases": ["xx"]}]})");
+  Attached attached(w.Options());
+  Check(Entries().size() == 4 && attached.Status() && attached.Status()->warnings.empty(), "a url, an open, a steps and a run entry are good entries");
+  if (Entries().size() != 4) return;  // nothing below can be read from a shorter list
+  Check(Entries()[0].id == "user.board" && Entries()[1].id == "user.split_board" && Entries()[2].id == "user.board_chain" && Entries()[3].id == "user.board_run",
+        "…all four are kept, in the order they were written");
+  Check(Entries()[1].kind == config::CommandKind::kOpen && Entries()[2].kind == config::CommandKind::kSteps && Entries()[3].kind == config::CommandKind::kRun, "…of their own kinds");
+  // The chain was accepted whole (two steps, the second a wait of 100 ms), and it is waiting to be run, not run.
+  Check(Entries()[2].steps.size() == 2 && Entries()[2].steps[0].kind == config::StepKind::kCommand && Entries()[2].steps[1].kind == config::StepKind::kWait &&
+            Entries()[2].steps[1].wait_ms == 100 && Entries()[2].url.empty() && !config::CommandRunsInBrowser(Entries()[2]),
+        "…and the chain keeps both its steps and is not run by the browser");
+
+  // Nothing is offered for them: not by alias, not by title, not in @actions. A title they share with a url entry does not bring them in.
+  Check(Match("zz").empty() && Match("yy").empty() && Match("xx").empty(), "an open, steps or run entry is not matched by its alias");
+  Check(Ids(Match("board")) == "user.board", "…nor by a word in its title: only the url entry is found");
+  Check(Match("split").empty() && Match("script").empty() && Match("chain").empty(), "…nor by a title of its own");
+  Check(Ids(Match("", "", /*list_all=*/true)) == "user.board", "…nor listed in @actions");
+  Check(Ids(BarRows("board", "")) == "user.board" && Ids(BarRows("", "", false, false, /*actions_scope=*/true)) == "user.board", "the bar's rows are the same: only the url entry");
+
+  // Their aliases do not take a search engine's keyword away; a url entry's alias does.
+  Check(crescent::CommandEntriesHaveAlias(Entries(), W("gh")), "a url entry's alias still wins over a search engine's keyword");
+  Check(!crescent::CommandEntriesHaveAlias(Entries(), W("zz")) && !crescent::CommandEntriesHaveAlias(Entries(), W("yy")) && !crescent::CommandEntriesHaveAlias(Entries(), W("xx")),
+        "…and an open, steps or run entry's alias does not hide a keyword");
+
+  // Return on one of them, however the row came to be asked for, runs nothing (and does not ask the bar to close).
+  for (size_t index = 1; index < Entries().size(); ++index) {
+    const crescent::CommandEntryRun run = crescent::PlanCommandEntryRun(&Entries()[index], /*runnable=*/true, u"", GURL("https://example.com/"));
+    // The kind is refused by name, before any address is made: an empty url failing as an address would also run nothing, and would hide a lost guard.
+    Check(run.kind == crescent::CommandEntryRun::Kind::kNothing && !run.url.is_valid() && run.problem == "this version does not run an open, steps or run entry",
+          "Return on " + Entries()[index].id + " runs nothing, because of its kind: " + run.problem);
+  }
+  const crescent::CommandEntryRun url_run = crescent::PlanCommandEntryRun(&Entries()[0], true, u"", GURL("https://example.com/"));
+  Check(url_run.kind == crescent::CommandEntryRun::Kind::kOpen && url_run.url.spec() == "https://board.example/", "…while the url entry still opens its page");
+}
+
 // ---- The brief's examples, the shipped default, the browser's start ----
 
 void ShippedDefaultSetsNothing() {
@@ -695,7 +738,7 @@ void ShippedDefaultSetsNothing() {
   Check(Entries().empty() && CommandFileEntries::Get().warnings().empty(), "no entry, no warning");
   Check(attached.service.status_line().kind == config::StatusLine::Kind::kNoFiles, "the status line says there are no config files yet");
 
-  // The three examples in its comments, uncommented, are good entries.
+  // The examples in its comments, uncommented, are good entries. url ones still open. open, steps and run are resolved and not run.
   std::string examples;
   size_t pos = 0;
   while (pos < shipped.size()) {
@@ -706,11 +749,18 @@ void ShippedDefaultSetsNothing() {
     if (line.starts_with("    // { \"id\"")) examples += line.substr(7) + "\n";
   }
   Write(w.Commands(), "{\"commands\": [\n" + examples + "]}");
-  Check(WaitUntil([&] { return Entries().size() == 3; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are three good entries");
+  Check(WaitUntil([&] { return Entries().size() == 7; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are seven good entries");
   Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(Match("board")) == "user.jira" && Ids(Match("archive", "https://example.com/")) == "user.archive",
-        "…and they work");
+        "…and the url ones still open");
+  const config::CommandEntry* standup = nullptr;
+  for (const config::CommandEntry& entry : Entries()) {
+    if (entry.id == "user.standup") standup = &entry;
+  }
+  Check(standup && standup->kind == config::CommandKind::kSteps && standup->url.empty(), "a steps example is resolved and has no page");
+  const crescent::CommandEntryRun inert = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
+  Check(inert.kind == crescent::CommandEntryRun::Kind::kNothing, "the browser does not run a steps entry yet");
   // The comment tells what the file says it does: the words in it are the words of the checks.
-  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "comes later"})
+  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);
   Check(shipped.find("Mac") == std::string::npos || shipped.find("macOS") != std::string::npos, "it says \"macOS\", not \"Mac\"");
 }
@@ -770,6 +820,7 @@ int main(int argc, char** argv) {
   TheFileIsNeverWrittenByCrescent();
   ASymbolicLinkIsRead();
   TheLimits();
+  NewKindsAreInert();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheEntries();
   printf("commands file: %d checks, %d failures\n", g_checks, g_failures);

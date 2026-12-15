@@ -42,16 +42,21 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/menu_file_entries.h"
 #include "crescent/file_settings.h"
 #include "crescent/hook_events.h"
 #include "crescent/hook_files.h"
+#include "crescent/script_runner.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/program_files.h"
 #include "crescent/read_regular_file.h"
+#include "crescent/safe_mode.h"
 #include "crescent/theme_files.h"
 #include "crescent/theme_save.h"
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
+#include <native/core/config/places.h>
 #include <native/core/config/reset.h>
 #include <native/core/config/settings_map.h>
 
@@ -227,13 +232,14 @@ Presence AbsentOrProblem(const base::FilePath& folder) {
 bool NotFound(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
 #endif
 
-Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& path) {
+// `path`'s own folder, not the config root: local/paths.toml lives under local/, and a local/ that points at a volume which is not there must not look like a deleted file.
+Fingerprint MakeFingerprint(const base::FilePath& path) {
   Fingerprint fingerprint;
 #if BUILDFLAG(IS_POSIX)
   base::stat_wrapper_t link_info;
   if (base::File::Lstat(path, &link_info) != 0) {
     const int error = errno;
-    fingerprint.presence = (error == ENOENT || error == ENOTDIR) ? AbsentOrProblem(folder) : Presence::kUnreadable;
+    fingerprint.presence = (error == ENOENT || error == ENOTDIR) ? AbsentOrProblem(path.DirName()) : Presence::kUnreadable;
     return fingerprint;
   }
   fingerprint.is_link = S_ISLNK(link_info.st_mode);
@@ -258,8 +264,9 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   if (!::GetFileAttributesExW(path.value().c_str(), GetFileExInfoStandard, &looked)) {
     fingerprint.presence = Presence::kUnreadable;
     if (!NotFound(::GetLastError())) return fingerprint;
-    // Absent only when the folder around it is a folder, or is not made yet.
-    const DWORD around = ::GetFileAttributesW(folder.value().c_str());
+    // Absent only when the folder around the file is a folder, or is not made yet. For local/paths.toml that folder is local/, not the config root.
+    const base::FilePath parent = path.DirName();
+    const DWORD around = ::GetFileAttributesW(parent.value().c_str());
     if (around == INVALID_FILE_ATTRIBUTES ? NotFound(::GetLastError()) : (around & FILE_ATTRIBUTE_DIRECTORY) != 0) fingerprint.presence = Presence::kAbsent;
     return fingerprint;
   }
@@ -737,6 +744,7 @@ struct ConfigService::FileUpdate {
   std::optional<config::LinksResolved> links;  // links.toml only: resolved on the file sequence, with the value
   std::optional<config::CommandsResolved> commands;  // commands.jsonc only, likewise
   std::optional<config::KeybindingsResolved> keys;   // keybindings.toml only, likewise
+  std::optional<config::MenusResolved> menus;        // menus.toml only, likewise
 };
 
 struct ConfigService::UpdateBatch {
@@ -830,6 +838,23 @@ class ConfigService::Worker {
     Publish(std::move(batch), /*status_changed=*/true);
   }
 
+  // The programs the files declare (SetDeclaredPrograms): written to config-status.json with each one's last run. No document is written before the first load; the first
+  // one carries them.
+  void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (programs == declared_programs_) return;
+    declared_programs_ = std::move(programs);
+    if (status_written_) WriteStatusFile();
+  }
+
+  void ReportProgramRun(config::ProgramLastRun last) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    // The latest run of each kind and id; whether it is the entry's depends on which program the entry names when the status is written.
+    const std::string key = last.kind + ":" + last.id;
+    last_program_runs_[key] = std::move(last);
+    if (status_written_) WriteStatusFile();
+  }
+
   void SetProfileNames(std::vector<std::string> names) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (names == profile_names_) return;
@@ -841,6 +866,13 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (report == theme_sync_) return;
     theme_sync_ = std::move(report);
+    if (status_written_) WriteStatusFile();
+  }
+
+  void SetConfigSyncReport(std::optional<config::ConfigSyncReport> report) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (report == config_sync_) return;
+    config_sync_ = std::move(report);
     if (status_written_) WriteStatusFile();
   }
 
@@ -868,13 +900,19 @@ class ConfigService::Worker {
         });
   }
 
+  // Why this run does not write the person's files by itself: safe mode, or a copy with a data folder of its own.
+  std::string NoWriteReason() const {
+    if (options_.safe_mode.has_value() && options_.safe_mode->on) return "Crescent is in safe mode, so it does not write to your config folder";
+    return "This copy of Crescent runs with its own data folder, so it does not write to your config folder";
+  }
+
   // With `plan_only` nothing is written: the answer says what a write would do. With `only_from`, the write is made only from the text of that hash.
   config::KeybindingsSaved ChangeKeybindings(config::KeybindingsChange change, std::string only_from, bool plan_only) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     const std::string file = config::kKeybindingsFileName;
     config::KeybindingsSaved result;
     if (!options_.may_save_themes) {
-      result.message = "This copy of Crescent runs with its own data folder, so it does not write to your config folder";
+      result.message = NoWriteReason();
       return result;
     }
     config::KeybindingsChanged changed;
@@ -887,7 +925,7 @@ class ConfigService::Worker {
             prepared.status = config::WriteStatus::kFileChanged;
             return prepared;
           }
-          changed = config::ChangeKeybindings(existing, CurrentOs(), CommandEntryIds(), change);
+          changed = config::ChangeKeybindings(existing, CurrentOs(), CommandEntryKeyIds().runs, change);
           result.to = changed.changed ? KeybindingsHash(changed.text) : result.from;
           prepared.status = !changed.ok      ? config::WriteStatus::kEditRefused
                             : changed.changed ? config::WriteStatus::kOk
@@ -998,7 +1036,7 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (options_.config_folder.empty()) return std::nullopt;
     const base::FilePath path = UserPath(config::kKeybindingsFileName);
-    const config::UserRead read = ReadUserFile(path, MakeFingerprint(options_.config_folder, path));
+    const config::UserRead read = ReadUserFile(path, MakeFingerprint(path));
     if (read.kind == config::UserRead::Kind::kMissing) return KeybindingsHash(std::nullopt);
     if (read.kind != config::UserRead::Kind::kContent) return std::nullopt;
     return KeybindingsHash(read.text);
@@ -1022,7 +1060,7 @@ class ConfigService::Worker {
     if (options_.config_folder.empty()) return Answer(Status::kFailed, "There is no config folder: " + options_.folder_error);
     const base::FilePath user_path = UserPath(file);
     const std::string exists = file + " already exists; nothing was copied";
-    const Fingerprint fingerprint = MakeFingerprint(options_.config_folder, user_path);
+    const Fingerprint fingerprint = MakeFingerprint(user_path);
     if (fingerprint.is_link || fingerprint.presence == Presence::kPresent) {
       ReloadAfterChange(file);  // it appeared since Settings looked
       return Answer(Status::kExists, exists);
@@ -1085,7 +1123,7 @@ class ConfigService::Worker {
     // A new install: this data directory has never looked, and the person has none of the files.
     bool has_files = false;
     for (const char* name : config::kExampleFiles) {
-      has_files = has_files || MakeFingerprint(options_.config_folder, UserPath(name)).presence != Presence::kAbsent;
+      has_files = has_files || MakeFingerprint(UserPath(name)).presence != Presence::kAbsent;
     }
     const config::MigrationSchedule schedule = config::ScheduleMigrations(names, done, !recorded_before && !has_files);
     for (const std::string& name : schedule.bad_names) LOG(WARNING) << "Crescent config: " << name << " is not a migration's name; it is not run";
@@ -1128,6 +1166,7 @@ class ConfigService::Worker {
     std::optional<config::CommandsResolved> commands;  // commands.jsonc only, from `merged`
     std::optional<config::KeybindingsResolved> keys;  // keybindings.toml only, from `keys_text` and commands.jsonc's ids
     std::string keys_text;  // keybindings.toml only: the last text that parsed (the warnings name its lines), empty when there is no file
+    std::optional<config::MenusResolved> menus;  // menus.toml only, from `merged` and commands.jsonc's ids
     Fingerprint fingerprint;
     std::unique_ptr<base::FilePathWatcher> target_watcher;
     base::FilePath watched_target;
@@ -1156,7 +1195,7 @@ class ConfigService::Worker {
     if (!plan_only) RemoveOwnLeftovers();
     // What the file looked like before it was read. Right before the replacement it is looked at again: an editor's save, or a swap for a symbolic link, in the
     // meantime must not be lost or followed.
-    const Fingerprint before_read = MakeFingerprint(options_.config_folder, user_path);
+    const Fingerprint before_read = MakeFingerprint(user_path);
     if (guard_links) {
       if (std::string why = LinkProblem(file, before_read); !why.empty()) return refuse(config::WriteStatus::kRefusedSymlink, std::move(why));
     }
@@ -1223,7 +1262,7 @@ class ConfigService::Worker {
     }
     hook(1);
     auto changed_meanwhile = [&] {
-      if (MakeFingerprint(options_.config_folder, user_path) != before_read || (guard_links && !LinkProblem(file, before_read).empty())) return true;
+      if (MakeFingerprint(user_path) != before_read || (guard_links && !LinkProblem(file, before_read).empty())) return true;
       std::string now;
       return existing.has_value() && (ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &now) != ReadOutcome::kOk || now != *existing);
     };
@@ -1295,14 +1334,7 @@ class ConfigService::Worker {
   }
 
   // The config folder is a link, or one of the folders between the home folder and it is. (Links above the home folder, such as macOS's /var, do not count.)
-  bool FolderLinked() const {
-    const base::FilePath& home = options_.home_folder;
-    for (base::FilePath folder = options_.config_folder; !folder.empty(); folder = folder.DirName()) {
-      if (base::IsLink(folder)) return true;
-      if (home.empty() || !home.IsParent(folder.DirName())) break;
-    }
-    return false;
-  }
+  bool FolderLinked() const { return ConfigFolderIsLinked(options_.config_folder, options_.home_folder); }
 
   static ConfigExampleResult Answer(ConfigExampleResult::Status status, std::string message) {
     ConfigExampleResult result;
@@ -1311,7 +1343,7 @@ class ConfigService::Worker {
     return result;
   }
 
-  // Every file, commands.jsonc first: keybindings.toml may name its entries.
+  // Every file, commands.jsonc first: keybindings.toml and menus.toml may name its entries.
   static std::vector<std::string> LoadOrder() {
     std::vector<std::string> order = {config::kCommandsFileName};
     for (const char* name : config::kKnownFiles) {
@@ -1320,11 +1352,12 @@ class ConfigService::Worker {
     return order;
   }
 
-  std::vector<std::string> CommandEntryIds() {
-    std::vector<std::string> ids;
-    if (const auto& commands = entries_[config::kCommandsFileName].commands) {
-      for (const auto& entry : commands->entries) ids.push_back(entry.id);
-    }
+  // The ids of commands.jsonc's entries, in the two lists keybindings.toml is read with. A key runs an entry only when the browser runs it from a key
+  // (config::CommandRunsInBrowser: a url entry for now). A key that names another entry that reads cleanly is read, says so, and binds nothing, so an open, steps
+  // or run entry is never bound to a key, whatever the file says.
+  config::CommandKeyIds CommandEntryKeyIds() {
+    config::CommandKeyIds ids;
+    if (const auto& commands = entries_[config::kCommandsFileName].commands) ids = config::KeyIdsOf(commands->entries);
     return ids;
   }
 
@@ -1334,6 +1367,9 @@ class ConfigService::Worker {
     // A new set of entries can make a line of keybindings.toml good or bad.
     const config::FileStatus keys_before = entries_[config::kKeybindingsFileName].status;
     const bool keys_changed = changed && file == config::kCommandsFileName && LoadOne(config::kKeybindingsFileName);
+    // ...and a row of menus.toml.
+    const config::FileStatus menus_before = entries_[config::kMenusFileName].status;
+    const bool menus_changed = changed && file == config::kCommandsFileName && LoadOne(config::kMenusFileName);
     const bool exists = FolderExists();
     const bool linked = FolderLinked();
     const bool read_only = !FolderWritable();
@@ -1346,8 +1382,10 @@ class ConfigService::Worker {
       batch.folder_exists = exists;
       if (changed) batch.files.push_back(MakeUpdate(file));
       if (keys_changed) batch.files.push_back(MakeUpdate(config::kKeybindingsFileName));
+      if (menus_changed) batch.files.push_back(MakeUpdate(config::kMenusFileName));
       Publish(std::move(batch), folder_changed || entries_[file].status != before ||
-                                    (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before));
+                                    (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before) ||
+                                    (menus_changed && entries_[config::kMenusFileName].status != menus_before));
     }
     EnsureWatchers();
   }
@@ -1358,9 +1396,7 @@ class ConfigService::Worker {
       saved.result.message = std::move(why);
       return std::move(saved);
     };
-    if (!options_.may_save_themes) {
-      return refused("This copy of Crescent runs with its own data folder, so it does not write to your config folder.");
-    }
+    if (!options_.may_save_themes) return refused(NoWriteReason() + ".");
     if (options_.config_folder.empty()) return refused("There is no config folder: " + options_.folder_error);
     theme.name = config::TrimThemeName(theme.name);
     if (std::string problem = config::ThemeNameProblem(theme.name); !problem.empty()) return refused(std::move(problem));
@@ -1470,7 +1506,7 @@ class ConfigService::Worker {
     // same person that saves between this look and the rename below is still overwritten: no call replaces a file only if it is unchanged. With a backup the old
     // text is kept; what was saved in that instant is not.
     std::string now;
-    if (MakeFingerprint(options_.config_folder, user_path) != before || FolderLinked() ||
+    if (MakeFingerprint(user_path) != before || FolderLinked() ||
         ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &now) != ReadOutcome::kOk || now != old_text) {
       drop_backup();
       *error = file + " changed while it was being replaced, so nothing was written";
@@ -1493,7 +1529,7 @@ class ConfigService::Worker {
     using Status = ConfigExampleResult::Status;
     const base::FilePath user_path = UserPath(file);
     RemoveOwnLeftovers();
-    const Fingerprint before = MakeFingerprint(options_.config_folder, user_path);
+    const Fingerprint before = MakeFingerprint(user_path);
     if (!before.is_link && before.presence == Presence::kAbsent) return Answer(Status::kRefused, file + " doesn't exist");
     if (before.is_link || HardLinked(before) || FolderLinked()) return Answer(Status::kLinked, file + " is a link (managed elsewhere); Crescent doesn't change it");
     if (before.presence != Presence::kPresent || before.kind != Kind::kRegular) return Answer(Status::kRefused, file + " can't be read, so it was not changed");
@@ -1526,7 +1562,7 @@ class ConfigService::Worker {
     const std::string& file = migration.file;
     const base::FilePath user_path = UserPath(file);
     RemoveOwnLeftovers();
-    const Fingerprint before = MakeFingerprint(options_.config_folder, user_path);
+    const Fingerprint before = MakeFingerprint(user_path);
     config::MigrationFile state;
     if (!before.is_link && before.presence == Presence::kAbsent) {
       state.kind = config::MigrationFile::Kind::kMissing;
@@ -1600,7 +1636,7 @@ class ConfigService::Worker {
 
   FileUpdate MakeUpdate(const std::string& name) {
     const Entry& entry = entries_[name];
-    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys};
+    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus};
   }
 
   // Reads one file and keeps what it found. Returns true when the merged value or the state is different from before (or this is its first load).
@@ -1610,7 +1646,7 @@ class ConfigService::Worker {
     Fingerprint fingerprint;
     config::UserRead read;
     if (!path.empty()) {
-      fingerprint = MakeFingerprint(options_.config_folder, path);  // taken before the read: an edit during the read shows up as a difference next time
+      fingerprint = MakeFingerprint(path);  // taken before the read: an edit during the read shows up as a difference next time
       if (!startup_read_only_) UpdateTargetWatcher(name, &entry, fingerprint.is_link);  // before the read too, so that an edit of a link's target during it is not missed
       read = ReadUserFile(path, fingerprint);
     }
@@ -1633,6 +1669,7 @@ class ConfigService::Worker {
     std::optional<config::LinksResolved> links;
     std::optional<config::CommandsResolved> commands;
     std::optional<config::KeybindingsResolved> keys;
+    std::optional<config::MenusResolved> menus;
     std::string keys_text;
     if (name == config::kSettingsFileName) {
       config::SettingsResolved resolved = config::ResolveSettings(output.merged);
@@ -1649,7 +1686,11 @@ class ConfigService::Worker {
       // Each entry is checked on its own, with link routing's rule for a site (crescent/command_file_entries.h); the merged value is the shipped default overlaid by the
       // user's file by the commands rule (config::OverlayCommandsChecked: the id rules are checked on each file first, and the warnings are numbered by the place in
       // the file the entry was written in), a file that does not parse having kept its last good entries.
-      config::CommandsResolved resolved = config::ResolveCommands(output.merged, CommandSiteNormalizer(), &output.command_origins);
+      // The context names this computer's kind of paths (Windows or not), as `crescent config check` does; the places themselves are not given here, so an unknown
+      // {path:name} stays inert and is not a warning.
+      config::CommandContext command_context;
+      command_context.windows = CurrentOs() == config::Os::kWindows;
+      config::CommandsResolved resolved = config::ResolveCommands(output.merged, CommandSiteNormalizer(), &output.command_origins, &command_context);
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       commands = std::move(resolved);
@@ -1661,13 +1702,26 @@ class ConfigService::Worker {
       } else if (state != config::FileState::kMissing) {
         keys_text = entry.keys_text;
       }
-      config::KeybindingsResolved resolved = config::ResolveKeybindings(keys_text, CurrentOs(), CommandEntryIds());
+      const config::CommandKeyIds key_ids = CommandEntryKeyIds();
+      config::KeybindingsResolved resolved = config::ResolveKeybindings(keys_text, CurrentOs(), key_ids.runs, key_ids.waits);
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       keys = std::move(resolved);
+    } else if (name == config::kMenusFileName) {
+      // The rows may name an entry of commands.jsonc, read before this file; one the browser does not run yet is kept and left out of the command bar.
+      const config::CommandKeyIds key_ids = CommandEntryKeyIds();
+      config::MenusResolved resolved = config::ResolveMenus(output.merged, key_ids.runs, key_ids.waits);
+      output.status.warnings = resolved.warnings;
+      output.status.more_warnings = resolved.more_warnings;
+      menus = std::move(resolved);
+    } else if (name == config::kPathsFileName) {
+      // The same check `config check` runs. A name such as Finance is a warning here too, or the browser would say every file loaded.
+      config::PathsResolved resolved = config::ResolvePaths(output.merged, CurrentOs());
+      output.status.warnings = std::move(resolved.warnings);
+      output.status.more_warnings = resolved.more_warnings;
     }
     const bool changed =
-        !entry.loaded || output.status != entry.status || !config::Equivalent(output.merged, entry.merged) || keys != entry.keys;
+        !entry.loaded || output.status != entry.status || !config::Equivalent(output.merged, entry.merged) || keys != entry.keys || menus != entry.menus;
     // A problem is logged once, when it appears or changes: a file that stays broken through many reloads says nothing more.
     if (!startup_read_only_ && IsProblem(output.status) && (!entry.loaded || output.status != entry.status)) {
       const config::StatusLine line = config::SummarizeStatus({output.status});
@@ -1676,7 +1730,10 @@ class ConfigService::Worker {
     if (!startup_read_only_ && !output.status.warnings.empty() && (!entry.loaded || output.status.warnings != entry.status.warnings)) {
       // A warning about a line of keybindings.toml says itself whether the line is used.
       LOG(WARNING) << "Crescent config: " << name << ": " << output.status.warnings.front()
-                   << (name == config::kCommandsFileName ? "; that entry is ignored" : name == config::kKeybindingsFileName ? "" : "; that key is ignored");
+                   << (name == config::kCommandsFileName      ? "; that entry is ignored"
+                    : name == config::kKeybindingsFileName ? ""
+                    : name == config::kMenusFileName       ? "; that menu line is ignored"
+                                                           : "; that key is ignored");
     }
     entry.loaded = true;
     entry.last_good_user = std::move(output.user_layer);
@@ -1686,6 +1743,7 @@ class ConfigService::Worker {
     entry.commands = std::move(commands);
     entry.keys = std::move(keys);
     entry.keys_text = std::move(keys_text);
+    entry.menus = std::move(menus);
     entry.fingerprint = fingerprint;
     return changed;
   }
@@ -1699,8 +1757,8 @@ class ConfigService::Worker {
     for (const std::string& name : LoadOrder()) {
       Entry& entry = entries_[name];
       const base::FilePath path = UserPath(name);
-      const bool entries_changed = name == config::kKeybindingsFileName && changed.contains(config::kCommandsFileName);
-      if (only_changed && entry.loaded && !entries_changed && (path.empty() || MakeFingerprint(options_.config_folder, path) == entry.fingerprint)) continue;
+      const bool entries_changed = (name == config::kKeybindingsFileName || name == config::kMenusFileName) && changed.contains(config::kCommandsFileName);
+      if (only_changed && entry.loaded && !entries_changed && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
       const config::FileStatus before = entry.status;
       if (LoadOne(name)) {
         changed.insert(name);
@@ -1927,8 +1985,21 @@ class ConfigService::Worker {
       document.files.push_back(std::move(status));
     }
     document.hooks = hooks_;
+    document.programs = declared_programs_;
+    for (config::ProgramEntry& program : document.programs) {
+      // The real path of the file the entry names, worked out now (this sequence may block): a link to a folder can be pointed elsewhere while the written path stays the
+      // same, and a run belongs to the file it was. Empty when it cannot be worked out, and then no run is shown.
+      program.real = program.resolved.empty() ? std::string() : HookPathText(base::MakeAbsoluteFilePath(base::FilePath::FromUTF8Unsafe(program.resolved)));
+      const auto last = last_program_runs_.find(program.kind + ":" + program.id);
+      if (last != last_program_runs_.end() && config::LastRunIsOf(last->second, program)) {
+        program.last_run = last->second.run;
+        program.over_limit = last->second.over_limit;
+      }
+    }
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
+    document.config_sync = config_sync_;
+    document.safe_mode = options_.safe_mode;
     document.themes = shipped_statuses_;
     document.themes.insert(document.themes.end(), themes_.statuses.begin(), themes_.statuses.end());
     const std::string json = config::BuildStatusJson(document);
@@ -2149,8 +2220,12 @@ class ConfigService::Worker {
   std::vector<std::string> keys_notes_;
   std::vector<std::string> profile_names_;
   std::optional<config::ThemeSyncReport> theme_sync_;
+  std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
+  // The programs the files declare (nothing does yet), and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
+  std::vector<config::ProgramEntry> declared_programs_;
+  std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::unique_ptr<HeardWatcher> folder_watcher_;
   base::OneShotTimer debounce_timer_;
@@ -2200,9 +2275,24 @@ void ConfigService::SetThemeSyncReport(std::optional<config::ThemeSyncReport> re
   worker_.AsyncCall(&Worker::SetThemeSyncReport).WithArgs(std::move(report));
 }
 
+void ConfigService::SetConfigSyncReport(std::optional<config::ConfigSyncReport> report) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetConfigSyncReport).WithArgs(std::move(report));
+}
+
 void ConfigService::SetShortcutOverrides(std::vector<config::SettingsKey> overrides) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetShortcutOverrides).WithArgs(std::move(overrides));
+}
+
+void ConfigService::SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetDeclaredPrograms).WithArgs(std::move(programs));
+}
+
+void ConfigService::ReportProgramRun(config::ProgramLastRun last) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::ReportProgramRun).WithArgs(std::move(last));
 }
 
 void ConfigService::ReportHookRun(const std::string& path, const config::HookRun& run) {
@@ -2363,6 +2453,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.links.has_value()) links_ = std::move(update.links);
     if (update.commands.has_value()) commands_ = std::move(update.commands);
     if (update.keys.has_value()) keys_ = std::move(update.keys);
+    if (update.menus.has_value()) menus_ = std::move(update.menus);
   }
   for (ConfigObserver& observer : observers_) {
     for (const FileUpdate& update : batch.files) {
@@ -2430,14 +2521,30 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   if (service) return;
   ConfigServiceOptions options;
   const config::FolderResult folder = ResolveFolderFromProcess();
-  if (folder.ok) {
+  BeginSafeMode(user_data_dir, folder.ok ? base::FilePath::FromUTF8Unsafe(folder.path) : base::FilePath(), folder.ok);
+  const SafeModeSession& safe = SafeModeNow();
+  // Before anything reads a setting or a theme: browser-wide settings are at their defaults for this run (Local State's own values are left as they are), and a
+  // migration that needs the person's themes waits for a start that read them.
+  FileSettings::Get().SetSafeModeDefaults(safe.on);
+  SetUserThemesSkipped(safe.on);
+  if (safe.on) {
+    // The folder stays on disk and is not opened. Every file-backed feature then uses the shipped defaults, and no hook is run.
+    options.folder_error = config::kSafeModeFolderError;
+    options.revealed_folder = safe.revealed_folder;
+    config::SafeModeStatus status;
+    status.on = true;
+    status.reason = safe.reason;
+    status.skipped = safe.skipped;
+    options.safe_mode = std::move(status);
+    LOG(WARNING) << "Crescent config: safe mode (" << config::SafeModeReasonName(safe.reason) << "); the config folder is not being read";
+  } else if (folder.ok) {
     options.config_folder = base::FilePath::FromUTF8Unsafe(folder.path);
   } else {
     options.folder_error = folder.error;
     LOG(WARNING) << "Crescent config: no config folder (" << folder.error << "); only the shipped defaults apply";
   }
   options.defaults_folder = DefaultsFolderForApp();
-  options.omarchy_folder = OmarchyFolderFromProcess();
+  options.omarchy_folder = safe.on ? base::FilePath() : OmarchyFolderFromProcess();
   // The themes, read here, once and at once, before any window or Profile: every surface draws from these catalogs (crescent/themes.h). The shipped ones, then
   // the person's own from the config folder and Follow Omarchy, which the service reads again whenever they change.
   {
@@ -2459,8 +2566,8 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   if (const auto home = base::Environment::Create()->GetVar("HOME")) options.home_folder = base::FilePath::FromUTF8Unsafe(*home);
   // Whether this run may change the person's files by itself (a new version's migrations, the settings.toml upgrade below): only the person's real browser, or
   // one given a config folder of its own. A test or a second data directory (--user-data-dir) with the default config folder never writes that folder.
-  const bool folder_named = folder.ok && (folder.source == config::FolderSource::kSwitch || folder.source == config::FolderSource::kEnvironment);
-  const bool may_change_files = LocalStateUpgradeAllowed(folder_named, base::CommandLine::ForCurrentProcess()->HasSwitch("user-data-dir"));  // switches::kUserDataDir
+  const bool folder_named = !safe.on && folder.ok && (folder.source == config::FolderSource::kSwitch || folder.source == config::FolderSource::kEnvironment);
+  const bool may_change_files = !safe.on && LocalStateUpgradeAllowed(folder_named, base::CommandLine::ForCurrentProcess()->HasSwitch("user-data-dir"));  // switches::kUserDataDir
   options.may_save_themes = may_change_files;
   // Migrations come first, so that everything read below is the migrated text.
   if (may_change_files && !user_data_dir.empty()) options.migration_markers = user_data_dir.AppendASCII(kConfigMigrationMarkersName);
@@ -2479,15 +2586,19 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   FileSettings::Get().Attach(service.get());
   LinkFileRoutes::Get().Attach(service.get());
   CommandFileEntries::Get().Attach(service.get());
+  MenuFileEntries::Get().Attach(service.get());
   HookEvents::Get().Attach(service.get());
+  ScriptRunner::Get().Attach(service.get());  // after the hooks' Attach, which stops the runner it finds
   service->Start();
-  // post-update, once at the first start of a new version (never on a first install).
-  HookEvents::Get().BrowserStarted(BrowserVersion(), user_data_dir);
+  // post-update, once at the first start of a new version (never on a first install). Safe mode records nothing and runs nothing, so the next ordinary start still can.
+  if (!safe.on) HookEvents::Get().BrowserStarted(BrowserVersion(), user_data_dir);
   // A browser-wide key in the file with no layer in Local State to carry it is a lost hunk of the patch: say so in the log.
   FileSettings::Get().CheckLocalStateLayer();
   // Once ever, after settings.toml has been read: the browser-wide settings the person had changed move into it (crescent/file_settings.h).
   if (may_change_files) {
     FileSettings::Get().StartLocalStateUpgrade(user_data_dir);
+  } else if (safe.on) {
+    LOG(INFO) << "Crescent config: safe mode is not upgrading settings.toml";
   } else {
     LOG(INFO) << "Crescent config: this run has its own --user-data-dir and the default config folder; settings.toml is not upgraded from it";
   }
@@ -2495,11 +2606,18 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
 
 // static
 void ConfigService::StopBrowserService() {
+  EndSafeModeRun();  // a clean quit sets the early-exit count back to 0
   FileSettings::Get().Detach(BrowserService().get());
   LinkFileRoutes::Get().Detach(BrowserService().get());
   CommandFileEntries::Get().Detach(BrowserService().get());
+  MenuFileEntries::Get().Detach(BrowserService().get());
   HookEvents::Get().Detach(BrowserService().get());
+  ScriptRunner::Get().Detach(BrowserService().get());
   BrowserService().reset();
+  // The last step, and so the latest this file can do it: a program that ignored the TERM of the quit above, or that ended at it and left something behind, is killed
+  // and reaped now, on this thread. The runner's own timer cannot do it, because a shutting browser runs no delayed task. (The patch calls this from
+  // PostMainMessageLoopRun; the programs have had the time from the quit above to here, which is short.)
+  ScriptRunner::Get().KillLeftovers();
 }
 
 // static

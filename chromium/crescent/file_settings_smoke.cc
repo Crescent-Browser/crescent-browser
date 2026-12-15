@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
@@ -51,8 +53,10 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
+#include "components/prefs/testing_pref_service.h"
 #include "components/prefs/testing_pref_store.h"
 #include "base/functional/callback_helpers.h"
+#include "crescent/config_link_prefs.h"
 #include "crescent/config_service.h"
 #include "crescent/content_blocking_prefs.h"
 #include "crescent/file_settings.h"
@@ -598,7 +602,7 @@ void BadValuesAreWarnings() {
     const base::DictValue* settings = files && !files->empty() ? (*files)[0].GetIfDict() : nullptr;
     const base::ListValue* warnings = settings ? settings->FindList("warnings") : nullptr;
     Check(warnings && warnings->size() == 5 && (*warnings)[0].is_string() && (*warnings)[0].GetString() == want[0], "the file's warnings list, in the document");
-    const base::DictValue* links = files && files->size() == 4 ? (*files)[2].GetIfDict() : nullptr;
+    const base::DictValue* links = files && files->size() == config::kKnownFileCount ? (*files)[2].GetIfDict() : nullptr;
     const base::ListValue* none = links ? links->FindList("warnings") : nullptr;
     Check(none && none->empty(), "a file with no warnings has an empty list");
   }
@@ -1645,6 +1649,127 @@ void UpgradeIsForTheRealBrowser() {
 
 }  // namespace
 
+// ---- crescent.config_sync (config_link_prefs.h): the link of the config folder, with three answers ----
+void ConfigLinkPrefHasThreeAnswers() {
+  using Kind = crescent::sync::ConfigOwnerRead::Kind;
+  using crescent::sync::ConfigOwner;
+  TestingPrefServiceSimple local;
+  // A pref that is not registered cannot be read: that is not "absent", which would let a link be adopted over it.
+  Check(crescent::ReadConfigLink(&local).kind == Kind::kUnreadable && !crescent::WriteConfigLink(&local, ConfigOwner{"acct", "vault"}), "not registered: unreadable, and nothing is written");
+  local.registry()->RegisterDictionaryPref(crescent::kConfigSyncPref);
+  Check(std::string_view(crescent::kConfigSyncPref) == "crescent.config_sync", "the pref's name");
+
+  // Absent: nothing stored.
+  Check(crescent::ReadConfigLink(&local).kind == Kind::kAbsent, "absent");
+  // What is stored is read as it is: no value at all is absent, and anything that is not this shape is not (a value of another type reads as unreadable, never as the default).
+  Check(crescent::ReadConfigLinkValue(nullptr).kind == Kind::kAbsent, "no stored value is absent");
+  for (const base::Value& other : {base::Value("text"), base::Value(1), base::Value(true), base::Value(base::ListValue()), base::Value(base::DictValue())}) {
+    Check(crescent::ReadConfigLinkValue(&other).kind == Kind::kUnreadable, "a stored value that is not a dictionary (or is an empty one) is unreadable, not absent");
+  }
+
+  // Present: exactly this shape, written whole.
+  Check(crescent::WriteConfigLink(&local, ConfigOwner{"acct-1", "vault-1"}), "written");
+  crescent::sync::ConfigOwnerRead read = crescent::ReadConfigLink(&local);
+  Check(read.kind == Kind::kPresent && read.owner == (ConfigOwner{"acct-1", "vault-1"}) && !read.newer, "present, and read back");
+  const base::DictValue& stored = local.GetDict(crescent::kConfigSyncPref);
+  Check(stored.size() == 2 && stored.FindInt("v") == 1 && stored.FindDict("owner") && stored.FindDict("owner")->size() == 2, "as {v, owner{account, vault}} and nothing else");
+  Check(crescent::WriteConfigLink(&local, ConfigOwner{"", "vault-1"}) && crescent::ReadConfigLink(&local).owner == (ConfigOwner{"", "vault-1"}), "an empty account is written and read");
+  Check(!crescent::WriteConfigLink(&local, ConfigOwner{"acct-1", ""}) && crescent::ReadConfigLink(&local).owner == (ConfigOwner{"", "vault-1"}), "an owner with no vault is never written");
+
+
+  // Unreadable: anything else. Never absent.
+  const base::DictValue good = base::DictValue().Set("account", "a").Set("vault", "v");
+  struct Case {
+    const char* what;
+    base::DictValue dict;
+    bool newer;
+  };
+  std::vector<Case> cases;
+  cases.push_back({"a later format", base::DictValue().Set("v", 2).Set("owner", good.Clone()), true});
+  cases.push_back({"a much later format with another shape", base::DictValue().Set("v", 9).Set("x", true), true});
+  cases.push_back({"version 0", base::DictValue().Set("v", 0).Set("owner", good.Clone()), false});
+  cases.push_back({"a version that is text", base::DictValue().Set("v", "1").Set("owner", good.Clone()), false});
+  cases.push_back({"no version", base::DictValue().Set("owner", good.Clone()), false});
+  cases.push_back({"no owner", base::DictValue().Set("v", 1), false});
+  cases.push_back({"an owner that is text", base::DictValue().Set("v", 1).Set("owner", "a"), false});
+  cases.push_back({"no vault", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("account", "a")), false});
+  cases.push_back({"an empty vault", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("account", "a").Set("vault", "")), false});
+  cases.push_back({"no account", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("vault", "v")), false});
+  cases.push_back({"an account that is a number", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("account", 1).Set("vault", "v")), false});
+  cases.push_back({"a vault that is a number", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("account", "a").Set("vault", 1)), false});
+  cases.push_back({"an extra member in the owner", base::DictValue().Set("v", 1).Set("owner", base::DictValue().Set("account", "a").Set("vault", "v").Set("email", "x")), false});
+  cases.push_back({"an extra member beside it", base::DictValue().Set("v", 1).Set("owner", good.Clone()).Set("x", 1), false});
+  cases.push_back({"something else entirely", base::DictValue().Set("x", 1), false});
+  cases.push_back({"a hold member that is true (no build writes one: a return resumes with no deletion without it)", base::DictValue().Set("v", 1).Set("owner", good.Clone()).Set("hold", true), false});
+  cases.push_back({"a hold member that is false (no build writes one)", base::DictValue().Set("v", 1).Set("owner", good.Clone()).Set("hold", false), false});
+  cases.push_back({"a hold member that is text", base::DictValue().Set("v", 1).Set("owner", good.Clone()).Set("hold", "true"), false});
+  cases.push_back({"a hold member (no build writes one) and something else", base::DictValue().Set("v", 1).Set("owner", good.Clone()).Set("hold", true).Set("x", 1), false});
+  for (const Case& c : cases) {
+    local.SetDict(crescent::kConfigSyncPref, c.dict.Clone());
+    read = crescent::ReadConfigLink(&local);
+    Check(read.kind == Kind::kUnreadable && read.newer == c.newer, std::string("unreadable, not absent: ") + c.what);
+  }
+  // The same through the production reader, with the value stored raw in the user store the way a hand-edited Local State holds it: whatever its type, it is unreadable,
+  // never the registered default (which would be "absent" and let a link be adopted over it).
+  {
+    std::vector<std::pair<const char*, base::Value>> raw;
+    raw.emplace_back("text", base::Value("text"));
+    raw.emplace_back("an integer", base::Value(7));
+    raw.emplace_back("a boolean", base::Value(true));
+    raw.emplace_back("a number", base::Value(1.5));
+    raw.emplace_back("a list", base::Value(base::ListValue()));
+    raw.emplace_back("nothing (null)", base::Value());
+    for (auto& [what, value] : raw) {
+      local.SetUserPref(crescent::kConfigSyncPref, value.Clone());
+      read = crescent::ReadConfigLink(&local);
+      Check(read.kind == Kind::kUnreadable && !read.newer, std::string("stored raw, ReadConfigLink: unreadable, not absent: ") + what);
+    }
+    local.SetUserPref(crescent::kConfigSyncPref, base::DictValue());
+    Check(crescent::ReadConfigLink(&local).kind == Kind::kUnreadable, "stored raw, an empty dictionary: unreadable");
+    local.RemoveUserPref(crescent::kConfigSyncPref);
+    Check(crescent::ReadConfigLink(&local).kind == Kind::kAbsent, "and with nothing stored: absent");
+  }
+
+  // Local State that was not read is not "no link": waiting, a read error and a read-only store are unreadable; a store that was just created (a fresh install) is read as it is.
+  {
+    Check(crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_SUCCESS, false), "a store that was read");
+    Check(crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_CREATED_NEW_PREF_STORE, false), "a store that was created: a fresh install adopts as before");
+    Check(!crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_WAITING, false), "a store still being read");
+    Check(!crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_ERROR, false), "a store that failed to read");
+    Check(!crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_SUCCESS, true), "a read-only store");
+    Check(!crescent::ConfigLinkStoreUsable(PrefService::INITIALIZATION_STATUS_CREATED_NEW_PREF_STORE, true), "a read-only store that was created");
+    // And through the production reader on a real pref service: a store that is read-only reads as unreadable, and the same store is readable again when it is not.
+    Check(crescent::WriteConfigLink(&local, ConfigOwner{"acct-r", "vault-r"}), "a link is written");
+    local.user_prefs_store()->set_read_only(true);
+    Check(crescent::ReadConfigLink(&local).kind == Kind::kUnreadable, "read-only Local State: unreadable, though a link is in it");
+    local.user_prefs_store()->set_read_only(false);
+    Check(crescent::ReadConfigLink(&local).kind == Kind::kPresent, "and readable when it is not");
+    // Finding 5 of the third review: the Move's write is tried only into a store that was read and can be written. A writable store that reports an initialization failure reads
+    // as unreadable, so a Move written into it would report success and the next gate would offer the question again.
+    const ConfigOwner owner{"acct-m", "vault-m"};
+    Check(crescent::ConfigLinkMayBeWritten(&local, owner), "a store that was read: the Move may write");
+    Check(!crescent::ConfigLinkMayBeWritten(nullptr, owner), "no Local State: nothing to write");
+    Check(!crescent::ConfigLinkMayBeWritten(&local, ConfigOwner{"acct-m", ""}), "an owner with no vault is never written");
+    local.user_prefs_store()->set_read_only(true);
+    Check(!crescent::ConfigLinkMayBeWritten(&local, owner), "a read-only store");
+    local.user_prefs_store()->set_read_only(false);
+    local.user_prefs_store()->set_read_error(PersistentPrefStore::PREF_READ_ERROR_JSON_PARSE);
+    Check(local.GetInitializationStatus() == PrefService::INITIALIZATION_STATUS_ERROR && !local.ReadOnly(), "a writable store that failed to read reports an initialization failure");
+    Check(crescent::ReadConfigLink(&local).kind == Kind::kUnreadable, "which reads as unreadable");
+    Check(!crescent::ConfigLinkMayBeWritten(&local, owner), "and the Move writes nothing into it");
+    local.user_prefs_store()->set_read_error(PersistentPrefStore::PREF_READ_ERROR_NO_FILE);
+    Check(crescent::ConfigLinkMayBeWritten(&local, owner), "a store that was created (a fresh install) may be written");
+    local.user_prefs_store()->set_read_error(PersistentPrefStore::PREF_READ_ERROR_NONE);
+  }
+  // Only the person's own choice writes over it, and it takes the whole dictionary.
+  local.SetDict(crescent::kConfigSyncPref, base::DictValue().Set("v", 9).Set("x", true));
+  Check(crescent::WriteConfigLink(&local, ConfigOwner{"acct-2", "vault-2"}) && crescent::ReadConfigLink(&local).owner == (ConfigOwner{"acct-2", "vault-2"}) &&
+            local.GetDict(crescent::kConfigSyncPref).size() == 2,
+        "a write replaces the whole dictionary");
+  // No email and no token is ever in it.
+  Check(base::WriteJson(local.GetDict(crescent::kConfigSyncPref)).value_or("").find("@") == std::string::npos, "no email address");
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(300));
@@ -1689,6 +1814,7 @@ int main(int argc, char** argv) {
   UpgradeStopsWhenItCannotRecordItself();
   SecondDataDirectoryAddsNothing();
   UpgradeIsForTheRealBrowser();
+  ConfigLinkPrefHasThreeAnswers();
   FileSettings::Get().ResetForTesting();
   printf("file settings: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

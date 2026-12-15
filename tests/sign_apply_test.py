@@ -69,7 +69,7 @@ class Refusals(unittest.TestCase):
         before = {p: p.read_bytes() for p in app.rglob('*') if p.is_file() and not p.is_symlink()}
         log = quiet()
         report = sign_apply.apply(app, '-', entitlements_dir=self.root / 'e', log=log)
-        self.assertEqual(len(report['steps']), 12)
+        self.assertEqual(len(report['steps']), 13)
         self.assertTrue(all(s['exitCode'] is None for s in report['steps']))
         commands = [s['command'] for s in report['steps']]
         self.assertTrue(all(c.startswith('codesign --force --timestamp=none --sign -') for c in commands))
@@ -77,6 +77,12 @@ class Refusals(unittest.TestCase):
         self.assertEqual(len(copier), 1)
         self.assertIn("--identifier com.crescentbrowser.macos.dev.web_app_shortcut_copier", copier[0])
         self.assertTrue(any('renderer-helper.entitlements.plist' in c for c in commands))
+        # The command-line tool is signed with its own identifier and no entitlements, before the app that holds it.
+        cli = [c for c in commands if 'Contents/MacOS/crescent' in c]
+        self.assertEqual(len(cli), 1)
+        self.assertIn("--identifier com.crescentbrowser.macos.dev.cli", cli[0])
+        self.assertNotIn('--entitlements', cli[0])
+        self.assertLess(commands.index(cli[0]), len(commands) - 1)
         self.assertTrue(commands[-1].endswith("'" + str(app) + "'"))
         self.assertEqual(before, {p: p.read_bytes() for p in app.rglob('*') if p.is_file() and not p.is_symlink()})
         self.assertTrue((self.root / 'e/renderer-helper.entitlements.plist').is_file())
@@ -111,7 +117,7 @@ class AdHoc(unittest.TestCase):
     def test_signs_innermost_first_and_every_item_matches_the_plan(self):
         report = self.sign()
         self.assertEqual(report['problems'], [])
-        self.assertEqual([s['exitCode'] for s in report['steps']], [0] * 12)
+        self.assertEqual([s['exitCode'] for s in report['steps']], [0] * 13)
         display = subprocess.run(['codesign', '-d', '--verbose=2', str(self.app / VERSION / 'Helpers/web_app_shortcut_copier')],
                                  capture_output=True, text=True).stderr
         self.assertIn('Identifier=com.crescentbrowser.macos.dev.web_app_shortcut_copier', display)
@@ -165,7 +171,7 @@ class AdHoc(unittest.TestCase):
                                '--log', str(self.root / 'log.jsonl')], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn('"problems": []', report.read_text())
-        self.assertGreater(len((self.root / 'log.jsonl').read_text().splitlines()), 3 * 12)  # three lines or more for each step
+        self.assertGreater(len((self.root / 'log.jsonl').read_text().splitlines()), 3 * 13)  # three lines or more for each step
 
 
 BUILT = fixtures.built_app()
@@ -183,7 +189,8 @@ class RealBuild(unittest.TestCase):
             copy = fixtures.clone(BUILT, Path(tmp) / BUILT.name)
             report = sign_apply.apply(copy, '-', execute=True, entitlements_dir=Path(tmp) / 'e', log=quiet())
             self.assertEqual(report['problems'], [])
-            self.assertEqual(len(report['steps']), 12)
+            # A build made before the command-line tool existed has no Contents/MacOS/crescent and one step fewer.
+            self.assertEqual(len(report['steps']), 13 if (BUILT / 'Contents/MacOS/crescent').exists() else 12)
         self.assertEqual(main.read_bytes(), before, 'the original build was modified')
 
 

@@ -15,8 +15,10 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 out = root / '.cache/chromium/src/out/Crescent'
-SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'hub_move_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
+SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_record_smoke', 'sync_config_link_smoke', 'sync_dev_record_smoke', 'config_link_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'hub_move_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
           'sync_store_smoke', 'sync_http_host_smoke', 'sync_host_e2e_smoke', 'sync_sealed_store_smoke', 'sync_hub_service_smoke')
+if sys.platform != 'win32':  # fs_smoke (the file layer, native/core/fs) and config_sync_files_smoke (which uses it) are GN targets where there is POSIX, as in chromium/crescent/BUILD.gn: sync_core_smokes builds it there
+    SUITES += ('fs_smoke', 'config_sync_files_smoke')
 if sys.platform == 'darwin':  # the GN target exists on macOS only: it needs the system's mDNS responder and /usr/bin/dns-sd
     SUITES += ('sync_bonjour_smoke', 'sync_desktop_replica_smoke')
 
@@ -26,7 +28,7 @@ args = parser.parse_args()
 if not args.no_build:
     subprocess.run([sys.executable, str(root / 'tools/stage-chromium.py')], check=True)
     subprocess.run([sys.executable, str(root / 'tools/build-chromium.py'), '--target', 'sync_core_smokes'], check=True)
-env = dict(os.environ, CRESCENT_VECTORS_DIR=str(root / 'packages/protocol/vectors'))
+env = dict(os.environ, CRESCENT_VECTORS_DIR=str(root / 'packages/protocol/vectors'), CRESCENT_SYNC_TEST_DIR=str(root / 'native/core/sync/test'))
 total = 0
 for name in SUITES:
     binary = out / name

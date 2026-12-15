@@ -19,7 +19,8 @@
 
 namespace crescent {
 
-enum class BarScope { kNone, kEngine, kTabs, kHistory, kBookmarks, kSpaces, kActions };
+// kMenu is a group of the person's own menu (menus.toml, crescent/menu_file_entries.h): the bar lists what the group holds.
+enum class BarScope { kNone, kEngine, kTabs, kHistory, kBookmarks, kSpaces, kActions, kMenu };
 
 inline constexpr std::u16string_view kSpacesScope = u"@spaces";
 inline constexpr std::u16string_view kActionsScope = u"@actions";
@@ -40,7 +41,7 @@ inline constexpr char kSafeSearchPref[] = "crescent.search.safe_search";
 // Per Profile: the keyword of the engine a private window's searches use ("" = the default engine, as everywhere).
 inline constexpr char kPrivateEnginePref[] = "crescent.search.private_engine";
 
-// The pill's text for a scope ("Search YouTube" for an engine).
+// The pill's text for a scope ("Search YouTube" for an engine; a group's own title, "Work › CI", for kMenu).
 inline std::u16string BarScopeLabel(BarScope scope, std::u16string_view engine) {
   switch (scope) {
     case BarScope::kTabs: return u"Tabs";
@@ -49,12 +50,13 @@ inline std::u16string BarScopeLabel(BarScope scope, std::u16string_view engine) 
     case BarScope::kSpaces: return u"Spaces";
     case BarScope::kActions: return u"Actions";
     case BarScope::kEngine: return u"Search " + std::u16string(engine);
+    case BarScope::kMenu: return std::u16string(engine);
     case BarScope::kNone: break;
   }
   return std::u16string();
 }
 
-// The field's placeholder in a scope.
+// The field's placeholder in a scope (`engine` is the engine's name, or the group's title for kMenu).
 inline std::u16string BarScopePlaceholder(BarScope scope, std::u16string_view engine) {
   switch (scope) {
     case BarScope::kTabs: return u"Search tabs";
@@ -63,6 +65,7 @@ inline std::u16string BarScopePlaceholder(BarScope scope, std::u16string_view en
     case BarScope::kSpaces: return u"Find a Space or folder";
     case BarScope::kActions: return u"Find an action";
     case BarScope::kEngine: return u"Search " + std::u16string(engine);
+    case BarScope::kMenu: return engine.empty() ? std::u16string(u"Find in this menu") : u"Find in " + std::u16string(engine);
     case BarScope::kNone: break;
   }
   return std::u16string();

@@ -41,6 +41,7 @@ struct WriteBlock {
 };
 WriteBlock CannotWrite(const ConfigService* service) {
   if (!service) return {"config files aren't available in this window", false};
+  if (service->safe_mode_on()) return {"Crescent is in safe mode, so it does not read or write your config folder", true};
   if (service->config_folder().empty()) return {"there is no config folder on this computer", false};
   const config::FileStatus* status = service->status(config::kSettingsFileName);
   if (!status) return {"Crescent is still reading it", false};
@@ -183,11 +184,19 @@ void FileSettings::Detach(ConfigService* service) {
   upgrade_done_.Reset();
 }
 
+void FileSettings::SetSafeModeDefaults(bool on) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (safe_mode_defaults_ == on) return;
+  safe_mode_defaults_ = on;
+  PushToStores();
+}
+
 void FileSettings::ResetForTesting() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (service_) service_->RemoveObserver(this);
   service_ = nullptr;
   local_state_ = nullptr;
+  safe_mode_defaults_ = false;
   upgrade_pending_ = false;
   upgrade_done_.Reset();
   moved_.clear();
@@ -230,6 +239,13 @@ std::map<std::string, base::Value, std::less<>> FileSettings::ValuesOfScope(conf
   for (const auto& [pref, value] : values_) {
     const config::SettingSpec* spec = config::FindSettingByPref(pref);
     if (spec && spec->scope == scope) out.emplace(pref, value.Clone());
+  }
+  // Safe mode: no file, so Local State's stored values must not show through. The registered default is held above them for this run (SetSafeModeDefaults).
+  if (safe_mode_defaults_ && scope == config::SettingScope::kLocalState && local_state_) {
+    for (const config::SettingSpec* spec : config::SettingsOfScope(scope)) {
+      if (out.find(spec->pref) != out.end() || !local_state_->FindPreference(spec->pref)) continue;
+      if (const base::Value* fallback = local_state_->GetDefaultPrefValue(spec->pref)) out.emplace(spec->pref, fallback->Clone());
+    }
   }
   return out;
 }

@@ -23,6 +23,9 @@
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/icon_sync.h"
 #include "native/core/sync/test/icon_test_support.h"
+#include "native/core/sync/config_link.h"
+#include "native/core/sync/dev_record.h"
+#include "native/core/sync/theme_host.h"
 #include "native/core/sync/theme_sync.h"
 
 #ifdef CRESCENT_E2E_HOST
@@ -950,6 +953,161 @@ void ThemeCommands() {
   CHECK_TEST(smuggled == static_cast<int>(refused.size()));
 }
 
+// The vault pin (docs/plans/v0.2/sync-phase-1.md 4.4): a command that says which vault it was planned for is queued only by that vault's Hub or replica. WRONG_VAULT is
+// answered before anything is queued; no vault at all is as before.
+void VaultPin() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  const std::string hub_vault = Str(host.Call("status"), "vault");
+  const std::string mac_vault = Str(ParseJson(mac.replica->CallText("status", "{}")), "vault");
+  CHECK_TEST(!hub_vault.empty() && hub_vault == mac_vault);
+  const std::string other_vault = "another-" + hub_vault;
+  ThemeContent content;
+  content.toml = "name = \"Harbor\"\nrules = \"prism\"\n";
+  auto theme = [&](const char* id) { return ThemePutCommand(crypto, id, content, {}); };
+  auto on_mac = [&](const Json& command, const Json& vault) {
+    Json args = Object({{"command", command}});
+    if (!vault.is_null()) args.Set("vault", vault);
+    return ParseJson(mac.replica->CallText("command", CanonicalJson(args)));
+  };
+  auto on_hub = [&](const Json& command, const Json& vault) {
+    Json args = Object({{"command", command}});
+    if (!vault.is_null()) args.Set("vault", vault);
+    return host.Call("command", args);
+  };
+  auto mac_pending = [&] { return Int(mac.replica->Status(), "pending"); };
+  auto hub_records = [&] { return CanonicalJson(*host.Call("themeRecords").Get("records")); };
+
+  // The joined computer.
+  Json answer = on_mac(theme("one"), Json(other_vault));
+  CHECK_TEST(!True(answer) && Str(answer, "error") == "WRONG_VAULT" && mac_pending() == 0);
+  answer = on_mac(theme("one"), Json(""));
+  CHECK_TEST(!True(answer) && Str(answer, "error") == "WRONG_VAULT" && mac_pending() == 0);
+  answer = on_mac(theme("one"), Json(7));
+  CHECK_TEST(!True(answer) && Str(answer, "error") == "BAD_ARGS" && mac_pending() == 0);
+  CHECK_TEST(True(on_mac(theme("one"), Json(mac_vault))) && mac_pending() == 1);
+  CHECK_TEST(True(on_mac(theme("two"), Json())) && mac_pending() == 2);  // no vault: as before
+  // The records are asked the same way.
+  const Json records_for = Object({{"vault", other_vault}});
+  CHECK_TEST(Str(ParseJson(mac.replica->CallText("themeRecords", CanonicalJson(records_for))), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(ParseJson(mac.replica->CallText("themeRecords", "{\"vault\":3}")), "error") == "BAD_ARGS");
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("themeRecords", CanonicalJson(Object({{"vault", mac_vault}}))))));
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("themeRecords", "{}"))));
+  CHECK_TEST(True(mac.replica->Sync(), "complete"));
+
+  // The Hub computer.
+  const std::string before = hub_records();
+  answer = on_hub(theme("three"), Json(other_vault));
+  CHECK_TEST(!True(answer) && Str(answer, "error") == "WRONG_VAULT" && hub_records() == before);
+  answer = on_hub(theme("three"), Json(false));
+  CHECK_TEST(!True(answer) && Str(answer, "error") == "BAD_ARGS" && hub_records() == before);
+  CHECK_TEST(Str(host.Call("themeRecords", records_for), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(host.Call("themeRecords", Object({{"vault", 1}})), "error") == "BAD_ARGS");
+  CHECK_TEST(True(host.Call("themeRecords", Object({{"vault", hub_vault}}))));
+  CHECK_TEST(True(on_hub(theme("three"), Json(hub_vault))) && hub_records() != before);
+  const std::string after_three = hub_records();
+  CHECK_TEST(True(on_hub(theme("four"), Json())) && hub_records() != after_three);  // no vault: as before
+}
+
+// Asking the replica for themes (what theme sync does each pass) must never deliver what an earlier command left queued: that queue may hold a deletion planned for
+// another vault. Counted at the replica itself: its own "sync" calls and what reached the Hub.
+void AskingDoesNotDeliver() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  const std::string mac_vault = Str(ParseJson(mac.replica->CallText("status", "{}")), "vault");
+  ThemeContent content;
+  content.toml = "name = \"Harbor\"\nrules = \"prism\"\n";
+  int syncs = 0;
+  auto ask = [&](const std::string& action, const std::string& args) {
+    return ParseJson(AskReplicaForThemes(
+        [&](const std::string& what, const std::string& with) {
+          if (what == "sync") ++syncs;
+          return mac.replica->CallText(what, with);
+        },
+        action, args));
+  };
+  auto command = [&](const char* id, const std::string& vault) {
+    return CanonicalJson(Object({{"command", ThemePutCommand(crypto, id, content, {})}, {"vault", vault}}));
+  };
+  auto hub_records = [&] { return CanonicalJson(*host.Call("themeRecords").Get("records")); };
+  auto pending = [&] { return Int(mac.replica->Status(), "pending"); };
+
+  // Something waits in the replica's queue: queued by a command that was not sent (as one left behind by a failed try).
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", command("one", mac_vault)))) && pending() == 1);
+  const std::string before = hub_records();
+
+  // A question, however many times, sends nothing.
+  CHECK_TEST(True(ask("status", "{}")) && True(ask("themeRecords", "{}")) && True(ask("themeRecords", CanonicalJson(Object({{"vault", mac_vault}})))));
+  CHECK_TEST(syncs == 0 && pending() == 1 && hub_records() == before);
+  // A command refused for another vault, one that cannot be queued, and a records question for another vault: no sync either.
+  CHECK_TEST(Str(ask("command", command("two", "another-" + mac_vault)), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(ask("themeRecords", CanonicalJson(Object({{"vault", "another-" + mac_vault}}))), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(ask("command", "{}"), "error") == "BAD_ARGS");
+  CHECK_TEST(syncs == 0 && pending() == 1 && hub_records() == before);
+  // The explicit flush, pinned to another vault, is refused and delivers nothing; pinned to this one it sends what waited.
+  const std::string flush_other = CanonicalJson(Object({{"vault", "another-" + mac_vault}}));
+  const std::string flush_this = CanonicalJson(Object({{"vault", mac_vault}}));
+  CHECK_TEST(Str(ask("flush", flush_other), "error") == "WRONG_VAULT" && pending() == 1 && hub_records() == before);
+  CHECK_TEST(True(ask("flush", flush_this)) && pending() == 0 && hub_records() != before);
+  const std::string after_flush = hub_records();
+  const int syncs_then = syncs;
+  CHECK_TEST(True(ask("flush", flush_this)) && syncs == syncs_then);  // nothing waits: nothing is sent
+  // And a command that was accepted, pinned to this vault, sends: its own.
+  CHECK_TEST(True(ask("command", command("three", mac_vault))) && syncs == syncs_then + 1);
+  CHECK_TEST(pending() == 0 && hub_records() != after_flush);
+}
+
+// A pass that the link judges paused (another party) does not flush what waits in the replica's queue; the first pass after the owner is back does. The pass is the
+// host's rule in miniature: judge the link, flush only when it runs, with the vault the pass is bound to.
+void PausedPassDoesNotFlush() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  const std::string mac_vault = Str(ParseJson(mac.replica->CallText("status", "{}")), "vault");
+  ThemeContent content;
+  content.toml = "name = \"Harbor\"\nrules = \"prism\"\n";
+  auto hub_records = [&] { return CanonicalJson(*host.Call("themeRecords").Get("records")); };
+  auto pending = [&] { return Int(mac.replica->Status(), "pending"); };
+  // A change queued while the Hub could not be reached.
+  const Json queued = Object({{"command", ThemePutCommand(crypto, "queued", content, {})}, {"vault", mac_vault}});
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", CanonicalJson(queued)))) && pending() == 1);
+  const std::string before = hub_records();
+
+  const ConfigOwnerRead owner{ConfigOwnerRead::Kind::kPresent, ConfigOwner{"acct-a", mac_vault}, false};
+  int flushes = 0;
+  auto pass = [&](const ConfigParty& party) {
+    const ConfigLinkState state = JudgeConfigLink(owner, party);
+    if (!ConfigLinkRuns(state)) return state;  // paused: nothing is asked
+    AskReplicaForThemes(
+        [&](const std::string& what, const std::string& with) {
+          if (what == "sync") ++flushes;
+          return mac.replica->CallText(what, with);
+        },
+        "flush", PinToVault("{}", party.vault));
+    return state;
+  };
+  // Another account's vault is open: paused. Nothing goes, the queue stays.
+  CHECK_TEST(pass(ConfigParty{"acct-b", "another-" + mac_vault}) == ConfigLinkState::kOther);
+  CHECK_TEST(flushes == 0 && pending() == 1 && hub_records() == before);
+  // The owner is back: the first pass sends what waited.
+  CHECK_TEST(pass(ConfigParty{"acct-a", mac_vault}) == ConfigLinkState::kSame);
+  CHECK_TEST(flushes == 1 && pending() == 0 && hub_records() != before);
+}
+
 // Site icon records (SPEC 6.12): a joined computer may send puts of exactly the shapes, checked when queued and again before sending; only the Hub computer deletes.
 void IconCommands() {
   using crescent::sync::testing::MakePng;
@@ -1051,6 +1209,197 @@ void IconCommands() {
     ++smuggled;
   }
   CHECK_TEST(smuggled == static_cast<int>(refused.size()));
+}
+
+// Computer records (SPEC 6.13, docs/plans/v0.2/sync-phase-1.md 3.4): a joined computer may send exactly one op, alone in its command: a put of its own `dev.<device>` row. Not another
+// device's, not a delete, not mixed with a theme op or a node op, not a row that is not live; the `configRecords` action reads the rows the way `themeRecords` reads theme rows.
+void ComputerRecords() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  const std::string hub_device = Str(host.Call("status"), "device");
+  const std::string mac_device = Str(ParseJson(mac.replica->CallText("status", "{}")), "device");
+  const std::string vault = Str(host.Call("status"), "vault");
+  CHECK_TEST(hub_device.size() == 22 && mac_device.size() == 22 && hub_device != mac_device && !vault.empty());
+  DevRecord record;
+  record.os = "macos";
+  record.name = "Joined Mac";
+  record.on = {"themes"};
+  const Json own = DevPutCommand(mac_device, record);
+  const Json ops = *own.Get("command")->Get("ops");
+  CHECK_TEST(RequiredReaderVersion(*own.Get("command")) == 2);
+  const Json theme_ops = *ThemePutCommand(crypto, "harbor", [] { ThemeContent content; content.toml = "name = \"Harbor\"\nrules = \"prism\"\n"; return content; }(), {}).Get("ops");
+  // Each case is built from the device id of the replica it is tried on, so a refusal at send time is that one rule and not "another device's row".
+  auto cases_for = [&](const std::string& self_id, const std::string& other_id) {
+    auto setting = [](const std::string& key, Json stored, const char* scope) {
+      return Object({{"op", "collection.put"}, {"collection", "settings"}, {"key", key.c_str()}, {"value", std::move(stored)}, {"scope", scope}});
+    };
+    const Json self_ops = *DevPutCommand(self_id, record).Get("command")->Get("ops");
+    const Json row = *self_ops.items()[0].Get("value");
+    const Json del = Object({{"op", "collection.delete"}, {"collection", "settings"}, {"key", ("dev." + self_id).c_str()}});
+    Json extra = row;
+    extra.Set("by", "me");
+    return std::vector<std::pair<const char*, Json>>{
+        {"the Hub computer's row", Ops({setting("dev." + other_id, row, "all")})},
+        {"a row of a device that does not exist", Ops({setting("dev." + std::string(22, 'Z'), row, "all")})},
+        {"a delete of its own row", Ops({del})},
+        {"its own row twice", Ops({self_ops.items()[0], self_ops.items()[0]})},
+        {"its own row and another's", Ops({self_ops.items()[0], setting("dev." + other_id, row, "all")})},
+        {"its own row and a theme", Ops({self_ops.items()[0], theme_ops.items()[0]})},
+        {"a theme and its own row", Ops({theme_ops.items()[0], self_ops.items()[0]})},
+        {"its own row and a node op", Ops({self_ops.items()[0], Object({{"op", "node.trash"}, {"id", "s1"}})})},
+        {"a node op and its own row", Ops({Create("x", "pin", "s1", "b", "content", Page("X")), self_ops.items()[0]})},
+        {"the phones scope", Ops({setting("dev." + self_id, row, "phones")})},
+        {"a part row of its key", Ops({setting("dev." + self_id + ":0", row, "all")})},
+        {"a row of a later format", Ops({setting("dev." + self_id, Object({{"v", 2}}), "all")})},
+        {"a row with an extra member", Ops({setting("dev." + self_id, extra, "all")})},
+        {"a row that is not a row", Ops({setting("dev." + self_id, Object({{"v", 1}}), "all")})},
+        {"another collection", Ops({Object({{"op", "collection.put"}, {"collection", "extensions"}, {"key", ("dev." + self_id).c_str()}, {"value", row}, {"scope", "all"}})})},
+    };
+  };
+  const std::vector<std::pair<const char*, Json>> refused = cases_for(mac_device, hub_device);
+
+  // Not before a Profile is linked, as for any send.
+  CHECK_TEST(Str(mac.Command(ops), "error") == "NOT_LINKED");
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  for (const auto& [what, list] : refused) {
+    const Json answer = mac.Command(list);
+    if (Str(answer, "error") != "UNSAFE_OP") std::fprintf(stderr, "dev record guard: %s -> %s\n", what, CanonicalJson(answer).c_str());
+    CHECK_TEST(!True(answer) && Str(answer, "error") == "UNSAFE_OP" && Int(mac.replica->Status(), "pending") == 0);
+  }
+
+  // Its own row passes at queue and at send. It is in the view at once and said to wait; on the Hub after a sync.
+  auto read = [](const std::string& answer) {
+    DevRecords records;
+    CHECK_TEST(ReadDevRecords(answer, &records));
+    return records;
+  };
+  CHECK_TEST(read(CanonicalJson(host.Call("configRecords"))).by_device.empty());
+  CHECK_TEST(True(mac.Command(ops)) && Int(mac.replica->Status(), "pending") == 1);
+  const DevRecords here = read(mac.replica->CallText("configRecords", "{}"));
+  CHECK_TEST(here.by_device.size() == 1 && here.by_device.at(mac_device).kind == DevRead::Kind::kLive && here.by_device.at(mac_device).record == record);
+  CHECK_TEST(here.queued == (std::set<std::string>{mac_device}));
+  CHECK_TEST(read(CanonicalJson(host.Call("configRecords"))).by_device.empty());
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete") && Int(mac.replica->Status(), "pending") == 0);
+  const DevRecords on_hub = read(CanonicalJson(host.Call("configRecords")));
+  CHECK_TEST(on_hub.by_device.size() == 1 && on_hub.by_device.at(mac_device).record == record && on_hub.queued.empty());
+  CHECK_TEST(read(mac.replica->CallText("configRecords", "{}")).queued.empty());
+  // The Hub's own members are the ones whose rows are used.
+  DevStatus status;
+  CHECK_TEST(ReadDevStatus(CanonicalJson(host.Call("status")), &status) && status.device == hub_device && status.members.count(mac_device) == 1 && status.members.count(hub_device) == 1);
+  CHECK_TEST(ActiveDevRecords(on_hub, status.members).count(mac_device) == 1 && ActiveDevRecords(on_hub, {hub_device}).empty());
+  // The same row again after a change, written over the first.
+  record.on = {};
+  CHECK_TEST(True(mac.Command(*DevPutCommand(mac_device, record).Get("command")->Get("ops"))) && True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(read(CanonicalJson(host.Call("configRecords"))).by_device.at(mac_device).record.on.empty());
+
+  // The Hub computer writes its own the same way, and could write any other key too (it is not the joined computer's guard that holds it).
+  DevRecord hub_record = record;
+  hub_record.name = "The Hub";
+  hub_record.on = {"themes"};
+  CHECK_TEST(True(host.Call("command", DevPutCommand(hub_device, hub_record))));
+  CHECK_TEST(read(CanonicalJson(host.Call("configRecords"))).by_device.size() == 2);
+  CHECK_TEST(True(mac.replica->SyncPull(), "complete") && read(mac.replica->CallText("configRecords", "{}")).by_device.size() == 2);
+
+  // The records are asked for the vault the caller planned for; a command is queued only by that vault's Hub or replica.
+  const Json for_other = Object({{"vault", "another-" + vault}});
+  CHECK_TEST(Str(ParseJson(mac.replica->CallText("configRecords", CanonicalJson(for_other))), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(ParseJson(mac.replica->CallText("configRecords", "{\"vault\":3}")), "error") == "BAD_ARGS");
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("configRecords", CanonicalJson(Object({{"vault", vault}}))))));
+  CHECK_TEST(Str(host.Call("configRecords", for_other), "error") == "WRONG_VAULT");
+  CHECK_TEST(Str(host.Call("configRecords", Object({{"vault", 1}})), "error") == "BAD_ARGS");
+  CHECK_TEST(True(host.Call("configRecords", Object({{"vault", vault}}))));
+  {
+    Json wrong = own;
+    wrong.Set("vault", "another-" + vault);
+    CHECK_TEST(Str(ParseJson(mac.replica->CallText("command", CanonicalJson(wrong))), "error") == "WRONG_VAULT" && Int(mac.replica->Status(), "pending") == 0);
+    Json right = own;
+    right.Set("vault", vault);
+    CHECK_TEST(True(ParseJson(mac.replica->CallText("command", CanonicalJson(right)))) && Int(mac.replica->Status(), "pending") == 1);
+    CHECK_TEST(True(mac.replica->Sync(), "complete"));
+  }
+
+  // Before sending: what was put into the outbox some other way is held back, and never reaches the Hub. The ops are that replica's own, not the first computer's.
+  int smuggled = 0;
+  for (const char* what : {"the Hub computer's row", "a row of a device that does not exist", "a delete of its own row", "its own row twice", "its own row and another's",
+                           "its own row and a theme", "a theme and its own row", "its own row and a node op", "a node op and its own row", "the phones scope", "a part row of its key",
+                           "a row of a later format", "a row with an extra member", "a row that is not a row", "another collection"}) {
+    HubFixture other(&provider);
+    CHECK_TEST(True(other.Call("confirmKit")));
+    other.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+    JoinedMac victim(&provider, &other);
+    CHECK_TEST(True(victim.replica->LinkProfile("Default", "p1")));
+    const std::string victim_id = Str(ParseJson(victim.replica->CallText("status", "{}")), "device");
+    const std::string other_hub = Str(other.Call("status"), "device");
+    Json list;
+    for (const auto& [name, ops_of] : cases_for(victim_id, other_hub)) {
+      if (std::string(name) == what) list = ops_of;
+    }
+    CHECK_TEST(list.is_array());
+    victim.replica.reset();
+    {
+      Store stored(victim.disk.table());
+      const auto relationship = stored.GetJson(DesktopReplica::kSealedSpace, "relationship");
+      CHECK_TEST(relationship.has_value());
+      const auto key = crypto.ImportScalar(DecodeBase64(Str(*relationship, "scalar"), 32, 32));
+      DeviceCore direct(provider.table(), victim.disk.table());
+      CHECK_TEST(True(direct.SetDeviceKey(key.handle, key.public_key)));
+      CHECK_TEST(True(direct.Command(Object({{"id", "sneaky"}, {"actor", Object({{"type", "user"}})}, {"ops", list}}))));
+    }
+    victim.Reopen();
+    const int64_t before = Int(other.Call("devices"), "head");
+    const Json sent = victim.replica->Sync();
+    if (Str(sent, "error") != "UNSAFE_OP") std::fprintf(stderr, "dev record guard at send: %s -> %s\n", what, CanonicalJson(sent).c_str());
+    CHECK_TEST(Str(sent, "error") == "UNSAFE_OP" && Int(other.Call("devices"), "head") == before && Int(victim.replica->Status(), "pending") == 1);
+    ++smuggled;
+  }
+  CHECK_TEST(smuggled == static_cast<int>(refused.size()));
+
+  // The row the command was planned from is still the row: the guarded write is accepted. A row that changes before the command is accepted is kept.
+  {
+    DevRecords before;
+    CHECK_TEST(ReadDevRecords(mac.replica->CallText("configRecords", "{}"), &before));
+    DevSeen seen;
+    seen.queued = before.queued.count(mac_device) > 0;
+    if (const auto found = before.by_device.find(mac_device); found != before.by_device.end()) {
+      seen.present = true;
+      seen.scope = found->second.scope;
+      seen.value = found->second.value;
+    }
+    DevRecord next = record;
+    next.on = {"themes"};
+    std::string guarded;
+    CHECK_TEST(DevGuardedPut(mac_device, next, seen, &guarded));
+    Json pinned = ParseJson(guarded);
+    pinned.Set("vault", vault);
+    CHECK_TEST(True(ParseJson(mac.replica->CallText("command", CanonicalJson(pinned)))) && Int(mac.replica->Status(), "pending") == 1);
+    CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
+    CHECK_TEST(read(CanonicalJson(host.Call("configRecords"))).by_device.at(mac_device).record.on == std::vector<std::string>{"themes"});
+
+    CHECK_TEST(ReadDevRecords(mac.replica->CallText("configRecords", "{}"), &before));
+    seen = DevSeen();
+    seen.queued = before.queued.count(mac_device) > 0;
+    if (const auto found = before.by_device.find(mac_device); found != before.by_device.end()) {
+      seen.present = true;
+      seen.scope = found->second.scope;
+      seen.value = found->second.value;
+    }
+    Json later = Json::MakeObject();
+    later.Set("v", 2);
+    Json op = Object({{"op", "collection.put"}, {"collection", "settings"}, {"key", ("dev." + mac_device).c_str()}, {"value", later}, {"scope", "all"}});
+    Json command = Object({{"actor", Object({{"type", "user"}, {"name", "config-sync"}})}, {"ops", Ops({std::move(op)})}});
+    CHECK_TEST(True(host.Call("command", Object({{"command", std::move(command)}}))));
+    CHECK_TEST(True(mac.replica->SyncPull(), "complete"));
+    CHECK_TEST(DevGuardedPut(mac_device, next, seen, &guarded));
+    const Json stale = ParseJson(mac.replica->CallText("command", guarded));
+    CHECK_TEST(Str(stale, "error") == "STALE_RECORD" && Int(mac.replica->Status(), "pending") == 0);
+    DevRecords after;
+    CHECK_TEST(ReadDevRecords(mac.replica->CallText("configRecords", "{}"), &after));
+    CHECK_TEST(after.by_device.at(mac_device).kind == DevRead::Kind::kUnknownVersion);
+  }
 }
 
 void WatchSeesTheJournal() {
@@ -1307,7 +1656,11 @@ int main() {
   CancelUnapprovedPairing();
   LinkedProfiles();
   ThemeCommands();
+  VaultPin();
+  AskingDoesNotDeliver();
+  PausedPassDoesNotFlush();
   IconCommands();
+  ComputerRecords();
   WatchSeesTheJournal();
   QaOutboxStaysRefused();
   LegacyBindingIsOneLink();

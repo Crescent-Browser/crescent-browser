@@ -1,361 +1,127 @@
 // Copyright 2026 Crescent Authors. MIT License.
+// The theme kind of the record engine's host half (see theme_host.h and record_host.h): every name of theme_host.h as a thin call into the engine, and the sentence the
+// person sees for a reason.
 #include "native/core/sync/theme_host.h"
 
-#include <algorithm>
-#include <cctype>
 #include <utility>
-
-#include "native/core/sync/json.h"
 
 namespace crescent::sync {
 
+static_assert(kThemeQuietMillis == kRecordQuietMillis, "the theme's quiet time is the engine's");
+
 namespace {
 
-constexpr int64_t kMemoryVersion = 1;
-constexpr size_t kMarkerIdChars = 32;
-
-bool IsMarkerId(std::string_view id) {
-  return id.size() == kMarkerIdChars && std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
-}
-
-// Typed reads that say when a member is missing or of another kind.
-bool Text(const Json& object, const char* key, std::string* out) {
-  const Json* value = object.Get(key);
-  if (!value || !value->is_string()) return false;
-  *out = value->as_string();
-  return true;
-}
-bool Flag(const Json& object, const char* key, bool* out) {
-  const Json* value = object.Get(key);
-  if (!value || !value->is_bool()) return false;
-  *out = value->as_bool();
-  return true;
-}
-bool Number(const Json& object, const char* key, int64_t* out) {
-  const Json* value = object.Get(key);
-  if (!value || !value->is_int()) return false;
-  *out = value->as_int();
-  return true;
+// Any string that differs whenever the content does, also content that is not text (which has no payload): the flags, then each file's length and bytes.
+std::string Fingerprint(const ThemeContent& content) {
+  std::string out;
+  out += content.colors ? '1' : '0';
+  out += content.toml ? '1' : '0';
+  out += content.light ? '1' : '0';
+  for (const std::optional<std::string>* file : {&content.colors, &content.toml}) {
+    if (!*file) continue;
+    out += std::to_string((*file)->size());
+    out += ':';
+    out += **file;
+  }
+  return out;
 }
 
 }  // namespace
 
-std::string FormatThemeMarker(const ThemeMarker& marker) { return marker.folder + " " + std::to_string(marker.generation) + "\n"; }
+std::string FormatThemeMarker(const ThemeMarker& marker) { return FormatRecordMarker(marker); }
 
-std::optional<ThemeMarker> ParseThemeMarker(std::string_view text) {
-  if (!text.empty() && text.back() == '\n') text.remove_suffix(1);
-  if (text.size() < kMarkerIdChars + 2 || text.size() > kMarkerIdChars + 16 || text[kMarkerIdChars] != ' ') return std::nullopt;
-  ThemeMarker marker;
-  marker.folder = std::string(text.substr(0, kMarkerIdChars));
-  if (!IsMarkerId(marker.folder)) return std::nullopt;
-  for (const char c : text.substr(kMarkerIdChars + 1)) {
-    if (c < '0' || c > '9') return std::nullopt;
-    marker.generation = marker.generation * 10 + (c - '0');
-  }
-  return marker;
-}
+std::optional<ThemeMarker> ParseThemeMarker(std::string_view text) { return ParseRecordMarker(text); }
 
-std::string WriteThemeMemory(const ThemeMemory& memory) {
-  try {
-    Json themes = Json::MakeObject();
-    for (const auto& [id, entry] : memory.base) {
-      Json theme = Json::MakeObject();
-      theme.Set("hash", entry.hash);
-      theme.Set("noDelete", entry.no_delete);
-      theme.Set("sent", entry.sent);
-      theme.Set("sentOver", entry.sent_over);
-      theme.Set("sentSeq", entry.sent_seq);
-      theme.Set("sentBytes", entry.sent_bytes);
-      theme.Set("onlySent", entry.only_sent);
-      theme.Set("massHeld", entry.mass_held);
-      themes.Set(id, std::move(theme));
-    }
-    Json confirmed = Json::MakeArray();
-    for (const std::string& id : memory.confirmed) confirmed.Push(id);
-    Json marker = Json::MakeObject();
-    marker.Set("folder", memory.marker.folder);
-    marker.Set("generation", memory.marker.generation);
-    Json taking = Json::MakeObject();
-    for (const auto& [id, take] : memory.taking) {
-      Json theme = Json::MakeObject();
-      theme.Set("from", take.from);
-      theme.Set("to", take.to);
-      theme.Set("backup", take.backup);
-      taking.Set(id, std::move(theme));
-    }
-    Json file = Json::MakeObject();
-    file.Set("v", kMemoryVersion);
-    file.Set("on", memory.on);
-    file.Set("vault", memory.vault);
-    file.Set("device", memory.device);
-    file.Set("configFolder", memory.config_folder);
-    file.Set("marker", std::move(marker));
-    file.Set("themes", std::move(themes));
-    file.Set("confirmed", std::move(confirmed));
-    file.Set("taking", std::move(taking));
-    return CanonicalJson(file);
-  } catch (...) {
-    return {};
-  }
-}
+std::string WriteThemeMemory(const ThemeMemory& memory) { return WriteRecordMemory(ThemeRecordKind(), memory); }
 
-bool ReadThemeMemory(std::string_view text, ThemeMemory* memory) {
-  *memory = ThemeMemory();
-  try {
-    ParseOptions options;
-    options.strict_keys = false;
-    const Json file = ParseJson(std::string(text), options);
-    ThemeMemory read;
-    int64_t version = 0;
-    if (!file.is_object() || !Number(file, "v", &version) || version != kMemoryVersion) return false;
-    const Json* marker = file.Get("marker");
-    const Json* themes = file.Get("themes");
-    const Json* confirmed = file.Get("confirmed");
-    const Json* taking = file.Get("taking");
-    if (!Flag(file, "on", &read.on) || !Text(file, "vault", &read.vault) || !Text(file, "device", &read.device) ||
-        !Text(file, "configFolder", &read.config_folder) || !marker || !marker->is_object() || !themes || !themes->is_object() || !confirmed ||
-        !confirmed->is_array() || !taking || !taking->is_object() || !Text(*marker, "folder", &read.marker.folder) || !Number(*marker, "generation", &read.marker.generation)) {
-      return false;
-    }
-    for (const auto& [id, theme] : themes->members()) {
-      ThemeBaseEntry entry;
-      if (!theme.is_object() || !Text(theme, "hash", &entry.hash) || !Flag(theme, "noDelete", &entry.no_delete) || !Text(theme, "sent", &entry.sent) ||
-          !Text(theme, "sentOver", &entry.sent_over) || !Number(theme, "sentSeq", &entry.sent_seq) || !Number(theme, "sentBytes", &entry.sent_bytes) ||
-          !Flag(theme, "onlySent", &entry.only_sent) || !Flag(theme, "massHeld", &entry.mass_held)) {
-        return false;  // half a memory could delete what the other half would have kept
-      }
-      read.base[id] = std::move(entry);
-    }
-    for (const Json& id : confirmed->items()) {
-      if (!id.is_string()) return false;
-      read.confirmed.insert(id.as_string());
-    }
-    for (const auto& [id, theme] : taking->members()) {
-      ThemeTaking take;
-      if (!theme.is_object() || !Text(theme, "from", &take.from) || !Text(theme, "to", &take.to) || !Text(theme, "backup", &take.backup)) return false;
-      read.taking[id] = std::move(take);
-    }
-    *memory = std::move(read);
-    return true;
-  } catch (...) {
-    return false;
-  }
-}
+bool ReadThemeMemory(std::string_view text, ThemeMemory* memory) { return ReadRecordMemory(ThemeRecordKind(), text, memory); }
 
-bool ThemeMemoryNeedsSaving(const ThemeMemory& saved, const ThemeMemory& now) {
-  ThemeMemory compared = now;
-  for (auto& [id, entry] : compared.base) {
-    const auto was = saved.base.find(id);
-    if (was != saved.base.end() && entry.sent_bytes > was->second.sent_bytes) entry.sent_bytes = was->second.sent_bytes;
-  }
-  return !(compared == saved);
-}
+bool ThemeMemoryNeedsSaving(const ThemeMemory& saved, const ThemeMemory& now) { return RecordMemoryNeedsSaving(saved, now); }
 
-bool ThemeBaseMoved(const ThemeBase& before, const ThemeBase& after) {
-  if (before.size() != after.size()) return true;
-  for (const auto& [id, entry] : before) {
-    const auto now = after.find(id);
-    if (now == after.end() || now->second.hash != entry.hash || now->second.no_delete != entry.no_delete) return true;
-  }
-  return false;
-}
+bool ThemeBaseMoved(const ThemeBase& before, const ThemeBase& after) { return RecordBaseMoved(before, after); }
 
 bool BindThemeMemory(ThemeMemory* memory, const std::string& vault, const std::string& device, const std::string& config_folder) {
-  const ThemeMemory before = *memory;
-  if (memory->vault != vault || memory->device != device || memory->config_folder != config_folder) {
-    // A half-replaced folder is still half replaced under another Hub; under another config folder it is not this one.
-    std::map<std::string, ThemeTaking> taking;
-    if (memory->config_folder == config_folder) taking = std::move(memory->taking);
-    *memory = ThemeMemory();
-    memory->taking = std::move(taking);
-    memory->vault = vault;
-    memory->device = device;
-    memory->config_folder = config_folder;
-  }
-  if (!memory->on) {
-    HoldThemeDeletions(&memory->base);
-    memory->confirmed.clear();
-    memory->on = true;
-  }
-  return !(*memory == before);
+  return BindRecordMemory(memory, vault, device, config_folder);
 }
 
-bool TurnOffThemeMemory(ThemeMemory* memory) {
-  if (!memory->on && memory->confirmed.empty()) return false;
-  memory->on = false;
-  memory->confirmed.clear();
-  return true;
-}
+bool TurnOffThemeMemory(ThemeMemory* memory) { return TurnOffRecordMemory(memory); }
 
-void ConfirmThemeDeletions(ThemeMemory* memory, const std::vector<std::string>& ids) { memory->confirmed.insert(ids.begin(), ids.end()); }
+void ConfirmThemeDeletions(ThemeMemory* memory, const std::vector<std::string>& ids) { ConfirmRecordDeletions(memory, ids); }
 
-void RefuseThemeDeletions(ThemeMemory* memory) {
-  HoldThemeDeletions(&memory->base);
-  memory->confirmed.clear();
-}
+void RefuseThemeDeletions(ThemeMemory* memory) { RefuseRecordDeletions(memory); }
 
-bool ThemesFolderChanged(const ThemeMemory& memory, const std::optional<ThemeMarker>& found) {
-  if (memory.base.empty()) return false;
-  return !found || found->folder != memory.marker.folder || found->generation < memory.marker.generation;
-}
+bool ThemesFolderChanged(const ThemeMemory& memory, const std::optional<ThemeMarker>& found) { return RecordFolderChanged(memory, found); }
 
 ThemeMarker NextThemeMarker(const ThemeMemory& memory, const std::optional<ThemeMarker>& found, const std::string& fresh_id) {
-  ThemeMarker next;
-  next.folder = found ? found->folder : fresh_id;
-  int64_t generation = found ? found->generation : 0;
-  if (memory.marker.folder == next.folder) generation = std::max(generation, memory.marker.generation);
-  next.generation = generation + 1;
-  return next;
+  return NextRecordMarker(memory, found, fresh_id);
 }
 
 ThemePass PlanThemePass(const crescent_crypto* crypto, ThemeSyncInput input, const std::optional<ThemeMarker>& found, const std::string& fresh_id,
                         ThemeMemory* memory) {
+  // What the engine is given of the plan's input, and what it is not: the base, the question about the folder and the answers come from the memory.
+  std::optional<RecordSyncInput> in = ThemeRecordInput(input);
+  // A folder that cannot be told in the engine's terms leaves nothing to plan from: the themes folder is taken as unusable, so nothing is done.
+  if (!in) {
+    in = RecordSyncInput();
+    in->place = RecordPlace::kUnusable;
+  }
+  RecordPass made = PlanRecordPass(ThemeRecordKind(), crypto, std::move(*in), found, fresh_id, memory);
   ThemePass pass;
-  // A themes folder that cannot be used says nothing about its marker.
-  pass.folder_changed = input.themes != ThemesDir::kUnusable && ThemesFolderChanged(*memory, found);
-  input.base = memory->base;
-  input.themes_folder_changed = pass.folder_changed;
-  if (pass.folder_changed) memory->confirmed.clear();
-  input.confirm_mass_delete = memory->confirmed;
-  pass.steps = PlanThemeSync(crypto, input);
-  if (pass.folder_changed) {
-    memory->base.clear();
-    // The found folder's own marker is taken over; a folder without one gets a new id (and gets the file with the same write).
-    memory->marker = input.themes == ThemesDir::kReady ? NextThemeMarker(*memory, found, fresh_id) : ThemeMarker();
-  }
-  // A yes lasts only while the theme's step still deletes. (A plan with no steps says nothing either way.)
-  if (!pass.steps.empty()) {
-    std::set<std::string> still;
-    for (const ThemeStep& step : pass.steps) {
-      if (step.action == ThemeStep::Action::kTombstone && memory->confirmed.count(step.id)) still.insert(step.id);
-    }
-    memory->confirmed = std::move(still);
-  }
+  pass.folder_changed = made.folder_changed;
+  pass.steps = ThemeStepsFrom(made.steps, input);
   return pass;
 }
 
 void FinishThemePassStep(const ThemeStep& step, ThemeMemory* memory) {
-  FinishThemeStep(step, &memory->base);
-  if (step.action == ThemeStep::Action::kTombstone) memory->confirmed.erase(step.id);
+  // The engine's completion (FinishRecordPassStep): only the id, the base and whether it is a tombstone matter to it.
+  RecordStep made;
+  made.id = step.id;
+  made.base = step.base;
+  if (step.action == ThemeStep::Action::kTombstone) made.action = RecordStep::Action::kTombstone;
+  FinishRecordPassStep(made, memory);
 }
 
 std::set<std::string> ThemeQuietTime::Apply(std::map<std::string, ThemeFolder>* folders, const std::set<std::string>& known, int64_t now_ms) {
-  std::set<std::string> recent;
-  for (auto& [id, folder] : *folders) {
-    auto [found, added] = seen_.try_emplace(id);
-    Seen& seen = found->second;
-    if (added || seen.gone || seen.held != folder.held || seen.loads != folder.loads || !(seen.content == folder.content)) {
-      seen = Seen{false, folder.held, folder.loads, folder.content, now_ms};
-    }
-    if (!folder.held && now_ms - seen.since < kThemeQuietMillis) {
-      folder.held = true;
-      recent.insert(id);
-    }
+  std::map<std::string, RecordEntry> entries;
+  for (const auto& [id, folder] : *folders) {
+    RecordEntry entry;
+    entry.held = folder.held;
+    entry.loads = folder.loads;
+    entry.gone = folder.gone;
+    entry.payload = Fingerprint(folder.content);
+    entries.emplace(id, std::move(entry));
   }
-  for (const std::string& id : known) {
-    if (!folders->count(id)) seen_.try_emplace(id);  // remembered and not here from the first look on
-  }
-  for (auto it = seen_.begin(); it != seen_.end();) {
-    const std::string& id = it->first;
-    Seen& seen = it->second;
-    const auto folder = folders->find(id);
-    if (folder != folders->end() && !(folder->second.gone)) {
-      ++it;
-      continue;
-    }
-    if (!seen.gone) seen = Seen{true, false, true, ThemeContent(), now_ms};
-    if (now_ms - seen.since < kThemeQuietMillis) {
+  std::set<std::string> recent = quiet_.Apply(&entries, known, now_ms);
+  // What the engine did: held what changed too recently, and made a fresh entry of what went too recently.
+  for (const std::string& id : recent) {
+    const RecordEntry& entry = entries[id];
+    if (entry.gone) {
       ThemeFolder gone;
       gone.gone = true;
       (*folders)[id] = gone;
-      recent.insert(id);
-      ++it;
-    } else if (known.count(id)) {
-      ++it;  // stays gone for as long as it is remembered
     } else {
-      it = seen_.erase(it);
+      (*folders)[id].held = true;
     }
   }
   return recent;
 }
 
-void ThemeQuietTime::Wrote(const std::string& id, const ThemeContent& content, int64_t now_ms) {
-  seen_[id] = Seen{false, false, true, content, now_ms - kThemeQuietMillis};
-}
+void ThemeQuietTime::Wrote(const std::string& id, const ThemeContent& content, int64_t now_ms) { quiet_.Wrote(id, Fingerprint(content), now_ms); }
 
-void ThemeQuietTime::Removed(const std::string& id) { seen_.erase(id); }
+void ThemeQuietTime::Removed(const std::string& id) { quiet_.Removed(id); }
 
-std::optional<int64_t> ThemeQuietTime::NextDue(int64_t now_ms) const {
-  std::optional<int64_t> due;
-  for (const auto& [id, seen] : seen_) {
-    const int64_t left = seen.since + kThemeQuietMillis - now_ms;
-    if (!seen.held && left > 0 && (!due || left < *due)) due = left;
-  }
-  return due;
-}
-
-bool ThemeRetries::May(const std::string& id, const std::string& what, int64_t now_ms) const {
-  const auto found = failed_.find(id);
-  return found == failed_.end() || found->second.what != what || now_ms >= found->second.at;
-}
-
-void ThemeRetries::Failed(const std::string& id, const std::string& what, int64_t now_ms) {
-  Failure& failure = failed_[id];
-  failure.wait = failure.what == what && failure.wait ? std::min(failure.wait * 2, kThemeLongestRetryMillis) : kThemeFirstRetryMillis;
-  failure.what = what;
-  failure.at = now_ms + failure.wait;
-}
-
-void ThemeRetries::Done(const std::string& id) { failed_.erase(id); }
-
-void ThemeRetries::Keep(const std::set<std::string>& ids) {
-  std::erase_if(failed_, [&ids](const auto& entry) { return !ids.count(entry.first); });
-}
-
-std::optional<int64_t> ThemeRetries::NextDue(int64_t now_ms) const {
-  std::optional<int64_t> due;
-  for (const auto& [id, failure] : failed_) {
-    const int64_t left = failure.at - now_ms;
-    if (left > 0 && (!due || left < *due)) due = left;
-  }
-  return due;
-}
+std::optional<int64_t> ThemeQuietTime::NextDue(int64_t now_ms) const { return quiet_.NextDue(now_ms); }
 
 std::string AskReplicaForThemes(const std::function<std::string(const std::string&, const std::string&)>& call, const std::string& action,
                                 const std::string& args) {
-  std::string answer = call(action, args);
-  bool send = action == "command";
-  if (action == "status") {
-    try {
-      ParseOptions options;
-      options.strict_keys = false;
-      const Json status = ParseJson(answer, options);
-      const Json* core = status.Get("core");
-      int64_t waiting = 0;
-      send = core && core->is_object() && Number(*core, "pending", &waiting) && waiting > 0;
-    } catch (...) {
-    }
-  }
-  if (send) call("sync", "{}");
-  return answer;
+  return AskReplicaForRecords(call, action, args);
 }
 
 void NoteThemeStanding(const ThemeStep& step, bool recent, bool done, const ThemeStandings& before, ThemeStandings* now) {
-  if (recent) {
-    if (const auto was = before.find(step.id); was != before.end()) (*now)[step.id] = was->second;
-    return;
-  }
-  const bool synced = step.synced && done;
-  if (synced || !step.reason.empty()) (*now)[step.id] = ThemeStanding{step.id, synced, step.reason};
+  NoteRecordStanding(step.id, step.synced, step.reason, recent, done, before, now);
 }
 
-std::vector<std::string> ThemesAwaitingDeletion(const ThemeStandings& standings) {
-  std::vector<std::string> ids;
-  for (const auto& [id, standing] : standings) {
-    if (standing.reason == "MASS_DELETE_HELD") ids.push_back(id);
-  }
-  return ids;
-}
+std::vector<std::string> ThemesAwaitingDeletion(const ThemeStandings& standings) { return RecordsAwaitingDeletion(standings); }
 
 std::string ThemeReasonText(std::string_view reason, std::string_view id) {
   const std::string name(id);

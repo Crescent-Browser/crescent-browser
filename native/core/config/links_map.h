@@ -7,9 +7,10 @@
 //   site = "github.com"        # or: contains = "jira"   (exactly one of the two)
 //   space = "Work"             # a Space's name, as the sidebar shows it
 //   profile = "Personal"       # optional: only this Profile (its name as Profiles shows it)
+//   id = "github-work"         # optional: the route's name for sync (entry_id.h); a route without one works the same and is never synced
 //
 // An entry that is wrong in any way (both site and contains, neither, an empty or too long `contains` or name, a `site` that is not a site, a key that does not exist, a value of the wrong type, an empty
-// Space) is ignored on its own and reported as one warning ("route 3: ..."; the status line and Settings put "links.toml: " in front, as the file's name goes in front of
+// Space, an `id` that is not an id or that an earlier route already has) is ignored on its own and reported as one warning ("route 3: ..."; the status line and Settings put "links.toml: " in front, as the file's name goes in front of
 // the other files' warnings); every other entry still applies. The file holds at most kMaxFileRoutes
 // routes that read cleanly; the rest are ignored with one warning. The order of the file is the order of matching.
 //
@@ -51,6 +52,7 @@ struct FileRoute {
   std::string pattern;  // normalized
   std::string space;    // the Space's name, trimmed, as written
   std::string profile;  // the Profile's name, trimmed, as written; empty: every Profile
+  std::string id;       // the route's optional `id` (entry_id.h); empty: none. Never made up and never written into the file
   bool operator==(const FileRoute&) const = default;
 };
 
@@ -65,7 +67,7 @@ struct LinksResolved {
 };
 
 // Reads the merged links.toml (the shipped default overlaid by the user's file). Never fails: whatever is wrong becomes a warning, and the rest still applies.
-// Warnings read: `route 3: needs site or contains` and `route 4: unknown key "colour"; use site, contains, space and profile`.
+// Warnings read: `route 3: needs site or contains`, `route 4: id "work" is already used by route 2` and `route 4: unknown key "colour"; use site, contains, space, profile and id`.
 LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normalizer = PatternNormalizer());
 
 // ---- Names ----

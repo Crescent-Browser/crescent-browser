@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "native/core/config/entry_id.h"
 #include "native/core/config/links_map.h"
 
 using namespace crescent::config;
@@ -68,6 +69,98 @@ void Entries() {
   Check(r.routes.size() == 2 && r.warnings.empty(), "an inline list of tables is the same list");
 }
 
+// The optional `id` (entry_id.h): it is kept as written, a route without one is unchanged, and a wrong or repeated one ignores that route with one warning.
+bool IsEntryIdLimit() {
+  const std::string id(kMaxEntryIdBytes, 'a');
+  const LinksResolved r = Resolve("[[route]]\nsite = \"a.com\"\nspace = \"Work\"\nid = \"" + id + "\"\n");
+  return r.warnings.empty() && r.routes.size() == 1 && r.routes[0].id == id;
+}
+
+void Ids() {
+  g_section = "ids";
+  LinksResolved r = Resolve(
+      "[[route]]\nsite = \"a.com\"\nspace = \"Work\"\nid = \"github-work\"\n"
+      "[[route]]\nsite = \"b.com\"\nspace = \"Work\"\n"
+      "[[route]]\nid = \"0_jira\"\ncontains = \"jira\"\nspace = \"Home\"\nprofile = \"Personal\"\n");
+  Check(r.warnings.empty() && r.routes.size() == 3, "routes with and without an id read cleanly");
+  if (r.routes.size() != 3) return;
+  Check(r.routes[0].id == "github-work" && r.routes[1].id.empty() && r.routes[2].id == "0_jira", "each route keeps its own id, or none");
+  Check(r.routes[1].number == 2 && r.routes[1].pattern == "b.com" && r.routes[1].space == "Work", "a route without an id is what it was");
+
+  // The same routes without any id are equal apart from the id.
+  const LinksResolved plain = Resolve("[[route]]\nsite = \"a.com\"\nspace = \"Work\"\n[[route]]\nsite = \"b.com\"\nspace = \"Work\"\n");
+  Check(plain.routes.size() == 2 && plain.warnings.empty() && plain.routes[0].id.empty() && plain.routes[1].id.empty(), "no id anywhere: no id, no warning");
+  FileRoute stripped = r.routes[0];
+  stripped.id.clear();
+  Check(stripped == plain.routes[0], "a route with an id differs from the same route without one only in its id");
+
+  // An id is never trimmed, folded or made up.
+  const std::string good1 = "[[route]]\nsite = \"first.com\"\nspace = \"Work\"\n";
+  const std::string good2 = "[[route]]\nsite = \"last.com\"\nspace = \"Home\"\n";
+  struct Case {
+    const char* name;
+    std::string id_line;
+    std::string warning;  // "" : a prefix check is used below
+  };
+  const std::string rule = "isn't an id; use lowercase letters, digits, - and _, starting with a letter or digit, at most 48 bytes";
+  const std::vector<Case> bad = {
+      {"capital", "id = \"Work\"", "route 2: id \"Work\" " + rule},
+      {"space", "id = \"my route\"", "route 2: id \"my route\" " + rule},
+      {"surrounding space", "id = \" work\"", "route 2: id \" work\" " + rule},
+      {"empty", "id = \"\"", "route 2: id \"\" " + rule},
+      {"starts with a dash", "id = \"-work\"", "route 2: id \"-work\" " + rule},
+      {"starts with an underscore", "id = \"_work\"", "route 2: id \"_work\" " + rule},
+      {"a dot", "id = \"a.b\"", "route 2: id \"a.b\" " + rule},
+      {"non-ASCII", "id = \"caf\xC3\xA9\"", "route 2: id \"caf\xC3\xA9\" " + rule},
+      {"49 bytes", "id = \"" + std::string(49, 'a') + "\"", "route 2: id \"" + std::string(40, 'a') + "…\" " + rule},
+      {"a number", "id = 7", "route 2: id must be text in quotes"},
+      {"a list", "id = [\"a\"]", "route 2: id must be text in quotes"},
+  };
+  for (const Case& c : bad) {
+    r = Resolve(good1 + "[[route]]\nsite = \"bad.com\"\nspace = \"Work\"\n" + c.id_line + "\n" + good2);
+    Check(r.routes.size() == 2 && r.routes[0].pattern == "first.com" && r.routes[1].pattern == "last.com" && r.routes[1].number == 3, std::string(c.name) + ": the bad route alone is ignored");
+    Check(r.warnings.size() == 1 && r.warnings[0] == c.warning, std::string(c.name) + ": one warning: " + (r.warnings.empty() ? "(none)" : r.warnings[0]));
+  }
+  Check(IsEntryIdLimit(), "an id of exactly 48 bytes is accepted");
+
+  // A repeated id: the later route is ignored and the warning names the earlier one. The earlier one is untouched.
+  r = Resolve(
+      "[[route]]\nsite = \"a.com\"\nspace = \"Work\"\nid = \"work\"\n"
+      "[[route]]\nsite = \"b.com\"\nspace = \"Home\"\nid = \"home\"\n"
+      "[[route]]\nsite = \"c.com\"\nspace = \"Home\"\nid = \"work\"\n"
+      "[[route]]\nsite = \"d.com\"\nspace = \"Home\"\nid = \"home\"\n"
+      "[[route]]\nsite = \"e.com\"\nspace = \"Home\"\nid = \"work\"\n");
+  Check(r.routes.size() == 2 && r.routes[0].pattern == "a.com" && r.routes[1].pattern == "b.com", "only the first route of each id applies");
+  Check(r.warnings.size() == 3 && r.warnings[0] == "route 3: id \"work\" is already used by route 1" && r.warnings[1] == "route 4: id \"home\" is already used by route 2" &&
+            r.warnings[2] == "route 5: id \"work\" is already used by route 1",
+        "each repeat names the first route that has the id");
+
+  // Ids are case-exact and not folded: "work" and "Work" are different texts, and "Work" is not an id at all.
+  r = Resolve("[[route]]\nsite = \"a.com\"\nspace = \"Work\"\nid = \"work\"\n[[route]]\nsite = \"b.com\"\nspace = \"Work\"\nid = \"work-2\"\n");
+  Check(r.routes.size() == 2 && r.warnings.empty(), "different ids do not clash");
+
+  // A route that is ignored for another reason does not hold its id: a later route may use it.
+  r = Resolve(
+      "[[route]]\nsite = \"a.com\"\nid = \"work\"\n"                                   // 1: no space, ignored
+      "[[route]]\nsite = \"b.com\"\nspace = \"Work\"\nid = \"work\"\n");              // 2
+  Check(r.routes.size() == 1 && r.routes[0].number == 2 && r.routes[0].id == "work" && r.warnings.size() == 1 && r.warnings[0] == "route 1: needs space (the name of a Space)",
+        "an ignored route does not hold its id");
+
+  // One warning for a route with a bad id and another problem: the first problem found (the id), not two lines.
+  r = Resolve("[[route]]\nsite = \"a.com\"\nid = \"Bad!\"\n");
+  Check(r.routes.empty() && r.warnings.size() == 1 && r.warnings[0].starts_with("route 1: id \"Bad!\" isn't an id;"), "one warning for a route with several problems");
+
+  // The unknown-key warning names id among the keys, and a route with the id key is not "unknown".
+  r = Resolve("[[route]]\nsite = \"a.com\"\nspace = \"Work\"\nidd = \"x\"\n");
+  Check(r.routes.empty() && r.warnings.size() == 1 && r.warnings[0] == "route 1: unknown key \"idd\"; use site, contains, space, profile and id", "the unknown-key warning lists id");
+
+  // An id inside the 50-route cap: the repeat check does not depend on the cap.
+  std::string many;
+  for (int i = 0; i < 52; ++i) many += "[[route]]\nsite = \"s" + std::to_string(i) + ".com\"\nspace = \"Work\"\nid = \"r" + std::to_string(i) + "\"\n";
+  r = Resolve(many);
+  Check(r.routes.size() == kMaxFileRoutes && r.routes.back().id == "r49" && r.warnings.size() == 1, "ids and the cap together: the cap is the only warning");
+}
+
 void BadEntries() {
   g_section = "bad entries";
   const std::string good1 = "[[route]]\nsite = \"first.com\"\nspace = \"Work\"\n";
@@ -83,7 +176,7 @@ void BadEntries() {
       {"empty site", "[[route]]\nsite = \"   \"\nspace = \"Work\"\n", "route 2: site is empty"},
       {"empty contains", "[[route]]\ncontains = \"\"\nspace = \"Work\"\n", "route 2: contains is empty"},
       {"too long", "[[route]]\ncontains = \"" + std::string(201, 'a') + "\"\nspace = \"Work\"\n", "route 2: contains is longer than 200 bytes"},
-      {"unknown key", "[[route]]\nsite = \"a.com\"\nspaec = \"Work\"\nspace = \"Work\"\n", "route 2: unknown key \"spaec\"; use site, contains, space and profile"},
+      {"unknown key", "[[route]]\nsite = \"a.com\"\nspaec = \"Work\"\nspace = \"Work\"\n", "route 2: unknown key \"spaec\"; use site, contains, space, profile and id"},
       {"wrong type", "[[route]]\nsite = 5\nspace = \"Work\"\n", "route 2: site must be text in quotes"},
       {"wrong type space", "[[route]]\nsite = \"a.com\"\nspace = [\"Work\"]\n", "route 2: space must be text in quotes"},
       {"no space", "[[route]]\nsite = \"a.com\"\n", "route 2: needs space (the name of a Space)"},
@@ -282,12 +375,24 @@ void ShippedDefault(const std::string& path) {
   // The example the file shows, uncommented, is a good file: links_file_smoke takes the comment lines of the form "# [[route]]", "# site = ...", "# contains = ...",
   // "# space = ..." and "# profile = ..." out of the shipped file, removes the "# ", and checks that they read as two good rules.
   Check(text.find("[[route]]") != std::string::npos, "it shows the [[route]] form");
+  // Uncommented, the example (including its `id` line) reads as two good routes, the first with the id it shows.
+  std::string example;
+  std::istringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
+    if (line == "# [[route]]" || line.starts_with("# site = ") || line.starts_with("# contains = ") || line.starts_with("# space = ") || line.starts_with("# profile = ") || line.starts_with("# id = "))
+      example += line.substr(2) + "\n";
+  }
+  const LinksResolved shown = Resolve(example);
+  Check(shown.routes.size() == 2 && shown.warnings.empty(), "the commented example is two good routes");
+  Check(shown.routes.size() == 2 && shown.routes[0].id == "github-work" && shown.routes[1].id.empty(), "…the first with the id the example shows");
+  Check(text.find("never adds an id") != std::string::npos || text.find("never add") != std::string::npos, "the file says that Crescent never adds an id");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   Entries();
+  Ids();
   BadEntries();
   Lengths();
   TheNormalizer();

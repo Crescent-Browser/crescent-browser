@@ -103,7 +103,9 @@
 #include "crescent/command_bar_rank.h"
 #include "crescent/command_bar_scope.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/command_registry.h"
 #include "crescent/folder_registry.h"
+#include "crescent/menu_file_entries.h"
 #include "crescent/page_bar_policy.h"
 #include "crescent/settings_shortcut_catalog.h"
 #include "crescent/settings_shortcuts.h"
@@ -256,6 +258,7 @@ struct Row {
   std::string space_id;   // kSpace, kFolder
   std::string folder_id;  // kFolder; kPendingSplit: the saved split view's id in the import
   std::u16string keyword; // kScope: the scope it enters
+  std::string menu_group;  // kScope: the group of menus.toml it enters (crescent/menu_file_entries.h), instead of a keyword scope
   std::string user_id;       // kAction from commands.jsonc: the entry's id
   std::u16string user_text;  // ... and, for a template, the text typed after its alias
   bool runnable = true;      // ... false: Return does nothing (a template with no text yet)
@@ -281,6 +284,8 @@ constexpr int kWelcomeAction = -2150;
 constexpr int kGuideAction = -2151;
 // An entry of the person's commands.jsonc (crescent/command_file_entries.h): opens a page; the row names the entry.
 constexpr int kUserCommandAction = -2152;
+// The one line of a menu group that holds nothing here: Return on it does nothing.
+constexpr int kMenuNoteAction = -2153;
 
 const std::array<ActionSpec, 12>& Actions() {
   static const std::array<ActionSpec, 12> actions{{
@@ -312,6 +317,43 @@ const std::array<ActionSpec, 12>& Actions() {
        &vector_icons::kLightbulbIcon, false, false},
   }};
   return actions;
+}
+
+// The stable id a built-in action row has in the command registry (crescent/command_registry.h): the name menus.toml gives it. Empty when it has none.
+std::string_view ActionId(const ActionSpec& spec) {
+  if (spec.left) return "split.add_left";
+  if (spec.command == kWelcomeAction) return "welcome.open";
+  if (spec.command == kGuideAction) return "guide.open";
+  return CommandStringId(spec.command).value_or(std::string_view());
+}
+
+// What running a command or action of the registry takes: the number the bar runs (an action has none: the bar's own numbers stand for it), which side a split opens
+// on, and the command's own name. None for an id the registry does not have.
+struct RegisteredTarget {
+  int command = 0;
+  bool left = false;
+  std::u16string_view label;
+};
+std::optional<RegisteredTarget> RegisteredTargetOf(std::string_view id) {
+  for (const RegisteredCommand& registered : kRegisteredCommands) {
+    if (registered.id != id) continue;
+    RegisteredTarget target;
+    target.label = registered.label;
+    if (id == "split.add_left") {
+      target.command = kSplitRightCommandBarCommand;
+      target.left = true;
+    } else if (id == "welcome.open") {
+      target.command = kWelcomeAction;
+    } else if (id == "guide.open") {
+      target.command = kGuideAction;
+    } else if (registered.number != 0) {
+      target.command = registered.number;
+    } else {
+      return std::nullopt;
+    }
+    return target;
+  }
+  return std::nullopt;
 }
 
 bool IsNormalWindow(BrowserWindowInterface* browser) {
@@ -965,9 +1007,12 @@ class CommandBar : public AutocompleteController::Observer,
   };
 
   // `typed` is text typed or pasted before the bar opened (on the Start
-  // Page); pasted text isn't completed inline.
+  // Page); pasted text isn't completed inline. `bound_entry` is the entry of
+  // commands.jsonc a key opened the bar for, and `bound_word` the (folded) word
+  // that was typed for it: while the first word typed is still that word the
+  // entry leads the others the word finds (CommandEntryBoundTo).
   CommandBar(CommandBarHost* host, BrowserWindowInterface* browser, Mode mode, Targets targets,
-             std::u16string typed = {}, bool pasted = false);
+             std::u16string typed = {}, bool pasted = false, std::string bound_entry = {}, std::u16string bound_word = {});
   ~CommandBar() override;
   CommandBar(const CommandBar&) = delete;
   CommandBar& operator=(const CommandBar&) = delete;
@@ -1021,6 +1066,28 @@ class CommandBar : public AutocompleteController::Observer,
   Row TabRow(tabs::TabInterface* tab, bool zero_state) const;
   std::vector<Row> ActionRows(std::u16string_view query, size_t limit,
                               std::vector<int>* scores) const;
+  // Whether the built-in command or action `command` can run in this window now (the checks ActionRows has always made).
+  bool ActionAvailable(int command) const;
+  // Whether the ordinary lists of this bar (ActionRows) offer the registered command: an action of the bar's table when it can run, any other command of the shortcut catalog
+  // only where CatalogCommandOffered says. A row of a group is offered under exactly this rule, in every mode of the bar.
+  bool CommandOfferedHere(const RegisteredTarget& target) const;
+  // menus.toml (crescent/menu_file_entries.h): the rows of the group `group` ("" is the top level) that the typed text finds, appended to `rows`; the number added.
+  // The top level and the groups are listed only in @actions and a group's own scope, and found by typed text anywhere ActionRows is used.
+  size_t AppendMenuRows(std::string_view group, std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
+  // The rows of the group the bar is in (BarScope::kMenu), every one of them: the bar's list scrolls.
+  std::vector<Row> MenuRows(std::u16string_view query, std::vector<int>* scores) const;
+  // Whether the command a row of a group names can run here and now, and what it is called.
+  MenuRowFacts MenuFactsFor(const config::MenuNode& node) const;
+  // The group `group` is entered (with `rest` typed in it), from the top level or from @actions. Backspace in an empty field leaves one level, Escape the menu.
+  void EnterMenuGroup(const std::string& group, std::u16string rest);
+  void LeaveMenuGroup(bool all);
+  void ShowMenuScope(std::u16string rest);
+  // The pill, the placeholder and the spoken text of the group the bar is in, as the file names it now.
+  void ShowMenuLabels();
+  // A new scope starts with its first row selected: nothing of the list before it, and no move of the person's, is kept.
+  void ResetSelection();
+  // menus.toml changed (or was read) while the bar is open.
+  void OnMenusChanged();
   // Spaces and folders whose name matches `query`.
   std::vector<Row> PlaceRows(std::u16string_view query, size_t limit,
                              std::vector<int>* scores) const;
@@ -1065,10 +1132,15 @@ class CommandBar : public AutocompleteController::Observer,
   std::u16string prefill_;
   std::u16string user_text_;
   std::u16string inline_;
+  // The entry of commands.jsonc a key opened the bar for and the word typed for it; the id goes when the first word typed is no longer that word.
+  std::string bound_entry_id_;
+  std::u16string bound_entry_word_;
   // The engine or scope the bar searches alone (shown as the pill), and the
   // text it is searched with is `keyword_` + " " + `user_text_`.
   BarScope scope_ = BarScope::kNone;
   std::u16string keyword_;
+  // In a group of menus.toml (scope_ is kMenu): the groups entered.
+  MenuGroupPath menu_path_;  // also holds what the bar was in before the first group, which leaving the menu gives back
   raw_ptr<views::Label> pill_ = nullptr;
   raw_ptr<views::Label> hint_ = nullptr;  // "Tab: Search YouTube"
   bool edited_ = false;
@@ -1106,6 +1178,7 @@ class CommandBar : public AutocompleteController::Observer,
   std::unique_ptr<views::Widget> widget_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   base::CallbackListSubscription entries_subscription_;
+  base::CallbackListSubscription menus_subscription_;
   base::WeakPtrFactory<CommandBar> weak_{this};
 };
 
@@ -1121,10 +1194,10 @@ class CommandBarHost {
   CommandBar* bar() { return bar_ && !bar_->closing() ? bar_.get() : nullptr; }
 
   void Open(Mode mode, CommandBar::Targets targets, std::u16string typed = {},
-            bool pasted = false) {
+            bool pasted = false, std::string bound_entry = {}, std::u16string bound_word = {}) {
     if (auto* open = bar()) open->Close(false);
     bar_ = std::make_unique<CommandBar>(this, browser_, mode, std::move(targets), std::move(typed),
-                                        pasted);
+                                        pasted, std::move(bound_entry), std::move(bound_word));
     // Show() can close the bubble, which retires bar_ into retired_.
     auto* bar = bar_.get();
     if (!bar->Show() && !bar->closing()) bar->Close(false);
@@ -1149,7 +1222,8 @@ class CommandBarHost {
 void OpenSplitPane(BrowserWindowInterface* browser, bool left);
 
 CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
-                       Mode mode, Targets targets, std::u16string typed, bool pasted)
+                       Mode mode, Targets targets, std::u16string typed, bool pasted,
+                       std::string bound_entry, std::u16string bound_word)
     : host_(host),
       browser_(browser->GetWeakPtr()),
       mode_(mode),
@@ -1162,11 +1236,14 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
   }
   user_text_ = prefill_;
   entries_subscription_ = CommandFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
+  menus_subscription_ = MenuFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnMenusChanged, weak_.GetWeakPtr()));
   if (!typed.empty()) {
     user_text_ = std::move(typed);
     edited_ = true;
     pasted_ = pasted;
   }
+  bound_entry_id_ = std::move(bound_entry);
+  bound_entry_word_ = std::move(bound_word);
   AutocompleteControllerConfig config;
   // Explicit, AI-free provider set (no embeddings, contextual search,
   // documents, enterprise aggregator, AIM or default-provider expansion).
@@ -1393,7 +1470,7 @@ void CommandBar::StartQuery(bool prevent_inline) {
   if (!autocomplete_ || closing_) return;
   prevent_inline_ = prevent_inline;
   const auto page = PageClassification();
-  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions) {
+  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions || scope_ == BarScope::kMenu) {
     autocomplete_->Stop(AutocompleteStopReason::kClobbered);
     BuildRows();
     return;
@@ -1503,30 +1580,39 @@ std::vector<Row> BestRows(std::vector<Row> rows, std::vector<int> found, size_t 
   return best;
 }
 
+bool CommandBar::ActionAvailable(int command) const {
+  auto* browser = browser_.get();
+  if (command == kSplitRightCommandBarCommand) {
+    // Pins stay out of splits; a split pane bar already is a split.
+    auto* active = browser->GetTabStripModel()->GetActiveTab();
+    return !(mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane || !active || active->IsPinned() || active->IsSplit() ||
+             !chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB));
+  }
+  if (command == kWelcomeAction || command == kGuideAction) return !browser->GetProfile()->IsOffTheRecord();
+  return chrome::IsCommandEnabled(browser, command);
+}
+
 std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
                                         std::vector<int>* scores) const {
   std::vector<Row> rows;
   std::vector<int> found;
   auto* browser = browser_.get();
-  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
+  // @actions with nothing typed lists the top of menus.toml first: its groups, and the rows that sit outside a group.
+  size_t whole = query.empty() ? AppendMenuRows("", query, &rows, &found) : 0;
+  const size_t menu_rows = rows.size();
   for (const auto& spec : Actions()) {
-    if (query.empty() && rows.size() >= limit) break;
-    if (spec.command == kSplitRightCommandBarCommand) {
-      // Pins stay out of splits; a split pane bar already is a split.
-      if (mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane || !active ||
-          active->IsPinned() || active->IsSplit() ||
-          !chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB))
-        continue;
-    } else if (spec.command == kWelcomeAction || spec.command == kGuideAction) {
-      if (browser->GetProfile()->IsOffTheRecord()) continue;
-    } else if (!chrome::IsCommandEnabled(browser, spec.command)) {
-      continue;
-    }
+    if (query.empty() && rows.size() - menu_rows >= limit) break;
+    if (!ActionAvailable(spec.command)) continue;
+    // menus.toml can rename an action or take it out of the bar; typing its own name still finds it.
+    const config::MenuNode* over = MenuOverride(&menus, ActionId(spec));
+    if (MenuHides(over)) continue;
     int score = 0;
     if (query.empty() && !spec.featured) continue;
     if (!query.empty()) {
-      score = CommandBarActionScore(query, spec.name,
-                                    {spec.aliases[0], spec.aliases[1], spec.aliases[2]});
+      // Typing the name the registry and Settings > Shortcuts give the command finds it as well as its own name here and the title menus.toml gave it.
+      const std::optional<RegisteredTarget> registered = RegisteredTargetOf(ActionId(spec));
+      score = MenuNodeScore(query, over, spec.name, {spec.aliases[0], spec.aliases[1], spec.aliases[2]}, {registered ? registered->label : std::u16string_view()});
       if (!score) continue;
     }
     Row row;
@@ -1534,6 +1620,7 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     row.command = spec.command;
     row.left = spec.left;
     row.title = spec.command == kToggleSiteBlockingCommand ? SiteBlockingCommandName(browser) : std::u16string(spec.name);
+    if (over && !over->title.empty()) row.title = MenuShownName(over, row.title);
     row.detail = u"Action";
     row.hint = ShortcutText(browser, spec.command, spec.left);
     row.icon = Icon(*spec.icon);
@@ -1542,24 +1629,25 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
   }
   // Typed text also finds every command in the shortcut catalog that can run
   // here and now (so the bar and Settings never drift apart).
-  if (!query.empty() && (mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL)) {
+  if (!query.empty()) {
     for (const auto& item : kSettingsShortcutCommands) {
       const int command = item.id;
       // Already offered above, the bar itself, or a Space (found by name).
       if (std::ranges::any_of(Actions(), [command](const auto& spec) {
             return spec.command == command;
           }) ||
-          IsCommandBarCommand(command) ||
-          (command >= kGoToSpaceFirstCommand && command <= kGoToSpaceLastCommand) ||
-          !chrome::IsCommandEnabled(browser, command)) {
+          !CatalogCommandOffered(mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL, IsCommandBarCommand(command), command >= kGoToSpaceFirstCommand && command <= kGoToSpaceLastCommand,
+                                 chrome::IsCommandEnabled(browser, command))) {
         continue;
       }
-      const int score = CommandBarActionScore(query, item.label, {});
+      const config::MenuNode* over = MenuOverride(&menus, item.name);
+      if (MenuHides(over)) continue;
+      const int score = MenuNodeScore(query, over, item.label, {});
       if (!score) continue;
       Row row;
       row.kind = RowKind::kAction;
       row.command = command;
-      row.title = std::u16string(item.label);
+      row.title = MenuShownName(over, item.label);
       row.detail = u"Command";
       row.hint = ShortcutText(browser, command, false);
       row.icon = Icon(vector_icons::kKeyboardIcon);
@@ -1567,11 +1655,129 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
       found.push_back(score);
     }
   }
-  const size_t built_in = rows.size();
+  const size_t before_file = rows.size();
   AppendUserCommandRows(query, &rows, &found);
-  // @actions lists every entry of commands.jsonc that is offered here and that the text finds; the bar's list scrolls, so they are not cut to the rows that fit.
-  const size_t from_file = rows.size() - built_in;
-  return BestRows(std::move(rows), std::move(found), scope_ == BarScope::kActions ? limit + from_file : limit, scores);
+  // Typed text also finds the groups of menus.toml (by title and alias) and its rows outside any group.
+  if (!query.empty()) AppendMenuRows("", query, &rows, &found);
+  // @actions lists every entry of commands.jsonc that is offered here and that the text finds, and every group of menus.toml; the bar's list scrolls, so they are not cut
+  // to the rows that fit.
+  whole += rows.size() - before_file;
+  return BestRows(std::move(rows), std::move(found), scope_ == BarScope::kActions ? limit + whole : limit, scores);
+}
+
+// What the rows of a group need from the bar: whether the command a row names can run here and now (a command that is enabled; an entry the browser runs that is
+// offered for this page, which a split pane's bar does not offer), and the name it shows when the row has no title of its own, which is the command's name after
+// menus.toml's own override of it.
+MenuRowFacts CommandBar::MenuFactsFor(const config::MenuNode& node) const {
+  MenuRowFacts facts;
+  const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
+  const config::MenuNode* over = MenuOverride(&menus, node.command);
+  if (node.target == config::MenuTarget::kEntry) {
+    const config::CommandEntry* entry = CommandFileEntries::Get().Find(node.command);
+    if (!entry || mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane) return facts;
+    auto* active = browser_->GetTabStripModel()->GetActiveTab();
+    if (const std::optional<CommandEntryMatch> row = CommandEntryListRow(*entry, active ? PageURL(active) : GURL())) {
+      const std::u16string own = base::UTF8ToUTF16(entry->title);
+      facts.available = true;
+      facts.own_name = MenuShownName(over, own);
+      facts.other_names.push_back(own);
+      facts.needs_text = row->is_template;
+    }
+    return facts;
+  }
+  if (const std::optional<RegisteredTarget> target = RegisteredTargetOf(node.command)) {
+    facts.available = CommandOfferedHere(*target);
+    facts.own_name = MenuShownName(over, target->label);
+    facts.other_names.emplace_back(target->label);
+    const auto spec = std::ranges::find_if(Actions(), [&target](const ActionSpec& item) { return item.command == target->command && item.left == target->left; });
+    if (spec != Actions().end()) facts.other_names.emplace_back(spec->name);
+  }
+  return facts;
+}
+
+bool CommandBar::CommandOfferedHere(const RegisteredTarget& target) const {
+  const int command = target.command;
+  // An action of the bar's own table: the checks it has always had.
+  if (std::ranges::any_of(Actions(), [command](const ActionSpec& spec) { return spec.command == command; })) return ActionAvailable(command);
+  // Any other command is the shortcut catalog's, which the ordinary lists offer by the same rule.
+  const bool in_catalog = std::ranges::any_of(kSettingsShortcutCommands, [command](const auto& item) { return item.id == command; });
+  return in_catalog && CatalogCommandOffered(mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL, IsCommandBarCommand(command),
+                                             command >= kGoToSpaceFirstCommand && command <= kGoToSpaceLastCommand, chrome::IsCommandEnabled(browser_.get(), command));
+}
+
+size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const {
+  // The top of the menu is listed (nothing typed) only in @actions; in a group's own scope its rows always are.
+  if (query.empty() && scope_ != BarScope::kActions && scope_ != BarScope::kMenu) return 0;
+  const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
+  if (menus.nodes.empty()) return 0;
+  auto* browser = browser_.get();
+  const auto facts = [this](const config::MenuNode& node) { return MenuFactsFor(node); };
+  size_t added = 0;
+  // The top of the menu in @actions lists the groups before the rows that sit outside any group, whatever their `order`.
+  const bool groups_first = group.empty() && query.empty();
+  for (MenuListedRow& listed : MenuGroupRows(menus, group, query, facts, groups_first)) {
+    Row row;
+    if (listed.node->kind == config::MenuNodeKind::kGroup) {
+      // One row, "Work ›": Return or Tab enters it.
+      row.kind = RowKind::kScope;
+      row.menu_group = listed.node->id;
+      row.title = listed.title + u" \u203a";
+      row.detail = u"Menu";
+      row.hint = u"Tab";
+      row.icon = Icon(vector_icons::kSearchIcon);
+    } else if (listed.node->target == config::MenuTarget::kEntry) {
+      const config::CommandEntry* entry = CommandFileEntries::Get().Find(listed.node->command);
+      auto* active = browser_->GetTabStripModel()->GetActiveTab();
+      const std::optional<CommandEntryMatch> match = entry ? CommandEntryListRow(*entry, active ? PageURL(active) : GURL()) : std::nullopt;
+      if (!match) continue;
+      row.kind = RowKind::kAction;
+      row.command = kUserCommandAction;
+      row.user_id = match->id;
+      row.runnable = match->runnable;
+      row.title = listed.title;
+      row.detail = u"Action";
+      row.icon = Icon(match->is_template ? vector_icons::kSearchIcon : kOpenInNewIcon);
+    } else {
+      const std::optional<RegisteredTarget> target = RegisteredTargetOf(listed.node->command);
+      if (!target) continue;
+      // An action of the built-in table keeps its icon and its name that says what it will do; any other command is a command.
+      const auto spec = std::ranges::find_if(Actions(), [&target](const ActionSpec& item) { return item.command == target->command && item.left == target->left; });
+      row.kind = RowKind::kAction;
+      row.command = target->command;
+      row.left = target->left;
+      row.title = listed.title;
+      if (spec != Actions().end() && spec->command == kToggleSiteBlockingCommand && listed.node->title.empty() && !MenuOverride(&menus, listed.node->command)) {
+        row.title = SiteBlockingCommandName(browser);
+      }
+      row.detail = spec != Actions().end() ? u"Action" : u"Command";
+      row.hint = ShortcutText(browser, target->command, target->left);
+      row.icon = spec != Actions().end() ? Icon(*spec->icon) : Icon(vector_icons::kKeyboardIcon);
+    }
+    rows->push_back(std::move(row));
+    found->push_back(listed.score);
+    ++added;
+  }
+  return added;
+}
+
+std::vector<Row> CommandBar::MenuRows(std::u16string_view query, std::vector<int>* scores) const {
+  std::vector<Row> rows;
+  std::vector<int> found;
+  AppendMenuRows(menu_path_.current(), query, &rows, &found);
+  // Typing filters the group and does not re-order it: the rows stay in the order of the menu, then of the file.
+  if (rows.empty() && query.empty()) {
+    Row note;
+    note.kind = RowKind::kAction;
+    note.command = kMenuNoteAction;
+    note.runnable = false;
+    note.title = kMenuEmptyNote;
+    note.detail = u"Menu";
+    note.icon = Icon(vector_icons::kSearchIcon);
+    rows.push_back(std::move(note));
+    found.push_back(0);
+  }
+  if (scores) scores->insert(scores->end(), found.begin(), found.end());
+  return rows;
 }
 
 // commands.jsonc: one row for each entry the typed text finds (all of them for @actions with nothing typed). A template with text after its alias leads; one
@@ -1584,7 +1790,10 @@ void CommandBar::AppendUserCommandRows(std::u16string_view query, std::vector<Ro
   const CommandBarEntryContext context{.pane = mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane,
                                        .off_the_record = browser_->GetProfile()->IsOffTheRecord(),
                                        .actions_scope = scope_ == BarScope::kActions};
-  for (CommandEntryMatch& match : CommandBarEntryRows(entries, context, query.empty() ? std::u16string() : user_text_, active ? PageURL(active) : GURL())) {
+  // The entry the key was bound to (while the first word typed is still its word) comes back with the highest score (kCommandBarBoundEntryScore), so the cut of ActionRows
+  // keeps it and the merge in AppendTypedRows puts it first.
+  const std::string bound = CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_);
+  for (CommandEntryMatch& match : CommandBarEntryRows(entries, context, query.empty() ? std::u16string() : user_text_, active ? PageURL(active) : GURL(), &MenuFileEntries::Get().resolved(), bound)) {
     Row row;
     row.kind = RowKind::kAction;
     row.command = kUserCommandAction;
@@ -1725,9 +1934,10 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
 void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   const auto query = CommandBarFold(user_text_);
   // Crescent's own scopes: only their rows.
-  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions) {
+  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions || scope_ == BarScope::kMenu) {
     std::vector<int> found;
     auto scoped = scope_ == BarScope::kSpaces ? PlaceRows(query, max_rows_, &found)
+                  : scope_ == BarScope::kMenu ? MenuRows(query, &found)
                                               : ActionRows(query, max_rows_, &found);
     for (auto& row : scoped) rows->push_back(std::move(row));
     return;
@@ -1822,7 +2032,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   for (const auto& match : autocomplete_->result()) {
     if (!IsPresentable(match, service)) continue;
     // "gh crescent" is the entry whose alias is gh, not a search with an engine that has the keyword gh.
-    if (!scoped && match.type == AutocompleteMatch::Type::kSearchOtherEngine && CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), match.keyword)) continue;
+    if (!scoped && match.type == AutocompleteMatch::Type::kSearchOtherEngine && CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), match.keyword, &MenuFileEntries::Get().resolved())) continue;
     // In a scope, only its own results (providers mark them from_keyword),
     // not the default engine's suggestions.
     if (scoped && !match.from_keyword) continue;
@@ -1877,7 +2087,8 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     // A typed address of a page of a split view not made yet gives that split view (above), not also a plain row that would open the page alone.
     if (std::ranges::any_of(pending_split_urls, [&](const std::string& url) { return SameURL(match.destination_url, GURL(url)); })) continue;
     candidates.push_back(MatchRow(match));
-    scores.push_back(score);
+    // A provider's relevance has no upper bound (a search suggestion may say INT_MAX): one below the bound entry's, so the entry a key was bound to keeps the lead.
+    scores.push_back(std::min(score, kCommandBarBoundEntryScore - 1));
   }
   // Crescent's own @ scopes, offered as "@" is typed.
   if (!scoped && user_text_.starts_with(u"@"))
@@ -1889,6 +2100,8 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
         }
   // Actions only when the typed text matches them. The best action and the
   // best Space or folder always keep a row (they come first in their lists).
+  // The entry a key was bound to has the highest score there is (kCommandBarBoundEntryScore): it is kept by the cut to the best actions and, here, it leads
+  // the autocomplete matches and every other row; the rows below it stay in their order.
   std::vector<size_t> reserved;
   std::vector<int> action_scores;
   auto actions = scoped ? std::vector<Row>() : ActionRows(query, 3, &action_scores);
@@ -2090,6 +2303,8 @@ void CommandBar::ContentsChanged(views::Textfield*, const std::u16string& new_co
   inline_.clear();
   user_text_ = new_contents;
   user_moved_ = false;
+  // Editing the word the key typed is choosing something else: the entry the key was bound to no longer leads.
+  if (!bound_entry_id_.empty() && CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_).empty()) bound_entry_id_.clear();
   if (scope_ == BarScope::kNone && space_typed && KeywordSpaceTriggering()) {
     const std::u16string word = user_text_.substr(0, user_text_.size() - 1);
     if (const auto choice = KeywordFor(word); choice && choice->keyword == word) {
@@ -2126,8 +2341,13 @@ std::optional<CommandBar::KeywordChoice> CommandBar::KeywordFor(std::u16string_v
     if (scope == BarScope::kSpaces && !CanUseSpaces(browser_.get())) return std::nullopt;
     return KeywordChoice{scope, std::u16string(keyword), BarScopeLabel(scope, {}), BarScopePlaceholder(scope, {})};
   }
+  // An alias of a group of menus.toml enters the group, as an engine's keyword enters its search; it wins over one with the same text.
+  if (const config::MenuNode* group = MenuGroupForAlias(MenuFileEntries::Get().resolved(), word)) {
+    const std::u16string title = base::UTF8ToUTF16(group->title);
+    return KeywordChoice{BarScope::kMenu, base::UTF8ToUTF16(group->id), BarScopeLabel(BarScope::kMenu, title), BarScopePlaceholder(BarScope::kMenu, title)};
+  }
   // An alias of an entry in commands.jsonc wins over a search engine's keyword with the same text: no keyword mode for it, so "gh crescent" is the entry.
-  if (CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), word)) return std::nullopt;
+  if (CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), word, &MenuFileEntries::Get().resolved())) return std::nullopt;
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   if (!service || !service->loaded()) return std::nullopt;
   // As Chromium's keyword mode: the keyword as the omnibox cleans it ("YT",
@@ -2156,6 +2376,11 @@ std::optional<CommandBar::KeywordChoice> CommandBar::KeywordFor(std::u16string_v
 
 void CommandBar::EnterKeyword(const KeywordChoice& choice, std::u16string rest) {
   if (!field_ || closing_) return;
+  // A group of menus.toml: its id is what the choice carries as its keyword.
+  if (choice.scope == BarScope::kMenu) {
+    EnterMenuGroup(base::UTF16ToUTF8(choice.keyword), std::move(rest));
+    return;
+  }
   scope_ = choice.scope;
   keyword_ = choice.keyword;
   pill_->SetText(choice.label);
@@ -2170,11 +2395,17 @@ void CommandBar::EnterKeyword(const KeywordChoice& choice, std::u16string rest) 
   field_->GetViewAccessibility().SetDescription(choice.label + u". Backspace leaves it.");
   field_->GetViewAccessibility().AnnouncePolitely(choice.label);
   if (pill_->parent()) pill_->parent()->InvalidateLayout();
+  ResetSelection();
   StartQuery(/*prevent_inline=*/true);
 }
 
 void CommandBar::LeaveKeyword(bool restore_keyword) {
   if (scope_ == BarScope::kNone || !field_) return;
+  // In a group of menus.toml Backspace goes up one level and Escape leaves the menu.
+  if (scope_ == BarScope::kMenu) {
+    LeaveMenuGroup(/*all=*/!restore_keyword);
+    return;
+  }
   if (restore_keyword) user_text_ = user_text_.empty() ? keyword_ : keyword_ + u" " + user_text_;
   scope_ = BarScope::kNone;
   keyword_.clear();
@@ -2186,7 +2417,103 @@ void CommandBar::LeaveKeyword(bool restore_keyword) {
   field_->GetViewAccessibility().RemoveDescription();
   if (pill_->parent()) pill_->parent()->InvalidateLayout();
   UpdateKeywordHint();
+  ResetSelection();
   StartQuery(/*prevent_inline=*/true);
+}
+
+// The pill is the titles of the groups entered ("Work › CI"), then the field's placeholder and the spoken text, all from the file as it is now.
+void CommandBar::ShowMenuLabels() {
+  const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
+  const std::u16string label = menu_path_.Label(menus);
+  const std::u16string title = MenuGroupLabel(menus, menu_path_.current());
+  pill_->SetText(BarScopeLabel(BarScope::kMenu, label));
+  pill_->SetVisible(true);
+  field_->SetPlaceholderText(BarScopePlaceholder(BarScope::kMenu, title));
+  hint_->SetVisible(false);
+  field_->GetViewAccessibility().SetDescription(label + u". Backspace goes up a level.");
+  field_->GetViewAccessibility().AnnouncePolitely(label);
+  if (pill_->parent()) pill_->parent()->InvalidateLayout();
+}
+
+void CommandBar::ResetSelection() {
+  user_moved_ = false;
+  selected_ = -1;
+}
+
+// The group is shown like a keyword scope: a pill with its title, the field's placeholder, and the typed text kept as the filter.
+void CommandBar::ShowMenuScope(std::u16string rest) {
+  ShowMenuLabels();
+  user_text_ = std::move(rest);
+  edited_ = true;
+  inline_.clear();
+  field_->SetText(user_text_);
+  field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  ResetSelection();
+  StartQuery(/*prevent_inline=*/true);
+}
+
+void CommandBar::EnterMenuGroup(const std::string& group, std::u16string rest) {
+  if (!field_ || closing_) return;
+  const config::MenuNode* node = MenuFileEntries::Get().resolved().Find(group);
+  if (!node || node->kind != config::MenuNodeKind::kGroup) {
+    BuildRows();  // the file changed and the group has gone: the list shows what is there now
+    return;
+  }
+  // What the bar was in before the first group is given back when the menu is left.
+  menu_path_.Enter(group, scope_ == BarScope::kMenu ? BarScope::kNone : scope_, keyword_);
+  scope_ = BarScope::kMenu;
+  keyword_.clear();
+  ShowMenuScope(std::move(rest));
+}
+
+void CommandBar::LeaveMenuGroup(bool all) {
+  if (scope_ != BarScope::kMenu || !field_) return;
+  // Backspace goes up one level; Escape (or the last Backspace) leaves the menu and gives back what the bar was in.
+  if (!all && menu_path_.Up()) {
+    ShowMenuScope(user_text_);
+    return;
+  }
+  const MenuOrigin origin = menu_path_.Leave();
+  scope_ = BarScope::kNone;
+  keyword_.clear();
+  ResetSelection();
+  if (origin.scope == BarScope::kActions) {
+    if (const auto choice = KeywordFor(origin.keyword)) {
+      EnterKeyword(*choice, user_text_);
+      return;
+    }
+  }
+  pill_->SetVisible(false);
+  field_->SetPlaceholderText(kPlaceholder);
+  inline_.clear();
+  field_->SetText(user_text_);
+  field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  field_->GetViewAccessibility().RemoveDescription();
+  if (pill_->parent()) pill_->parent()->InvalidateLayout();
+  UpdateKeywordHint();
+  StartQuery(/*prevent_inline=*/true);
+}
+
+void CommandBar::OnMenusChanged() {
+  if (closing_ || !field_ || !list_) return;
+  if (scope_ == BarScope::kMenu) {
+    // The group the bar is in may be gone, or its parent: the path ends at the deepest one still in the file. One that is still there may have another title now, which
+    // the pill, the placeholder and the spoken text say.
+    const bool trimmed = menu_path_.Trim(MenuFileEntries::Get().resolved());
+    if (trimmed && menu_path_.empty()) {
+      LeaveMenuGroup(/*all=*/true);
+      return;
+    }
+    // The bar is in another group now when the path got shorter (a subgroup that was open has gone), so the row that was selected is no longer the one the person chose.
+    // A rename leaves the path as it is, and the selection with it.
+    if (trimmed) ResetSelection();
+    ShowMenuLabels();
+    BuildRows();
+    return;
+  }
+  // An alias a group has now, or has lost, changes the hint that says Tab enters it.
+  UpdateKeywordHint();
+  BuildRows();
 }
 
 void CommandBar::UpdateKeywordHint() {
@@ -2349,6 +2676,7 @@ void CommandBar::RunRow(int index) {
       SwitchToTab(row.tab);
       return;
     case RowKind::kAction:
+      if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
       if (row.command == kUserCommandAction) {
         RunUserCommand(row);
       } else {
@@ -2360,6 +2688,10 @@ void CommandBar::RunRow(int index) {
       OpenPlace(row.space_id, row.folder_id);
       return;
     case RowKind::kScope:
+      if (!row.menu_group.empty()) {
+        EnterMenuGroup(row.menu_group, u"");
+        return;
+      }
       if (const auto choice = KeywordFor(row.keyword)) EnterKeyword(*choice, u"");
       return;
     case RowKind::kPendingSplit:
@@ -2979,15 +3311,22 @@ void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id)
   if (!IsNormalWindow(browser)) return;
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);
   if (!entry) return;
+  // An entry the browser does not run (only a url entry is run for now) does nothing at all, and the bar is left as it is: a key can reach it only after the file
+  // changed under a key that was bound to something else, and closing the bar or opening one for it would be a change the person did not ask for.
+  if (!config::CommandRunsInBrowser(*entry)) {
+    CommandFileEntries::Get().LogRefusedOnce(entry->id, "this version does not run an open, steps or run entry");
+    return;
+  }
   auto* host = HostFor(browser, true);
   if (!host) return;
   if (auto* open = host->bar()) open->Close(false);
   auto* active = browser->GetTabStripModel()->GetActiveTab();
   const GURL page = CommandPageURL(active ? PageURL(active) : GURL());
-  if (entry->uses_query && CommandEntryOffered(*entry, page)) {
-    // The bar waits for the text, as when the alias is typed there.
-    const std::string& word = entry->aliases.empty() ? entry->title : entry->aliases.front();
-    host->Open(Mode::kNewTab, {}, base::UTF8ToUTF16(word) + u" ", /*pasted=*/true);
+  // A search entry that is offered here: the bar waits for the text, as when the alias is typed there. The word is the one a hidden entry is selected by, so a key
+  // bound to an entry that menus.toml hides still finds it.
+  const CommandEntryKeyPlan plan = PlanCommandEntryKey(*entry, MenuFileEntries::Get().OverrideOf(entry->id), page);
+  if (plan.bar_waits_for_text) {
+    host->Open(Mode::kNewTab, {}, plan.prefill, /*pasted=*/true, plan.bound_id, plan.bound_word);
     return;
   }
   const CommandEntryRun run = PlanCommandEntryRun(entry, /*runnable=*/true, {}, page);

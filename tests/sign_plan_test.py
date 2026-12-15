@@ -68,6 +68,7 @@ class SignPlan(unittest.TestCase):
             ('libvk_swiftshader.dylib', 'library', [], None),
             ('libvulkan.dylib', 'library', [], None),
             ('Crescent Browser Framework.framework', 'framework', [], None),
+            ('crescent', 'command-line-tool', [], 'com.crescentbrowser.macos.dev.cli'),
             ('Crescent Browser.app', 'main-app', [
                 'com.apple.security.automation.apple-events',
                 'com.apple.security.device.audio-input', 'com.apple.security.device.camera',

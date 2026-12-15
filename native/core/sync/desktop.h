@@ -67,6 +67,8 @@ class DesktopHub {
   //   "tree"        {"parent"?}                     the children of a node, or the whole view when none is named
   //   "themeRecords" -> {"ok":true,"records":{"theme.<id>":..,"theme.<id>:<i>":..},"seqs":{"<id>":n},"queued":[..],"stateBytes":n,"stateBudget":n}: the view's theme records alone
   //                     (theme_sync.h ThemeRecordsAnswer, SPEC 6.11). NOT_READY while there is no whole state to read.
+  //   "configRecords" {"vault"?} -> {"ok":true,"records":{"dev.<device>":..},"seqs":{"<device>":n},"queued":[..],"stateBytes":n,"stateBudget":n}: the view's computer records alone
+  //                     (dev_record.h DevRecordsAnswer, SPEC 6.13), in the shape of themeRecords. NOT_READY as themeRecords; WRONG_VAULT for a `vault` that is not this one.
   //   "iconRecords" {"held"?:true} -> {"ok":true,"records":{"icon.<img>":..,"iconpage.<page>":..},"queued":[..],"stateBytes":n,"stateBudget":n[,"held":[<page>..],"whole":true]}: the view's site icon
   //                     records alone (icon_sync.h IconRecordsAnswer, SPEC 6.12); `held` asks for the pages the confirmed state keeps, for the clean-up. NOT_READY as themeRecords.
   //   "devices"     -> {"ok":true,"head":n,"self":"<this device>","devices":[{"device","role","acked":n,"seen":ms}..]}: the active members, how far each has acknowledged the journal

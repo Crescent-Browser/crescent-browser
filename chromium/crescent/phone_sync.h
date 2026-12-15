@@ -206,6 +206,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // is frozen (also at a start, from Local State, before the Hub says so itself) until the move ends either way. The Hub's store refuses writes on its own while frozen; this keeps the rounds quiet.
   void SetMoveHold(bool hold);
   bool move_hold() const { return move_hold_; }
+  // A Turn Off is being carried out: the Hub is on until it has finished (view().kind is cleared then), but it is going away and nothing may be made to depend on it.
+  bool stopping() const { return stopping_; }
   // No send, apply round or operation on the record is running: the browser's state and the Hub's are level, and a checkpoint made now holds all of it.
   bool IdleForMove() const;
   // One of DesktopHub::Call's actions on the running Hub, for HubMove (the answer is the Hub's JSON text; NOT_RUNNING when it is off).

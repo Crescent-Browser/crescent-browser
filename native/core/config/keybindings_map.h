@@ -141,13 +141,16 @@ struct KeybindingsResolved {
   bool operator==(const KeybindingsResolved&) const = default;
 };
 
-// `text` is keybindings.toml as last read cleanly (empty: no file). `entry_ids` are the ids of commands.jsonc's entries.
-KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids);
+// `text` is keybindings.toml as last read cleanly (empty: no file). `entry_ids` are the ids of commands.jsonc's entries a key runs. `inert_entry_ids` are the ids of
+// entries that read cleanly and that the browser does not run from a key yet (CommandKeyIds::waits): a line that names one is not an error and not "no such entry"; it is
+// not a binding, so the key does nothing and keeps whatever it did before, and the line says so.
+KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {});
 
 // The chords, as written, of the lines of one section ("all", "macos", ...) that ResolveKeybindings takes as bindings.
 // A line that is wrong in any way, that repeats a key an earlier line of the section has in another spelling, or that is past kMaxKeybindingLines, is not among
 // them: Settings never changes or removes such a line (keybindings_edit.h).
-std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids);
+std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids,
+                                              std::span<const std::string> inert_entry_ids = {});
 
 // ---- Settings > Shortcuts above the file ----
 

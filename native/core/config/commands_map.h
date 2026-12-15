@@ -14,11 +14,31 @@
 //     ]
 //   }
 //
-// Each entry has `id` (required: dotted lowercase, unique in the file), `title` (required), `url` (required: http or https, written with the scheme), `aliases`
-// (optional: up to 3 one-word names) and `sites` (optional: the entry is offered only on these sites and their subdomains). An entry that is wrong in any way
-// (a missing or malformed field, an unknown key, a value of the wrong type, an id that breaks the prefix rules below, an id used before, a placeholder that does not exist, ...) is ignored on its
-// own and reported as one warning ("entry 3: ..."; the status line and Settings put "commands.jsonc: " in front, as the file's name goes in front of the other
-// files' warnings); every other entry still applies. The file holds at most kMaxCommandEntries entries that read cleanly; the rest are ignored with one warning.
+// Each entry has `id` (required: dotted lowercase, held by one entry), `title` (required), exactly one of `url`, `open`, `steps` and `run`, and the optional
+// `aliases` (up to 3 one-word names), `sites` (the entry is offered only on these sites and their subdomains), `timeout` (a run) and `notify` (a run or a chain).
+// An entry that is wrong in any way on its own (a missing or malformed field, an unknown key, a value of the wrong type, an id that breaks the prefix rules below, a
+// placeholder that does not exist, a step that is not well formed, ...) is ignored and reported as one warning ("entry 3: ..."; the status line and Settings put
+// "commands.jsonc: " in front, as the file's name goes in front of the other files' warnings); every other entry still applies.
+//
+// `url` is what the browser runs today: an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here, and left with an empty `url`, so the
+// browser's current page opener does nothing with them; CommandRunsInBrowser is the one place that says which kinds the browser runs, and the browser's key
+// bindings, matching, aliases and @actions all ask it. A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step
+// comes with modes, in a later version: it is refused now.
+//
+// Which entries are kept (DecideList in commands_map.cc: one pass for each rule, so it is linear in the size of the file and the same every time):
+//   1. Each entry is read on its own first. An entry with a shape or field error is refused; it holds no id and takes no place.
+//   2. Among the entries that are not chains (url, open and run), the first one in the file holds its id. A later entry with that id is refused as a duplicate, and
+//      the warning names the entry that holds the id.
+//   3. A `steps` entry (a chain) whose id an entry that is not a chain holds is refused as a duplicate of it, whichever of them was written first. Among chains, the
+//      first one in the file holds its id.
+//   4. In the order of the file, the first kMaxCommandEntries entries that hold an id (chains included) are kept; the rest are refused as past the limit, with one
+//      warning for the first of them.
+//   5. A kept chain is good only if every step names a registry command or an entry that is not a chain and is inside the limit. A step may name an entry written
+//      later in the file. A step that names a `steps` entry (a chain, or itself) is refused with "a step cannot run another steps entry"; a chain never depends on
+//      another chain, so the order chains are written in cannot change anything. A chain that is not good is refused with the step at fault, and it keeps its place and
+//      its id: a `steps` entry that is refused for its steps still counts toward the kMaxCommandEntries and keeps its id (a later chain with that id is its duplicate, and
+//      a step that names it is told it is a steps entry), so a page the limit leaves out because of it stays out. This is a limit of the rule, written down in the manual.
+// The ids are decided before the limit (rules 2 and 3 read the whole file): an entry the limit leaves out still holds its id against a chain written before it.
 //
 // Placeholders in the URL: {query} (what was typed after the alias), {url} (the current page's address, without its user name, password and fragment) and {host} (its host). Anything else in braces, or a stray
 // brace, refuses the entry. The scheme and the host (up to the first / ? or #) are literal: a placeholder can only fill the path, the query or the fragment, so an
@@ -42,6 +62,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "native/core/config/toml.h"
@@ -58,8 +79,13 @@ inline constexpr size_t kMaxCommandUrlBytes = 2048;
 inline constexpr size_t kMaxCommandAliases = 3;
 inline constexpr size_t kMaxCommandAliasBytes = 40;
 inline constexpr size_t kMaxCommandSites = 10;
+// A steps list, and the arguments of one run (the same cap FillArguments uses).
+inline constexpr size_t kMaxCommandSteps = 20;
+inline constexpr size_t kMaxCommandArgs = 32;
 // How many warnings are kept for the file; the ones left out are counted (CommandsResolved::more_warnings).
 inline constexpr size_t kMaxCommandsWarnings = 20;
+// The keys an unknown-key warning names, in the order an entry writes them.
+inline constexpr char kCommandEntryKeys[] = "id, title, url, open, steps, run, timeout, notify, aliases and sites";
 
 // Where an item of the merged list was written: the person's file or the file Crescent ships, and its 1-based place in that file's list (counting the entries that were
 // ignored), which is the number a warning uses ("entry 3" for the person's file, "shipped entry 3" for the shipped one). `refusal` is not empty for an entry the id rules
@@ -71,17 +97,72 @@ struct CommandOrigin {
   std::string refusal;
 };
 
-// One entry that read cleanly.
+// What an entry does. kUrl is today's page. The others are resolved and not run by the browser yet.
+enum class CommandKind { kUrl, kOpen, kSteps, kRun };
+
+// Where an open page goes. kTab is the default: where a typed page opens, and the bar's Cmd and Shift choices still apply unless `in` was written.
+enum class OpenIn { kTab, kBackground, kSplit, kWindow };
+
+// When a notice is shown after a run or a chain. The browser does not show it until it runs the entry.
+enum class CommandNotify { kFailure, kAlways, kNever };
+
+// One way to open. A page has `url` set and `path` empty; a file or folder has `path` set and `url` empty.
+struct OpenSpec {
+  std::string url;
+  std::string path;  // as written
+  OpenIn in = OpenIn::kTab;
+  bool in_set = false;  // a written `in` wins over held modifiers
+  std::string space;    // a Space's name, as written; empty when the entry names none
+  bool uses_query = false;
+  bool uses_page = false;
+  bool uses_title = false;  // {title}, and not in the host: the host stays literal for every placeholder
+  bool local_only = false;
+  bool inert = false;
+  std::string inert_code;  // kInertNoPath when the place is not on this computer
+  std::string status;      // the sentence, when inert
+  bool operator==(const OpenSpec&) const = default;
+};
+
+// One step of a chain. A string in the file is kCommand with optional false. A `mode` step comes with modes (a later version) and is refused until then.
+enum class StepKind { kCommand, kOpen, kRun, kWait };
+
+struct CommandStep {
+  StepKind kind = StepKind::kCommand;
+  bool optional = false;
+  std::string command;  // a registry id, an action id, or another entry whose kind is not steps
+  OpenSpec open;
+  std::vector<std::string> argv;
+  bool wait = true;  // a run step waits for the program; wait defaults to true
+  int wait_ms = 0;   // 50 to 5000, for kWait
+  bool local_only = false;
+  bool inert = false;
+  std::string inert_code;
+  std::string status;
+  bool operator==(const CommandStep&) const = default;
+};
+
+// One entry that read cleanly. For kUrl, `url` is the page the browser opens. For the other kinds `url` is empty, so today's opener does nothing.
 struct CommandEntry {
   size_t number = 0;  // 1-based place in the list of the file it was written in, counting the entries that were ignored ("entry 3")
   bool shipped = false;  // written in the file Crescent ships (an entry of the person's file that changes it counts as the person's)
   std::string id;
   std::string title;                 // trimmed
-  std::string url;                   // the URL as written (trimmed), with its placeholders
+  std::string url;                   // the URL as written (trimmed), with its placeholders; empty unless kind is kUrl
   std::vector<std::string> aliases;  // folded (FoldName), each one word, no repeats
   std::vector<std::string> sites;    // normalized; empty: offered everywhere
   bool uses_query = false;           // {query}: a template, filled with what is typed after the alias
   bool uses_page = false;            // {url} or {host}: offered only on a web page
+  CommandKind kind = CommandKind::kUrl;
+  OpenSpec open;
+  std::vector<CommandStep> steps;
+  std::vector<std::string> argv;
+  int timeout_s = 0;  // 0: the command's own limit (30 seconds). A written timeout is 1 to 300.
+  CommandNotify notify = CommandNotify::kFailure;
+  bool uses_title = false;
+  bool local_only = false;  // some path is written out in full, not as a place, a ~/ or a folder word
+  bool inert = false;
+  std::string inert_code;
+  std::string status;  // why it waits, when inert or when this computer will not run its program
   bool operator==(const CommandEntry&) const = default;
 };
 
@@ -89,23 +170,75 @@ struct CommandEntry {
 // it is not a usable site. The text is trimmed and not empty. Without one, ResolveCommands only trims and lowercases (and refuses a site with a space in it).
 using SiteNormalizer = std::function<std::optional<std::string>(std::string_view text)>;
 
+// What a problem is about. Callers that put the problems on the right file (CombineCommandFiles) read this, never the sentence.
+enum class CommandDiagnosticKind {
+  kFile,        // the file as a whole: a key that is not "commands", a "commands" that is not a list
+  kEntry,       // one entry, judged on its own: a missing or bad field, an id rule
+  kDuplicate,   // an id another entry of the list holds; judged on the list as a whole
+  kStepTarget,  // a chain's step names something that is not there, a steps entry, or an entry the limit leaves out; judged on the list as a whole
+  kNote,        // the entry is kept and something about it is worth saying: a place this computer does not have, or programs that do not run here
+  kLimit,       // the list is longer than kMaxCommandEntries
+};
+
+// One problem, before any cap. `at` is the index in the list; npos when it is about the file. `number` and `shipped` are the entry's place in the file it was written
+// in (0 for a problem of the file), which is how problems of two files are put in order. `key` is the key an unknown-key problem is about, as it was written, and none
+// for every other problem: a key written as "" is a key (it is not none), so an unknown key "" and a problem that names no key are not the same problem. With the place,
+// the kind and the key, two problems are the same problem or not, whatever their sentences say (a long key is cut in the sentence, so two keys can read alike).
+struct CommandDiagnostic {
+  CommandDiagnosticKind kind = CommandDiagnosticKind::kFile;
+  size_t at = std::string::npos;
+  size_t number = 0;
+  bool shipped = false;
+  std::string text;
+  std::optional<std::string> key;
+  bool operator==(const CommandDiagnostic&) const = default;
+};
+
 struct CommandsResolved {
-  std::vector<CommandEntry> entries;  // the entries that read cleanly, in order, at most kMaxCommandEntries
-  std::vector<std::string> warnings;  // one line per problem, at most kMaxCommandsWarnings
+  std::vector<CommandEntry> entries;  // the entries that are kept, in order, at most kMaxCommandEntries
+  std::vector<std::string> warnings;  // one line per problem, in the order of the list, at most kMaxCommandsWarnings
   size_t more_warnings = 0;           // how many more problems there were than are listed
+  std::vector<CommandDiagnostic> diagnostics;  // every problem, before the cap, in the order of the list (a problem of the file first); `warnings` is the first of them
   bool operator==(const CommandsResolved&) const = default;
+};
+
+// What ResolveCommands needs beyond the file: the named places, and whether this computer runs programs. Absent, a `{path:name}` is inert with no warning (the
+// places are not known here) and a program is not refused for the platform. `check_places` is what `crescent config check` sets, so an unknown place is also a warning.
+struct CommandContext {
+  bool check_places = false;
+  bool windows = false;  // programs load and are listed, with kProgramsPlatformMessage
+  std::string home;
+  std::string downloads;
+  std::string documents;
+  std::string desktop;
+  std::string config_folder;
+  std::vector<std::pair<std::string, std::string>> paths;  // name, then the value as written in local/paths.toml
 };
 
 // Reads the merged commands.jsonc (OverlayCommandsChecked of the shipped default and the user's file; `origins` is its answer's, and gives each item's file and number
 // for the warnings; without it every item counts as the person's file, numbered by its place in `merged`). Never fails: whatever is wrong becomes a warning, and the
-// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, aliases and sites`.
-CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr);
+// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, open, steps, run, timeout, notify, aliases and sites`.
+// A step that names nothing is `entry 3: step 2 names split.creat, which is not a command`.
+CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr,
+                                 const CommandContext* context = nullptr);
+
+// What the browser runs today, from a key and from the command bar: a url entry. This is the one place that says so; PR 3.4 runs the rest and changes it.
+inline bool CommandRunsInBrowser(const CommandEntry& entry) { return entry.kind == CommandKind::kUrl; }
+
+// The ids keybindings.toml may name. `runs` are the entries the browser runs. `waits` are entries that read cleanly and are not run yet: a key that names one is
+// read and does nothing, and says so (it is not "no such entry").
+struct CommandKeyIds {
+  std::vector<std::string> runs;
+  std::vector<std::string> waits;
+};
+CommandKeyIds KeyIdsOf(const std::vector<CommandEntry>& entries);
 
 // The shipped default overlaid by the user's file (the rule in the header comment). Pure; not an error for either side to be anything: if either is not a table the
 // result is `user`.
 struct CommandsOverlay {
   Value merged;
   std::vector<CommandOrigin> origins;  // one for each item of merged's "commands" list; empty when there is no list to place
+  std::vector<std::string> shipped_ids;  // ids the shipped file defines (a "crescent." id local/commands.jsonc may use)
 };
 // The id rules are checked here, on each layer before they meet (the shipped file's entries may only use "crescent." ids; the person's file adds entries with "user."
 // ids, and may use a "crescent." id only to change, field by field, an entry the shipped file defines; any other prefix, and a "crescent." id that changes nothing, is
@@ -113,6 +246,40 @@ struct CommandsOverlay {
 CommandsOverlay OverlayCommandsChecked(const Value& defaults, const Value& user);
 // The merged value alone.
 Value OverlayCommands(const Value& defaults, const Value& user);
+// local/commands.jsonc replaces an entry as a whole, so this does not merge it into the shipped file. The same id rules still apply: an id must start with
+// "user.", and a "crescent." id is kept only when `shipped_ids` contains it. `merged` is `local` unchanged. `origins` has one item per commands entry.
+CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::string>& shipped_ids);
+
+// A path argument of a run is checked here, while the file is read, only as it is written: a placeholder that is not a place is stood in for by a word with no
+// separator and no dot, which proves the shape of the path and nothing about the text a placeholder will really bring. An empty {title} turns `{downloads}/..{title}/x`
+// into a real `..`, and `{title}/notes` into `/notes`. Nothing runs yet (the browser runs the rest in PR 3.4), but the contract is fixed here:
+//
+//   The runner MUST validate each filled path argument again, after filling, with the same places check, before it starts a program.
+//
+// CheckFilledPathArgument is that check. `written` is the argument as it was written in the file, `filled` is the text the program would be given. It returns the
+// sentence that refuses the argument, or an empty text when it may be given. An argument that is a path as it is written (it starts with a place, `~/` or a full
+// path) must still be one after filling, with no `..` and no control character. An argument that is not written as a path must not become one by filling: a text that
+// starts with `/` (or a drive and a slash on Windows) or `~/` is refused.
+//
+// A path must also resolve now: an unknown {path:name} (inert while the file is read), or a folder word or `~/` whose folder `context` does not give, is refused, so
+// nothing is started with a place left in it. Pass the same `context` the runner fills with.
+//
+// `role` says which argument it is. argv[0] is the program and is checked with kProgram: `scripts/<name>` is a path there, and it may be given as written or as the
+// absolute path it resolves to; a program that is not written as a path is refused. Every other argument is kArgument. The runner calls this for every argument of a
+// `run` and of a `run` step, argv[0] included.
+enum class ArgumentRole { kArgument, kProgram };
+std::string CheckFilledPathArgument(std::string_view written, std::string_view filled, const CommandContext* context = nullptr,
+                                    ArgumentRole role = ArgumentRole::kArgument);
+
+// The text rules a title and an alias follow. commands.jsonc reads its own with them, and so does menus.toml (menus_map.h), so a title that one file takes the other takes.
+//   TrimTitleText      the text without the ASCII white space and the no-break and other Unicode spaces at both ends
+//   HasControlCharacter  a C0 or C1 control, a line or paragraph separator, or a bidirectional control (which could make a text read in another order)
+//   IsOneWord          no space (ASCII, or the ideographic space CJK input methods type) and no control character
+//   ShownText          a piece of what the person wrote, for a warning: controls become spaces and a long text is cut with an ellipsis
+std::string_view TrimTitleText(std::string_view text);
+bool HasControlCharacter(std::string_view text);
+bool IsOneWord(std::string_view text);
+std::string ShownText(std::string_view text);
 
 // The URL with {query}, {url} and {host} replaced by the three texts given (the caller escapes them for a URL first). `url_template` is an entry's `url`, which
 // ResolveCommands has checked, so there is nothing else in braces.

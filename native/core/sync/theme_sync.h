@@ -3,6 +3,9 @@
 // that brings one computer's theme folders and the vault's records together. Pure: no file I/O, no clock. The host reads the folders and says what it knows about
 // them, makes the changes the plan asks for, and keeps the base between runs.
 //
+// What does not know what a theme is lives in record_sync.h (docs/plans/v0.2/sync-phase-1.md section 6): the records, the plan, the base. This file is the theme kind of it: its
+// limits and ids (ThemeRecordKind), what a payload holds, and every name below as a thin call into that code.
+//
 // A theme is at most colors.toml, crescent.toml and the presence of light.mode. Its payload is their canonical JSON; in the `settings` collection it is the head
 // `theme.<id>` and the base64 of the payload in `theme.<id>:<i>`. A deletion is a head that says so: a record that is missing never deletes anything.
 #pragma once
@@ -20,6 +23,7 @@
 #include "native/core/sync/crypto.h"
 #include "native/core/sync/json.h"
 #include "native/core/sync/model.h"
+#include "native/core/sync/record_sync.h"
 #include "native/core/sync/replica.h"
 
 namespace crescent::sync {
@@ -54,21 +58,12 @@ std::string ThemeContentProblem(const ThemeContent& content);
 std::string ThemePayload(const ThemeContent& content);
 std::string ThemeHash(const Crypto& crypto, const ThemeContent& content);
 
-struct ThemeKey {
-  std::string id;
-  int part = -1;  // -1: the head
-};
+using ThemeKey = RecordKey;  // {id, part}; part -1 is the head
 // "theme.<id>" or "theme.<id>:<digit>" with a syncable id; none for any other key.
 std::optional<ThemeKey> ParseThemeKey(std::string_view key);
 
 struct ThemeRecord {
-  enum class Kind {
-    kNone,            // part rows without a head
-    kBroken,          // a head this build cannot use: ignored, as if there were none
-    kUnknownVersion,  // a later format: ignored and never overwritten
-    kLive,
-    kDeleted,
-  };
+  using Kind = Record::Kind;  // kNone (part rows without a head), kBroken, kUnknownVersion (a later format: never overwritten), kLive, kDeleted
   Kind kind = Kind::kNone;
   std::string hash;      // kLive: of the payload; kDeleted: of the version deleted; kBroken: what the head says, if it says one
   size_t bytes = 0;      // kLive: the payload's length
@@ -104,35 +99,21 @@ struct ThemeFolder {
   ThemeContent content;
   // The folder is not there any more, for less than kThemeQuietMillis. It is held like `held`, and counts as removed when the plan asks whether every theme is going.
   bool gone = false;
+  // `held`, because the file system gave no answer about the folder or one of its files (an error, not "not there"). Whether it is there is not known. While any remembered theme
+  // is in this state the plan sends no removal: the count that decides whether to ask "delete all?" would be short by one, and the one that cannot be seen may be the
+  // one that was removed. It implies `held` (the plan treats it so even where `held` was left false), and it is never "back": a pass that could not look at the theme
+  // changes nothing remembered about it, a question about deleting it included.
+  bool unlooked = false;
 };
 
-// What is remembered of one theme. The host stores every member and gives them back as they were.
-struct ThemeBaseEntry {
-  std::string hash;  // the version folder and record last had in common; after a send, the one sent
-  // Remembered from before sync was turned on: this entry may not delete anything, here or in the vault. Cleared once the two are in step again.
-  bool no_delete = false;
-  // The last send, until the records show it or either side changes: the folder's hash that was sent, and the record it was sent over (its head's hash,
-  // "deleted:<hash>" for a deletion on record, "" for none) with that head's ThemeRecord::seq. While both are as they were, the send did not take (the synced state
-  // was full) and is not made again, except once each time the state has become smaller.
-  std::string sent{};
-  std::string sent_over{};
-  int64_t sent_seq = 0;
-  int64_t sent_bytes = 0;  // with `sent`: the largest the synced state has been seen at since the send, starting at its size then
-  // The theme was only ever sent from here and the records have not held that version yet. If something else turns up there, it is another computer's own theme of the
-  // same name: nothing is remembered about it.
-  bool only_sent = false;
-  bool mass_held = false;  // gone from here with every other synced theme: its deletion waits for the person's yes, also if others come back meanwhile
-  bool operator==(const ThemeBaseEntry&) const = default;
-};
-using ThemeBase = std::map<std::string, ThemeBaseEntry>;
+// What is remembered of one theme (RecordBaseEntry, where every member is described). The host stores every member and gives them back as they were.
+using ThemeBaseEntry = RecordBaseEntry;
+using ThemeBase = RecordBase;
 // For the moment sync is turned on: the first pass, and any later one for the same entries, deletes nothing. The host saves the base before its first plan.
 void HoldThemeDeletions(ThemeBase* base);
 
-enum class ThemesDir {
-  kReady,     // there, readable, not a link
-  kMissing,   // not there: it can be made. Nothing is taken to have been deleted.
-  kUnusable,  // unreadable or a link: nothing at all is done
-};
+// kReady (there, readable, not a link), kMissing (not there: it can be made, nothing is taken to have been deleted), kUnusable (unreadable or a link: nothing at all is done).
+using ThemesDir = RecordPlace;
 
 struct ThemeSyncInput {
   ThemesDir themes = ThemesDir::kUnusable;
@@ -158,14 +139,9 @@ Json ThemeRecordsAnswer(const State& confirmed, const std::vector<Replica::Pendi
 bool ReadThemeRecords(const crescent_crypto* crypto, const std::string& answer, ThemeSyncInput* input);
 
 struct ThemeStep {
-  enum class Action {
-    kNone,
-    kSend,       // run `command`
-    kDownload,   // make the folder with `content`; stop if it has appeared
-    kTake,       // back the folder up, then give it `content`
-    kTombstone,  // run `command`
-    kRemove,     // move the whole folder to the backups
-  };
+  // kNone, kSend (run `command`), kDownload (make the folder with `content`; stop if it has appeared), kTake (back the folder up, then give it `content`),
+  // kTombstone (run `command`), kRemove (move the whole folder to the backups).
+  using Action = RecordStep::Action;
   std::string id;
   Action action = Action::kNone;
   bool synced = false;  // once done, the theme is kept the same on this person's computers
@@ -182,6 +158,12 @@ struct ThemeStep {
   // records to show it: the entry of a send says what was sent over what, so one that did not take is neither repeated blindly nor overwritten by the old version.
   std::optional<ThemeBaseEntry> base;
 };
+// The theme kind of the record engine (record_sync.h): "settings", "theme.", actor "theme-sync", the limits above, ids SyncableThemeId, payloads ThemePayload.
+const RecordKind& ThemeRecordKind();
+// The plan's input in the engine's terms (a folder's content as its payload and ThemeContentProblem), and the engine's steps as theme steps (the content of a kSend from the
+// folder, of a kDownload and kTake from the record). For theme_host.h's passes. None when a folder cannot be told in the engine's terms.
+std::optional<RecordSyncInput> ThemeRecordInput(const ThemeSyncInput& input);
+std::vector<ThemeStep> ThemeStepsFrom(const std::vector<RecordStep>& steps, const ThemeSyncInput& input);
 // One step for every theme there is a folder, a record or a base entry of (none when the themes folder is unusable). Never throws: a failure gives no steps.
 std::vector<ThemeStep> PlanThemeSync(const crescent_crypto* crypto, const ThemeSyncInput& input);
 // The step is done: `base` is brought up to date. Call it for the kNone steps too.

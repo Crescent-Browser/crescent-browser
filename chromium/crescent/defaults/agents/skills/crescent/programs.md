@@ -1,0 +1,42 @@
+# Programs that Crescent runs
+
+Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Nothing in Crescent asks for one yet.** Commands that run come in a later release. Until then, say so plainly: there is nothing to write that would run, and a `run` entry is read and checked but never started.
+
+This page is for what you may tell the person, and what you must never do.
+
+## The switch
+
+**Run my programs** is in Settings > Advanced, under Programs. It is off. While it is off no program starts, and Crescent says "Turn on Run my programs in Settings > Advanced".
+
+* **Never turn it on yourself.** It is a setting of the browser, not a line in a file. Do not edit Crescent's preferences or `Local State` to set it, and do not look for a file that does. Tell the person where the switch is, and let them decide.
+* Hooks are not affected by it. They have their own rules ([hooks.md](hooks.md)).
+* Programs run on macOS and Linux for now.
+
+## What a program must be
+
+When the switch is on, a program starts only when:
+
+* the file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, or the same file in `local/`) is owned by the person or by root and cannot be written by anyone else, nor can the folders above it. Otherwise nothing in that file runs;
+* it is named in full: `scripts/<name>`, `~/...`, a place from `local/paths.toml` (`{path:name}`), or a full path. A bare name such as `python3` is refused. It is never looked up on `PATH`;
+* it is owned by the person or by root, is executable, is not writable by anyone else (nor the folders above it), and is a script that starts with `#!` or a compiled program (a binary needs no `#!`; a text file without one is refused). In `scripts/`, a name that starts with a dot or ends in `~`, `.bak`, `.swp` or `.disabled` is skipped.
+
+It runs with no shell, each argument as its own text, in the config folder, with nothing on its input. At most 32 arguments, each at most 4,096 bytes. It is stopped when its time is up (TERM to its whole group, then KILL five seconds later, so what it started and left running goes too) and when Crescent quits (TERM at once, and KILL at the last step of the shutdown: do not count on any time to clean up).
+
+**A program is code that runs on its own: show the person the whole script, and say when it would run, before you write it into `scripts/`.** Never put a secret in an argument or in a script that others can read.
+
+## Limits
+
+| Kind | Time | Output kept | At once |
+| --- | --- | --- | --- |
+| Command | 30 seconds (1 to 300) | the last 64 KiB | 4, and 16 more wait |
+| Provider | 2 seconds (200 ms to 10 s) | the first 64 KiB | 1 for each provider, 2 in all |
+| Live Folder | 30 seconds | the first 256 KiB | 1, and 64 refreshes can wait |
+| Widget | 10 seconds | the first 8 KiB | 2 |
+
+A provider, Live Folder or widget that prints more than it keeps fails with "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget).
+
+## Seeing what happened
+
+`config-status.json` has a `programs` list once an entry names a program: its kind, id, file and program, why it is skipped, and how it last ended. It is left out when nothing is declared. `crescent config check` does not run or look at programs.
+
+The full manual page is `docs/manual/programs.md` in Crescent's source.

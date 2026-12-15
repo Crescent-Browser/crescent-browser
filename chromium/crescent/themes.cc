@@ -20,6 +20,7 @@ namespace {
 
 std::atomic<const ThemeCatalog*> g_catalog{nullptr};
 std::atomic<const std::vector<UserTheme>*> g_user_themes{nullptr};
+std::atomic<bool> g_user_themes_skipped{false};
 
 std::vector<std::string>& ChangedThemeIds() {
   static base::NoDestructor<std::vector<std::string>> ids;
@@ -268,6 +269,10 @@ void SetUserThemes(std::vector<UserTheme> themes) {
   ChangedThemeIds() = std::move(changed);
   UserThemeWatchers().Notify();
 }
+
+void SetUserThemesSkipped(bool skipped) { g_user_themes_skipped.store(skipped, std::memory_order_release); }
+
+bool UserThemesSkipped() { return g_user_themes_skipped.load(std::memory_order_acquire); }
 
 base::span<const std::string> ChangedUserThemes() {
   return ChangedThemeIds();

@@ -1675,7 +1675,13 @@ void Themes(uint64_t seed) {
   hub.meanwhile = [&hub, &version] { ThemeEdit(&hub, &version); };
   joined.meanwhile = [&joined, &version] { ThemeEdit(&joined, &version); };
   const Facade hub_call = [&w](const std::string& a, const std::string& b) { return w.hub->CallText(a, b); };
-  const Facade join_call = [&w](const std::string& a, const std::string& b) { return w.join->CallText(a, b); };
+  // As the host does: what it asks the joined computer is pinned to the vault it saw.
+  const Facade join_call = [&w](const std::string& a, const std::string& b) {
+    if (a != "command" && a != "themeRecords") return w.join->CallText(a, b);
+    Json args = ParseJson(b);
+    args.Set("vault", w.join->Status().Get("vault")->as_string());
+    return w.join->CallText(a, CanonicalJson(args));
+  };
   auto hub_round = [&](bool faults) { return hub.on ? ThemePass(&w, &hub, hub_call, faults) : 0; };
   // The joined computer queues only after a pull that reached the Hub, and sends at once.
   auto join_round = [&](bool faults) -> size_t {

@@ -57,12 +57,19 @@ ReadOutcome ReadRegularFile(const base::FilePath& path, size_t max_bytes, std::s
   if (base::File::Fstat(fd.get(), &info) != 0) return ReadOutcome::kFailed;
   if (!S_ISREG(info.st_mode)) return ReadOutcome::kNotRegular;
   return ReadOpened(fd.get(), info.st_size, max_bytes, out);
-#else
-  base::File::Info info;
-  if (!base::GetFileInfo(path, &info)) return ReadOutcome::kAbsent;
-  if (info.is_directory) return ReadOutcome::kNotRegular;
-  if (info.size > static_cast<int64_t>(max_bytes)) return ReadOutcome::kTooLarge;
+#elif BUILDFLAG(IS_WIN)
+  // The same answers as the POSIX path: not found is absent (the two codes ReadOwnRegularFile uses) and nothing else is. base::GetFileInfo answered "absent" to every failure,
+  // an access error or a sharing violation included, so a file that could not be asked about was read as not there.
+  WIN32_FILE_ATTRIBUTE_DATA data;
+  if (!::GetFileAttributesExW(path.value().c_str(), GetFileExInfoStandard, &data)) {
+    const DWORD error = ::GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ReadOutcome::kAbsent : ReadOutcome::kFailed;
+  }
+  if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return ReadOutcome::kNotRegular;
+  if (data.nFileSizeHigh != 0 || data.nFileSizeLow > max_bytes) return ReadOutcome::kTooLarge;
   return base::ReadFileToStringWithMaxSize(path, out, max_bytes) ? ReadOutcome::kOk : ReadOutcome::kFailed;
+#else
+  return ReadOutcome::kFailed;
 #endif
 }
 

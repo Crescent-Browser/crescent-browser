@@ -459,6 +459,21 @@ void ActionsAndRefusals() {
   const Json retried = h.Call("command", Obj({{"command", Command("c-offline", Arr({Create("pin3", "pin", "home", "k", "content", Content("https://example.net/", "Offline"))}))}}));
   Check(Ok(retried) && retried.Has("existing"), "and retrying the same command id is recognized, not applied twice: " + CanonicalJson(retried));
   Check(S(h.Call("command"), "error") == "BAD_ARGS", "a command action without a command");
+  // The vault pin (docs/plans/v0.2/sync-phase-1.md 4.4): a command planned for another vault is refused before anything is queued; the right vault, or none, is as before.
+  {
+    const std::string vault = S(h.Call("status"), "vault");
+    Check(!vault.empty(), "the Hub knows its vault");
+    const std::string pending_before = CanonicalJson(h.Call("tree", Obj({{"parent", Json("home")}})));
+    const Json wrong = h.Call("command", Obj({{"command", Command("c-pin", Arr({Create("pinned", "pin", "home", "m", "content", Content("https://example.com/pinned", "Pinned"))}))}, {"vault", Json("not-" + vault)}}));
+    Check(S(wrong, "error") == "WRONG_VAULT", "a command for another vault: " + CanonicalJson(wrong));
+    Check(CanonicalJson(h.Call("tree", Obj({{"parent", Json("home")}}))) == pending_before, "and nothing was changed");
+    const Json bad = h.Call("command", Obj({{"command", Command("c-pin", Arr({Create("pinned", "pin", "home", "m", "content", Content("https://example.com/pinned", "Pinned"))}))}, {"vault", Json(3)}}));
+    Check(S(bad, "error") == "BAD_ARGS", "a vault that is not text: " + CanonicalJson(bad));
+    Expect(h.Call("command", Obj({{"command", Command("c-pin", Arr({Create("pinned", "pin", "home", "m", "content", Content("https://example.com/pinned", "Pinned"))}))}, {"vault", Json(vault)}})),
+           "a command for this vault");
+    Check(CanonicalJson(h.Call("tree", Obj({{"parent", Json("home")}}))).find("Pinned") != std::string::npos, "is applied (the wrong one did not use up its id)");
+    Check(S(h.Call("themeRecords", Obj({{"vault", Json("not-" + vault)}})), "error") == "WRONG_VAULT", "the records of another vault are not answered");
+  }
   Check(S(h.Call("pairingCode"), "error") == "BAD_ARGS", "a pairing code without routes");
   Check(S(h.Call("approve"), "error") == "BAD_ARGS" && S(h.Call("deny"), "error") == "BAD_ARGS", "approve and deny without an id");
   Check(S(h.Call("approve", Obj({{"pairingId", Json("nope")}})), "error") != "", "approving a pairing that does not exist is refused");

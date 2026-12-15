@@ -23,7 +23,8 @@
 //              that Crescent's shipped commands.jsonc defines (they start with "crescent.") to change it; it changes only the keys it names, and every other key of the
 //              shipped entry stays. An id that starts with "crescent." and is not one of the shipped ones is refused. The shipped file may only use ids that start so.
 //   "title"    required. What the command bar shows. Up to 200 bytes.
-//   "url"      required. The page to open. It must start with https:// or http:// and be at most 2048 bytes. Write a space as %20.
+//   "url"      one of four ways an entry acts, and the one the browser runs today. The page to open. It must start with https:// or http:// and be at most
+//              2048 bytes. Write a space as %20. An entry has exactly one of "url", "open", "steps" and "run".
 //   "aliases"  optional. Up to 3 one-word names. Typing one finds the entry, as it does for Crescent's own actions ("board" finds "Jira Board"): the first word you type
 //              has to be the alias, or the start of it when that start is at least 3 letters ("boa" finds "board", "b" does not). An alias that starts with @ is refused:
 //              the command bar keeps those for @actions, @spaces, @tabs and the rest. An alias is yours: when a search engine has a keyword with the same text, typing it
@@ -45,9 +46,21 @@
 // page is not one of those any more, it does nothing. An entry whose finished address is not a valid http or https address does nothing. At most 200 entries are used. A "null" value counts as not
 // written. Private windows use these entries as they use Crescent's own actions.
 //
-// Running one of Crescent's own commands by its id, from an entry, comes later; the entry keys for it are not defined yet.
+// "open" is a page with a place, or a file. A string is the page, the same address rules as "url", and {title} is allowed too. An object is
+// { "url", "in", "space" } or { "path" }. "in" is tab (the default), background, split or window; a written "in" wins over Cmd and Shift. "space" is a Space's name.
+// "path" opens a file or folder with the system's app: {path:name}, {home}, {downloads}, {documents}, {desktop}, ~/... or a full path. ".." is never allowed.
+// A {path:name} this computer does not have is kept and waits, with "choose a folder for `name` on this computer".
 //
-// The examples below are comments: take the // off one to use it.
+// "steps" is a list of 1 to 20 steps. A string is a command id (split.create), an action id (split.add_left) or another entry that is not itself steps.
+// An object is { "command", "optional" }, { "open" }, { "run", "wait" } or { "wait_ms" } (50 to 5000). "optional": true may be written on any object step. A step may name an
+// entry written later in the file. A { "mode" } step comes with modes, in a later version: it is refused now. The browser does not run a chain yet: the entry is read
+// and checked, a key that names it is read and does nothing, and it is not found in the command bar.
+//
+// "run" is your own program, with no shell: ["scripts/name", "{url}", "{title}"] or a full path, or {path:name}. A bare name such as "gh" is refused. At most 32
+// arguments. "timeout" is seconds, from 1 to 300, for a "run" entry only, and "notify" is failure (the default), always or never, for a "run" or a "steps" entry. The
+// browser does not start the program yet.
+//
+// The examples below are comments: take the // off one to use it. An open, steps or run example is checked by `crescent config check` and is not run by this version.
 {
   "commands": [
     // Opens a page.
@@ -58,5 +71,17 @@
 
     // Uses the current page and is offered only on these sites.
     // { "id": "user.archive", "title": "Open in the Web Archive", "url": "https://web.archive.org/web/{url}", "sites": ["example.com"] },
+
+    // A page in a split, in a Space. Checked now; this version does not open it, and the command bar does not offer it yet.
+    // { "id": "user.open_split", "title": "Board in a split", "open": { "url": "https://linear.app/acme/board", "in": "split", "space": "Work" } },
+
+    // Crescent's own commands, another entry, a short wait. A steps entry cannot name another steps entry.
+    // { "id": "user.standup", "title": "Standup", "steps": ["user.jira", "split.create", { "command": "sidebar.toggle", "optional": true }, { "wait_ms": 300 }] },
+
+    // Your own program. scripts/name, a full path, or {path:name}. Not a bare name.
+    // { "id": "user.note", "title": "Add Page to Notes", "run": ["scripts/add-note", "{url}", "{title}"], "timeout": 10, "notify": "always" },
+
+    // A file or folder. Name the place in local/paths.toml, or the entry waits.
+    // { "id": "user.notes_folder", "title": "Notes", "open": { "path": "{path:notes}" } },
   ],
 }

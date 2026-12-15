@@ -27,6 +27,12 @@ target_link_libraries(crescent_config_links_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_links_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_links COMMAND crescent_config_links_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/links.toml)
 
+# The id of a config entry (v0.2 step 2, PR 7): the one rule every map that has entry ids uses.
+add_executable(crescent_config_entry_id_test ${CMAKE_CURRENT_SOURCE_DIR}/test/entry_id_test.cc)
+target_link_libraries(crescent_config_entry_id_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_entry_id_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_entry_id COMMAND crescent_config_entry_id_test)
+
 # JSON with comments (issue #279, PR 5b): the parser for commands.jsonc.
 add_executable(crescent_config_jsonc_test ${CMAKE_CURRENT_SOURCE_DIR}/test/jsonc_test.cc)
 target_link_libraries(crescent_config_jsonc_test PRIVATE crescent_config_core)
@@ -78,3 +84,46 @@ add_executable(crescent_config_keybindings_edit_test ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(crescent_config_keybindings_edit_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_keybindings_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_keybindings_edit COMMAND crescent_config_keybindings_edit_test)
+
+# Named places (v0.2 step 3, PR 3.1): local/paths.toml and {path:}.
+add_executable(crescent_config_places_test ${CMAKE_CURRENT_SOURCE_DIR}/test/places_test.cc)
+target_link_libraries(crescent_config_places_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_places_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_places COMMAND crescent_config_places_test)
+
+# Templates shared by the later files (v0.2 step 3, PR 3.1). {secret:NAME} is reserved.
+add_executable(crescent_config_templates_test ${CMAKE_CURRENT_SOURCE_DIR}/test/templates_test.cc)
+target_link_libraries(crescent_config_templates_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_templates_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_templates COMMAND crescent_config_templates_test)
+
+# Which programs may run (v0.2 step 3, PR 3.1). Nothing is started.
+add_executable(crescent_config_program_rules_test ${CMAKE_CURRENT_SOURCE_DIR}/test/program_rules_test.cc)
+target_link_libraries(crescent_config_program_rules_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_program_rules_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_program_rules COMMAND crescent_config_program_rules_test)
+
+# How many programs run at once, a program's environment and the programs section of config-status.json (v0.2 step 3, PR 3.2). Nothing is started.
+add_executable(crescent_config_program_queue_test ${CMAKE_CURRENT_SOURCE_DIR}/test/program_queue_test.cc)
+target_link_libraries(crescent_config_program_queue_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_program_queue_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_program_queue COMMAND crescent_config_program_queue_test)
+
+# local/<file> laid over the shared file (v0.2 step 3, PR 3.1).
+add_executable(crescent_config_overlay_test ${CMAKE_CURRENT_SOURCE_DIR}/test/overlay_test.cc)
+target_link_libraries(crescent_config_overlay_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_overlay_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_overlay COMMAND crescent_config_overlay_test)
+
+# Safe mode (v0.2 step 3, PR 3.10): the decision, the early-exit count, the dialog text, and the marker file.
+add_executable(crescent_config_safe_mode_test ${CMAKE_CURRENT_SOURCE_DIR}/test/safe_mode_test.cc)
+target_link_libraries(crescent_config_safe_mode_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_safe_mode_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_safe_mode COMMAND crescent_config_safe_mode_test)
+
+# menus.toml (v0.2 step 3, PR 3.7): the three kinds of node, reserved names, quoted keys, fields written as tables, the limits, the order, entries the browser does not
+# run, the same title and alias rules as commands.jsonc, local/menus.toml laid over the shared file. The argument is the shipped default file, which the test parses.
+add_executable(crescent_config_menus_test ${CMAKE_CURRENT_SOURCE_DIR}/test/menus_map_test.cc)
+target_link_libraries(crescent_config_menus_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_menus_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_menus COMMAND crescent_config_menus_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/menus.toml)

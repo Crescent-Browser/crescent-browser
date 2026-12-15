@@ -42,6 +42,7 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/config_service.h"
+#include "crescent/safe_mode.h"
 #include "crescent/look_history.h"
 #include "crescent/profile_look.h"
 #include "crescent/theme_choices.h"
@@ -443,8 +444,10 @@ std::unique_ptr<views::LabelButton> MakeSaveThemeButton(base::RepeatingClosure p
 void ShowColourAndSave(ExactColourRow* exact, views::LabelButton* save, const ThemeSettings& look, const ThemeTokens& tokens) {
   exact->Show(PrimaryColor(look), SkColor(tokens.panel_text));
   save->SetEnabledTextColors(SkColor(tokens.panel_text));
-  // There is nothing to save from a theme this computer does not have.
-  save->SetEnabled(!ThemeMissing(look.theme));
+  // There is nothing to save from a theme this computer does not have, and safe mode does not write to the config folder.
+  const bool safe_mode = SafeModeNow().on;
+  save->SetEnabled(!ThemeMissing(look.theme) && !safe_mode);
+  save->SetTooltipText(safe_mode ? u"Crescent is in safe mode, so it does not write to your config folder." : std::u16string());
   save->SetTextColor(views::Button::STATE_DISABLED, SkColor(tokens.panel_dim));
 }
 

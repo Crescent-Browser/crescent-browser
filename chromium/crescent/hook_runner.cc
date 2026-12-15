@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -16,6 +15,7 @@
 #include "base/version.h"
 #include "build/build_config.h"
 #include "crescent/hook_files.h"
+#include "crescent/program_files.h"
 
 namespace crescent {
 
@@ -24,17 +24,6 @@ namespace {
 constexpr base::TimeDelta kPollInterval = base::Milliseconds(50);
 
 int64_t NowMs() { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
-
-std::map<std::string, std::string> BrowserEnvironment() {
-  std::map<std::string, std::string> values;
-  std::unique_ptr<base::Environment> environment = base::Environment::Create();
-  auto read = [&](const std::string& name) {
-    if (auto value = environment->GetVar(name)) values.emplace(name, *value);
-  };
-  for (const char* name : config::kInheritedHookEnvironment) read(name);
-  for (const char* name : config::kInheritedLinuxHookEnvironment) read(name);  // which of them a hook gets is the rules' choice
-  return values;
-}
 
 }  // namespace
 
@@ -150,7 +139,7 @@ void HookRunner::Pump() {
     std::unique_ptr<HookProcess> process;
     if (!program.empty()) {
       process = HookProcess::Start(groups_, argv,
-                                   config::HookEnvironment(BrowserEnvironment(), HookPathText(options_.config_folder), job.invocation.event,
+                                   config::HookEnvironment(InheritedBrowserEnvironment(), HookPathText(options_.config_folder), job.invocation.event,
                                                            /*linux_desktop=*/BUILDFLAG(IS_LINUX)),
                                    options_.config_folder);
     }

@@ -1026,4 +1026,24 @@ std::vector<UserThemeResult> ResolveUserThemes(const std::vector<ThemeSource>& o
   return results;
 }
 
+UserThemeResult ResolveOmarchyTheme(OmarchyPaletteRead read, std::string colors, bool light_mode_file, const std::map<std::string, ThemeFile, std::less<>>& shipped) {
+  UserThemeResult result;
+  if (read == OmarchyPaletteRead::kAbsent) {
+    result.status.id = kOmarchyThemeId;
+    result.status.error = "its colors.toml is missing";
+  } else {
+    ThemeSource source;
+    source.id = kOmarchyThemeId;
+    source.text = kOmarchyThemeFile;
+    source.light_mode_file = light_mode_file;
+    if (read == OmarchyPaletteRead::kOk) source.palette = std::move(colors);
+    else source.palette_error = read == OmarchyPaletteRead::kTooLarge ? "larger than 64 KiB" : "it cannot be read";
+    result = std::move(ResolveUserThemes({source}, shipped).front());
+  }
+  result.status.name = "Follow Omarchy";
+  result.status.user = false;
+  result.status.followed = true;
+  return result;
+}
+
 }  // namespace crescent::config

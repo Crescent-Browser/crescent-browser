@@ -58,6 +58,18 @@ target_link_libraries(crescent_sync_observer_test PRIVATE crescent_sync_core)
 target_compile_options(crescent_sync_observer_test PRIVATE ${CRESCENT_STRICT})
 add_test(NAME crescent_sync_observer COMMAND crescent_sync_observer_test)
 
+# Whose vault this computer's config folder syncs with (config_link.h): pure rules, no crypto.
+add_executable(crescent_sync_config_link_test test/config_link_test.cc)
+target_link_libraries(crescent_sync_config_link_test PRIVATE crescent_sync_core)
+target_compile_options(crescent_sync_config_link_test PRIVATE ${CRESCENT_STRICT})
+add_test(NAME crescent_sync_config_link COMMAND crescent_sync_config_link_test)
+
+# Computer records (dev_record.h, SPEC 6.13): the shape, the guard's rule and when a computer writes: pure rules, no crypto.
+add_executable(crescent_sync_dev_record_test test/dev_record_test.cc)
+target_link_libraries(crescent_sync_dev_record_test PRIVATE crescent_sync_core)
+target_compile_options(crescent_sync_dev_record_test PRIVATE ${CRESCENT_STRICT})
+add_test(NAME crescent_sync_dev_record COMMAND crescent_sync_dev_record_test)
+
 # The request budget of the anonymous GET /v2/locate (SPEC 10.7): pure.
 add_executable(crescent_sync_locate_budget_test test/locate_budget_test.cc)
 target_link_libraries(crescent_sync_locate_budget_test PRIVATE crescent_sync_core)
@@ -111,6 +123,14 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_link_libraries(crescent_sync_theme_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_theme_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_theme COMMAND crescent_sync_theme_test)
+
+  # The shared record-and-plan code (record_sync.h, record_host.h; docs/plans/v0.2/sync-phase-1.md section 6): the plan's table over a made-up kind, the root marker's rules,
+  # and the golden file for WriteThemeMemory.
+  add_executable(crescent_sync_record_test test/record_sync_test.cc)
+  target_link_libraries(crescent_sync_record_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_record_test PRIVATE ${CRESCENT_STRICT})
+  target_compile_definitions(crescent_sync_record_test PRIVATE CRESCENT_SYNC_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
+  add_test(NAME crescent_sync_record COMMAND crescent_sync_record_test)
 
   # Site icon records and the icon sync plan (SPEC 6.12, icon_sync.h).
   add_executable(crescent_sync_icon_test test/icon_sync_test.cc)

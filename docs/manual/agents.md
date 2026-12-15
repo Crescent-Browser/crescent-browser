@@ -1,0 +1,117 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+# Crescent and your coding agents
+
+Crescent comes with a small command-line tool, `crescent`, and two skills that teach a coding agent (Claude Code, Codex, Pi, Gemini CLI) how to change Crescent for you. You say "make my links open in the right Space" or "make me a dark green theme", and the agent edits the plain-text files in [your config folder](config-folder.md). Nothing here is needed to use Crescent; it only helps people who already work with an agent.
+
+## Where the tool is
+
+On macOS the tool is inside the app:
+
+```
+/Applications/Crescent Browser.app/Contents/MacOS/crescent
+```
+
+To run it by the short name, link it into a folder that is on your `PATH`:
+
+```sh
+mkdir -p ~/.local/bin
+ln -s "/Applications/Crescent Browser.app/Contents/MacOS/crescent" ~/.local/bin/crescent
+```
+
+The link keeps working after an update, because the tool finds the files that came with the app from where the app really is, not from where the link is.
+
+Run `crescent --help` to see every command, `crescent <command> --help` to read one command without running it, and `crescent commands --json` to give an agent the whole list as JSON. A command used wrongly prints its help and ends with exit code 2 (a missing value is a usage error: `--dir --json` does not take `--json` as the folder, and a value that starts with a dash is written `--dir=-value`); a command that does not exist ends with 127 and suggests the nearest name. Asking for `--help` never runs the command. If you also give `--json`, a mistake in the command is answered as JSON on the normal output (`ok` false, the `exitCode` and an `error`) instead of as help.
+
+## If Crescent will not start
+
+If Crescent will not start, or it closes as it opens, start it in safe mode. On macOS, hold the Option key while it opens. On every system, quit and start it with `--crescent-safe-mode`, or set `CRESCENT_SAFE_MODE=1` for that start. Crescent does not read the config folder for that run. Extensions stay on. Profiles, tabs and passwords are unchanged, and so are the files. A dialog names the reason and lists what was not loaded. **Continue** is the default. **Restart Normally** starts Crescent with the folder again, even if Option is still held. **Open Config Folder** shows the folder, and never makes it. Crescent also does this by itself, on macOS and Linux only: two starts in a row that each stopped or crashed before they had been open for 60 seconds make the next start a safe-mode start. A copy that was given `--user-data-dir` neither counts starts nor reads the count. While safe mode lasts, `config-status.json` has `safeMode.on` true and `folder` null. That does not mean the folder is gone. See [Safe mode](config-folder.md#safe-mode).
+
+## Checking your files
+
+```sh
+crescent config check
+```
+
+This reads your config folder the way the browser does (the same files, the same rules, the same limits) and says what is wrong, with the line and column. It changes nothing, not even to fix a mistake. It takes `--dir <folder>` to check another folder (for example a test folder an agent is working in) and `--json` for a program to read. It checks `settings.toml`, `links.toml`, `commands.jsonc`, `keybindings.toml` and your theme folders.
+
+The result is the exit code; the table under "Exit codes" lists every code of every command. A theme counts too when you follow Omarchy: if Omarchy's current theme has a `colors.toml` that the browser would refuse, the check reports it and ends with 1, the same as for a theme of yours.
+
+With `--json` the output has these top-level members: `version`, `command`, `ok`, `exitCode`, `summary` (`kind` and `text`), `problems` (one line each), `warningCount`, `notes`, `folderSource` (`switch`, `environment`, `xdg_config_home`, `home`, `appdata` or `null`), `defaultsFolder` and `status`. `status` is the same document the browser writes to `config-status.json` (`folder`, `folderExists`, `folderError`, `files` and `themes`, each file with its state and its errors and warnings).
+
+Two things the tool cannot check, because only the running browser knows them: whether a link rule's site pattern is one the browser accepts, and whether a shortcut clashes with one you set in Settings. The browser still reports those in `config-status.json`. Hooks are not checked by the tool either.
+
+## Skills for agents
+
+A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships two:
+
+* `crescent` is the guide to your config folder. It lists every setting, link rule, command, shortcut and theme key that exists, the hard rules (the agent never edits the app, never touches your Profiles, cookies, passwords or sync keys, backs a file up before changing it, and runs `crescent config check` after every edit), and example requests with the exact edits.
+* `crescent-make-theme` makes a theme from a description, keeps the text readable (contrast 7:1 for text on its background, 3:1 for accents) and checks the result.
+
+Link them into your agents with:
+
+```sh
+crescent skills install
+```
+
+With no `--agent`, this links the skills for every agent whose folder already exists (`~/.claude`, `~/.codex`, `~/.agents`, `~/.pi`, `~/.gemini`). `--agent codex` (or several, joined with commas, such as `--agent claude,pi`) names the agents instead and makes the skills folder if it is missing. `--all` does every agent. `--dry-run` shows what would be done and does nothing. `--json` is for a program.
+
+| Agent | Skills folder |
+| --- | --- |
+| Claude Code | `~/.claude/skills` |
+| Codex | `~/.codex/skills` |
+| The shared agents folder | `~/.agents/skills` |
+| Pi | `~/.pi/agent/skills` |
+| Gemini CLI | `~/.gemini/skills` |
+
+Crescent makes a link to the skill folder inside the app, not a copy, so an update of Crescent updates the skills too.
+
+What these commands promise: they run as you, in your own home, and they never damage your files by mistake. They write nothing outside the agents' skills folders (no notes of their own, no hidden files, no lock), and they will not overwrite or remove anything that is not provably Crescent's. They are not built to stop another program of yours that is deliberately changing the same files at the same instant; such a program could delete those files itself.
+
+A skill is Crescent's in an agent's folder only when the entry is named exactly like a skill this app ships (compared letter for letter, so `Crescent` is not `crescent` even on a Mac that ignores case) and it is a link that points exactly at that skill inside the app you are running. Nothing else is Crescent's. `install` makes a link only where the name is free. If something else is already under that name (a folder of yours, a file, a link somewhere else), it says so, leaves it alone and ends with exit code 1. `remove` takes away only links that are Crescent's, after looking at each once more, and leaves everything else.
+
+Links that came from an older Crescent, a Crescent in another place, or a skill that Crescent no longer ships are not Crescent's by that rule, and Crescent will not delete them. It recognises them by their target (a path ending in `/Contents/Resources/defaults/agents/skills/<the link's own name>`) and lists each one with its path, its target and a line you can copy to remove it yourself, such as `rm '/Users/you/.claude/skills/crescent'`. While any of them exists, `install` and `remove` end with exit code 1, so a script does not take a leftover for a success; `status` lists them and ends with 0. A link of yours into some other project's `defaults/agents/skills` is not one of these and is never touched.
+
+If Crescent cannot find its own app (its own path cannot be resolved), it says so, ends with exit code 1 and does not guess which links are its own or old: without its own skills folder found and fully read it never prints a `rm` line. If Crescent cannot look at an entry in an agent's skills folder (a link whose target cannot be read, say), or cannot look at one of its own shipped skills, it says which, with the path and the reason, and ends with exit code 1 instead of guessing (a folder that can be read but not searched, a `SKILL.md` that cannot be opened, a listing that stops half-way, a `defaults` folder that cannot be looked at: none of these is taken for "not there"; such an entry has the state `unknown` in JSON, and nothing is done to it); `install` and `remove` then change nothing for the shipped skills they could not inspect.
+
+A name that is not valid UTF-8 is shown with each bad byte written `\xNN`, flagged `nameNotUtf8`, and gets no `rm` line (two different files could share one). So does a name holding a terminal control character such as a backspace (flagged `nameHasControl`, shown with those bytes written `\xNN`), since on screen it could look like another file. Crescent's shipped skills must be real folders inside the app: if any folder from `defaults` down to `agents/skills` is a link, every `skills` command stops with exit 1 and classifies nothing. `crescent config check` reports `folderExists` as `true`, `false` or `null` (unknown, when looking at the folder failed), and its text and summary always say when something could not be checked.
+
+Crescent does not write through a link. If `~/.codex`, or the `skills` folder inside it, is a link to somewhere else, or `~/.codex` is a link that leads nowhere, that agent is skipped with the reason, and the command ends with exit code 1. (Your home folder itself may be a link.)
+
+```sh
+crescent skills status    # what each agent has: installed, not installed, or yours; and old Crescent links
+crescent skills remove    # remove only the links that are Crescent's, nothing else
+```
+
+`status` looks at every agent. `install` and `remove` take the same `--agent`, `--all`, `--dry-run` and `--json` options. With `--json`, a failure before any agent is looked at (no home folder, the app's skills not found, an unknown agent) is also JSON, with `ok` false, the `exitCode` and an `error` message.
+
+## Exit codes
+
+Every command ends with one of these codes. A command that does not exist ends with 127. The table is the same text `crescent commands --json` gives under `exitCodes`, and a test keeps the two equal.
+
+| Command | Code | Meaning |
+| --- | --- | --- |
+| `commands` | 0 | The list was printed. |
+| `commands` | 2 | The command was used wrongly. |
+| `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
+| `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
+| `config check` | 2 | The command was used wrongly. |
+| `config check` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `skills install` | 0 | Every skill is linked, or was already. |
+| `skills install` | 1 | Something was not done: a link could not be made, something of yours is already under a skill's name (it is left alone and listed), an old Crescent link was found (it is listed, never removed), an agent's folder or an entry in it could not be used or read, a new link could not be read back (it is taken away again), or this program's own place could not be found out, or Crescent's skills were not found or could not all be read. |
+| `skills install` | 2 | The command was used wrongly. |
+| `skills status` | 0 | The state was printed. Something of yours under a skill's name, and old Crescent links, are listed and do not change the code. |
+| `skills status` | 1 | Something could not be looked at, or Crescent's skills were not found: this program's own place, Crescent's skills, an agent's folder, or an entry in it. Nothing is classified then. |
+| `skills status` | 2 | The command was used wrongly. |
+| `skills remove` | 0 | Every link of Crescent's was removed. Anything else is left alone. |
+| `skills remove` | 1 | Something was not done: a link could not be removed or read, an old Crescent link is still there (it is listed with a line to remove it by hand), an agent's folder or an entry in it could not be used or read, or this program's own place could not be found out, or Crescent's skills were not found or could not all be read. |
+| `skills remove` | 2 | The command was used wrongly. |
+
+An option that takes a value may be given once; giving it twice is a usage error (exit 2). The one exception is `--agent`, which may be repeated: every value is checked, and if any of them names no agent nothing is done.
+
+If you move or delete Crescent Browser, run `crescent skills remove` first. Links that are left behind point at nothing; `crescent skills status` lists them with a line to remove each by hand, and the next `crescent skills install` from the new place makes its own links only where the name is free (so remove the old ones first).
+
+## What an agent can do with them
+
+With the skills, an agent can change anything that lives in your config folder: add, change and remove settings, link rules, command-bar entries and shortcuts, and write or adjust a theme. It checks each change with `crescent config check` and reads `config-status.json` to see what the browser made of it. It cannot do more than the files allow: it cannot approve code that came from somewhere else, read your pages, or change your Profiles. A request the files cannot do is declined in plain words, without a workaround. A theme an agent writes is applied from Settings, where you choose it.
+
+The paths of Codex, the shared agents folder, Pi and Gemini CLI have not been confirmed against those tools' own documentation yet; Claude Code's is. If one of them does not pick up the skills, tell us which folder it reads.

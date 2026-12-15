@@ -147,8 +147,7 @@ std::string HookSkipReason(std::string_view name, const HookFileFacts& facts, ui
 
 void SortHookNames(std::vector<std::string>* names) { std::sort(names->begin(), names->end()); }  // std::string compares bytes as unsigned
 
-std::map<std::string, std::string> HookEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, HookEvent event,
-                                                   bool linux_desktop) {
+std::map<std::string, std::string> InheritedProgramEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, bool linux_desktop) {
   std::map<std::string, std::string> environment;
   auto inherit = [&](const char* name) {
     const auto found = browser.find(name);
@@ -159,6 +158,12 @@ std::map<std::string, std::string> HookEnvironment(const std::map<std::string, s
     for (const char* name : kInheritedLinuxHookEnvironment) inherit(name);
   }
   environment["CRESCENT_CONFIG_DIR"] = std::string(config_folder);
+  return environment;
+}
+
+std::map<std::string, std::string> HookEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, HookEvent event,
+                                                   bool linux_desktop) {
+  std::map<std::string, std::string> environment = InheritedProgramEnvironment(browser, config_folder, linux_desktop);
   environment["CRESCENT_EVENT"] = HookEventName(event);
   return environment;
 }

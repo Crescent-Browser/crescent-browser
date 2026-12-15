@@ -1,0 +1,2722 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Tests for the `crescent` command-line tool (native/core/cli): command routing and help, `config check` on folders made for the purpose, `skills install|status|remove`
+// against a temporary HOME, and the shipped skills themselves (their front matter, and every example in them run through the parser the browser uses).
+//
+// Everything happens under one temporary folder; nothing outside it is read or written. The argument is the shipped defaults folder (chromium/crescent/defaults).
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <algorithm>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "native/core/cli/cli.h"
+#include "native/core/cli/commands.h"
+#include "native/core/fs/fs.h"
+#include "native/core/config/commands_map.h"
+#include "native/core/config/hooks.h"
+#include "native/core/config/jsonc.h"
+#include "native/core/config/keybindings_map.h"
+#include "native/core/config/links_map.h"
+#include "native/core/config/loader.h"
+#include "native/core/config/menus_map.h"
+#include "native/core/config/places.h"
+#include "native/core/config/settings_map.h"
+#include "native/core/config/theme_files.h"
+
+using namespace crescent;
+
+namespace {
+
+namespace fs = std::filesystem;  // inside, so that it is found before crescent::fs (the file layer), which `using namespace crescent` brings in
+
+int g_checks = 0, g_failures = 0;
+config::Os g_os = config::Os::kMac;  // the system RunWith pretends to be on
+std::string g_source_root;  // the repository, for the manual
+std::string g_binary;  // the real `crescent` program, when it was given
+const char* g_section = "";
+std::string build_gn;  // chromium/crescent/BUILD.gn, which has to ship every file of the skills
+
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    std::fprintf(stderr, "FAIL [%s] %s\n", g_section, what.c_str());
+  }
+}
+void CheckEq(const std::string& got, const std::string& want, const std::string& what) { Check(got == want, what + ": got \"" + got + "\", want \"" + want + "\""); }
+void CheckCode(int got, int want, const std::string& what) { Check(got == want, what + ": exit code " + std::to_string(got) + ", want " + std::to_string(want)); }
+bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+void CheckHas(const std::string& text, const std::string& part, const std::string& what) { Check(Has(text, part), what + ": \"" + part + "\" is not in \"" + text + "\""); }
+void CheckNo(const std::string& text, const std::string& part, const std::string& what) { Check(!Has(text, part), what + ": \"" + part + "\" is in \"" + text + "\""); }
+
+// ---- A sandbox ----
+
+struct Sandbox {
+  fs::path root, home, app, defaults;
+};
+
+void Write(const fs::path& path, const std::string& text) {
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  std::ofstream file(path, std::ios::binary);
+  file << text;
+}
+
+std::string Read(const fs::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+Sandbox MakeSandbox(const fs::path& shipped_defaults) {
+  std::error_code ec;
+  Sandbox box;
+  box.root = fs::canonical(fs::temp_directory_path(), ec) / ("crescent-cli-test-" + std::to_string(getpid()));
+  fs::remove_all(box.root, ec);
+  box.home = box.root / "home";
+  box.app = box.root / "Crescent Test.app";
+  box.defaults = box.app / "Contents" / "Resources" / "defaults";
+  fs::create_directories(box.home, ec);
+  fs::create_directories(box.defaults, ec);
+  fs::copy(shipped_defaults, box.defaults, fs::copy_options::recursive, ec);
+  Check(!ec, "the shipped defaults were copied: " + ec.message());
+  return box;
+}
+
+struct Result {
+  int code = 0;
+  std::string out, err;
+};
+
+Result RunWith(const Sandbox& box, const std::vector<std::string>& args, std::map<std::string, std::string> vars, const std::string& defaults_folder,
+               std::function<void(const std::string&)> before_change = nullptr, crescent::fs::FaultHook fault = nullptr, const std::string& executable = std::string()) {
+  cli::Environment env;
+  env.os = g_os;
+  env.vars = std::move(vars);
+  env.defaults_folder = defaults_folder;
+  env.executable = executable;
+  std::ostringstream out, err;
+  cli::Context context{env, out, err};
+  context.before_change = std::move(before_change);
+  context.fs_fault = std::move(fault);
+  Result result;
+  result.code = cli::Run(args, cli::DefaultCommands(), context);
+  result.out = out.str();
+  result.err = err.str();
+  (void)box;
+  return result;
+}
+
+// The usual run: HOME is the sandbox's, and the program lives in the sandbox's app.
+Result RunCli(const Sandbox& box, const std::vector<std::string>& args) { return RunWith(box, args, {{"HOME", box.home.string()}}, box.defaults.string()); }
+
+config::Value Json(const std::string& text, const std::string& what) {
+  config::ParseResult parsed = config::ParseJsonc(text);
+  Check(parsed.ok, what + " is JSON: " + parsed.error.message + " at line " + std::to_string(parsed.error.line));
+  return parsed.value;
+}
+
+// "status.files": a path through tables.
+const config::Value* At(const config::Value& root, const config::Path& path) { return root.Get(path); }
+
+const config::Value* FileNamed(const config::Value& document, const std::string& name) {
+  const config::Value* files = At(document, {"status", "files"});
+  if (!files) return nullptr;
+  for (size_t i = 0; i < files->size(); ++i) {
+    if (files->item(i).GetString({"name"}) == name) return &files->item(i);
+  }
+  return nullptr;
+}
+
+bool HasFileWarning(const config::Value* file, const std::string& part) {
+  const config::Value* warnings = file ? file->Get({"warnings"}) : nullptr;
+  if (!warnings) return false;
+  for (size_t i = 0; i < warnings->size(); ++i) {
+    if (warnings->item(i).IsString() && warnings->item(i).string_value().find(part) != std::string::npos) return true;
+  }
+  return false;
+}
+
+// One file's warnings, as the JSON lists them, and the count that follows them: what `config check --json` says about that file and nothing else.
+std::vector<std::string> FileWarnings(const config::Value* file) {
+  std::vector<std::string> lines;
+  const config::Value* warnings = file ? file->Get({"warnings"}) : nullptr;
+  for (size_t i = 0; warnings && i < warnings->size(); ++i) {
+    if (warnings->item(i).IsString()) lines.push_back(warnings->item(i).string_value());
+  }
+  return lines;
+}
+int64_t FileMoreWarnings(const config::Value* file) { return file ? file->GetInteger({"moreWarnings"}).value_or(0) : -1; }
+std::string JoinLines(const std::vector<std::string>& lines) {
+  std::string out;
+  for (const std::string& line : lines) out += (out.empty() ? "" : " | ") + line;
+  return out;
+}
+
+const config::Value* ThemeNamed(const config::Value& document, const std::string& id) {
+  const config::Value* themes = At(document, {"status", "themes"});
+  if (!themes) return nullptr;
+  for (size_t i = 0; i < themes->size(); ++i) {
+    if (themes->item(i).GetString({"id"}) == id) return &themes->item(i);
+  }
+  return nullptr;
+}
+
+// Every file under `folder` with its text, to see that a run changed nothing.
+std::map<std::string, std::string> Snapshot(const fs::path& folder) {
+  std::map<std::string, std::string> files;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().lexically_relative(folder).string();  // by name: fs::relative would resolve the links
+    files[name] = fs::is_symlink(it->path()) ? "-> " + fs::read_symlink(it->path()).string() : fs::is_regular_file(it->path()) ? Read(it->path()) : "[folder]";
+  }
+  return files;
+}
+
+// ---- Routing and help ----
+
+cli::CommandTable FakeTable(std::vector<std::vector<std::string>>* seen) {
+  cli::CommandTable table;
+  table.Add({"echo",
+             "Say the words",
+             {{"loud", cli::Arg::Kind::kFlag, "", "Say them loudly."}, {"to", cli::Arg::Kind::kOption, "who", "Say them to someone.", /*required=*/true}, {"words", cli::Arg::Kind::kPositional, "", "What to say."}},
+             {{"crescent echo --to me hello", "Say hello to me."}},
+             {{0, "Said."}},
+             [seen](const cli::Invocation& invocation, cli::Context& context) {
+               std::vector<std::string> line = invocation.positionals;
+               line.push_back(invocation.Flag("loud") ? "LOUD" : "quiet");
+               line.push_back(invocation.Option("to").value_or("nobody"));
+               seen->push_back(line);
+               context.out << "echo ran\n";
+               return 0;
+             }});
+  table.Add({"group one", "First of a group", {}, {}, {}, [](const cli::Invocation&, cli::Context&) { return 0; }});
+  table.Add({"group two", "Second of a group", {{"name", cli::Arg::Kind::kPositional, "", "A name.", /*required=*/true}}, {}, {}, [](const cli::Invocation&, cli::Context&) { return 0; }});
+  return table;
+}
+
+Result RunTable(const cli::CommandTable& table, const std::vector<std::string>& args) {
+  cli::Environment env;
+  std::ostringstream out, err;
+  cli::Context context{env, out, err};
+  Result result;
+  result.code = cli::Run(args, table, context);
+  result.out = out.str();
+  result.err = err.str();
+  return result;
+}
+
+void Routing(const Sandbox& box) {
+  g_section = "routing";
+  Result top = RunCli(box, {"--help"});
+  CheckCode(top.code, 0, "--help");
+  for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
+
+  Result bare = RunCli(box, {});
+  CheckCode(bare.code, 2, "no command");
+  CheckHas(bare.err, "Usage: crescent <command>", "no command prints the help");
+
+  // --help describes a command and runs nothing: a command that would fail with exit 3 says nothing of it.
+  Result help = RunCli(box, {"config", "check", "--dir", "relative/nowhere", "--help"});
+  CheckCode(help.code, 0, "config check --help");
+  CheckHas(help.out, "Usage: crescent config check [--json] [--dir <folder>]", "usage");
+  CheckHas(help.out, "Exit codes:", "exit codes");
+  CheckNo(help.out, "--defaults", "the hidden option stays hidden");
+  CheckEq(RunCli(box, {"config", "check", "-h"}).out, help.out, "-h is --help");
+  CheckEq(RunCli(box, {"--help", "config", "check"}).code == 0 ? "ok" : "no", "ok", "--help before the command stops too");
+
+  Result group = RunCli(box, {"config"});
+  CheckCode(group.code, 2, "a group alone");
+  CheckHas(group.err, "config check", "a group alone lists its commands");
+  CheckCode(RunCli(box, {"skills", "--help"}).code, 0, "a group's --help");
+  CheckHas(RunCli(box, {"skills", "--help"}).out, "skills remove", "a group's --help lists its commands");
+
+  // Unknown commands: 127, with a guess.
+  Result typo = RunCli(box, {"cofnig", "check"});
+  CheckCode(typo.code, 127, "unknown command");
+  CheckHas(typo.err, "Did you mean \"config check\"?", "did you mean, two words");
+  Result typo2 = RunCli(box, {"skills", "instal"});
+  CheckCode(typo2.code, 127, "unknown subcommand");
+  CheckHas(typo2.err, "Did you mean \"skills install\"?", "did you mean, one slip");
+  Result typo3 = RunCli(box, {"skils"});
+  CheckCode(typo3.code, 127, "unknown group");
+  CheckHas(typo3.err, "Did you mean \"skills\"?", "did you mean, a group");
+  Result nothing_near = RunCli(box, {"zzzzzz"});
+  CheckCode(nothing_near.code, 127, "nothing near");
+  CheckNo(nothing_near.err, "Did you mean", "no guess when nothing is near");
+  CheckCode(RunCli(box, {"config", "chek", "--help"}).code, 127, "--help cannot describe a command that does not exist");
+  CheckCode(RunCli(box, {"commands", "extra"}).code, 2, "an argument a command does not take");
+  CheckCode(RunCli(box, {"--nope"}).code, 2, "an unknown option before any command");
+
+  // A made-up table: required arguments, positionals, `--`.
+  std::vector<std::vector<std::string>> seen;
+  const cli::CommandTable table = FakeTable(&seen);
+  Result missing = RunTable(table, {"echo", "hello"});
+  CheckCode(missing.code, 2, "a missing required option");
+  CheckHas(missing.err, "missing the required argument --to <who>", "the message names it");
+  CheckHas(missing.err, "Usage: crescent echo [--loud] --to <who> [<words>]", "and the help follows");
+  CheckEq(std::to_string(seen.size()), "0", "nothing ran");
+  Result missing_positional = RunTable(table, {"group", "two"});
+  CheckCode(missing_positional.code, 2, "a missing required positional");
+  CheckHas(missing_positional.err, "<name>", "the positional is named");
+  Result ran = RunTable(table, {"echo", "--to", "me", "--loud", "hello"});
+  CheckCode(ran.code, 0, "a good call");
+  CheckEq(seen.empty() ? "" : seen[0][0] + "," + seen[0][1] + "," + seen[0][2], "hello,LOUD,me", "arguments reach the command");
+  seen.clear();
+  RunTable(table, {"echo", "--to=you", "hello"});
+  CheckEq(seen.empty() ? "" : seen[0][2], "you", "--to=value");
+  CheckCode(RunTable(table, {"echo", "--to"}).code, 2, "an option with no value");
+  CheckCode(RunTable(table, {"echo", "--to", "me", "--bogus"}).code, 2, "an unknown option");
+  CheckCode(RunTable(table, {"echo", "--to", "me", "--loud=1"}).code, 2, "a flag given a value");
+  CheckCode(RunTable(table, {"echo", "--to", "me", "-x"}).code, 2, "an unknown short option");
+  // After --, --help is an argument, not a request for help.
+  seen.clear();
+  Result after = RunTable(table, {"echo", "--to", "me", "--", "--help"});
+  CheckCode(after.code, 0, "--help after --");
+  CheckEq(after.out, "echo ran\n", "the command ran, and printed no help");
+  CheckEq(seen.empty() ? "" : seen[0][0] + "," + seen[0][1], "--help,quiet", "the word is an argument, not a flag");
+  CheckCode(RunTable(table, {"echo", "--help", "--", "x"}).code, 0, "--help before -- still helps");
+  CheckHas(RunTable(table, {"echo", "--help", "--", "x"}).out, "Usage: crescent echo", "and prints the help");
+  CheckEq(std::to_string(seen.size()), "1", "that did not run it");
+
+  // `commands --json`.
+  Result commands = RunCli(box, {"commands", "--json"});
+  CheckCode(commands.code, 0, "commands --json");
+  const config::Value document = Json(commands.out, "commands --json");
+  const config::Value* list = At(document, {"commands"});
+  Check(list && list->IsArray() && list->size() == cli::DefaultCommands().commands().size(), "every command is listed");
+  bool every_command_is_complete = list != nullptr;
+  for (size_t i = 0; list && i < list->size(); ++i) {
+    const config::Value& command = list->item(i);
+    every_command_is_complete = every_command_is_complete && command.GetString({"route"}) && command.GetString({"summary"}) && command.GetString({"usage"}) &&
+                                command.Get({"args"}) && command.Get({"examples"}) && command.Get({"exitCodes"}) && command.Get({"examples"})->size() > 0;
+  }
+  Check(every_command_is_complete, "each command has a route, summary, usage, args, examples and exit codes");
+  CheckNo(commands.out, "\"name\": \"defaults\"", "the hidden option is not listed");
+  CheckHas(commands.out, "\"kind\": \"option\", \"value\": \"folder\"", "an option says what it takes");
+  CheckHas(RunCli(box, {"commands"}).out, "config check", "commands without --json lists them in words");
+
+  CheckEq(cli::DidYouMean("config", {"config check", "skills"}), "", "a word is not guessed from a longer route");
+  CheckEq(cli::DidYouMean("skils", {"skills", "commands"}), "skills", "one missing letter");
+}
+
+// ---- config check ----
+
+void ConfigCheck(const Sandbox& box) {
+  g_section = "config check";
+  const fs::path good = box.root / "good";
+  Write(good / "settings.toml", "[appearance]\ntab_size = \"compact\"\n[sidebar]\nside = \"right\"\n");
+  Write(good / "links.toml", "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n");
+  Write(good / "commands.jsonc", "{\n  // mine\n  \"commands\": [\n    { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\", \"aliases\": [\"board\"] },\n  ],\n}\n");
+  Write(good / "keybindings.toml", "[all]\n\"Mod+Alt+9\" = \"page.find\"\n\"Mod+Alt+K\" = \"user.board\"\n");
+  Write(good / "themes" / "harbor" / "crescent.toml", "name = \"Harbor\"\nbase = \"afterglow\"\n\n[shades.storm]\nname = \"Storm\"\nprimary = \"#5F7894\"\nsecondary = \"#2B3A4C\"\naccent = \"#5B8FD6\"\n");
+
+  const std::map<std::string, std::string> before = Snapshot(good);
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", good.string()});
+  CheckCode(ok.code, 0, "a good folder");
+  const config::Value document = Json(ok.out, "config check --json");
+  CheckEq(document.GetString({"command"}).value_or(""), "config check", "the command");
+  Check(document.GetBool({"ok"}) == true, "ok is true");
+  Check(document.GetInteger({"exitCode"}) == 0, "exitCode is 0");
+  CheckEq(document.GetString({"summary", "kind"}).value_or(""), "all_loaded", "the summary's kind");
+  CheckEq(document.GetString({"summary", "text"}).value_or(""), "All config files loaded", "the summary's text, in Settings' words");
+  CheckEq(document.GetString({"folderSource"}).value_or(""), "switch", "the folder came from --dir");
+  CheckEq(document.GetString({"status", "folder"}).value_or(""), good.string(), "the folder");
+  Check(document.GetBool({"status", "folderExists"}) == true, "it exists");
+  Check(At(document, {"problems"}) && At(document, {"problems"})->size() == 0, "no problems");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings");
+  for (const char* name : {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc"}) {
+    const config::Value* file = FileNamed(document, name);
+    Check(file && file->GetString({"state"}) == "ok", std::string(name) + " is ok");
+  }
+  const config::Value* paths_file = FileNamed(document, "local/paths.toml");
+  Check(paths_file && paths_file->GetString({"state"}) == "missing", "local/paths.toml is listed, and missing until it is written");
+  Check(FileNamed(document, "local/commands.jsonc") == nullptr, "a missing local/commands.jsonc is not listed");
+  const config::Value* harbor = ThemeNamed(document, "harbor");
+  Check(harbor && harbor->GetBool({"ok"}) == true && harbor->GetString({"source"}) == "user", "the theme folder loaded");
+  for (const char* id : {"prism", "afterglow", "lumen", "eclipse", "meridian"}) {
+    const config::Value* shipped = ThemeNamed(document, id);
+    Check(shipped && shipped->GetBool({"ok"}) == true && shipped->GetString({"source"}) == "shipped", std::string("the shipped theme ") + id + " loaded");
+  }
+  CheckEq(document.GetString({"defaultsFolder"}).value_or(""), box.defaults.string(), "the defaults folder is named");
+  Check(before == Snapshot(good), "nothing in the folder changed");
+  Check(!fs::exists(good / "config-status.json") && !fs::exists(box.home / "config-status.json"), "no status file was made");
+
+  Result text = RunCli(box, {"config", "check", "--dir", good.string()});
+  CheckCode(text.code, 0, "the same, in words");
+  CheckHas(text.out, "settings.toml", "the files are listed");
+  CheckHas(text.out, "harbor", "the themes are listed");
+  CheckHas(text.out, "All config files loaded", "and the result");
+
+  // Where the folder comes from: --dir, then CRESCENT_CONFIG_DIR, then XDG_CONFIG_HOME, then the home folder.
+  const fs::path env_folder = box.root / "from-env", xdg_home = box.root / "xdg", home_folder = box.home / ".config" / "crescent";
+  fs::create_directories(env_folder);
+  fs::create_directories(xdg_home / "crescent");
+  fs::create_directories(home_folder);
+  const std::string home = box.home.string();
+  auto source_of = [&](std::map<std::string, std::string> vars, std::vector<std::string> extra) {
+    std::vector<std::string> args = {"config", "check", "--json"};
+    args.insert(args.end(), extra.begin(), extra.end());
+    Result run = RunWith(box, args, std::move(vars), box.defaults.string());
+    const config::Value parsed = Json(run.out, "config check --json");
+    return parsed.GetString({"folderSource"}).value_or("") + " " + parsed.GetString({"status", "folder"}).value_or("");
+  };
+  CheckEq(source_of({{"HOME", home}, {"CRESCENT_CONFIG_DIR", env_folder.string()}, {"XDG_CONFIG_HOME", xdg_home.string()}}, {"--dir", good.string()}), "switch " + good.string(), "--dir comes first");
+  CheckEq(source_of({{"HOME", home}, {"CRESCENT_CONFIG_DIR", env_folder.string()}, {"XDG_CONFIG_HOME", xdg_home.string()}}, {}), "environment " + env_folder.string(), "then CRESCENT_CONFIG_DIR");
+  CheckEq(source_of({{"HOME", home}, {"XDG_CONFIG_HOME", xdg_home.string()}}, {}), "xdg_config_home " + (xdg_home / "crescent").string(), "then XDG_CONFIG_HOME");
+  CheckEq(source_of({{"HOME", home}}, {}), "home " + home_folder.string(), "then ~/.config/crescent");
+  CheckEq(source_of({{"HOME", home}, {"XDG_CONFIG_HOME", "relative"}}, {}), "home " + home_folder.string(), "a relative XDG_CONFIG_HOME is ignored, as the browser ignores it");
+
+  // An empty folder is fine: only Crescent's defaults apply.
+  Result empty = RunWith(box, {"config", "check", "--json"}, {{"HOME", home}}, box.defaults.string());
+  CheckCode(empty.code, 0, "an empty folder");
+  CheckEq(Json(empty.out, "empty").GetString({"summary", "kind"}).value_or(""), "no_files", "no files yet");
+  const config::Value empty_document = Json(empty.out, "empty");
+  const config::Value* missing_file = FileNamed(empty_document, "settings.toml");
+  Check(missing_file && missing_file->GetString({"state"}) == "missing", "a file that is not there is missing, not an error");
+
+  // A file that does not parse: line and column, exit 1, and the other files still read.
+  const fs::path broken = box.root / "broken";
+  Write(broken / "settings.toml", "[appearance\ntab_size = \"compact\"\n");
+  Write(broken / "links.toml", "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n");
+  Result bad = RunCli(box, {"config", "check", "--json", "--dir", broken.string()});
+  CheckCode(bad.code, 1, "a file with a mistake");
+  const config::Value bad_document = Json(bad.out, "broken");
+  Check(bad_document.GetBool({"ok"}) == false && bad_document.GetInteger({"exitCode"}) == 1, "not ok");
+  const config::Value* settings = FileNamed(bad_document, "settings.toml");
+  Check(settings && settings->GetString({"state"}) == "error", "settings.toml is an error");
+  Check(settings && settings->GetInteger({"error", "line"}).value_or(0) >= 1 && settings->GetInteger({"error", "column"}).value_or(0) >= 1, "with a line and a column");
+  Check(settings && !settings->GetString({"error", "message"}).value_or("").empty(), "and a message");
+  Check(FileNamed(bad_document, "links.toml") && FileNamed(bad_document, "links.toml")->GetString({"state"}) == "ok", "the other files were read");
+  CheckEq(bad_document.GetString({"summary", "kind"}).value_or(""), "problem", "the summary is a problem");
+  CheckHas(bad_document.GetString({"summary", "text"}).value_or(""), "settings.toml, line 1", "in Settings' words");
+  Check(At(bad_document, {"problems"}) && At(bad_document, {"problems"})->size() == 1, "one problem");
+  Result bad_text = RunCli(box, {"config", "check", "--dir", broken.string()});
+  CheckCode(bad_text.code, 1, "the same, in words");
+  CheckHas(bad_text.out, "ERROR, line 1, column", "the words name the line and the column");
+
+  // A file that parses with a wrong value: a warning, in the browser's words, and exit 0.
+  const fs::path warned = box.root / "warned";
+  Write(warned / "settings.toml", "[appearance]\ntab_size = \"huge\"\n");
+  Write(warned / "keybindings.toml", "[all]\n\"Mod+Alt+9\" = \"page.find\"\n\"Mod+Alt+8\" = \"no.such_command\"\n");
+  Write(warned / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.x\", \"url\": \"https://example.com\" } ] }\n");
+  Result warning = RunCli(box, {"config", "check", "--json", "--dir", warned.string()});
+  CheckCode(warning.code, 0, "warnings are not errors");
+  const config::Value warning_document = Json(warning.out, "warned");
+  Check(warning_document.GetInteger({"warningCount"}) == 3, "three warnings were counted");
+  CheckEq(warning_document.GetString({"summary", "kind"}).value_or(""), "warning", "the summary is a warning");
+  CheckHas(warning.out, "appearance.tab_size can't be \\\"huge\\\"; use compact, default or large", "the settings warning, word for word");
+  CheckHas(warning.out, "line 3", "the keybindings warning names its line");
+  CheckHas(warning.out, "entry 1: needs a title", "the commands warning");
+  Result warning_text = RunCli(box, {"config", "check", "--dir", warned.string()});
+  CheckHas(warning_text.out, "warning: appearance.tab_size", "warnings are listed in words too");
+
+  // open, steps and run are checked here. The browser does not run them yet.
+  const fs::path forms = box.root / "forms";
+  Write(forms / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com\" } ] }\n");
+  Write(forms / "local" / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.page\", \"split.creat\"] }, { \"id\": \"user.note\", \"title\": \"Note\", \"run\": [\"gh\"] } ] }\n");
+  Result forms_run = RunCli(box, {"config", "check", "--dir", forms.string()});
+  CheckCode(forms_run.code, 0, "a bad step or program is a warning");
+  CheckHas(forms_run.out, "local/commands.jsonc", "the new warning names the local file");
+  CheckHas(forms_run.out, "step 2 names split.creat, which is not a command", "a step id is checked against the registry and the other file");
+  CheckNo(forms_run.out, "step 1 names user.page", "a step may name an entry of the shared file");
+  CheckHas(forms_run.out, "write the full path, or name it in local/paths.toml", "a bare program name is refused");
+  Write(forms / "local" / "paths.toml", "[paths]\nnotes = \"/tmp/notes\"\n");
+  Write(forms / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.notes\", \"title\": \"Notes\", \"open\": { \"path\": \"{path:notes}\" } }, { \"id\": \"user.missing\", \"title\": \"Missing\", \"open\": { \"path\": \"{path:finance}\" } } ] }\n");
+  Write(forms / "local" / "commands.jsonc", "{ \"commands\": [] }\n");
+  Result place_run = RunCli(box, {"config", "check", "--dir", forms.string()});
+  CheckCode(place_run.code, 0, "an unknown place does not fail the file");
+  CheckHas(place_run.out, "choose a folder for `finance` on this computer", "an unknown place is reported");
+  CheckNo(place_run.out, "choose a folder for `notes`", "a place this computer has is not reported");
+
+  // keybindings.toml may name an entry of commands.jsonc, and only then.
+  const fs::path keys = box.root / "keys";
+  Write(keys / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.board\"\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", keys.string()}).code, 0, "a key for an entry that is not there");
+  CheckHas(RunCli(box, {"config", "check", "--dir", keys.string()}).out, "warning:", "is a warning");
+  Write(keys / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com\" } ] }\n");
+  CheckNo(RunCli(box, {"config", "check", "--dir", keys.string()}).out, "warning:", "and none once the entry is there");
+
+  // Themes: a bad colour is a warning and the theme still loads; a theme with no name does not load.
+  const fs::path themes = box.root / "themes";
+  Write(themes / "themes" / "dim" / "crescent.toml", "name = \"Dim\"\nbase = \"afterglow\"\n[shades.s]\nname = \"S\"\nprimary = \"not-a-colour\"\nsecondary = \"#2B3A4C\"\naccent = \"#5B8FD6\"\n[tokens]\nsidebar_top = \"#12345\"\n");
+  Write(themes / "themes" / "nameless" / "crescent.toml", "base = \"afterglow\"\n");
+  Write(themes / "themes" / "Not A Theme Id" / "crescent.toml", "name = \"x\"\nrules = \"prism\"\n");
+  Result theme_run = RunCli(box, {"config", "check", "--json", "--dir", themes.string()});
+  CheckCode(theme_run.code, 1, "a theme that does not load is an error");
+  const config::Value theme_document = Json(theme_run.out, "themes");
+  const config::Value* dim = ThemeNamed(theme_document, "dim");
+  Check(dim && dim->GetBool({"ok"}) == true && dim->Get({"warnings"}) && dim->Get({"warnings"})->size() >= 1, "a bad colour is a warning and the theme loads");
+  const config::Value* nameless = ThemeNamed(theme_document, "nameless");
+  Check(nameless && nameless->GetBool({"ok"}) == false && !nameless->GetString({"error"}).value_or("").empty(), "a theme with no name does not load, and says why");
+  const config::Value* problems = At(theme_document, {"problems"});
+  bool names_the_theme = false;
+  for (size_t i = 0; problems && i < problems->size(); ++i) names_the_theme = names_the_theme || Has(problems->item(i).string_value(), "themes/nameless");
+  Check(names_the_theme, "the problem names the theme folder, in Settings' words");
+  Check(ThemeNamed(theme_document, "Not A Theme Id") && ThemeNamed(theme_document, "Not A Theme Id")->GetBool({"ok"}) == false, "a folder that is not a theme id is listed, skipped");
+
+  // A palette theme: an Omarchy colors.toml alone.
+  const fs::path palette = box.root / "palette";
+  Write(palette / "themes" / "night" / "colors.toml", "background = \"#1a1b26\"\nforeground = \"#c0caf5\"\naccent = \"#7aa2f7\"\n");
+  Result palette_run = RunCli(box, {"config", "check", "--json", "--dir", palette.string()});
+  CheckCode(palette_run.code, 0, "a colors.toml alone is a theme");
+  Check(ThemeNamed(Json(palette_run.out, "palette"), "night") && ThemeNamed(Json(palette_run.out, "palette"), "night")->GetBool({"ok"}) == true, "and it loads");
+  Write(palette / "themes" / "nobg" / "colors.toml", "accent = \"#7aa2f7\"\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", palette.string()}).code, 1, "a palette with no background or foreground does not load");
+
+  // No folder: exit 3.
+  Result none = RunWith(box, {"config", "check", "--json"}, {{"HOME", (box.root / "empty-home").string()}}, box.defaults.string());
+  CheckCode(none.code, 3, "no folder at the default place");
+  const config::Value none_document = Json(none.out, "none");
+  Check(none_document.GetBool({"status", "folderExists"}) == false, "it says the folder is not there");
+  CheckHas(none_document.GetString({"summary", "text"}).value_or(""), "does not exist", "and why");
+  CheckCode(RunWith(box, {"config", "check"}, {}, box.defaults.string()).code, 3, "no HOME, no folder at all");
+  CheckHas(RunWith(box, {"config", "check"}, {}, box.defaults.string()).out, "No config folder", "and it says so");
+
+  // A refused folder: never the next place, even where that place exists.
+  Result relative = RunCli(box, {"config", "check", "--json", "--dir", "relative/folder"});
+  CheckCode(relative.code, 3, "a relative --dir is refused");
+  CheckHas(Json(relative.out, "relative").GetString({"status", "folderError"}).value_or(""), "must be an absolute path", "with the browser's words");
+  // A null member is left out when the JSON is read (jsonc.h), so "null" shows as absent.
+  Check(Json(relative.out, "relative").Get({"status", "folder"}) == nullptr && Has(relative.out, "\"folder\": null"), "no folder was chosen: folder is null");
+  Result empty_dir = RunCli(box, {"config", "check", "--dir", ""});
+  CheckCode(empty_dir.code, 3, "an empty --dir is refused, though the home folder's config exists");
+  CheckHas(empty_dir.out, "is empty", "and says it is empty");
+  CheckCode(RunCli(box, {"config", "check", "--dir", "/"}).code, 3, "the root of the disk is refused");
+  Result home_dir = RunCli(box, {"config", "check", "--dir", home});
+  CheckCode(home_dir.code, 3, "the home folder is refused");
+  CheckHas(home_dir.out, "must not be your home folder", "with the browser's words");
+  CheckCode(RunWith(box, {"config", "check"}, {{"HOME", home}, {"CRESCENT_CONFIG_DIR", ""}}, box.defaults.string()).code, 3, "an empty CRESCENT_CONFIG_DIR is refused too");
+
+  // Other states of a file.
+  const fs::path odd = box.root / "odd";
+  Write(odd / "settings.toml", std::string((1u << 20) + 1, '#'));
+  fs::create_directories(odd / "links.toml");  // a folder where a file should be
+  fs::create_directories(odd / "real");
+  Write(odd / "real" / "keybindings.toml", "[all]\n\"Mod+Alt+9\" = \"page.find\"\n");
+  std::error_code ec;
+  fs::create_symlink(odd / "real" / "keybindings.toml", odd / "keybindings.toml", ec);
+  Result odd_run = RunCli(box, {"config", "check", "--json", "--dir", odd.string()});
+  CheckCode(odd_run.code, 1, "files that cannot be read");
+  const config::Value odd_document = Json(odd_run.out, "odd");
+  Check(FileNamed(odd_document, "settings.toml") && FileNamed(odd_document, "settings.toml")->GetString({"state"}) == "too_large", "a file over 1 MiB is too_large");
+  Check(FileNamed(odd_document, "links.toml") && FileNamed(odd_document, "links.toml")->GetString({"state"}) == "unreadable", "a folder in a file's place is unreadable");
+  Check(FileNamed(odd_document, "keybindings.toml") && FileNamed(odd_document, "keybindings.toml")->GetString({"state"}) == "symlink" &&
+            FileNamed(odd_document, "keybindings.toml")->GetBool({"symlink"}) == true,
+        "a link to a file is read, and marked");
+  Check(At(odd_document, {"problems"}) && At(odd_document, {"problems"})->size() == 2, "two problems");
+
+  // Without Crescent's own defaults the themes that come with it cannot be read: a problem, said plainly.
+  Result no_defaults = RunWith(box, {"config", "check", "--json", "--dir", good.string()}, {{"HOME", home}}, "");
+  CheckCode(no_defaults.code, 1, "no defaults found");
+  const config::Value no_defaults_document = Json(no_defaults.out, "no defaults");
+  Check(no_defaults_document.Get({"defaultsFolder"}) == nullptr && Has(no_defaults.out, "\"defaultsFolder\": null"), "defaultsFolder is null");
+  CheckHas(no_defaults.out, "shipped defaults were not found", "and it says so");
+  // There is no command-line way to name another defaults folder.
+  CheckCode(RunCli(box, {"config", "check", "--dir", good.string(), "--defaults", box.defaults.string()}).code, 2, "--defaults is not an option");
+  CheckCode(RunCli(box, {"skills", "status", "--defaults", box.defaults.string()}).code, 2, "nor for skills");
+  CheckNo(RunCli(box, {"commands", "--json"}).out, "\"name\": \"defaults\"", "and no command lists it");
+
+  Check(before == Snapshot(good), "the good folder is as it was after every run");
+}
+
+// ---- skills ----
+
+struct Skill {
+  std::string state, action, target;
+  bool done = false, not_shipped = false;
+};
+
+// One agent's entry of the JSON, by agent id.
+const config::Value* AgentNamed(const config::Value& document, const std::string& agent) {
+  const config::Value* agents = At(document, {"agents"});
+  if (!agents) return nullptr;
+  for (size_t i = 0; i < agents->size(); ++i) {
+    if (agents->item(i).GetString({"agent"}) == agent) return &agents->item(i);
+  }
+  return nullptr;
+}
+
+const config::Value* SkillOf(const config::Value* agent, const std::string& name) {
+  const config::Value* skills = agent ? agent->Get({"skills"}) : nullptr;
+  for (size_t i = 0; skills && i < skills->size(); ++i) {
+    if (skills->item(i).GetString({"name"}) == name) return &skills->item(i);
+  }
+  return nullptr;
+}
+
+std::string StateOf(const config::Value& document, const std::string& agent, const std::string& skill) {
+  const config::Value* found = SkillOf(AgentNamed(document, agent), skill);
+  return found ? found->GetString({"state"}).value_or("?") : "-";
+}
+
+std::string ActionOf(const config::Value& document, const std::string& agent, const std::string& skill) {
+  const config::Value* found = SkillOf(AgentNamed(document, agent), skill);
+  return found ? found->GetString({"action"}).value_or("?") : "-";
+}
+
+std::string Target(const fs::path& link) {
+  std::error_code ec;
+  return fs::is_symlink(link, ec) ? fs::read_symlink(link, ec).string() : std::string("-");
+}
+
+const config::Value* OldLinkNamed(const config::Value* agent, const std::string& name) {
+  const config::Value* links = agent ? agent->Get({"oldLinks"}) : nullptr;
+  for (size_t i = 0; links && i < links->size(); ++i) {
+    if (links->item(i).GetString({"name"}) == name) return &links->item(i);
+  }
+  return nullptr;
+}
+
+void Skills(const Sandbox& box) {
+  g_section = "skills";
+  const std::string source = (box.defaults / "agents" / "skills").string();
+  const std::string home = box.home.string();
+  fs::create_directories(box.home / ".claude");
+  fs::create_directories(box.home / ".codex");
+
+  // Status before anything: all five agents, nothing installed.
+  Result status = RunCli(box, {"skills", "status", "--json"});
+  CheckCode(status.code, 0, "status");
+  const config::Value before = Json(status.out, "skills status");
+  Check(At(before, {"agents"}) && At(before, {"agents"})->size() == 5, "all five agents are listed");
+  CheckEq(before.GetString({"skillsFolder"}).value_or(""), source, "the shipped skills folder");
+  Check(At(before, {"skills"}) && At(before, {"skills"})->size() == 2 && At(before, {"skills"})->item(0).string_value() == "crescent" &&
+            At(before, {"skills"})->item(1).string_value() == "crescent-make-theme",
+        "the two skills that ship");
+  CheckEq(StateOf(before, "claude", "crescent"), "missing", "not installed yet");
+  Check(AgentNamed(before, "claude") && AgentNamed(before, "claude")->GetBool({"homeExists"}) == true, "Claude's folder is there");
+  Check(AgentNamed(before, "pi") && AgentNamed(before, "pi")->GetBool({"homeExists"}) == false, "Pi's is not");
+
+  // Install with no agent named: only the agents whose home folder is there.
+  Result dry = RunCli(box, {"skills", "install", "--dry-run"});
+  CheckCode(dry.code, 0, "install --dry-run");
+  CheckHas(dry.out, "would link", "a dry run says what it would do");
+  Check(!fs::exists(box.home / ".claude" / "skills"), "and does nothing");
+
+  Result install = RunCli(box, {"skills", "install", "--json"});
+  CheckCode(install.code, 0, "install");
+  const config::Value installed = Json(install.out, "skills install");
+  for (const char* skill : {"crescent", "crescent-make-theme"}) {
+    CheckEq(Target(box.home / ".claude" / "skills" / skill), source + "/" + skill, std::string("Claude's link to ") + skill);
+    CheckEq(Target(box.home / ".codex" / "skills" / skill), source + "/" + skill, std::string("Codex's link to ") + skill);
+    CheckEq(ActionOf(installed, "claude", skill), "link", std::string("the action for ") + skill);
+  }
+  Check(!fs::exists(box.home / ".pi") && !fs::exists(box.home / ".gemini") && !fs::exists(box.home / ".agents"), "agents with no home folder were left alone");
+  Check(AgentNamed(installed, "pi") && AgentNamed(installed, "pi")->GetBool({"selected"}) == false && AgentNamed(installed, "pi")->GetString({"skipped"}), "and say why");
+  Check(fs::exists(box.home / ".claude" / "skills" / "crescent" / "SKILL.md"), "a link leads to the skill");
+
+  Result again = RunCli(box, {"skills", "install", "--json"});
+  CheckCode(again.code, 0, "install again");
+  CheckEq(ActionOf(Json(again.out, "again"), "claude", "crescent"), "unchanged", "nothing to do the second time");
+
+  Result status_after = RunCli(box, {"skills", "status", "--json"});
+  CheckEq(StateOf(Json(status_after.out, "after"), "codex", "crescent-make-theme"), "installed", "status after install");
+  CheckEq(StateOf(Json(status_after.out, "after"), "pi", "crescent"), "missing", "an agent that was left out is not installed");
+
+  // Naming an agent makes its folders.
+  Result named = RunCli(box, {"skills", "install", "--agent", "pi", "--dry-run"});
+  CheckCode(named.code, 0, "install --agent pi --dry-run");
+  Check(!fs::exists(box.home / ".pi"), "a dry run makes no folder");
+  Result pi = RunCli(box, {"skills", "install", "--agent", "pi"});
+  CheckCode(pi.code, 0, "install --agent pi");
+  CheckEq(Target(box.home / ".pi" / "agent" / "skills" / "crescent"), source + "/crescent", "Pi's skills folder was made, and linked");
+  Check(!fs::exists(box.home / ".gemini"), "and no other agent's");
+  Result all = RunCli(box, {"skills", "install", "--all"});
+  CheckCode(all.code, 0, "install --all");
+  CheckEq(Target(box.home / ".gemini" / "skills" / "crescent"), source + "/crescent", "--all reaches every agent");
+  CheckEq(Target(box.home / ".agents" / "skills" / "crescent-make-theme"), source + "/crescent-make-theme", "the shared folder too");
+  Result two = RunCli(box, {"skills", "status", "--json", "--agent", "claude,codex"});
+  Check(At(Json(two.out, "two"), {"agents"}) && At(Json(two.out, "two"), {"agents"})->size() == 2, "--agent takes several, joined with commas");
+
+  CheckCode(RunCli(box, {"skills", "install", "--agent", "nobody"}).code, 2, "an unknown agent");
+  CheckHas(RunCli(box, {"skills", "install", "--agent", "nobody"}).err, "claude, codex, agents, pi, gemini", "lists the agents");
+  CheckCode(RunCli(box, {"skills", "install", "--agent", "pi", "--all"}).code, 2, "--agent and --all together");
+
+  // Removing: only our links, never what they point to.
+  const fs::path claude = box.home / ".claude" / "skills";
+  Result remove_dry = RunCli(box, {"skills", "remove", "--all", "--dry-run"});
+  CheckCode(remove_dry.code, 0, "remove --dry-run");
+  CheckHas(remove_dry.out, "would remove the link", "says what it would do");
+  Check(fs::is_symlink(claude / "crescent"), "and removes nothing");
+  Result removed = RunCli(box, {"skills", "remove", "--all", "--json"});
+  CheckCode(removed.code, 0, "remove --all");
+  CheckEq(ActionOf(Json(removed.out, "removed"), "claude", "crescent"), "unlink", "the action");
+  Check(!fs::exists(claude / "crescent") && !fs::is_symlink(claude / "crescent"), "the link is gone");
+  Check(fs::exists(box.defaults / "agents" / "skills" / "crescent" / "SKILL.md"), "the skill in the app is still there");
+  Check(fs::is_directory(claude), "the agent's skills folder stays");
+  CheckEq(ActionOf(Json(RunCli(box, {"skills", "remove", "--all", "--json"}).out, "removed again"), "claude", "crescent"), "absent", "removing what is not there is not an error");
+
+  // Something of yours at a skill's name: install says so and exits 1, and leaves it; status and remove leave it too.
+  fs::create_directories(box.home / ".claude" / "skills" / "crescent");
+  Write(box.home / ".claude" / "skills" / "crescent" / "SKILL.md", "my own skill\n");
+  fs::create_directories(box.home / "mine" / "crescent");
+  Write(box.home / "mine" / "crescent" / "SKILL.md", "my linked skill\n");
+  fs::remove_all(box.home / ".codex" / "skills");
+  fs::create_directories(box.home / ".codex" / "skills");
+  fs::create_directory_symlink(box.home / "mine" / "crescent", box.home / ".codex" / "skills" / "crescent");
+  Write(box.home / ".claude" / "skills" / "crescent-make-theme", "a file of mine\n");
+  Result own = RunCli(box, {"skills", "install", "--agent", "claude,codex", "--json"});
+  CheckCode(own.code, 1, "install over something of yours is reported, not a success");
+  const config::Value own_document = Json(own.out, "own");
+  CheckEq(ActionOf(own_document, "claude", "crescent"), "left_alone", "a folder of your own is left alone");
+  CheckEq(StateOf(own_document, "claude", "crescent"), "yours", "and is yours");
+  CheckEq(ActionOf(own_document, "claude", "crescent-make-theme"), "left_alone", "so is a file");
+  CheckEq(ActionOf(own_document, "codex", "crescent"), "left_alone", "so is a link to somewhere else");
+  CheckEq(ActionOf(own_document, "codex", "crescent-make-theme"), "link", "while the skill that is free is linked");
+  CheckEq(Read(box.home / ".claude" / "skills" / "crescent" / "SKILL.md"), "my own skill\n", "your folder is as it was");
+  CheckEq(Read(box.home / ".claude" / "skills" / "crescent-make-theme"), "a file of mine\n", "your file is as it was");
+  CheckEq(Target(box.home / ".codex" / "skills" / "crescent"), (box.home / "mine" / "crescent").string(), "your link still points where it did");
+  CheckHas(RunCli(box, {"skills", "install", "--agent", "claude"}).out, "left alone", "and the words say so");
+  Result own_status = RunCli(box, {"skills", "status", "--agent", "claude"});
+  CheckCode(own_status.code, 0, "status of what is yours");
+  CheckHas(own_status.out, "yours", "status says so too");
+  Result own_remove = RunCli(box, {"skills", "remove", "--agent", "claude,codex", "--json"});
+  CheckCode(own_remove.code, 0, "remove beside things of yours");
+  CheckEq(ActionOf(Json(own_remove.out, "own remove"), "claude", "crescent"), "left_alone", "remove leaves your folder");
+  CheckEq(ActionOf(Json(own_remove.out, "own remove"), "codex", "crescent"), "left_alone", "and your link");
+  CheckEq(ActionOf(Json(own_remove.out, "own remove"), "codex", "crescent-make-theme"), "unlink", "but removes ours");
+  Check(fs::exists(box.home / ".claude" / "skills" / "crescent" / "SKILL.md") && fs::is_symlink(box.home / ".codex" / "skills" / "crescent"), "your things are still there");
+  Check(fs::exists(box.home / "mine" / "crescent" / "SKILL.md"), "and what your link points to");
+
+  // Not finding the shipped skills.
+  fs::remove_all(box.home / ".gemini");
+  CheckCode(RunCli(box, {"skills", "install", "--agent", "gemini"}).code, 0, "gemini's links are made");
+  Result lost = RunWith(box, {"skills", "install"}, {{"HOME", home}}, "");
+  CheckCode(lost.code, 1, "install without the shipped skills");
+  CheckHas(lost.err, "were not found", "says so");
+  Result lost_status = RunWith(box, {"skills", "status", "--json"}, {{"HOME", home}}, "");
+  CheckCode(lost_status.code, 1, "status without the shipped skills cannot tell what is ours, so it classifies nothing");
+  CheckNo(lost_status.out, "rm '", "and gives no remove line");
+  Check(Json(lost_status.out, "lost").Get({"skillsFolder"}) == nullptr && Has(lost_status.out, "\"skillsFolder\": null"), "with no skills folder");
+  Result lost_remove = RunWith(box, {"skills", "remove", "--agent", "gemini", "--json"}, {{"HOME", home}}, "");
+  CheckCode(lost_remove.code, 1, "remove without the shipped skills cannot tell what is ours: nothing is removed or called old");
+  Check(fs::is_symlink(box.home / ".gemini" / "skills" / "crescent"), "so the link is still there");
+  CheckNo(lost_remove.out, "rm '", "and no remove line is given for a guess");
+  CheckNo(lost_remove.out, "oldLinks\": [\n", "nor any old link");
+  CheckCode(RunWith(box, {"skills", "install"}, {}, box.defaults.string()).code, 1, "no HOME");
+
+  // An agent's skills path that is a file.
+  fs::remove_all(box.home / ".agents");
+  Write(box.home / ".agents" / "skills", "not a folder\n");
+  Result blocked = RunCli(box, {"skills", "install", "--agent", "agents", "--json"});
+  CheckCode(blocked.code, 1, "a skills folder that is a file");
+  Check(AgentNamed(Json(blocked.out, "blocked"), "agents") && AgentNamed(Json(blocked.out, "blocked"), "agents")->GetString({"error"}), "says why");
+  CheckEq(Read(box.home / ".agents" / "skills"), "not a folder\n", "and leaves it");
+}
+
+// ---- The review's findings, each as a test ----
+
+Result RunAt(const Sandbox& box, const fs::path& home, const std::vector<std::string>& args, std::function<void(const std::string&)> hook = nullptr) {
+  return RunWith(box, args, {{"HOME", home.string()}}, box.defaults.string(), std::move(hook));
+}
+
+// A hook that runs `change` once, the first time an entry whose name ends with `suffix` is about to be changed.
+std::function<void(const std::string&)> SwapOnce(const std::string& suffix, std::function<void(const fs::path&)> change) {
+  auto done = std::make_shared<bool>(false);
+  return [suffix, change, done](const std::string& path) {
+    if (*done || path.size() < suffix.size() || path.compare(path.size() - suffix.size(), suffix.size(), suffix) != 0) return;
+    *done = true;
+    change(path);
+  };
+}
+
+fs::path FreshHome(const Sandbox& box, const std::string& name) {
+  const fs::path home = box.root / name;
+  std::error_code ec;
+  fs::remove_all(home, ec);
+  fs::create_directories(home / ".claude", ec);
+  return home;
+}
+
+void Folders(const Sandbox& box) {
+  g_section = "links in the way (finding 4)";
+  fs::path home = FreshHome(box, "linked");
+  fs::create_directories(home / "elsewhere" / "skills");
+  fs::create_directory_symlink(home / "elsewhere", home / ".codex");
+  for (const char* verb : {"install", "remove", "status"}) {
+    Result result = RunAt(box, home, {"skills", verb, "--agent", "codex", "--json"});
+    CheckCode(result.code, 1, std::string(verb) + " through a linked ~/.codex");
+    const config::Value document = Json(result.out, verb);
+    const config::Value* agent = AgentNamed(document, "codex");
+    Check(agent && agent->GetString({"error"}) && Has(*agent->GetString({"error"}), "is a link"), std::string(verb) + " says why");
+  }
+  Check(crescent::fs::ListEntries((home / "elsewhere" / "skills").string()).names.empty(), "nothing was written through the link");
+
+  home = FreshHome(box, "linked-skills");
+  fs::create_directories(home / ".gemini");
+  fs::create_directories(home / "elsewhere");
+  fs::create_directory_symlink(home / "elsewhere", home / ".gemini" / "skills");
+  Result result = RunAt(box, home, {"skills", "install", "--agent", "gemini"});
+  CheckCode(result.code, 1, "install through a linked skills folder");
+  CheckHas(result.out, "left alone", "says so");
+  Check(crescent::fs::ListEntries((home / "elsewhere").string()).names.empty(), "and nothing was written there");
+  CheckCode(RunAt(box, home, {"skills", "remove", "--all"}).code, 1, "remove --all reports it too");
+
+  // The home folder itself may be a link (a temporary folder on macOS is under /var).
+  home = FreshHome(box, "real-home");
+  const fs::path via = box.root / "home-link";
+  std::error_code ec;
+  fs::remove(via, ec);
+  fs::create_directory_symlink(home, via);
+  CheckCode(RunAt(box, via, {"skills", "install", "--agent", "claude"}).code, 0, "a HOME that is a link is fine");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "and the links are made inside it");
+  fs::remove(via, ec);
+}
+
+void Options(const Sandbox& box) {
+  g_section = "options (finding 5)";
+  fs::path home = FreshHome(box, "options");
+  RunAt(box, home, {"skills", "install", "--agent", "claude"});
+  Result result = RunAt(box, home, {"skills", "remove", "--agent", "--dry-run", "--agent", "claude", "--json"});
+  CheckCode(result.code, 2, "--agent with no value, followed by a flag, is a usage error");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "and nothing was removed");
+  CheckHas(result.out, "--agent needs a value", "and says which option (as JSON, because --json was given)");
+  CheckCode(RunAt(box, home, {"config", "check", "--dir", "--json"}).code, 2, "config check --dir --json");
+  CheckCode(RunAt(box, home, {"config", "check", "--dir"}).code, 2, "--dir at the end");
+  CheckCode(RunAt(box, home, {"config", "check", "--dir", "--"}).code, 2, "--dir before --");
+  // A value that starts with a dash is written with an equals sign.
+  Result equals = RunAt(box, home, {"config", "check", "--dir=-weird"});
+  CheckCode(equals.code, 3, "--dir=-weird is a value (a relative folder, refused), not a usage error");
+  CheckCode(RunAt(box, home, {"skills", "status", "--agent=-x"}).code, 2, "--agent=-x is a value that names no agent");
+  CheckHas(RunAt(box, home, {"skills", "status", "--agent=-x"}).err, "unknown agent \"-x\"", "so it is taken as the name");
+}
+
+void Errors(const Sandbox& box) {
+  g_section = "file system errors (finding 7)";
+  const bool root = geteuid() == 0;  // a root user is not kept out by permissions
+  fs::path home = FreshHome(box, "errors");
+  const fs::path config = home / "cfg";
+  Write(config / "settings.toml", "[appearance]\n");
+  if (!root) {
+    fs::permissions(config, fs::perms::none);
+    Result closed = RunAt(box, home, {"config", "check", "--dir", config.string(), "--json"});
+    fs::permissions(config, fs::perms::owner_all);
+    CheckCode(closed.code, 3, "a config folder that cannot be read is exit 3, not four missing files");
+    Check(Has(closed.out, "cannot be read") && !Has(closed.out, "\"state\": \"missing\""), "and says so, without listing files as missing");
+    const config::Value document = Json(closed.out, "closed");
+    CheckEq(document.GetString({"summary", "kind"}).value_or(""), "problem", "as a problem");
+  }
+  // A link to a config folder that is not there.
+  fs::create_directory_symlink(home / "nowhere", home / "dangling");
+  CheckCode(RunAt(box, home, {"config", "check", "--dir", (home / "dangling").string()}).code, 3, "a config folder that is a link to nowhere");
+  CheckHas(RunAt(box, home, {"config", "check", "--dir", (home / "dangling").string()}).out, "leads nowhere", "says so");
+  // A themes folder that is a link to nowhere: the browser treats it as a folder that cannot be read.
+  fs::create_directory_symlink(home / "no-themes", config / "themes");
+  Result dangling = RunAt(box, home, {"config", "check", "--dir", config.string(), "--json"});
+  CheckCode(dangling.code, 1, "a dangling themes link is a problem");
+  CheckHas(dangling.out, "your themes folder can't be read", "worded as the browser does");
+  fs::remove(config / "themes");
+
+  // An agent's skills folder that cannot be read: not "nothing installed".
+  home = FreshHome(box, "errors-agent");
+  CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "install");
+  if (!root) {
+    const fs::path skills = home / ".claude" / "skills";
+    fs::permissions(skills, fs::perms::none);
+    for (const char* verb : {"status", "remove"}) {
+      Result result = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+      CheckCode(result.code, 1, std::string(verb) + " on a skills folder that cannot be opened");
+      const config::Value document = Json(result.out, verb);
+      const config::Value* agent = AgentNamed(document, "claude");
+      Check(agent && agent->GetString({"error"}) && Has(*agent->GetString({"error"}), "permission denied"), std::string(verb) + " says why");
+      Check(SkillOf(agent, "crescent") == nullptr, std::string(verb) + " does not list the skills as missing");
+    }
+    fs::permissions(skills, fs::perms::owner_all);
+    Check(fs::is_symlink(skills / "crescent"), "the links are still there");
+    fs::permissions(home / ".claude", fs::perms::none);
+    CheckCode(RunAt(box, home, {"skills", "status", "--agent", "claude"}).code, 1, "an agent's home that cannot be searched");
+    fs::permissions(home / ".claude", fs::perms::owner_all);
+  }
+}
+
+void JsonFailures(const Sandbox& box) {
+  g_section = "JSON on early failure (finding 8)";
+  const std::string home = box.home.string();
+  for (const char* verb : {"install", "status", "remove"}) {
+    Result no_home = RunWith(box, {"skills", verb, "--json"}, {}, box.defaults.string());
+    CheckCode(no_home.code, 1, std::string(verb) + " with no HOME");
+    const config::Value document = Json(no_home.out, std::string(verb) + " with no HOME");
+    Check(document.GetBool({"ok"}) == false && document.GetInteger({"exitCode"}) == 1, std::string(verb) + ": ok is false and the exit code is in the JSON");
+    Check(document.GetString({"error"}) && Has(*document.GetString({"error"}), "home folder"), std::string(verb) + ": the message is in the JSON");
+    CheckEq(document.GetString({"command"}).value_or(""), std::string("skills ") + verb, "and so is the command");
+    CheckEq(no_home.err, "", "and nothing is written to the error stream");
+  }
+  Result no_defaults = RunWith(box, {"skills", "install", "--json"}, {{"HOME", home}}, "");
+  CheckCode(no_defaults.code, 1, "install with no shipped skills");
+  const config::Value lost = Json(no_defaults.out, "no defaults");
+  Check(lost.GetBool({"ok"}) == false && lost.GetString({"error"}) && Has(*lost.GetString({"error"}), "were not found"), "says so in JSON");
+  Result unknown = RunCli(box, {"skills", "install", "--agent", "nobody", "--json"});
+  CheckCode(unknown.code, 2, "an unknown agent");
+  const config::Value unknown_json = Json(unknown.out, "unknown agent");
+  Check(unknown_json.GetBool({"ok"}) == false && unknown_json.GetInteger({"exitCode"}) == 2, "is JSON too");
+  // Without --json the message goes to the error stream, as before.
+  Result plain = RunWith(box, {"skills", "install"}, {}, box.defaults.string());
+  CheckHas(plain.err, "home folder", "the plain message");
+  CheckEq(plain.out, "", "and no JSON");
+}
+
+
+// ---- Round two of the review ----
+
+// What is in a folder, names only.
+std::vector<std::string> NamesIn(const fs::path& folder) { return crescent::fs::ListEntries(folder.string()).names; }
+
+bool Root() { return geteuid() == 0; }  // a root user is not kept out by permissions
+
+pid_t Spawn(const std::vector<std::string>& argv, const std::vector<std::string>& envp, int* status) {
+  const pid_t pid = fork();
+  if (pid == 0) {
+    std::vector<char*> args, vars;
+    for (const std::string& a : argv) args.push_back(const_cast<char*>(a.c_str()));
+    for (const std::string& v : envp) vars.push_back(const_cast<char*>(v.c_str()));
+    args.push_back(nullptr);
+    vars.push_back(nullptr);
+    const int devnull = open("/dev/null", O_WRONLY);
+    dup2(devnull, 1);
+    dup2(devnull, 2);
+    execve(args[0], args.data(), vars.data());
+    _exit(127);
+  }
+  waitpid(pid, status, 0);
+  return pid;
+}
+
+void MoreErrors(const Sandbox& box) {
+  g_section = "file system errors, round two (item 8)";
+  if (!Root()) {
+    const fs::path home = FreshHome(box, "no-search");
+    const fs::path config = home / "cfg";
+    Write(config / "settings.toml", "[appearance]\n");
+    fs::permissions(config, fs::perms::owner_read);
+    Result readable_only = RunAt(box, home, {"config", "check", "--dir", config.string(), "--json"});
+    fs::permissions(config, fs::perms::owner_all);
+    CheckCode(readable_only.code, 3, "a config folder that can be opened but not searched (0400) is exit 3");
+    CheckHas(readable_only.out, "cannot be read", "and says so");
+    Check(!Has(readable_only.out, "\"state\": \"missing\""), "without listing its files as missing");
+  }
+  // A dangling agent home.
+  fs::path home = FreshHome(box, "dangling-home");
+  fs::create_directory_symlink(home / "nowhere", home / ".codex");
+  for (const std::vector<std::string>& extra : {std::vector<std::string>{}, std::vector<std::string>{"--agent", "codex"}, std::vector<std::string>{"--all"}}) {
+    std::vector<std::string> args = {"skills", "install", "--json"};
+    args.insert(args.end(), extra.begin(), extra.end());
+    Result result = RunAt(box, home, args);
+    CheckCode(result.code, 1, "a dangling ~/.codex" + std::string(extra.empty() ? " (no --agent)" : " (" + extra[0] + ")"));
+    const config::Value document = Json(result.out, "dangling");
+    const config::Value* agent = AgentNamed(document, "codex");
+    Check(agent && (agent->GetString({"skipped"}) || agent->GetString({"error"})), "is reported with a reason");
+    Check(!fs::exists(home / "nowhere"), "and nothing is made at the end of the link");
+  }
+  Result plain = RunAt(box, home, {"skills", "install"});
+  CheckHas(plain.out, "leads nowhere", "and the words say so");
+}
+
+void JsonUsage(const Sandbox& box) {
+  g_section = "usage errors as JSON (item 9)";
+  struct Case {
+    std::vector<std::string> args;
+    int code;
+    std::string error;
+  };
+  const std::vector<Case> cases = {
+      {{"skills", "remove", "--agent", "--json"}, 2, "--agent needs a value"},
+      {{"config", "check", "--dir", "--json"}, 2, "--dir needs a value"},
+      {{"config", "check", "--json", "--bogus"}, 2, "unknown option"},
+      {{"config", "check", "--json", "extra"}, 2, "unexpected argument"},
+      {{"skilz", "--json"}, 127, "unknown command"},
+      {{"--bogus", "--json"}, 2, "unknown option"},
+      {{"skills", "--json"}, 2, "a command is needed"},
+  };
+  for (const Case& test : cases) {
+    Result result = RunCli(box, test.args);
+    std::string label;
+    for (const std::string& word : test.args) label += (label.empty() ? "" : " ") + word;
+    CheckCode(result.code, test.code, "crescent " + label);
+    CheckEq(result.err, "", label + ": nothing on the error stream");
+    const config::Value document = Json(result.out, label);
+    Check(document.GetBool({"ok"}) == false && document.GetInteger({"exitCode"}) == test.code, label + ": ok false and the exit code");
+    Check(document.GetString({"error"}) && Has(*document.GetString({"error"}), test.error), label + ": the message");
+  }
+  // Without --json, the mistake goes to the error stream as before.
+  Result plain = RunCli(box, {"skills", "remove", "--agent"});
+  CheckCode(plain.code, 2, "without --json");
+  CheckEq(plain.out, "", "no JSON then");
+  CheckHas(plain.err, "--agent needs a value", "the words are on the error stream");
+  // Asked for help, with --json: help, not an error.
+  CheckCode(RunCli(box, {"skills", "remove", "--help", "--json"}).code, 0, "--help wins");
+}
+
+
+// ---- What is ours, and what is only reported ----
+
+// A copy of the app's defaults in a new app folder of this name; returns its defaults folder.
+fs::path MakeApp(const Sandbox& box, const std::string& name) {
+  const fs::path defaults = box.root / name / "Contents" / "Resources" / "defaults";
+  std::error_code ec;
+  fs::remove_all(box.root / name, ec);
+  fs::create_directories(defaults);
+  fs::copy(box.defaults, defaults, fs::copy_options::recursive, ec);
+  return defaults;
+}
+
+Result RunApp(const Sandbox& box, const fs::path& home, const fs::path& defaults, const std::vector<std::string>& args, std::function<void(const std::string&)> hook = nullptr) {
+  return RunWith(box, args, {{"HOME", home.string()}}, defaults.string(), std::move(hook));
+}
+
+std::string ShellQuoted(const std::string& text) {
+  std::string quoted = "'";
+  for (const char c : text) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return quoted + "'";
+}
+
+
+bool CaseInsensitive(const fs::path& folder) {
+  Write(folder / "caseprobe", "x");
+  const bool same = fs::exists(folder / "CASEPROBE");
+  fs::remove(folder / "caseprobe");
+  return same;
+}
+
+void OldLinks(const Sandbox& box) {
+  g_section = "old links are reported, never touched";
+  const std::string source = (box.defaults / "agents" / "skills").string();
+
+  // Links an older app made. A quote in the path is escaped in the line to copy.
+  fs::path home = FreshHome(box, "it's old");
+  const fs::path old_app = MakeApp(box, "OldTwo.app");
+  CheckCode(RunApp(box, home, old_app, {"skills", "install", "--agent", "claude"}).code, 0, "an older app links its skills");
+  Result status = RunAt(box, home, {"skills", "status", "--json", "--agent", "claude"});
+  CheckCode(status.code, 0, "status lists them and exits 0");
+  const config::Value document = Json(status.out, "status");
+  const config::Value* agent = AgentNamed(document, "claude");
+  for (const char* skill : {"crescent", "crescent-make-theme"}) {
+    const config::Value* link = OldLinkNamed(agent, skill);
+    Check(link != nullptr, std::string("the link to ") + skill + " is listed");
+    if (!link) continue;
+    const std::string path = (home / ".claude" / "skills" / skill).string();
+    CheckEq(link->GetString({"path"}).value_or(""), path, "its path");
+    CheckEq(link->GetString({"target"}).value_or(""), (old_app / "agents" / "skills" / skill).string(), "its target");
+    CheckEq(link->GetString({"remove"}).value_or(""), "rm " + ShellQuoted(path), "and a line to copy, with the quote escaped");
+    CheckEq(StateOf(document, "claude", skill), "yours", "it is not ours");
+  }
+  Result text = RunAt(box, home, {"skills", "status", "--agent", "claude"});
+  CheckHas(text.out, "rm " + ShellQuoted((home / ".claude" / "skills" / "crescent").string()), "the text shows the same line");
+  for (const char* verb : {"install", "remove"}) {
+    for (const bool dry : {false, true}) {
+      std::vector<std::string> args = {"skills", verb, "--agent", "claude", "--json"};
+      if (dry) args.push_back("--dry-run");
+      Result result = RunAt(box, home, args);
+      CheckCode(result.code, 1, std::string(verb) + (dry ? " --dry-run" : "") + " exits 1 while old links exist");
+      Check(OldLinkNamed(AgentNamed(Json(result.out, verb), "claude"), "crescent") != nullptr, std::string(verb) + " lists them too");
+    }
+  }
+  CheckEq(Target(home / ".claude" / "skills" / "crescent"), (old_app / "agents" / "skills" / "crescent").string(), "and the old link is still there, untouched");
+  CheckEq(Target(home / ".claude" / "skills" / "crescent-make-theme"), (old_app / "agents" / "skills" / "crescent-make-theme").string(), "both");
+
+  // A retired skill, and a link whose name differs from its target's only in case.
+  home = FreshHome(box, "retired-link");
+  const fs::path retired_app = box.root / "RetiredThree.app" / "Contents" / "Resources" / "defaults";
+  std::error_code ec;
+  fs::remove_all(box.root / "RetiredThree.app", ec);
+  fs::create_directories(retired_app / "agents" / "skills" / "retired");
+  fs::create_directories(home / ".claude" / "skills");
+  fs::create_directory_symlink(retired_app / "agents" / "skills" / "retired", home / ".claude" / "skills" / "retired");
+  Result retired = RunAt(box, home, {"skills", "status", "--json", "--agent", "claude"});
+  Check(OldLinkNamed(AgentNamed(Json(retired.out, "retired"), "claude"), "retired") != nullptr, "a link to a retired skill is reported, in JSON");
+  CheckCode(RunAt(box, home, {"skills", "remove", "--agent", "claude"}).code, 1, "remove exits 1 for it");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "retired"), "and does not remove it");
+  CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 1, "install exits 1 for it");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "retired"), "and does not either");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "though it links the skills that are free");
+
+  // A link of the person's into another project's defaults/agents/skills is never adopted, whatever the flags.
+  home = FreshHome(box, "other-project");
+  const fs::path project = home / "project" / "defaults" / "agents" / "skills";
+  fs::create_directories(project / "notes");
+  fs::create_directories(project / "crescent");
+  fs::create_directories(home / ".claude" / "skills");
+  fs::create_directory_symlink(project / "notes", home / ".claude" / "skills" / "notes");
+  fs::create_directory_symlink("../../project/defaults/agents/skills/notes", home / ".claude" / "skills" / "my-notes");
+  fs::create_directory_symlink(project / "crescent", home / ".claude" / "skills" / "crescent");
+  const std::vector<std::vector<std::string>> flags = {{}, {"--all"}, {"--agent", "claude"}, {"--dry-run"}, {"--all", "--dry-run"}};
+  for (const char* verb : {"remove", "status", "install"}) {
+    for (const std::vector<std::string>& extra : flags) {
+      std::vector<std::string> args = {"skills", verb};
+      args.insert(args.end(), extra.begin(), extra.end());
+      if (std::string(verb) == "status" && !extra.empty() && extra.back() == "--dry-run") continue;  // status has no --dry-run
+      RunAt(box, home, args);
+    }
+  }
+  CheckEq(Target(home / ".claude" / "skills" / "notes"), (project / "notes").string(), "the link to notes was not removed or adopted");
+  CheckEq(Target(home / ".claude" / "skills" / "my-notes"), "../../project/defaults/agents/skills/notes", "nor the relative one");
+  CheckEq(Target(home / ".claude" / "skills" / "crescent"), (project / "crescent").string(), "nor one under a Crescent skill's name");
+  const config::Value other = Json(RunAt(box, home, {"skills", "status", "--json", "--agent", "claude"}).out, "other");
+  CheckEq(StateOf(other, "claude", "crescent"), "yours", "it is yours");
+  Check(OldLinkNamed(AgentNamed(other, "claude"), "notes") == nullptr && OldLinkNamed(AgentNamed(other, "claude"), "crescent") == nullptr, "and not called an old Crescent link, since its path is not an app's");
+  CheckCode(RunAt(box, home, {"skills", "remove", "--all"}).code, 0, "remove beside them is fine");
+  CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 1, "install says the name is taken");
+
+  // A name that differs only in case: not ours, reported, never removed.
+  home = FreshHome(box, "case");
+  fs::create_directories(home / ".claude" / "skills");
+  fs::create_directory_symlink(box.defaults / "agents" / "skills" / "crescent", home / ".claude" / "skills" / "Crescent");
+  const bool insensitive = CaseInsensitive(home / ".claude" / "skills");
+  Result cased = RunAt(box, home, {"skills", "status", "--json", "--agent", "claude"});
+  const config::Value cased_document = Json(cased.out, "case");
+  Check(OldLinkNamed(AgentNamed(cased_document, "claude"), "Crescent") != nullptr, "`Crescent` pointing at the bundled `crescent` is reported");
+  CheckEq(StateOf(cased_document, "claude", "crescent"), insensitive ? "yours" : "missing", insensitive ? "and on this file system `crescent` is taken by it" : "and `crescent` is free");
+  Result cased_install = RunAt(box, home, {"skills", "install", "--agent", "claude", "--json"});
+  CheckCode(cased_install.code, 1, "install exits 1");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "Crescent"), "`Crescent` is still there");
+  const std::vector<std::string> after_install = NamesIn(home / ".claude" / "skills");
+  CheckEq(std::to_string(std::count(after_install.begin(), after_install.end(), "Crescent")), "1", "exactly one entry of that spelling");
+  if (insensitive) CheckEq(std::to_string(std::count(after_install.begin(), after_install.end(), "crescent")), "0", "and no link of the other spelling was made over it");
+  CheckCode(RunAt(box, home, {"skills", "remove", "--agent", "claude"}).code, 1, "remove exits 1");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "Crescent"), "and does not remove `Crescent`");
+  CheckEq(Target(home / ".claude" / "skills" / "Crescent"), (box.defaults / "agents" / "skills" / "crescent").string(), "which points where it did");
+}
+
+void Changes(const Sandbox& box) {
+  g_section = "making and removing links";
+  // Install: the name is free, and something appears first. symlinkat refuses; the thing is left; exit 1.
+  fs::path home = FreshHome(box, "changes-eexist");
+  Result appeared = RunAt(box, home, {"skills", "install", "--agent", "claude", "--json"}, SwapOnce("/crescent", [&](const fs::path& entry) {
+                            fs::create_directories(entry);
+                            Write(entry / "SKILL.md", "mine\n");
+                          }));
+  CheckCode(appeared.code, 1, "EEXIST on install is reported");
+  CheckHas(appeared.out, "something appeared there", "in words");
+  CheckEq(Read(home / ".claude" / "skills" / "crescent" / "SKILL.md"), "mine\n", "and what appeared is left");
+  for (const std::string& name : NamesIn(home / ".claude" / "skills")) Check(name[0] != '.', "no temporary name in the agent's folder: " + name);
+
+  // Remove: one more look right before the unlink.
+  home = FreshHome(box, "changes-remove");
+  CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "install");
+  Result swapped = RunAt(box, home, {"skills", "remove", "--agent", "claude", "--json"}, SwapOnce("/crescent", [&](const fs::path& entry) {
+                           fs::remove(entry);
+                           Write(entry, "my own file\n");
+                         }));
+  CheckCode(swapped.code, 1, "an entry that changed since it was looked at is not removed, and is not a success");
+  CheckEq(Read(home / ".claude" / "skills" / "crescent"), "my own file\n", "the file is as it was");
+  CheckHas(swapped.out, "changed while Crescent was looking at it", "and the report says why");
+  Check(!fs::exists(home / ".claude" / "skills" / "crescent-make-theme") && !fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme"), "the other link was removed");
+
+  // A link of ours to a skill folder that is a link out of the app is not one that ships.
+  home = FreshHome(box, "changes-linkout");
+  const fs::path app = MakeApp(box, "LinkOutTwo.app");
+  std::error_code ec;
+  fs::create_directories(box.root / "outside");
+  fs::remove_all(box.root / "outside" / "crescent");
+  fs::rename(app / "agents" / "skills" / "crescent", box.root / "outside" / "crescent");
+  fs::create_directory_symlink(box.root / "outside" / "crescent", app / "agents" / "skills" / "crescent");
+  const config::Value listed = Json(RunApp(box, home, app, {"skills", "status", "--json"}).out, "listed");
+  const config::Value* skills = listed.Get({"skills"});
+  Check(skills && skills->size() == 1 && skills->item(0).string_value() == "crescent-make-theme", "a skill that is a link out of the app does not ship");
+  CheckCode(RunApp(box, home, app, {"skills", "install", "--agent", "claude"}).code, 0, "install from it");
+  Check(fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme") && !fs::exists(home / ".claude" / "skills" / "crescent"), "links only the real one");
+}
+
+void WritesNothingElse(const Sandbox& box) {
+  g_section = "nothing is written outside the agents' folders";
+  const fs::path home = FreshHome(box, "writes");
+  Write(home / "notes.txt", "mine\n");
+  fs::create_directories(home / ".codex");
+  const std::set<std::string> homes = {".claude", ".codex", ".agents", ".pi", ".gemini"};
+  auto outside = [&](const std::map<std::string, std::string>& before, const std::map<std::string, std::string>& after) {
+    for (const auto& [path, text] : after) {
+      const bool known = before.contains(path) && before.at(path) == text;
+      const std::string top = path.substr(0, path.find('/'));
+      if (!known && !homes.contains(top)) return path;
+    }
+    for (const auto& [path, text] : before) {
+      if (!after.contains(path) && !homes.contains(path.substr(0, path.find('/')))) return path;
+    }
+    return std::string();
+  };
+  const std::vector<std::vector<std::string>> runs = {
+      {"skills", "status", "--all"},          {"skills", "install", "--all", "--dry-run"}, {"skills", "remove", "--all", "--dry-run"}, {"skills", "install", "--all"},
+      {"skills", "install", "--all"},         {"skills", "status", "--json"},              {"skills", "remove", "--all"},              {"skills", "remove", "--all"},
+      {"skills", "install", "--agent", "pi"}, {"skills", "remove", "--agent", "pi"},
+  };
+  for (const std::vector<std::string>& args : runs) {
+    const std::map<std::string, std::string> before = Snapshot(home);
+    RunAt(box, home, args);
+    const std::map<std::string, std::string> after = Snapshot(home);
+    std::string label;
+    for (const std::string& word : args) label += (label.empty() ? "" : " ") + word;
+    CheckEq(outside(before, after), "", "crescent " + label + " changed nothing outside the agents' folders");
+    if (std::find(args.begin(), args.end(), "--dry-run") != args.end() || args[1] == "status") Check(before == after, "crescent " + label + " changed nothing at all");
+  }
+  Check(!fs::exists(home / "Library") && !fs::exists(home / ".local") && !fs::exists(home / ".config"), "no record, state or config folder was made");
+  CheckEq(Read(home / "notes.txt"), "mine\n", "your file is as it was");
+}
+
+void RealProgram(const Sandbox& box) {
+  g_section = "the real program";
+  if (g_binary.empty()) return;
+  // The program inside an app finds the app's defaults from where it lives. Only the program's own environment is used.
+  const fs::path home = FreshHome(box, "real-binary");
+  const fs::path app = MakeApp(box, "Real.app");
+  const fs::path program = box.root / "Real.app" / "Contents" / "MacOS" / "crescent";
+  fs::create_directories(program.parent_path());
+  fs::copy_file(g_binary, program, fs::copy_options::overwrite_existing);
+  fs::permissions(program, fs::perms::owner_all);
+  int status = 0;
+  Spawn({program.string(), "skills", "install", "--agent", "claude"}, {"HOME=" + home.string(), "PATH=/usr/bin:/bin"}, &status);
+  Check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the real program installs");
+  CheckEq(Target(home / ".claude" / "skills" / "crescent"), (app / "agents" / "skills" / "crescent").string(), "and links this app's skill");
+  Spawn({program.string(), "skills", "remove", "--agent", "claude"}, {"HOME=" + home.string(), "PATH=/usr/bin:/bin"}, &status);
+  Check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "and removes it");
+  Check(!fs::is_symlink(home / ".claude" / "skills" / "crescent"), "the link is gone");
+  Spawn({program.string(), "skills", "status", "--defaults", app.string()}, {"HOME=" + home.string()}, &status);
+  Check(WIFEXITED(status) && WEXITSTATUS(status) == 2, "and there is no --defaults");
+  CheckEq(std::to_string(NamesIn(home).size()), "1", "nothing else was made in the home folder (only .claude)");
+}
+
+// ---- The shipped skills ----
+
+std::vector<std::string> Lines(const std::string& text) {
+  std::vector<std::string> lines;
+  std::istringstream stream(text);
+  for (std::string line; std::getline(stream, line);) lines.push_back(line);
+  return lines;
+}
+
+struct Block {
+  std::string language, text;
+  size_t line = 0;
+};
+
+std::vector<Block> CodeBlocks(const std::string& text) {
+  std::vector<Block> blocks;
+  const std::vector<std::string> lines = Lines(text);
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (lines[i].rfind("```", 0) != 0 || lines[i].size() == 3) continue;
+    Block block;
+    block.language = lines[i].substr(3);
+    block.line = i + 1;
+    for (++i; i < lines.size() && lines[i].rfind("```", 0) != 0; ++i) block.text += lines[i] + "\n";
+    blocks.push_back(std::move(block));
+  }
+  return blocks;
+}
+
+// Every example in a guide names its file in its first line ("# settings.toml" or "// commands.jsonc"), and has to be read by the code that reads that file.
+void CheckExample(const Block& block, const std::string& where) {
+  const std::string label = where + " line " + std::to_string(block.line);
+  std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
+  std::string file;
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
+    if (Has(first, name)) file = name;
+  }
+  if (file.empty()) return;  // a shell example, or a fragment
+  std::string body = block.text.substr(first.size() + 1);
+  const bool jsonc = file == "commands.jsonc";
+  config::ParseResult parsed = jsonc ? config::ParseJsonc(body) : config::Parse(body);
+  Check(parsed.ok, label + ": the example parses (" + parsed.error.message + ", line " + std::to_string(parsed.error.line) + ")");
+  if (!parsed.ok) return;
+  std::vector<std::string> warnings;
+  if (file == "settings.toml") {
+    warnings = config::ResolveSettings(parsed.value).warnings;
+  } else if (file == "links.toml") {
+    warnings = config::ResolveLinks(parsed.value).warnings;
+  } else if (file == "commands.jsonc") {
+    config::CommandsResolved resolved = config::ResolveCommands(config::OverlayCommands(config::Value(), parsed.value));
+    warnings = resolved.warnings;
+  } else if (file == "keybindings.toml") {
+    // The ids of the commands.jsonc entries a guide's example may name.
+    warnings = config::ResolveKeybindings(body, config::Os::kMac, std::vector<std::string>{"user.board", "user.github_search"}).warnings;
+    for (const std::string& warning : config::ResolveKeybindings(body, config::Os::kLinux, std::vector<std::string>{"user.board", "user.github_search"}).warnings) warnings.push_back(warning);
+  } else if (file == "menus.toml") {
+    // The entries of commands.jsonc a guide's example may name.
+    warnings = config::ResolveMenus(parsed.value, std::vector<std::string>{"user.board", "user.github_search", "user.standup"}, {}).warnings;
+  } else if (file == "crescent.toml") {
+    const config::ThemeFile theme = config::ReadThemeFile(body);
+    Check(theme.ok, label + ": the theme file is read: " + theme.error);
+    warnings = theme.warnings;
+  } else if (file == "colors.toml") {
+    const config::ThemePalette palette = config::ReadPalette(body);
+    Check(palette.ok, label + ": the palette is read: " + palette.error);
+    warnings = palette.warnings;
+  } else if (file == "local/paths.toml") {
+    warnings = config::ResolvePaths(parsed.value, config::Os::kMac).warnings;
+  }
+  for (const std::string& warning : warnings) Check(false, label + ": the code warns about the example: " + warning);
+}
+
+
+// ---- Review round 4: six smaller fixes, each as a test ----
+
+// A link that cannot be read (mode 000 on the link itself). False when this system does not let a link be made unreadable, so the test cannot say anything.
+bool MakeUnreadable(const fs::path& link) {
+  if (geteuid() == 0) return false;
+  if (fchmodat(AT_FDCWD, link.c_str(), 0, AT_SYMLINK_NOFOLLOW) != 0) return false;
+  std::error_code ec;
+  const fs::path target = fs::read_symlink(link, ec);
+  return static_cast<bool>(ec) && target.empty();
+}
+
+void MakeReadable(const fs::path& link) { fchmodat(AT_FDCWD, link.c_str(), 0600, AT_SYMLINK_NOFOLLOW); }
+
+void Round4(const Sandbox& box) {
+  g_section = "review round 4";
+  const bool root = geteuid() == 0;
+
+  // 1. A link that cannot be read is an error for that entry, never a success.
+  {
+    fs::path home = FreshHome(box, "r4-unreadable");
+    CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "1: install");
+    const fs::path ours = home / ".claude" / "skills" / "crescent";
+    const fs::path stray = home / ".claude" / "skills" / "retired-skill";
+    fs::create_symlink("/gone/Crescent.app/Contents/Resources/defaults/agents/skills/retired-skill", stray);
+    if (MakeUnreadable(ours) && MakeUnreadable(stray)) {
+      for (const char* verb : {"install", "remove", "status"}) {
+        Result result = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+        CheckCode(result.code, 1, std::string("1: ") + verb + " with links that cannot be read");
+        const config::Value document = Json(result.out, verb);
+        Check(document.GetBool({"ok"}) == false, std::string("1: ") + verb + " is not ok");
+        const config::Value* agent = AgentNamed(document, "claude");
+        const config::Value* skill = SkillOf(agent, "crescent");
+        Check(skill && skill->GetString({"error"}) && Has(*skill->GetString({"error"}), "could not be read"), std::string("1: ") + verb + " says the shipped skill's link could not be read");
+        const config::Value* problems = agent ? agent->Get({"problems"}) : nullptr;
+        Check(problems && problems->size() == 1 && problems->item(0).GetString({"name"}) == "retired-skill", std::string("1: ") + verb + " lists the other link as a problem");
+      }
+      std::error_code ec;
+      Check(fs::is_symlink(ours, ec) && fs::is_symlink(stray, ec), "1: both links are still there");
+      Result text = RunAt(box, home, {"skills", "remove", "--agent", "claude"});
+      CheckHas(text.out, "could not be checked", "1: the text says which entry");
+      MakeReadable(ours);
+      MakeReadable(stray);
+      CheckCode(RunAt(box, home, {"skills", "remove", "--agent", "claude"}).code, 1, "1: once readable, the retired link is still reported");
+    } else if (!root) {
+      std::fprintf(stderr, "note: this system reads a mode-000 link, so finding 1 was not exercised\n");
+    }
+  }
+
+  // 3. An option given twice never drops the earlier value.
+  {
+    fs::path home = FreshHome(box, "r4-repeat");
+    CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "3: install");
+    Result typo = RunAt(box, home, {"skills", "remove", "--agent", "typo", "--agent", "claude", "--json"});
+    CheckCode(typo.code, 2, "3: a mistyped --agent before a good one is a usage error");
+    Check(Json(typo.out, "typo").GetBool({"ok"}) == false, "3: as JSON");
+    CheckHas(typo.out, "unknown agent \\\"typo\\\"", "3: naming the value");
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "3: nothing was removed");
+    CheckCode(RunAt(box, home, {"skills", "remove", "--agent", "claude", "--agent", "typo"}).code, 2, "3: and after it");
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "3: nothing was removed then either");
+    Result two = RunAt(box, home, {"skills", "status", "--agent", "claude", "--agent", "codex", "--json"});
+    CheckCode(two.code, 0, "3: --agent repeated with good values");
+    const config::Value document = Json(two.out, "two");
+    Check(AgentNamed(document, "claude") && AgentNamed(document, "codex"), "3: both agents are looked at");
+    Check(AgentNamed(document, "claude") && AgentNamed(document, "claude")->GetBool({"selected"}) == true, "3: the first one too");
+    Check(AgentNamed(document, "pi") == nullptr, "3: and no other");
+    Result dir = RunAt(box, home, {"config", "check", "--dir", (home / "a").string(), "--dir", (home / "b").string(), "--json"});
+    CheckCode(dir.code, 2, "3: --dir twice is a usage error");
+    CheckHas(dir.out, "more than once", "3: and says so");
+    CheckCode(RunAt(box, home, {"config", "check", "--dir=a", "--dir", "b"}).code, 2, "3: --dir=a --dir b");
+  }
+
+  // 4. Discovery that cannot look at a shipped skill is not a success.
+  {
+    const fs::path app = box.root / "r4-partial.app" / "Contents" / "Resources" / "defaults";
+    std::error_code ec;
+    fs::remove_all(app.parent_path().parent_path().parent_path(), ec);
+    fs::create_directories(app, ec);
+    fs::copy(box.defaults, app, fs::copy_options::recursive, ec);
+    const fs::path skills = app / "agents" / "skills";
+    // Left out on purpose: hidden, a file, a folder without SKILL.md, a link out of the app. None of them is a failure.
+    Write(skills / ".hidden" / "SKILL.md", "x\n");
+    Write(skills / "notes.txt", "x\n");
+    fs::create_directories(skills / "empty-folder", ec);
+    fs::create_directory_symlink(box.root, skills / "outside");
+    fs::path home = FreshHome(box, "r4-partial");
+    const std::string defaults = app.string();
+    Result fine = RunWith(box, {"skills", "install", "--agent", "claude", "--json"}, {{"HOME", home.string()}}, defaults);
+    CheckCode(fine.code, 0, "4: skills left out on purpose do not fail the install");
+    Check(Has(fine.out, "\"crescent\"") && !Has(fine.out, "empty-folder") && !Has(fine.out, "notes.txt") && !Has(fine.out, "outside\""), "4: and are not listed");
+    RunWith(box, {"skills", "remove", "--agent", "claude"}, {{"HOME", home.string()}}, defaults);
+    if (!root) {
+      const fs::path closed = skills / "crescent-make-theme";
+      fs::permissions(closed, fs::perms::none);
+      for (const char* verb : {"install", "remove", "status"}) {
+        home = FreshHome(box, "r4-partial");
+        Result result = RunWith(box, {"skills", verb, "--agent", "claude", "--json"}, {{"HOME", home.string()}}, defaults);
+        CheckCode(result.code, 1, std::string("4: ") + verb + " with a shipped skill that cannot be looked at");
+        const config::Value document = Json(result.out, verb);
+        Check(document.GetBool({"ok"}) == false, std::string("4: ") + verb + " is not ok");
+        CheckHas(result.out, "crescent-make-theme", std::string("4: ") + verb + " names the skill");
+        CheckHas(result.out, "could not", std::string("4: ") + verb + " gives the reason");
+        Check(!fs::exists(home / ".claude" / "skills" / "crescent") && !fs::is_symlink(home / ".claude" / "skills" / "crescent"), std::string("4: ") + verb + " installed nothing");
+      }
+      Result text = RunWith(box, {"skills", "install", "--agent", "claude"}, {{"HOME", home.string()}}, defaults);
+      CheckHas(text.err, "nothing was changed", "4: the text says nothing was changed");
+      fs::permissions(closed, fs::perms::owner_all);
+    }
+    fs::remove_all(app.parent_path().parent_path().parent_path(), ec);
+  }
+
+  // 5. Follow Omarchy is checked as the browser checks it.
+  {
+    fs::path home = FreshHome(box, "r4-omarchy");
+    const fs::path theme = home / ".local" / "state" / "omarchy" / "current" / "theme";
+    fs::create_directories(home / ".config" / "crescent");  // an empty config folder
+    Write(theme / "colors.toml", "this is [not valid\n");
+    Result bad = RunAt(box, home, {"config", "check", "--json"});
+    CheckCode(bad.code, 1, "5: a damaged Omarchy colors.toml, with an empty config folder");
+    const config::Value document = Json(bad.out, "omarchy");
+    Check(document.GetBool({"ok"}) == false, "5: not ok");
+    const config::Value* problems = document.Get({"problems"});
+    bool named = false;
+    for (size_t i = 0; problems && i < problems->size(); ++i) named = named || Has(problems->item(i).GetString({}).value_or(""), "Omarchy");
+    Check(named, "5: the problem names Omarchy: " + bad.out);
+    Result text = RunAt(box, home, {"config", "check"});
+    CheckCode(text.code, 1, "5: in words too");
+    CheckHas(text.out, "Follow Omarchy", "5: the words name it");
+    Write(theme / "colors.toml", "mode = \"dark\"\naccent = \"#80a0f0\"\nselection = \"#262c40\"\nmuted = \"#404660\"\nbackground = \"#181a24\"\nforeground = \"#b0b8d8\"\nred = \"#f07888\"\nyellow = \"#e0b068\"\ngreen = \"#98c870\"\ncyan = \"#78c8e0\"\nblue = \"#80a4f4\"\nmagenta = \"#b898f0\"\n");
+    CheckCode(RunAt(box, home, {"config", "check"}).code, 0, "5: a good colors.toml is clean");
+    fs::remove(theme / "colors.toml");
+    CheckCode(RunAt(box, home, {"config", "check"}).code, 0, "5: no colors.toml says nothing, as in the browser");
+    Write(theme / "colors.toml", std::string(70 * 1024, 'x'));
+    Result large = RunAt(box, home, {"config", "check"});
+    CheckCode(large.code, 1, "5: a colors.toml over the browser's size limit");
+    CheckHas(large.out, "64 KiB", "5: says why");
+    fs::remove_all(home / ".local");
+    // The state folder named by XDG_STATE_HOME is the one looked at.
+    const fs::path state = home / "elsewhere";
+    Write(state / "omarchy" / "current" / "theme" / "colors.toml", "this is [not valid\n");
+    Result moved = RunWith(box, {"config", "check"}, {{"HOME", home.string()}, {"XDG_STATE_HOME", state.string()}}, box.defaults.string());
+    CheckCode(moved.code, 1, "5: XDG_STATE_HOME is read");
+  }
+
+  // 6. The exit codes `commands --json` gives are the ones docs/manual/agents.md lists, for every command.
+  {
+    const fs::path doc = fs::path(g_source_root) / "docs" / "manual" / "agents.md";
+    const std::string manual = Read(doc);
+    Check(!manual.empty(), "6: the manual was read");
+    std::set<std::string> in_manual, in_table;
+    for (const std::string& line : Lines(manual)) {
+      if (line.rfind("| `", 0) != 0) continue;
+      const size_t first = line.find("` | ");
+      if (first == std::string::npos) continue;
+      const size_t second = line.find(" | ", first + 4);
+      if (second == std::string::npos || line.size() < 2 || line.compare(line.size() - 2, 2, " |") != 0) continue;
+      in_manual.insert(line.substr(3, first - 3) + "|" + line.substr(first + 4, second - first - 4) + "|" + line.substr(second + 3, line.size() - second - 5));
+    }
+    const config::Value commands = Json(RunCli(box, {"commands", "--json"}).out, "commands");
+    const config::Value* list = commands.Get({"commands"});
+    Check(list && list->size() > 0, "6: commands --json lists commands");
+    for (size_t i = 0; list && i < list->size(); ++i) {
+      const std::string route = list->item(i).GetString({"route"}).value_or("?");
+      const config::Value* codes = list->item(i).Get({"exitCodes"});
+      Check(codes && codes->size() > 0, "6: " + route + " has exit codes");
+      for (size_t j = 0; codes && j < codes->size(); ++j) {
+        in_table.insert(route + "|" + std::to_string(codes->item(j).GetInteger({"code"}).value_or(-1)) + "|" + codes->item(j).GetString({"meaning"}).value_or(""));
+      }
+    }
+    for (const std::string& row : in_table) Check(in_manual.contains(row), "6: the manual has the row \"" + row + "\"");
+    for (const std::string& row : in_manual) Check(in_table.contains(row), "6: the manual's row \"" + row + "\" is in commands --json");
+    // The table names what really happens: a collision with something of the person's is exit 1, in the table and in the run.
+    bool collision_is_one = false;
+    for (const std::string& row : in_table) collision_is_one = collision_is_one || (row.rfind("skills install|1|", 0) == 0 && Has(row, "something of yours is already under"));
+    Check(collision_is_one, "6: the table puts a collision with something of yours under exit 1");
+    bool zero_mentions_collision = false;
+    for (const std::string& row : in_table) zero_mentions_collision = zero_mentions_collision || (row.rfind("skills install|0|", 0) == 0 && Has(row, "left alone"));
+    Check(!zero_mentions_collision, "6: and not under exit 0");
+  }
+
+  // 2. A backup made by the shipped recipes never ends up as a second hook.
+  {
+    const fs::path skills = box.defaults / "agents" / "skills";
+    size_t recipes = 0;
+    for (const char* name : {"crescent", "crescent-make-theme"}) {
+      for (const std::string& entry : crescent::fs::ListEntries((skills / name).string()).names) {
+        const std::string text = Read(skills / name / entry);
+        // Every `cp <file> <backup>` in a code span: the backup's name must END in .bak, the one ending the scanner skips.
+        size_t at = 0;
+        while ((at = text.find("`cp ", at)) != std::string::npos) {
+          const size_t close = text.find('`', at + 1);
+          const std::string command = text.substr(at + 1, close == std::string::npos ? std::string::npos : close - at - 1);
+          const size_t space = command.rfind(' ');
+          const std::string backup = space == std::string::npos ? command : command.substr(space + 1);
+          Check(backup.size() > 4 && backup.compare(backup.size() - 4, 4, ".bak") == 0, std::string("2: ") + name + "/" + entry + " has a backup recipe whose name does not end in .bak: " + command);
+          ++recipes;
+          at += 4;
+        }
+        Check(!Has(text, ".bak.$("), std::string("2: ") + name + "/" + entry + " has no .bak.$(...) name");
+      }
+    }
+    Check(recipes >= 2, "2: the recipes were found");
+    Check(Has(Read(skills / "crescent" / "SKILL.md"), ".$(date +%s).bak"), "2: the main recipe names a backup <file>.<time>.bak");
+    Check(Has(Read(skills / "crescent-make-theme" / "SKILL.md"), ".$(date +%s).bak"), "2: and the theme recipe too");
+    // The scanner's own rule: only a name that ENDS in .bak is skipped.
+    Check(config::HookNameSkipReason("log.bak.1734").empty(), "2: the scanner does not skip log.bak.1734");
+    Check(!config::HookNameSkipReason("log.1734.bak").empty(), "2: the scanner skips log.1734.bak");
+  }
+}
+
+
+// ---- Review round 5: an error is never "absent" and never "present" ----
+
+// A copy of the shipped defaults in an app of its own, so that a test can damage it. Its defaults folder.
+fs::path CopyApp(const Sandbox& box, const std::string& name) {
+  const fs::path app = box.root / (name + ".app");
+  const fs::path defaults = app / "Contents" / "Resources" / "defaults";
+  std::error_code ec;
+  fs::remove_all(app, ec);
+  fs::create_directories(defaults, ec);
+  fs::copy(box.defaults, defaults, fs::copy_options::recursive, ec);
+  Check(!ec, "the defaults were copied: " + ec.message());
+  return defaults;
+}
+
+void Allow(const fs::path& path) {
+  std::error_code ec;
+  fs::permissions(path, fs::perms::owner_all, ec);
+}
+
+// Fails the `nth` call (counting from 1) that matches `op` and whose path ends with `suffix` (either may be empty: any), with `code`; and every call after it when
+// `onward`.
+crescent::fs::FaultHook FailNth(const std::string& op, const std::string& suffix, int nth, int code, bool onward = false) {
+  auto seen = std::make_shared<int>(0);
+  return [=](const std::string& what, const std::string& path) {
+    if (!op.empty() && what != op) return 0;
+    if (!suffix.empty() && (path.size() < suffix.size() || path.compare(path.size() - suffix.size(), suffix.size(), suffix) != 0)) return 0;
+    ++*seen;
+    return (*seen == nth || (onward && *seen > nth)) ? code : 0;
+  };
+}
+
+// `exe`, when given, is the program's own path and the defaults are found from it (through the file system, where a fault can reach), as the real program does.
+Result RunFaulty(const Sandbox& box, const fs::path& home, const std::vector<std::string>& args, crescent::fs::FaultHook fault, const std::string& defaults = std::string(),
+                 const std::string& exe = std::string()) {
+  return RunWith(box, args, {{"HOME", home.string()}}, !exe.empty() ? std::string() : defaults.empty() ? box.defaults.string() : defaults, nullptr, std::move(fault), exe);
+}
+
+size_t LinksIn(const fs::path& folder) {
+  size_t count = 0;
+  std::error_code ec;
+  for (const fs::directory_entry& entry : fs::directory_iterator(folder, ec)) {
+    if (entry.is_symlink(ec)) ++count;
+  }
+  return count;
+}
+
+// Every fs call a run makes, in order (op and path), when nothing fails.
+struct Calls {
+  std::vector<std::pair<std::string, std::string>> list;
+};
+
+std::string ErrnoName(int code) { return code == EIO ? "EIO" : code == ENOENT ? "ENOENT" : code == ENOTDIR ? "ENOTDIR" : std::to_string(code); }
+
+size_t CountOf(const std::string& text, const std::string& part) {
+  size_t count = 0;
+  for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
+  return count;
+}
+
+// Makes each single call of a run fail in turn (EIO; and, for calls that read a listing or a file, ENOENT and ENOTDIR too, which must not read as "absent" half-way
+// through) and asks of every one: a non-zero exit; in the JSON, no `yours`, `installed` (ours) or old-link label beyond what the clean run had, and no remove line; in
+// the text, no "All ... loaded" or "No config files" success line and an error word. `exe`: the program's own path, for the runs that find the app through it.
+void Sweep(const Sandbox& box, const std::string& what, const std::function<fs::path()>& prepare, const std::vector<std::string>& args, const std::string& exe = std::string(),
+           const std::string& defaults = std::string()) {
+  Calls calls;
+  size_t base_yours = 0, base_ours = 0, base_old = 0;
+  {
+    const fs::path home = prepare();
+    auto counted = std::make_shared<Calls>();
+    std::vector<std::string> json_args = args;
+    json_args.push_back("--json");
+    Result clean = RunFaulty(box, home, json_args, [counted](const std::string& op, const std::string& path) {
+      counted->list.push_back({op, path});
+      return 0;
+    }, defaults, exe);
+    calls = *counted;
+    CheckCode(clean.code, 0, "sweep " + what + ": the run with no fault");
+    base_yours = CountOf(clean.out, "\"state\": \"yours\"");
+    base_ours = CountOf(clean.out, "\"state\": \"installed\"");
+    base_old = CountOf(clean.out, "\"remove\":");
+  }
+  Check(calls.list.size() > 3, "sweep " + what + ": calls were counted");
+  auto one = [&](size_t n, int code) {
+    const auto& call = calls.list[n - 1];
+    const std::string label = "sweep " + what + ": call " + std::to_string(n) + " (" + call.first + " " + call.second + ") failing with " + ErrnoName(code);
+    // The colors.toml beside a theme whose rules do not read one is ignored by the browser, valid or not, and so by the shared theme code.
+    if (call.first == "open" && call.second.find("/themes/") != std::string::npos && call.second.size() > 12 && call.second.compare(call.second.size() - 12, 12, "/colors.toml") == 0 &&
+        Has(Read(fs::path(call.second).parent_path() / "crescent.toml"), "base =")) {
+      return;
+    }
+    std::vector<std::string> json_args = args;
+    json_args.push_back("--json");
+    const fs::path json_home = prepare();
+    Result json = RunFaulty(box, json_home, json_args, FailNth("", "", static_cast<int>(n), code), defaults, exe);
+    CheckCode(json.code == 0 ? 0 : 1, 1, label + ": exit " + std::to_string(json.code));
+    Check(CountOf(json.out, "\"state\": \"yours\"") <= base_yours, label + ": the fault made a `yours` label");
+    Check(CountOf(json.out, "\"state\": \"installed\"") <= base_ours, label + ": the fault made an `ours` (installed) label");
+    Check(CountOf(json.out, "\"remove\":") <= base_old && !Has(json.out, "rm '"), label + ": the fault made an old link or a remove line");
+    const fs::path text_home = prepare();
+    Result text = RunFaulty(box, text_home, args, FailNth("", "", static_cast<int>(n), code), defaults, exe);
+    CheckCode(text.code == 0 ? 0 : 1, 1, label + ": text exit " + std::to_string(text.code));
+    const std::string all = text.out + text.err;
+    Check(!Has(all, "All config files loaded") && !Has(all, "No config files yet") && !Has(all, "rm '"), label + ": the text says all is well: " + all.substr(0, 200));
+    Check(Has(all, "could not") || Has(all, "cannot") || Has(all, "can't") || Has(all, "failed"), label + ": the text does not say what failed: " + all.substr(0, 200));
+  };
+  for (size_t n = 1; n <= calls.list.size(); ++n) {
+    one(n, EIO);
+    const std::string& op = calls.list[n - 1].first;
+    if (op == "readdir" || op == "read" || op == "fstat") {
+      one(n, ENOENT);
+      one(n, ENOTDIR);
+    }
+  }
+}
+
+void Round5(const Sandbox& box) {
+  g_section = "review round 5";
+  const bool root = geteuid() == 0;
+
+  // 1. A listing that stops half-way is an error, before any change.
+  {
+    const fs::path defaults = CopyApp(box, "r5-many");
+    const fs::path skills = defaults / "agents" / "skills";
+    for (int i = 0; i < 300; ++i) {
+      char name[16];
+      std::snprintf(name, sizeof(name), "extra-%03d", i);
+      Write(skills / name / "SKILL.md", "---\nname: x\n---\n");
+    }
+    fs::path home = FreshHome(box, "r5-many");
+    Result whole = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, nullptr, defaults.string());
+    CheckCode(whole.code, 0, "1: all 302 skills are installed when nothing fails");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "302", "1: 302 links");
+    home = FreshHome(box, "r5-many");
+    Result cut = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, FailNth("readdir", skills.string(), 49, EIO), defaults.string());
+    CheckCode(cut.code, 1, "1: a read that fails after 48 of 302 entries");
+    CheckHas(cut.out, "all the way through", "1: says the list is not whole");
+    Check(!fs::exists(home / ".claude" / "skills") || LinksIn(home / ".claude" / "skills") == 0, "1: nothing was linked");
+    // The same for remove and status: no list, nothing classified.
+    home = FreshHome(box, "r5-many");
+    RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string());
+    for (const char* verb : {"status", "remove"}) {
+      Result result = RunFaulty(box, home, {"skills", verb, "--agent", "claude", "--json"}, FailNth("readdir", skills.string(), 49, EIO), defaults.string());
+      CheckCode(result.code, 1, std::string("1: ") + verb + " with a cut-short list of the shipped skills");
+      CheckNo(result.out, "\"oldLinks\": [\n", std::string("1: ") + verb + " lists no old links");
+    }
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "302", "1: remove left every link");
+  }
+
+  // 2. A SKILL.md that cannot be opened is no skill and no success.
+  if (!root) {
+    const fs::path defaults = CopyApp(box, "r5-unopenable");
+    const fs::path file = defaults / "agents" / "skills" / "crescent" / "SKILL.md";
+    fs::permissions(file, fs::perms::none);
+    for (const char* verb : {"install", "remove", "status"}) {
+      const fs::path home = FreshHome(box, "r5-unopenable");
+      Result result = RunFaulty(box, home, {"skills", verb, "--agent", "claude", "--json"}, nullptr, defaults.string());
+      CheckCode(result.code, 1, std::string("2: ") + verb + " with a SKILL.md that cannot be read");
+      CheckHas(result.out, "SKILL.md", std::string("2: ") + verb + " names the file");
+      CheckHas(result.out, "cannot be read", std::string("2: ") + verb + " says why");
+      Check(!fs::exists(home / ".claude" / "skills") || LinksIn(home / ".claude" / "skills") == 0, std::string("2: ") + verb + " linked nothing");
+    }
+    Allow(file);
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+  }
+
+  // 3. Defaults that cannot be looked at are not "defaults missing".
+  if (!root) {
+    const fs::path defaults = CopyApp(box, "r5-agents");
+    fs::path home = FreshHome(box, "r5-agents");
+    CheckCode(RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string()).code, 0, "3: install from the copy");
+    fs::permissions(defaults / "agents", fs::perms::none);
+    for (const char* verb : {"status", "remove"}) {
+      Result result = RunFaulty(box, home, {"skills", verb, "--agent", "claude", "--json"}, nullptr, defaults.string());
+      CheckCode(result.code, 1, std::string("3: ") + verb + " with defaults/agents that cannot be looked at");
+      CheckHas(result.out, "cannot be looked at", std::string("3: ") + verb + " says so");
+      CheckNo(result.out, "oldLinks", std::string("3: ") + verb + " classifies no link as old");
+      CheckNo(result.out, "not found", std::string("3: ") + verb + " does not say the skills were not found");
+    }
+    CheckCode(RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string()).code, 1, "3: install too");
+    Allow(defaults / "agents");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "2", "3: the links were left");
+    // And the same by a fault on the folder, for a system that cannot make one of those.
+    Result faulty = RunFaulty(box, home, {"skills", "status", "--agent", "claude", "--json"}, FailNth("stat", "/agents/skills", 1, EACCES), defaults.string());
+    CheckCode(faulty.code, 1, "3: a stat of defaults/agents/skills that fails");
+    CheckNo(faulty.out, "oldLinks", "3: classifies no old link");
+  }
+
+  // 4. A skills folder that cannot be searched is an error, not "something of yours".
+  if (!root) {
+    fs::path home = FreshHome(box, "r5-closed");
+    CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "4: install");
+    const fs::path skills = home / ".claude" / "skills";
+    fs::permissions(skills, fs::perms::owner_read);
+    for (const char* verb : {"status", "install", "remove"}) {
+      Result result = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+      CheckCode(result.code, 1, std::string("4: ") + verb + " in a skills folder that can be read but not searched");
+      CheckNo(result.out, "another spelling", std::string("4: ") + verb + " invents no other spelling");
+      CheckNo(result.out, "something is here under this name", std::string("4: ") + verb + " invents no collision");
+      CheckHas(result.out, "could not be looked at", std::string("4: ") + verb + " says so");
+    }
+    Allow(skills);
+    CheckEq(std::to_string(LinksIn(skills)), "2", "4: the links were left");
+    // A folder with nothing in it, closed the same way: the names are not listed, and are not absent either.
+    home = FreshHome(box, "r5-closed-empty");
+    fs::create_directories(home / ".claude" / "skills");
+    fs::permissions(home / ".claude" / "skills", fs::perms::owner_read);
+    Result empty = RunAt(box, home, {"skills", "install", "--agent", "claude", "--json"});
+    CheckCode(empty.code, 1, "4: install into an empty folder that cannot be searched");
+    CheckHas(empty.out, "could not be looked at", "4: says so");
+    Allow(home / ".claude" / "skills");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "0", "4: and made no link");
+  }
+
+  // 5. A themes folder whose entries cannot be looked at is "can't be read", not "no themes".
+  if (!root) {
+    const fs::path home = FreshHome(box, "r5-themes");
+    const fs::path config = home / "cfg";
+    Write(config / "settings.toml", "[appearance]\n");
+    Write(config / "themes" / "dusk" / "colors.toml", "this is [not valid\n");
+    fs::permissions(config / "themes", fs::perms::owner_read);
+    Result result = RunAt(box, home, {"config", "check", "--dir", config.string(), "--json"});
+    CheckCode(result.code, 1, "5: themes folder at 0400");
+    CheckHas(result.out, "your themes folder can't be read", "5: worded as the browser does");
+    Allow(config / "themes");
+    // The same by a fault on one entry.
+    Result entry = RunFaulty(box, home, {"config", "check", "--dir", config.string(), "--json"}, FailNth("stat", "/themes/dusk", 1, EACCES));
+    CheckCode(entry.code, 1, "5: one theme folder that cannot be looked at");
+    CheckHas(entry.out, "your themes folder can't be read", "5: the same error");
+  }
+
+  // 6. A link made under a strict umask still reads back.
+  {
+    fs::path home = FreshHome(box, "r5-umask");
+    fs::create_directories(home / ".claude" / "skills");
+    const mode_t before = umask(0400);
+    Result made = RunAt(box, home, {"skills", "install", "--agent", "claude", "--json"});
+    umask(before);
+    CheckCode(made.code, 0, "6: install under umask 0400");
+    std::error_code ec;
+    for (const char* name : {"crescent", "crescent-make-theme"}) {
+      const fs::path link = home / ".claude" / "skills" / name;
+      const fs::path target = fs::read_symlink(link, ec);
+      Check(!ec && !target.empty(), std::string("6: the link ") + name + " can be read");
+    }
+    CheckCode(RunAt(box, home, {"skills", "status", "--agent", "claude"}).code, 0, "6: status reads them");
+    CheckCode(RunAt(box, home, {"skills", "remove", "--agent", "claude"}).code, 0, "6: remove takes them away");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "0", "6: none are left");
+    // A new link that cannot be read back is taken away again, and said.
+    home = FreshHome(box, "r5-readback");
+    fs::create_directories(home / ".claude" / "skills");
+    Result back = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, FailNth("readlink", ".claude/skills/crescent", 1, EACCES));
+    CheckCode(back.code, 1, "6: a link that cannot be read back");
+    CheckHas(back.out, "cannot be read back", "6: says so");
+    Check(!fs::is_symlink(home / ".claude" / "skills" / "crescent"), "6: and that link is gone");
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme"), "6: the other one is fine");
+  }
+
+  // The class: any single failed call, anywhere, is never a silent success.
+  {
+    auto installed = [&](const std::string& name, bool install_all) {
+      return [&box, name, install_all]() {
+        const fs::path home = FreshHome(box, name);
+        fs::create_directories(home / ".codex");
+        if (install_all) RunAt(box, home, {"skills", "install", "--all"});
+        return home;
+      };
+    };
+    Sweep(box, "skills install", installed("r5-sweep-install", false), {"skills", "install", "--agent", "claude"});
+    Sweep(box, "skills status", installed("r5-sweep-status", true), {"skills", "status"});
+    Sweep(box, "skills remove", installed("r5-sweep-remove", true), {"skills", "remove", "--all"});
+    auto configured = [&box]() {
+      const fs::path home = FreshHome(box, "r5-sweep-config");
+      const fs::path config = home / ".config" / "crescent";
+      Write(config / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+      Write(config / "links.toml", "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n");
+      Write(config / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\", \"aliases\": [\"board\"] } ] }\n");
+      Write(config / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.board\"\n");
+      Write(config / "themes" / "harbor" / "crescent.toml", "name = \"Harbor\"\nbase = \"afterglow\"\n");
+      Write(config / "themes" / "dusk" / "colors.toml", "mode = \"dark\"\naccent = \"#80a0f0\"\nselection = \"#262c40\"\nmuted = \"#404660\"\nbackground = \"#181a24\"\nforeground = \"#b0b8d8\"\nred = \"#f07888\"\nyellow = \"#e0b068\"\ngreen = \"#98c870\"\ncyan = \"#78c8e0\"\nblue = \"#80a4f4\"\nmagenta = \"#b898f0\"\n");
+      Write(config / "themes" / "dusk" / "light.mode", "");
+      Write(home / ".local" / "state" / "omarchy" / "current" / "theme" / "colors.toml", Read(config / "themes" / "dusk" / "colors.toml"));
+      return home;
+    };
+    Sweep(box, "config check", configured, {"config", "check"});
+
+    // Round 6: the same through the program's own path (the startup that finds the app), other discovery (every agent, folders made, a dry run), and the themes
+    // folder's fallbacks (no themes folder; several themes).
+    const fs::path exe_defaults = CopyApp(box, "r6-exe");
+    const fs::path exe = exe_defaults.parent_path().parent_path() / "MacOS" / "crescent";
+    Write(exe, "#!/bin/sh\n");
+    auto via_exe = [&box, exe_defaults](const std::string& name, bool install_all) {
+      return [&box, exe_defaults, name, install_all]() {
+        const fs::path home = FreshHome(box, name);
+        fs::create_directories(home / ".codex");
+        if (install_all) RunFaulty(box, home, {"skills", "install", "--all"}, nullptr, exe_defaults.string());
+        return home;
+      };
+    };
+    Sweep(box, "skills install through the program's path", via_exe("r6-exe-install", false), {"skills", "install", "--all"}, exe.string());
+    Sweep(box, "skills status through the program's path", via_exe("r6-exe-status", true), {"skills", "status"}, exe.string());
+    Sweep(box, "skills remove through the program's path", via_exe("r6-exe-remove", true), {"skills", "remove", "--all"}, exe.string());
+    Sweep(box, "skills install, a dry run", installed("r6-dry", false), {"skills", "install", "--all", "--dry-run"});
+    Sweep(box, "config check through the program's path", configured, {"config", "check"}, exe.string());
+    auto bare = [&box]() {
+      const fs::path home = FreshHome(box, "r6-bare-config");
+      const fs::path config = home / ".config" / "crescent";
+      Write(config / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+      return home;
+    };
+    Sweep(box, "config check without a themes folder", bare, {"config", "check"});
+    auto themed = [&box]() {
+      const fs::path home = FreshHome(box, "r6-themed-config");
+      const fs::path config = home / ".config" / "crescent";
+      Write(config / "settings.toml", "[appearance]\n");
+      for (const char* id : {"alpha", "beta", "gamma"}) Write(config / "themes" / id / "crescent.toml", std::string("name = \"") + id + "\"\nbase = \"afterglow\"\n");
+      return home;
+    };
+    Sweep(box, "config check with several themes", themed, {"config", "check"});
+  }
+}
+
+
+// ---- Review round 6 ----
+
+void Round6(const Sandbox& box) {
+  g_section = "review round 6";
+  const bool root = geteuid() == 0;
+
+  // 1. The program's own place cannot be resolved: nothing is classified, no remove line.
+  {
+    const fs::path defaults = CopyApp(box, "r6-place");
+    const fs::path exe = defaults.parent_path().parent_path() / "MacOS" / "crescent";
+    Write(exe, "#!/bin/sh\n");
+    const fs::path home = FreshHome(box, "r6-place");
+    CheckCode(RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string()).code, 0, "1: install from the copy");
+    {
+      for (const char* verb : {"status", "remove", "install"}) {
+        Result result = RunFaulty(box, home, {"skills", verb, "--agent", "claude", "--json"}, FailNth("realpath", "", 1, EIO), "", exe.string());
+        CheckCode(result.code, 1, std::string("1: ") + verb + " with a realpath that fails");
+        CheckHas(result.out, "cannot be resolved", std::string("1: ") + verb + " says why");
+        CheckNo(result.out, "rm '", std::string("1: ") + verb + " gives no remove line");
+        CheckNo(result.out, "\"remove\":", std::string("1: ") + verb + " lists no old link");
+      }
+    }
+    if (!root) {
+      // For real: Contents cannot be searched, so the program's own path does not resolve.
+      fs::permissions(defaults.parent_path().parent_path(), fs::perms::owner_read);
+      for (const char* verb : {"status", "remove"}) {
+        Result result = RunFaulty(box, home, {"skills", verb, "--agent", "claude", "--json"}, nullptr, "", exe.string());
+        CheckCode(result.code, 1, std::string("1: ") + verb + " with a Contents that cannot be searched");
+        CheckNo(result.out, "rm '", std::string("1: ") + verb + " gives no remove line (real)");
+      }
+      fs::create_directories(home / ".config" / "crescent");
+      Result config = RunFaulty(box, home, {"config", "check"}, nullptr, "", exe.string());
+      CheckCode(config.code, 1, "1: config check too");
+      CheckNo(config.out, "All config files loaded", "1: and does not say all is well");
+      Allow(defaults.parent_path().parent_path());
+    }
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "1: the links were left");
+    CheckEq(std::to_string(RunFaulty(box, home, {"skills", "status", "--agent", "claude"}, nullptr, "", exe.string()).code), "0", "1: and with nothing wrong status is clean");
+  }
+
+  // 2. Names that are not valid UTF-8 never share a remove line.
+  {
+    // The escape itself.
+    Check(crescent::fs::ValidUtf8("plain") && crescent::fs::ValidUtf8("caf\xc3\xa9") && !crescent::fs::ValidUtf8("bad\xff") && !crescent::fs::ValidUtf8("\xc0\xaf") && !crescent::fs::ValidUtf8("\xed\xa0\x80") && !crescent::fs::ValidUtf8("\xf4\x90\x80\x80"), "2: which text is valid UTF-8");
+    CheckEq(crescent::fs::DisplayName("caf\xc3\xa9"), "caf\xc3\xa9", "2: valid text is shown as it is");
+    CheckEq(crescent::fs::DisplayName("bad\xff"), "bad\\xff", "2: a bad byte is written \\xNN");
+    CheckEq(crescent::fs::DisplayName("bad\xfe"), "bad\\xfe", "2: another is another");
+    CheckEq(crescent::fs::DisplayName("caf\xc3\xa9\xff"), "caf\xc3\xa9\\xff", "2: valid sequences next to a bad byte stay");
+
+    // How an old link with such a name is reported (macOS refuses to make such a name, so this is checked on the report itself).
+    const std::string tail = "/Contents/Resources/defaults/agents/skills/";
+    const cli::OldLink first_link = cli::MakeOldLink("bad\xff", "/home/u/.claude/skills", "/x" + tail + "bad\xff");
+    const cli::OldLink second_link = cli::MakeOldLink("bad\xfe", "/home/u/.claude/skills", "/x" + tail + "bad\xfe");
+    const cli::OldLink plain_link = cli::MakeOldLink("retired", "/home/u/.claude/skills", "/x" + tail + "retired");
+    Check(first_link.not_utf8 && second_link.not_utf8 && !plain_link.not_utf8, "2: which names are flagged");
+    const std::string first_json = cli::OldLinkJson(first_link), second_json = cli::OldLinkJson(second_link), plain_json = cli::OldLinkJson(plain_link);
+    Check(first_json != second_json, "2: two different names are two different entries");
+    for (const std::string* json : {&first_json, &second_json}) {
+      const config::Value entry = Json(*json, "an old link");
+      Check(entry.GetBool({"nameNotUtf8"}) == true && !entry.GetString({"remove"}), "2: flagged, and no remove line");
+      CheckNo(*json, "rm '", "2: no rm in the JSON");
+      CheckNo(*json, "\\ufffd", "2: no U+FFFD");
+    }
+    CheckHas(first_json, "bad\\\\xff", "2: the first byte is written out");
+    CheckHas(second_json, "bad\\\\xfe", "2: so is the second");
+    CheckHas(plain_json, "rm '/home/u/.claude/skills/retired'", "2: a valid name keeps its remove line");
+    CheckNo(cli::OldLinkText(first_link), "rm '", "2: no rm in the text");
+    CheckHas(cli::OldLinkText(first_link), "bad\\xff", "2: the text shows the bytes");
+    CheckHas(cli::OldLinkText(plain_link), "rm '", "2: the text of a valid one");
+
+    const fs::path home = FreshHome(box, "r6-utf8");
+    const fs::path skills = home / ".claude" / "skills";
+    fs::create_directories(skills);
+    const std::string head = "/gone/Crescent.app/Contents/Resources/defaults/agents/skills/";
+    // The targets may be anything on any system; the names may not be on macOS (the file system refuses them).
+    auto link = [&](const std::string& target, const std::string& name) { return symlink(target.c_str(), (skills / name).c_str()) == 0; };
+    Check(link("/gone\xff" + head.substr(5) + "retired", "retired"), "2: a link whose target holds a bad byte");
+    Check(link("/gone\xfe" + head.substr(5) + "retired2", "retired2"), "2: another");
+    const std::string first = std::string("bad\xff"), second = std::string("bad\xfe");
+    const bool names_allowed = link(head + first, first) && link(head + second, second);
+    if (!names_allowed) std::fprintf(stderr, "note: this file system refuses names that are not UTF-8, so finding 2 was checked through targets and the escape only\n");
+    for (const char* verb : {"status", "remove", "install"}) {
+      Result result = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+      const config::Value document = Json(result.out, verb);
+      const config::Value* links = AgentNamed(document, "claude") ? AgentNamed(document, "claude")->Get({"oldLinks"}) : nullptr;
+      const size_t want = names_allowed ? 4 : 2;
+      Check(links && links->size() == want, std::string("2: ") + verb + " lists the old links");
+      std::set<std::string> shown, targets;
+      for (size_t i = 0; links && i < links->size(); ++i) {
+        const config::Value& entry = links->item(i);
+        const std::string name = entry.GetString({"name"}).value_or("");
+        shown.insert(name);
+        targets.insert(entry.GetString({"target"}).value_or(""));
+        if (name.rfind("retired", 0) == 0) {
+          Check(entry.GetBool({"nameNotUtf8"}) == false && entry.GetBool({"targetNotUtf8"}) == true, std::string("2: ") + verb + ": flags of " + name);
+          Check(entry.GetString({"remove"}) && Has(*entry.GetString({"remove"}), "rm '"), std::string("2: ") + verb + ": a valid name keeps its remove line");
+        } else {
+          Check(entry.GetBool({"nameNotUtf8"}) == true, std::string("2: ") + verb + ": the flag for " + name);
+          Check(!entry.GetString({"remove"}), std::string("2: ") + verb + ": no remove line (null) for " + name);
+        }
+      }
+      CheckEq(std::to_string(shown.size()), std::to_string(want), std::string("2: ") + verb + ": every name is shown differently");
+      CheckEq(std::to_string(targets.size()), std::to_string(want), std::string("2: ") + verb + ": and every target");
+      CheckHas(result.out, "/gone\\\\xff/", std::string("2: ") + verb + " shows the first target byte-escaped (in JSON)");
+      CheckHas(result.out, "/gone\\\\xfe/", std::string("2: ") + verb + " shows the second");
+      CheckNo(result.out, "\\ufffd", std::string("2: ") + verb + " never folds bytes into U+FFFD");
+      if (names_allowed) {
+        CheckHas(result.out, "bad\\\\xff", std::string("2: ") + verb + " shows the first name byte-escaped");
+        CheckHas(result.out, "bad\\\\xfe", std::string("2: ") + verb + " shows the second");
+      }
+    }
+    Result text = RunAt(box, home, {"skills", "status", "--agent", "claude"});
+    CheckEq(std::to_string(CountOf(text.out, "rm '")), "2", "2: the text gives a remove line for each valid name only");
+    if (names_allowed) {
+      CheckHas(text.out, "no remove line is given", "2: and says why for the others");
+      Check(fs::is_symlink(skills / first) && fs::is_symlink(skills / second), "2: nothing was removed");
+    }
+  }
+
+  // 3. Theme discovery keeps its errors.
+  {
+    const fs::path home = FreshHome(box, "r6-themes");
+    const fs::path config = home / "cfg";
+    Write(config / "settings.toml", "[appearance]\n");
+    // No themes folder at all: that is "no themes", and a failed look at it is not.
+    CheckCode(RunAt(box, home, {"config", "check", "--dir", config.string()}).code, 0, "3: no themes folder is fine");
+    Result lstat = RunFaulty(box, home, {"config", "check", "--dir", config.string()}, FailNth("lstat", "/cfg/themes", 1, EIO));
+    CheckCode(lstat.code, 1, "3: the look at a missing themes folder fails");
+    CheckHas(lstat.out, "your themes folder can't be read", "3: says so");
+    CheckNo(lstat.out, "All config files loaded", "3: and does not say all is well");
+    // A listing that fails later, whatever the errno (ENOENT must not read as "not there").
+    for (const char* id : {"alpha", "beta", "gamma"}) Write(config / "themes" / id / "crescent.toml", std::string("name = \"") + id + "\"\nbase = \"afterglow\"\n");
+    for (int code : {EIO, ENOENT, ENOTDIR}) {
+      Result later = RunFaulty(box, home, {"config", "check", "--dir", config.string()}, FailNth("readdir", "/cfg/themes", 2, code));
+      CheckCode(later.code, 1, "3: a readdir of the themes folder that fails on its second entry (" + ErrnoName(code) + ")");
+      CheckHas(later.out, "your themes folder can't be read", "3: says so (" + ErrnoName(code) + ")");
+      CheckNo(later.out, "All config files loaded", "3: and does not say all is well (" + ErrnoName(code) + ")");
+    }
+    Result opening = RunFaulty(box, home, {"config", "check", "--dir", config.string()}, FailNth("opendir", "/cfg/themes", 1, ENOENT));
+    CheckCode(opening.code, 0, "3: a themes folder that is not there when it is opened is still just absent");
+  }
+
+  // 4. An unsearchable skills folder gives the state unknown, not yours.
+  if (!root) {
+    const fs::path home = FreshHome(box, "r6-unknown");
+    CheckCode(RunAt(box, home, {"skills", "install", "--agent", "claude"}).code, 0, "4: install");
+    const fs::path skills = home / ".claude" / "skills";
+    fs::permissions(skills, fs::perms::owner_read);
+    for (const char* verb : {"status", "install", "remove"}) {
+      Result result = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+      CheckCode(result.code, 1, std::string("4: ") + verb);
+      const config::Value document = Json(result.out, verb);
+      for (const char* name : {"crescent", "crescent-make-theme"}) {
+        CheckEq(StateOf(document, "claude", name), "unknown", std::string("4: ") + verb + ": the state of " + name);
+        const config::Value* skill = SkillOf(AgentNamed(document, "claude"), name);
+        Check(skill && skill->GetString({"error"}), std::string("4: ") + verb + ": " + name + " has the reason");
+        if (std::string(verb) != "status") CheckEq(ActionOf(document, "claude", name), "left_alone", std::string("4: ") + verb + ": no action on " + name);
+      }
+      CheckNo(result.out, "\"state\": \"yours\"", std::string("4: ") + verb + " has no yours");
+    }
+    Allow(skills);
+    CheckEq(std::to_string(LinksIn(skills)), "2", "4: the links were left");
+  }
+
+  // 5. A file-system problem shows in the text and in the summary, and whether the folder exists can be unknown.
+  {
+    const fs::path home = FreshHome(box, "r6-text");
+    const fs::path config = home / "cfg";
+    Write(config / "settings.toml", "[appearance]\n");
+    Result access = RunFaulty(box, home, {"config", "check", "--dir", config.string()}, FailNth("access", "/cfg/settings.toml", 1, EIO));
+    CheckCode(access.code, 1, "5: an access of settings.toml that fails");
+    CheckHas(access.out, "could not be checked for writing", "5: the text says so");
+    CheckHas(access.out, "Could not be checked", "5: in its own section");
+    CheckNo(access.out, "All config files loaded", "5: and not that all is well");
+    const config::Value access_json = Json(RunFaulty(box, home, {"config", "check", "--dir", config.string(), "--json"}, FailNth("access", "/cfg/settings.toml", 1, EIO)).out, "access");
+    CheckEq(access_json.GetString({"summary", "kind"}).value_or(""), "problem", "5: the summary is a problem");
+    Result defaults = RunFaulty(box, home, {"config", "check", "--dir", config.string()}, FailNth("stat", "/defaults", 1, EIO));
+    CheckCode(defaults.code, 1, "5: a stat of the defaults folder that fails");
+    CheckHas(defaults.out, "cannot be looked at", "5: the text says so");
+    CheckNo(defaults.out, "All config files loaded", "5: and not that all is well");
+    if (!root) {
+      const fs::path blocked = home / "blocked";
+      fs::create_directories(blocked);
+      fs::permissions(blocked, fs::perms::none);
+      Result unknown = RunAt(box, home, {"config", "check", "--dir", (blocked / "cfg").string(), "--json"});
+      fs::permissions(blocked, fs::perms::owner_all);
+      CheckCode(unknown.code, 3, "5: a config folder under a parent that cannot be searched");
+      const config::Value document = Json(unknown.out, "unknown");
+      Check(document.Get({"status", "folderExists"}) == nullptr && Has(unknown.out, "\"folderExists\": null"), "5: folderExists is null (unknown), not true or false");
+      fs::permissions(blocked, fs::perms::none);
+      Result text = RunAt(box, home, {"config", "check", "--dir", (blocked / "cfg").string()});
+      fs::permissions(blocked, fs::perms::owner_all);
+      CheckHas(text.out, "could not be found out", "5: the text says that it is unknown");
+      CheckNo(text.out, "does not exist yet", "5: and not that it does not exist");
+      fs::create_directories(blocked);
+      Check(RunAt(box, home, {"config", "check", "--dir", (home / "never" / "cfg").string(), "--json"}).out.find("\"folderExists\": false") != std::string::npos, "5: a folder that is not there is false");
+    }
+  }
+
+  // 6. Only "this system has no link modes" may be ignored when a link's mode is set.
+  {
+    fs::path home = FreshHome(box, "r6-chmod");
+    fs::create_directories(home / ".claude" / "skills");
+    Result failed = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, FailNth("chmod", ".claude/skills/crescent", 1, EIO));
+    CheckCode(failed.code, 1, "6: a chmod of a new link that fails with EIO");
+    CheckHas(failed.out, "mode could not be set", "6: says so");
+    Check(!fs::is_symlink(home / ".claude" / "skills" / "crescent"), "6: and that new link is removed");
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme"), "6: the other one is fine");
+    home = FreshHome(box, "r6-chmod-unsupported");
+    fs::create_directories(home / ".claude" / "skills");
+    // An old (or Linux) system that says it has no link modes: not a failure.
+    Result unsupported = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, [](const std::string& op, const std::string&) { return op == "chmod" ? 0 : 0; });
+    CheckCode(unsupported.code, 0, "6: nothing failing");
+  }
+}
+
+void Round7(const Sandbox& box) {
+  g_section = "review round 7";
+  const std::string tail = "/Contents/Resources/defaults/agents/skills/";
+
+  // 1. A name with a terminal control character is never given a remove line: shown, a backspace could make it look like another file.
+  {
+    Check(crescent::fs::HasControl("noteX\bs") && crescent::fs::HasControl("a\x1b[2Kb") && crescent::fs::HasControl("x\xc2\x9by") && crescent::fs::HasControl("x\xe2\x80\xaey") && !crescent::fs::HasControl("caf\xc3\xa9"), "1: which text holds a control");
+    CheckEq(crescent::fs::ShownName("noteX\bs"), "noteX\\x08s", "1: a backspace is shown escaped");
+    CheckEq(crescent::fs::ShownName("a\\b\bc"), "a\\\\b\\x08c", "1: with a control, a backslash is doubled so two names never look the same");
+    CheckEq(crescent::fs::ShownName("plain\\name"), "plain\\name", "1: without one, the name is shown as it is");
+    const cli::OldLink link = cli::MakeOldLink("noteX\bs", "/home/u/.claude/skills", "/x" + tail + "noteX\bs");
+    Check(link.has_control && !link.not_utf8, "1: flagged as holding a control, not as bad UTF-8");
+    const config::Value entry = Json(cli::OldLinkJson(link), "an old link with a backspace");
+    Check(entry.GetBool({"nameHasControl"}) == true && !entry.GetString({"remove"}), "1: JSON says so and gives no remove line");
+    const std::string text = cli::OldLinkText(link);
+    CheckNo(text, "rm '", "1: the text gives no remove line");
+    CheckNo(text, "\b", "1: and prints no raw backspace");
+    CheckHas(text, "noteX\\x08s", "1: it shows the escaped name");
+    CheckHas(cli::OldLinkJson(cli::MakeOldLink("retired", "/home/u/.claude/skills", "/x" + tail + "retired")), "\"nameHasControl\": false", "1: a plain name is not flagged");
+
+    // On the real file system: a link named with a backspace beside a person's own file "notes".
+    const fs::path home = FreshHome(box, "r7-backspace");
+    const fs::path skills = home / ".claude" / "skills";
+    fs::create_directories(skills);
+    Write(skills / "notes", "mine\n");
+    const std::string odd = "noteX\bs";
+    std::error_code ec;
+    fs::create_symlink(box.root / ("Old7.app" + tail + odd), skills / odd, ec);
+    Check(!ec, "1: a link named with a backspace can be made here");
+    if (!ec) {
+      for (const char* verb : {"status", "remove"}) {
+        Result text_run = RunAt(box, home, {"skills", verb, "--agent", "claude"});
+        CheckNo(text_run.out, "rm '", std::string("1: ") + verb + " gives no remove line for it");
+        CheckNo(text_run.out, "\b", std::string("1: ") + verb + " prints no raw backspace");
+        Result json_run = RunAt(box, home, {"skills", verb, "--agent", "claude", "--json"});
+        const config::Value parsed = Json(json_run.out, verb);  // kept alive: the pointers below point into it
+        const config::Value* old = OldLinkNamed(AgentNamed(parsed, "claude"), odd);
+        Check(old != nullptr && !old->GetString({"remove"}), std::string("1: ") + verb + " lists it with no remove line");
+      }
+      Check(fs::is_symlink(skills / odd) && fs::is_regular_file(skills / "notes"), "1: both are left alone");
+    }
+  }
+
+  // 1b. A shipped skill whose name holds a control character fails discovery: it could print a convincing remove line of its own.
+  {
+    const fs::path app = MakeApp(box, "Ctl7.app");
+    const std::string sneaky = "test\n      to remove it yourself: rm 'notes'\nend";
+    fs::create_directories(app / "agents" / "skills" / sneaky);
+    Write(app / "agents" / "skills" / sneaky / "SKILL.md", "---\nname: x\ndescription: x\n---\n");
+    const fs::path home = FreshHome(box, "r7-sneaky");
+    fs::create_directories(home / ".claude" / "skills");
+    for (const char* verb : {"status", "install"}) {
+      Result text_run = RunApp(box, home, app, {"skills", verb, "--agent", "claude"});
+      CheckCode(text_run.code, 1, std::string("1b: ") + verb + " stops");
+      CheckNo(text_run.out + text_run.err, "rm 'notes'", std::string("1b: ") + verb + " prints no remove line from the name");
+      CheckNo(text_run.out + text_run.err, "\n      to remove", std::string("1b: ") + verb + " starts no line from the name");
+    }
+    Check(fs::is_empty(home / ".claude" / "skills"), "1b: nothing was linked");
+  }
+
+  // 1c. JSON escapes DEL, C1 controls and bidirectional marks as \uXXXX: decoded the same, but never raw beside a remove line.
+  {
+    const fs::path home = FreshHome(box, "r7-bidi");
+    const fs::path skills = home / ".claude" / "skills";
+    fs::create_directories(skills);
+    const std::string target = (box.root / ("Old\xe2\x80\xae.app" + tail + "regular")).string();
+    fs::create_symlink(target, skills / "regular");
+    Result json_run = RunAt(box, home, {"skills", "status", "--agent", "claude", "--json"});
+    CheckNo(json_run.out, "\xe2\x80\xae", "1c: no raw U+202E in the JSON");
+    CheckHas(json_run.out, "\\u202e", "1c: it is written \\u202e");
+    const config::Value parsed = Json(json_run.out, "status");
+    const config::Value* old = OldLinkNamed(AgentNamed(parsed, "claude"), "regular");
+    Check(old != nullptr && old->GetString({"target"}).value_or("") == target, "1c: the decoded target is the real one");
+    for (const char* sample : {"a\x7f" "b", "a\xc2\x85" "b", "a\xe2\x81\xa6" "b"}) {
+      const std::string json = cli::OldLinkJson(cli::MakeOldLink("x", "/h", std::string("/") + sample + tail + "x"));
+      CheckNo(json, std::string(sample).substr(1, std::string(sample).size() - 2), "1c: no raw control in the JSON");
+    }
+  }
+
+  // 1d. Invisible characters (zero-width, default-ignorable, line separators, the Arabic letter mark) count too; quotes and backslashes get no JSON remove line.
+  {
+    for (const char* name : {"a\xe2\x80\x8b" "b", "a\xd8\x9c" "b", "a\xe2\x80\xa8" "b", "a\xef\xbb\xbf" "b", "a\xc2\xad" "b", "a\xf3\xa0\x80\x81" "b", "a\xef\xb8\x8f" "b"}) {
+      Check(crescent::fs::HasControl(name), std::string("1d: an invisible character is flagged: ") + crescent::fs::ShownName(name));
+      const cli::OldLink link = cli::MakeOldLink(name, "/home/u/.claude/skills", "/x" + tail + name);
+      const std::string json = cli::OldLinkJson(link);
+      Check(link.has_control && !Json(json, "old link").GetString({"remove"}), "1d: and gets no remove line");
+      CheckNo(cli::OldLinkText(link), "rm '", "1d: in the text either");
+      CheckNo(json, std::string(name).substr(1, std::string(name).size() - 2), "1d: the JSON never holds it raw");
+    }
+    CheckHas(cli::OldLinkJson(cli::MakeOldLink("x", "/h", "/a\xe2\x80\x8b" "b" + tail + "x")), "\\u200b", "1d: U+200B is written \\u200b");
+    CheckHas(cli::OldLinkJson(cli::MakeOldLink("x", "/h", "/a\xf3\xa0\x80\x81" "b" + tail + "x")), "\\udb40\\udc01", "1d: a tag character is written as a surrogate pair");
+    for (const char* plain : {"caf\xc3\xa9", "Caf\xc3\xa9 Notes", "\xe6\x97\xa5\xe6\x9c\xac", "notes (old)"}) {
+      Check(!crescent::fs::HasControl(plain), std::string("1d: an ordinary name is not flagged: ") + plain);
+      CheckEq(crescent::fs::ShownName(plain), plain, "1d: and is shown as it is");
+      const config::Value entry = Json(cli::OldLinkJson(cli::MakeOldLink(plain, "/home/u/.claude/skills", "/x" + tail + plain)), "plain old link");
+      Check(entry.GetString({"remove"}).has_value(), std::string("1d: and keeps its remove line: ") + plain);
+    }
+    for (const char* name : {"memo\"draft", "back\\slash"}) {
+      const cli::OldLink link = cli::MakeOldLink(name, "/home/u/.claude/skills", "/x" + tail + name);
+      Check(!Json(cli::OldLinkJson(link), "quoted").GetString({"remove"}), std::string("1d: no JSON remove line when the path needs JSON escapes: ") + name);
+      CheckHas(cli::OldLinkText(link), "rm '", std::string("1d: the text, which is not escaped, still gives one: ") + name);
+    }
+  }
+
+  // 2b. In an app, Contents/Resources must be a real folder as well.
+  {
+    const fs::path app = box.root / "r7-res.app";
+    std::error_code ec;
+    fs::remove_all(app, ec);
+    fs::create_directories(app / "Contents" / "Other");
+    fs::copy(box.defaults, app / "Contents" / "Other" / "defaults", fs::copy_options::recursive, ec);
+    fs::create_symlink(app / "Contents" / "Other", app / "Contents" / "Resources");
+    const fs::path defaults = app / "Contents" / "Resources" / "defaults";
+    const fs::path home = FreshHome(box, "r7-res");
+    fs::create_directories(home / ".claude" / "skills");
+    fs::create_symlink(defaults / "agents" / "skills" / "crescent", home / ".claude" / "skills" / "crescent");
+    Result status = RunApp(box, home, defaults, {"skills", "status", "--agent", "claude", "--json"});
+    CheckCode(status.code, 1, "2b: a linked Resources stops status");
+    CheckNo(status.out, "rm '", "2b: and offers no remove line");
+    CheckHas(status.out, "cannot be trusted", "2b: and says why");
+    Check(fs::is_symlink(home / ".claude" / "skills" / "crescent"), "2b: the link is left");
+  }
+
+  // 2. The shipped skills must be this app's own folders: a link from the defaults folder down is refused before anything is classified.
+  {
+    const fs::path personal = box.root / "r7-personal";
+    fs::create_directories(personal / "skills" / "notes");
+    Write(personal / "skills" / "notes" / "SKILL.md", "---\nname: notes\ndescription: mine\n---\n");
+    struct Case { std::string what; fs::path defaults; };
+    std::vector<Case> cases;
+    {
+      const fs::path defaults = box.root / "r7-app-a" / "Contents" / "Resources" / "defaults";
+      fs::create_directories(defaults / "agents");
+      fs::create_symlink(personal / "skills", defaults / "agents" / "skills");
+      cases.push_back({"agents/skills is a link", defaults});
+    }
+    {
+      const fs::path defaults = box.root / "r7-app-b" / "Contents" / "Resources" / "defaults";
+      fs::create_directories(defaults);
+      fs::create_symlink(personal, defaults / "agents");
+      cases.push_back({"agents is a link", defaults});
+    }
+    for (const Case& c : cases) {
+      const fs::path home = FreshHome(box, "r7-linked-" + c.what.substr(0, 6));
+      fs::create_directories(home / ".claude" / "skills");
+      fs::create_symlink(c.defaults / "agents" / "skills" / "notes", home / ".claude" / "skills" / "notes");
+      for (const char* verb : {"status", "install", "remove"}) {
+        Result result = RunApp(box, home, c.defaults, {"skills", verb, "--agent", "claude", "--json"});
+        CheckCode(result.code, 1, "2: " + c.what + ": " + verb + " fails");
+        CheckNo(result.out, "rm '", "2: " + c.what + ": " + verb + " gives no remove line");
+        CheckHas(result.out, "cannot be trusted", "2: " + c.what + ": " + verb + " says why");
+      }
+      Check(fs::is_symlink(home / ".claude" / "skills" / "notes"), "2: " + c.what + ": the person's link is left");
+    }
+  }
+
+  // 3. A file in place of a parent (~/.config a file): the config folder is not there, and folderExists says false.
+  {
+    const fs::path home = FreshHome(box, "r7-config-file");
+    Write(home / ".config", "not a folder\n");
+    Result result = RunAt(box, home, {"config", "check", "--json"});
+    CheckCode(result.code, 3, "3: no config folder");
+    Check(Json(result.out, "config check").GetBool({"status", "folderExists"}) == false, "3: folderExists is false, as the browser would say");
+    const fs::path file_home = FreshHome(box, "r7-config-is-file");
+    fs::create_directories(file_home / ".config");
+    Write(file_home / ".config" / "crescent", "a file\n");
+    Result file_result = RunAt(box, file_home, {"config", "check", "--json"});
+    Check(Json(file_result.out, "config check").GetBool({"status", "folderExists"}) == true, "3: a file at the folder's own place is still there");
+  }
+}
+
+void Issue374(const Sandbox& box) {
+  g_section = "issue 374";
+  // 1. A typed --dir path with a direction mark is printed escaped, in the JSON and the text.
+  {
+    const fs::path home = FreshHome(box, "i374-bidi");
+    const fs::path odd = home / "cfg\xe2\x80\xae" "gpj";
+    fs::create_directories(odd);
+    Write(odd / "settings.toml", "");
+    Result json_run = RunAt(box, home, {"config", "check", "--dir", odd.string(), "--json"});
+    CheckNo(json_run.out, "\xe2\x80\xae", "1: no raw U+202E in the JSON");
+    CheckHas(json_run.out, "\\u202e", "1: it is written \\u202e");
+    CheckEq(Json(json_run.out, "config check").GetString({"status", "folder"}).value_or(""), odd.string(), "1: decoded, the path is the real one");
+    Result text_run = RunAt(box, home, {"config", "check", "--dir", odd.string()});
+    CheckNo(text_run.out, "\xe2\x80\xae", "1: no raw U+202E in the text");
+    CheckHas(text_run.out, "cfg\\xe2\\x80\\xaegpj", "1: the text shows it escaped");
+    CheckCode(text_run.code, json_run.code, "1: the same exit code either way");
+  }
+  // 2. A file where a parent folder should be: the summary names it, and does not call the missing folder "not a folder".
+  {
+    const fs::path home = FreshHome(box, "i374-parent");
+    Write(home / ".config", "a file\n");
+    for (const bool json : {false, true}) {
+      std::vector<std::string> args = {"config", "check"};
+      if (json) args.push_back("--json");
+      Result result = RunAt(box, home, args);
+      CheckCode(result.code, 3, std::string("2: no folder") + (json ? " (json)" : ""));
+      CheckHas(result.out, "does not exist: " + (home / ".config").string() + " is a file, not a folder", std::string("2: the summary names the file in the way") + (json ? " (json)" : ""));
+      CheckNo(result.out, "crescent is not a folder", std::string("2: and does not call the folder a file") + (json ? " (json)" : ""));
+    }
+    const fs::path file_home = FreshHome(box, "i374-self");
+    fs::create_directories(file_home / ".config");
+    Write(file_home / ".config" / "crescent", "a file\n");
+    CheckHas(RunAt(box, file_home, {"config", "check"}).out, "crescent is not a folder", "2: a file at the folder's own place is still \"not a folder\"");
+  }
+  // 3. A newline in a typed path is escaped inside the line; it does not start a line of its own.
+  {
+    const fs::path home = FreshHome(box, "i374-newline");
+    const std::string odd = (home / "one\ntwo").string();
+    Result run = RunAt(box, home, {"config", "check", "--dir", odd});
+    CheckHas(run.out, "Config folder: " + (home / "one").string() + "\\x0atwo (from", "3: the newline is shown as \\x0a");
+    for (const std::string& line : Lines(run.out)) Check(line.rfind("two", 0) != 0, "3: no line starts with the rest of the path");
+  }
+  // 4. Emoji sequences are shown as emoji; the same characters on their own are escaped.
+  {
+    const fs::path home = FreshHome(box, "i374-emoji");
+    const std::string emoji = "Design \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb \xe2\x9d\xa4\xef\xb8\x8f 1\xef\xb8\x8f\xe2\x83\xa3 "
+                              "\xf0\x9f\x8f\xb4\xf3\xa0\x81\xa7\xf3\xa0\x81\xa2\xf3\xa0\x81\xb3\xf3\xa0\x81\xa3\xf3\xa0\x81\xb4\xf3\xa0\x81\xbf";
+    Result run = RunAt(box, home, {"config", "check", "--dir", (home / emoji).string()});
+    CheckHas(run.out, "Config folder: " + (home / emoji).string() + " (from", "4: 👩‍💻, ❤️, 1️⃣ and a subdivision flag are shown as they are");
+    const std::string lone = "a\xe2\x80\x8d" "b c\xef\xb8\x8f \xf0\x9f\x92\xbb\xe2\x80\x8d \xf3\xa0\x81\xa7\xf3\xa0\x81\xbf";
+    Result lone_run = RunAt(box, home, {"config", "check", "--dir", (home / lone).string()});
+    CheckHas(lone_run.out, "a\\xe2\\x80\\x8db c\\xef\\xb8\\x8f \xf0\x9f\x92\xbb\\xe2\\x80\\x8d \\xf3\\xa0\\x81\\xa7\\xf3\\xa0\\x81\\xbf (from",
+             "4: a joiner, a selector and tags outside an emoji sequence are escaped");
+  }
+}
+
+// PR 5 of docs/plans/v0.2/sync-phase-1.md: a config folder that holds the root marker (`.sync-marker`) and `config-backups/` checks clean. Neither name is a config file, a
+// theme or a problem, whatever is inside them (a copy of a file that does not parse, a folder a person put there, a marker that is not one), and nothing is changed.
+void SyncNames(const Sandbox& box) {
+  g_section = "sync names";
+  const fs::path folder = box.root / "sync-names";
+  Write(folder / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+  Write(folder / "links.toml", "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n");
+  Write(folder / "themes" / "harbor" / "crescent.toml", "name = \"Harbor\"\nbase = \"afterglow\"\n");
+  Write(folder / ".sync-marker", "0123456789abcdef0123456789abcdef 7\n");
+  Write(folder / "config-backups" / "settings.toml" / "20261213-101500-123" / "settings.toml", "[appearance\nnot toml at all\n");
+  Write(folder / "config-backups" / "settings.toml" / "20261213-101500-123-2" / "settings.toml", "[appearance]\ntab_size = \"large\"\n");
+  Write(folder / "config-backups" / "settings.toml" / "my own notes" / "keep.txt", "mine\n");
+  Write(folder / "config-backups" / "mods" / "reader" / "20261213-101500-124" / "reader" / "crescent-theme.js", "// a copy\n");
+  Write(folder / "config-backups" / "links.toml" / "20261213-101500-125" / "links.toml", "[[route]]\nsite = \n");
+  const std::map<std::string, std::string> before = Snapshot(folder);
+  for (const bool json : {true, false}) {
+    std::vector<std::string> args = {"config", "check", "--dir", folder.string()};
+    if (json) args.push_back("--json");
+    Result run = RunCli(box, args);
+    CheckCode(run.code, 0, std::string("a folder with both names checks clean") + (json ? " (json)" : ""));
+    if (!json) {
+      CheckHas(run.out, "All config files loaded", "and the result says so");
+      continue;
+    }
+    const config::Value document = Json(run.out, "config check --json");
+    Check(document.GetBool({"ok"}) == true && document.GetInteger({"exitCode"}) == 0, "ok, exit 0");
+    Check(At(document, {"problems"}) && At(document, {"problems"})->size() == 0, "no problems");
+    Check(document.GetInteger({"warningCount"}) == 0, "no warnings");
+    CheckEq(document.GetString({"summary", "kind"}).value_or(""), "all_loaded", "the summary's kind");
+    const config::Value* settings = FileNamed(document, "settings.toml");
+    Check(settings && settings->GetString({"state"}) == "ok", "settings.toml is ok, not the copy of it that does not parse");
+    const config::Value* harbor = ThemeNamed(document, "harbor");
+    Check(harbor && harbor->GetBool({"ok"}) == true, "the theme loaded");
+    // Nothing named config-backups, mods or reader is listed as a file or a theme.
+    CheckNo(run.out, "config-backups", "config-backups is not mentioned");
+    CheckNo(run.out, ".sync-marker", "the marker is not mentioned");
+  }
+  Check(before == Snapshot(folder), "nothing in the folder changed");
+  // The same folder with the two names taken out says the same.
+  const fs::path bare = box.root / "sync-names-bare";
+  Write(bare / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+  Write(bare / "links.toml", "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n");
+  Write(bare / "themes" / "harbor" / "crescent.toml", "name = \"Harbor\"\nbase = \"afterglow\"\n");
+  std::string with = RunCli(box, {"config", "check", "--dir", folder.string()}).out, without = RunCli(box, {"config", "check", "--dir", bare.string()}).out;
+  for (std::string* text : {&with, &without}) {
+    for (const fs::path& path : {bare, folder}) {  // the longer name first
+      const std::string name = path.string();
+      for (size_t at = text->find(name); at != std::string::npos; at = text->find(name)) text->replace(at, name.size(), "<folder>");
+    }
+  }
+  CheckEq(with, without, "the words are the same as for the folder without them");
+}
+
+void ShippedSkills(const Sandbox& box) {
+  g_section = "shipped skills";
+  const fs::path skills = box.defaults / "agents" / "skills";
+  for (const char* name : {"crescent", "crescent-make-theme"}) {
+    const fs::path folder = skills / name;
+    const std::string text = Read(folder / "SKILL.md");
+    Check(!text.empty(), std::string(name) + " has a SKILL.md");
+    const std::vector<std::string> lines = Lines(text);
+    Check(lines.size() > 4 && lines[0] == "---", std::string(name) + " starts with front matter");
+    size_t end = 1;
+    while (end < lines.size() && lines[end] != "---") ++end;
+    Check(end < lines.size(), std::string(name) + "'s front matter is closed");
+    std::string skill_name, description;
+    for (size_t i = 1; i < end && i < lines.size(); ++i) {
+      if (lines[i].rfind("name: ", 0) == 0) skill_name = lines[i].substr(6);
+      if (lines[i].rfind("description: ", 0) == 0) description = lines[i].substr(13);
+    }
+    CheckEq(skill_name, name, std::string(name) + "'s name is its folder's");
+    // The description is one double-quoted line (a colon and a space would end an unquoted YAML value), at most 1024 characters, and ends with its triggers.
+    Check(description.size() > 2 && description.front() == '"' && description.back() == '"', std::string(name) + "'s description is quoted");
+    if (description.size() > 2) description = description.substr(1, description.size() - 2);
+    Check(!description.empty() && description.size() <= 1024, std::string(name) + " has a description of at most 1024 characters");
+    CheckNo(description, "\"", std::string(name) + "'s description holds no quote");
+    const size_t triggers = description.rfind("Triggers:");
+    Check(triggers != std::string::npos && triggers > 20, std::string(name) + "'s description says what it does, then has a Triggers: list");
+    Check(triggers != std::string::npos && description.find('.', triggers) == description.size() - 1, std::string(name) + "'s description ends with the list");
+
+    // Every sibling guide is linked from the SKILL.md, and every link to a file there goes somewhere.
+    for (const std::string& entry : crescent::fs::ListEntries(folder.string()).names) {
+      if (entry == "SKILL.md" || entry.size() < 3 || entry.substr(entry.size() - 3) != ".md") continue;
+      Check(Has(text, "(" + entry + ")"), std::string(name) + " links " + entry);
+    }
+    for (const std::string& entry : crescent::fs::ListEntries(folder.string()).names) {
+      if (entry.size() < 3 || entry.substr(entry.size() - 3) != ".md") continue;
+      const std::string guide = Read(folder / entry);
+      for (const Block& block : CodeBlocks(guide)) CheckExample(block, std::string(name) + "/" + entry);
+    }
+  }
+
+  // BUILD.gn ships every file of the skills: one that is not listed is in the source and not in the app.
+  if (!build_gn.empty()) {
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(box.defaults / "agents", ec), end; !ec && it != end; it.increment(ec)) {
+      if (!it->is_regular_file()) continue;
+      const std::string relative = "defaults/" + fs::relative(it->path(), box.defaults).string();
+      Check(Has(build_gn, "\"" + relative + "\""), "BUILD.gn lists " + relative);
+    }
+  }
+
+  // The guides say what the code allows.
+  const std::string settings = Read(skills / "crescent" / "settings.md");
+  for (const config::SettingSpec& spec : config::AllSettings()) {
+    CheckHas(settings, "`" + config::SettingPath(spec) + "`", "settings.md names " + config::SettingPath(spec));
+    for (const char* word : spec.words) CheckHas(settings, std::string("\"") + word + "\"", "settings.md gives " + config::SettingPath(spec) + " = \"" + word + "\"");
+    for (size_t i = 0; spec.kind == config::SettingKind::kInteger && i < spec.numbers.size(); ++i) {
+      CheckHas(settings, std::to_string(spec.numbers[i]), "settings.md gives " + config::SettingPath(spec) + " = " + std::to_string(spec.numbers[i]));
+    }
+  }
+  // And every `section.key` it names is a setting.
+  for (size_t at = settings.find('`'); at != std::string::npos; at = settings.find('`', at + 1)) {
+    const size_t close = settings.find('`', at + 1);
+    if (close == std::string::npos) break;
+    const std::string span = settings.substr(at + 1, close - at - 1);
+    const size_t dot = span.find('.');
+    at = close;
+    if (dot == std::string::npos || span.find(' ') != std::string::npos) continue;
+    const std::string section = span.substr(0, dot);
+    if (section != "appearance" && section != "sidebar" && section != "peek" && section != "little_crescent" && section != "search" && section != "content_blocking" && section != "sync") continue;
+    Check(config::FindSetting(section, span.substr(dot + 1)) != nullptr, "settings.md names a setting that exists: " + span);
+  }
+  const std::string hooks = Read(skills / "crescent" / "hooks.md");
+  for (config::HookEvent event : config::kHookEvents) CheckHas(hooks, std::string("`") + config::HookEventName(event) + "`", std::string("hooks.md names the event ") + config::HookEventName(event));
+  const std::string themes = Read(skills / "crescent" / "themes.md") + Read(skills / "crescent-make-theme" / "SKILL.md");
+  for (const config::TokenSpec& token : config::ThemeTokenSpecs()) (void)token;
+  CheckHas(themes, "crescent config check", "the theme guides tell how to check a theme");
+  CheckHas(Read(skills / "crescent" / "SKILL.md"), "config-status.json", "the skill tells where the browser's own view is");
+  CheckHas(Read(skills / "crescent" / "SKILL.md"), "crescent config check", "the skill tells to check after every edit");
+  CheckHas(Read(skills / "crescent" / "SKILL.md"), ".bak.", "the skill tells to back up first");
+}
+
+// menus.toml (v0.2 step 3, PR 3.7): read with the entries of commands.jsonc, local/menus.toml laid over it, and each file says what is wrong with its own nodes.
+void MenusFiles(const Sandbox& box) {
+  g_section = "menus";
+  const fs::path folder = box.root / "menus-files";
+  Write(folder / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" } ] }\n");
+  Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.board]\ncommand = \"user.board\"\n[menu.tab.archive]\ntitle = \"Done\"\n");
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a good menus.toml");
+  const config::Value document = Json(ok.out, "menus");
+  const config::Value* menus = FileNamed(document, "menus.toml");
+  Check(menus && menus->GetString({"state"}) == "ok", "menus.toml is listed and ok");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings: a row may name an entry of commands.jsonc");
+  Check(FileNamed(document, "local/menus.toml") == nullptr, "a missing local/menus.toml is not listed");
+
+  // A row for an entry the browser does not run yet (a steps entry) is kept and says why the command bar leaves it out: it is not refused as "no such entry".
+  const std::string board_entry = "{ \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" }";
+  Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.board\", { \"wait_ms\": 100 }] } ] }\n");
+  Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.chain]\ncommand = \"user.chain\"\n");
+  Result waits = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckHas(waits.out, "menu.work.chain: user.chain is an entry the browser does not run yet", "a row for a steps entry says the browser does not run it");
+  Check(waits.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
+  Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + " ] }\n");
+
+  // A node that is wrong is a warning for that node, with the file named; the others still apply.
+  Write(folder / "menus.toml", "[menu.work]\n[menu.fine]\ntitle = \"Fine\"\n[menu.tab.done]\ntitle = \"Done\"\n");
+  Result warned = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad node is a warning");
+  CheckHas(warned.out, "menus.toml", "the file is named");
+  CheckHas(warned.out, "menu.work: needs a title", "a group with no title");
+  CheckHas(warned.out, "tab.done is not a command; a group of your own cannot be called tab", "a name that is reserved");
+  const config::Value warned_document = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "menus warned");
+  Check(warned_document.GetInteger({"warningCount"}) == 2, "two warnings");
+
+  // local/menus.toml is laid over the shared file by node. Each file is told about its own nodes only.
+  Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.board]\ncommand = \"user.board\"\n");
+  Write(folder / "local" / "menus.toml", "[menu.work.nope]\ncommand = \"user.nothing\"\n[menu.work.board]\ncommand = \"user.board\"\ntitle = \"Board here\"\n");
+  Result local = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(local.code, 0, "a local menus file");
+  const config::Value local_document = Json(local.out, "local menus");
+  const config::Value* local_file = FileNamed(local_document, "local/menus.toml");
+  Check(local_file && local_file->GetString({"state"}) == "ok", "local/menus.toml is listed once it exists");
+  Check(HasFileWarning(local_file, "menu.work.nope: command \"user.nothing\" is not a command or an entry of commands.jsonc"), "the local file is told about its own row");
+  Check(!HasFileWarning(FileNamed(local_document, "menus.toml"), "user.nothing") && FileWarnings(FileNamed(local_document, "menus.toml")).empty(), "the shared file is not");
+  Check(local_document.GetInteger({"warningCount"}) == 1, "one warning in all");
+  // A local row for an entry that only the local commands file defines is fine; the same row in the shared file would be too, as the entries are the combined ones.
+  Write(folder / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.localnote\", \"title\": \"Note\", \"url\": \"https://example.com/note\" } ] }\n");
+  Write(folder / "local" / "menus.toml", "[menu.work.note]\ncommand = \"user.localnote\"\n");
+  Result entry = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  Check(Json(entry.out, "local entry").GetInteger({"warningCount"}) == 0, "a local menus row may name an entry of local/commands.jsonc");
+  // Safe mode is the browser's: the program is the tool that fixes the folder, so it reads the folder whether CRESCENT_SAFE_MODE is set or not, and says what is wrong.
+  Write(folder / "local" / "menus.toml", "");
+  Write(folder / "menus.toml", "[menu.work]\n[menu.tab.archive]\ntitle = \"Done\"\n");
+  const Result safe_mode = RunWith(box, {"config", "check", "--json", "--dir", folder.string()}, {{"HOME", box.home.string()}, {"CRESCENT_SAFE_MODE", "1"}}, box.defaults.string());
+  CheckCode(safe_mode.code, 0, "config check with CRESCENT_SAFE_MODE=1");
+  const config::Value safe_document = Json(safe_mode.out, "menus in safe mode");
+  const config::Value* safe_menus = FileNamed(safe_document, "menus.toml");
+  Check(safe_menus && safe_menus->GetString({"state"}) == "ok" && HasFileWarning(safe_menus, "menu.work: needs a title"), "the menus are read and warned about, safe mode or not");
+  Check(safe_document.GetInteger({"warningCount"}) == 1, "one warning, the same as without the variable");
+  Check(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out == safe_mode.out, "and the same answer as without it");
+  // The overlay's problems are told too: a local key that is not "menu" never reaches the overlay, and a row for a command that is hidden is not shown.
+  Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.finish]\ncommand = \"tab.archive\"\n");
+  Write(folder / "local" / "menus.toml", "[mneu.work]\ntitle = \"x\"\n[menu.tab.archive]\nhidden = true\n");
+  const config::Value overlay_document = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "menus overlay");
+  const config::Value* overlay_local = FileNamed(overlay_document, "local/menus.toml");
+  const config::Value* overlay_shared = FileNamed(overlay_document, "menus.toml");
+  Check(overlay_local && HasFileWarning(overlay_local, "unknown key \"mneu\"; menus.toml has [menu...] tables only"), "a local typo of the key is the local file's");
+  // The row is the shared file's, and so is the warning about it, whichever file hides the command.
+  Check(overlay_shared && HasFileWarning(overlay_shared, "menu.work.finish: names tab.archive, which is hidden; the row is not shown") && overlay_local && !HasFileWarning(overlay_local, "menu.work.finish: names tab.archive, which is hidden; the row is not shown"),
+        "a row for a hidden command says it is not shown, in the file that has the row");
+  Check(overlay_document.GetInteger({"warningCount"}) == 2, "two warnings in all");
+  Write(folder / "local" / "menus.toml", "");
+  // A missing file: no menus, nothing to say.
+  const fs::path none = box.root / "menus-none";
+  Write(none / "settings.toml", "");
+  Result missing = RunCli(box, {"config", "check", "--json", "--dir", none.string()});
+  const config::Value missing_document = Json(missing.out, "no menus file");
+  const config::Value* missing_file = FileNamed(missing_document, "menus.toml");
+  Check(missing_file && missing_file->GetString({"state"}) == "missing" && missing_document.GetInteger({"warningCount"}) == 0, "no menus.toml of the person's: the shipped default alone, which says nothing");
+}
+
+void LocalFiles(const Sandbox& box) {
+  g_section = "local files";
+  const fs::path folder = box.root / "local-files";
+  Write(folder / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" } ] }\n");
+  Write(folder / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.localnote\"\n");
+  Write(folder / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.localnote\", \"title\": \"Note\", \"url\": \"https://example.com/note\" } ] }\n");
+  Write(folder / "local" / "paths.toml", "[paths]\nfinance = \"/Volumes/Work/Finance\"\nnotes = \"~/Documents/Notes\"\n");
+  Write(folder / "local" / "settings.toml", "[appearance]\ntab_size = \"huge\"\n");
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a local command and a paths file");
+  const config::Value document = Json(ok.out, "local files");
+  Check(document.GetInteger({"warningCount"}) == 0, "the local command satisfies the key");
+  const config::Value* paths = FileNamed(document, "local/paths.toml");
+  Check(paths && paths->GetString({"state"}) == "ok", "local/paths.toml loaded");
+  const config::Value* local_commands = FileNamed(document, "local/commands.jsonc");
+  Check(local_commands && local_commands->GetString({"state"}) == "ok", "local/commands.jsonc loaded");
+  Check(FileNamed(document, "local/settings.toml") == nullptr, "local/settings.toml is not a local file");
+
+  Write(folder / "local" / "paths.toml", "[paths]\nFinance = \"/tmp\"\n");
+  Result warned = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad place name is a warning");
+  const config::Value warned_document = Json(warned.out, "bad place");
+  const config::Value* bad_paths = FileNamed(warned_document, "local/paths.toml");
+  Check(bad_paths && bad_paths->Get({"warnings"}) && bad_paths->Get({"warnings"})->size() == 1, "the place warning is on local/paths.toml");
+  CheckHas(warned.out, "is not a name", "and it says the name is wrong");
+
+  Write(folder / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.localnote\", \"url\": \"https://example.com\" } ] }\n");
+  Result broken_entry = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckHas(broken_entry.out, "local/commands.jsonc", "the local file is named");
+  CheckHas(broken_entry.out, "needs a title", "its own entry is checked");
+
+  // The same id rules as the shared file, and the warning names the local file and the entry's place in it.
+  const fs::path ids = box.root / "local-ids";
+  Write(ids / "local" / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"team.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" },"
+        " { \"id\": \"crescent.unshipped\", \"title\": \"Nope\", \"url\": \"https://example.com/nope\" } ] }\n");
+  Result id_run = RunCli(box, {"config", "check", "--dir", ids.string()});
+  CheckHas(id_run.out, "local/commands.jsonc", "the local file is named for an id");
+  CheckHas(id_run.out, "entry 1: id \"team.board\" must start with \"user.\"", "team.board is entry 1 of the local file");
+  CheckHas(id_run.out, "entry 2: id \"crescent.unshipped\" starts with \"crescent.\"", "an undefined crescent. id is entry 2");
+
+  // A bad local replacement removes the shared id. A local value of the wrong shape does not.
+  const fs::path replaced = box.root / "local-replaced";
+  Write(replaced / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" } ] }\n");
+  Write(replaced / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.board\"\n");
+  Write(replaced / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"url\": \"https://example.com/board\" } ] }\n");
+  Result replaced_run = RunCli(box, {"config", "check", "--dir", replaced.string()});
+  CheckHas(replaced_run.out, "local/commands.jsonc", "the replacement's file is named");
+  CheckHas(replaced_run.out, "needs a title", "the local entry is checked");
+  CheckHas(replaced_run.out, "commands.jsonc has no entry \"user.board\"", "the shared id is not still usable");
+
+  const fs::path shape = box.root / "local-shape";
+  Write(shape / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" } ] }\n");
+  Write(shape / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.board\"\n");
+  Write(shape / "local" / "commands.jsonc", "{ \"commands\": {} }\n");
+  Result shape_run = RunCli(box, {"config", "check", "--dir", shape.string()});
+  CheckHas(shape_run.out, "\"commands\" must be a list", "the wrong shape is reported");
+  CheckNo(shape_run.out, "has no entry", "the shared id stays usable");
+
+  // 200 shared entries plus one new local entry is over the cap. Replacing one of the 200 is not.
+  const auto many = [](int n) {
+    std::string out = "{ \"commands\": [";
+    for (int i = 0; i < n; ++i) {
+      if (i != 0) out += ", ";
+      out += "{\"id\": \"user.e" + std::to_string(i) + "\", \"title\": \"T\", \"url\": \"https://example.com/" + std::to_string(i) + "\"}";
+    }
+    out += "] }\n";
+    return out;
+  };
+  const std::string cap_line = "only the first 200 entries are used; the other 1 are ignored";
+  const fs::path cap = box.root / "local-cap";
+  Write(cap / "commands.jsonc", many(200));
+  Write(cap / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.extra\", \"title\": \"Extra\", \"url\": \"https://example.com/extra\" } ] }\n");
+  Result cap_run = RunCli(box, {"config", "check", "--json", "--dir", cap.string()});
+  CheckCode(cap_run.code, 0, "the cap is a warning");
+  const config::Value cap_document = Json(cap_run.out, "local cap");
+  Check(cap_document.GetInteger({"warningCount"}) == 1, "200 shared plus 1 local is one warning");
+  CheckHas(cap_run.out, cap_line, "the combined list is what is capped");
+  Check(HasFileWarning(FileNamed(cap_document, "local/commands.jsonc"), cap_line), "the extra entry is in the local file");
+  Check(!HasFileWarning(FileNamed(cap_document, "commands.jsonc"), cap_line), "the shared file is still within the cap");
+  Write(cap / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.e0\", \"title\": \"Local\", \"url\": \"https://example.com/local\" } ] }\n");
+  Result replaced_cap = RunCli(box, {"config", "check", "--json", "--dir", cap.string()});
+  Check(Json(replaced_cap.out, "replaced cap").GetInteger({"warningCount"}) == 0, "replacing one of 200 does not add an entry");
+
+  // 201 shared entries, one of them replaced. The shared file alone is over the cap; the effective list's 201st entry is the local one.
+  const fs::path trimmed = box.root / "local-cap-trimmed";
+  Write(trimmed / "commands.jsonc", many(201));
+  Write(trimmed / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.e0\", \"title\": \"Local\", \"url\": \"https://example.com/local\" } ] }\n");
+  Result trimmed_run = RunCli(box, {"config", "check", "--json", "--dir", trimmed.string()});
+  const config::Value trimmed_document = Json(trimmed_run.out, "trimmed cap");
+  Check(HasFileWarning(FileNamed(trimmed_document, "local/commands.jsonc"), cap_line), "the effective list's extra entry is the local replacement");
+  Check(!HasFileWarning(FileNamed(trimmed_document, "commands.jsonc"), "only the first 200"), "the shared file's own cap does not stay");
+
+  // 201 shared entries plus one new local entry: the first entry past the cap is still in the shared file.
+  const fs::path shared_over = box.root / "local-cap-shared";
+  Write(shared_over / "commands.jsonc", many(201));
+  Write(shared_over / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.extra\", \"title\": \"Extra\", \"url\": \"https://example.com/extra\" } ] }\n");
+  Result shared_over_run = RunCli(box, {"config", "check", "--json", "--dir", shared_over.string()});
+  const config::Value shared_over_document = Json(shared_over_run.out, "shared over the cap");
+  Check(HasFileWarning(FileNamed(shared_over_document, "commands.jsonc"), "only the first 200"), "the entry over the cap is in the shared file");
+  Check(!HasFileWarning(FileNamed(shared_over_document, "local/commands.jsonc"), "only the first 200"), "the local file is not blamed for it");
+
+  // 201 shared entries plus a local entry with no title: the limit leaves the local entry out, and the local file still says what is wrong with it.
+  const fs::path wrong_past_cap = box.root / "local-cap-wrong";
+  Write(wrong_past_cap / "commands.jsonc", many(201));
+  Write(wrong_past_cap / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.extra\", \"url\": \"https://example.com/extra\" } ] }\n");
+  Result wrong_past_cap_run = RunCli(box, {"config", "check", "--json", "--dir", wrong_past_cap.string()});
+  const config::Value wrong_past_cap_document = Json(wrong_past_cap_run.out, "wrong entry past the cap");
+  Check(FileWarnings(FileNamed(wrong_past_cap_document, "local/commands.jsonc")) == std::vector<std::string>({"entry 1: needs a title"}),
+        "a local entry the limit leaves out still says it has no title, once");
+  Check(HasFileWarning(FileNamed(wrong_past_cap_document, "commands.jsonc"), "only the first 200") && !HasFileWarning(FileNamed(wrong_past_cap_document, "local/commands.jsonc"), "only the first 200"),
+        "and the limit is said by the shared file, which holds the first entry it leaves out");
+
+  // 201 entries that exist only in local/commands.jsonc. The missing shared file does not take the warning.
+  const fs::path local_only = box.root / "local-cap-only";
+  Write(local_only / "local" / "commands.jsonc", many(201));
+  Result local_only_run = RunCli(box, {"config", "check", "--json", "--dir", local_only.string()});
+  const config::Value local_only_document = Json(local_only_run.out, "local only cap");
+  Check(local_only_document.GetInteger({"warningCount"}) == 1, "201 local entries are one warning");
+  Check(HasFileWarning(FileNamed(local_only_document, "local/commands.jsonc"), cap_line), "the warning is on the local file");
+  const config::Value* missing_shared = FileNamed(local_only_document, "commands.jsonc");
+  Check(missing_shared && missing_shared->GetString({"state"}) == "missing" && !HasFileWarning(missing_shared, "only the first 200"), "the missing shared file has no cap warning");
+
+  // A step in one file may name an entry of the other, and what each file says is its own. These are read from each file's JSON, not from the whole output.
+  // (a) A local chain that names a shared page and opens a place this computer does not have: the place is still reported, on the local file.
+  const fs::path across = box.root / "local-chain-places";
+  Write(across / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com/page\" } ] }\n");
+  Write(across / "local" / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.c\", \"title\": \"C\", \"steps\": [\"user.page\", { \"open\": { \"path\": \"{path:missing}\" } }] } ] }\n");
+  const config::Value across_document = Json(RunCli(box, {"config", "check", "--json", "--dir", across.string()}).out, "chain places");
+  {
+    const config::Value* shared_file = FileNamed(across_document, "commands.jsonc");
+    const config::Value* local_file = FileNamed(across_document, "local/commands.jsonc");
+    Check(FileWarnings(shared_file).empty() && FileMoreWarnings(shared_file) == 0, "(a) the shared file has nothing to say");
+    const std::vector<std::string> lines = FileWarnings(local_file);
+    Check(lines.size() == 1 && lines[0] == "entry 1: choose a folder for `missing` on this computer" && FileMoreWarnings(local_file) == 0,
+          "(a) the local chain's missing place is reported once, on the local file: " + JoinLines(lines));
+    Check(across_document.GetInteger({"warningCount"}) == 1, "(a) and counted once");
+  }
+
+  // (b) 21 good local chains that name a shared page: no warning, and no count of warnings that were never said.
+  const fs::path twenty_one = box.root / "local-chains-21";
+  Write(twenty_one / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com/page\" } ] }\n");
+  {
+    std::string chains = "{ \"commands\": [";
+    for (int n = 0; n < 21; ++n) {
+      chains += std::string(n ? ", " : " ") + "{ \"id\": \"user.c" + std::to_string(n) + "\", \"title\": \"C\", \"steps\": [\"user.page\"] }";
+    }
+    Write(twenty_one / "local" / "commands.jsonc", chains + " ] }\n");
+    const config::Value document = Json(RunCli(box, {"config", "check", "--json", "--dir", twenty_one.string()}).out, "21 chains");
+    const config::Value* local_file = FileNamed(document, "local/commands.jsonc");
+    Check(FileWarnings(local_file).empty() && FileMoreWarnings(local_file) == 0 && FileMoreWarnings(FileNamed(document, "commands.jsonc")) == 0,
+          "(b) 21 good chains that name a shared page leave no warning and no moreWarnings: " + JoinLines(FileWarnings(local_file)));
+    Check(document.GetInteger({"warningCount"}) == 0, "(b) and no warning is counted");
+  }
+
+  // (c) 20 problems of the shared file's own do not hide a bad step in the local one, and each file's count is its own.
+  const fs::path noisy = box.root / "local-chain-noisy";
+  {
+    std::string shared_text = "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com/page\" }";
+    for (int n = 0; n < 22; ++n) shared_text += ", { \"id\": \"user.n" + std::to_string(n) + "\" }";
+    Write(noisy / "commands.jsonc", shared_text + " ] }\n");
+    Write(noisy / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.c\", \"title\": \"C\", \"steps\": [\"user.page\", \"no.such\"] } ] }\n");
+    const config::Value document = Json(RunCli(box, {"config", "check", "--json", "--dir", noisy.string()}).out, "noisy");
+    const config::Value* shared_file = FileNamed(document, "commands.jsonc");
+    const config::Value* local_file = FileNamed(document, "local/commands.jsonc");
+    Check(FileWarnings(shared_file).size() == 20 && FileMoreWarnings(shared_file) == 2, "(c) the shared file lists 20 and counts 2 more");
+    const std::vector<std::string> lines = FileWarnings(local_file);
+    Check(lines.size() == 1 && lines[0] == "entry 1: step 2 names no.such, which is not a command" && FileMoreWarnings(local_file) == 0,
+          "(c) the local file's bad step is listed, and is not counted in the shared file's 20: " + JoinLines(lines));
+    Check(document.GetInteger({"warningCount"}) == 23, "(c) 22 and 1 are 23");
+  }
+
+  // A shared chain that names an entry only the local file has is not refused, and a local chain that replaces the page it names makes the shared chain say so.
+  const fs::path crossed = box.root / "local-chain-crossed";
+  Write(crossed / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.c\", \"title\": \"C\", \"steps\": [\"user.mine\"] } ] }\n");
+  Write(crossed / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.mine\", \"title\": \"Mine\", \"url\": \"https://example.com/mine\" } ] }\n");
+  {
+    const config::Value document = Json(RunCli(box, {"config", "check", "--json", "--dir", crossed.string()}).out, "crossed");
+    Check(FileWarnings(FileNamed(document, "commands.jsonc")).empty() && FileWarnings(FileNamed(document, "local/commands.jsonc")).empty(),
+          "a shared chain that names a local page is not refused: " + JoinLines(FileWarnings(FileNamed(document, "commands.jsonc"))));
+    Write(crossed / "local" / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.mine\", \"title\": \"Mine\", \"steps\": [\"split.create\"] } ] }\n");
+    const config::Value nested = Json(RunCli(box, {"config", "check", "--json", "--dir", crossed.string()}).out, "crossed nested");
+    const std::vector<std::string> lines = FileWarnings(FileNamed(nested, "commands.jsonc"));
+    Check(lines.size() == 1 && lines[0] == "entry 1: step 1 names user.mine, which is a steps entry; a step cannot run another steps entry" && FileWarnings(FileNamed(nested, "local/commands.jsonc")).empty(),
+          "a shared chain whose page is replaced by a local chain says so, on the shared file: " + JoinLines(lines));
+  }
+
+  // keybindings.toml may name an entry that is not run yet. That is not an error: the check says the line is not used.
+  const fs::path inert = box.root / "keys-inert";
+  Write(inert / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com/page\" }, { \"id\": \"user.note\", \"title\": \"Note\", \"run\": [\"/bin/echo\"] } ] }\n");
+  Write(inert / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.page\"\n\"Mod+Alt+L\" = \"user.note\"\n\"Mod+Alt+M\" = \"user.nope\"\n");
+  {
+    Result run = RunCli(box, {"config", "check", "--json", "--dir", inert.string()});
+    CheckCode(run.code, 0, "a key that names an entry that is not run yet is not an error");
+    const std::vector<std::string> lines = FileWarnings(FileNamed(Json(run.out, "inert keys"), "keybindings.toml"));
+    Check(lines.size() == 2, "two lines say something: " + JoinLines(lines));
+    bool inert_line = false, no_entry = false, page_line = false;
+    for (const std::string& line : lines) {
+      inert_line = inert_line || (line.find("line 3") != std::string::npos && line.find("\"user.note\" is not a url entry") != std::string::npos && line.find("this line is not used") != std::string::npos);
+      no_entry = no_entry || (line.find("line 4") != std::string::npos && line.find("commands.jsonc has no entry \"user.nope\"") != std::string::npos);
+      page_line = page_line || line.find("line 2") != std::string::npos;
+    }
+    Check(inert_line && no_entry && !page_line, "the run entry's key is said not to be used, the missing entry is still missing, and the page entry's key is fine: " + JoinLines(lines));
+  }
+
+  // local/ is a link to a folder that is not there. The files under it are not "missing".
+  const fs::path dangling = box.root / "local-dangling";
+  std::error_code link_error;
+  fs::create_directories(dangling, link_error);
+  fs::create_directory_symlink(dangling / "missing-volume", dangling / "local", link_error);
+  Check(!link_error, "local/ can point at a folder that is not there");
+  Result dangling_run = RunCli(box, {"config", "check", "--json", "--dir", dangling.string()});
+  CheckCode(dangling_run.code, 1, "a dangling local/ is a problem");
+  CheckNo(dangling_run.out, "All config files loaded", "it does not read as healthy");
+  const config::Value dangling_document = Json(dangling_run.out, "dangling local");
+  CheckEq(dangling_document.GetString({"summary", "text"}).value_or(""), "local/commands.jsonc: cannot be read", "the summary names the local file");
+  const config::Value* dangling_commands = FileNamed(dangling_document, "local/commands.jsonc");
+  const config::Value* dangling_paths = FileNamed(dangling_document, "local/paths.toml");
+  Check(dangling_commands && dangling_commands->GetString({"state"}) == "unreadable", "local/commands.jsonc is unreadable");
+  Check(dangling_paths && dangling_paths->GetString({"state"}) == "unreadable", "local/paths.toml is unreadable");
+
+  const fs::path absent = box.root / "local-absent";
+  fs::create_directories(absent, link_error);
+  Result absent_run = RunCli(box, {"config", "check", "--json", "--dir", absent.string()});
+  CheckCode(absent_run.code, 0, "a config folder with no local/ is fine");
+  const config::Value absent_document = Json(absent_run.out, "no local folder");
+  Check(FileNamed(absent_document, "local/commands.jsonc") == nullptr, "a missing local/commands.jsonc is still not listed");
+  const config::Value* absent_paths = FileNamed(absent_document, "local/paths.toml");
+  Check(absent_paths && absent_paths->GetString({"state"}) == "missing", "local/paths.toml is missing when local/ was never made");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: crescent_cli_test <shipped defaults folder>\n");
+    return 2;
+  }
+  const Sandbox box = MakeSandbox(std::filesystem::absolute(argv[1]));
+  if (argc > 2) build_gn = Read(argv[2]);
+  if (argc > 3) g_binary = argv[3];
+  if (argc > 4) g_source_root = argv[4];
+  Routing(box);
+  ConfigCheck(box);
+  LocalFiles(box);
+  MenusFiles(box);
+  Skills(box);
+  OldLinks(box);
+  Changes(box);
+  WritesNothingElse(box);
+  RealProgram(box);
+  MoreErrors(box);
+  JsonUsage(box);
+  Folders(box);
+  Options(box);
+  Errors(box);
+  JsonFailures(box);
+  ShippedSkills(box);
+  Round4(box);
+  Round5(box);
+  Round6(box);
+  Round7(box);
+  Issue374(box);
+  SyncNames(box);
+  std::error_code ec;
+  std::filesystem::remove_all(box.root, ec);
+  if (build_gn.empty()) std::fprintf(stderr, "note: no BUILD.gn was given; its list of the skills was not checked\n");
+  std::printf("cli: %d checks, %d failures\n", g_checks, g_failures);
+  return g_failures ? 1 : 0;
+}

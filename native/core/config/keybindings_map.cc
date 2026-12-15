@@ -243,8 +243,8 @@ std::string GroupList() {
 }
 
 // One section's good lines, in the order they are written. `accepted` gets each of them as written; a line that repeats a key is not one.
-std::vector<KeyBinding> ReadSection(const Value& table, const std::string& section, Os os, std::span<const std::string> entry_ids, const Lines& lines,
-                                    Warnings& warnings, std::set<std::string>* accepted = nullptr) {
+std::vector<KeyBinding> ReadSection(const Value& table, const std::string& section, Os os, std::span<const std::string> entry_ids,
+                                    std::span<const std::string> inert_entry_ids, const Lines& lines, Warnings& warnings, std::set<std::string>* accepted = nullptr) {
   std::vector<KeyBinding> bindings;
   std::map<KeyChord, std::pair<std::string, size_t>> seen;  // chord -> how and where the line in use is written
   std::map<KeyChord, size_t> tried;                         // chord -> the first line that names it, good or not
@@ -323,6 +323,10 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
         usual = command->priority;
       } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
         binding.target = KeyTarget::kEntry;
+      } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
+        // The entry is there, and this version does not run it from a key. The line is read, says so, and binds nothing.
+        warnings.Add(line, Quoted(id) + " is not a url entry, and this version runs only a url entry from a key, so this line is not used");
+        continue;
       } else if (id.starts_with("user.") || id.starts_with("crescent.")) {
         warnings.Add(line, "commands.jsonc has no entry " + Quoted(id));
         continue;
@@ -509,18 +513,19 @@ const ShownKey* KeybindingsResolved::Shown(std::string_view id) const {
   return nullptr;
 }
 
-std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids) {
+std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids,
+                                              std::span<const std::string> inert_entry_ids) {
   std::set<std::string> accepted;
   internal::Layout layout;
   const ParseResult parsed = internal::ParseWithLayout(text, ParseOptions(), &layout);
   const Value* table = parsed.ok ? parsed.value.Find(section) : nullptr;
   if (!table || !table->IsTable()) return accepted;
   Warnings unused;
-  ReadSection(*table, std::string(section), os, entry_ids, Lines(text, layout), unused, &accepted);
+  ReadSection(*table, std::string(section), os, entry_ids, inert_entry_ids, Lines(text, layout), unused, &accepted);
   return accepted;
 }
 
-KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids) {
+KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids) {
   KeybindingsResolved out;
   internal::Layout layout;
   const ParseResult parsed = internal::ParseWithLayout(text, ParseOptions(), &layout);
@@ -586,7 +591,7 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
   for (const Section& section : sections) {
     const Value* table = root.Find(section.name);
     if (!table || !table->IsTable()) continue;
-    std::vector<KeyBinding> bindings = ReadSection(*table, std::string(section.name), section.os, entry_ids, lines, warnings);
+    std::vector<KeyBinding> bindings = ReadSection(*table, std::string(section.name), section.os, entry_ids, inert_entry_ids, lines, warnings);
     if (section.name == "all") {
       apply(std::move(bindings));
     } else if (section.name == own) {

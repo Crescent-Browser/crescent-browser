@@ -1,0 +1,10 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The file layer (moved from native/core/cli): every question to the file system has three answers (present, absent, error), and a fault hook for tests.
+# C++20, standard library and POSIX only. The command-line tool links it, and chromium/crescent/BUILD.gn builds the same source for the browser (fs_core).
+include(${CMAKE_CURRENT_SOURCE_DIR}/library.cmake)
+
+# What the browser's sync files added to it (the rest is tested through the command-line tool, `crescent_cli`).
+add_executable(crescent_fs_test ${CMAKE_CURRENT_SOURCE_DIR}/test/fs_test.cc)
+target_link_libraries(crescent_fs_test PRIVATE crescent_fs_core)
+target_compile_options(crescent_fs_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_fs COMMAND crescent_fs_test)

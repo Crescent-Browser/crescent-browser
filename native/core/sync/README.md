@@ -127,6 +127,18 @@ the journal past itself (the desktop's `history`, `purge` and `compact` actions;
 `DesktopHub` and `DesktopReplica` answer `themeRecords` with the view's theme records alone. It uses the config core (`native/core/config`) to check ids and that a theme's files parse, so this library links it
 (`../config/library.cmake` when the sync core is built on its own). `test/theme_sync_test.cc` (`sync_theme_smoke`) holds the plan's rules; `test/two_desktop_test.cc` runs two computers' folders around a real Hub.
 
+`record_sync.h` and `record_host.h` (also in `desktop_sources.txt`) hold everything in `theme_sync` and `theme_host` that does not know what a theme is: the records, the plan, the base, the marker, the memory, the passes, the
+quiet time, the retries and the standings, for a kind of record described as plain data (`RecordKind`: collection, prefix, actor, limits, which ids may travel, why a payload cannot). The theme names keep their
+signatures as thin calls into it (`ThemeRecordKind()` is the theme kind); a second kind needs only its own `RecordKind` and the code that makes a payload of what it keeps. `test/record_sync_test.cc` (`crescent_sync_record`,
+`sync_record_smoke`) runs the plan's table over a made-up kind (`zz.` rows in the `routes` collection with tiny limits), checks the root marker's rules
+(absent, another folder, an older generation; an unreadable marker plans nothing and forgets nothing), and holds `test/theme-memory.golden.json`, the bytes `WriteThemeMemory` has always written. (PR 4 compared the theme
+names with a copy of the code from before the lift on 20,000 seeded inputs; PR 5 deleted the copy and the comparison.)
+
+`config_link.h` (also in `desktop_sources.txt`) says whose vault a computer's config folder syncs with: `JudgeConfigLink(owner, party)` (same, same account on a new vault, another account or Hub, unreadable link),
+`AdoptedOwner` (the first account in use while theme sync is on, from what the theme memory says), and `PinToVault`. `DesktopHub` and `DesktopReplica` take an optional `"vault"` in the arguments of `command` and
+`themeRecords` and answer `WRONG_VAULT` to another vault's, before anything is queued or answered, so a pass planned for one vault never writes to another after the pairing changed. `test/config_link_test.cc`
+(`sync_config_link_smoke`) holds the rules (design: `docs/plans/v0.2/sync-phase-1.md`).
+
 `icon_sync.h` (also in `desktop_sources.txt`) is site icon sync (SPEC 6.12): the canonical page address and the page and image keys made from it, the shape of `icon.<img>` and `iconpage.<page>` records and how they
 are read (`IconRecordsFrom`), which `settings` puts a joined computer may send (`IconOpsAllowed`, used by `DesktopReplica`'s guard at queue and at send; it never allows a delete), the plan that writes only missing or
 broken mappings within the limits (`PlanIconPublish`: at most 256 ops and 124 KiB per command, 2048 pages, 1024 images, 3 MiB of pictures, the state's budget) and the Hub computer's clean-up (`PlanIconCleanup`: 7 days

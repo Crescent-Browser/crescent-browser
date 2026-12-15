@@ -46,6 +46,14 @@ The example file lists every setting with its allowed values.
 
 Made by [theme sync](themes.md#sync-your-themes): what a theme's folder held before sync replaced or removed it, the newest 10 of each theme.
 
+### config-backups/ and .sync-marker
+
+Two names Crescent keeps for itself, for syncing more of this folder than your themes. Nothing writes them in this version. `config-backups/<file or folder>/<date and time>/` will hold a copy of a file or an entry of `mods/` or `scripts/` before sync replaces or removes it (times are in UTC, the newest 10 of each). `.sync-marker` is a small file with a random id that says which folder this is, so that a copy of the folder restored from a backup is not mistaken for the one that was synced. Neither is a config file: Crescent never reads them as settings, never syncs them, and `crescent config check` does not report them. While `.sync-marker` is being written, Crescent makes a file named `.sync-marker.new-` and sixteen letters and digits beside it; a crash can leave one behind, and it is safe to delete. If you keep this folder in a dotfiles repository, you can leave both out of it.
+
+### Which account this folder syncs with
+
+When you sync (so far, [your themes](themes.md#sync-your-themes)), Crescent remembers on this computer which account's Hub the config folder syncs with: the first one that was in use while sync was on. That note is not kept in the config folder, so copying your dotfiles to another computer does not carry it. If another account's Hub is in use, sync pauses and **Settings > Account** asks whether to sync with it instead; moving adds to both sides and deletes nothing. `config-status.json` says `configSync.link` is `same`, `other`, `unknown` or `none`. Two copies of Crescent that keep separate data but share one config folder each keep their own note, so signed in to different accounts they can mix their themes through the folder: give each its own folder.
+
 ### links.toml
 
 Rules that send a link from another app to a Space you choose. The first rule that matches wins, and these come before the rules you add in **Settings > Links**.
@@ -56,11 +64,11 @@ site = "github.com"    # or: contains = "jira"
 space = "Work"         # the Space's name, as the sidebar shows it
 ```
 
-Add `profile = "Personal"` to use a rule in one Profile only. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration applies (see [Updates](#updates)).
+Add `profile = "Personal"` to use a rule in one Profile only. Add `id = "github-work"` to name a rule for syncing later: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 48 bytes. A rule without an id works the same and is never synced; Crescent never writes an id into your file. A rule whose id is wrong, or that an earlier rule already has, is ignored and listed as a warning in Settings > Links and in `config-status.json`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration applies (see [Updates](#updates)).
 
 ### commands.jsonc
 
-Your own entries in the command bar, in JSON with comments:
+Your own entries in the command bar, in JSON with comments. Each entry has an `id` starting with `user.` that no other entry holds, a `title`, and exactly one of `url`, `open`, `steps` and `run`. At most 200 entries are used, counted in file order. An entry with a mistake in it is ignored on its own, and it takes no place. The whole file, and which entries are kept when two share an id or there are more than 200, is described in [Commands](commands.md#which-entries-are-kept).
 
 ```jsonc
 {
@@ -70,7 +78,31 @@ Your own entries in the command bar, in JSON with comments:
 }
 ```
 
-Type `gh crescent` in the command bar and press Return. Your ids start with `user.`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+Type `gh crescent` in the command bar and press Return. That is a `url` entry, and it is what the browser runs today.
+
+`open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. `crescent config check` checks all four. This version reads `open`, `steps` and `run` and does not run them: the command bar does not offer them, and Return still only opens a `url` entry. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml).
+
+Programs in `scripts/` are not started yet. Nothing looks a program up on `PATH`.
+
+Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+
+### menus.toml
+
+Your own menus in the command bar. It renames one of Crescent's commands, hides one, and makes groups of your own with the commands you pick. It is TOML, and every table is called `menu.<id>`:
+
+```toml
+[menu.tab.archive]
+title = "Done"          # shown as "Done" in the command bar, and "Done · Archive Tab" in Settings > Shortcuts
+
+[menu.work]
+title = "Work"          # a group: type @actions, then Return or Tab on "Work ›"
+aliases = ["w"]
+
+[menu.work.standup]
+command = "user.standup"
+```
+
+The macOS menu bar keeps Crescent's own names. A table that is wrong is ignored on its own, with one warning, and every other table still applies. `hidden = true` takes a command out of the command bar's search and lists, and a row of yours that names it is not shown either; its keys, and an entry's alias followed by a space, keep working. The whole file is described in [Commands](commands.md#your-own-menus). Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
 ### keybindings.toml
 
@@ -102,7 +134,7 @@ If you had changed a content-blocking switch before `settings.toml` could hold i
 
 ## Examples, reset and backups
 
-**Settings > Advanced > Config folder** has one row each for `settings.toml`, `links.toml` and `commands.jsonc`:
+**Settings > Advanced > Config folder** has one row each for `settings.toml`, `links.toml`, `commands.jsonc` and `menus.toml`:
 
 | The row says | You can |
 | --- | --- |
@@ -121,7 +153,7 @@ Updates keep your changes. Installing one replaces the app and its defaults and 
 
 Now and then a new version renames or removes a setting. It may then include a **migration**: a small list of changes, applied once when the new version first starts. A migration can only:
 
-* replace a file that is still exactly an example, as **Copy example** or **Reset…** wrote it, with the current example (`settings.toml`, `links.toml` or `commands.jsonc`); or
+* replace a file that is still exactly an example, as **Copy example** or **Reset…** wrote it, with the current example (`settings.toml`, `links.toml`, `commands.jsonc` or `menus.toml`); or
 * rename a setting, remove one, or rename a value, in `settings.toml` or `links.toml`, keeping your comments, after saving your file as `<file>.bak.<time>`.
 
 It never changes a file that is a link or has a hard link, is in a linked folder or is read-only. It never edits a file with a mistake in it: the migrations of that file wait, and run the next time Crescent starts after you fix it. Where you wrote something in a way a migration does not edit (a table where it expected a single value, or the new name already in use), your lines stay as they are, and `config-status.json` says which. A new installation has nothing to migrate.
@@ -159,10 +191,45 @@ Nothing runs until you put a hook there; Crescent ships none and never copies, c
 * A hook is stopped after 30 seconds. Private and guest windows run none.
 * **On macOS a hook has none of Crescent's permissions.** A hook that reads or moves a file in Downloads, Documents or Desktop gets its own permission prompt, for the script's program, and waits for your answer.
 * Hooks run on macOS and Linux for now.
+* Hooks are not the programs that commands, providers and widgets name. Those need **Run my programs** and have their own rules: [Programs Crescent runs](programs.md).
+
+### local/
+
+`local/` is for this computer only. A file there has the same shape as the file next to it: `local/commands.jsonc` is another commands file. Where both have an entry with the same id, the one in `local/` replaces the shared entry as a whole. It is not mixed field by field.
+
+`local/menus.toml` is another menus file. A table there replaces the shared table with the same id as a whole, and the tables under it stay; an empty table for a command, an action or an entry changes nothing, so it does not take away the shared file's rename or hide. `crescent config check` reads it and says which file each problem is in: what is wrong with a table is said by the file that has it, every table of the local file is checked on its own, and the warning about a row that names a hidden command is said by the file that has the row. **The browser does not read `local/menus.toml` yet**, as it does not read `local/commands.jsonc`.
+
+`crescent config check` reads `local/commands.jsonc` when the file is there. **The browser does not read `local/commands.jsonc` at all yet**: an entry that exists only there is checked and never offered, and an entry there that replaces a shared one has no effect in the browser. What the check says about `local/commands.jsonc` is what it will do once the browser reads it, which comes in a later release.
+
+`settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file.
+
+### local/paths.toml
+
+Names a folder or a program on this computer, so a later file can say `{path:finance}` instead of a path that only exists here. The file does not sync.
+
+```toml
+[paths]
+finance = "/Volumes/Work/Finance"
+notes   = "~/Documents/Notes"
+```
+
+A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes. At most 100 names. A value is an absolute path or starts with `~/`. A path cannot contain `..`.
+
+Nothing in the browser uses a place yet. `crescent config check` reports a name or a path it will not accept. An unknown `{path:name}` in a later file is left unused until this computer has that name, rather than failing the whole file.
 
 ## When something is wrong
 
 A mistake never stops the browser. If a file cannot be read, Crescent keeps the values from the last time it could (after a restart, its own defaults) until you fix it. A single wrong entry is ignored and the rest still apply.
+
+### Safe mode
+
+Crescent starts in safe mode when two starts in a row ended badly. A start ended badly when Crescent stopped or crashed before it had been open for 60 seconds, without a normal quit. After two of those, the next start does not read your config folder. This automatic count works on macOS and Linux only; Windows has no count, so it uses the switch or the variable below. A copy started with `--user-data-dir` neither reads nor writes that count: its starts are not counted, and opening your own folder later without `--user-data-dir` is not affected by them. So a test copy that is killed quickly never enters safe mode. That copy can still be started with the switch.
+
+You can ask for safe mode yourself. On macOS, hold the Option key while Crescent opens. On every system, start it with `--crescent-safe-mode`, or set `CRESCENT_SAFE_MODE=1` for that start. Only the browser skips the folder in safe mode: `crescent config check` always reads it, `CRESCENT_SAFE_MODE` or not, so it still reports what is wrong with a file you are fixing.
+
+A dialog says which of those it was. It lists the names at the top of the folder (it keeps `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc`, `menus.toml` and `rules.toml` on the list however long it is, and says "and 12 more" when it leaves names out), and how many themes, hooks, scripts and modes are there. It does not open the files, and it does not follow a link: a folder inside it that is a link to another place is listed by its name, and what is on the other side is not counted. If the config folder itself is a link, or a link lies between your home folder and it (on Windows, a symbolic link or a junction), the dialog lists nothing and says so in one line; **Open Config Folder** still opens it. Nothing in the folder is changed. Profiles, tabs, pins, extensions, history and passwords stay as they were. Settings that come from `settings.toml` are at Crescent's defaults for this run, because that file was not read. That includes the two content-blocking switches: they are on for this run whatever you had set, and the values you set are kept, not erased, so they are back at the next ordinary start. Things that would write to the folder are off, with the reason: **Save as Theme**, the shortcut editor, and the Settings rows that write `settings.toml`. A change that was waiting for an ordinary start, such as a new version's one-time migration of your looks, waits for one.
+
+**Continue** is the default button: it keeps this start as it is. **Restart Normally** opens Crescent again with the folder. Nothing changes when you press it: Crescent asks to restart, and only when it is really quitting does it make the next start an ordinary one. If the restart is cancelled (a page that asks to stay open, for instance), you are still in this safe-mode run and nothing was changed. One case is not caught yet: on macOS, if the restart waits for a download and you choose to wait, Crescent still counts the restart as asked for, so the next restart in that same run (an update's, for instance) also opens normally. You can keep holding Option: that restart does not look at it, and nothing else asks for safe mode, so it opens normally. Crescent never changes its own environment, so if you started it with `CRESCENT_SAFE_MODE=1`, the variable is still set for it; the restart carries a one-time switch that wins over the variable, and starting Crescent from that shell again is safe mode again. **Open Config Folder** shows the folder so you can fix a file. It never makes the folder; if it is not there, it says so. While safe mode lasts, the sidebar shows **Safe mode**, and **Settings > Advanced** shows the same reason. `config-status.json` has `safeMode` with `on`, `reason` (`early_exits`, `option` or `switch`) and `skipped`.
 
 **Settings > Advanced > Config folder** shows the first problem, with the line number, and one more line when a hook or a migration was skipped or failed. Warnings about link rules are also in **Settings > Links**.
 

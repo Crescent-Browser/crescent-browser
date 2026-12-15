@@ -349,6 +349,19 @@ void Targets() {
   // Without the entry, the line is skipped.
   const KeybindingsResolved gone = ResolveKeybindings("[all]\n\"Mod+Alt+1\" = \"user.board\"\n", Os::kMac, {});
   Check(gone.keys.empty() && Warned(gone, "line 2", "commands.jsonc has no entry"), "an entry that is not there");
+  // An entry that is there and that a key does not run yet (not a url entry): the line is read, is not an error and not "no entry", and binds nothing, so the key
+  // keeps what it did: Mod+D is still Pin / Unpin, and a key with no default stays free.
+  const std::vector<std::string> waits = {"user.note"};
+  const KeybindingsResolved waiting = ResolveKeybindings("[all]\n\"Mod+D\" = \"user.note\"\n\"Mod+Alt+2\" = \"user.board\"\n\"Mod+Alt+3\" = \"user.note\"\n", Os::kMac, kEntries, waits);
+  Check(At(waiting, "Mod+D") == "-" && At(waiting, "Mod+Alt+3") == "-" && At(waiting, "Mod+Alt+2") == "user.board",
+        "a key that names an entry that does not run changes nothing (the shipped key stays), and the entry that runs still binds" + All(waiting));
+  Check(waiting.warnings.size() == 2 && Warned(waiting, "line 2", "\"user.note\" is not a url entry") && Warned(waiting, "line 4", "this line is not used") &&
+            !Warned(waiting, "line 2", "has no entry"),
+        "each such line says why it is not used, and is not 'no entry'" + All(waiting));
+  const KeybindingsResolved unknown = ResolveKeybindings("[all]\n\"Mod+Alt+3\" = \"user.nope\"\n", Os::kMac, kEntries, waits);
+  Check(unknown.keys.empty() && Warned(unknown, "line 2", "commands.jsonc has no entry"), "an id that is in neither list is still 'no entry'");
+  Check(AcceptedKeybindingLines("[all]\n\"Mod+Alt+3\" = \"user.note\"\n\"Mod+Alt+2\" = \"user.board\"\n", "all", Os::kMac, kEntries, waits) == std::set<std::string>({"Mod+Alt+2"}),
+        "Settings never edits a line that names an entry that does not run");
 }
 
 void BrokenFiles() {

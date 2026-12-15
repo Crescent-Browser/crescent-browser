@@ -8,26 +8,30 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
-#include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/strings/string_split.h"
-#include "base/task/bind_post_task.h"
+#include "base/values.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/termination_notification.h"
+#include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "base/strings/utf_string_conversions.h"
+#include "crescent/cloud_account.h"
+#include "crescent/config_link_prefs.h"
+#include "crescent/config_link_text.h"
 #include "crescent/config_service.h"
+#include "crescent/config_sync_glue.h"
+#include "crescent/config_sync_link.h"
 #include "crescent/phone_sync.h"
 #include "crescent/workspace_prefs.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
-#include "crescent/mac_sync.h"
-#include "crescent/sync_replica_service.h"
 #endif
 
 namespace crescent {
@@ -35,57 +39,7 @@ namespace crescent {
 namespace {
 
 constexpr char kMemoryFileName[] = "Crescent Theme Sync.json";
-
-#if BUILDFLAG(IS_MAC)
-// A joined computer plans from what it last pulled, so only while that is recent (it pulls every 10 seconds when the Hub answers).
-constexpr base::TimeDelta kPullIsRecent = base::Seconds(60);
-bool JoinedHere() { return mac_sync::MacSync::Get()->view().linked; }
-#endif
-
-bool MayWriteThemes() {
-  const ConfigService* config = ConfigService::Get();
-  return config && config->may_save_themes() && !config->config_folder().empty();
-}
-
-ThemeSyncHost::Place WhereThisComputerStands() {
-  ThemeSyncHost::Place place;
-  const PrefService* local = g_browser_process->local_state();
-  place.on = local && local->GetBoolean(kSyncThemesPref);
-  if (!MayWriteThemes()) return place;
-#if BUILDFLAG(IS_MAC)
-  if (JoinedHere()) {
-    const mac_sync::View joined = mac_sync::MacSync::Get()->view();
-    place.available = true;
-    place.held = mac_sync::MacSync::Get()->move_paused() || joined.last_synced.is_null() || base::Time::Now() - joined.last_synced > kPullIsRecent;
-    return place;
-  }
-#endif
-  phone_sync::PhoneSync* hub = phone_sync::PhoneSync::Get();
-  place.available = hub->view().kind == phone_sync::View::Kind::kOn;
-  place.held = hub->move_hold();
-  return place;
-}
-
-void AskTheVault(const std::string& action, const std::string& args, base::OnceCallback<void(std::string)> done) {
-  // Never answered inside this call (the host relies on it).
-  base::OnceCallback<void(std::string)> reply = base::BindPostTaskToCurrentDefault(std::move(done));
-#if BUILDFLAG(IS_MAC)
-  if (JoinedHere()) {
-    auto split = base::SplitOnceCallback(std::move(reply));
-    const bool posted = DesktopSyncJoin::Get()->PostToReplica<std::string>(
-        base::BindOnce(
-            [](std::string action, std::string args, SyncReplicaService* replica, base::FilePath) {
-              return sync::AskReplicaForThemes(
-                  [replica](const std::string& what, const std::string& with) { return replica->CallText(what, with); }, action, args);
-            },
-            action, args),
-        std::move(split.first));
-    if (!posted) std::move(split.second).Run(std::string());
-    return;
-  }
-#endif
-  phone_sync::PhoneSync::Get()->CallHub(action, args, std::move(reply));
-}
+constexpr char kQaLinkPrefix[] = "@link=";
 
 class ThemeSync {
  public:
@@ -105,10 +59,12 @@ class ThemeSync {
     ConfigService* config = ConfigService::Get();
     PrefService* local = g_browser_process->local_state();
     base::FilePath user_data;
-    if (!config || !local || config->config_folder().empty() || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
+    // Safe mode leaves the folder unread. An empty folder here is that, or no folder at all: the host must not start, or a pass would treat the themes as deleted.
+    if (!config || !local || config->safe_mode_on() || config->config_folder().empty() || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
     ThemeSyncHost::Options options;
     options.place = base::BindRepeating(&WhereThisComputerStands);
     options.call = base::BindRepeating(&AskTheVault);
+    options.link = BrowserConfigLink(user_data.Append(chrome::kLocalStateFilename));
     options.file_runner = config->file_runner();
     options.config_folder = config->config_folder();
     options.defaults_folder = config->defaults_folder();
@@ -119,13 +75,41 @@ class ThemeSync {
     });
     host_ = std::make_unique<ThemeSyncHost>(std::move(options));
     changes_ = host_->Subscribe(base::BindRepeating(&ThemeSync::Changed, base::Unretained(this)));
+    // This computer's own record in the vault, and the list of the other computers (docs/plans/v0.2/sync-phase-1.md 3.4). It writes nothing but that one record.
+    ConfigSyncLink::Options keeper;
+    keeper.call = base::BindRepeating(&AskTheVault);
+    keeper.place = base::BindRepeating([](ThemeSync* self) {
+      ThemeSyncHost::Place place = WhereThisComputerStands();
+      if (self->host_ && self->host_->HoldsForFreshPull(place)) place.held = true;
+      return place;
+    }, base::Unretained(this));
+    keeper.read_link = base::BindRepeating([] { return ReadConfigLink(g_browser_process->local_state()); });
+    keeper.party = base::BindRepeating(&PartyNow);
+    keeper.switches = base::BindRepeating(&SyncSwitchesOn);
+    keeper.identity = base::BindRepeating(&ThisComputer);
+    keeper.move_blocked = base::BindRepeating([](ThemeSync* self) { return self->host_ && self->host_->MoveBlocks(); }, base::Unretained(this));
+    link_ = std::make_unique<ConfigSyncLink>(std::move(keeper));
+    devices_changes_ = link_->Subscribe(base::BindRepeating(&ThemeSync::Changed, base::Unretained(this)));
+    // The host tells only of a change, and its first view is the default one: with the switch off and a link stored (a restart, no Hub yet) nothing would ever be said, and
+    // config-status.json would have no configSync although an owner is stored (5.4). Said once here.
+    Changed();
     prefs_.Init(local);
     // At once, also while a pass runs: the host remembers that sync was off.
-    prefs_.Add(kSyncThemesPref, base::BindRepeating(&ThemeSync::Look, base::Unretained(this)));
+    prefs_.Add(kSyncThemesPref, base::BindRepeating(&ThemeSync::SwitchOrLinkChanged, base::Unretained(this)));
+    prefs_.Add(kConfigSyncPref, base::BindRepeating(&ThemeSync::SwitchOrLinkChanged, base::Unretained(this)));
     // The config folder's watcher: a theme saved, changed or removed is looked at now, not at the next poll.
     config_changes_ = config->Subscribe(base::BindRepeating(&ThemeSync::Look, base::Unretained(this)));
+    // The party that is open can change at any moment (another account's pairing opens, the Hub's owner changes): the host looks at once, so that a visit by another party is
+    // remembered and a pass under way for the first one stops writing.
+    prefs_.Add(kHubOwnerPref, base::BindRepeating(&ThemeSync::PartyMayHaveChanged, base::Unretained(this)));
+#if BUILDFLAG(IS_MAC)
+    joined_changes_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(&ThemeSync::PartyMayHaveChanged, base::Unretained(this)));
+#endif
     on_terminating_ = browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&ThemeSync::Stop, base::Unretained(this)));
+    // Before the first look, so a label that loads while that look runs is heard, and a later rename is a new look.
+    share_changes_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&ThemeSync::ShareMayHaveChanged, base::Unretained(this)));
     host_->Start();
+    link_->Start();
   }
 
   ThemeSyncHost::View view() const { return host_ ? host_->view() : made_up_; }
@@ -143,17 +127,87 @@ class ThemeSync {
     }
   }
   bool made_up() const { return !host_ && made_up_.on; }
+  void Move(const sync::ConfigParty& named, base::OnceCallback<void(ThemeSyncHost::MoveResult)> done) {
+    // The made-up QA view writes nothing.
+    if (!host_) {
+      std::move(done).Run(ThemeSyncHost::MoveResult::kPartyChanged);
+      return;
+    }
+    // Before the in-memory owner changes: a pass already asking the vault must not publish on the answer.
+    if (link_) link_->Cancel();
+    host_->MoveToParty(named, base::BindOnce(&ThemeSync::Moved, base::Unretained(this), std::move(done)));
+  }
+  ConfigLinkTextInput LinkText(const ThemeSyncHost::View& view, const std::string& profile_account_id) const {
+    ConfigLinkTextInput input;
+    input.state = view.link;
+    input.newer = view.link_newer;
+    input.party_has_account = !view.party_account.empty();
+    input.move_unconfirmed = view.move_unconfirmed;
+    if (made_up()) {
+      input.first = base::UTF8ToUTF16(made_up_first_);
+      input.now = base::UTF8ToUTF16(made_up_now_);
+      return input;
+    }
+    input.first = base::UTF8ToUTF16(cloud::CloudAccount::EmailOfSignedInAccount(view.owner_account));
+    input.now = base::UTF8ToUTF16(cloud::CloudAccount::EmailOfSignedInAccount(view.party_account));
+    input.profile_on_another_account = !profile_account_id.empty() && !view.owner_account.empty() && profile_account_id != view.owner_account;
+    return input;
+  }
 
  private:
   void Look() {
     if (host_) host_->Look();
   }
 
+  void Moved(base::OnceCallback<void(ThemeSyncHost::MoveResult)> done, ThemeSyncHost::MoveResult result) {
+    // Confirmed, refused or failed. A Move that is still blocking (the disk did not confirm it) leaves the keeper cancelled; every other ending starts it again.
+    if (link_ && host_ && !host_->MoveBlocks()) link_->Look();
+    std::move(done).Run(result);
+  }
+
+  // The switch or the stored link changed: the computer's record is looked at too (a change in the config folder is not its business).
+  void SwitchOrLinkChanged() {
+    Look();
+    if (link_) link_->Look();
+  }
+
+  void PartyMayHaveChanged() {
+    if (host_) host_->PartyMayHaveChanged();
+    if (link_) link_->Look();
+  }
+
+  // The share file has been read, or the person renamed this computer: the record's name is looked at again.
+  void ShareMayHaveChanged(phone_sync::ShareStore::Change change) {
+    if (change == phone_sync::ShareStore::Change::kSaved || !link_) return;
+    link_->Look();
+  }
+
   void Stop() {
     prefs_.RemoveAll();
     config_changes_ = {};
+    joined_changes_ = {};
     changes_ = {};
+    devices_changes_ = {};
+    share_changes_ = {};
+    link_.reset();
     host_.reset();
+  }
+
+  // The state of the link as config-status.json names it (5.4): never an account or an email.
+  static const char* LinkName(sync::ConfigLinkState state) {
+    switch (state) {
+      case sync::ConfigLinkState::kSame:
+      case sync::ConfigLinkState::kSameNewVault:
+        return "same";
+      case sync::ConfigLinkState::kOther:
+        return "other";
+      case sync::ConfigLinkState::kUnknown:
+        return "unknown";
+      case sync::ConfigLinkState::kNoParty:
+      case sync::ConfigLinkState::kUnlinked:
+        return "none";
+    }
+    return "none";
   }
 
   void Changed() {
@@ -167,8 +221,29 @@ class ThemeSync {
         }
         report->deletion_waiting = view.ask_delete;
         report->problem = view.problem;
+        // Paused under another link: the note with no account named (config-status.json never holds an email or an account id).
+        if (view.move_unconfirmed) {
+          report->problem = base::UTF16ToUTF8(std::u16string(kConfigLinkMoveUnconfirmedNote));
+        } else if (sync::ConfigLinkPauses(view.link)) {
+          report->problem = base::UTF16ToUTF8(view.link == sync::ConfigLinkState::kUnknown && view.link_newer ? std::u16string(kConfigLinkNewerNote)
+                                                                                                          : std::u16string(kConfigLinkDifferentHubNote));
+        }
       }
       config->SetThemeSyncReport(std::move(report));
+      // Listed while a link is stored or the switch is on; the last judgement, or "none" when nothing has been judged (the switch is off, or no Hub answered).
+      const PrefService* local = g_browser_process->local_state();
+      if (view.on || ReadConfigLink(local).kind != sync::ConfigOwnerRead::Kind::kAbsent) {
+        config::ConfigSyncReport sync_report;
+        sync_report.link = view.on ? LinkName(view.link) : "none";
+        if (link_) {
+          for (const auto& [id, record] : link_->devices()) {
+            sync_report.devices.push_back(config::ConfigSyncReport::Device{id, record.os, ConfigSyncLink::RecordName(record.name), record.cfg, record.on});
+          }
+        }
+        config->SetConfigSyncReport(std::move(sync_report));
+      } else {
+        config->SetConfigSyncReport(std::nullopt);
+      }
     }
     subscribers_.Notify();
   }
@@ -177,12 +252,35 @@ class ThemeSync {
     made_up_.on = true;
     made_up_.available = true;
     for (const std::string& entry : base::SplitString(spec, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+      if (entry.rfind(kQaLinkPrefix, 0) == 0) {
+        MakeUpLink(entry.substr(sizeof(kQaLinkPrefix) - 1));
+        continue;
+      }
       const std::vector<std::string> parts = base::SplitString(entry, "=", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
       if (parts.size() != 2) continue;
       const bool synced = parts[1] == "synced";
       made_up_.standings[parts[0]] = sync::ThemeStanding{parts[0], synced, synced ? std::string() : parts[1]};
     }
     made_up_.ask_delete = sync::ThemesAwaitingDeletion(made_up_.standings);
+  }
+
+  // "other:<first>:<now>" or "unknown": the account link as a paused card shows it. The two emails are made up too (made_up_first_, made_up_now_); neither names a real account.
+  void MakeUpLink(const std::string& what) {
+    const std::vector<std::string> parts = base::SplitString(what, ":", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+    if (parts.empty()) return;
+    if (parts[0] == "unknown") {
+      made_up_.link = sync::ConfigLinkState::kUnknown;
+      made_up_.link_newer = false;
+    } else if (parts[0] == "other" && parts.size() == 3) {
+      made_up_.link = sync::ConfigLinkState::kOther;
+      made_up_first_ = parts[1];
+      made_up_now_ = parts[2];
+      made_up_.owner_account = "qa-first";
+      made_up_.party_account = parts[2].empty() ? std::string() : std::string("qa-now");
+    } else {
+      return;
+    }
+    made_up_.party_vault = "qa-vault";
   }
 
   void Answered() {
@@ -192,10 +290,15 @@ class ThemeSync {
 
   bool started_ = false;
   std::unique_ptr<ThemeSyncHost> host_;
+  std::unique_ptr<ConfigSyncLink> link_;  // this computer's record and the list of computers (config_sync_link.h)
   ThemeSyncHost::View made_up_;
+  std::string made_up_first_, made_up_now_;  // the QA view's emails
   PrefChangeRegistrar prefs_;
   base::CallbackListSubscription changes_;
+  base::CallbackListSubscription devices_changes_;
   base::CallbackListSubscription config_changes_;
+  base::CallbackListSubscription joined_changes_;  // the open pairing of a joined computer
+  base::CallbackListSubscription share_changes_;   // the share file loading, and a change of this computer's name
   base::CallbackListSubscription on_terminating_;
   base::RepeatingClosureList subscribers_;
 };
@@ -220,6 +323,12 @@ std::u16string ThemeSyncUnavailableReason() {
   if (!WhereThisComputerStands().available) return u"To sync themes, turn on your personal Hub, or connect this computer to one.";
   return std::u16string();
 }
+
+ConfigLinkTextInput ThemeSyncLinkText(const ThemeSyncHost::View& view, const std::string& profile_account_id) {
+  return ThemeSync::Get().LinkText(view, profile_account_id);
+}
+
+void ThemeSyncMove(const sync::ConfigParty& named, base::OnceCallback<void(ThemeSyncHost::MoveResult)> done) { ThemeSync::Get().Move(named, std::move(done)); }
 
 base::CallbackListSubscription SubscribeThemeSync(base::RepeatingClosure callback) { return ThemeSync::Get().Subscribe(std::move(callback)); }
 

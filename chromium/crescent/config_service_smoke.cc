@@ -228,8 +228,8 @@ void LoadStates() {
   if (parsed) {
     Check(parsed->FindInt("version") == 1, "status: version 1");
     const base::ListValue* files = parsed->FindList("files");
-    Check(files && files->size() == 4, "status: four files (commands.jsonc is the fourth)");
-    if (files && files->size() == 4) {
+    Check(files && files->size() == config::kKnownFileCount, "status: one entry per known file");
+    if (files && files->size() == config::kKnownFileCount) {
       Check(*(*files)[0].GetDict().FindString("state") == "ok", "status: settings ok");
       Check(*(*files)[1].GetDict().FindString("state") == "error" && (*files)[1].GetDict().FindDict("error") != nullptr, "status: keybindings error with details");
     }
@@ -1344,6 +1344,58 @@ void UpdateWithMigrations() {
 #endif
 }
 
+// local/paths.toml is a known file. A name the CLI would warn about is a warning here too, including the count of the ones that did not fit.
+void PlaceNamesAreWarnings() {
+  World w;
+  // A setting Crescent knows, so the status line can only be the paths warning. kDefaultsSettings names three keys that are not settings.
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  std::string text = "[paths]\nFinance = \"/tmp\"\n";
+  for (int i = 0; i < 20; ++i) text += "Bad" + std::to_string(i) + " = \"/tmp\"\n";
+  Write(w.Config().AppendASCII("local/paths.toml"), text);
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const config::FileStatus* status = StatusOf(service, "local/paths.toml");
+  const std::string finance = "paths.Finance: \"Finance\" is not a name; use lowercase letters, digits, - and _, starting with a letter or digit, at most 32 bytes";
+  Check(status && status->state == config::FileState::kOk, "a bad place name still loads");
+  Check(status && status->warnings.size() == 20 && status->more_warnings == 1, "both warning fields are copied");
+  Check(status && !status->warnings.empty() && status->warnings.front() == finance, "Finance is not a name: " + (status && !status->warnings.empty() ? status->warnings.front() : std::string()));
+  Check(service.status_line().kind == config::StatusLine::Kind::kWarning, "the browser does not say every file loaded");
+  Check(service.status_line().text == "local/paths.toml: " + finance + " (and 20 more)", "the status line names the file: " + service.status_line().text);
+}
+
+// local/ is a link to a folder. Renaming that folder away must not look like the person deleted the file.
+void LocalFolderComesAndGoes() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
+  const base::FilePath volume = w.Root().AppendASCII("volume");
+  Write(volume.AppendASCII("paths.toml"), "[paths]\nfinance = \"/Volumes/Work/Finance\"\n");
+  base::CreateDirectory(w.Config());
+  Check(base::CreateSymbolicLink(volume, w.Config().AppendASCII("local")), "local/ points at the volume");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const config::FileStatus* loaded = StatusOf(service, "local/paths.toml");
+  Check(loaded && loaded->state == config::FileState::kOk, "local/paths.toml loaded through the link");
+  const config::Value* merged = service.merged("local/paths.toml");
+  Check(merged && merged->GetString({"paths", "finance"}) == std::optional<std::string>("/Volumes/Work/Finance"), "the place is read");
+
+  const base::FilePath away = w.Root().AppendASCII("volume-away");
+  Check(base::Move(volume, away), "the volume is renamed away");
+  service.ReloadAll();
+  Check(WaitUntil([&] { return StatusOf(service, "local/paths.toml")->state == config::FileState::kUnreadable; }), "an unavailable local/ is unreadable, not missing");
+  const config::Value* kept = service.merged("local/paths.toml");
+  Check(kept && kept->GetString({"paths", "finance"}) == std::optional<std::string>("/Volumes/Work/Finance"), "the last good layer stays");
+
+  Check(base::Move(away, volume), "the volume comes back");
+  service.ReloadAll();
+  Check(WaitUntil([&] { return StatusOf(service, "local/paths.toml")->state == config::FileState::kOk; }), "local/paths.toml is read again");
+  const config::Value* back = service.merged("local/paths.toml");
+  Check(back && back->GetString({"paths", "finance"}) == std::optional<std::string>("/Volumes/Work/Finance"), "the place is back");
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1378,6 +1430,8 @@ int main(int argc, char** argv) {
   UpdateNeverTouchesUserFiles();
   UpdateNeverTouchesOddFiles();
   UpdateWithMigrations();
+  PlaceNamesAreWarnings();
+  LocalFolderComesAndGoes();
   printf("config service: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

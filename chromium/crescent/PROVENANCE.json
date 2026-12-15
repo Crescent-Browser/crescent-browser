@@ -261,6 +261,15 @@
     "commands_file_smoke.cc": {
       "provenance": "crescent"
     },
+    "config_link_prefs.h": {
+      "provenance": "crescent"
+    },
+    "config_link_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "config_link_text.h": {
+      "provenance": "crescent"
+    },
     "config_reset_smoke.cc": {
       "provenance": "crescent"
     },
@@ -271,6 +280,27 @@
       "provenance": "crescent"
     },
     "config_service_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "config_sync_files.cc": {
+      "provenance": "crescent"
+    },
+    "config_sync_files.h": {
+      "provenance": "crescent"
+    },
+    "config_sync_files_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "config_sync_glue.cc": {
+      "provenance": "crescent"
+    },
+    "config_sync_glue.h": {
+      "provenance": "crescent"
+    },
+    "config_sync_link.cc": {
+      "provenance": "crescent"
+    },
+    "config_sync_link.h": {
       "provenance": "crescent"
     },
     "content_blocking/extension/LICENSE.txt": {
@@ -399,6 +429,9 @@
       "provenance": "crescent"
     },
     "defaults/links.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/menus.toml": {
       "provenance": "crescent"
     },
     "defaults/migrations/README": {
@@ -801,6 +834,21 @@
       "provenance": "crescent"
     },
     "mass_removal_policy.h": {
+      "provenance": "crescent"
+    },
+    "menu_bar.cc": {
+      "provenance": "crescent"
+    },
+    "menu_bar.h": {
+      "provenance": "crescent"
+    },
+    "menu_file_entries.cc": {
+      "provenance": "crescent"
+    },
+    "menu_file_entries.h": {
+      "provenance": "crescent"
+    },
+    "menus_file_smoke.cc": {
       "provenance": "crescent"
     },
     "move_to_panel.cc": {
@@ -1227,6 +1275,12 @@
     "profile_restoring.h": {
       "provenance": "crescent"
     },
+    "program_files.cc": {
+      "provenance": "crescent"
+    },
+    "program_files.h": {
+      "provenance": "crescent"
+    },
     "quarantine_lifecycle_smoke.cc": {
       "provenance": "crescent"
     },
@@ -1284,7 +1338,28 @@
     "safe_browsing_availability.h": {
       "provenance": "crescent"
     },
+    "safe_mode.cc": {
+      "provenance": "crescent"
+    },
+    "safe_mode.h": {
+      "provenance": "crescent"
+    },
+    "safe_mode_mac.mm": {
+      "provenance": "crescent"
+    },
+    "safe_mode_smoke.cc": {
+      "provenance": "crescent"
+    },
     "saved_profile_icon.h": {
+      "provenance": "crescent"
+    },
+    "script_runner.cc": {
+      "provenance": "crescent"
+    },
+    "script_runner.h": {
+      "provenance": "crescent"
+    },
+    "script_runner_smoke.cc": {
       "provenance": "crescent"
     },
     "settings_actions.h": {
@@ -1655,6 +1730,12 @@
       "provenance": "crescent"
     },
     "subtle_scroll_policy.h": {
+      "provenance": "crescent"
+    },
+    "sync_backups.cc": {
+      "provenance": "crescent"
+    },
+    "sync_backups.h": {
       "provenance": "crescent"
     },
     "sync_bonjour.cc": {

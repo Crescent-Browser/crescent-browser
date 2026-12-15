@@ -1,0 +1,85 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The rules for a program Crescent starts (docs/plans/v0.2/files-and-rules.md 0.5): a command's run, a provider, a Live Folder script and, later, a widget.
+// Hooks keep their own path. This decides; it does not start anything. The browser does not call it until the runner exists.
+//
+// Before every start, ProgramSkipReason: a regular file, executable and readable by the user, owned by the user or by root, not writable by group or others,
+// no access list that lets others write, every folder up to / passing HookFolderSkipReason, and the first bytes passing LooksLikeProgram. Under scripts/, the
+// name also passes HookNameSkipReason. The file that declares the program is held to the same ownership rule, and if it fails, nothing it declares runs.
+//
+// C++20, standard library only, no exceptions, no file I/O.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+
+#include "native/core/config/hooks.h"
+#include "native/core/config/loader.h"
+
+namespace crescent::config {
+
+enum class ScriptKind { kCommand, kProvider, kLiveFolder, kWidget };
+const char* ScriptKindName(ScriptKind kind);  // "command", "provider", "live_folder", "widget"
+
+inline constexpr char kProgramEnvKind[] = "CRESCENT_KIND";
+inline constexpr char kProgramEnvId[] = "CRESCENT_ID";
+inline constexpr char kProgramsSwitchMessage[] = "Turn on Run my programs in Settings > Advanced";
+inline constexpr char kProgramsPlatformMessage[] = "programs run on macOS and Linux for now";
+
+// Time is milliseconds. keep_head: the first bytes of stdout are kept; otherwise the last. waiting is how many extra runs may wait (0: the kind's own rule,
+// replace, queue or skip, which the runner applies). at_once is per provider for kProvider; at_once_all is every provider together. For the others the two are equal.
+struct ProgramLimits {
+  int timeout_ms = 0;
+  int min_timeout_ms = 0;
+  int max_timeout_ms = 0;
+  size_t keep_bytes = 0;
+  bool keep_head = false;
+  size_t at_once = 0;
+  size_t at_once_all = 0;
+  size_t waiting = 0;
+};
+ProgramLimits LimitsFor(ScriptKind kind);
+// "printed more than 64 KiB", from the kind's keep_bytes.
+std::string ProgramOverLimitText(ScriptKind kind);
+
+// What the caller gathered. `under_scripts` when the program is scripts/<name> (IsScriptsPath) or the resolved file sits in that folder.
+struct ProgramFacts {
+  HookFileFacts file;
+  std::string name;
+  bool under_scripts = false;
+};
+
+// Why this program must not start, or empty when it may. `user` is the user the browser runs as. Root may own it, a link or not (a hook may not, unless the link's target is root's).
+std::string ProgramSkipReason(const ProgramFacts& facts, uint32_t user);
+
+// The file that declares the program (commands.jsonc, live-folders.toml, layout.toml, and their local/ twins). Empty when its ownership is sound. Otherwise one sentence:
+// "commands.jsonc can be changed by other users of this computer, so its programs do not run". It does not have to be executable or look like a program.
+std::string DeclaringFileRefusal(std::string_view file_name, const HookFileFacts& facts, uint32_t user);
+
+// Those three files, with or without the local/ prefix. A menu or a rule does not declare a program.
+bool DeclaresPrograms(std::string_view file_name);
+
+// Windows refuses even when the switch is on. Elsewhere the switch refuses while it is off. Empty when a program may start.
+std::string ProgramStartRefusal(Os os, bool allowed);
+
+// What a program is given (0.5, "The start"): HookEnvironment's list, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT. A name the browser does not have is
+// not made up. `id` ends at its first NUL.
+std::map<std::string, std::string> ProgramEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, ScriptKind kind, std::string_view id,
+                                                      bool linux_desktop);
+
+// ---- Status ----
+// config-status.json lists the programs (program_status.h).
+
+// Said for a run whose end could not be read (HookRun::Outcome::kUnknown: waitid failed, or said something that is no end): hooks keep their own words for it.
+inline constexpr char kProgramEndUnreadableMessage[] = "the program's end could not be read";
+
+// How a run ended, in words: HookRunText ("exited with 1", "timed out"), except that an end that could not be read says kProgramEndUnreadableMessage.
+std::string ProgramEndText(const HookRun& run);
+
+// How one run is told: "printed more than 64 KiB" for a run that printed more than its kind keeps (whatever its exit), else ProgramEndText ("exited with 1", "timed out"),
+// and nothing for a run that worked.
+std::string ProgramRunText(ScriptKind kind, const HookRun& run, bool over_limit);
+
+}  // namespace crescent::config

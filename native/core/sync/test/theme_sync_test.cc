@@ -815,6 +815,104 @@ void MassDelete() {
 }
 
 // The themes the person confirmed are released, and no others.
+// A remembered theme that could not be looked at (the file system answered with an error, not "not there") may be removed too: no deletion is sent while any is in that
+// state, and the question about deleting every theme is not skipped because that one was missing from the count.
+void UnlookedThemes() {
+  g_section = "unlooked";
+  const ThemeContent v1 = Version(1), v2 = Version(2);
+  auto two = [&](Scene* s) {
+    s->Live("a", v1);
+    s->Base("a", v1);
+    s->Live("b", v2);
+    s->Base("b", v2);
+  };
+  {  // The one that cannot be looked at is held, and not known to be gone: the other one's removal waits.
+    Scene s;
+    two(&s);
+    ThemeFolder cannot;
+    cannot.held = true;
+    cannot.unlooked = true;
+    s.input.folders["b"] = cannot;
+    auto steps = s.Plan();
+    Expect(steps["a"], Action::kNone, false, "HELD", "removed, while the other cannot be looked at");
+    Check(steps["a"].command.empty() && steps["a"].base && steps["a"].base->hash == s.Hash(v1), "nothing is sent and it is still remembered");
+    Expect(steps["b"], Action::kNone, false, "HELD", "the one that cannot be looked at");
+    Check(steps["b"].base && steps["b"].base->hash == s.Hash(v2) && !steps["b"].base->mass_held, "and it is still remembered");
+    // The same with the other one merely held (a changed folder, a link): an ordinary deletion, as before.
+    s.Folder("b", v2, /*held=*/true);
+    steps = s.Plan();
+    Expect(steps["a"], Action::kTombstone, false, "", "the other is only held: an ordinary deletion");
+    // And once it can be looked at, and is gone too, the question is asked, not the deletions sent.
+    s.input.folders.erase("b");
+    steps = s.Plan();
+    Check(steps["a"].reason == "MASS_DELETE_HELD" && steps["b"].reason == "MASS_DELETE_HELD", "both gone and looked at: the person is asked");
+  }
+  {  // The count of three: two gone, one cannot be looked at: neither deletion goes.
+    Scene s;
+    for (const char* id : {"a", "b", "c"}) {
+      const ThemeContent content = Version(id[0] - 'a' + 1);
+      s.Live(id, content);
+      s.Base(id, content);
+    }
+    ThemeFolder cannot;
+    cannot.held = true;
+    cannot.unlooked = true;
+    s.input.folders["c"] = cannot;
+    auto steps = s.Plan();
+    Check(steps["a"].action == Action::kNone && steps["b"].action == Action::kNone && steps["a"].reason == "HELD" && steps["b"].reason == "HELD", "two of three gone: none is sent");
+  }
+  {  // A theme that only the records have is not remembered: it does not hold anything back.
+    Scene s;
+    s.Live("a", v1);
+    s.Base("a", v1);
+    s.Live("z", v2);
+    ThemeFolder cannot;
+    cannot.held = true;
+    cannot.unlooked = true;
+    s.input.folders["z"] = cannot;
+    Expect(s.Step("a"), Action::kTombstone, false, "", "not remembered: an ordinary deletion");
+  }
+  {  // `unlooked` implies `held`, even where the host left `held` false: nothing is done with the theme, and it keeps no version to compare.
+    Scene s;
+    two(&s);
+    ThemeFolder bare;
+    bare.unlooked = true;
+    s.input.folders["b"] = bare;
+    auto steps = s.Plan();
+    Expect(steps["b"], Action::kNone, false, "HELD", "unlooked alone is held");
+    Check(steps["b"].expected.empty() && steps["b"].command.empty() && steps["b"].base && steps["b"].base->hash == s.Hash(v2), "with no version, nothing sent, and still remembered");
+    Expect(steps["a"], Action::kNone, false, "HELD", "and the other's removal waits");
+  }
+  {  // A theme that could not be looked at is never "back": the question asked about it stays asked. Both removed and asked about; one is restored and the other cannot be looked at;
+     // when it can be, and is still gone, its deletion must not go out without the question.
+    Scene s;
+    two(&s);
+    auto finish = [&s](std::map<std::string, ThemeStep>& steps) {
+      for (auto& [id, step] : steps) {
+        Check(step.action != Action::kTombstone, "no deletion is sent while the question is open");
+        FinishThemeStep(step, &s.input.base);
+      }
+    };
+    auto steps = s.Plan();
+    Check(steps["a"].reason == "MASS_DELETE_HELD" && steps["b"].reason == "MASS_DELETE_HELD", "both gone: the person is asked");
+    finish(steps);
+    Check(s.input.base["a"].mass_held && s.input.base["b"].mass_held, "and the question is remembered for both");
+    s.Folder("a", v1);  // restored
+    ThemeFolder cannot;
+    cannot.held = true;
+    cannot.unlooked = true;
+    s.input.folders["b"] = cannot;
+    steps = s.Plan();
+    finish(steps);
+    Check(!s.input.base["a"].mass_held, "the restored one is not asked about any more");
+    Check(s.input.base["b"].mass_held && s.input.base["b"].hash == s.Hash(v2) && !s.input.base["b"].no_delete, "the one that could not be looked at is asked about still, and as it was");
+    s.input.folders.erase("b");  // the error is gone and it is still missing
+    steps = s.Plan();
+    Expect(steps["b"], Action::kNone, false, "MASS_DELETE_HELD", "still gone: its deletion waits for the person's answer");
+    Check(steps["b"].command.empty(), "and nothing is sent");
+  }
+}
+
 void Confirmation() {
   g_section = "confirmation";
   Scene s;
@@ -1582,6 +1680,55 @@ ThemeMemory FullMemory() {
   return memory;
 }
 
+// Finding 2 and 3 of the third review: the Move saves the notes with no base and no confirmed deletion before it writes the owner (theme_sync_host.cc, ForgetCommonGroundOnFiles). That is
+// safe under ANY owner only if a plan made with no common ground never deletes anything and never replaces an edit, whatever the folder and the vault hold. Every combination of
+// a theme folder (none, one version, another) and a vault record (none, live in either version, deleted in either version) is planned with an empty base: nothing is removed,
+// no deletion is sent, no folder is replaced, and a send goes over nothing that is live with other content.
+void NoCommonGround() {
+  g_section = "no common ground";
+  const ThemeContent v1 = Version(1), v2 = Version(2);
+  struct Record {
+    const char* what;
+    int kind;  // 0 none, 1 live, 2 deleted
+    const ThemeContent* content;
+  };
+  const Record records[] = {{"no record", 0, nullptr}, {"live X1", 1, &v1}, {"live X2", 1, &v2}, {"deleted X1", 2, &v1}, {"deleted X2", 2, &v2}};
+  const struct {
+    const char* what;
+    const ThemeContent* content;
+  } folders[] = {{"no folder", nullptr}, {"folder X1", &v1}, {"folder X2", &v2}};
+  int planned = 0;
+  for (const Record& record : records) {
+    for (const auto& folder : folders) {
+      Scene s;
+      if (record.kind == 1) s.Live("t", *record.content);
+      if (record.kind == 2) {
+        s.Live("t", *record.content);
+        s.Deleted("t", *record.content);
+      }
+      if (folder.content) s.Folder("t", *folder.content);
+      // The base is empty and nothing is confirmed (the notes the Move saved): the first plan after it, with a mass-deletion hold that used to be there or not.
+      const std::string what = std::string(folder.what) + ", " + record.what;
+      auto steps = s.Plan();
+      Check(steps.count("t") == 1 || (!folder.content && record.kind != 1), "there is a step, or there is nothing to say: " + what);
+      if (steps.count("t") == 0) continue;
+      ++planned;
+      const ThemeStep& step = steps["t"];
+      Check(step.action != Action::kRemove && step.action != Action::kTombstone, "nothing is deleted, here or in the vault: " + what);
+      Check(step.action != Action::kTake, "no folder is replaced: " + what);
+      if (step.action == Action::kSend) {
+        Check(record.kind != 1 || *record.content == *folder.content, "a send goes over nothing that is live with other content: " + what);
+      }
+      if (record.kind == 1 && folder.content && !(*record.content == *folder.content)) {
+        Expect(step, Action::kNone, false, "DIFFERENT_THEME", "a theme on both sides with other content is left alone on both: " + what);
+      }
+      if (record.kind == 1 && !folder.content) Expect(step, Action::kDownload, true, "", "a theme on the vault only is added here: " + what);
+      if (record.kind == 0 && folder.content) Expect(step, Action::kSend, true, "", "a theme here only is added to the vault: " + what);
+    }
+  }
+  Check(planned >= 10, "the table was walked");
+}
+
 void Memory() {
   g_section = "memory";
   const ThemeMemory memory = FullMemory();
@@ -1838,11 +1985,26 @@ void AskingTheReplica() {
     return calls;
   };
   using Calls = std::vector<std::string>;
-  Check(asked("command", "{\"ok\":true}") == Calls{"command", "sync"}, "a command is sent at once");
-  Check(asked("status", "{\"ok\":true,\"core\":{\"pending\":1}}") == Calls{"status", "sync"}, "what waits is sent");
-  Check(asked("status", "{\"ok\":true,\"core\":{\"pending\":0}}") == Calls{"status"}, "nothing waits");
+  Check(asked("command", "{\"ok\":true}") == Calls{"command", "sync"}, "an accepted command is sent at once");
+  Check(asked("command", "{\"ok\":false,\"error\":\"WRONG_VAULT\"}") == Calls{"command"}, "a command refused for another vault is not");
+  Check(asked("command", "{\"ok\":false,\"error\":\"NOT_LINKED\"}") == Calls{"command"}, "nor any other refusal");
+  Check(asked("command", "not an answer") == Calls{"command"}, "nor one with no answer");
+  Check(asked("status", "{\"ok\":true,\"core\":{\"pending\":1}}") == Calls{"status"}, "what waits is not sent by a question");
   Check(asked("status", "not an answer") == Calls{"status"}, "no answer");
   Check(asked("themeRecords", "{}") == Calls{"themeRecords"}, "a read sends nothing");
+  auto flushed = [](const std::string& status) {
+    std::vector<std::string> calls;
+    AskReplicaForThemes(
+        [&](const std::string& what, const std::string&) {
+          calls.push_back(what);
+          return what == "status" ? status : std::string("{\"ok\":true}");
+        },
+        "flush", "{}");
+    return calls;
+  };
+  Check(flushed("{\"ok\":true,\"core\":{\"pending\":1}}") == Calls{"status", "sync"}, "an explicit flush sends what waits");
+  Check(flushed("{\"ok\":true,\"core\":{\"pending\":0}}") == Calls{"status"}, "and nothing when nothing waits");
+  Check(flushed("not an answer") == Calls{"status"}, "or when it cannot be told");
 }
 
 void Standings() {
@@ -1889,6 +2051,7 @@ int main() {
   FullVault();
   Queued();
   MassDelete();
+  UnlookedThemes();
   Confirmation();
   AllGoneWithEditsElsewhere();
   FirstSend();
@@ -1901,6 +2064,7 @@ int main() {
   SnapshotPlusTail();
   HubAction();
   Marker();
+  NoCommonGround();
   Memory();
   WhatIsWritten();
   Retries();

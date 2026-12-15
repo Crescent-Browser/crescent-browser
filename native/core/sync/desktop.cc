@@ -4,6 +4,7 @@
 #include "native/core/sync/membership.h"
 #include "native/core/sync/model.h"
 #include "native/core/sync/store.h"
+#include "native/core/sync/dev_record.h"
 #include "native/core/sync/icon_sync.h"
 #include "native/core/sync/theme_sync.h"
 #include "native/core/sync/transport.h"
@@ -871,6 +872,19 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
     if (action == "command") {
       const Json* command = args.Get("command");
       if (!command || !command->is_object()) return Failure("BAD_ARGS", "command is required");
+      // A caller that planned its command from one vault's records says so; a command for another vault is never queued here.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return Failure("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return Failure("WRONG_VAULT", "the command was planned for another vault");
+      }
+      const Json* ops = command->Get("ops");
+      if (ops && ops->is_array() && args.Get("seen")) {
+        const Replica* replica = core_->replica();
+        if (!replica) return Failure("NOT_READY");
+        const std::string guard = DevGuardRefusal(args, *ops, core_->device_id(), replica->confirmed(), replica->pending());
+        if (guard == "BAD_ARGS") return Failure("BAD_ARGS", "seen is not a row");
+        if (!guard.empty()) return Failure(guard, "the computer record changed");
+      }
       Json result = core_->Command(*command);
       if (IsOk(result)) {
         // The change is durable in the core's outbox whatever happens next, so the answer keeps its result (and the command id the core may have made) even if the sync
@@ -891,12 +905,30 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       return parent.empty() ? core_->ViewJson() : core_->ChildrenJson(parent);
     }
     if (action == "themeRecords") {
+      // The records of the vault the caller planned for, or none.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return Failure("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return Failure("WRONG_VAULT", "the records asked for are of another vault");
+      }
       const Json status = core_->Status();
       const Json* blocked = status.Get("blocked");
       const Json* bootstrap = status.Get("needsBootstrap");
       const Replica* replica = core_->replica();
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
       return ThemeRecordsAnswer(replica->confirmed(), replica->pending());
+    }
+    if (action == "configRecords") {
+      // The computer records (SPEC 6.13) of the vault the caller planned for, or none.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return Failure("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return Failure("WRONG_VAULT", "the records asked for are of another vault");
+      }
+      const Json status = core_->Status();
+      const Json* blocked = status.Get("blocked");
+      const Json* bootstrap = status.Get("needsBootstrap");
+      const Replica* replica = core_->replica();
+      if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
+      return DevRecordsAnswer(replica->confirmed(), replica->pending());
     }
     if (action == "iconRecords") {
       const Json status = core_->Status();

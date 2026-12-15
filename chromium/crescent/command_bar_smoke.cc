@@ -10,6 +10,7 @@
 #include "base/check_op.h"
 #include "base/i18n/icu_util.h"
 #include "crescent/command_bar_rank.h"
+#include "crescent/menu_bar.h"
 #include "url/gurl.h"
 
 int main() {
@@ -133,6 +134,62 @@ int main() {
           !crescent::IsKeywordSpace(u'\t') && !crescent::IsKeywordSpace(u'\u00a0'));
     CHECK(crescent::BarScopeLabel(crescent::BarScope::kEngine, u"YouTube") == u"Search YouTube");
     CHECK(crescent::BarScopeLabel(crescent::BarScope::kSpaces, u"") == u"Spaces");
+    // A group of the person's own menu (menus.toml) is a scope with its title as the pill and "Find in <title>" in the field.
+    CHECK(crescent::BarScopeLabel(crescent::BarScope::kMenu, u"Work \u203a CI") == u"Work \u203a CI");
+    CHECK(crescent::BarScopePlaceholder(crescent::BarScope::kMenu, u"Work") == u"Find in Work");
+    CHECK(crescent::BarScopePlaceholder(crescent::BarScope::kMenu, u"") == u"Find in this menu");
+    CHECK(crescent::BarScopePlaceholder(crescent::BarScope::kActions, u"") == u"Find an action");
+    {
+      // Enter a group, go in again, go up one level at a time (Backspace in an empty field), or leave at once (Escape).
+      const auto parsed = crescent::config::Parse(
+          "[menu.work]\ntitle = \"Work\"\naliases = [\"w\"]\n[menu.work.ci]\ntitle = \"CI\"\n[menu.work.ci.rerun]\ncommand = \"tab.archive\"\n"
+          "[menu.work.block]\ncommand = \"site.toggle_blocking\"\ntitle = \"Blocking\"\n[menu.play]\ntitle = \"Play\"\n");
+      CHECK(parsed.ok);
+      const crescent::config::MenusResolved menus = crescent::config::ResolveMenus(parsed.value, {});
+      CHECK(menus.warnings.empty());
+      crescent::MenuGroupPath path;
+      CHECK(path.empty() && path.depth() == 0 && path.current().empty());
+      path.Enter("work");
+      CHECK(!path.empty() && path.current() == "work" && path.Label(menus) == u"Work");
+      path.Enter("work.ci");
+      CHECK(path.depth() == 2 && path.current() == "work.ci" && path.Label(menus) == u"Work \u203a CI");
+      CHECK(path.Up() && path.current() == "work");  // Backspace: one level up, still in the menu
+      CHECK(!path.Up() && path.empty());              // and the next one leaves it
+      path.Enter("work");
+      path.Enter("work.ci");
+      CHECK(path.Leave().scope == crescent::BarScope::kNone);  // Escape
+      CHECK(path.empty());
+      // Entered from @actions, Escape (or the last Backspace) gives @actions back.
+      path.Enter("work", crescent::BarScope::kActions, u"@actions");
+      path.Enter("work.ci");
+      const crescent::MenuOrigin origin = path.Leave();
+      CHECK(path.empty() && origin.scope == crescent::BarScope::kActions && origin.keyword == u"@actions");
+      // A group whose table is gone from the file (it changed while the bar was open) is left.
+      path.Enter("work");
+      path.Enter("work.ci");
+      CHECK(!path.Trim(menus));
+      CHECK(path.Trim(crescent::config::ResolveMenus(crescent::config::Parse("[menu.play]\ntitle = \"Play\"\n").value, {})) && path.empty());
+
+      // What a group lists: its rows and groups in the file's order, the rows whose command can run here, found by title or the command's own name.
+      auto facts = [](const crescent::config::MenuNode& node) {
+        crescent::MenuRowFacts known;
+        known.own_name = node.command == "tab.archive" ? u"Archive Tab" : u"Toggle Blocking on This Site";
+        known.available = node.command != "site.toggle_blocking";  // as when the page cannot be blocked
+        return known;
+      };
+      auto ids = [&](std::string_view group, std::u16string_view query) {
+        std::string out;
+        for (const crescent::MenuListedRow& row : crescent::MenuGroupRows(menus, group, query, facts)) out += (out.empty() ? "" : " ") + row.node->id;
+        return out;
+      };
+      CHECK(ids("", u"") == "work play");
+      CHECK(ids("work", u"") == "work.ci");  // the Blocking row cannot run here
+      CHECK(ids("work.ci", u"") == "work.ci.rerun");
+      CHECK(ids("work.ci", u"archive") == "work.ci.rerun");  // found by the command's own name
+      CHECK(ids("work.ci", u"zzz").empty() && ids("play", u"").empty() && ids("work", u"play").empty());
+      CHECK(ids("", u"w") == "work" && ids("", u"pla") == "play");
+      CHECK(crescent::MenuGroupForAlias(menus, u"W") != nullptr && crescent::MenuGroupForAlias(menus, u"W")->id == "work" && crescent::MenuGroupForAlias(menus, u"work") == nullptr);
+    }
     using crescent::WithoutAiOverviews;
     using crescent::WithSafeSearch;
     auto spec = [](const char* url) { return WithoutAiOverviews(GURL(url)).spec(); };

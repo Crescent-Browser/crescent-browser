@@ -13,14 +13,17 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "native/core/config/commands_map.h"
 #include "native/core/config/hooks.h"
+#include "native/core/config/program_status.h"
 #include "native/core/config/migrations.h"
 #include "native/core/config/reset.h"
+#include "native/core/config/safe_mode.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/config/toml.h"
 
@@ -29,10 +32,30 @@ namespace crescent::config {
 // A user file is read only up to this many bytes (the parser's own input cap is the same).
 inline constexpr size_t kMaxUserFileBytes = 1u << 20;
 
+// Named places on this computer (places.h). It lives under local/ so it never syncs. There is no shipped default.
+inline constexpr char kPathsFileName[] = "local/paths.toml";
+
 // The files Crescent knows about, in the order Settings and config-status.json list them. A file that is not here is never read or written.
-inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc"};
+// local/paths.toml is read and checked, and nothing in the browser acts on it until a later step uses a place.
+// menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands; the browser reads it, and local/menus.toml is laid over it by
+// `crescent config check` and the core only (the browser does not read a local/ overlay yet, as it does not for local/commands.jsonc).
+inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", kPathsFileName};
 inline constexpr size_t kKnownFileCount = sizeof(kKnownFiles) / sizeof(kKnownFiles[0]);
 bool IsKnownFile(std::string_view name);
+
+// local/<file> is the same shape as <file>, for this computer only. settings.toml, links.toml and keybindings.toml have none (keybindings already has a
+// section per system; the other two belong to the sync work). The others replace a shared entry with the same id as a whole (OverlayEntries).
+inline constexpr std::string_view kLocalFolderPrefix = "local/";
+// The table or list the local file overlays: "commands" is a list of objects with "id"; the others are keyed tables ([rule.<id>] and its siblings).
+std::string_view OverlayKindKey(std::string_view name);
+inline bool HasLocalOverlay(std::string_view name) { return !OverlayKindKey(name).empty(); }
+inline std::string LocalFileName(std::string_view name) {
+  std::string out;
+  out.reserve(kLocalFolderPrefix.size() + name.size());
+  out.append(kLocalFolderPrefix);
+  out.append(name);
+  return out;
+}
 
 // How a file is written: TOML, or JSON with comments (jsonc.h; the file name ends in ".jsonc"). Both read into the same Value.
 enum class FileFormat { kToml, kJsonc };
@@ -129,6 +152,8 @@ struct LayerInput {
   UserRead user;
   const Value* last_good_user = nullptr;     // the user layer of the last successful load of this file, or null
   bool defaults_unreadable = false;          // the shipped default exists but could not be read (not a regular file, too large, no permission)
+  // local/commands.jsonc only: ids the shipped commands.jsonc defines. A "crescent." id is allowed only when it is one of these. Null refuses every one.
+  const std::vector<std::string>* shipped_command_ids = nullptr;
 };
 
 struct LayerOutput {
@@ -136,9 +161,65 @@ struct LayerOutput {
   std::optional<Value> user_layer;  // what the user file contributes: the new parse, the last good one, or none
   Value merged;                     // Merge(defaults, user_layer): the effective value of the file
   std::vector<CommandOrigin> command_origins;  // commands.jsonc only: which file and which place in it each item of merged's "commands" list was written (commands_map.h)
+  std::vector<std::string> shipped_command_ids;  // commands.jsonc: the ids the shipped file defines, for local/commands.jsonc's id rules
 };
 
 LayerOutput LoadLayer(const LayerInput& input);
+
+// What OverlayEntries produced. `problem` is set when the local container has the wrong shape; `merged` then keeps the shared value.
+struct OverlayResult {
+  Value merged;
+  std::string problem;
+};
+
+// commands.jsonc laid over by local/commands.jsonc, with each entry's origin kept in step with the list.
+struct CommandLayers {
+  Value merged;
+  std::vector<CommandOrigin> origins;
+  std::string problem;
+  size_t local_at = 0;  // index of the first origin from local/commands.jsonc; origins.size() when every origin is the shared file's
+};
+
+// The local file laid over the shared one (defaults already merged into `shared`). `kind_key` is OverlayKindKey's answer ("commands", "rule", …).
+// Commands are a list, overlaid by each object's "id": the local object replaces the shared one as a whole and is placed after the shared entries that remain.
+// A keyed kind is a table, overlaid by key the same way. A menu is the exception: the id is the full dotted path (menu.tab.close, section 0.2), so a local node
+// replaces that node only. A node the local file writes itself (a field, or an empty table) comes after the shared nodes that remain, in the local file's order,
+// and its children are overlaid. A table that exists only because a deeper local node names it keeps the shared place. A node only the local file has comes after,
+// in that same local order. The local value is not merged field by field. An empty table is the node itself, except for an override: a node whose id is one of
+// `override_ids` (the ids of the commands, the actions and the entries of commands.jsonc; menu only) changes nothing when it is empty, so it does not replace the shared
+// override's fields. Commands that are not a list, or a keyed kind that is not a table, leave the shared value
+// in place and set `problem`. A missing kind key changes nothing. Other keys of the local file are ignored, so a stray key cannot wipe the shared file.
+OverlayResult OverlayEntries(const Value& shared, const Value& local, std::string_view kind_key, std::span<const std::string> override_ids = {});
+// Whether a table of menus.toml is a node the local file writes itself (an empty table, or one with a field), as the overlay above reads it, and not only the path to
+// the children a deeper local node names. `override_id`: the table's id is an override, so an empty table is no node. A caller that says which file a problem belongs to
+// asks this (CombineMenuFiles, menus_map.h).
+bool IsMenuNodeDefined(const Value& table, bool override_id = false);
+CommandLayers OverlayCommandLayers(const Value& shared, const std::vector<CommandOrigin>& shared_origins, const Value& local,
+                                   const std::vector<CommandOrigin>& local_origins);
+
+// What one file of commands says about itself: the first kMaxCommandsWarnings lines, in the order of the file, and how many more there were.
+struct CommandFileWarnings {
+  std::vector<std::string> warnings;
+  size_t more_warnings = 0;
+};
+
+// commands.jsonc and local/commands.jsonc read together. `resolved` is the effective list (the entries that are kept, which is what keys and the command bar use).
+// The warnings are the one rule for who says what, so no caller works it out again:
+//   * a problem of the file as a whole, and a problem of one entry judged on its own, is said by the file that holds the entry, as that file alone would say it
+//     (a shared entry that the local file replaces still says its own problems: another computer reads it);
+//   * a problem that depends on the other entries (a step that names something, an id an earlier entry holds, the places of an entry that is kept, the limit of
+//     entries) is judged on the effective list and said by the file that holds the entry, and never by the file alone, so a chain that names an entry of the other
+//     file is not refused, and a chain that is refused only because of that file is not hidden;
+//   * both are collected before any cap, so a file with many problems of its own never hides another file's, and the count of the rest counts only lines that are not
+//     said.
+// `shared_origins` and `local_origins` are what LoadLayer gave each file (CommandOrigin, one for each item of its list).
+struct CombinedCommands {
+  CommandsResolved resolved;
+  CommandFileWarnings shared;
+  CommandFileWarnings local;
+};
+CombinedCommands CombineCommandFiles(const Value& shared, const std::vector<CommandOrigin>& shared_origins, const Value& local,
+                                     const std::vector<CommandOrigin>& local_origins, const SiteNormalizer& normalizer, const CommandContext* context);
 
 // ---- Copy example and Reset ----
 
@@ -190,15 +271,42 @@ struct ThemeSyncReport {
   bool operator==(const ThemeSyncReport&) const = default;
 };
 
+// Which account's computers this config folder syncs with (docs/plans/v0.2/sync-phase-1.md 5.4). Listed while a link is stored or a sync switch is on. It never holds an account id or
+// an email: only whether the link is in force.
+struct ConfigSyncReport {
+  // One computer of the vault that has a valid computer record (SPEC 6.13) and is an active member, this computer's own included (docs/plans/v0.2/sync-phase-1.md 5.4). The id is a
+  // device id, which is public to the person's own computers; the name is what that computer calls itself and may be any text of 1 to 64 bytes. Never an account id or an email.
+  struct Device {
+    std::string device;
+    std::string os;               // "macos", "linux" or "windows"
+    std::string name;             // after StatusDeviceName: an email-like name is "Computer"
+    int64_t cfg = 0;              // the config sync level that computer speaks
+    std::vector<std::string> on;  // the sync switches on there, sorted; names this build does not know are kept
+    bool operator==(const Device&) const = default;
+  };
+  std::string link = "none";  // "same" (runs), "other" (paused, the question is asked), "unknown" (paused, the stored link cannot be read) or "none" (nothing judged now)
+  // Sorted by device id. Listed only when there is one: a build that has not read the vault, a vault with no record and a computer that cannot read it all say nothing, not "none".
+  std::vector<Device> devices = {};
+  bool operator==(const ConfigSyncReport&) const = default;
+};
+
+// The name config-status.json shows for a computer. A blank name, or one that contains "@" (an email address, or a name that carries one), is "Computer". Any other name is kept,
+// so a reader can still tell the computers apart. The browser applies the same rule before it writes a computer record (ConfigSyncLink::RecordName).
+std::string StatusDeviceName(std::string_view name);
+
 struct StatusDocument {
   std::string folder;        // empty when no folder could be chosen
   bool folder_exists = false;
   std::string folder_error;  // why no folder could be chosen, else empty
   std::vector<FileStatus> files;
   std::optional<HooksStatus> hooks = std::nullopt;  // the hooks folder (hooks.h); not listed when the caller has not looked
+  std::vector<ProgramEntry> programs = {};          // the programs that files declare (program_status.h); not listed when there are none
   std::vector<MigrationResult> migrations = {};     // what this start's migrations did (migrations.h); not listed when none ran
   std::vector<ThemeStatus> themes = {};             // the themes as they were read, shipped and the person's own (theme_files.h); not listed when none were
   std::optional<ThemeSyncReport> theme_sync = std::nullopt;
+  std::optional<ConfigSyncReport> config_sync = std::nullopt;  // not listed when not given
+  std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)
+  bool folder_exists_unknown = false;  // whether it exists could not be found out (the file system gave an error): JSON says null; `folder_exists` is then false
 };
 inline constexpr int kStatusVersion = 1;
 // Pretty-printed JSON, two-space indent, ending in a newline. Strings are escaped; bytes that are not valid UTF-8 become U+FFFD.

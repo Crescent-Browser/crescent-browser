@@ -2,6 +2,9 @@
 # Crescent Browser user manual
 
 * [The config folder](config-folder.md): your own settings in plain-text files, link rules, command-bar entries, hooks, backups and what updates may change.
+* [Commands](commands.md): `commands.jsonc`, including `open`, `steps` and `run`.
+* [Programs Crescent runs](programs.md): the Run my programs switch, what a program must be before it starts, and the limits of each kind.
 * [Themes](themes.md): the five themes that come with Crescent, how to write your own, and how to keep them the same on your computers.
 * [The Archive](archive.md): archived tabs are kept for 60 days, what that does and does not remove, and the saved pages that go with them.
 * [Keyboard shortcuts](keybindings.md): the names of Crescent's commands, their default keys and your own `keybindings.toml`.
+* [Crescent and your coding agents](agents.md): the `crescent` command-line tool, `crescent config check`, and the skills that let Claude Code, Codex, Pi and Gemini CLI edit your config folder.

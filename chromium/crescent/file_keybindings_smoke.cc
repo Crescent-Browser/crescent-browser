@@ -261,6 +261,54 @@ void Run() {
   service.reset();
 }
 
+// An open, steps or run entry is read and checked but not run yet (browser PR 3.4): a key that names one binds nothing, and the status says so. A url entry's key still works.
+void OnlyAUrlEntryIsBound() {
+  World world;
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterDictionaryPref(crescent::kShortcutOverrides);
+  auto service = std::make_unique<crescent::ConfigService>(world.Options());
+  service->Start();
+  crescent::FollowFileKeybindings(service.get());
+  Check(WaitUntil([&] { return service->loaded(); }), "the first load arrives");
+
+  world.Write("commands.jsonc", R"({"commands": [
+    {"id": "user.board", "title": "Board", "url": "https://example.com/board"},
+    {"id": "user.note", "title": "Note", "run": ["scripts/add-note"]},
+    {"id": "user.chain", "title": "Chain", "steps": ["user.board", {"wait_ms": 100}]},
+    {"id": "user.opener", "title": "Opener", "open": {"url": "https://example.com/open", "in": "split"}}]})");
+  world.Write("keybindings.toml", R"([all]
+"Mod+Alt+Shift+4" = "user.board"
+"Mod+Alt+Shift+5" = "user.note"
+"Mod+Alt+Shift+6" = "user.chain"
+"Mod+Alt+Shift+7" = "user.opener"
+)");
+  // All four entries are good, the chain with its two steps among them: a chain that was refused would leave this test with nothing to say about it.
+  Check(WaitUntil([&] { return service->commands_resolved() && service->commands_resolved()->entries.size() == 4; }), "the four entries are kept");
+  const config::CommandsResolved* resolved = service->commands_resolved();
+  if (resolved == nullptr || resolved->entries.size() != 4) {
+    Check(false, "nothing below can be read from a shorter list of entries");
+    service.reset();
+    return;
+  }
+  Check(resolved->warnings.empty(), "…and nothing is said against any of them");
+  Check(resolved->entries[2].id == "user.chain" && resolved->entries[2].kind == config::CommandKind::kSteps && resolved->entries[2].steps.size() == 2 &&
+            resolved->entries[2].steps[1].kind == config::StepKind::kWait && resolved->entries[2].steps[1].wait_ms == 100 && !config::CommandRunsInBrowser(resolved->entries[2]),
+        "…the chain was accepted whole, and the browser does not run it");
+  Check(WaitUntil([&] { return !crescent::ActiveFileKeymap().targets.empty(); }), "the file is read and applied");
+  const crescent::FileKeymap keymap = crescent::ActiveFileKeymap();
+  Check(keymap.targets.size() == 1 && keymap.keys.size() == 1, "only the url entry's key is bound");
+  const auto bound = crescent::ResolveBoundShortcut(&prefs, Key("Mod+Alt+Shift+4"), std::nullopt);
+  Check(bound.command && crescent::IsKeybindingTargetId(*bound.command), "the url entry's key goes down the command path");
+  for (const char* chord : {"Mod+Alt+Shift+5", "Mod+Alt+Shift+6", "Mod+Alt+Shift+7"}) {
+    const auto not_run = crescent::ResolveBoundShortcut(&prefs, Key(chord), std::nullopt);
+    Check(!not_run.command && !not_run.customized, std::string(chord) + ": a key that names an open, steps or run entry runs nothing and takes nothing over");
+  }
+  Check(WaitUntil([&] { return world.Status().find("is not a url entry") != std::string::npos; }), "config-status.json says that the entry is not run by a key yet");
+  Check(world.Status().find("user.note") != std::string::npos && world.Status().find("user.chain") != std::string::npos && world.Status().find("user.opener") != std::string::npos, "…for each of the three");
+  Check(world.Status().find("has no entry") == std::string::npos, "…and not as an entry that does not exist");
+  service.reset();
+}
+
 // ---- Settings > Shortcuts (issue #282, PR 4) ----
 
 const char* const kOwnSection = kOs == config::Os::kMac ? "[macos]" : kOs == config::Os::kWindows ? "[windows]" : "[linux]";
@@ -1218,6 +1266,7 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment task_environment;
   KeyNames();
   Run();
+  OnlyAUrlEntryIsBound();
   SettingsPage();
   Move();
   MoveBeforeAChange();

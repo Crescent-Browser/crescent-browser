@@ -16,11 +16,13 @@
 //   * a file that does not parse, cannot be read or is too large: the page says so and that the last rules are still used;
 //   * the browser's own start (ConfigService::StartBrowserService) reads links.toml before its first load;
 //   * the rows of the file are not removable in the page's model, and removing an own rule that reads like a file rule removes only the own one;
+//   * an `id` on a route changes nothing about routing; a wrong or repeated id ignores that route with its warning, and the file is never written;
 //   * the Profile name that routing, Settings and the service's list use is one function (--source-dir=<path to chromium/crescent> checks the three call sites).
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <algorithm>
 #include <chrono>
 #include <iterator>
 #include <memory>
@@ -313,7 +315,7 @@ void BadEntriesAreIgnoredOnTheirOwn() {
   Check(warnings.size() == 8, "one warning for each bad entry: " + std::to_string(warnings.size()));
   Check(Has(warnings, "route 2: has both site and contains; use one of them") && Has(warnings, "route 3: needs site or contains") &&
             Has(warnings, "route 4: site is empty") && Has(warnings, "route 5: contains is longer than 200 bytes") &&
-            Has(warnings, "route 6: unknown key \"spaec\"; use site, contains, space and profile") &&
+            Has(warnings, "route 6: unknown key \"spaec\"; use site, contains, space, profile and id") &&
             Has(warnings, "route 7: site must be text in quotes") &&
             Has(warnings, "route 8: \"git hub.com\" isn't a site; write a domain such as github.com") &&
             Has(warnings, "route 9: needs space (the name of a Space)"),
@@ -671,16 +673,79 @@ void ShippedDefaultSetsNothing() {
     if (end == std::string::npos) end = shipped.size();
     const std::string line = shipped.substr(pos, end - pos);
     pos = end + 1;
-    if (line == "# [[route]]" || line.starts_with("# site = ") || line.starts_with("# contains = ") || line.starts_with("# space = ") || line.starts_with("# profile = "))
+    if (line == "# [[route]]" || line.starts_with("# site = ") || line.starts_with("# contains = ") || line.starts_with("# space = ") || line.starts_with("# profile = ") || line.starts_with("# id = "))
       example += line.substr(2) + "\n";
   }
   config::ParseResult parsed = config::Parse(example);
   Check(parsed.ok, "the commented example parses once uncommented");
   const config::LinksResolved resolved = config::ResolveLinks(parsed.value, crescent::FileRouteNormalizer());
   Check(resolved.routes.size() == 2 && resolved.warnings.empty(), "…and is two good rules with no warning");
+  Check(resolved.routes.size() == 2 && resolved.routes[0].id == "github-work" && resolved.routes[1].id.empty(), "…the first with the id the example shows, the second with none");
   // The user's file over the shipped one: the user's rules apply, the default adds none.
   Write(w.Links(), example);
   Check(WaitUntil([&] { return LinkFileRoutes::Get().routes().size() == 2; }), "the user's own file applies over the shipped default");
+}
+
+// An `id` changes nothing about routing: the same rules with ids, with some ids and with none route every link to the same Space, a route with a wrong or repeated id is
+// ignored with its warning (here and in config-status.json) while the others apply, and the browser never writes the id, or anything, into the file.
+void RoutingIsTheSameWithAndWithoutIds() {
+  const std::vector<std::string> links = {"https://github.com/crescent", "https://gist.github.com/x", "https://jira.example.net/1", "https://example.org/", "https://other.example/"};
+  const std::string plain =
+      "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\n"
+      "[[route]]\ncontains = \"jira\"\nspace = \"Home\"\nprofile = \"Personal\"\n"
+      "[[route]]\nsite = \"example.org\"\nspace = \"Home\"\n";
+  const std::string with_ids =
+      "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\nid = \"github-work\"\n"
+      "[[route]]\nid = \"jira_1\"\ncontains = \"jira\"\nspace = \"Home\"\nprofile = \"Personal\"\n"
+      "[[route]]\nsite = \"example.org\"\nspace = \"Home\"\nid = \"0-example\"\n";
+  const std::string some_ids =
+      "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\nid = \"github-work\"\n"
+      "[[route]]\ncontains = \"jira\"\nspace = \"Home\"\nprofile = \"Personal\"\n"
+      "[[route]]\nsite = \"example.org\"\nspace = \"Home\"\nid = \"0-example\"\n";
+
+  std::vector<std::string> want;
+  const std::vector<std::pair<const char*, std::string>> files = {{"no ids", plain}, {"ids on every route", with_ids}, {"ids on some routes", some_ids}};
+  for (size_t f = 0; f < files.size(); ++f) {
+    World w;
+    Profile a("Personal");
+    a.SetSpaces({{"a-work", "Work"}, {"a-home", "Home"}});
+    Write(w.Links(), files[f].second);
+    Attached attached(w.Options());
+    LinkFileRoutes::Get().SetProfileNames({"Personal"});
+    const std::string name = files[f].first;
+    Check(LinkFileRoutes::Get().routes().size() == 3 && LinkFileRoutes::Get().warnings().empty(), name + ": three routes, no warning");
+    std::vector<std::string> got;
+    for (const std::string& url : links) got.push_back(a.Route(url));
+    if (f == 0) want = got;
+    Check(want == std::vector<std::string>({"a-work", "a-work", "a-home", "a-home", ""}), name + ": the links go where the rules say");
+    Check(got == want, name + ": routing is the same as without ids");
+    Check(Read(w.Links()) == files[f].second, name + ": links.toml is byte for byte what the person wrote");
+  }
+
+  // A route with a wrong or repeated id is ignored on its own, in both places the warnings go; the others apply and the file is not touched.
+  World w;
+  Profile a("Personal");
+  a.SetSpaces({{"a-work", "Work"}, {"a-home", "Home"}});
+  const std::string broken =
+      "[[route]]\nsite = \"github.com\"\nspace = \"Work\"\nid = \"work\"\n"           // 1: good
+      "[[route]]\nsite = \"jira.example.net\"\nspace = \"Home\"\nid = \"Work\"\n"       // 2: malformed (capital)
+      "[[route]]\nsite = \"example.org\"\nspace = \"Home\"\nid = \"work\"\n"            // 3: duplicate of route 1
+      "[[route]]\nsite = \"other.example\"\nspace = \"Home\"\nid = 7\n"                 // 4: not text
+      "[[route]]\nsite = \"last.example\"\nspace = \"Home\"\nid = \"last\"\n";          // 5: good
+  Write(w.Links(), broken);
+  Attached attached(w.Options());
+  LinkFileRoutes::Get().SetProfileNames({"Personal"});
+  Check(LinkFileRoutes::Get().routes().size() == 2, "only the two good routes apply");
+  Check(a.Route("https://github.com/") == "a-work" && a.Route("https://last.example/") == "a-home", "…and both work");
+  Check(a.Route("https://jira.example.net/") == "" && a.Route("https://example.org/") == "" && a.Route("https://other.example/") == "", "the routes with a bad id do nothing");
+  const std::vector<std::string>& warnings = LinkFileRoutes::Get().warnings();
+  Check(warnings.size() == 3 && Has(warnings, "route 3: id \"work\" is already used by route 1") && Has(warnings, "route 4: id must be text in quotes") &&
+            std::any_of(warnings.begin(), warnings.end(), [](const std::string& line) { return line.starts_with("route 2: id \"Work\" isn't an id;"); }),
+        "one warning for each bad id, the duplicate naming the earlier route");
+  Check(WaitUntil([&] { return Read(w.Status()).find("route 3: id \\\"work\\\" is already used by route 1") != std::string::npos; }), "config-status.json has the duplicate's warning");
+  Check(WaitUntil([&] { return LinksStatus(attached) && LinksStatus(attached)->warnings == warnings; }), "the service's status has them");
+  Settle(base::Milliseconds(300));
+  Check(Read(w.Links()) == broken, "links.toml is still byte for byte what the person wrote: no id was added, fixed or removed");
 }
 
 }  // namespace
@@ -716,6 +781,7 @@ int main(int argc, char** argv) {
   RemovingAnOwnRuleLeavesTheFilesRule();
   OneProfileNameEverywhere();
   ShippedDefaultSetsNothing();
+  RoutingIsTheSameWithAndWithoutIds();
   printf("links file: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

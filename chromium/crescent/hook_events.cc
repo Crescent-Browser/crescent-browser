@@ -8,6 +8,7 @@
 #include "base/task/thread_pool.h"
 #include "crescent/config_service.h"
 #include "crescent/hook_files.h"
+#include "crescent/script_runner.h"
 
 namespace crescent {
 
@@ -42,6 +43,8 @@ void HookEvents::StopRunner() {
   weak_.InvalidateWeakPtrs();
   // Here and now, on this thread: the runner's own sequence may never run again once the browser is shutting down.
   if (groups_) groups_->Quit();
+  // The programs commands run (crescent/script_runner.h) stop with the hooks, where they stop.
+  ScriptRunner::Get().Quit();
   groups_.reset();
   runner_.Reset();
 }

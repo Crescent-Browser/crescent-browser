@@ -282,6 +282,10 @@ base::CallbackListSubscription SubscribeUserThemes(base::RepeatingClosure change
 base::span<const std::string> ChangedUserThemes();
 base::span<const UserTheme> UserThemes();
 const UserTheme* FindUserTheme(std::string_view id);
+// True for a start that did not read the person's own themes on purpose (safe mode, crescent/safe_mode.h). A look stored for one of them then cannot be told from a
+// look of a theme that is gone, so a migration that needs the theme's own file waits for a start that read it (MigrateThemeDefaults): nothing is recorded as done.
+void SetUserThemesSkipped(bool skipped);
+bool UserThemesSkipped();
 
 // A theme of one's own that is not on this computer (or could not be loaded).
 inline bool ThemeMissing(const ThemeRef& theme) {

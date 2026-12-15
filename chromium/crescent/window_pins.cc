@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/profile_delete_policy.h"
+#include "crescent/safe_mode.h"
 #include "crescent/window_pins.h"
 
 #include <algorithm>
@@ -536,6 +537,9 @@ void SnapshotWatch::OnTabStripModelDestroyed(TabStripModel*) {
 
 void WatchForSnapshots(BrowserWindowInterface* window) {
   Profile* profile = window->GetProfile();
+  // Safe mode's dialog comes first and needs no Spaces: a Profile whose registry is invalid or cannot be written is one the person may need it for most. It shows
+  // once per run, from the first ordinary window that is up.
+  if (!profile->IsOffTheRecord()) MaybeShowSafeModeDialog(window);
   if (profile->IsOffTheRecord() || !CanUseSpaces(window) || SnapshotWatches().contains(window->GetSessionID())) return;
   SnapshotWatches()[window->GetSessionID()] = std::make_unique<SnapshotWatch>(window, window->GetSessionID());
   ScheduleSnapshot(profile);

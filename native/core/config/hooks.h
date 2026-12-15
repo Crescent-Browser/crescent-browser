@@ -125,6 +125,8 @@ inline constexpr const char* kInheritedLinuxHookEnvironment[] = {"XDG_RUNTIME_DI
                                                                  "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",      "HYPRLAND_INSTANCE_SIGNATURE"};
 std::map<std::string, std::string> HookEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, HookEvent event,
                                                    bool linux_desktop);
+// What a hook and a program (program_rules.h) get alike: the names above that the browser has, and CRESCENT_CONFIG_DIR. HookEnvironment adds CRESCENT_EVENT to it.
+std::map<std::string, std::string> InheritedProgramEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, bool linux_desktop);
 
 // ---- Debounce ----
 

@@ -1,0 +1,63 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for menus.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own menus
+# go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# Updates keep your changes, Settings never writes menus.toml, and a mistake in it never stops the browser. A menu line that is wrong is ignored on its own (every
+# other line still applies) and the problem is listed in Settings > Advanced and in config-status.json. A mistake in the file's writing itself (a bracket or a quote
+# that is not closed) is different: the file cannot be read at all, Settings > Advanced says which line, and Crescent keeps the last menus that read cleanly until the
+# file is fixed (after a restart, there are none until then).
+#
+# This file does two things in the command bar (Cmd+T) and in Settings > Shortcuts. It renames or hides one of Crescent's commands, and it makes groups of your
+# own: type @actions, or the name of a group, and press Return or Tab to see what is in it. The menu bar at the top of the screen keeps Crescent's own names.
+# Every table is called menu.<id>; the id is the table's path, written without quotes.
+#
+# Rename or hide a command: the table is called menu. and then the command's id, as Settings > Shortcuts lists it (tab.archive, site.toggle_blocking, ...).
+#
+#   title    optional. The name the command bar and Settings > Shortcuts show. Typing the name Crescent gave the command still finds it.
+#   hidden   optional. true takes the command out of the command bar's search, out of @actions and out of every list, and a row of yours that names it is not shown
+#            either. Its keys still work, and `steps` in commands.jsonc may name it (running steps comes later). A hidden entry of commands.jsonc is still found by
+#            its alias and a space, "doc ", and a key bound to it types exactly that.
+#   aliases  optional. Up to 3 more words that find it, one word each, as in commands.jsonc.
+#
+# A group of your own: a table with a title and no command. A row in it: a table inside the group, with `command`: a command's id or an entry of commands.jsonc. The
+# command still shows at the top of the bar unless you hide it, as above. Groups go inside groups, up to 4 levels (menu.work.ci.rerun).
+#
+#   title    a group needs one. A row shows the command's own name unless it has a title. 1 to 200 bytes, on one line.
+#   command  a row only. The id of the command or of the entry.
+#   hidden   optional. true leaves the group or row out of the bar.
+#   aliases  optional. Up to 3 more words that find it.
+#   order    optional. A whole number, lower first, 0 if you leave it out. Rows with the same number keep the order they have in this file.
+#
+# The first part of a command id (tab, space, split, site, ...) and the words user and crescent belong to Crescent: you cannot call a group tab, but [menu.tab.archive]
+# renames Archive Tab. A key that has a dot inside quotes (menu."work.standup") is not allowed: write [menu.work.standup]. The file holds at most 500 tables.
+# A plain key (title = "Work") is a field and a table ([menu.work.title]) is a table inside work, whatever it is called. A table that is wrong is ignored, with one
+# line in the list of problems, and so is everything under it (under a word that belongs to Crescent, each table is looked at by itself).
+#
+# A local/menus.toml in the config folder is laid over this file by table, for the lines that belong to one computer. Crescent reads it today in `crescent config check`;
+# the browser itself does not read local/ files yet.
+#
+# Each line below is a comment that shows what a menu looks like.
+
+# [menu.tab.archive]
+# title = "Done"
+
+# [menu.site.toggle_blocking]
+# hidden = true
+
+# [menu.work]
+# title = "Work"
+# aliases = ["w"]
+
+# [menu.work.standup]
+# command = "user.standup"
+# order = 10
+
+# [menu.work.ci]
+# title = "CI"
+
+# [menu.work.ci.rerun]
+# command = "user.jira"
+# title = "Open the board"

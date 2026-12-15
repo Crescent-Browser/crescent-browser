@@ -11,6 +11,7 @@
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/pos.h"
+#include "native/core/sync/dev_record.h"
 #include "native/core/sync/icon_sync.h"
 #include "native/core/sync/theme_sync.h"
 #include "native/core/sync/transport.h"
@@ -856,8 +857,9 @@ std::string HolderOf(const State& view, const std::string& id) {
 }  // namespace
 
 std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const {
-  // The one collection a joined computer writes: theme records (SPEC 6.11) and site icon puts (6.12). A command with any collection op is a theme command through and through, or an icon
-  // command through and through (puts only: the Hub computer alone deletes), or it is refused; it touches no node, so the rule is the same at both moments.
+  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12) and its own computer record (6.13). A command with any collection op is a theme command
+  // through and through, or an icon command through and through (puts only: the Hub computer alone deletes), or exactly one put of its own `dev.<device>` row and nothing else, or it is
+  // refused; it touches no node, so the rule is the same at both moments.
   // A later build may only widen this rule. A queued command it refuses at send time holds back every later one, and cannot simply be dropped: the Hub takes this
   // device's commands with consecutive numbers (SPEC 3.1), and one it may already have accepted cannot be given other bytes.
   // The open tabs of this computer (SPEC 6.10, docs/device-open-tabs.md) are the other thing it writes, and only its own: a device's label under its own key (`devices`), the closing of
@@ -867,7 +869,9 @@ std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const 
   for (const Json& op : ops.items()) {
     const std::string name = Str(op, "op");
     if (name.rfind("collection.", 0) != 0) continue;
-    if (Str(op, "collection") != "devices") return ThemeOpsAllowed(ops) || (crypto_ && IconOpsAllowed(*crypto_, ops)) ? std::string() : "UNSAFE_OP";
+    if (Str(op, "collection") != "devices") {
+      return ThemeOpsAllowed(ops) || (crypto_ && IconOpsAllowed(*crypto_, ops)) || DevOpsAllowed(ops, self) ? std::string() : "UNSAFE_OP";
+    }
     if ((name != "collection.put" && name != "collection.delete") || self.empty() || Str(op, "key") != self) return "UNSAFE_OP";  // another device's label is its own to write
   }
   // The op kinds are the same at every moment; the rest of the rule needs the state as it was when the command was queued, which the view no longer shows for what the command
@@ -1042,25 +1046,57 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
     }
     if (action == "tree") return CanonicalJson(core_->ViewJson());
     if (action == "themeRecords") {
+      // The records of the vault the caller planned for, or none.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return refuse("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return refuse("WRONG_VAULT", "the records asked for are of another vault");
+      }
       // Not during a bootstrap: records half arrived would read as themes that were never sent.
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       return CanonicalJson(ThemeRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending()));
+    }
+    if (action == "configRecords") {
+      // The computer records (SPEC 6.13) of the vault the caller planned for, or none; not during a bootstrap, as themeRecords.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return refuse("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return refuse("WRONG_VAULT", "the records asked for are of another vault");
+      }
+      if (!Ready() || !core_->replica_) return refuse("NOT_READY");
+      return CanonicalJson(DevRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending()));
     }
     if (action == "iconRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       const Json* held = args.Get("held");
       return CanonicalJson(IconRecordsAnswer(*crypto_, core_->replica_->confirmed(), core_->replica_->pending(), held && held->is_bool() && held->as_bool()));
     }
-    if (action == "sync") return CanonicalJson(Sync());
+    if (action == "sync") {
+      // A caller that planned from one vault's records says so; what waits in the queue is sent only to that vault.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return refuse("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return refuse("WRONG_VAULT", "the queue was to be sent for another vault");
+      }
+      return CanonicalJson(Sync());
+    }
     if (action == "command") {
       if (!Ready()) return refuse("NOT_READY");
       const Json* command = args.Get("command");
       if (!command || !command->is_object()) return refuse("BAD_ARGS", "command is required");
+      // A caller that planned its command from one vault's records says so; a command for another vault is never queued here.
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return refuse("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return refuse("WRONG_VAULT", "the command was planned for another vault");
+      }
       const Json* ops = command->Get("ops");
       if (!ops || !ops->is_array()) return refuse("BAD_ARGS", "ops is required");
       if ((!state_.Has("guardFloor") || LinkedProfiles().empty()) && !OnlyOwnTabOps(*ops)) return refuse("NOT_LINKED", "no Profile is linked");
       const std::string refused = GeneralRefusal(*ops, /*at_send=*/false);
       if (!refused.empty()) return refuse(refused);
+      // The keeper decided from one reading of the row. On this sequence, before the command is queued, that row and the queue are read again: a later-format row (or any
+      // other change) that arrived after configRecords answered is not overwritten. A command with no `seen` is the older shape and is not guarded.
+      if (!core_->replica_) return refuse("NOT_READY");
+      const std::string guard = DevGuardRefusal(args, *ops, core_->device_id(), core_->replica_->confirmed(), core_->replica_->pending());
+      if (guard == "BAD_ARGS") return refuse("BAD_ARGS", "seen is not a row");
+      if (!guard.empty()) return refuse(guard, "the computer record changed");
       return CanonicalJson(core_->Command(*command));
     }
     return refuse("UNKNOWN_ACTION", action);

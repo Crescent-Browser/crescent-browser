@@ -14,11 +14,13 @@
 #include "crescent/crescent_export.h"
 #include "crescent/default_browser_policy.h"
 #include "crescent/import_review.h"
+#include "crescent/menu_bar.h"
 #include "crescent/onboarding_spaces.h"
 #include "crescent/settings_actions.h"
 #include "crescent/settings_pref_observations.h"
 #include "crescent/settings_features.h"
 #include "crescent/settings_profile_counts.h"
+#include "crescent/settings_shortcut_catalog.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/sidebar_commands.h"
 #include "base/files/scoped_temp_dir.h"
@@ -36,6 +38,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service_factory.h"
 #include <iostream>
+#include <string_view>
 namespace {
 
 // The Theme section of a Profile's page (crescent/theme_choices.h): what the cards and dots are and what pressing them writes. The views draw these.
@@ -714,6 +717,55 @@ void ProfileThemeEdits(base::test::TaskEnvironment& time) {
 
   crescent::SetUserThemes({});
   std::cout << "PROFILE_THEME_EDITS_PASS\n";
+}
+
+// menus.toml in Settings > Shortcuts (crescent/menu_bar.h): a command with a new title is listed as "Done · Archive Tab" so it is still known, a command the menus take out
+// of the command bar says so, and nothing else in the list changes. The commands are rows of the real catalog (kSettingsShortcutCommands), and the row's text is what
+// MenuShortcutRow gives, which RenderShortcutRows in settings_view.cc draws.
+void MenuNamesInShortcuts() {
+  auto catalog_label = [](std::string_view name) {
+    std::u16string label;
+    for (const auto& item : crescent::kSettingsShortcutCommands) {
+      if (item.name == name) label = std::u16string(item.label);
+    }
+    CHECK(!label.empty()) << "not in the shortcut catalog: " << name;
+    return label;
+  };
+  const auto parsed = crescent::config::Parse(
+      "[menu.tab.archive]\ntitle = \"Done\"\n[menu.site.toggle_blocking]\nhidden = true\n[menu.url.copy_clean]\ntitle = \"Share\"\nhidden = true\n"
+      "[menu.tab.toggle_pin]\ntitle = \"" + base::UTF16ToUTF8(catalog_label("tab.toggle_pin")) + "\"\n");
+  CHECK(parsed.ok);
+  const crescent::config::MenusResolved menus = crescent::config::ResolveMenus(parsed.value, {});
+  CHECK(menus.warnings.empty());
+  const crescent::config::MenuNode* renamed = menus.OverrideOf("tab.archive");
+  const crescent::config::MenuNode* hidden = menus.OverrideOf("site.toggle_blocking");
+  const crescent::config::MenuNode* both = menus.OverrideOf("url.copy_clean");
+  const crescent::config::MenuNode* same = menus.OverrideOf("tab.toggle_pin");
+  CHECK(renamed && hidden && both && same && menus.OverrideOf("tab.new") == nullptr);
+  const std::u16string archive = catalog_label("tab.archive");
+  const std::u16string blocking = catalog_label("site.toggle_blocking");
+  const std::u16string clean = catalog_label("url.copy_clean");
+  CHECK(!archive.empty() && !blocking.empty() && !clean.empty());
+  CHECK(crescent::MenuSettingsLabel(renamed, archive) == u"Done \u00b7 " + archive);
+  CHECK(crescent::MenuSettingsLabel(nullptr, archive) == archive);
+  CHECK(crescent::MenuSettingsLabel(hidden, blocking) == blocking);  // hidden, with no new title: the name stays
+  CHECK(crescent::MenuSettingsLabel(both, clean) == u"Share \u00b7 " + clean);
+  CHECK(!crescent::MenuHides(renamed) && crescent::MenuHides(hidden) && crescent::MenuHides(both) && !crescent::MenuHides(nullptr));
+  CHECK(std::u16string(crescent::kMenuHiddenMark) == u"Hidden from the command bar");
+  // The row itself: what is at the start and what is at the end.
+  const crescent::MenuShortcutRowText plain = crescent::MenuShortcutRow(nullptr, archive, u"");
+  CHECK(plain.label == archive && plain.trailing == u"Unassigned");
+  const crescent::MenuShortcutRowText named = crescent::MenuShortcutRow(renamed, archive, u"Cmd+E \u00b7 Default");
+  CHECK(named.label == u"Done \u00b7 " + archive && named.trailing == u"Cmd+E \u00b7 Default");
+  const crescent::MenuShortcutRowText marked = crescent::MenuShortcutRow(hidden, blocking, u"");
+  CHECK(marked.label == blocking && marked.trailing == std::u16string(crescent::kMenuHiddenMark) + u" \u00b7 Unassigned");
+  const crescent::MenuShortcutRowText marked_keys = crescent::MenuShortcutRow(both, clean, u"Cmd+Shift+C \u00b7 Default");
+  CHECK(marked_keys.label == u"Share \u00b7 " + clean && marked_keys.trailing == std::u16string(crescent::kMenuHiddenMark) + u" \u00b7 Cmd+Shift+C \u00b7 Default");
+  // A new title that is the command's own name is shown once.
+  const std::u16string pin = catalog_label("tab.toggle_pin");
+  const crescent::MenuShortcutRowText once = crescent::MenuShortcutRow(same, pin, u"Cmd+D \u00b7 Default");
+  CHECK(once.label == pin);
+  std::cout << "MENU_NAMES_IN_SHORTCUTS_PASS\n";
 }
 
 }  // namespace
@@ -1790,4 +1842,5 @@ int main(int argc, char** argv) {
   ProfileThemeSection();
   ProfileThemeEdits(task_environment);
   ThemeValuesStored();
+  MenuNamesInShortcuts();
 }

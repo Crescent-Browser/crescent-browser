@@ -365,6 +365,7 @@ struct MacSync::Round {
   uint64_t pairing = 0;   // the pairing this round was asked under (MacSync::pairing_generation_): a reply of any other is not taken
   Kind kind = Kind::kPull;
   bool pull = true;       // this round asks the Hub for what is new first
+  base::Time asked_at;    // when this round's pull was asked of the Hub (View::pull_started when it is in)
   bool reached = false;   // that pull reached the Hub in this round
   bool gate_pending = false;  // this round holds the publish gate (it was started by a look that said send)
   std::map<std::string, sync::HubNode> hub;
@@ -1124,6 +1125,7 @@ void MacSync::StartRound(RoundReason kind) {
   round_->spaces_gone.at_end = [this](const mass_removal::SpacesGone& gone) { TellSpacesGone(gone); };
   round_->kind = kind;
   round_->pull = true;
+  round_->asked_at = base::Time::Now();  // before the ask is posted: never later than the moment the Hub is asked
   round_->gate_pending = local_change_ready_;  // a look said "send": this round owns the gate until it has sent (or given up)
   requested_ = false;
   local_change_ready_ = false;
@@ -1187,6 +1189,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   HubRediscovery::Get()->PullDone(true, std::string());
   last_pull_ms_ = NowMs();
   view_.last_synced = base::Time::Now();
+  view_.pull_started = r.asked_at;
   if (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kWaiting || view_.phase == View::Phase::kError) SetPhase(View::Phase::kSyncing);
   r.hub = sync::HubNodesOfAnswer(read.tree);
   live_hub_profiles_.clear();
@@ -1509,6 +1512,9 @@ void MacSync::PairingClosed() {
   HubRediscovery::Get()->PairingClosed();  // (a look for the Hub of the pairing that closed ends with it)
   other_feed_->Clear();   // the others' tabs of a pairing that is closed are never shown, opened or copied
   other_vault_.clear();
+  // A pull is the pairing's: the time another pairing's pull was asked says nothing of the one open next (the first pass after a Move waits for a pull of that one). `last_synced`
+  // stays: Settings shows it.
+  view_.pull_started = base::Time();
   if (round_) EndRound(round_->id, false);
 }
 

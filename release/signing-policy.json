@@ -71,6 +71,12 @@
       "role": "web-app-copier",
       "entitlements": [],
       "identifier": "{bundleId}.web_app_shortcut_copier"
+    },
+    {
+      "path": "Contents/MacOS/crescent",
+      "role": "command-line-tool",
+      "entitlements": [],
+      "identifier": "{bundleId}.cli"
     }
   ],
   "libraries": {

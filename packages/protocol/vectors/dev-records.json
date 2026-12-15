@@ -1,0 +1,2469 @@
+{
+ "protocol": 2,
+ "description": "Computer record vectors (SPEC 6.13). `devices`: the ids used. `rows`: a record, its value and the command that writes it. `reads`: the rows of the `settings` collection and what a reader makes of them, by device (`kind` live, newer or broken). `active`: which of them a reader uses. `ops`: what a joined desktop may send (`self` is its device id). `wanted`: what a computer writes, from its switches and what the vault holds for it (`expect` null: nothing). `reader`: readers of version 2 and 4 reach the same state.",
+ "limits": {
+  "nameBytes": 64,
+  "switches": 8,
+  "switchChars": 16,
+  "cfgMax": 999,
+  "configLevel": 1,
+  "deviceIdChars": 22
+ },
+ "devices": {
+  "self": "_uXUT1eQj44Ci8D_2PzCvA",
+  "other": "UKYYPO4poDnBr0QvXaWTiA",
+  "third": "CQ5js6XHB-w1n_TE9O5WvQ",
+  "stranger": "l01cBCTsarvzA5ajDGI9SQ"
+ },
+ "rows": [
+  {
+   "name": "one switch on",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "valueBytes": 62,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "every switch off",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": []
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": []
+   },
+   "valueBytes": 54,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": []
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "two switches, sorted",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "mods",
+     "themes"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "mods",
+     "themes"
+    ]
+   },
+   "valueBytes": 69,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "mods",
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "another operating system, a name with UTF-8 in it",
+   "device": "UKYYPO4poDnBr0QvXaWTiA",
+   "record": {
+    "os": "linux",
+    "name": "Sam’s ThinkPad 🌙",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "linux",
+    "name": "Sam’s ThinkPad 🌙",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "valueBytes": 75,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev.UKYYPO4poDnBr0QvXaWTiA",
+      "value": {
+       "v": 1,
+       "os": "linux",
+       "name": "Sam’s ThinkPad 🌙",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Windows",
+   "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+   "record": {
+    "os": "windows",
+    "name": "Desk",
+    "cfg": 1,
+    "on": []
+   },
+   "value": {
+    "v": 1,
+    "os": "windows",
+    "name": "Desk",
+    "cfg": 1,
+    "on": []
+   },
+   "valueBytes": 52,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev.CQ5js6XHB-w1n_TE9O5WvQ",
+      "value": {
+       "v": 1,
+       "os": "windows",
+       "name": "Desk",
+       "cfg": 1,
+       "on": []
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a name of exactly 64 bytes",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   },
+   "valueBytes": 118,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "eight switches of sixteen letters",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "aaaaaaaaaaaaaaaa",
+     "bbbbbbbbbbbbbbbb",
+     "cccccccccccccccc",
+     "dddddddddddddddd",
+     "eeeeeeeeeeeeeeee",
+     "ffffffffffffffff",
+     "gggggggggggggggg",
+     "hhhhhhhhhhhhhhhh"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "aaaaaaaaaaaaaaaa",
+     "bbbbbbbbbbbbbbbb",
+     "cccccccccccccccc",
+     "dddddddddddddddd",
+     "eeeeeeeeeeeeeeee",
+     "ffffffffffffffff",
+     "gggggggggggggggg",
+     "hhhhhhhhhhhhhhhh"
+    ]
+   },
+   "valueBytes": 205,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "aaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbb",
+        "cccccccccccccccc",
+        "dddddddddddddddd",
+        "eeeeeeeeeeeeeeee",
+        "ffffffffffffffff",
+        "gggggggggggggggg",
+        "hhhhhhhhhhhhhhhh"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a later config level",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "record": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 999,
+    "on": [
+     "themes"
+    ]
+   },
+   "value": {
+    "v": 1,
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 999,
+    "on": [
+     "themes"
+    ]
+   },
+   "valueBytes": 64,
+   "command": {
+    "actor": {
+     "type": "user",
+     "name": "config-sync"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 999,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  }
+ ],
+ "reads": [
+  {
+   "name": "a row",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "live",
+     "record": {
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "rows of three devices, and of other things",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    },
+    "dev.UKYYPO4poDnBr0QvXaWTiA": {
+     "v": 1,
+     "os": "linux",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": []
+    },
+    "dev.CQ5js6XHB-w1n_TE9O5WvQ": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "mods",
+      "themes"
+     ]
+    },
+    "theme.harbor": {
+     "v": 1
+    },
+    "hub.mac": {
+     "v": 1
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "live",
+     "record": {
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     }
+    },
+    "UKYYPO4poDnBr0QvXaWTiA": {
+     "kind": "live",
+     "record": {
+      "os": "linux",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": []
+     }
+    },
+    "CQ5js6XHB-w1n_TE9O5WvQ": {
+     "kind": "live",
+     "record": {
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "mods",
+       "themes"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a later format is kept as it is",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 2,
+     "images": [
+      "abc"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "newer"
+    }
+   }
+  },
+  {
+   "name": "v 0 is not this format either",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 0,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "newer"
+    }
+   }
+  },
+  {
+   "name": "v a string",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": "1",
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "no version",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "an extra member",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ],
+     "by": "someone"
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "the old example's `code`",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ],
+     "code": 1
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "no os",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "no name",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "no cfg",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "no on",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "an operating system that is not known",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "freebsd",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "an operating system in another case",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macOS",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "an empty name",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name of 65 bytes",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name of 66 bytes made of 22 characters",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "€€€€€€€€€€€€€€€€€€€€€€",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name with a newline",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "a\nb",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name with a NUL",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "a\u0000b",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name with DEL",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "ab",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a name that is a number",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": 7,
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "cfg 0",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 0,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "cfg 1000",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1000,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "cfg a string",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": "1",
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "on a string",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": "themes"
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "switches that are not sorted",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes",
+      "mods"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a switch twice",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes",
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a switch in upper case",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "Themes"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a switch with a digit",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "theme1"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a switch name of 17 letters",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "aaaaaaaaaaaaaaaaa"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "an empty switch name",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      ""
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "nine switches",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+      "h",
+      "i"
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a switch that is a number",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      1
+     ]
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a value that is not an object",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": "v1"
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a value that is null",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": null
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a part row of a key",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA:0": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {}
+  },
+  {
+   "name": "a key that is one character short",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCv": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {}
+  },
+  {
+   "name": "a key that is one character long",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvAA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {}
+  },
+  {
+   "name": "a key in another case",
+   "records": {
+    "Dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {}
+  },
+  {
+   "name": "a key of another kind",
+   "records": {
+    "devices._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    },
+    "theme._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    },
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {}
+  },
+  {
+   "name": "scope all is used",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "value": {
+      "v": 1,
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     },
+     "scope": "all"
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "live",
+     "record": {
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "the phones scope is not the record",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "value": {
+      "v": 1,
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     },
+     "scope": "phones"
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a missing scope is not the record",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "value": {
+      "v": 1,
+      "os": "macos",
+      "name": "Mac mini",
+      "cfg": 1,
+      "on": [
+       "themes"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "broken"
+    }
+   }
+  },
+  {
+   "name": "a later format keeps its kind with the phones scope",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "value": {
+      "v": 2
+     },
+     "scope": "phones"
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "newer"
+    }
+   }
+  },
+  {
+   "name": "a later format keeps its kind with no scope",
+   "records": {
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "value": {
+      "v": 2
+     }
+    }
+   },
+   "expect": {
+    "_uXUT1eQj44Ci8D_2PzCvA": {
+     "kind": "newer"
+    }
+   }
+  }
+ ],
+ "active": {
+  "description": "Only a live row of an active member is used: not a device that is not a member, not a row of a later format, not a broken one.",
+  "members": [
+   "_uXUT1eQj44Ci8D_2PzCvA",
+   "CQ5js6XHB-w1n_TE9O5WvQ"
+  ],
+  "read": {
+   "_uXUT1eQj44Ci8D_2PzCvA": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "UKYYPO4poDnBr0QvXaWTiA": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "CQ5js6XHB-w1n_TE9O5WvQ": {
+    "kind": "newer"
+   },
+   "l01cBCTsarvzA5ajDGI9SQ": {
+    "kind": "broken"
+   }
+  },
+  "expect": {
+   "_uXUT1eQj44Ci8D_2PzCvA": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  }
+ },
+ "ops": {
+  "allowed": [
+   {
+    "name": "its own row",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "its own row, every switch off",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": []
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "another device's own row, for that device",
+    "self": "UKYYPO4poDnBr0QvXaWTiA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev.UKYYPO4poDnBr0QvXaWTiA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a later config level",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 7,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  ],
+  "refused": [
+   {
+    "name": "no ops",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": []
+   },
+   {
+    "name": "another device's row",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev.UKYYPO4poDnBr0QvXaWTiA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "its own row, when another device is sending",
+    "self": "UKYYPO4poDnBr0QvXaWTiA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "no self",
+    "self": "",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a delete of its own row",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.delete",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA"
+     }
+    ]
+   },
+   {
+    "name": "its own row twice",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     },
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "its own row and another's",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     },
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev.UKYYPO4poDnBr0QvXaWTiA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "its own row and a theme op",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     },
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "theme.harbor",
+      "value": {
+       "v": 1,
+       "deleted": true,
+       "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a theme op and its own row",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "theme.harbor",
+      "value": {
+       "v": 1,
+       "deleted": true,
+       "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": "all"
+     },
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "its own row and a node op",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     },
+     {
+      "op": "node.trash",
+      "id": "x"
+     }
+    ]
+   },
+   {
+    "name": "a node op and its own row",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "node.trash",
+      "id": "x"
+     },
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "the phones scope",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "phones"
+     }
+    ]
+   },
+   {
+    "name": "another scope",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "everyone"
+     }
+    ]
+   },
+   {
+    "name": "no scope",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "name": "an extra member on the op",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all",
+      "at": 1
+     }
+    ]
+   },
+   {
+    "name": "another collection",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "extensions",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "the collection of device labels",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "devices",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a part row of its key",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA:0",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a value of a later format is never sent",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 2
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a value with an extra member",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "macos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ],
+       "by": "me"
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a value that is not live",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": {
+       "v": 1,
+       "os": "beos",
+       "name": "Mac mini",
+       "cfg": 1,
+       "on": [
+        "themes"
+       ]
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a value that is a string",
+    "self": "_uXUT1eQj44Ci8D_2PzCvA",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+      "value": "AAAA",
+      "scope": "all"
+     }
+    ]
+   }
+  ]
+ },
+ "wanted": [
+  {
+   "name": "never on, no row",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [],
+   "inVault": null,
+   "expect": null
+  },
+  {
+   "name": "never on, a broken row",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [],
+   "inVault": {
+    "kind": "broken"
+   },
+   "expect": null
+  },
+  {
+   "name": "never on, a row of a later format",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [],
+   "inVault": {
+    "kind": "newer"
+   },
+   "expect": null
+  },
+  {
+   "name": "a switch on, no row",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": null,
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "a switch on, a broken row",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "broken"
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "a switch on, a row of a later format: never overwritten",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "newer"
+   },
+   "expect": null
+  },
+  {
+   "name": "a switch on, the vault has exactly this: not written twice",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "a switch on, the row says none",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": []
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "on, then off: corrected to \"on\":[]",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": []
+   }
+  },
+  {
+   "name": "off, and the row already says so: not written twice",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": []
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "a second switch on",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "mods",
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "mods",
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "one of two switched off",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "mods",
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "a switch named twice is one",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes",
+    "themes"
+   ],
+   "inVault": null,
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "the name changed",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Old name",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "the operating system changed",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "linux",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "the vault has a later config level: this build says its own",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": {
+    "kind": "live",
+    "record": {
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 2,
+     "on": [
+      "themes"
+     ]
+    }
+   },
+   "expect": {
+    "os": "macos",
+    "name": "Mac mini",
+    "cfg": 1,
+    "on": [
+     "themes"
+    ]
+   }
+  },
+  {
+   "name": "no name: nothing can be sent",
+   "self": {
+    "os": "macos",
+    "name": ""
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": null,
+   "expect": null
+  },
+  {
+   "name": "an operating system that is not known: nothing can be sent",
+   "self": {
+    "os": "beos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "themes"
+   ],
+   "inVault": null,
+   "expect": null
+  },
+  {
+   "name": "a switch that cannot travel: nothing is sent",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "Themes"
+   ],
+   "inVault": null,
+   "expect": null
+  },
+  {
+   "name": "nine switches: nothing is sent",
+   "self": {
+    "os": "macos",
+    "name": "Mac mini"
+   },
+   "switches": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i"
+   ],
+   "inVault": null,
+   "expect": null
+  }
+ ],
+ "reader": {
+  "description": "Commands that set computer records, each sealed at minReaderVersion 2 by `device` (a fixture key: desktop or phone1). A reader of version 2 and one of version 4 each open every entry, apply it, and reach `stateHash`.",
+  "commands": [
+   {
+    "device": "desktop",
+    "command": {
+     "v": 2,
+     "id": "dev-c1",
+     "actor": {
+      "type": "user"
+     },
+     "cause": "cause-dev-c1",
+     "ops": [
+      {
+       "op": "node.create",
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "op": "node.create",
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "device": "desktop",
+    "command": {
+     "v": 2,
+     "id": "dev-c2",
+     "actor": {
+      "type": "user",
+      "name": "config-sync"
+     },
+     "cause": "cause-dev-c2",
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+       "value": {
+        "v": 1,
+        "os": "macos",
+        "name": "Mac mini",
+        "cfg": 1,
+        "on": [
+         "themes"
+        ]
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "phone1",
+    "command": {
+     "v": 2,
+     "id": "dev-c3",
+     "actor": {
+      "type": "user",
+      "name": "config-sync"
+     },
+     "cause": "cause-dev-c3",
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "dev.UKYYPO4poDnBr0QvXaWTiA",
+       "value": {
+        "v": 1,
+        "os": "linux",
+        "name": "ThinkPad",
+        "cfg": 1,
+        "on": [
+         "themes"
+        ]
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "desktop",
+    "command": {
+     "v": 2,
+     "id": "dev-c4",
+     "actor": {
+      "type": "user",
+      "name": "config-sync"
+     },
+     "cause": "cause-dev-c4",
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "dev._uXUT1eQj44Ci8D_2PzCvA",
+       "value": {
+        "v": 1,
+        "os": "macos",
+        "name": "Mac mini",
+        "cfg": 1,
+        "on": []
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   }
+  ],
+  "expect": {
+   "cursor": 4,
+   "stateHash": "8a38d465538b9da92bc4cdd3606e111291a4da6b9cc3939082161bf930d53bcc",
+   "settings": {
+    "dev.UKYYPO4poDnBr0QvXaWTiA": {
+     "v": 1,
+     "os": "linux",
+     "name": "ThinkPad",
+     "cfg": 1,
+     "on": [
+      "themes"
+     ]
+    },
+    "dev._uXUT1eQj44Ci8D_2PzCvA": {
+     "v": 1,
+     "os": "macos",
+     "name": "Mac mini",
+     "cfg": 1,
+     "on": []
+    }
+   }
+  }
+ }
+}

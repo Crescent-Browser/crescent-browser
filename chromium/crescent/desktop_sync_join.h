@@ -98,6 +98,9 @@ class DesktopSyncJoin {
 #if BUILDFLAG(IS_MAC)
   // Account onboarding checks the saved relationship before opening any replica.
   const std::string& account_relationship() const { return account_relationship_; }
+  // The account whose pairing is open now (the account service's id, never the email); empty when none is open, and for the QA enrollment, which has no account. Read-only: the
+  // theme sync gate asks whose Hub a command would go to (config_link_prefs.h).
+  const std::string& open_account() const { return account_owner_; }
   // Opens THIS ACCOUNT's pairing (crescent/replica_slots.h): the one `account_id` saved earlier, or a new one under its own client folder. Each account has its own, so another
   // account's pairing stays closed on disk while this one runs; if another account's was open, it is closed first (switching accounts). A pairing saved before accounts had slots,
   // whose owner this answer shows to be `account_id`, moves into the account's slot here. False: nothing is opened (the account's saved Hub is another one, or the id names no slot).

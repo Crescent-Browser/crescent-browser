@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "native/core/sync/client.h"
+#include "native/core/sync/dev_record.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hub.h"
 #include "native/core/sync/hub_move.h"
@@ -544,6 +545,176 @@ void IconVectors(const Crypto& crypto) {
   }
 }
 
+// ---- computer records (SPEC 6.13) ----
+DevRecord DevRecordOf(const Json& record) {
+  DevRecord out;
+  out.os = Str(record, "os");
+  out.name = Str(record, "name");
+  out.cfg = Int(record, "cfg");
+  for (const Json& name : At(record, "on").items()) out.on.push_back(name.as_string());
+  return out;
+}
+std::optional<DevRead> DevReadOf(const Json& read) {
+  if (read.is_null()) return std::nullopt;
+  DevRead out;
+  const std::string kind = Str(read, "kind");
+  out.kind = kind == "live" ? DevRead::Kind::kLive : kind == "newer" ? DevRead::Kind::kUnknownVersion : DevRead::Kind::kBroken;
+  if (read.Has("record")) out.record = DevRecordOf(At(read, "record"));
+  return out;
+}
+const char* DevKindName(DevRead::Kind kind) { return kind == DevRead::Kind::kLive ? "live" : kind == DevRead::Kind::kUnknownVersion ? "newer" : "broken"; }
+std::string DevStateHash(const Crypto& crypto, const State& state) { return Hex(crypto.Sha256(ToBytes(CanonicalJson(SerializeState(state))))); }
+
+// A `configRecords` answer made from the rows of a vector, so that the rows go through the same reading as in the browser.
+std::string DevAnswerOf(const Json& records) {
+  // A bare value travels as scope "all", the only scope a reader uses. A row that already carries `value` and no `v` is the answer's shape: its scope is kept, and a missing scope is
+  // the value alone, which the reader does not take as "all".
+  Json wrapped = Json::MakeObject();
+  for (const Json::Member& row : records.members()) {
+    const bool answer_row = row.second.is_object() && row.second.Has("value") && !row.second.Has("v");
+    if (answer_row) {
+      const Json* value = row.second.Get("value");
+      const Json* scope = row.second.Get("scope");
+      if (scope && scope->is_string()) {
+        Json entry = Json::MakeObject();
+        if (value) entry.Set("value", *value);
+        entry.Set("scope", scope->as_string());
+        wrapped.Set(row.first, std::move(entry));
+      } else if (value) {
+        wrapped.Set(row.first, *value);
+      }
+      continue;
+    }
+    Json entry = Json::MakeObject();
+    entry.Set("value", row.second);
+    entry.Set("scope", "all");
+    wrapped.Set(row.first, std::move(entry));
+  }
+  Json answer = Json::MakeObject();
+  answer.Set("ok", true);
+  answer.Set("records", std::move(wrapped));
+  answer.Set("queued", Json::MakeArray());
+  answer.Set("stateBytes", 0);
+  answer.Set("stateBudget", kStateBudget);
+  return CanonicalJson(answer);
+}
+
+void DevVectors(const Crypto& crypto) {
+  Section("dev-records");
+  const Json v = Vector("dev-records.json");
+  const Json& limits = At(v, "limits");
+  Eq<int64_t>(static_cast<int64_t>(kMaxDevNameBytes), Int(limits, "nameBytes"), "name limit");
+  Eq<int64_t>(static_cast<int64_t>(kMaxDevSwitches), Int(limits, "switches"), "switch count");
+  Eq<int64_t>(static_cast<int64_t>(kMaxDevSwitchChars), Int(limits, "switchChars"), "switch name length");
+  Eq<int64_t>(kMaxDevConfigLevel, Int(limits, "cfgMax"), "config level limit");
+  Eq<int64_t>(kDevConfigLevel, Int(limits, "configLevel"), "config level");
+  Eq<int64_t>(static_cast<int64_t>(kDeviceIdChars), Int(limits, "deviceIdChars"), "device id length");
+  for (const Json& row : At(v, "rows").items()) {
+    const std::string name = Str(row, "name"), device = Str(row, "device");
+    const DevRecord record = DevRecordOf(At(row, "record"));
+    EqStr(DevRecordProblem(record), std::string(), name + ": can travel");
+    EqStr(CanonicalJson(DevRecordValue(record)), CanonicalJson(At(row, "value")), name + ": value");
+    Eq<int64_t>(static_cast<int64_t>(CanonicalJson(DevRecordValue(record)).size()), Int(row, "valueBytes"), name + ": value bytes");
+    const Json args = DevPutCommand(device, record);
+    EqStr(CanonicalJson(*args.Get("command")), CanonicalJson(At(row, "command")), name + ": command");
+    const Json* ops = args.Get("command")->Get("ops");
+    Report(ops && DevOpsAllowed(*ops, device), name + ": a joined computer may send it");
+    Eq<int64_t>(RequiredReaderVersion(*args.Get("command")), 2, name + ": minReaderVersion stays 2");
+    const DevRead read = ReadDevRecord(At(row, "value"));
+    Report(read.kind == DevRead::Kind::kLive && read.record == record, name + ": reads back");
+    EqStr(DevRecordKey(device), "dev." + device, name + ": key");
+  }
+  for (const Json& r : At(v, "reads").items()) {
+    const std::string name = Str(r, "name");
+    DevRecords read;
+    Report(ReadDevRecords(DevAnswerOf(At(r, "records")), &read), name + ": the answer reads");
+    const Json& expect = At(r, "expect");
+    Report(read.by_device.size() == expect.members().size(), name + ": the devices read");
+    for (const Json::Member& e : expect.members()) {
+      const auto found = read.by_device.find(e.first);
+      if (found == read.by_device.end()) {
+        ReportFailure(name + ": " + e.first + " was not read");
+        continue;
+      }
+      EqStr(DevKindName(found->second.kind), Str(e.second, "kind"), name);
+      if (e.second.Has("record")) Report(found->second.record == DevRecordOf(At(e.second, "record")), name + ": record");
+    }
+  }
+  {
+    const Json& active = At(v, "active");
+    DevRecords read;
+    for (const Json::Member& e : At(active, "read").members()) {
+      const std::optional<DevRead> one = DevReadOf(e.second);
+      if (one) read.by_device[e.first] = *one;
+    }
+    std::set<std::string> members;
+    for (const Json& m : At(active, "members").items()) members.insert(m.as_string());
+    const std::map<std::string, DevRecord> used = ActiveDevRecords(read, members);
+    const Json& expect = At(active, "expect");
+    Report(used.size() == expect.members().size(), "active: the devices used");
+    for (const Json::Member& e : expect.members()) Report(used.count(e.first) && used.at(e.first) == DevRecordOf(e.second), "active: " + e.first);
+  }
+  for (const Json& c : At(At(v, "ops"), "allowed").items()) Report(DevOpsAllowed(At(c, "ops"), Str(c, "self")), "allowed: " + Str(c, "name"));
+  for (const Json& c : At(At(v, "ops"), "refused").items()) Report(!DevOpsAllowed(At(c, "ops"), Str(c, "self")), "refused: " + Str(c, "name"));
+  for (const Json& c : At(v, "wanted").items()) {
+    const std::string name = Str(c, "name");
+    const Json& who = At(c, "self");
+    std::set<std::string> switches;
+    for (const Json& s : At(c, "switches").items()) switches.insert(s.as_string());
+    const std::optional<DevRecord> wanted = WantedDevRecord(DevIdentity{Str(who, "os"), Str(who, "name")}, switches, DevReadOf(At(c, "inVault")));
+    const Json& expect = At(c, "expect");
+    Report(wanted.has_value() == !expect.is_null(), name + ": whether to write");
+    if (wanted && !expect.is_null()) Report(*wanted == DevRecordOf(expect), name + ": what to write");
+  }
+  // A reader of version 2 and one of version 4 open the same sealed entries and reach the same state; sealing does not raise minReaderVersion.
+  {
+    const Json& reader = At(v, "reader");
+    const Json envelope_vectors = Vector("envelope.json");
+    const Bytes vault_key = DecodeHex(Str(At(envelope_vectors, "vaultKey"), "key"));
+    // The fixture keys (scripts/vectors/fixtures.mjs key(name)): SHA-256 of "crescent-vector:key:<name>", the same scalar the Node reader seals with.
+    auto fixture_key = [&](const std::string& name) { return crypto.ImportScalar(crypto.Sha256(ToBytes("crescent-vector:key:" + name))); };
+    const KeyPair desktop = fixture_key("desktop");
+    EqStr(DeviceIdOf(crypto, desktop.public_key), Str(At(At(envelope_vectors, "keys"), "desktop"), "device"), "the desktop fixture key is the envelope vector's desktop");
+    Json entries = Json::MakeArray();
+    std::map<std::string, int64_t> device_seq;
+    int64_t seq = 0;
+    for (const Json& c : At(reader, "commands").items()) {
+      const std::string who = Str(c, "device");
+      const KeyPair key = fixture_key(who);
+      SealParams p;
+      p.vault_key = vault_key;
+      p.vault = Str(envelope_vectors, "vault");
+      p.device = DeviceIdOf(crypto, key.public_key);
+      p.key = key;
+      p.device_seq = ++device_seq[who];
+      p.key_epoch = 1;
+      p.base_seq = seq;
+      p.min_reader_version = 2;
+      p.command = At(c, "command");
+      const Json envelope = SealCommand(crypto, p);
+      Eq<int64_t>(Int(envelope, "minReaderVersion"), 2, "sealed at 2: " + Str(At(c, "command"), "id"));
+      EqStr(Str(envelope, "device"), p.device, "sealed by " + who);
+      Json entry = Json::MakeObject();
+      entry.Set("seq", ++seq);
+      entry.Set("kind", "op");
+      entry.Set("envelope", envelope);
+      entries.Push(std::move(entry));
+    }
+    for (const int64_t version : {2, 3, 4}) {
+      Replica replica("reader");
+      replica.Remote(entries, [&](const Json& envelope) { return OpenCommand(crypto, vault_key, envelope, version); });
+      const std::string label = "reader " + std::to_string(version);
+      Eq<int64_t>(replica.cursor(), Int(At(reader, "expect"), "cursor"), label + ": cursor");
+      Report(!replica.blocked().has_value(), label + ": not blocked");
+      Eq<int64_t>(replica.reader_floor(), 2, label + ": the floor stays 2");
+      EqStr(DevStateHash(crypto, replica.confirmed()), Str(At(reader, "expect"), "stateHash"), label + ": state hash");
+      Json settings = Json::MakeObject();
+      for (const auto& [key_name, row] : replica.confirmed().collections.at("settings")) settings.Set(key_name, row.value);
+      EqStr(CanonicalJson(settings), CanonicalJson(At(At(reader, "expect"), "settings")), label + ": the rows");
+    }
+  }
+}
+
 }  // namespace
 
 // ---- GET /v2/locate (SPEC 10.7) ----
@@ -570,6 +741,7 @@ void RunMoreVectors(const Crypto& crypto) {
   RecoveryVectors(crypto);
   ThemeVectors(crypto);
   IconVectors(crypto);
+  DevVectors(crypto);
   LocateVectors(crypto);
 }
 

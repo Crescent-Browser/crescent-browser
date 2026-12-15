@@ -1,0 +1,463 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/cli/cli.h"
+
+#include <algorithm>
+#include <ostream>
+#include <sstream>
+#include <system_error>
+
+#include "native/core/cli/commands.h"
+#include "native/core/fs/fs.h"
+#include "native/core/config/loader.h"
+
+namespace crescent::cli {
+
+using namespace crescent::fs;  // the file layer moved to native/core/fs (namespace crescent::fs); the tool uses it unqualified
+
+namespace {
+
+constexpr char kProgram[] = "crescent";
+
+// ---- Words ----
+
+std::vector<std::string> Words(const std::string& route) {
+  std::vector<std::string> words;
+  std::istringstream stream(route);
+  for (std::string word; stream >> word;) words.push_back(word);
+  return words;
+}
+
+std::string Pad(const std::string& text, size_t width) { return text + std::string(width > text.size() ? width - text.size() : 0, ' '); }
+
+// "--dir <folder>", "--json", "<name>"
+std::string ArgSpelling(const Arg& arg) {
+  switch (arg.kind) {
+    case Arg::Kind::kFlag: return "--" + arg.name;
+    case Arg::Kind::kOption: return "--" + arg.name + " <" + arg.value + ">";
+    case Arg::Kind::kPositional: return "<" + arg.name + ">";
+  }
+  return arg.name;
+}
+
+std::string Usage(const Command& command) {
+  std::string line = std::string(kProgram) + " " + command.route;
+  for (const Arg& arg : command.args) {
+    if (arg.hidden) continue;
+    line += arg.required ? " " + ArgSpelling(arg) : " [" + ArgSpelling(arg) + "]";
+  }
+  return line;
+}
+
+// ---- Did you mean ----
+
+size_t EditDistance(const std::string& a, const std::string& b) {
+  std::vector<size_t> row(b.size() + 1);
+  for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
+  for (size_t i = 1; i <= a.size(); ++i) {
+    size_t diagonal = row[0];
+    row[0] = i;
+    for (size_t j = 1; j <= b.size(); ++j) {
+      const size_t above = row[j];
+      row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
+      diagonal = above;
+    }
+  }
+  return row[b.size()];
+}
+
+// ---- JSON ----
+
+std::string Quote(const std::string& text) { return config::JsonString(text); }
+
+std::string ArgKindName(Arg::Kind kind) {
+  switch (kind) {
+    case Arg::Kind::kFlag: return "flag";
+    case Arg::Kind::kOption: return "option";
+    case Arg::Kind::kPositional: return "positional";
+  }
+  return "flag";
+}
+
+// ---- Routing ----
+
+// A mistake in the command line, answered as JSON when --json was given (decided before anything is validated).
+int JsonError(const std::string& route, int code, const std::string& message, Context& context) {
+  context.out << "{\n  \"version\": 1,\n  \"command\": " << (route.empty() ? std::string("null") : Quote(route)) << ",\n  \"ok\": false,\n  \"exitCode\": " << code
+              << ",\n  \"error\": " << Quote(message) << "\n}\n";
+  return code;
+}
+
+// Help that was asked for goes to the normal output and the run is a success; help printed because of a mistake goes to the error output.
+int ShowHelp(const std::string& text, bool asked, Context& context) {
+  if (!asked && context.json_errors) return JsonError(std::string(), kExitUsage, "a command is needed; \"crescent commands --json\" lists them", context);
+  (asked ? context.out : context.err) << text;
+  return asked ? kExitOk : kExitUsage;
+}
+
+int UsageError(const Command& command, const std::string& message, Context& context) {
+  if (context.json_errors) return JsonError(command.route, kExitUsage, message, context);
+  context.err << kProgram << " " << command.route << ": " << message << "\n\n" << CommandHelp(command);
+  return kExitUsage;
+}
+
+int UnknownCommand(const CommandTable& table, const std::vector<std::string>& words, Context& context) {
+  std::vector<std::string> candidates;
+  for (const Command& command : table.commands()) candidates.push_back(command.route);
+  std::string typed;
+  for (const std::string& word : words) typed += (typed.empty() ? "" : " ") + word;
+  std::string guess = DidYouMean(typed, candidates);
+  if (guess.empty() && words.size() == 1) {
+    // One word that is near a group's name: name the group's commands.
+    std::vector<std::string> groups = table.Groups();
+    for (const Command& command : table.commands()) {
+      if (Words(command.route).size() == 1) groups.push_back(command.route);
+    }
+    guess = DidYouMean(words[0], groups);
+  }
+  std::string message = "unknown command \"" + typed + "\".";
+  if (!guess.empty()) message += " Did you mean \"" + guess + "\"?";
+  if (context.json_errors) return JsonError(std::string(), kExitUnknownCommand, message, context);
+  context.err << kProgram << ": " << message << "\nRun \"" << kProgram << " --help\" to see the commands.\n";
+  return kExitUnknownCommand;
+}
+
+}  // namespace
+
+const Command* CommandTable::Find(const std::string& route) const {
+  for (const Command& command : commands_) {
+    if (command.route == route) return &command;
+  }
+  return nullptr;
+}
+
+std::vector<std::string> CommandTable::Groups() const {
+  std::vector<std::string> groups;
+  for (const Command& command : commands_) {
+    const std::vector<std::string> words = Words(command.route);
+    if (words.size() > 1 && std::find(groups.begin(), groups.end(), words[0]) == groups.end()) groups.push_back(words[0]);
+  }
+  return groups;
+}
+
+std::string DidYouMean(const std::string& typed, const std::vector<std::string>& candidates) {
+  if (typed.empty()) return std::string();
+  const std::string* best = nullptr;
+  size_t best_distance = 0;
+  for (const std::string& candidate : candidates) {
+    const size_t distance = EditDistance(typed, candidate);
+    if (!best || distance < best_distance) {
+      best = &candidate;
+      best_distance = distance;
+    }
+  }
+  // Near enough to be a slip of the fingers: one change for a short word, up to a third of the word for a long one, and never a whole different word.
+  const size_t allowed = std::max<size_t>(1, std::min(typed.size(), best ? best->size() : 0) / 3);
+  return best && best_distance <= allowed && best_distance < typed.size() ? *best : std::string();
+}
+
+std::string CommandHelp(const Command& command) {
+  std::string text = std::string(kProgram) + " " + command.route + ": " + command.summary + "\n\nUsage: " + Usage(command) + "\n";
+  std::vector<std::pair<std::string, std::string>> rows;
+  for (const Arg& arg : command.args) {
+    if (!arg.hidden) rows.emplace_back(ArgSpelling(arg), arg.summary + (arg.required ? " (required)" : ""));
+  }
+  rows.emplace_back("-h, --help", "Show this help and do nothing else.");
+  size_t width = 0;
+  for (const auto& row : rows) width = std::max(width, row.first.size());
+  text += "\nArguments and options:\n";
+  for (const auto& row : rows) text += "  " + Pad(row.first, width) + "  " + row.second + "\n";
+  if (!command.examples.empty()) {
+    text += "\nExamples:\n";
+    for (const Example& example : command.examples) text += "  " + example.command + "\n      " + example.summary + "\n";
+  }
+  if (!command.exit_codes.empty()) {
+    text += "\nExit codes:\n";
+    for (const ExitMeaning& exit_code : command.exit_codes) text += "  " + std::to_string(exit_code.code) + "  " + exit_code.meaning + "\n";
+  }
+  return text;
+}
+
+std::string GroupHelp(const CommandTable& table, const std::string& group) {
+  std::string text = std::string(kProgram) + " " + group + " <command>\n\nCommands:\n";
+  size_t width = 0;
+  for (const Command& command : table.commands()) {
+    if (Words(command.route).size() > 1 && Words(command.route)[0] == group) width = std::max(width, command.route.size());
+  }
+  for (const Command& command : table.commands()) {
+    if (Words(command.route).size() > 1 && Words(command.route)[0] == group) text += "  " + Pad(command.route, width) + "  " + command.summary + "\n";
+  }
+  text += "\nRun \"" + std::string(kProgram) + " " + group + " <command> --help\" to see one command without running it.\n";
+  return text;
+}
+
+std::string TopHelp(const CommandTable& table) {
+  std::string text = std::string(kProgram) + ": the command-line tool of Crescent Browser\n\nUsage: " + kProgram + " <command> [arguments]\n\nCommands:\n";
+  size_t width = 0;
+  for (const Command& command : table.commands()) width = std::max(width, command.route.size());
+  for (const Command& command : table.commands()) text += "  " + Pad(command.route, width) + "  " + command.summary + "\n";
+  text += "\nRun \"" + std::string(kProgram) + " <command> --help\" to see one command without running it, and \"" + kProgram +
+          " commands --json\" for all of them as JSON.\n";
+  text += "\nExit codes: 0 done, 1 a problem was found or the command could not finish, 2 the command was used wrongly, 3 no config folder, 127 no such command.\n";
+  return text;
+}
+
+std::string CommandsJson(const CommandTable& table) {
+  std::string out = "{\n  \"version\": 1,\n  \"commands\": [";
+  bool first_command = true;
+  for (const Command& command : table.commands()) {
+    out += first_command ? "\n    {" : ",\n    {";
+    first_command = false;
+    out += "\n      \"route\": " + Quote(command.route) + ",\n      \"summary\": " + Quote(command.summary) + ",\n      \"usage\": " + Quote(Usage(command)) +
+           ",\n      \"args\": [";
+    bool first = true;
+    for (const Arg& arg : command.args) {
+      if (arg.hidden) continue;
+      out += first ? "\n        {" : ",\n        {";
+      first = false;
+      out += "\"name\": " + Quote(arg.name) + ", \"kind\": " + Quote(ArgKindName(arg.kind));
+      if (arg.kind == Arg::Kind::kOption) out += ", \"value\": " + Quote(arg.value);
+      out += std::string(", \"required\": ") + (arg.required ? "true" : "false") + ", \"summary\": " + Quote(arg.summary) + "}";
+    }
+    out += first ? "]" : "\n      ]";
+    out += ",\n      \"examples\": [";
+    first = true;
+    for (const Example& example : command.examples) {
+      out += first ? "\n        {" : ",\n        {";
+      first = false;
+      out += "\"command\": " + Quote(example.command) + ", \"summary\": " + Quote(example.summary) + "}";
+    }
+    out += first ? "]" : "\n      ]";
+    out += ",\n      \"exitCodes\": [";
+    first = true;
+    for (const ExitMeaning& exit_code : command.exit_codes) {
+      out += first ? "\n        {" : ",\n        {";
+      first = false;
+      out += "\"code\": " + std::to_string(exit_code.code) + ", \"meaning\": " + Quote(exit_code.meaning) + "}";
+    }
+    out += first ? "]" : "\n      ]";
+    out += "\n    }";
+  }
+  out += first_command ? "]\n}\n" : "\n  ]\n}\n";
+  return out;
+}
+
+std::string DefaultsFolderFor(const std::string& executable, std::string* error) {
+  if (executable.empty()) return std::string();
+  // <app>/Contents/MacOS/<program>: the last three words of the path, by name only.
+  std::vector<std::string> words;
+  size_t start = 0;
+  while (start <= executable.size()) {
+    size_t slash = executable.find('/', start);
+    if (slash == std::string::npos) slash = executable.size();
+    if (slash > start) words.push_back(executable.substr(start, slash - start));
+    start = slash + 1;
+  }
+  if (words.size() < 3 || words[words.size() - 2] != "MacOS" || words[words.size() - 3] != "Contents") return std::string();
+  const size_t cut = executable.rfind("/Contents/MacOS/");
+  if (cut == std::string::npos) return std::string();
+  const std::string defaults = executable.substr(0, cut) + "/Contents/Resources/defaults";
+  // Not there: no defaults. A folder that cannot be looked at is an error, never "not found".
+  int why = 0;
+  const PathKind kind = FollowedKindOf(defaults, &why);
+  if (kind == PathKind::kInaccessible && error) *error = "Crescent's shipped files in " + defaults + " cannot be looked at (" + ErrnoText(why) + ").";
+  return kind == PathKind::kFolder ? defaults : std::string();
+}
+
+DefaultsLocation FindDefaults(const Environment& env) {
+  DefaultsLocation found;
+  if (!env.defaults_folder.empty()) {
+    found.folder = env.defaults_folder;
+    return found;
+  }
+  if (env.executable.empty()) return found;
+  int why = 0;
+  const std::string real = Canonical(env.executable, &why);
+  if (real.empty()) {
+    found.error = "This program's own place (" + env.executable + ") cannot be resolved (" + ErrnoText(why) + "), so Crescent's shipped files cannot be found.";
+    return found;
+  }
+  found.folder = DefaultsFolderFor(real, &found.error);
+  return found;
+}
+
+int Run(const std::vector<std::string>& args, const CommandTable& table, Context& context) {
+  context.table = &table;
+  const ScopedFaults faults(&context.fs_fault);
+  // "--" ends the arguments the tool reads; what follows is the command's own. --help and -h before it stop everything.
+  size_t end_of_options = args.size();
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--") {
+      end_of_options = i;
+      break;
+    }
+  }
+  bool help = false;
+  context.json_errors = false;
+  for (size_t i = 0; i < end_of_options; ++i) {
+    help = help || args[i] == "--help" || args[i] == "-h";
+    context.json_errors = context.json_errors || args[i] == "--json";
+  }
+
+  // The route is the leading words: up to two that do not start with a dash.
+  std::vector<std::string> words;
+  for (size_t i = 0; i < end_of_options && words.size() < 2 && !args[i].empty() && args[i][0] != '-'; ++i) words.push_back(args[i]);
+
+  const Command* command = nullptr;
+  size_t consumed = 0;
+  if (words.size() == 2) {
+    command = table.Find(words[0] + " " + words[1]);
+    consumed = command ? 2 : 0;
+  }
+  if (!command && !words.empty()) {
+    command = table.Find(words[0]);
+    consumed = command ? 1 : 0;
+  }
+
+  if (!command) {
+    if (words.empty()) {
+      if (!help && !args.empty() && args[0] != "--") {
+        if (context.json_errors) return JsonError(std::string(), kExitUsage, "unknown option \"" + args[0] + "\"", context);
+        context.err << kProgram << ": unknown option \"" << args[0] << "\"\n\n";
+      }
+      return ShowHelp(TopHelp(table), help, context);
+    }
+    const std::vector<std::string> groups = table.Groups();
+    if (std::find(groups.begin(), groups.end(), words[0]) != groups.end() && words.size() == 1) {
+      return ShowHelp(GroupHelp(table, words[0]), help, context);
+    }
+    return UnknownCommand(table, words, context);
+  }
+
+  if (help) {
+    context.out << CommandHelp(*command);
+    return kExitOk;
+  }
+
+  Invocation invocation;
+  bool only_positionals = false;
+  for (size_t i = consumed; i < args.size(); ++i) {
+    const std::string& token = args[i];
+    if (only_positionals) {
+      invocation.positionals.push_back(token);
+      continue;
+    }
+    if (token == "--") {
+      only_positionals = true;
+      continue;
+    }
+    if (token.size() > 1 && token[0] == '-') {
+      if (token.size() < 3 || token[1] != '-') return UsageError(*command, "unknown option \"" + token + "\"", context);
+      const size_t equals = token.find('=');
+      const std::string name = token.substr(2, equals == std::string::npos ? std::string::npos : equals - 2);
+      const Arg* arg = nullptr;
+      for (const Arg& candidate : command->args) {
+        if (candidate.kind != Arg::Kind::kPositional && candidate.name == name) arg = &candidate;
+      }
+      if (!arg) return UsageError(*command, "unknown option \"--" + name + "\"", context);
+      if (arg->kind == Arg::Kind::kFlag) {
+        if (equals != std::string::npos) return UsageError(*command, "--" + name + " takes no value", context);
+        invocation.flags.insert(name);
+        continue;
+      }
+      std::string value;
+      if (equals != std::string::npos) {
+        value = token.substr(equals + 1);
+      } else if (i + 1 < args.size() && args[i + 1] != "--" && (args[i + 1].empty() || args[i + 1][0] != '-')) {
+        // A word that starts with a dash is the next option, never this one's value (--opt=-value writes one that does).
+        value = args[++i];
+      } else {
+        return UsageError(*command, "--" + name + " needs a value: " + ArgSpelling(*arg) + " (a value that starts with a dash is written --" + name + "=<value>)", context);
+      }
+      // A value is never dropped for a later one: a repeatable option keeps them all, any other is refused.
+      const auto earlier = invocation.options.find(name);
+      if (earlier == invocation.options.end()) {
+        invocation.options[name] = std::move(value);
+      } else if (arg->repeatable) {
+        earlier->second += "," + value;
+      } else {
+        return UsageError(*command, "--" + name + " was given more than once", context);
+      }
+      continue;
+    }
+    invocation.positionals.push_back(token);
+  }
+
+  size_t positional_count = 0;
+  for (const Arg& arg : command->args) {
+    if (arg.kind == Arg::Kind::kPositional) ++positional_count;
+  }
+  if (invocation.positionals.size() > positional_count) {
+    return UsageError(*command, "unexpected argument \"" + invocation.positionals[positional_count] + "\"", context);
+  }
+  size_t next_positional = 0;
+  for (const Arg& arg : command->args) {
+    if (arg.kind == Arg::Kind::kPositional) {
+      ++next_positional;
+      if (arg.required && invocation.positionals.size() < next_positional) return UsageError(*command, "missing the required argument <" + arg.name + ">", context);
+    } else if (arg.required && !(arg.kind == Arg::Kind::kFlag ? invocation.Flag(arg.name) : invocation.options.contains(arg.name))) {
+      return UsageError(*command, "missing the required argument " + ArgSpelling(arg), context);
+    }
+  }
+  return command->run(invocation, context);
+}
+
+// ---- The commands ----
+
+int RunCommands(const Invocation& invocation, Context& context) {
+  if (invocation.Flag("json")) {
+    context.out << CommandsJson(*context.table);
+  } else {
+    context.out << TopHelp(*context.table);
+  }
+  return kExitOk;
+}
+
+CommandTable DefaultCommands() {
+  CommandTable table;
+  table.Add({"commands",
+             "List every command, with its arguments and examples",
+             {{"json", Arg::Kind::kFlag, "", "Print the commands as JSON, for a program to read."}},
+             {{"crescent commands --json", "Every command: route, summary, arguments, examples and exit codes."}},
+             {{0, "The list was printed."}, {2, "The command was used wrongly."}},
+             RunCommands});
+  table.Add({"config check",
+             "Check the config folder the way Crescent reads it, without writing anything",
+             {{"json", Arg::Kind::kFlag, "", "Print the result as JSON, for a program to read."},
+              {"dir", Arg::Kind::kOption, "folder", "Check this folder (a full path) instead of the one Crescent would use."}},
+             {{"crescent config check", "Check ~/.config/crescent (or where CRESCENT_CONFIG_DIR points) and say what is wrong, with line and column."},
+              {"crescent config check --json --dir /tmp/crescent-test", "The same for a test folder, as JSON."}},
+             {{0, "Every file loaded. Warnings are listed but do not change the code."},
+              {1, "A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at."},
+              {2, "The command was used wrongly."},
+              {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
+             RunConfigCheck});
+  table.Add({"skills install",
+             "Link Crescent's skills into the folders your coding agents read",
+             SkillsArgs(/*dry_run=*/true, /*makes_folders=*/true),
+             {{"crescent skills install", "Link the skills for every agent whose folder (~/.claude, ~/.codex, ...) already exists."},
+              {"crescent skills install --agent codex --dry-run", "Show what linking for Codex would do, and do nothing."}},
+             {{0, "Every skill is linked, or was already."},
+              {1, "Something was not done: a link could not be made, something of yours is already under a skill's name (it is left alone and listed), an old Crescent link was found (it is listed, never removed), an agent's folder or an entry in it could not be used or read, a new link could not be read back (it is taken away again), or this program's own place could not be found out, or Crescent's skills were not found or could not all be read."},
+              {2, "The command was used wrongly."}},
+             RunSkillsInstall});
+  table.Add({"skills status",
+             "Show which of Crescent's skills each agent has",
+             SkillsArgs(/*dry_run=*/false, /*makes_folders=*/false),
+             {{"crescent skills status --json", "Every agent and every skill, with its state, as JSON."}},
+             {{0, "The state was printed. Something of yours under a skill's name, and old Crescent links, are listed and do not change the code."},
+              {1, "Something could not be looked at, or Crescent's skills were not found: this program's own place, Crescent's skills, an agent's folder, or an entry in it. Nothing is classified then."},
+              {2, "The command was used wrongly."}},
+             RunSkillsStatus});
+  table.Add({"skills remove",
+             "Remove the links that skills install made; nothing else",
+             SkillsArgs(/*dry_run=*/true, /*makes_folders=*/false),
+             {{"crescent skills remove --all", "Remove Crescent's links from every agent's folder."},
+              {"crescent skills remove --dry-run", "Show what would be removed."}},
+             {{0, "Every link of Crescent's was removed. Anything else is left alone."},
+              {1, "Something was not done: a link could not be removed or read, an old Crescent link is still there (it is listed with a line to remove it by hand), an agent's folder or an entry in it could not be used or read, or this program's own place could not be found out, or Crescent's skills were not found or could not all be read."},
+              {2, "The command was used wrongly."}},
+             RunSkillsRemove});
+  return table;
+}
+
+}  // namespace crescent::cli

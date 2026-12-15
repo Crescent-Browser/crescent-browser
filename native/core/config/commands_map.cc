@@ -2,11 +2,19 @@
 // commands.jsonc: see commands_map.h.
 #include "native/core/config/commands_map.h"
 
+#include "native/core/config/command_registry.h"
+#include "native/core/config/places.h"
+#include "native/core/config/program_rules.h"
+#include "native/core/config/templates.h"
+
 #include <algorithm>
 #include <cstdint>
+#include <unordered_map>
 #include <utility>
 
-#include "native/core/config/links_map.h"  // FoldName
+#include "native/core/config/links_map.h"  // FoldName, kMaxFileNameBytes
+
+static_assert(crescent::config::kMaxCommandArgs == crescent::config::kMaxTemplateArgs, "a run uses the one argument cap");
 
 namespace crescent::config {
 
@@ -117,17 +125,14 @@ std::string Shown(std::string_view text) {
 
 std::string Quoted(std::string_view text) { return "\"" + Shown(text) + "\""; }
 
-class Warnings {
+// Every problem, in the order they are found. Nothing is capped here: ResolveCommands sorts them by place in the list and keeps the first kMaxCommandsWarnings,
+// and a caller that puts the problems of two files together (CombineCommandFiles) works from all of them, before any cap.
+class Problems {
  public:
-  void Add(std::string line) {
-    if (lines_.size() < kMaxCommandsWarnings) {
-      lines_.push_back(std::move(line));
-    } else {
-      ++more_;
-    }
+  void Add(CommandDiagnosticKind kind, size_t at, size_t number, bool shipped, std::string text, std::optional<std::string> key = std::nullopt) {
+    list_.push_back(CommandDiagnostic{kind, at, number, shipped, std::move(text), std::move(key)});
   }
-  std::vector<std::string> lines_;
-  size_t more_ = 0;
+  std::vector<CommandDiagnostic> list_;
 };
 
 // "entry 3: ..." for the person's file, "shipped entry 3: ..." for the file Crescent ships: the number is the place in the file the entry was written in.
@@ -164,34 +169,49 @@ bool EqualsIgnoreCaseAscii(std::string_view text, std::string_view lower) {
   return true;
 }
 
-// The URL's placeholders: false, with the reason, for anything but {query}, {url} and {host} in braces.
-bool CheckPlaceholders(std::string_view url, bool* uses_query, bool* uses_page, std::string* problem) {
-  size_t pos = 0;
-  while (pos < url.size()) {
-    const char c = url[pos];
-    if (c == '}') {
-      *problem = "url has a } with no { before it; placeholders are {query}, {url} and {host}";
+// What a page address may hold: a url entry's placeholders ({query}, {url}, {host}), and {title} in an open. The scanner's own check of the site stays off: the
+// site is checked after the scheme, in its own sentence, and a placeholder that does not exist is said first.
+TemplateAllow WebAddressAllow(bool allow_title) {
+  TemplateAllow allow = CommandUrlAllow();
+  allow.url_host = false;
+  allow.title = allow_title;
+  return allow;
+}
+
+// The address's placeholders, read by ScanTemplate and worded as a url entry has always worded them. `allow_title` is an open URL. {secret:NAME} is reserved.
+bool CheckPlaceholders(std::string_view url, std::string_view label, bool allow_title, bool* uses_query, bool* uses_page, bool* uses_title, std::string* problem) {
+  // The two sentences already shipped for a url entry: "placeholders are … and …" and "use … or …". An open URL adds {title}.
+  const char* are = allow_title ? "{query}, {url}, {host} or {title}" : "{query}, {url} and {host}";
+  const char* use = allow_title ? "{query}, {url}, {host} or {title}" : "{query}, {url} or {host}";
+  const TemplateScan scan = ScanTemplate(url, WebAddressAllow(allow_title));
+  switch (scan.kind) {
+    case TemplateProblemKind::kNone:
+      break;
+    case TemplateProblemKind::kStrayClose:
+      *problem = std::string(label) + " has a } with no { before it; placeholders are " + are;
       return false;
-    }
-    if (c != '{') {
-      ++pos;
-      continue;
-    }
-    const size_t close = url.find('}', pos + 1);
-    if (close == std::string_view::npos) {
-      *problem = "url has a { with no } after it; placeholders are {query}, {url} and {host}";
+    case TemplateProblemKind::kUnclosed:
+      *problem = std::string(label) + " has a { with no } after it; placeholders are " + are;
       return false;
-    }
-    const std::string_view name = url.substr(pos + 1, close - pos - 1);
-    if (name == "query") {
-      *uses_query = true;
-    } else if (name == "url" || name == "host") {
-      *uses_page = true;
-    } else {
-      *problem = "url has {" + Shown(name) + "}, which isn't a placeholder; use {query}, {url} or {host}";
+    case TemplateProblemKind::kSecret:
+      *problem = kSecretsMessage;
       return false;
-    }
-    pos = close + 1;
+    case TemplateProblemKind::kNotAPlaceholder:
+    case TemplateProblemKind::kNotHere:
+    case TemplateProblemKind::kPlaceName:
+      *problem = std::string(label) + " has {" + Shown(scan.name) + "}, which isn't a placeholder; use " + use;
+      return false;
+    case TemplateProblemKind::kHostBrace:
+      *problem = "a placeholder can't be part of the site name; write it after the first /";
+      return false;
+    case TemplateProblemKind::kPlaceAtStart:
+      *problem = std::string(label) + " has a place, which isn't a placeholder here; use " + use;
+      return false;
+  }
+  for (const PlaceholderUse& placeholder : scan.placeholders) {
+    if (placeholder.kind == PlaceholderKind::kQuery) *uses_query = true;
+    if (placeholder.kind == PlaceholderKind::kUrl || placeholder.kind == PlaceholderKind::kHost) *uses_page = true;
+    if (placeholder.kind == PlaceholderKind::kTitle) *uses_title = true;
   }
   return true;
 }
@@ -227,7 +247,738 @@ bool IsAliasSeparator(std::string_view text, size_t pos) {
          static_cast<unsigned char>(text[pos + 2]) == 0x80;
 }
 
+constexpr int kMinStepWaitMs = 50;
+constexpr int kMaxStepWaitMs = 5000;
+
+struct WebAddress {
+  bool ok = false;
+  std::string url;
+  bool uses_query = false;
+  bool uses_page = false;
+  bool uses_title = false;
+  std::string problem;
+};
+
+// One checker for a page address, whether it was written as `url` or as `open`. `label` is the word the warning uses.
+WebAddress ReadWebAddress(std::string_view raw, std::string_view label, bool allow_title) {
+  WebAddress out;
+  const std::string_view trimmed = Trim(raw);
+  if (trimmed.empty()) {
+    out.problem = std::string(label) + " is empty";
+    return out;
+  }
+  if (trimmed.size() > kMaxCommandUrlBytes) {
+    out.problem = std::string(label) + " is longer than " + std::to_string(kMaxCommandUrlBytes) + " bytes";
+    return out;
+  }
+  bool has_blank = false;
+  for (const char c : trimmed) has_blank = has_blank || static_cast<unsigned char>(c) <= 0x20 || static_cast<unsigned char>(c) == 0x7F;
+  if (has_blank) {
+    out.problem = std::string(label) + " has a space or a control character; write a space as %20";
+    return out;
+  }
+  size_t scheme_length = 0;
+  if (trimmed.size() >= 8 && EqualsIgnoreCaseAscii(trimmed.substr(0, 8), "https://")) scheme_length = 8;
+  else if (trimmed.size() >= 7 && EqualsIgnoreCaseAscii(trimmed.substr(0, 7), "http://")) scheme_length = 7;
+  if (scheme_length == 0) {
+    out.problem = std::string(label) + " must start with https:// or http://";
+    return out;
+  }
+  if (!CheckPlaceholders(trimmed, label, allow_title, &out.uses_query, &out.uses_page, &out.uses_title, &out.problem)) return out;
+  const std::string_view after_scheme = trimmed.substr(scheme_length);
+  const std::string_view authority = after_scheme.substr(0, after_scheme.find_first_of("/?#"));
+  if (authority.empty()) {
+    out.problem = std::string(label) + " has no site after " + std::string(trimmed.substr(0, scheme_length));
+    return out;
+  }
+  if (authority.find_first_of("{}") != std::string_view::npos) {
+    out.problem = "a placeholder can't be part of the site name; write it after the first /";
+    return out;
+  }
+  if (authority.find('@') != std::string_view::npos) {
+    out.problem = std::string(label) + " can't hold a user name or password";
+    return out;
+  }
+  out.ok = true;
+  out.url = std::string(trimmed);
+  return out;
+}
+
+struct ActionRead {
+  bool ok = false;
+  std::string problem;
+  std::string warn;  // the entry stays, and this is said when the places are being checked
+  bool uses_query = false;
+  bool uses_page = false;
+  bool uses_title = false;
+  bool local_only = false;
+  bool inert = false;
+  std::string inert_code;
+  std::string status;
+};
+
+PlaceInputs InputsOf(const CommandContext* context) {
+  PlaceInputs inputs;
+  inputs.os = context && context->windows ? Os::kWindows : Os::kLinux;
+  if (context == nullptr) return inputs;
+  inputs.home = context->home;
+  inputs.downloads = context->downloads;
+  inputs.documents = context->documents;
+  inputs.desktop = context->desktop;
+  inputs.config_folder = context->config_folder;
+  inputs.paths = context->paths;
+  return inputs;
+}
+
+// A folder word or ~/ whose folder this check was not given. The form is valid; it is not a mistake in the file.
+bool PlaceFormWaits(std::string_view text, const PlaceInputs& inputs, PlaceUse use) {
+  if (text.starts_with("~/")) return inputs.home.empty();
+  if (use == PlaceUse::kProgram && IsScriptsPath(text)) return !IsAbsolutePath(inputs.os, inputs.config_folder);
+  const auto waits = [&](std::string_view word, const std::string& folder) {
+    const std::string bare = std::string("{") + std::string(word) + "}";
+    return folder.empty() && (text == bare || text.starts_with(bare + "/"));
+  };
+  return waits("home", inputs.home) || waits("downloads", inputs.downloads) || waits("documents", inputs.documents) || waits("desktop", inputs.desktop);
+}
+
+std::string PlaceProblem(const ResolvedPlace& place, PlaceUse use) {
+  if (!place.message.empty()) return place.message;
+  if (place.reason == PlaceReason::kDotDot) return "a path cannot contain ..";
+  if (place.reason == PlaceReason::kEmpty) return "the path is empty";
+  if (use == PlaceUse::kProgram) return kBareProgramMessage;
+  return "a path must be absolute, start with ~/, or name a place";
+}
+
+TemplateAllow PathTemplateAllow() {
+  TemplateAllow allow;
+  allow.path = true;
+  allow.folders = true;
+  allow.places_at_start = true;
+  return allow;
+}
+
+// `text` is judged exactly as it is given: the caller trims what it keeps trimmed (a program, an open path) and passes an argument as it was written.
+ActionRead DecidePlace(std::string_view text, PlaceUse use, const CommandContext* context) {
+  ActionRead read;
+  if (HasControlLike(text)) {
+    read.problem = "the path has a control character";
+    return read;
+  }
+  if (text.size() > kMaxTemplateArgBytes) {
+    read.problem = "the path is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
+    return read;
+  }
+  const PlaceInputs inputs = InputsOf(context);
+  const ResolvedPlace place = ResolvePlace(text, inputs, use);
+  if (place.ok) {
+    read.ok = true;
+    read.local_only = place.local_only;
+    return read;
+  }
+  if (place.inert) {
+    read.ok = true;
+    read.inert = true;
+    read.status = place.message;
+    read.inert_code = place.inert_code;
+    if (context && context->check_places) read.warn = place.message;
+    return read;
+  }
+  if (place.reason == PlaceReason::kNotAbsolute && PlaceFormWaits(text, inputs, use)) {
+    read.ok = true;
+    return read;
+  }
+  read.problem = PlaceProblem(place, use);
+  return read;
+}
+
+// The scanner's sentence, with a name the person wrote shown as every warning shows it: control characters become spaces and a long name is cut, so a name never
+// puts a line break or a page of text into a status.
+std::string TemplateProblem(TemplateProblemKind kind, const std::string& name, const std::string& problem) {
+  switch (kind) {
+    case TemplateProblemKind::kNotAPlaceholder: return "{" + Shown(name) + "} is not a placeholder";
+    case TemplateProblemKind::kNotHere: return "{" + Shown(name) + "} is not a placeholder here";
+    case TemplateProblemKind::kPlaceName: return "{" + Shown(name) + "} is not a place name";
+    case TemplateProblemKind::kNone:
+    case TemplateProblemKind::kHostBrace:
+    case TemplateProblemKind::kStrayClose:
+    case TemplateProblemKind::kUnclosed:
+    case TemplateProblemKind::kSecret:
+    case TemplateProblemKind::kPlaceAtStart: break;
+  }
+  return problem;
+}
+
+// An `open` path: a place (and nothing else in braces), a ~/ or a full path.
+ActionRead ReadPath(std::string_view text, PlaceUse use, const CommandContext* context) {
+  const TemplateScan scan = ScanTemplate(text, PathTemplateAllow());
+  if (!scan.problem.empty()) {
+    ActionRead read;
+    read.problem = TemplateProblem(scan.kind, scan.name, scan.problem);
+    return read;
+  }
+  return DecidePlace(text, use, context);
+}
+
+void KeepPlace(const ActionRead& place, ActionRead* read) {
+  if (place.local_only) read->local_only = true;
+  if (place.inert && !read->inert) {
+    read->inert = true;
+    read->inert_code = place.inert_code;
+    read->status = place.status;
+    read->warn = place.warn;
+  }
+}
+
+std::optional<OpenIn> ParseOpenIn(std::string_view text) {
+  if (text == "tab") return OpenIn::kTab;
+  if (text == "background") return OpenIn::kBackground;
+  if (text == "split") return OpenIn::kSplit;
+  if (text == "window") return OpenIn::kWindow;
+  return std::nullopt;
+}
+
+ActionRead ReadOpenValue(const Value& value, const CommandContext* context, OpenSpec* spec) {
+  ActionRead read;
+  if (value.IsString()) {
+    const WebAddress web = ReadWebAddress(value.string_value(), "open", true);
+    if (!web.ok) {
+      read.problem = web.problem;
+      return read;
+    }
+    spec->url = web.url;
+    spec->uses_query = web.uses_query;
+    spec->uses_page = web.uses_page;
+    spec->uses_title = web.uses_title;
+    read.uses_query = web.uses_query;
+    read.uses_page = web.uses_page;
+    read.uses_title = web.uses_title;
+    read.ok = true;
+    return read;
+  }
+  if (!value.IsTable()) {
+    read.problem = "open must be a url or an object { \"url\": ... } or { \"path\": ... }";
+    return read;
+  }
+  for (size_t k = 0; k < value.size(); ++k) {
+    const std::string& key = value.key(k);
+    if (key != "url" && key != "path" && key != "in" && key != "space") {
+      read.problem = "open has unknown key " + Quoted(key) + "; use url, path, in and space";
+      return read;
+    }
+  }
+  const bool has_url = value.Find("url") != nullptr;
+  const bool has_path = value.Find("path") != nullptr;
+  if (has_url && has_path) {
+    read.problem = "open has both url and path; write one of them";
+    return read;
+  }
+  if (!has_url && !has_path) {
+    read.problem = "open needs a url or a path";
+    return read;
+  }
+  if (has_path && (value.Find("in") != nullptr || value.Find("space") != nullptr)) {
+    read.problem = "open path takes no in or space; a file opens with the system's app";
+    return read;
+  }
+  if (has_url) {
+    const Value* url_value = value.Find("url");
+    if (!url_value->IsString()) {
+      read.problem = "open url must be text in quotes";
+      return read;
+    }
+    const WebAddress web = ReadWebAddress(url_value->string_value(), "open", true);
+    if (!web.ok) {
+      read.problem = web.problem;
+      return read;
+    }
+    spec->url = web.url;
+    spec->uses_query = web.uses_query;
+    spec->uses_page = web.uses_page;
+    spec->uses_title = web.uses_title;
+    read.uses_query = web.uses_query;
+    read.uses_page = web.uses_page;
+    read.uses_title = web.uses_title;
+  } else {
+    const Value* path_value = value.Find("path");
+    if (!path_value->IsString()) {
+      read.problem = "open path must be text in quotes";
+      return read;
+    }
+    const std::string path(Trim(path_value->string_value()));
+    const ActionRead place = ReadPath(path, PlaceUse::kPath, context);
+    if (!place.ok) {
+      read.problem = place.problem;
+      return read;
+    }
+    spec->path = path;
+    spec->local_only = place.local_only;
+    spec->inert = place.inert;
+    spec->inert_code = place.inert_code;
+    spec->status = place.status;
+    KeepPlace(place, &read);
+  }
+  if (const Value* in_value = value.Find("in")) {
+    if (!in_value->IsString()) {
+      read.problem = "in must be tab, background, split or window";
+      return read;
+    }
+    const std::optional<OpenIn> parsed = ParseOpenIn(Trim(in_value->string_value()));
+    if (!parsed) {
+      read.problem = "in must be tab, background, split or window";
+      return read;
+    }
+    spec->in = *parsed;
+    spec->in_set = true;
+  }
+  if (const Value* space_value = value.Find("space")) {
+    if (!space_value->IsString()) {
+      read.problem = "space must be a Space's name in quotes";
+      return read;
+    }
+    const std::string_view name = TrimUnicode(space_value->string_value());
+    if (name.empty()) {
+      read.problem = "space is empty";
+      return read;
+    }
+    if (name.size() > kMaxFileNameBytes) {
+      read.problem = "space is longer than " + std::to_string(kMaxFileNameBytes) + " bytes";
+      return read;
+    }
+    if (HasControlLike(name)) {
+      read.problem = "space has a line break or another control character";
+      return read;
+    }
+    spec->space = std::string(name);
+  }
+  read.ok = true;
+  return read;
+}
+
+// A run's argument is filled when the command runs. Here only the shape of its path is judged (where it starts, and no ..), so each placeholder that is not a place
+// is a word with no separator and no dot: the places helper turns away a brace it did not write, and the argument has already been scanned for its braces.
+std::string WithWordsFilled(std::string_view text) {
+  const std::optional<std::string> word = std::string("x");
+  TemplateValues values;
+  values.query = word;
+  values.url = word;
+  values.host = word;
+  values.title = word;
+  values.space = word;
+  values.date = word;
+  values.time = word;
+  values.value = word;
+  values.label = word;
+  return FillTemplate(text, values);
+}
+
+bool ArgHasPlace(const TemplateScan& scan) {
+  for (const PlaceholderUse& use : scan.placeholders) {
+    if (use.kind == PlaceholderKind::kPath || use.kind == PlaceholderKind::kHome || use.kind == PlaceholderKind::kDownloads || use.kind == PlaceholderKind::kDocuments ||
+        use.kind == PlaceholderKind::kDesktop) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void NotePlaceholder(PlaceholderKind kind, ActionRead* read) {
+  if (kind == PlaceholderKind::kQuery) read->uses_query = true;
+  if (kind == PlaceholderKind::kUrl || kind == PlaceholderKind::kHost) read->uses_page = true;
+  if (kind == PlaceholderKind::kTitle) read->uses_title = true;
+}
+
+ActionRead ReadArgv(const Value& list, const CommandContext* context, std::vector<std::string>* argv) {
+  ActionRead read;
+  if (!list.IsArray()) {
+    read.problem = "run must be a list of arguments in quotes, such as [\"scripts/add-note\", \"{url}\"]";
+    return read;
+  }
+  if (list.size() == 0) {
+    read.problem = "run needs a program";
+    return read;
+  }
+  std::vector<std::string> words;
+  for (size_t a = 0; a < list.size(); ++a) {
+    if (!list.item(a).IsString()) {
+      read.problem = "run must be a list of arguments in quotes";
+      return read;
+    }
+    words.push_back(list.item(a).string_value());
+  }
+  // The program is trimmed once, here, and every check below reads the bytes that are kept: spaces around a program are never part of its path. An argument is kept
+  // as it was written, and is checked as it was written.
+  words[0] = std::string(Trim(words[0]));
+  // The count, the length and which placeholder argv[0] may hold are FillArguments' rules.
+  const FilledArgs filled = FillArguments(words, TemplateValues(), CommandRunAllow());
+  if (!filled.ok) {
+    read.problem = TemplateProblem(filled.kind, filled.name, filled.problem);
+    return read;
+  }
+  const Os os = InputsOf(context).os;
+  for (size_t a = 0; a < words.size(); ++a) {
+    if (a == 0) {
+      const ActionRead place = DecidePlace(words[a], PlaceUse::kProgram, context);
+      if (!place.ok) {
+        read.problem = place.problem;
+        return read;
+      }
+      KeepPlace(place, &read);
+      continue;
+    }
+    const TemplateScan scan = ScanTemplate(words[a], CommandRunAllow());
+    for (const PlaceholderUse& use : scan.placeholders) NotePlaceholder(use.kind, &read);
+    // A place, a ~/ or a full path is judged by the same places helper as every other path: `..` in it is refused as it is in `~/` and `{path:name}`, and a full path
+    // works on this computer only, which the entry says (local_only). The argument was scanned above with the placeholders a run allows, so {date} or {title} after a
+    // place is as valid here as it is in any other argument: only the path itself is checked now.
+    if (ArgHasPlace(scan) || words[a].starts_with("~/") || IsAbsolutePath(os, words[a])) {
+      const ActionRead place = DecidePlace(WithWordsFilled(words[a]), PlaceUse::kPath, context);
+      if (!place.ok) {
+        read.problem = place.problem;
+        return read;
+      }
+      KeepPlace(place, &read);
+    }
+  }
+  *argv = std::move(words);
+  read.ok = true;
+  return read;
+}
+
+bool TakeOptional(const Value& object, bool* optional, std::string* problem) {
+  const Value* value = object.Find("optional");
+  if (value == nullptr) return true;
+  if (!value->IsBool()) {
+    *problem = "optional must be true or false";
+    return false;
+  }
+  *optional = value->bool_value();
+  return true;
+}
+
+ActionRead ReadStep(const Value& value, size_t index, const CommandContext* context, CommandStep* step) {
+  ActionRead read;
+  const std::string where = "step " + std::to_string(index + 1);
+  if (value.IsNull()) {
+    read.problem = where + " is null";
+    return read;
+  }
+  if (value.IsString()) {
+    const std::string_view id = Trim(value.string_value());
+    if (id.empty()) {
+      read.problem = where + " is empty";
+      return read;
+    }
+    step->kind = StepKind::kCommand;
+    step->command = std::string(id);
+    read.ok = true;
+    return read;
+  }
+  if (!value.IsTable()) {
+    read.problem = where + " isn't a command or an object";
+    return read;
+  }
+  for (size_t k = 0; k < value.size(); ++k) {
+    const std::string& key = value.key(k);
+    if (key != "command" && key != "optional" && key != "open" && key != "run" && key != "wait" && key != "wait_ms" && key != "mode") {
+      read.problem = where + " has unknown key " + Quoted(key);
+      return read;
+    }
+  }
+  int actions = 0;
+  for (const char* key : {"command", "open", "run", "wait_ms", "mode"}) {
+    if (value.Find(key) != nullptr) ++actions;
+  }
+  if (actions == 0) {
+    read.problem = where + " needs a command, an open, a run or a wait_ms";
+    return read;
+  }
+  if (actions > 1) {
+    read.problem = where + " has more than one action; write exactly one of command, open, run and wait_ms";
+    return read;
+  }
+  // Modes come in a later version (docs/plans/v0.2/files-and-rules.md, item h). A step that names one is refused now, so a file that has one does not look as if it works.
+  if (value.Find("mode") != nullptr) {
+    read.problem = where + ": mode steps come in a later version";
+    return read;
+  }
+  if (!TakeOptional(value, &step->optional, &read.problem)) return read;
+  if (const Value* wait = value.Find("wait")) {
+    if (value.Find("run") == nullptr) {
+      read.problem = where + ": wait is only for a run step";
+      return read;
+    }
+    if (!wait->IsBool()) {
+      read.problem = where + ": wait must be true or false";
+      return read;
+    }
+    step->wait = wait->bool_value();
+  }
+  if (const Value* command = value.Find("command")) {
+    if (!command->IsString()) {
+      read.problem = where + ": command must be text in quotes";
+      return read;
+    }
+    const std::string_view id = Trim(command->string_value());
+    if (id.empty()) {
+      read.problem = where + " needs a command";
+      return read;
+    }
+    step->kind = StepKind::kCommand;
+    step->command = std::string(id);
+  } else if (const Value* open = value.Find("open")) {
+    step->kind = StepKind::kOpen;
+    const ActionRead opened = ReadOpenValue(*open, context, &step->open);
+    if (!opened.ok) {
+      read.problem = where + ": " + opened.problem;
+      return read;
+    }
+    read = opened;
+    read.ok = true;
+    step->local_only = opened.local_only;
+    step->inert = opened.inert;
+    step->inert_code = opened.inert_code;
+    step->status = opened.status;
+  } else if (const Value* run = value.Find("run")) {
+    step->kind = StepKind::kRun;
+    const ActionRead args = ReadArgv(*run, context, &step->argv);
+    if (!args.ok) {
+      read.problem = where + ": " + args.problem;
+      return read;
+    }
+    read = args;
+    read.ok = true;
+    step->local_only = args.local_only;
+    step->inert = args.inert;
+    step->inert_code = args.inert_code;
+    step->status = args.status;
+  } else if (const Value* wait_ms = value.Find("wait_ms")) {
+    if (!wait_ms->IsInteger()) {
+      read.problem = where + ": wait_ms must be a whole number of milliseconds, from " + std::to_string(kMinStepWaitMs) + " to " + std::to_string(kMaxStepWaitMs);
+      return read;
+    }
+    const int64_t ms = wait_ms->integer_value();
+    if (ms < kMinStepWaitMs || ms > kMaxStepWaitMs) {
+      read.problem = where + ": wait_ms must be from " + std::to_string(kMinStepWaitMs) + " to " + std::to_string(kMaxStepWaitMs);
+      return read;
+    }
+    step->kind = StepKind::kWait;
+    step->wait_ms = static_cast<int>(ms);
+  }
+  read.ok = true;
+  return read;
+}
+
+ActionRead ReadSteps(const Value& list, const CommandContext* context, std::vector<CommandStep>* steps) {
+  ActionRead read;
+  if (!list.IsArray()) {
+    read.problem = "steps must be a list";
+    return read;
+  }
+  if (list.size() == 0) {
+    read.problem = "steps needs at least one step";
+    return read;
+  }
+  if (list.size() > kMaxCommandSteps) {
+    read.problem = "has " + std::to_string(list.size()) + " steps; at most " + std::to_string(kMaxCommandSteps) + " are allowed";
+    return read;
+  }
+  steps->reserve(list.size());  // at most kMaxCommandSteps, checked above: no regrowth, and no step moved twice
+  for (size_t s = 0; s < list.size(); ++s) {
+    CommandStep step;
+    const ActionRead one = ReadStep(list.item(s), s, context, &step);
+    if (!one.ok) {
+      read.problem = one.problem;
+      return read;
+    }
+    if (one.uses_query) read.uses_query = true;
+    if (one.uses_page) read.uses_page = true;
+    if (one.uses_title) read.uses_title = true;
+    if (one.local_only) read.local_only = true;
+    if (one.inert && !read.inert) {
+      read.inert = true;
+      read.inert_code = one.inert_code;
+      read.status = one.status;
+      read.warn = one.warn;
+    }
+    steps->push_back(std::move(step));
+  }
+  read.ok = true;
+  return read;
+}
+
+std::string JoinKeys(const std::vector<const char*>& keys) {
+  std::string out;
+  for (size_t n = 0; n < keys.size(); ++n) {
+    if (n > 0) out += n + 1 == keys.size() ? " and " : ", ";
+    out += keys[n];
+  }
+  return out;
+}
+
+ActionRead ReadTimeout(const Value& value, int* seconds) {
+  ActionRead read;
+  if (!value.IsInteger()) {
+    read.problem = "timeout must be a whole number of seconds";
+    return read;
+  }
+  const ProgramLimits limits = LimitsFor(ScriptKind::kCommand);
+  const int64_t min_s = limits.min_timeout_ms / 1000;
+  const int64_t max_s = limits.max_timeout_ms / 1000;
+  const int64_t written = value.integer_value();
+  if (written < min_s || written > max_s) {
+    read.problem = "timeout must be from " + std::to_string(min_s) + " to " + std::to_string(max_s) + " seconds";
+    return read;
+  }
+  *seconds = static_cast<int>(written);
+  read.ok = true;
+  return read;
+}
+
+std::optional<CommandNotify> ParseNotify(std::string_view text) {
+  if (text == "failure") return CommandNotify::kFailure;
+  if (text == "always") return CommandNotify::kAlways;
+  if (text == "never") return CommandNotify::kNever;
+  return std::nullopt;
+}
+
+bool RunsProgram(const CommandEntry& entry) {
+  if (entry.kind == CommandKind::kRun) return true;
+  if (entry.kind != CommandKind::kSteps) return false;
+  for (const CommandStep& step : entry.steps) {
+    if (step.kind == StepKind::kRun) return true;
+  }
+  return false;
+}
+
+// An entry that read cleanly on its own, waiting to be decided with the others.
+struct Slot {
+  CommandEntry entry;
+  size_t index = 0;  // the entry's place in the list
+  std::string note;  // the entry is kept, and this is said when the places are being checked
+};
+
+std::string EntryLine(const CommandEntry& entry, const std::string& problem) {
+  return std::string(entry.shipped ? "shipped entry " : "entry ") + std::to_string(entry.number) + ": " + problem;
+}
+
+constexpr size_t kNowhere = std::string::npos;
+
+// What the list decided for one entry that read cleanly.
+enum class Fate {
+  kKept,       // it holds its id and a place, and, for a chain, every step names something that can run
+  kDuplicate,  // another entry holds its id
+  kPastLimit,  // it holds its id, and the limit leaves it out
+  kBadSteps,   // a chain that holds its id and a place but has a step that names nothing that can run: refused, and it still holds both
+};
+
+struct Decision {
+  Fate fate = Fate::kKept;
+  size_t holder = kNowhere;  // kDuplicate: the slot of the entry that holds the id
+  std::string problem;       // kBadSteps: the sentence, without "entry N: "
+};
+
+// Rules 2 and 3 of the list (see DecideList): which entry holds each id.
+struct IdHolders {
+  std::unordered_map<std::string, size_t> by_id;  // the slot that holds each id
+  std::vector<size_t> of_slot;                    // the slot that holds each slot's id: its own slot when it holds it
+};
+
+// Among the entries that are not chains, the first one with an id holds it. A chain holds an id only when no entry that is not a chain has it, and then only the first
+// chain with it does. A chain never names a chain, so nothing here depends on what a chain's steps say, or on the order the chains are written in. One pass for each.
+IdHolders FindIdHolders(const std::vector<Slot>& slots) {
+  IdHolders holders;
+  holders.by_id.reserve(slots.size());
+  for (size_t k = 0; k < slots.size(); ++k) {
+    if (slots[k].entry.kind != CommandKind::kSteps) holders.by_id.emplace(slots[k].entry.id, k);  // emplace keeps the first
+  }
+  for (size_t k = 0; k < slots.size(); ++k) {
+    if (slots[k].entry.kind == CommandKind::kSteps) holders.by_id.emplace(slots[k].entry.id, k);  // an id an entry that is not a chain has is already there
+  }
+  holders.of_slot.reserve(slots.size());
+  for (const Slot& slot : slots) holders.of_slot.push_back(holders.by_id.find(slot.entry.id)->second);
+  return holders;
+}
+
+// Rule 4: in the order of the list, the first kMaxCommandEntries entries that hold an id are inside the limit, whatever kind they are and whether or not a chain's steps
+// turn out to be good. Fills `inside` (one flag for each slot) and returns the first entry that holds an id and is left out, as a slot, or kNowhere.
+size_t ApplyLimit(const IdHolders& holders, std::vector<bool>* inside) {
+  inside->assign(holders.of_slot.size(), false);
+  size_t counted = 0;
+  size_t cut = kNowhere;
+  for (size_t k = 0; k < holders.of_slot.size(); ++k) {
+    if (holders.of_slot[k] != k) continue;
+    if (counted < kMaxCommandEntries) (*inside)[k] = true;
+    else if (cut == kNowhere) cut = k;
+    ++counted;
+  }
+  return cut;
+}
+
+// A step that names an id, not a command of the registry.
+bool NamesAnEntry(const CommandStep& step) { return step.kind == StepKind::kCommand && FindCommand(step.command) == nullptr; }
+
+std::string StepWhere(size_t index, const CommandStep& step) { return "step " + std::to_string(index + 1) + " names " + Shown(step.command); }
+
+// Rule 5: the first step of a chain that names nothing that can run, as a sentence, or an empty text when every step can. A registry command can, and so can an entry that
+// is not a chain and is inside the limit. An id that is held by a chain (the chain itself included) is a steps entry, wherever that chain is and whatever its steps say.
+std::string FirstStepProblem(const CommandEntry& chain, const std::vector<Slot>& slots, const IdHolders& holders, const std::vector<bool>& inside) {
+  for (size_t s = 0; s < chain.steps.size(); ++s) {
+    const CommandStep& step = chain.steps[s];
+    if (!NamesAnEntry(step)) continue;
+    const auto named = holders.by_id.find(step.command);
+    if (named == holders.by_id.end()) return StepWhere(s, step) + ", which is not a command";
+    if (slots[named->second].entry.kind == CommandKind::kSteps) return StepWhere(s, step) + ", which is a steps entry; a step cannot run another steps entry";
+    if (!inside[named->second]) return StepWhere(s, step) + ", which would be past the limit of " + std::to_string(kMaxCommandEntries) + " entries";
+  }
+  return std::string();
+}
+
+struct Decided {
+  std::vector<Decision> by_slot;
+  size_t cut = kNowhere;  // the first entry that holds an id and that the limit leaves out, as a slot
+};
+
+// Decides the whole list, in one pass for each rule, on the entries that read cleanly (rule 1: an entry that did not, holds no id and no place, and is not here):
+//   2. Among the entries that are not chains (url, open and run), the first one in the list holds its id; the others with it are duplicates of it.
+//   3. A chain whose id an entry that is not a chain holds is a duplicate of that entry, whatever order they were written in. Among chains, the first holds the id.
+//   4. In the order of the list, the first kMaxCommandEntries entries that hold an id are kept, chains included; the rest are past the limit.
+//   5. A chain that is kept is good only if every step names a registry command or an entry that is not a chain and is inside the limit. A chain that is not good is
+//      refused with the step that is at fault, and it keeps its place and its id: a refused chain still counts toward the limit and still holds its id.
+// A chain never depends on another chain, so the answer for a chain depends only on entries that are not chains, and the order the chains are written in cannot change it.
+Decided DecideList(const std::vector<Slot>& slots) {
+  Decided decided;
+  const IdHolders holders = FindIdHolders(slots);
+  std::vector<bool> inside;
+  decided.cut = ApplyLimit(holders, &inside);
+  decided.by_slot.resize(slots.size());
+  for (size_t k = 0; k < slots.size(); ++k) {
+    Decision& decision = decided.by_slot[k];
+    if (holders.of_slot[k] != k) {
+      decision.fate = Fate::kDuplicate;
+      decision.holder = holders.of_slot[k];
+    } else if (!inside[k]) {
+      decision.fate = Fate::kPastLimit;
+    } else if (slots[k].entry.kind == CommandKind::kSteps) {
+      decision.problem = FirstStepProblem(slots[k].entry, slots, holders, inside);
+      if (!decision.problem.empty()) decision.fate = Fate::kBadSteps;
+    }
+  }
+  return decided;
+}
+
 }  // namespace
+
+// The text rules a title and an alias follow, for every file that has them (menus.toml reads its titles and aliases with the same ones).
+std::string_view TrimTitleText(std::string_view text) { return TrimUnicode(text); }
+bool HasControlCharacter(std::string_view text) { return HasControlLike(text); }
+bool IsOneWord(std::string_view text) {
+  if (HasControlLike(text)) return false;
+  for (size_t pos = 0; pos < text.size(); ++pos) {
+    if (IsAliasSeparator(text, pos)) return false;
+  }
+  return true;
+}
+std::string ShownText(std::string_view text) { return Shown(text); }
 
 CommandsOverlay OverlayCommandsChecked(const Value& defaults, const Value& user) {
   CommandsOverlay result;
@@ -259,6 +1010,7 @@ CommandsOverlay OverlayCommandsChecked(const Value& defaults, const Value& user)
       origin.refusal = "id " + Quoted(*id) + " must start with \"crescent.\" in the file Crescent ships";
     } else if (id && IsDottedId(*id)) {
       shipped_ids.push_back(*id);
+      result.shipped_ids.push_back(*id);
       override_slot.push_back(list.size());
     } else {
       shipped_ids.emplace_back();
@@ -301,25 +1053,73 @@ CommandsOverlay OverlayCommandsChecked(const Value& defaults, const Value& user)
 
 Value OverlayCommands(const Value& defaults, const Value& user) { return OverlayCommandsChecked(defaults, user).merged; }
 
-CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer, const std::vector<CommandOrigin>* origins) {
+CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::string>& shipped_ids) {
+  CommandsOverlay result;
+  result.merged = local;
+  if (!local.IsTable()) return result;
+  const Value* mine = local.Find("commands");
+  if (mine == nullptr || !mine->IsArray()) return result;
+  // A known limit, older than DecideList: the first entry naming a shipped crescent.* id reserves it here, before its shape is read, so a broken first override makes
+  // a later good one a repeat. Dormant while Crescent ships no commands; align it with DecideList when it ships some (README, "Entries").
+  std::vector<std::string> used_crescent;
+  for (size_t i = 0; i < mine->size(); ++i) {
+    CommandOrigin origin{CommandLayer::kUser, i + 1, std::string()};
+    const std::string* id = IdOf(mine->item(i));
+    if (id != nullptr && IsDottedId(*id)) {
+      const std::string_view prefix = IdPrefix(*id);
+      if (prefix == "crescent") {
+        const bool shipped = std::find(shipped_ids.begin(), shipped_ids.end(), *id) != shipped_ids.end();
+        const bool again = std::find(used_crescent.begin(), used_crescent.end(), *id) != used_crescent.end();
+        if (!shipped) {
+          origin.refusal = "id " + Quoted(*id) + " starts with \"crescent.\", which is only for changing an entry Crescent ships; start yours with \"user.\"";
+        } else if (again) {
+          origin.refusal = "id " + Quoted(*id) + " is already used by an earlier entry of this file";
+        } else {
+          used_crescent.push_back(*id);
+        }
+      } else if (prefix != "user") {
+        origin.refusal = "id " + Quoted(*id) + " must start with \"user.\", such as \"user.jira\"";
+      }
+    }
+    result.origins.push_back(std::move(origin));
+  }
+  return result;
+}
+
+CommandKeyIds KeyIdsOf(const std::vector<CommandEntry>& entries) {
+  CommandKeyIds ids;
+  for (const CommandEntry& entry : entries) (CommandRunsInBrowser(entry) ? ids.runs : ids.waits).push_back(entry.id);
+  return ids;
+}
+
+CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer, const std::vector<CommandOrigin>* origins, const CommandContext* context) {
   CommandsResolved result;
-  Warnings warnings;
+  Problems problems;
+  std::vector<Slot> slots;
+  // Every problem in the order of the list (a problem of the file first), and the first kMaxCommandsWarnings of them as lines.
   const auto finish = [&]() {
-    result.warnings = std::move(warnings.lines_);
-    result.more_warnings = warnings.more_;
+    std::stable_sort(problems.list_.begin(), problems.list_.end(), [](const CommandDiagnostic& a, const CommandDiagnostic& b) {
+      return (a.at == std::string::npos ? 0 : a.at + 1) < (b.at == std::string::npos ? 0 : b.at + 1);
+    });
+    for (const CommandDiagnostic& diagnostic : problems.list_) {
+      if (result.warnings.size() < kMaxCommandsWarnings) result.warnings.push_back(diagnostic.text);
+      else ++result.more_warnings;
+    }
+    result.diagnostics = std::move(problems.list_);
     return std::move(result);
   };
   if (!merged.IsTable()) return finish();
 
   for (size_t i = 0; i < merged.size(); ++i) {
     if (merged.key(i) != "commands") {
-      warnings.Add(Quoted(merged.key(i)) + " isn't a commands.jsonc key; write the entries in a \"commands\" list");
+      problems.Add(CommandDiagnosticKind::kFile, std::string::npos, 0, false,
+                   Quoted(merged.key(i)) + " isn't a commands.jsonc key; write the entries in a \"commands\" list", merged.key(i));
     }
   }
   const Value* list = merged.Find("commands");
   if (!list) return finish();
   if (!list->IsArray()) {
-    warnings.Add("\"commands\" must be a list: [ { ... }, { ... } ]");
+    problems.Add(CommandDiagnosticKind::kFile, std::string::npos, 0, false, "\"commands\" must be a list: [ { ... }, { ... } ]");
     return finish();
   }
 
@@ -330,14 +1130,13 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
   for (size_t i = 0; i < list->size(); ++i) {
     const CommandOrigin origin = placed ? (*origins)[i] : CommandOrigin{CommandLayer::kUser, i + 1, std::string()};
     const size_t number = origin.number;
-    const auto warn = [&](const std::string& problem) { warnings.Add(Entry(origin, problem)); };
+    const bool shipped_entry = origin.layer == CommandLayer::kShipped;
+    const auto warn = [&](const std::string& problem, CommandDiagnosticKind kind = CommandDiagnosticKind::kEntry, std::optional<std::string> key = std::nullopt) {
+      problems.Add(kind, i, number, shipped_entry, Entry(origin, problem), key);
+    };
     if (!origin.refusal.empty()) {
       warn(origin.refusal);
       continue;
-    }
-    if (result.entries.size() >= kMaxCommandEntries) {
-      warnings.Add("only the first " + std::to_string(kMaxCommandEntries) + " entries are used; the other " + std::to_string(list->size() - i) + " are ignored");
-      break;
     }
     const Value& entry = list->item(i);
     if (entry.IsNull()) {
@@ -352,8 +1151,14 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
     bool unknown_key = false;
     for (size_t k = 0; k < entry.size(); ++k) {
       const std::string& key = entry.key(k);
-      if (key != "id" && key != "title" && key != "url" && key != "aliases" && key != "sites") {
-        warn("unknown key " + Quoted(key) + "; use id, title, url, aliases and sites");
+      if (key == kReservedSecretsKey) {
+        warn(kSecretsMessage);
+        unknown_key = true;
+        break;
+      }
+      if (key != "id" && key != "title" && key != "url" && key != "open" && key != "steps" && key != "run" && key != "timeout" && key != "notify" && key != "aliases" &&
+          key != "sites") {
+        warn("unknown key " + Quoted(key) + "; use " + kCommandEntryKeys, CommandDiagnosticKind::kEntry, key);
         unknown_key = true;
         break;
       }
@@ -373,7 +1178,6 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
     bool unused = false;
     const std::string* id = TextKey(entry, "id", &unused);
     const std::string* title = TextKey(entry, "title", &unused);
-    const std::string* url = TextKey(entry, "url", &unused);
 
     // The id.
     if (!id) {
@@ -385,15 +1189,7 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
                                      std::to_string(kMaxCommandIdBytes) + " bytes)");
       continue;
     }
-    bool duplicate = false;
-    for (const CommandEntry& earlier : result.entries) {
-      if (earlier.id == *id) {
-        warn("id " + Quoted(*id) + " is already used by " + (earlier.shipped ? "shipped entry " : "entry ") + std::to_string(earlier.number));
-        duplicate = true;
-        break;
-      }
-    }
-    if (duplicate) continue;
+    // Who holds an id is not decided here: an entry is read on its own first, and the ids are decided for the whole list afterwards (DecideList).
 
     // The title.
     if (!title) {
@@ -414,53 +1210,117 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
       continue;
     }
 
-    // The URL.
-    if (!url) {
-      warn("needs a url");
+    // Exactly one of url, open, steps and run. url is the page the browser opens today; the others are resolved and left inert.
+    std::vector<const char*> written_kinds;
+    for (const char* key : {"url", "open", "steps", "run"}) {
+      if (entry.Find(key) != nullptr) written_kinds.push_back(key);
+    }
+    if (written_kinds.empty()) {
+      warn("needs one of url, open, steps or run");
       continue;
     }
-    const std::string_view trimmed_url = Trim(*url);
-    if (trimmed_url.empty()) {
-      warn("url is empty");
+    if (written_kinds.size() > 1) {
+      warn("has " + JoinKeys(written_kinds) + "; write exactly one of url, open, steps and run");
       continue;
     }
-    if (trimmed_url.size() > kMaxCommandUrlBytes) {
-      warn("url is longer than " + std::to_string(kMaxCommandUrlBytes) + " bytes");
-      continue;
+    const bool is_run = entry.Find("run") != nullptr;
+    const bool is_steps = entry.Find("steps") != nullptr;
+    int timeout_s = 0;
+    CommandNotify notify_value = CommandNotify::kFailure;
+    if (const Value* timeout = entry.Find("timeout")) {
+      if (!is_run) {
+        warn("timeout is only for a run entry");
+        continue;
+      }
+      const ActionRead timeout_read = ReadTimeout(*timeout, &timeout_s);
+      if (!timeout_read.ok) {
+        warn(timeout_read.problem);
+        continue;
+      }
     }
-    bool has_blank = false;
-    for (char c : trimmed_url) has_blank = has_blank || static_cast<unsigned char>(c) <= 0x20 || static_cast<unsigned char>(c) == 0x7F;
-    if (has_blank) {
-      warn("url has a space or a control character; write a space as %20");
-      continue;
+    if (const Value* notify = entry.Find("notify")) {
+      if (!is_run && !is_steps) {
+        warn("notify is only for a run or a steps entry");
+        continue;
+      }
+      if (!notify->IsString()) {
+        warn("notify must be failure, always or never");
+        continue;
+      }
+      const std::optional<CommandNotify> parsed = ParseNotify(Trim(notify->string_value()));
+      if (!parsed) {
+        warn("notify must be failure, always or never");
+        continue;
+      }
+      notify_value = *parsed;
     }
-    size_t scheme_length = 0;
-    if (trimmed_url.size() >= 8 && EqualsIgnoreCaseAscii(trimmed_url.substr(0, 8), "https://")) scheme_length = 8;
-    else if (trimmed_url.size() >= 7 && EqualsIgnoreCaseAscii(trimmed_url.substr(0, 7), "http://")) scheme_length = 7;
-    if (scheme_length == 0) {
-      warn("url must start with https:// or http://");
-      continue;
+
+    CommandEntry out;
+    out.number = number;
+    out.shipped = origin.layer == CommandLayer::kShipped;
+    out.id = *id;
+    out.title = std::string(trimmed_title);
+    ActionRead action;
+    if (const Value* url_value = entry.Find("url")) {
+      if (!url_value->IsString()) {
+        warn("url must be text in quotes");
+        continue;
+      }
+      const WebAddress web = ReadWebAddress(url_value->string_value(), "url", false);
+      if (!web.ok) {
+        warn(web.problem);
+        continue;
+      }
+      out.kind = CommandKind::kUrl;
+      out.url = web.url;
+      out.uses_query = web.uses_query;
+      out.uses_page = web.uses_page;
+    } else if (const Value* open_value = entry.Find("open")) {
+      action = ReadOpenValue(*open_value, context, &out.open);
+      if (!action.ok) {
+        warn(action.problem);
+        continue;
+      }
+      out.kind = CommandKind::kOpen;
+      out.uses_query = action.uses_query;
+      out.uses_page = action.uses_page;
+      out.uses_title = action.uses_title;
+      out.local_only = action.local_only;
+      out.inert = action.inert;
+      out.inert_code = action.inert_code;
+      out.status = action.status;
+    } else if (const Value* steps_value = entry.Find("steps")) {
+      action = ReadSteps(*steps_value, context, &out.steps);
+      if (!action.ok) {
+        warn(action.problem);
+        continue;
+      }
+      out.kind = CommandKind::kSteps;
+      out.uses_query = action.uses_query;
+      out.uses_page = action.uses_page;
+      out.uses_title = action.uses_title;
+      out.local_only = action.local_only;
+      out.inert = action.inert;
+      out.inert_code = action.inert_code;
+      out.status = action.status;
+    } else if (const Value* run_value = entry.Find("run")) {
+      action = ReadArgv(*run_value, context, &out.argv);
+      if (!action.ok) {
+        warn(action.problem);
+        continue;
+      }
+      out.kind = CommandKind::kRun;
+      out.uses_query = action.uses_query;
+      out.uses_page = action.uses_page;
+      out.uses_title = action.uses_title;
+      out.local_only = action.local_only;
+      out.inert = action.inert;
+      out.inert_code = action.inert_code;
+      out.status = action.status;
     }
-    bool uses_query = false, uses_page = false;
-    std::string problem;
-    if (!CheckPlaceholders(trimmed_url, &uses_query, &uses_page, &problem)) {
-      warn(problem);
-      continue;
-    }
-    const std::string_view after_scheme = trimmed_url.substr(scheme_length);
-    const std::string_view authority = after_scheme.substr(0, after_scheme.find_first_of("/?#"));
-    if (authority.empty()) {
-      warn("url has no site after " + std::string(trimmed_url.substr(0, scheme_length)));
-      continue;
-    }
-    if (authority.find_first_of("{}") != std::string_view::npos) {
-      warn("a placeholder can't be part of the site name; write it after the first /");
-      continue;
-    }
-    if (authority.find('@') != std::string_view::npos) {
-      warn("url can't hold a user name or password");
-      continue;
-    }
+    out.timeout_s = timeout_s;
+    out.notify = notify_value;
+    const bool uses_query = out.uses_query;
 
     // The aliases.
     std::vector<std::string> aliases;
@@ -550,39 +1410,90 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
       if (!sites_ok) continue;
     }
 
-    CommandEntry out;
-    out.number = number;
-    out.shipped = origin.layer == CommandLayer::kShipped;
-    out.id = *id;
-    out.title = std::string(trimmed_title);
-    out.url = std::string(trimmed_url);
     out.aliases = std::move(aliases);
     out.sites = std::move(sites);
-    out.uses_query = uses_query;
-    out.uses_page = uses_page;
-    result.entries.push_back(std::move(out));
+    if (context && context->check_places && context->windows && RunsProgram(out) && action.warn.empty()) {
+      const std::string refusal = ProgramStartRefusal(Os::kWindows, true);
+      if (!refusal.empty()) {
+        action.warn = refusal;
+        if (out.status.empty()) out.status = refusal;
+        if (out.kind == CommandKind::kRun) {
+          out.inert = true;
+          if (out.inert_code.empty()) out.inert_code = kInertNotRun;
+        }
+      }
+    }
+    Slot slot;
+    slot.entry = std::move(out);
+    slot.index = i;
+    slot.note = action.warn;
+    slots.push_back(std::move(slot));
+  }
+
+  // Every entry has read cleanly on its own. Now the list decides which of them are kept (DecideList): the cap counts the entries that hold an id, so an entry that
+  // is refused on its own, and a duplicate, take no place, and 200 good entries after a bad one are all used.
+  const Decided decided = DecideList(slots);
+  const size_t cut = decided.cut == kNowhere ? std::string::npos : slots[decided.cut].index;  // the place in the list of the first entry the cap leaves out
+
+  // What is said about each entry. Nothing is said about an entry the cap leaves out: it is not read.
+  if (cut != std::string::npos) {
+    std::erase_if(problems.list_, [&](const CommandDiagnostic& diagnostic) { return diagnostic.at != std::string::npos && diagnostic.at >= cut; });
+  }
+  for (size_t k = 0; k < slots.size(); ++k) {
+    const Slot& slot = slots[k];
+    if (cut != std::string::npos && slot.index >= cut) break;
+    const Decision& decision = decided.by_slot[k];
+    if (decision.fate == Fate::kDuplicate) {
+      const CommandEntry& holder = slots[decision.holder].entry;
+      problems.Add(CommandDiagnosticKind::kDuplicate, slot.index, slot.entry.number, slot.entry.shipped,
+                   EntryLine(slot.entry, "id " + Quoted(slot.entry.id) + " is already used by " + (holder.shipped ? "shipped entry " : "entry ") + std::to_string(holder.number)));
+    } else if (decision.fate == Fate::kBadSteps) {
+      problems.Add(CommandDiagnosticKind::kStepTarget, slot.index, slot.entry.number, slot.entry.shipped, EntryLine(slot.entry, decision.problem));
+    } else if (decision.fate == Fate::kKept && !slot.note.empty()) {
+      problems.Add(CommandDiagnosticKind::kNote, slot.index, slot.entry.number, slot.entry.shipped, EntryLine(slot.entry, slot.note));
+    }
+  }
+  if (cut != std::string::npos) {
+    const CommandOrigin origin = placed ? (*origins)[cut] : CommandOrigin{CommandLayer::kUser, cut + 1, std::string()};
+    problems.Add(CommandDiagnosticKind::kLimit, cut, origin.number, origin.layer == CommandLayer::kShipped,
+                 "only the first " + std::to_string(kMaxCommandEntries) + " entries are used; the other " + std::to_string(list->size() - cut) + " are ignored");
+  }
+  for (size_t k = 0; k < slots.size(); ++k) {
+    if (decided.by_slot[k].fate == Fate::kKept) result.entries.push_back(std::move(slots[k].entry));
   }
   return finish();
 }
 
-std::string FillCommandUrl(std::string_view url_template, std::string_view query, std::string_view page_url, std::string_view host) {
-  std::string out;
-  size_t pos = 0;
-  while (pos < url_template.size()) {
-    const size_t open = url_template.find('{', pos);
-    if (open == std::string_view::npos) break;
-    const size_t close = url_template.find('}', open + 1);
-    if (close == std::string_view::npos) break;
-    const std::string_view name = url_template.substr(open + 1, close - open - 1);
-    out.append(url_template.substr(pos, open - pos));
-    if (name == "query") out.append(query);
-    else if (name == "url") out.append(page_url);
-    else if (name == "host") out.append(host);
-    else out.append(url_template.substr(open, close - open + 1));  // not reached for a checked entry
-    pos = close + 1;
+std::string CheckFilledPathArgument(std::string_view written, std::string_view filled, const CommandContext* context, ArgumentRole role) {
+  const bool program = role == ArgumentRole::kProgram;
+  const PlaceUse use = program ? PlaceUse::kProgram : PlaceUse::kPath;
+  const TemplateScan scan = ScanTemplate(written, CommandRunAllow());
+  if (!scan.problem.empty()) return TemplateProblem(scan.kind, scan.name, scan.problem);  // not an argument ResolveCommands would have kept
+  const PlaceInputs inputs = InputsOf(context);
+  const bool written_as_path =
+      ArgHasPlace(scan) || written.starts_with("~/") || IsAbsolutePath(inputs.os, written) || (program && IsScriptsPath(written));
+  const bool filled_as_path = filled.starts_with("~/") || IsAbsolutePath(inputs.os, filled);
+  if (!written_as_path) {
+    if (program) return kBareProgramMessage;  // the file check refuses a bare program; a caller that skipped it is refused here too
+    return filled_as_path ? "a placeholder made this argument a path; write the place or the full path in the file" : std::string();
   }
-  out.append(url_template.substr(pos));
-  return out;
+  // The file check let a place it could not resolve through (an unknown {path:name} is inert, a folder it was not told about waits). Nothing is started with such a
+  // path: here the filled text must resolve, now, to a real absolute path.
+  if (HasControlLike(filled)) return "the path has a control character";
+  if (filled.size() > kMaxTemplateArgBytes) return "the path is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
+  const ResolvedPlace place = ResolvePlace(filled, inputs, use);
+  if (place.ok) return std::string();
+  if (!place.inert && place.reason == PlaceReason::kNotAbsolute && PlaceFormWaits(filled, inputs, use)) return "the folder this path starts with is not known on this computer";
+  const std::string problem = PlaceProblem(place, use);
+  return problem.empty() ? std::string("the path does not name a folder on this computer") : problem;
+}
+
+std::string FillCommandUrl(std::string_view url_template, std::string_view query, std::string_view page_url, std::string_view host) {
+  TemplateValues values;
+  values.query = std::string(query);
+  values.url = std::string(page_url);
+  values.host = std::string(host);
+  return FillTemplate(url_template, values);
 }
 
 }  // namespace crescent::config

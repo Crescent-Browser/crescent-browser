@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crescent customization map</title>
+<meta name="claude:search" content="A research map of how Omarchy lets people and their coding agents customize the desktop without forking it, and 27 use cases for doing the same in the Crescent browser, with a design for syncing them between computers. Each use case has a small window drawing that lights up the part of the browser it changes, a config snippet, and buttons to mark it core, later or skip. Also called a customization roadmap, extensibility plan or plugin and agent-kit study.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e6eef7);--mute:light-dark(#53657b,#9fb1c6);
+--line:light-dark(#d8e2ec,#22374f);--card:light-dark(#f3f7fb,#0f2238);--sky:#4fb3e8;--org:#ff7a1a;
+--win:light-dark(#e9f0f7,#14283f);--part:light-dark(#cfdbe7,#2a4260);--partd:light-dark(#b4c5d6,#3a5577);--code:light-dark(#0f2238,#071120);--codeink:#d9e7f5}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px);font-weight:700}
+h2{font-size:clamp(26px,3.2vw,38px);font-weight:600;margin-bottom:10px}
+h3{font-size:19px;font-weight:600}
+p{margin:0 0 12px;max-width:70ch}
+a{color:inherit}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+code{overflow-wrap:anywhere}
+pre{overflow-x:auto;margin:0;background:var(--code);color:var(--codeink);padding:12px 14px;border-radius:10px;line-height:1.5}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--sky);color:#10223a}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero p{font-size:17px}
+.figs{display:flex;flex-wrap:wrap;gap:12px 32px;margin:22px 0 6px}
+.figs div{font-size:14px}
+.figs b{display:block;font:700 40px/1 Outfit,sans-serif}
+.hero svg{width:100%;height:auto;display:block}
+.hero .win-frame{fill:#eaf5fc}
+.lead{font-weight:500}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line)}
+nav.scroll a:hover{border-color:var(--sky)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.muted{color:var(--mute)}
+.small{font-size:14px}
+figure{margin:18px 0 0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px;max-width:80ch}
+.diag{overflow-x:auto}
+.diag svg{min-width:680px;width:100%;height:auto;display:block;color:var(--ink)}
+.areas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin-top:22px}
+.area{background:var(--card);border-radius:14px;padding:16px 18px}
+.area h3{margin-bottom:6px}
+.area p{font-size:15px;margin:0 0 8px}
+.area .take{font-size:14px;margin:0}
+.area .take b{color:var(--org)}
+.ladder{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end;margin-top:20px}
+.rung{background:var(--card);border-radius:14px;padding:16px;border-top:6px solid var(--sky)}
+.rung:nth-child(1){min-height:220px}.rung:nth-child(2){min-height:260px}.rung:nth-child(3){min-height:300px}.rung:nth-child(4){min-height:340px;border-top-color:var(--org)}
+.rung h3{margin-bottom:4px}
+.rung .who{font-size:13px;color:var(--mute);margin-bottom:10px}
+.rung dl{margin:0;font-size:14px}
+.rung dt{font-weight:600;margin-top:8px}
+.rung dd{margin:2px 0 0}
+@media(max-width:760px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.ladder{grid-template-columns:minmax(0,1fr)}.rung{min-height:0!important}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+button{font:inherit;color:inherit;cursor:pointer}
+.chip{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:15px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,a:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,370px),1fr));gap:16px;margin-top:16px}
+.case{background:var(--card);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.case .top{display:flex;gap:12px;align-items:flex-start}
+.case .num{font:700 15px/1 Outfit,sans-serif;background:var(--ink);color:var(--bg);border-radius:8px;padding:6px 8px;flex:none}
+.case h3{font-size:18px}
+.case .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag{font-size:13px;padding:2px 8px;border-radius:6px;background:var(--bg);border:1px solid var(--line)}
+.tag.have{border-color:var(--sky)}
+.case svg.mini{width:100%;height:auto;display:block;border-radius:10px}
+.ask{font-size:15px;font-style:italic;margin:0}
+.case p{font-size:15px;margin:0}
+.case .lbl{font-weight:600}
+.meter{display:flex;gap:16px;font-size:13px;color:var(--mute)}
+.dots{letter-spacing:2px;color:var(--org)}
+.pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:auto}
+.pick button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:14px}
+.pick button[aria-pressed=true][data-v=core]{background:var(--org);border-color:var(--org);color:#10223a;font-weight:600}
+.pick button[aria-pressed=true][data-v=later]{background:var(--sky);border-color:var(--sky);color:#10223a;font-weight:600}
+.pick button[aria-pressed=true][data-v=skip]{background:var(--part);border-color:var(--part)}
+.bars{margin-top:18px;display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) 3em;gap:12px;align-items:center;font-size:15px}
+.bar .t{height:22px;background:var(--card);border-radius:6px;overflow:hidden}
+.bar .t i{display:block;height:100%;background:var(--sky)}
+.bar .t i.hot{background:var(--org)}
+.bar small{display:block;color:var(--mute);font-size:13px}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 2.5em}.bar .t{grid-column:1/-1;grid-row:2}}
+.steps{counter-reset:s;display:grid;gap:12px;margin-top:20px;padding:0;list-style:none}
+.steps li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;background:var(--card);border-radius:14px;padding:16px}
+.steps li::before{counter-increment:s;content:counter(s);font:700 22px/44px Outfit,sans-serif;text-align:center;background:var(--sky);color:#10223a;border-radius:50%;width:44px;height:44px}
+.steps li.now::before{background:var(--org)}
+.steps h3{margin-bottom:4px}
+.steps p{font-size:15px;margin:0}
+.picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+@media(max-width:700px){.picks{grid-template-columns:minmax(0,1fr)}}
+.picks section{background:var(--card);border-radius:14px;padding:16px}
+.picks ol{margin:8px 0 0;padding-left:22px;font-size:15px}
+.copy{min-height:44px;padding:8px 18px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);font-weight:600;margin-top:14px}
+.qs{display:grid;gap:12px;margin-top:16px}
+.qs div{border-left:4px solid var(--org);padding:4px 0 4px 14px}
+.qs b{display:block}
+.qs p{font-size:15px;margin:2px 0 0}
+footer{font-size:14px;color:var(--mute)}
+footer code{font-size:12px}
+@media (prefers-reduced-motion:no-preference){.chip,.pick button{transition:background .15s}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="wrap">
+    <div>
+      <h1>Nine building blocks would let people's agents customize most of Crescent</h1>
+      <p class="lead" style="margin-top:16px">Omarchy lets people and their coding agents change the bar, menus, themes, keys, window rules and apps without touching its source. It does this with four tiers: files you edit, scripts it runs, plugins with a manifest, and a kit for agents. Crescent already has the first tier (the config folder). The other three are mostly missing.</p>
+      <p>Below are 27 use cases, each with a picture of the part of the browser it changes. Your picks from 12 December are already marked, and you can still change them. A new section covers what should sync between your computers.</p>
+      <div class="figs">
+        <div><b>27</b>use cases</div>
+        <div><b>20</b>marked Core</div>
+        <div><b>8</b>Omarchy areas read in depth</div>
+      </div>
+    </div>
+    <figure style="margin:0">
+      <svg id="hero" viewBox="0 0 560 300" role="img" aria-label="A Crescent window with the areas that could become customizable labelled: sidebar widgets, favorites, tab rules, Space row, page bar, page content and boosts, command bar, side panels, notices, and the CLI outside the window."></svg>
+      <figcaption style="color:#10223a">The areas of a Crescent window that the use cases reach, plus the CLI and agent kit outside it.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#omarchy">How Omarchy does it</a>
+  <a href="#tiers">Four tiers</a>
+  <a href="#cases">27 use cases</a>
+  <a href="#sync">Sync</a>
+  <a href="#blocks">Building blocks</a>
+  <a href="#order">Build order</a>
+  <a href="#picks">Your picks</a>
+  <a href="#decisions">Decisions</a>
+</nav>
+
+<section class="band" id="omarchy">
+  <div class="wrap">
+    <h2>Omarchy never asks anyone to edit its own files</h2>
+    <p>Everything Omarchy ships sits in a read-only folder that updates replace. People's changes live in <code>~/.config/omarchy</code> and load after the defaults, so the later value wins. Generated state goes in a third place, and a running shell takes commands over IPC. Crescent already copies the first two layers. What it lacks is the bottom layer: a way to talk to the running browser.</p>
+    <figure class="diag">
+      <svg viewBox="0 0 900 360" role="img" aria-label="Omarchy and Crescent side by side across four layers: shipped defaults, your files, generated state and the running program. Crescent has the first three; the running-program channel is planned but missing.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+          <text x="210" y="22" text-anchor="middle" font-weight="600" font-size="15">Omarchy</text>
+          <text x="680" y="22" text-anchor="middle" font-weight="600" font-size="15">Crescent</text>
+          <g font-size="12" fill="var(--mute)">
+            <text x="450" y="70" text-anchor="middle">shipped defaults</text>
+            <text x="450" y="155" text-anchor="middle">your files</text>
+            <text x="450" y="240" text-anchor="middle">generated state</text>
+            <text x="450" y="325" text-anchor="middle">running program</text>
+          </g>
+          <g stroke="currentColor" stroke-width="1.4" fill="none">
+            <rect x="30" y="40" width="360" height="56" rx="10"/>
+            <rect x="30" y="125" width="360" height="56" rx="10" stroke="var(--sky)" stroke-width="2.4"/>
+            <rect x="30" y="210" width="360" height="56" rx="10"/>
+            <rect x="30" y="295" width="360" height="56" rx="10"/>
+            <rect x="510" y="40" width="360" height="56" rx="10"/>
+            <rect x="510" y="125" width="360" height="56" rx="10" stroke="var(--sky)" stroke-width="2.4"/>
+            <rect x="510" y="210" width="360" height="56" rx="10"/>
+            <rect x="510" y="295" width="360" height="56" rx="10" stroke="var(--org)" stroke-width="2.4" stroke-dasharray="7 5"/>
+          </g>
+          <text x="46" y="64" font-weight="600">/usr/share/omarchy/default</text>
+          <text x="46" y="84" fill="var(--mute)" font-size="12">read-only, replaced by every update</text>
+          <text x="46" y="149" font-weight="600">~/.config/omarchy + ~/.config/hypr</text>
+          <text x="46" y="169" fill="var(--mute)" font-size="12">shell.json, menu .jsonc, *.lua, themed/*.tpl, hooks/, plugins/</text>
+          <text x="46" y="234" font-weight="600">~/.local/state/omarchy</text>
+          <text x="46" y="254" fill="var(--mute)" font-size="12">current theme, toggles, workspace layouts</text>
+          <text x="46" y="319" font-weight="600">omarchy CLI · omarchy-shell IPC · hyprctl eval</text>
+          <text x="46" y="339" fill="var(--mute)" font-size="12">every hotkey, menu row and script calls the same targets</text>
+          <text x="526" y="64" font-weight="600">Crescent.app … /defaults</text>
+          <text x="526" y="84" fill="var(--mute)" font-size="12">themes, keybindings.reference, examples, migrations</text>
+          <text x="526" y="149" font-weight="600">~/.config/crescent</text>
+          <text x="526" y="169" fill="var(--mute)" font-size="12">settings.toml, links.toml, commands.jsonc, keys, themes/, hooks/</text>
+          <text x="526" y="234" font-weight="600">browser data folder</text>
+          <text x="526" y="254" fill="var(--mute)" font-size="12">config-status.json, last good values, migration marks</text>
+          <text x="526" y="319" font-weight="600" fill="var(--org)">crescent CLI · local control (missing)</text>
+          <text x="526" y="339" fill="var(--mute)" font-size="12">#280, planned last; agents can only edit files today</text>
+          <g stroke="currentColor" stroke-width="1.3">
+            <line x1="210" y1="96" x2="210" y2="122" marker-end="url(#ar)"/>
+            <line x1="210" y1="181" x2="210" y2="207" marker-end="url(#ar)"/>
+            <line x1="210" y1="266" x2="210" y2="292" marker-end="url(#ar)"/>
+            <line x1="690" y1="96" x2="690" y2="122" marker-end="url(#ar)"/>
+            <line x1="690" y1="181" x2="690" y2="207" marker-end="url(#ar)"/>
+          </g>
+          <g font-size="11" fill="var(--mute)">
+            <text x="218" y="114">loads first</text><text x="698" y="114">loads first</text>
+            <text x="218" y="199">overrides by id, reload on save</text><text x="698" y="199">overrides, reload on save</text>
+            <text x="218" y="284">read live</text>
+          </g>
+        </g>
+      </svg>
+      <figcaption>Both projects keep shipped defaults read-only and let people's files win. Omarchy's bottom layer, one control channel used by hotkeys, menus, scripts and agents, is the piece Crescent does not have yet.</figcaption>
+    </figure>
+
+    <div class="areas" id="areas"></div>
+  </div>
+</section>
+
+<section class="band" id="tiers" style="background:var(--card)">
+  <div class="wrap">
+    <h2>Four tiers, from editing a file to building a feature</h2>
+    <p>Each tier lets people do more, and carries more risk. Omarchy puts a guard on each step up: files are validated, scripts run as argv without a shell, plugins install switched off, and agents get skills that say what never to touch.</p>
+    <div class="ladder" id="ladder"></div>
+  </div>
+</section>
+
+<section class="band" id="cases">
+  <div class="wrap">
+    <h2>27 ways people could change Crescent with their agent</h2>
+    <p>Orange in each drawing is the part of the browser that changes. "Partly exists" means Crescent already has a smaller version. Value and effort are my estimates, from one to three dots.</p>
+    <div class="chips" id="chips" role="group" aria-label="Filter by tier"></div>
+    <div class="cards" id="cardlist"></div>
+  </div>
+</section>
+
+<section class="band" id="sync">
+  <div class="wrap">
+    <h2>Sync the description, approve the code, keep each computer's own values</h2>
+    <p>A Fable agent designed this after reading Crescent's sync core, the protocol and theme sync. Every customization splits into three parts. The <b>declaration</b> (what you want, as plain data) can sync. The <b>code</b> (scripts, hooks, SuperBoost JS, mods) syncs signed, arrives switched off, and runs only after you approve it on each computer. <b>Machine values</b> (folder paths, programs, keyboard sections for one system, agent logins, secrets) never leave the computer. Nothing syncs until you turn sync on for that computer, which keeps your 6 December decision.</p>
+    <figure class="diag">
+      <svg viewBox="0 0 900 400" role="img" aria-label="Declarations go from one computer through the sealed Hub to the other computer and apply there. Code goes the same way but lands switched off until approved. Machine values never leave. The phone stores the records but ignores them.">
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+          <text x="150" y="28" text-anchor="middle" font-weight="600" font-size="15">This computer</text>
+          <text x="750" y="28" text-anchor="middle" font-weight="600" font-size="15">Your other computer</text>
+          <rect x="20" y="40" width="260" height="250" rx="12" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <rect x="620" y="40" width="260" height="250" rx="12" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <rect x="36" y="60" width="228" height="60" rx="8" fill="var(--sky)"/>
+          <rect x="36" y="135" width="228" height="60" rx="8" fill="var(--org)"/>
+          <rect x="36" y="210" width="228" height="60" rx="8" fill="var(--part)"/>
+          <g fill="#10223a"><text x="50" y="84" font-weight="600">Declarations</text><text x="50" y="104" font-size="12">rules, menus, settings keys, CSS</text>
+          <text x="50" y="159" font-weight="600">Code</text><text x="50" y="179" font-size="12">scripts, hooks, SuperBoost JS, mods</text></g>
+          <text x="50" y="234" font-weight="600">Machine values (local/)</text><text x="50" y="254" font-size="12">paths, programs, secrets, agent logins</text>
+          <rect x="636" y="60" width="228" height="60" rx="8" fill="var(--sky)"/>
+          <rect x="636" y="135" width="228" height="60" rx="8" fill="none" stroke="var(--org)" stroke-width="2.4" stroke-dasharray="7 5"/>
+          <rect x="636" y="210" width="228" height="60" rx="8" fill="var(--part)"/>
+          <g fill="#10223a"><text x="650" y="84" font-weight="600">Applied live</text><text x="650" y="104" font-size="12">an entry missing a path waits, unharmed</text></g>
+          <text x="650" y="159" font-weight="600">Switched off until you approve</text><text x="650" y="179" font-size="12">shows the diff, the author computer, sites</text>
+          <text x="650" y="234" font-weight="600">Filled in on this computer</text><text x="650" y="254" font-size="12">{path:notes} → its own folder</text>
+          <rect x="360" y="105" width="180" height="110" rx="12" fill="var(--card)" stroke="currentColor" stroke-width="1.4"/>
+          <text x="450" y="140" text-anchor="middle" font-weight="600">Your Hub</text>
+          <text x="450" y="162" text-anchor="middle" font-size="12" fill="var(--mute)">sealed end to end:</text>
+          <text x="450" y="180" text-anchor="middle" font-size="12" fill="var(--mute)">stores records, can't read</text>
+          <text x="450" y="198" text-anchor="middle" font-size="12" fill="var(--mute)">or forge them</text>
+          <g stroke="currentColor" stroke-width="1.4" fill="none">
+            <path d="M264,90 C320,90 320,135 358,140" marker-end="url(#ar2)"/>
+            <path d="M264,165 C320,165 320,185 358,185" marker-end="url(#ar2)"/>
+            <path d="M542,140 C580,135 590,90 634,90" marker-end="url(#ar2)"/>
+            <path d="M542,185 C580,185 590,165 634,165" marker-end="url(#ar2)"/>
+            <path d="M450,217 L450,318" stroke-dasharray="5 5" marker-end="url(#ar2)"/>
+          </g>
+          <g font-size="11" fill="var(--mute)">
+            <text x="300" y="104">per entry, by id</text>
+            <text x="296" y="200">signed by this computer</text>
+            <text x="560" y="104">merged by id</text>
+            <text x="562" y="200">quarantined first</text>
+            <text x="460" y="275">not used yet</text>
+          </g>
+          <line x1="264" y1="240" x2="300" y2="240" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="292" y1="230" x2="308" y2="250" stroke="var(--org)" stroke-width="2.4"/><line x1="308" y1="230" x2="292" y2="250" stroke="var(--org)" stroke-width="2.4"/>
+          <text x="316" y="245" font-size="12" fill="var(--mute)">never leaves</text>
+          <rect x="360" y="320" width="180" height="62" rx="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="6 5"/>
+          <text x="450" y="346" text-anchor="middle" font-weight="600">iPhone</text>
+          <text x="450" y="366" text-anchor="middle" font-size="12" fill="var(--mute)">stores the records, ignores them</text>
+        </g>
+      </svg>
+      <figcaption>Only data and approved code move between your computers. The Hub carries them sealed, and the phone keeps them without using them.</figcaption>
+    </figure>
+
+    <h3 style="margin-top:28px">What goes where</h3>
+    <div class="scroll" style="margin-top:10px">
+    <table class="stack synct">
+      <thead><tr><th>Tier</th><th>What</th><th>When it moves</th></tr></thead>
+      <tbody>
+        <tr><td>Syncs</td><td>settings.toml keys; rules, including Cmd+D folders; your pages, their sections and their schedule; menus; command chains and URL commands; widget, panel, provider and Live Folder declarations; modes; theme templates; SuperBoost CSS that loads nothing remote; link routes</td><td>once you turn sync on for that computer, entry by entry</td></tr>
+        <tr><td>Own switch</td><td>keybindings [all] section, with sequences and hold keys; themes (already built)</td><td>a separate switch for each</td></tr>
+        <tr><td>Code</td><td>hooks; widget, provider, Live Folder and page-section scripts; argv commands; SuperBoost JS; mods and the start page; later, pre-hooks and mini-apps</td><td>a second switch, then your approval on each computer</td></tr>
+        <tr><td>Pointer only</td><td>where a theme template writes; "this mod is on your Mac mini, install it here?"</td><td>you choose on the other computer</td></tr>
+        <tr><td>Never</td><td>[macos], [linux] and [windows] key sections, mouse and gestures; the mode you are in now; which theme a Space uses; the [sync] table; grants and the CLI socket; skills; look output; agent tools, their logins and chats; history snapshots; backups; Live Folder items; anything a page learned from your history</td><td>stays on its computer</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <div class="areas" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr))">
+      <div class="area"><h3>The phone: nothing for now</h3><p>I agree with you. Customizations made for a desktop window can't be made to look right on a phone, so none go there now. The phone needs no change. Its core already stores records of kinds it does not use, and code travels as Hub files that a phone never downloads. Two protocol rules keep older phones working: never raise the reader version on a config record, and never add a new scope.</p><p class="take"><b>→</b> Worth sending later, each with a matching phone feature: the theme palette for Space colours, rules for which Space and folder a site goes to, and URL commands.</p></div>
+      <div class="area"><h3>Signing in with another email</h3>
+        <ol class="small" style="margin:0;padding-left:20px">
+          <li>The config folder belongs to the Mac's user account, not to an email. Signing in or out never changes a file in it.</li>
+          <li><b>Sign out:</b> sync pauses. Your files stay and keep working.</li>
+          <li><b>Same account again:</b> sync carries on with no question.</li>
+          <li><b>Another account:</b> one question. "Keep these with your first account" is the default; "also sync them to this account" copies and deletes nothing, and sends no code until you pick it.</li>
+          <li><b>Work and personal on one Mac user:</b> one folder, synced with one account. Use Modes, or profile = in a rule, for what differs.</li>
+        </ol>
+        <p class="take" style="margin-top:8px"><b>→</b> A gap the agent found: theme sync remembers its switch per computer, so after a change of account it could upload one account's themes to the next. This comes from reading the spec and the code; it was not run in a browser. Sync phase 1 closes it.</p></div>
+    </div>
+
+    <h3 style="margin-top:28px">Trust for code that comes from another computer</h3>
+    <ul class="small" style="max-width:80ch">
+      <li>The danger is one lost or hacked computer of yours. It holds the vault key and could push any record. The Hub itself can't read or forge records.</li>
+      <li>Incoming code waits in quarantine outside the config folder, so the loader never sees it.</li>
+      <li>You approve one exact version (by its hash) with a click in Crescent's own window. The CLI, scripts, mods and agent chats can never approve.</li>
+      <li>Each record is signed by the computer that wrote it. Removing a computer suspends what it wrote. There is no "always trust this computer".</li>
+      <li>The prompt shows the diff, which computer wrote it, the system it was written on, the secrets it uses, and for SuperBoost JS the sites it runs on.</li>
+      <li>Secrets live in the system keychain by name ({secret:GITHUB_TOKEN}). A scan runs before every send and holds anything that looks like a token.</li>
+    </ul>
+
+    <h3 style="margin-top:28px">Sync in six PRs</h3>
+    <ol class="steps">
+      <li class="now"><div><h3>Account link and the entry engine</h3><p>The question above, also applied to theme sync; one marker for the whole folder; config-backups/. No new kind syncs yet.</p></div></li>
+      <li><div><h3>Settings keys, rules.toml and menus, entry by entry</h3><p>With local/ and {path:…} for machine values. New files are born with ids, so they can sync later.</p></div></li>
+      <li><div><h3>Secrets, and the "held, not sent" list</h3><p>The keychain lookup and the scan before sending.</p></div></li>
+      <li><div><h3>The trust path for code</h3><p>Quarantine, signatures, the approval prompt. First used to import a shared bundle, then to sync scripts and hooks.</p></div></li>
+      <li><div><h3>SuperBoosts, mods, layout, modes, commands.jsonc by entry</h3><p>Each kind joins the table above.</p></div></li>
+      <li><div><h3>The keybindings [all] section, and local history</h3><p>Snapshots stay on each computer; synced history is not planned yet.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="blocks" style="background:var(--card)">
+  <div class="wrap">
+    <h2>A local control channel unlocks the most use cases</h2>
+    <p>Each use case needs one or more building blocks. Counting them shows where shared work pays off. The bar is orange where you have marked a use case Core that needs the block. Mark some cases and the bars update.</p>
+    <div class="bars" id="bars"></div>
+  </div>
+</section>
+
+<section class="band" id="order">
+  <div class="wrap">
+    <h2>Suggested build order</h2>
+    <p>This is my recommendation, ordered so each step leans on the last and the cheapest wins come first. Step 1 can start now, because it only uses files that already exist.</p>
+    <ol class="steps">
+      <li class="now"><div><h3>Skills for what already exists, and a config check</h3><p>Ship a <code>crescent</code> skill (a decision list: setting, rule, command, key, theme or hook?), plus <code>crescent-make-theme</code>, linked into people's agent folders (<code>~/.claude/skills</code>, <code>~/.codex/skills</code> and others). Add a validator that runs the same checks as the loader, so an agent can test a file before Crescent reads it. Use cases 22 and 26.</p></div></li>
+      <li class="now"><div><h3>Ids on every entry, and the account link</h3><p>Sync phases 1 and 2 from the section above. New files (rules, menus, layout, modes) start with an id on each entry from day one, so nothing has to be reformatted when sync arrives. The trust path (sync phase 4) must land before any code kind can arrive from another computer.</p></div></li>
+      <li><div><h3>Commands that act, and more events</h3><p>Let <code>commands.jsonc</code> run argv, chain command ids and fill the command bar from a script's rows. Add hook events (tab opened, pin added, Space created, download started) and pre-hooks. This builds on files people already use. Use cases 4, 5, 6, 9, 10, 20.</p></div></li>
+      <li><div><h3>The crescent CLI with <code>--json</code> on everything</h3><p>List, open, move and pin tabs; create Spaces; post notices; <code>crescent commands --json</code> for discovery. Scripts, hooks, widgets and agents all call the same verbs, as in Omarchy. Use cases 16, 20, 21, 25.</p></div></li>
+      <li><div><h3>Layout, rules and modes files</h3><p><code>layout.toml</code> for what sits where in the sidebar and page bar, <code>rules.toml</code> for tabs and Spaces (with tags, as in Omarchy's window rules), and <code>modes/</code> to switch several of these at once. Use cases 1, 3, 7, 11, 19.</p></div></li>
+      <li><div><h3>Theme variables for pages, then Boosts</h3><p>Hand the theme to internal pages and people's own CSS as <code>--crescent-*</code> variables, then per-site CSS and scripts in <code>boosts/</code>. Use cases 12 and 13.</p></div></li>
+      <li><div><h3>Mods: panels, widgets, start page, mini-apps</h3><p>A manifest plus web UI that runs in the extension sandbox and calls <code>chrome.crescent</code>. Mods install switched off, can be cloned from built-ins, and are checked with a look tool. Use cases 2, 14, 15, 17.</p></div></li>
+      <li><div><h3>The full agent kit</h3><p>Look tools that render in a throwaway profile, a make-mod skill, the crash-to-agent button, and config history with undo. Use cases 8, 23, 24, 25.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="picks" style="background:var(--card)">
+  <div class="wrap">
+    <h2>Your picks</h2>
+    <p id="pickhint" class="muted">Nothing marked yet. Use the Core, Later and Skip buttons on each use case. Your marks are kept in this browser only.</p>
+    <div class="picks">
+      <section><h3>Core</h3><ol id="p-core"></ol></section>
+      <section><h3>Later</h3><ol id="p-later"></ol></section>
+      <section><h3>Skip</h3><ol id="p-skip"></ol></section>
+    </div>
+    <button class="copy" id="copybtn" type="button">Copy my picks</button>
+    <span id="copied" class="small muted" role="status" style="margin-left:10px"></span>
+  </div>
+</section>
+
+<section class="band" id="decisions">
+  <div class="wrap">
+    <h2>What your picks settled, and what is still open</h2>
+    <div class="qs">
+      <div><b>Settled: the CLI is Core.</b><p>It was planned last in #280. Since 7 use cases need it, I suggest building it right after commands that act and more events (step 4 above).</p></div>
+      <div><b>Settled: mods are Core.</b><p>plan.json said there was no plugin framework. Mods would be built on the Chrome extensions Crescent already runs, plus chrome.crescent, so no new framework is needed.</p></div>
+      <div><b>Settled: Space blueprints skipped.</b><p>The rule that Spaces and pins stay out of the config folder stands.</p></div>
+      <div><b>Open: hooks and rules that see the site.</b><p>Rules, SuperBoosts and Cmd+D folders need to know the site. Hooks don't send URLs today. I suggest a setting for each event, off by default.</p></div>
+      <div><b>Open: how much an agent may do without asking.</b><p>For the Cmd+T agent chats and the skills: start in plan mode, show a diff, keep every mod off until you turn it on, and never touch cookies, passwords or sync keys.</p></div>
+      <div><b>Open: sync defaults (the Fable agent's recommendations).</b><p>One switch, off, offered once when a computer joins. Code sync on a second switch with approval on each computer. Keybindings sync only the [all] section. Secrets live in the system keychain. Another account keeps nothing by default. Live Folder items don't sync. SuperBoost CSS counts as data when it loads nothing remote. Synced history: not now. Phone: nothing now. Folder name: mods/ rather than extensions/. "Send anyway" past the secret scan: for data only.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer class="band">
+  <div class="wrap">
+    <p>Sources: Omarchy 4.0.0.alpha, cloned to <code>/tmp/omarchy-read</code> on 12 December 2026 and read by eight research agents. The main files were <code>shell/services/PluginRegistry.qml</code>, <code>config/omarchy/shell.json</code>, <code>default/omarchy/omarchy-menu.jsonc</code>, <code>default/hypr/helpers.lua</code>, <code>bin/omarchy-theme-set-templates</code>, <code>bin/omarchy-hook</code>, <code>bin/omarchy-agent-look-*</code>, <code>default/agents/skills/*</code>, <code>default/chromium/*</code>, <code>default/games/vibes-server.mjs</code> and <code>plans/dots.md</code>. The sync design is by a Fable agent that read <code>native/core/sync</code>, <code>packages/protocol</code>, <code>docs/manual/themes.md</code> and the spec; the page syntax is from Vercel's agent-browser README and command list; ACP is from agentclientprotocol.com. Crescent's side is from <code>docs/manual/</code>, <code>native/core/config/README.md</code>, <code>plan.json</code> and issues #278 to #282.</p>
+    <p>Omarchy's <code>plans/dots.md</code> and <code>plans/backup.md</code> are proposals that are not built yet. Omarchy's plugins are not sandboxed, which its own docs say. Value and effort dots are estimates, not measurements.</p>
+  </div>
+</footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+
+/* ---------- window drawing ---------- */
+function win(h){
+  const on=k=>h.includes(k);
+  const P=(k,x,y,w,ht,r)=>`<rect x="${x}" y="${y}" width="${w}" height="${ht}" rx="${r||3}" fill="${on(k)?'var(--org)':'var(--part)'}" ${on(k)?'':'opacity=".9"'}/>`;
+  let s=`<rect class="win-frame" x="0" y="0" width="320" height="200" rx="12" fill="var(--win)"/>`;
+  s+=`<circle cx="16" cy="15" r="3" fill="#ff5f57"/><circle cx="26" cy="15" r="3" fill="#febc2e"/><circle cx="36" cy="15" r="3" fill="#28c840"/>`;
+  s+=P('sbtop',50,10,34,10,4);
+  s+=P('address',8,26,78,14,5);
+  for(let r=0;r<2;r++)for(let c=0;c<3;c++)s+=P('favs',8+c*27,46+r*14,24,11,3);
+  s+=P('widgets',8,76,78,14,4);
+  if(on('widgets'))s+=`<text x="13" y="86" font-size="7" fill="#10223a" font-family="Inter">3 PRs · 10:30 sync</text>`;
+  for(let i=0;i<6;i++)s+=P(on('tabs')&&i<3?'tabs':'_',8,96+i*12,i==2?60:78,9,3);
+  if(on('tabs'))s+=`<rect x="8" y="96" width="78" height="33" rx="4" fill="none" stroke="var(--org)" stroke-width="1.2"/>`;
+  for(let i=0;i<4;i++)s+=`<circle cx="${20+i*14}" cy="186" r="4.5" fill="${on('spaces')?'var(--org)':'var(--partd)'}"/>`;
+  /* page */
+  s+=`<rect x="92" y="8" width="220" height="184" rx="8" fill="${on('page')?'var(--org)':'var(--bg)'}" ${on('page')?'opacity=".22"':''}/>`;
+  s+=P('pagebar',92,8,220,16,6);
+  s+=`<rect x="104" y="34" width="120" height="8" rx="3" fill="var(--part)"/><rect x="104" y="48" width="190" height="5" rx="2" fill="var(--part)"/><rect x="104" y="58" width="176" height="5" rx="2" fill="var(--part)"/><rect x="104" y="68" width="184" height="5" rx="2" fill="var(--part)"/><rect x="104" y="84" width="92" height="56" rx="5" fill="var(--part)"/><rect x="204" y="84" width="92" height="56" rx="5" fill="var(--part)"/>`;
+  if(on('page'))s+=`<rect x="104" y="84" width="92" height="56" rx="5" fill="var(--org)"/><text x="110" y="100" font-size="8" fill="#10223a" font-family="Inter">your CSS</text>`;
+  if(on('start')){s+=`<rect x="92" y="26" width="220" height="166" fill="var(--win)"/>`;for(let r=0;r<2;r++)for(let c=0;c<4;c++)s+=`<rect x="${110+c*48}" y="${60+r*48}" width="38" height="38" rx="8" fill="var(--org)" opacity="${.55+((r+c)%3)*.2}"/>`;s+=`<rect x="140" y="38" width="124" height="12" rx="6" fill="var(--part)"/>`}
+  if(on('panel'))s+=`<rect x="238" y="28" width="72" height="160" rx="6" fill="var(--org)"/><circle cx="274" cy="78" r="20" fill="none" stroke="#10223a" stroke-width="3"/><text x="274" y="82" font-size="10" text-anchor="middle" fill="#10223a" font-family="Inter" font-weight="600">24:10</text><rect x="250" y="112" width="48" height="7" rx="3" fill="#10223a" opacity=".5"/><rect x="250" y="124" width="40" height="7" rx="3" fill="#10223a" opacity=".5"/>`;
+  if(on('cmd')){s+=`<rect x="92" y="8" width="220" height="184" rx="8" fill="#10223a" opacity=".25"/><rect x="122" y="40" width="160" height="96" rx="9" fill="var(--bg)" stroke="var(--org)" stroke-width="2"/><rect x="132" y="50" width="140" height="13" rx="4" fill="var(--part)"/><text x="137" y="60" font-size="8" fill="currentColor" font-family="Inter">jira 42</text>`;for(let i=0;i<4;i++)s+=`<rect x="132" y="${70+i*15}" width="${i==0?140:110}" height="10" rx="3" fill="${i==0?'var(--org)':'var(--part)'}"/>`}
+  if(on('toast'))s+=`<rect x="206" y="150" width="104" height="34" rx="7" fill="var(--org)"/><rect x="214" y="158" width="62" height="6" rx="3" fill="#10223a" opacity=".7"/><rect x="214" y="169" width="40" height="8" rx="3" fill="#10223a" opacity=".35"/><rect x="258" y="169" width="44" height="8" rx="3" fill="#10223a" opacity=".35"/>`;
+  if(on('app'))s+=`<rect x="196" y="20" width="118" height="96" rx="8" fill="var(--win)" stroke="var(--org)" stroke-width="2.5"/><circle cx="206" cy="29" r="2.4" fill="#ff5f57"/><circle cx="214" cy="29" r="2.4" fill="#febc2e"/><rect x="204" y="40" width="102" height="68" rx="5" fill="var(--org)" opacity=".8"/><circle cx="255" cy="74" r="14" fill="#10223a" opacity=".55"/>`;
+  if(on('chat')){s+=`<rect x="222" y="28" width="88" height="160" rx="6" fill="var(--org)"/>`;['Claude Code','Codex','Gemini'].forEach((t,i)=>s+=`<rect x="228" y="${36+i*16}" width="76" height="12" rx="3" fill="#10223a" opacity="${i?0.25:0.55}"/><text x="232" y="${45+i*16}" font-size="7.5" fill="${i?'#10223a':'#fff'}" font-family="Inter">${t}</text>`);s+=`<rect x="228" y="94" width="60" height="14" rx="5" fill="#fff" opacity=".85"/><rect x="240" y="114" width="64" height="22" rx="5" fill="#10223a" opacity=".55"/><rect x="228" y="166" width="76" height="14" rx="5" fill="#fff" opacity=".9"/><rect x="112" y="40" width="100" height="14" rx="5" fill="var(--bg)" stroke="var(--org)" stroke-width="1.5"/><text x="117" y="50" font-size="7.5" fill="currentColor" font-family="Inter">Ask Claude Code…</text>`}
+  if(on('keys')){const k=['Mod','Alt','J','J'];k.forEach((t,i)=>{s+=`<rect x="${120+i*46}" y="150" width="40" height="30" rx="6" fill="var(--org)"/><text x="${140+i*46}" y="169" font-size="10" text-anchor="middle" fill="#10223a" font-family="Inter" font-weight="600">${t}</text>`})}
+  if(on('cli')){s+=`<rect x="150" y="104" width="164" height="90" rx="8" fill="#071120" stroke="var(--org)" stroke-width="2.5"/><circle cx="160" cy="113" r="2.4" fill="#ff5f57"/><circle cx="168" cy="113" r="2.4" fill="#febc2e"/>`;const L=['$ crescent tabs list --json','[{"id":41,"title":…}]','$ crescent space new Work','ok'];L.forEach((t,i)=>s+=`<text x="158" y="${132+i*14}" font-size="8" fill="${i%2?'#7fa6c8':'#ffb37a'}" font-family="JetBrains Mono,monospace">${esc(t)}</text>`)}
+  return s;
+}
+
+/* hero */
+const callouts=[
+  [40,40,'Sidebar widgets',8+39,83,'l'],
+  [40,82,'Favorites, tab rules',8+30,110,'l'],
+  [40,124,'Space row, blueprints',30,186,'l'],
+  [40,166,'Command bar menus',0,0,'n'],
+  [520,40,'Page bar layout',250,16,'r'],
+  [520,82,'Boosts, theme in pages',250,110,'r'],
+  [520,124,'Side panels, start page',250,150,'r'],
+  [520,166,'Notices',300,170,'r']
+];
+{
+  const ox=120,oy=40;
+  let s=`<g transform="translate(${ox},${oy})">${win(['widgets','tabs','spaces','pagebar'])}</g>`;
+  s+=`<g font-family="Inter,sans-serif" font-size="13" fill="#10223a">`;
+  callouts.forEach(([x,y,t,tx,ty,side])=>{
+    if(side=='n')return;
+    const ax=ox+tx, ay=oy+ty;
+    if(side=='l'){s+=`<text x="${x}" y="${y}" font-weight="600">${esc(t)}</text><line x1="${x}" y1="${y+6}" x2="${ax}" y2="${ay}" stroke="#10223a" stroke-width="1.2"/><circle cx="${ax}" cy="${ay}" r="3" fill="#ff7a1a"/>`}
+    else{s+=`<text x="${x}" y="${y}" text-anchor="end" font-weight="600">${esc(t)}</text><line x1="${x}" y1="${y+6}" x2="${ax}" y2="${ay}" stroke="#10223a" stroke-width="1.2"/><circle cx="${ax}" cy="${ay}" r="3" fill="#ff7a1a"/>`}
+  });
+  s+=`<rect x="190" y="256" width="180" height="32" rx="8" fill="#071120"/><text x="202" y="276" font-family="JetBrains Mono,monospace" font-size="12" fill="#ffb37a">$ crescent …  + agent kit</text>`;
+  s+=`</g>`;
+  document.getElementById('hero').innerHTML=s;
+}
+
+/* ---------- Omarchy areas ---------- */
+const areas=[
+  ['Top bar and plugins','The bar is a plugin, like every other shell part. shell.json lists each widget in six named sections, and a widget can be a script whose output is text or JSON. A plugin is a folder with manifest.json (kinds: bar widget, bar, panel, overlay, menu, service). It installs from git switched off. "plugin clone" copies a built-in so you can change it, and the clone takes over the built-in\'s id.','Crescent could copy: script widgets, clone-a-built-in, install switched off.'],
+  ['Menu and launcher','One JSONC file per side. Dotted ids form the tree (personal.notes), and reusing a shipped id changes only the fields you give. A row has when, checked and disabled guards. Six built-in providers fill rows at runtime. The same menu doubles as a picker that any script can call.','Crescent could copy: dotted ids in commands.jsonc, script providers (which Omarchy keeps closed).'],
+  ['CLI router','Each omarchy-<group>-<verb> script is a command, described by header comments (summary, args, examples, hidden). "omarchy commands --json" lists them all, --help never runs the command, and a lint in CI checks every header.','Crescent could copy: self-describing commands, --json everywhere.'],
+  ['Themes','A theme only needs colors.toml. 22 templates render each app\'s own config. A template of yours with the same file name replaces the built-in one. Themes installed from git lose any file that runs code. A look tool draws a mock desktop and checks contrast.','Crescent could copy: templates and CSS variables for pages, the colours-only rule for shared themes.'],
+  ['Window rules and keys','User Lua loads after the defaults, with helpers such as o.bind, o.rebind and o.window(match, rules). Rules tag windows, and later rules act on the tags. Toggles are flag files. Super+K builds a cheat sheet from each binding\'s description.','Crescent could copy: tab and Space rules with tags, modes, hold-to keys, a cheat sheet.'],
+  ['Hooks, updates, dotfiles','Six events, each with <event>.d/ and .sample files. Migrations replace a file only if it is still the old default. "refresh" restores one default with a backup and a diff. The dots plan keeps history in a bare git repo and shares a snapshot of current files.','Crescent could copy: pre-hooks, history with undo, shareable bundles.'],
+  ['Agents','Seven skills ship with the OS and are linked into each agent\'s skills folder. A file of your own with the same name wins. The main skill is a nine-step decision list and forbids editing shipped files. Look tools render a page, plugin, theme or app away from the live desktop. A crash notice opens your agent with the facts.','Crescent could copy: all of it, starting with skills for the files that exist.'],
+  ['Browser and web apps','Omarchy drives Chromium from outside: a flags file, managed policies, three bundled extensions with native-messaging hosts, and theme colour pushed through policy. A web app is a .desktop file that launches --app. Game Vibes serves small HTML apps on a second sandboxed origin, with an agent editing beside them and undo for each turn.','Crescent could copy: site apps, mini-apps on their own origin, native verbs in place of host scripts.']
+];
+document.getElementById('areas').innerHTML=areas.map(([t,p,k])=>`<div class="area"><h3>${esc(t)}</h3><p>${esc(p)}</p><p class="take"><b>→</b> ${esc(k)}</p></div>`).join('');
+
+/* ---------- tiers ---------- */
+const tiers=[
+  ['File','Edit a text file. Crescent reads it live.','Omarchy','shell.json, omarchy-menu.jsonc, colors.toml, bindings.lua','Crescent today','settings.toml, links.toml, commands.jsonc, keybindings.toml, themes/','Guard','validate, keep the last good copy, Reset with a backup'],
+  ['Script','Your program runs when something happens, or it feeds the UI.','Omarchy','hooks/<event>.d, bar "command" widgets, menu actions','Crescent today','hooks/ with 5 events','Guard','argv with no shell, own files only, 30 s limit, a log'],
+  ['Mod','Your HTML and JS fill a slot in Crescent\'s UI.','Omarchy','QML plugins: bar widgets, panels, whole bars','Crescent today','none (Chrome extensions only)','Guard','extension sandbox, a manifest, installs off, clone to change'],
+  ['Agent kit','Tools that let a coding agent build the three tiers below safely.','Omarchy','skills, look tools, crash prompt, make flows','Crescent today','none (planned in #280)','Guard','skills say what never to touch; look before you apply']
+];
+document.getElementById('ladder').innerHTML=tiers.map(t=>`<div class="rung"><h3>${esc(t[0])}</h3><div class="who">${esc(t[1])}</div><dl><dt>${t[2]}</dt><dd>${esc(t[3])}</dd><dt>${t[4]}</dt><dd>${esc(t[5])}</dd><dt>${t[6]}</dt><dd>${esc(t[7])}</dd></dl></div>`).join('');
+
+/* ---------- building blocks ---------- */
+const B={
+  cli:['Local control: crescent CLI','read and act on tabs, Spaces, notices; --json'],
+  evt:['Event bus','more hook events, pre-hooks'],
+  act:['Action commands','run argv, chain ids, script providers'],
+  rule:['Rules engine','match site or title, tag, act'],
+  lay:['Layout file','slots in sidebar and page bar'],
+  mod:['Mods','manifest + web UI in the extension sandbox'],
+  thm:['Theme outputs','CSS variables, templates, user CSS'],
+  kit:['Agent kit','skills, look tools, validate, crash prompt'],
+  safe:['Safety net','check, safe mode, history, trust prompts']
+};
+
+/* ---------- use cases ---------- */
+const C=[
+ {t:'Status widgets in the sidebar',tier:'Script',r:['widgets'],ask:'"Show my open pull requests and my next meeting above my tabs."',how:'A widget slot that runs your script every few minutes, or when told to refresh. The script prints text or JSON with text, tooltip and class.',code:`[[sidebar.widgets]]   # layout.toml
+id = "user.prs"
+exec = "~/.config/crescent/bin/prs"
+interval = 300
+on_click = "https://github.com/pulls"`,why:'Glanceable facts without opening a tab.',om:'bar widgets with "type": "command" in shell.json',b:['lay','evt'],v:3,e:2},
+ {t:'Side panels you build',tier:'Mod',r:['panel'],ask:'"Build a Pomodoro panel that hides my Fun Space while the timer runs."',how:'A mod folder with a manifest declaring a panel. Its HTML runs in the extension sandbox and asks chrome.crescent for Spaces and tabs.',code:`{ "id": "alex.pomodoro",
+  "kinds": ["panel"],
+  "entry": { "panel": "panel.html" },
+  "permissions": ["spaces.read", "spaces.hide"] }`,why:'Real features, with no rebuild and no fork.',om:'plugin kind "panel", manifest.json, installs switched off',b:['mod','kit'],v:3,e:3},
+ {t:'Rearrange the window',tier:'File',r:['pagebar','spaces','favs'],ask:'"Put Share in the page bar, hide the Space row, show four favorites a row."',how:'layout.toml names what sits in each slot and in what order. CLI verbs edit it safely, and a drag in the UI writes the same file.',code:`[page_bar]
+right = ["share", "reader", "user.prs"]
+[sidebar]
+space_row = false
+favorite_columns = 4`,why:'People shape the chrome to how they work.',om:'bar.layout sections, "omarchy bar move --section"',b:['lay','cli'],v:2,e:2,have:'favorite_columns'},
+ {t:'Commands that do things',tier:'Script',r:['cmd'],ask:'"Add a Standup command: open my three standup tabs in a split and mute the rest."',how:'Entries in commands.jsonc gain steps (command ids), run (argv of your program) and open. They show in the command bar and can be bound to keys.',code:`{ "id": "user.standup", "title": "Standup",
+  "steps": ["splits.new",
+    { "open": "https://linear.app/team" },
+    "tabs.mute_others"] }`,why:'Turns routines into one keystroke.',om:'menu rows with "action"; hotkeys, menu and CLI share targets',b:['act'],v:3,e:2,have:'URL-only commands'},
+ {t:'Live results in the command bar',tier:'Script',r:['cmd'],ask:'"When I type jira and a word, show my tickets."',how:'A provider is a script that prints one row per line (label, then value). Crescent ranks the rows with its own results.',code:`{ "id": "user.jira", "alias": "jira",
+  "provider": "~/.config/crescent/bin/jira-search {query}",
+  "open": "https://acme.atlassian.net/browse/{value}" }`,why:'Your own data in the place you already search.',om:'menu providers (closed in Omarchy, so open is a win)',b:['act'],v:3,e:2},
+ {t:'Your own menus',tier:'File',r:['cmd'],ask:'"Group my work commands under Work, and call Archive tab Done."',how:'Dotted ids form the tree (work.standup sits under work). Reusing a built-in id changes only the fields you give, and hidden = true takes a row away.',code:`"work":            { "title": "Work" },
+"work.standup":    { "title": "Standup" },
+"crescent.archive_tab": { "title": "Done" }`,why:'A command bar that speaks your words.',om:'omarchy-menu.jsonc overlay by id',b:['act'],v:2,e:1},
+ {t:'Rules for tabs and Spaces',tier:'File',r:['tabs'],ask:'"When I press Cmd+D on a GitHub pull request, pin it into Work › Reviews. Figma tabs never auto-archive."',how:'rules.toml matches tabs by site, address or title, then acts: which Space, which folder or subfolder Cmd+D pins into, Peek, archive timing, keep loaded. A rule can add a tag, and later rules can act on the tag. Each rule has an id, so it can sync entry by entry.',code:`[rule.gh-prs]
+site = "github.com"
+contains = "/pull/"
+pin_to = "Work/Reviews"   # where Cmd+D puts it
+[rule.figma]
+site = "figma.com"
+archive_after = "never"
+keep_loaded = true`,why:'The browser files tabs the way you would.',om:'o.window(match, rules) and window tags',b:['rule','evt'],v:3,e:2,have:'links.toml (outside links only)'},
+ {t:'Space blueprints',tier:'File',r:['spaces','favs'],ask:'"Make me a Research Space like Sam\'s: these pins, this folder, this theme."',how:'A file describes a Space: pins, folders, theme, link rules. "crescent space apply" creates it once. It is not a live two-way file.',code:`# spaces/research.toml
+name = "Research"
+theme = "meridian"
+pins = ["https://scholar.google.com", "https://zotero.org"]
+[[folder]]
+name = "Reading"`,why:'Share setups, start new work in one step.',om:'themes and games as folders shared through git',b:['cli','safe'],v:2,e:3},
+ {t:'Live Folders from a script',tier:'Script',r:['tabs'],ask:'"A folder of pull requests waiting for my review, refreshed every ten minutes."',how:'A folder\'s items come from your script, which prints JSON (title, url). It is already in plan.json as Live Folders. This lets anyone add a source.',code:`[[live_folder]]
+name = "Review"
+exec = "gh search prs --review-requested=@me --json title,url"
+every = "10m"`,why:'Your work queue sits next to your tabs.',om:'menu providers, bar command widgets',b:['act','lay'],v:3,e:2},
+ {t:'More events and pre-hooks',tier:'Script',r:['cli'],ask:'"When I pin a site, add it to my notes. Before a PDF saves, rename it."',how:'New events: tab-opened, pin-added, space-created, download-started, extension-installed, sync-applied, crash-recovered. A pre-hook runs before the action and can change or stop it.',code:`hooks/pin-added.d/10-notes      # gets the title and URL (opt-in)
+hooks/pre-download.d/rename      # prints a new file name`,why:'Crescent becomes part of your other tools.',om:'hooks/<event>.d with .sample files, "omarchy hook install"',b:['evt'],v:2,e:2,have:'5 events'},
+ {t:'Download rules',tier:'File',r:['toast'],ask:'"Bank PDFs go to Finance, named by date. Delete installers after a week."',how:'downloads.toml matches by file type or site and sets the folder, a name template, an app to open with, and a clean-up age.',code:`[[download]]
+site = "mybank.com"
+type = "pdf"
+folder = "~/Documents/Finance"
+name = "{date}-{name}"`,why:'A tidy Downloads folder without effort.',om:'theme-set and battery-low hooks as the pattern',b:['rule','evt'],v:2,e:2},
+ {t:'SuperBoost: Arc\'s Boost, much further',tier:'Mod',r:['page'],ask:'"Make Gmail compact, hide the Meet sidebar, and add a Snooze to Monday button."',how:'A SuperBoost is a folder per site. Arc\'s Boost gave you colours, fonts, CSS, hiding by clicking ("Zap") and a little JS. A SuperBoost adds a boost.toml (which sites and pages, when to run, its own keys), scripts that can call chrome.crescent, the theme as CSS variables, and a page-bar switch for each site. Your agent writes it and checks it with a look tool. CSS can sync as plain data; JS needs approval on each computer.',code:`superboosts/mail.google.com/
+  boost.toml   # sites, run at = "idle", keys
+  style.css    # .aeN { display: none }
+  script.js    # adds "Snooze to Monday"`,why:'Fix and extend the sites you use every day.',om:'the bundled whatsapp-slim extension (CSS + content script)',b:['mod','thm'],v:3,e:2},
+ {t:'The theme reaches pages and mods',tier:'File',r:['page','start'],ask:'"Use my theme\'s colours on my start page and in my Obsidian notes."',how:'Crescent hands the palette to internal pages, Boosts and mods as --crescent-* CSS variables. Templates in themed/ render the palette into other apps\' files.',code:`themed/obsidian.css.tpl
+  body { --background-primary: {{ background }};
+         --interactive-accent: {{ accent }}; }`,why:'One look across the browser and your tools.',om:'default/themed/*.tpl; your template with the same name wins',b:['thm'],v:2,e:1,have:'themes + Follow Omarchy'},
+ {t:'Your own pages: start page and info sheets',tier:'Mod',r:['start'],ask:'"Build me a Morning page: the newest Cheeky Pint episode I haven\'t watched yet, my stocks, and today\'s calendar. Open it on weekday mornings, and a Weekend page on Saturdays."',how:'Your agent builds a page out of sections you care about. Each section is a small piece of the page with its own source: your history (read on this computer only, with your permission), a feed, a script, or a site. The Cheeky Pint section reads the show\'s episode list and hides those your history shows you have watched. A page can be your start page, a pinned tab in any Space, or both. A schedule picks which page opens at launch and in new tabs by day and time. With no page set, Crescent keeps its own start page.',code:`# pages/morning/page.toml
+title = "Morning"
+[[section]]
+id = "pint"
+kind = "unwatched"     # newest episode not in history
+feed = "https://www.youtube.com/@cheekypint"
+[[section]]
+id = "stocks"
+kind = "quotes"
+symbols = ["AAPL", "NVDA", "TSM"]
+[[section]]
+id = "today"
+kind = "calendar"
+
+# pages.toml: which page opens when
+[[open]]
+page = "morning"
+days = "mon-fri"
+from = "06:00"
+to = "11:00"
+[[open]]
+page = "weekend"
+days = "sat-sun"`,why:'The first page you see each day shows what you care about, at the right time.',om:'Game Vibes pages get the theme palette; bar widgets read script output',b:['mod','thm','rule','kit'],v:3,e:3},
+ {t:'Mini-apps inside Crescent',tier:'Mod',r:['app'],ask:'"Make me a tiny habit tracker I can pin."',how:'Single-file apps in apps/<slug>/index.html, served on their own origin, opened from the command bar or pinned. An agent edits them beside a live view, with undo for each turn.',code:`apps/habits/index.html
+apps/habits/icon.svg
+$ crescent app open habits`,why:'Small personal tools without a server or an app store.',om:'Game Vibes and its studio: two origins, ten-step undo',b:['mod','kit'],v:2,e:3},
+ {t:'Site apps',tier:'Script',r:['app'],ask:'"Make Linear its own app with a hotkey, and send mailto: links to HEY."',how:'"Install as app" makes a window with its own icon, Profile and window class, plus launch-or-focus and link rewrites for protocols such as mailto:.',code:`$ crescent app install "Linear" https://linear.app
+[handlers]           # links.toml
+mailto = "https://app.hey.com/messages/new?to={to}"`,why:'Web tools act like desktop apps.',om:'omarchy-webapp-install, webapp-handler-hey',b:['cli'],v:2,e:2},
+ {t:'Clone a built-in to change it',tier:'Mod',r:['panel'],ask:'"Change the All Snoozed panel to group by Space."',how:'"crescent mod clone" copies a built-in panel\'s web UI into your mods. The copy takes its place, and removing it brings the built-in back. This works for web-UI parts, not native views.',code:`$ crescent mod clone crescent.all-snoozed
+→ mods/alex.all-snoozed  (clonedFrom: crescent.all-snoozed)`,why:'Change a feature without starting from nothing.',om:'"omarchy plugin clone" and the clonedFrom route',b:['mod'],v:2,e:3},
+ {t:'More ways to trigger',tier:'File',r:['keys'],ask:'"Press J twice to jump to my last Space, and hold Alt to peek."',how:'keybindings.toml gains key sequences, hold actions, mouse buttons and trackpad gestures, plus warnings when two keys clash. Settings › Shortcuts gets a Keybindings file tab that shows the live keybindings.toml, marks each line it changes from the defaults, and reloads when the file does.',code:`[all]
+"Mod+J J" = "spaces.last"
+"hold:Alt" = "peek.preview_hovered"
+"mouse:4" = "tabs.previous_used"`,why:'Faster hands, fewer menus.',om:'o.bind_hold, gestures, the Super+K cheat sheet',b:['act'],v:2,e:2,have:'keybindings.toml'},
+ {t:'Modes',tier:'File',r:['sbtop','widgets'],ask:'"A Focus mode: hide the sidebar, mute tabs, hold notices until 5."',how:'modes/<name>.toml groups settings, layout and rules. Switch with a key, the command bar or the CLI. A toggle is the smallest kind of mode.',code:`# modes/focus.toml
+[sidebar]
+side = "hidden"
+[rules]
+mute_new_tabs = true
+hold_notices_until = "17:00"`,why:'One switch for how you want to work right now.',om:'toggle flag files, Hyprland toggles',b:['lay','rule'],v:3,e:2},
+ {t:'Notices from your scripts',tier:'Script',r:['toast'],ask:'"Tell me in Crescent when my build ends, with a button to open the log."',how:'"crescent notify" posts a Crescent notice. Each button runs argv or a command id, never a shell string.',code:`$ crescent notify "Build done" \\
+    --action "Open log" -- open ~/build.log`,why:'Scripts reach you where you already look.',om:'omarchy-notification-send: actions as argv',b:['cli'],v:1,e:1},
+ {t:'The crescent CLI, with agent-browser\'s page syntax',tier:'Script',r:['cli'],ask:'"Read the top five Hacker News links into my Reading folder," or "close tabs older than a week, except in Work."',how:'Self-describing verbs for Crescent\'s own things (tabs, spaces, pins, folders, commands, layout, config), plus page work in the same syntax as Vercel\'s agent-browser: snapshot gives each element a ref (@e1); then click, fill, type, press, wait, get text, find role, screenshot, eval. It runs on your real Crescent, or a throwaway profile, and asks per site first. Every verb has --json, and "crescent commands --json" lists them all.',code:`$ crescent open https://news.ycombinator.com
+$ crescent snapshot -i
+- link "Show HN: …" [ref=e12]
+$ crescent click @e12 && crescent get text main --json
+$ crescent pin --folder "Reading"`,why:'Scripts and agents can do what you do with the mouse.',om:'the omarchy router, header metadata, "commands --json"',b:['cli'],v:3,e:3,have:'planned (#280)'},
+ {t:'Skills for my agent',tier:'Agent',r:['cli'],ask:'(any of the asks above, typed into Claude Code, Codex or Pi)',how:'Crescent ships skills and links them into each agent\'s skills folder. "crescent" is a decision list (setting, rule, command, key, theme, hook, mod?) that forbids touching the app. Plus make-theme, make-mod, make-boost and diagnose-crash.',code:`~/.claude/skills/crescent        → Crescent.app/…/skills/crescent
+~/.codex/skills/crescent-make-mod → …
+# a folder of your own with the same name wins`,why:'Any coding agent knows how to change Crescent safely.',om:'default/agents/skills + omarchy-agent-skills-link',b:['kit'],v:3,e:1},
+ {t:'Look before you apply',tier:'Agent',r:['cli','page'],ask:'"Show me the theme first."',how:'"crescent agent look theme|page|mod" renders in a throwaway profile, prints a screenshot path and console errors, checks contrast, and exits 1 on problems.',code:`$ crescent agent look theme themes/dusk
+✗ accent on sidebar: contrast 2.4 (needs 3)
+  screenshot: /tmp/crescent-look/dusk.png`,why:'Agents check their own work, and the live browser is never touched.',om:'omarchy agent look page | plugin | theme | app',b:['kit'],v:3,e:2},
+ {t:'Crash → ask my agent',tier:'Agent',r:['toast'],ask:'(after a crash) "Ask my agent what happened."',how:'The crash notice gets an "Ask my agent" button that opens your agent with the crash report path and the diagnose skill. A contribute skill drafts an issue that you approve word for word.',code:`[Crescent quit unexpectedly]  [Ask my agent]
+→ claude "Diagnose crash 2026-12-12 10:41 using
+   skill crescent-diagnose-crash, report: …"`,why:'Bugs get diagnosed and reported, with your consent.',om:'omarchy-crash-watch, agent-crash, omarchy-contribute',b:['kit','cli'],v:2,e:2},
+ {t:'History, undo and sharing',tier:'Script',r:['cli'],ask:'"Undo whatever my agent changed yesterday," or "send my setup to Sam."',how:'Crescent snapshots the config folder before migrations, resets and agent edits. "crescent dots diff | restore" works on single files. A bundle shares themes, keys and commands, and shows any hooks or mods for approval.',code:`$ crescent dots log
+$ crescent dots restore keybindings.toml --at yesterday
+$ crescent dots export --to setup.crescent`,why:'Experiments are safe, and setups travel.',om:'plans/dots.md (proposal), refresh with .bak and a diff',b:['safe','cli'],v:2,e:2},
+ {t:'Safe mode and check',tier:'File',r:['sbtop'],ask:'"My config broke something, start clean."',how:'"crescent config check" runs the loader\'s own checks. Holding Option at launch, or two crashes in a row, starts with defaults only and lists what was skipped.',code:`$ crescent config check
+✓ settings.toml   ✓ keybindings.toml
+✗ rules.toml:12  unknown action "archive_afer"`,why:'People and agents can experiment without fear.',om:'plugin validate mirrors the loader; refresh-config',b:['safe','kit'],v:2,e:1,have:'config-status.json, last good values'},
+ {t:'Your own agents, from Cmd+T',tier:'Agent',r:['chat'],ask:'"Ask Claude Code to compare these three pricing tabs and pin the cheapest."',how:'Crescent lists the agent tools already signed in on this computer (Claude Code, Codex, Gemini CLI, OpenCode) and talks to each over ACP, the Agent Client Protocol, or its own CLI. If you turn it on, Cmd+T gets an "Ask an agent" row. A side panel lists each tool\'s chats, as T3 Code does. The agent works on the browser through the crescent CLI, and each action needs your OK. Crescent runs no model of its own.',code:`[agents]                # settings.toml
+new_tab_row = true      # "Ask Claude Code…" in Cmd+T
+default = "claude-code"
+# found here: claude-code (ACP adapter),
+#   codex (codex-acp), gemini (--acp)`,why:'Your own agents and subscriptions; no built-in AI using memory.',om:'the agents panel and omarchy-agent launcher; T3 Code\'s list of harnesses',b:['kit','cli'],v:3,e:3}
+];
+
+/* ---------- picks state ---------- */
+const KEY='crescent-custom-map-picks';
+let picks={};
+try{picks=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){picks={}}
+const OWNER={1:'core',2:'core',4:'core',5:'core',6:'core',7:'core',9:'core',11:'core',12:'core',13:'core',14:'core',18:'core',19:'core',21:'core',22:'core',23:'core',24:'core',25:'core',26:'core',27:'core',10:'later',15:'later',3:'skip',8:'skip',16:'skip',17:'skip',20:'skip'};
+if(!Object.keys(picks).length)picks=Object.assign({},OWNER);
+if(!picks[27])picks[27]='core';
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(picks))}catch(e){}};
+
+const dots=n=>'●'.repeat(n)+'○'.repeat(3-n);
+let filter='All';
+const tiersList=['All','File','Script','Mod','Agent'];
+const chips=document.getElementById('chips');
+chips.innerHTML=tiersList.map(t=>`<button class="chip" type="button" id="chip-${t}" data-t="${t}" aria-pressed="${t==filter}">${t=='All'?'All '+C.length:esc(t)} ${t=='All'?'':'('+C.filter(c=>c.tier==t).length+')'}</button>`).join('');
+
+function card(c,i){
+  const n=i+1,p=picks[n]||'';
+  const tags=[`<span class="tag">${esc(c.tier)}</span>`].concat(c.have?[`<span class="tag have">Partly exists: ${esc(c.have)}</span>`]:[]).join('');
+  return `<article class="case" data-tier="${c.tier}" id="case-${n}">
+    <div class="top"><span class="num">${n}</span><div><h3>${esc(c.t)}</h3><div class="tags">${tags}</div></div></div>
+    <svg class="mini" viewBox="0 0 320 200" role="img" aria-label="Crescent window with the ${esc(c.r.join(', '))} area highlighted">${win(c.r)}</svg>
+    <p class="ask">${esc(c.ask)}</p>
+    <p><span class="lbl">How:</span> ${esc(c.how)}</p>
+    <pre>${esc(c.code)}</pre>
+    <p><span class="lbl">Useful for:</span> ${esc(c.why)}</p>
+    <p class="small muted"><span class="lbl">Omarchy has:</span> ${esc(c.om)}</p>
+    <p class="small muted"><span class="lbl">Needs:</span> ${c.b.map(k=>esc(B[k][0])).join(' · ')}</p>
+    <div class="meter"><span>Value <span class="dots">${dots(c.v)}</span></span><span>Effort <span class="dots">${dots(c.e)}</span></span></div>
+    <div class="pick" role="group" aria-label="Priority for use case ${n}">
+      ${['core','later','skip'].map(v=>`<button type="button" id="pk-${n}-${v}" data-n="${n}" data-v="${v}" aria-pressed="${p==v}">${v[0].toUpperCase()+v.slice(1)}</button>`).join('')}
+    </div>
+  </article>`;
+}
+const list=document.getElementById('cardlist');
+list.innerHTML=C.map(card).join('');
+
+function applyFilter(){
+  for(const el of list.children)el.hidden=!(filter=='All'||el.dataset.tier==filter);
+  for(const b of chips.children)b.setAttribute('aria-pressed',b.dataset.t==filter);
+}
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.t;applyFilter()});
+
+function renderBars(){
+  const keys=Object.keys(B);
+  const rows=keys.map(k=>{const all=C.filter(c=>c.b.includes(k)).length;const core=C.filter((c,i)=>c.b.includes(k)&&picks[i+1]=='core').length;return {k,all,core}}).sort((a,b)=>b.all-a.all);
+  const max=Math.max(...rows.map(r=>r.all));
+  document.getElementById('bars').innerHTML=rows.map(r=>`<div class="bar"><div>${esc(B[r.k][0])}<small>${esc(B[r.k][1])}</small></div><div class="t" aria-hidden="true" style="position:relative"><i style="width:${r.all/max*100}%"></i><i class="hot" style="position:absolute;top:0;left:0;width:${r.core/max*100}%"></i></div><b>${r.all}</b></div>`).join('');
+}
+function renderPicks(){
+  const g={core:[],later:[],skip:[]};
+  C.forEach((c,i)=>{const p=picks[i+1];if(g[p])g[p].push(`${i+1}. ${c.t}`)});
+  for(const k in g)document.getElementById('p-'+k).innerHTML=g[k].map(t=>`<li>${esc(t.replace(/^\d+\. /,''))} <span class="muted">(#${esc(t.split('.')[0])})</span></li>`).join('')||'<li class="muted" style="list-style:none;margin-left:-22px">none yet</li>';
+  const any=g.core.length+g.later.length+g.skip.length;
+  document.getElementById('pickhint').textContent=any?`${any} of ${C.length} marked. Your marks are kept in this browser only.`:'Nothing marked yet. Use the Core, Later and Skip buttons on each use case. Your marks are kept in this browser only.';
+  return g;
+}
+list.addEventListener('click',e=>{
+  const b=e.target.closest('.pick button');if(!b)return;
+  const n=b.dataset.n,v=b.dataset.v;
+  picks[n]=picks[n]==v?'':v; if(!picks[n])delete picks[n];
+  save();
+  for(const x of b.parentElement.children)x.setAttribute('aria-pressed',picks[n]==x.dataset.v);
+  renderPicks();renderBars();
+});
+document.getElementById('copybtn').addEventListener('click',async()=>{
+  const g=renderPicks();
+  const txt=['Crescent customization picks','','Core:',...(g.core.length?g.core:['(none)']),'','Later:',...(g.later.length?g.later:['(none)']),'','Skip:',...(g.skip.length?g.skip:['(none)'])].join('\n');
+  const out=document.getElementById('copied');
+  try{await navigator.clipboard.writeText(txt);out.textContent='Copied.'}catch(err){out.textContent='Copy was blocked here. Select the lists above instead.'}
+});
+applyFilter();renderBars();renderPicks();
+}
+</script>
+</body>
+</html>

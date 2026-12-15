@@ -86,8 +86,18 @@ inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_ver
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
+// Local State: which account's vault this computer's config folder syncs with, {"v":1,"owner":{"account":<the service's id, never the email; empty for a Hub with no account>,"vault":<vault id>}}
+// (config_link_prefs.h; docs/plans/v0.2/sync-phase-1.md 3.1). Empty: not linked. Written whole. Never removed by a sign-out, by turning the switch off or by a failed pass; only the person's
+// own "Sync with this account" changes its account.
+inline constexpr char kConfigSyncPref[] = "crescent.config_sync";
+// Local State: "Run my programs" (Settings > Advanced; docs/plans/v0.2/files-and-rules.md 0.5). Off until the person turns it on in Crescent's own window. Never a file, so that
+// a file written by an agent or a download cannot turn it on: it has no key in settings.toml, and sync does not carry it. While it is off, nothing a command, provider or Live
+// Folder names is run (crescent/script_runner.h).
+inline constexpr char kProgramsAllowedPref[] = "crescent.programs.allowed";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
+  registry->RegisterBooleanPref(kProgramsAllowedPref, false);
+  registry->RegisterDictionaryPref(kConfigSyncPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
   registry->RegisterStringPref(kAccountReplicaPref, "");
@@ -182,10 +192,11 @@ inline bool HasWritableWorkspaceRegistry(PrefService* prefs) {
   return effective->is_dict() && IsValidWorkspaceRegistry(effective->GetDict());
 }
 // Once for each Profile and each step: the looks it has stored, its options for every theme and each Space's own look, are brought up (MigrateStoredLook).
-// Only the Profile's own stored values are changed; a registry that cannot be written is left as it is. The themes must be loaded.
+// Only the Profile's own stored values are changed; a registry that cannot be written is left as it is. The themes must be loaded. A start that did not read the
+// person's own themes (safe mode) does nothing here and records nothing, so that the next ordinary start still does this once.
 inline void MigrateThemeDefaults(PrefService* prefs) {
   if (!ThemePrefsRegistered(prefs) || !prefs->FindPreference(kThemeDefaultsVersionPref) ||
-      prefs->GetInteger(kThemeDefaultsVersionPref) >= kThemeDefaultsVersion) {
+      prefs->GetInteger(kThemeDefaultsVersionPref) >= kThemeDefaultsVersion || UserThemesSkipped()) {
     return;
   }
   const int version = prefs->GetInteger(kThemeDefaultsVersionPref);
