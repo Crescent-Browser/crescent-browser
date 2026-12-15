@@ -1556,9 +1556,10 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     const bool first = !places_built_;
     places_built_ = true;
     if (!first && spaces == space_chips_) return false;
+    // Which Spaces there are, not their order (that only moves the chips): a Space moved in the Space bar lists the same pages.
     const auto ids = [](const std::vector<SpaceChip>& list) {
-      std::vector<std::string> out;
-      for (const SpaceChip& chip : list) out.push_back(chip.id);
+      std::set<std::string> out;
+      for (const SpaceChip& chip : list) out.insert(chip.id);
       return out;
     };
     bool listed_changed = first || ids(spaces) != ids(space_chips_);
@@ -1576,7 +1577,8 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
         continue;
       }
       lost_focus = lost_focus || it->second->HasFocus();
-      places_->RemoveChildViewT(it->second.get());
+      // The chip goes when this owner does, after the list stops pointing at it.
+      std::unique_ptr<ArchiveFilterChip> gone = places_->RemoveChildViewT(it->second.get());
       it = space_views_.erase(it);
     }
     for (size_t i = 0; i < space_chips_.size(); ++i) {
