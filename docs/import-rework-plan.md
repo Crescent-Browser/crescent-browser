@@ -628,7 +628,16 @@ merge must run `sidebar_header_smoke`, `favicon_import_smoke` and
   Figma for half a second opens a 360×460 live view below it, signed in as
   the Profile, in a mobile layout. Mail and calendars get a "+" for a new
   email or event. It closes shortly after the pointer leaves both the tile
-  and the preview; up to three previews stay warm for five minutes. A click
+  and the preview. A preview that closes stays loaded, hidden, for 45 seconds
+  from the moment it closed (each on its own timer, whatever else is shown), so
+  hovering it again before then shows it at once. When a page is requested the
+  hidden previews are cut to the newest one, so at most two are hidden between
+  requests, each for at most 45 seconds. The one on screen is never dropped. If
+  the timer runs late, a hidden preview past its 45 seconds is not shown again:
+  it is dropped and the page loads fresh.
+  While the Mac is short of memory (moderate or critical pressure) every hidden
+  preview goes when the signal arrives, and a preview that closes goes at once.
+  (2026-12-15, `memory/stage1-pressure`, not yet built.) A click
   that goes to a page opens it in the Favorite's own tab, which comes to the
   front (2026-11-28, as in Arc); ⌘-click opens a new tab. Forms and what the
   page does by itself stay in the preview; a form sent to a new window, and a
