@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/functional/function_ref.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
@@ -42,6 +43,7 @@
 #include "crescent/boost_views.h"
 #include "crescent/library_controls.h"
 #include "crescent/peek.h"
+#include "crescent/subtle_scroll.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/image_model.h"
@@ -59,6 +61,7 @@
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/textarea/textarea.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/view.h"
@@ -250,26 +253,15 @@ END_METADATA
 
 // ---- The panel ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// The editor's own state is `boost_`, a copy of the stored Boost that it changes and writes back (at once for a click, at most every 100 ms for a drag).
-void CopyEditable(const boost::Boost& from, boost::Boost* to) {
-  to->name = from.name;
-  to->color_mode = from.color_mode;
-  to->hue = from.hue;
-  to->saturation = from.saturation;
-  to->font = from.font;
-  to->font_scale_percent = from.font_scale_percent;
-  to->text_case = from.text_case;
-  to->zapped = from.zapped;
-  to->css = from.css;
-  to->js = from.js;
-}
-
 std::u16string Shortened(const std::string& name) {
   constexpr size_t kShown = 12;
   if (boost::CountChars(name) <= kShown) return base::UTF8ToUTF16(name);
   return base::UTF8ToUTF16(boost::TruncateChars(name, kShown)) + u"…";
 }
 
+// The editor shows `boost_`, a copy of the stored Boost. It never writes the copy back: each change is an operation that is applied to the latest stored record (read again at
+// the moment of the write) and saved, so another editor of the same Boost, or a rename or a switch elsewhere, is never undone by this one; after a write the copy is the
+// record as it was stored. A colour drag is the one change that waits (at most 100 ms) and keeps only its newest values.
 class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegate {
   METADATA_HEADER(BoostEditorPanel, views::View)
 
@@ -279,7 +271,6 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     SetBorder(views::CreateRoundedRectBorder(1, 14, ui::kColorSeparator));
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(9), 7));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
-    SetPreferredSize(gfx::Size(200, 0));
 
     // The header: close, the name with its menu, Reset.
     auto* header = AddChildView(std::make_unique<views::View>());
@@ -300,17 +291,37 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     Compact(reset_);
     reset_->SetTooltipText(u"Back to the defaults: no colour, font, size, case, zapped elements or code");
 
-    AddChildView(Caption(u"Colour"));
-    field_ = AddChildView(std::make_unique<HueField>(base::BindRepeating(&BoostEditorPanel::ColourPicked, base::Unretained(this))));
-    auto* modes = AddChildView(std::make_unique<views::View>());
+    // Why the last change was not saved, when it was not.
+    status_ = AddChildView(std::make_unique<views::Label>());
+    status_->SetMultiLine(true);
+    status_->SetMaximumWidth(kInner);
+    status_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    status_->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
+    status_->SetEnabledColor(SK_ColorRED);
+    status_->SetSubpixelRenderingEnabled(false);
+    status_->SetVisible(false);
+
+    // The controls scroll when the card is shorter than they are.
+    auto scroll = std::make_unique<views::ScrollView>();
+    crescent::UseSubtleScrollBars(scroll.get());
+    scroll->SetBackgroundColor(std::nullopt);
+    scroll->SetDrawOverflowIndicator(false);
+    scroll->ClipHeightTo(0, 2000);
+    auto body = std::make_unique<views::View>();
+    auto* body_layout = body->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 7));
+    body_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+
+    body->AddChildView(Caption(u"Colour"));
+    field_ = body->AddChildView(std::make_unique<HueField>(base::BindRepeating(&BoostEditorPanel::ColourPicked, base::Unretained(this))));
+    auto* modes = body->AddChildView(std::make_unique<views::View>());
     auto* modes_layout = modes->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
     modes_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
     tint_ = AddMode(modes, modes_layout, u"Tint", u"Tint the site with the colour", boost::ColorMode::kTint);
     invert_ = AddMode(modes, modes_layout, u"Invert", u"Invert (dark): a dark version of the site", boost::ColorMode::kInvert);
     off_ = AddMode(modes, modes_layout, u"Off", u"No colour change", boost::ColorMode::kOff);
 
-    AddChildView(Caption(u"Fonts"));
-    auto* grid = AddChildView(std::make_unique<views::View>());
+    body->AddChildView(Caption(u"Fonts"));
+    auto* grid = body->AddChildView(std::make_unique<views::View>());
     grid->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
     views::View* row = nullptr;
     int index = 0;
@@ -328,7 +339,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
       tiles_.push_back({font.key, tile});
     }
 
-    auto* size_case = AddChildView(std::make_unique<views::View>());
+    auto* size_case = body->AddChildView(std::make_unique<views::View>());
     auto* size_layout = size_case->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
     size_ = size_case->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::CycleSize, base::Unretained(this)), u""));
     case_ = size_case->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::CycleCase, base::Unretained(this)), u""));
@@ -339,10 +350,10 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     size_->SetTooltipText(u"Text size of this site: 90%, 100%, 110%, 125%, 150%");
     case_->SetTooltipText(u"Letter case: as written, UPPER or lower");
 
-    zap_ = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::ToggleZap, base::Unretained(this)), u"Zap"));
+    zap_ = body->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::ToggleZap, base::Unretained(this)), u"Zap"));
     Compact(zap_);
     zap_->SetTooltipText(u"Click things on the page to hide them. Esc to stop.");
-    zapped_row_ = AddChildView(std::make_unique<views::View>());
+    zapped_row_ = body->AddChildView(std::make_unique<views::View>());
     auto* zapped_layout = zapped_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
     zapped_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     zapped_label_ = zapped_row_->AddChildView(std::make_unique<views::Label>());
@@ -354,9 +365,12 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     Compact(undo_);
     undo_->SetTooltipText(u"Bring back the element zapped last");
 
-    code_ = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::ShowCode, base::Unretained(this)), u"Code…"));
+    code_ = body->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&BoostEditorPanel::ShowCode, base::Unretained(this)), u"Code…"));
     Compact(code_);
     code_->SetTooltipText(u"Your own CSS and JavaScript for this site");
+
+    scroll->SetContents(std::move(body));
+    layout->SetFlexForView(AddChildView(std::move(scroll)), 1);
 
     GetViewAccessibility().SetName(u"Boost editor");
     GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
@@ -368,24 +382,27 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   }
 
   ~BoostEditorPanel() override {
-    // A change not written yet is, and the picker leaves the page (which may live on as a tab).
-    if (dirty_) Save();
-    if (zapping_ && page_) RunBoostScript(page_.get(), boost::ZapStopScript(), base::DoNothing());
+    // A colour that is still waiting is written, and the picker leaves the page (which may live on as a tab).
+    FlushColour();
+    if (zapping_ && page_ && zap_document_) RunBoostScript(page_.get(), *zap_document_, boost::ZapStopScript(boost_.host), base::DoNothing());
   }
 
-  // Called by the code dialog's Save.
-  bool SaveCode(const std::string& css, const std::string& js) {
-    if (css.size() > boost::kMaxCodeBytes || js.size() > boost::kMaxCodeBytes) return false;
-    const bool script_changed = js != boost_.js;
-    boost_.css = css;
-    boost_.js = js;
-    Commit(true);
+  // Called by the code dialog's Save: empty when it is saved, else why it is not.
+  std::u16string SaveCode(const std::string& css, const std::string& js) {
+    if (css.size() > boost::kMaxCodeBytes || js.size() > boost::kMaxCodeBytes) return u"The CSS and the JavaScript can each be up to 64 KiB.";
+    bool script_changed = false;
+    const bool saved = Write([&](boost::Boost& b) {
+      script_changed = b.js != js;
+      b.css = css;
+      b.js = js;
+    });
+    if (!saved) return status_->GetVisible() ? std::u16string(status_->GetText()) : std::u16string(u"Not saved.");
     Sync();
-    // Script runs once for each load: the card's page loads again so that the new one runs.
+    // The script runs once for each document: the card's page loads again so that the new one runs.
     if (script_changed && !js.empty()) {
       if (content::WebContents* page = Page()) page->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/false);
     }
-    return true;
+    return std::u16string();
   }
   const boost::Boost& boost() const { return boost_; }
 
@@ -443,6 +460,12 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     if (hooks_.close) hooks_.close.Run();
   }
 
+  void ShowStatus(const std::u16string& text) {
+    status_->SetText(text);
+    status_->SetVisible(!text.empty());
+    InvalidateLayout();
+  }
+
   // ---- State and the preference
 
   // Every control as the Boost has it now.
@@ -471,23 +494,61 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     InvalidateLayout();
   }
 
-  void Commit(bool immediate) {
-    dirty_ = true;
-    if (!immediate && save_timer_.IsRunning()) return;  // the timer saves what changed meanwhile
-    Save();
-    save_timer_.Start(FROM_HERE, base::Milliseconds(100), base::BindOnce(&BoostEditorPanel::Flush, base::Unretained(this)));
+  // The stored record, with the colour that is waiting to be written laid over it.
+  void TakeStored(const boost::Boost& stored) {
+    boost_ = stored;
+    if (pending_colour_) {
+      boost_.color_mode = boost::ColorMode::kTint;
+      boost_.hue = pending_colour_->first;
+      boost_.saturation = pending_colour_->second;
+    }
   }
-  void Flush() {
-    if (dirty_) Save();
+
+  // Applies `edit` to the latest stored record and saves it. False, and nothing saved (the reason shows in the panel), when the Boost is gone, the result breaks a rule, or all the
+  // Boosts together would be over the budget; the panel then shows the stored record as it is.
+  bool Write(base::FunctionRef<void(boost::Boost&)> edit) {
+    if (!window_) return false;
+    PrefService* prefs = window_->GetProfile()->GetPrefs();
+    std::vector<boost::Boost> list = boost::ReadBoosts(prefs);
+    boost::Boost* stored = boost::FindBoost(list, id_);
+    if (!stored) {
+      if (hooks_.close) hooks_.close.Run();  // deleted elsewhere: the editor goes
+      return false;
+    }
+    edit(*stored);
+    const boost::Boost result = *stored;
+    std::u16string problem;
+    if (!boost::IsValid(result)) problem = u"Not saved: that change is not allowed.";
+    else if (!boost::FitsBudget(list)) problem = base::UTF8ToUTF16(boost::kBudgetMessage);
+    if (problem.empty()) {
+      base::AutoReset<bool> writing(&writing_, true);
+      if (!boost::WriteBoosts(prefs, list)) problem = u"Not saved.";
+    }
+    if (!problem.empty()) {
+      ShowStatus(problem);
+      const std::vector<boost::Boost> now = boost::ReadBoosts(prefs);
+      if (const boost::Boost* current = boost::FindBoost(now, id_)) TakeStored(*current);
+      Sync();
+      return false;
+    }
+    ShowStatus(std::u16string());
+    TakeStored(result);
+    return true;
   }
-  void Save() {
-    dirty_ = false;
-    if (!window_) return;
-    base::AutoReset<bool> writing(&writing_, true);
-    const boost::Boost copy = boost_;
-    EditBoost(window_->GetProfile(), id_, [&copy](boost::Boost& stored) { CopyEditable(copy, &stored); });
+
+  // The colour waits for the timer, so a drag writes at most every 100 ms (the first change at once); letting go writes the last one.
+  void FlushColour() {
+    if (!pending_colour_) return;
+    const auto colour = *pending_colour_;
+    Write([&colour](boost::Boost& b) {
+      b.color_mode = boost::ColorMode::kTint;
+      b.hue = colour.first;
+      b.saturation = colour.second;
+    });
+    pending_colour_.reset();
   }
-  // The preference changed from outside (a rename in the menu, a switch on the page, the Boost deleted).
+
+  // The preference changed from outside (a rename in the menu, a switch on the page, another editor, the Boost deleted).
   void PrefsChanged() {
     if (writing_ || !window_) return;
     const std::vector<boost::Boost> list = boost::ReadBoosts(window_->GetProfile()->GetPrefs());
@@ -496,57 +557,54 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
       if (hooks_.close) hooks_.close.Run();  // deleted: the editor goes
       return;
     }
-    if (dirty_) {
-      boost_.name = now->name;
-      boost_.enabled = now->enabled;
-    } else {
-      boost_ = *now;
-    }
+    TakeStored(*now);
     Sync();
   }
 
   // ---- Controls
 
   void ColourPicked(double hue, double saturation, bool released) {
+    // Choosing a colour is asking for it.
+    pending_colour_ = std::make_pair(hue, saturation);
+    boost_.color_mode = boost::ColorMode::kTint;
     boost_.hue = hue;
     boost_.saturation = saturation;
-    // Choosing a colour is asking for it.
-    boost_.color_mode = boost::ColorMode::kTint;
-    Commit(released);
     tint_->SetSelected(true);
     invert_->SetSelected(false);
     off_->SetSelected(false);
+    if (released || !colour_timer_.IsRunning()) {
+      FlushColour();
+      colour_timer_.Start(FROM_HERE, base::Milliseconds(100), base::BindOnce(&BoostEditorPanel::FlushColour, base::Unretained(this)));
+    }
   }
   void ModePicked(boost::ColorMode mode) {
-    boost_.color_mode = mode;
-    Commit(true);
+    FlushColour();
+    Write([mode](boost::Boost& b) { b.color_mode = mode; });
     Sync();
   }
   void FontPicked(const std::string& key) {
     // The chosen one again takes it off.
-    boost_.font = boost_.font == key ? std::string() : key;
-    Commit(true);
+    Write([&key](boost::Boost& b) { b.font = b.font == key ? std::string() : key; });
     Sync();
   }
   void CycleSize() {
-    boost_.font_scale_percent = boost::NextScale(boost_.font_scale_percent);
-    Commit(true);
+    Write([](boost::Boost& b) { b.font_scale_percent = boost::NextScale(b.font_scale_percent); });
     Sync();
   }
   void CycleCase() {
-    boost_.text_case = boost::NextCase(boost_.text_case);
-    Commit(true);
+    Write([](boost::Boost& b) { b.text_case = boost::NextCase(b.text_case); });
     Sync();
   }
   void Reset() {
-    if (zapping_) StopZap();
-    boost::ResetLook(&boost_);
-    Commit(true);
+    // Whatever the picker or a drag had under way is over: a late answer of either is not used.
+    CancelZap(/*stop_script=*/true);
+    pending_colour_.reset();
+    colour_timer_.Stop();
+    Write([](boost::Boost& b) { boost::ResetLook(&b); });
     Sync();
   }
   void UndoZap() {
-    if (!boost::UndoZapped(&boost_)) return;
-    Commit(true);
+    Write([](boost::Boost& b) { boost::UndoZapped(&b); });
     Sync();
   }
   void ShowMenu() {
@@ -559,6 +617,9 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   void ShowCode();
 
   // ---- Zap
+  //
+  // A picker session belongs to one document of the card's page (zap_document_) and to one epoch: every answer carries the epoch it was asked in, and Reset, a new session or
+  // the page changing under the picker moves the epoch on, so an answer from before is dropped. Nothing is ever run in another document.
 
   void ToggleZap() {
     if (zapping_) StopZap();
@@ -567,27 +628,37 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   void StartZap() {
     content::WebContents* page = Page();
     if (!page) return;
+    zap_document_ = BoostDocumentFor(page, boost_.host);
+    if (!zap_document_) {
+      ShowStatus(u"Zap needs the card to show a page of this site.");
+      return;
+    }
+    ShowStatus(std::u16string());
+    ++epoch_;
     zapping_ = true;
+    poll_in_flight_ = false;
     poll_.Start(FROM_HERE, base::Milliseconds(250), base::BindRepeating(&BoostEditorPanel::Poll, base::Unretained(this)));
-    RunBoostScript(page, boost::ZapStartScript(boost_.host), base::BindOnce(&BoostEditorPanel::ZapStarted, weak_.GetWeakPtr()));
+    RunBoostScript(page, *zap_document_, boost::ZapStartScript(boost_.host), base::BindOnce(&BoostEditorPanel::ZapStarted, weak_.GetWeakPtr(), epoch_));
     Sync();
   }
-  void ZapStarted(base::Value result) {
+  void ZapStarted(int epoch, base::Value result) {
+    if (epoch != epoch_) return;
     const std::string* text = result.GetIfString();
-    // Not started: the page is gone, or is not of this Boost's site.
-    if (!text || (*text != "started" && *text != "active")) EndZap();
+    // Not started: the page is gone, or is not of this Boost's site any more.
+    if (!text || (*text != "started" && *text != "active")) CancelZap(/*stop_script=*/false);
   }
   void Poll() {
     if (poll_in_flight_) return;
     content::WebContents* page = Page();
-    if (!page) {
-      EndZap();
+    if (!page || !zap_document_) {
+      CancelZap(/*stop_script=*/false);
       return;
     }
     poll_in_flight_ = true;
-    RunBoostScript(page, boost::ZapPollScript(), base::BindOnce(&BoostEditorPanel::Polled, weak_.GetWeakPtr()));
+    RunBoostScript(page, *zap_document_, boost::ZapPollScript(boost_.host), base::BindOnce(&BoostEditorPanel::Polled, weak_.GetWeakPtr(), epoch_));
   }
-  void Polled(base::Value result) {
+  void Polled(int epoch, base::Value result) {
+    if (epoch != epoch_) return;
     poll_in_flight_ = false;
     TakePicks(result);
   }
@@ -595,43 +666,57 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     poll_.Stop();
     zapping_ = false;
     content::WebContents* page = Page();
-    if (page) RunBoostScript(page, boost::ZapStopScript(), base::BindOnce(&BoostEditorPanel::Stopped, weak_.GetWeakPtr()));
+    if (page && zap_document_) RunBoostScript(page, *zap_document_, boost::ZapStopScript(boost_.host), base::BindOnce(&BoostEditorPanel::Stopped, weak_.GetWeakPtr(), epoch_));
     Sync();
   }
-  void Stopped(base::Value result) { TakePicks(result); }
-  void EndZap() {
+  void Stopped(int epoch, base::Value result) {
+    if (epoch != epoch_) return;
+    TakePicks(result);
+    zap_document_.reset();
+  }
+  // The session is over without an answer to wait for (Reset, or the page changed): late answers are dropped.
+  void CancelZap(bool stop_script) {
+    ++epoch_;
     poll_.Stop();
-    if (!zapping_) return;
+    poll_in_flight_ = false;
+    const bool was_zapping = zapping_;
     zapping_ = false;
-    Sync();
+    if (stop_script && was_zapping && zap_document_) {
+      if (content::WebContents* page = Page()) RunBoostScript(page, *zap_document_, boost::ZapStopScript(boost_.host), base::DoNothing());
+    }
+    zap_document_.reset();
+    if (was_zapping) Sync();
   }
-  // The picker's answer: {"active": bool, "picked": [selectors]} (nothing at all when the page has gone). What was picked is zapped for good; the picker having ended ends
-  // the mode here too.
+  // The picker's answer: {"active": bool, "picked": [selectors]} (nothing at all when the document has gone). What was picked is zapped for good, added to the latest stored
+  // record; the picker having ended ends the mode here too.
   void TakePicks(const base::Value& result) {
     const std::string* text = result.GetIfString();
     std::optional<base::DictValue> dict = text ? base::JSONReader::ReadDict(*text, base::JSON_PARSE_RFC) : std::nullopt;
     if (!dict) {
-      EndZap();
+      CancelZap(/*stop_script=*/false);
       return;
     }
-    bool added = false, refused = false;
+    std::vector<std::string> picks;
     if (const base::ListValue* picked = dict->FindList("picked")) {
       for (const base::Value& selector : *picked) {
-        if (!selector.is_string()) continue;
-        if (boost::AddZapped(&boost_, selector.GetString())) added = true;
-        else refused = true;
+        if (picks.size() >= boost::kMaxPickQueue) break;
+        if (selector.is_string()) picks.push_back(selector.GetString());
       }
     }
-    if (added) {
-      Commit(true);
+    if (!picks.empty()) {
+      bool refused = false;
+      const bool saved = Write([&](boost::Boost& b) {
+        for (const std::string& selector : picks)
+          if (!boost::AddZapped(&b, selector)) refused = true;
+      });
       Sync();
+      // A pick that could not be kept is shown again.
+      if ((refused || !saved) && zap_document_) {
+        if (content::WebContents* page = Page())
+          RunBoostScript(page, *zap_document_, "(function(){var z=globalThis.__crescentZap;if(z&&z.sheet)z.sheet.replaceSync('');})()", base::DoNothing());
+      }
     }
-    // A pick that could not be kept is shown unhidden again.
-    if (refused) {
-      if (content::WebContents* page = Page())
-        RunBoostScript(page, "(function(){var z=globalThis.__crescentZap;if(z&&z.sheet)z.sheet.replaceSync('');})()", base::DoNothing());
-    }
-    if (!dict->FindBool("active").value_or(false)) EndZap();
+    if (!dict->FindBool("active").value_or(false)) CancelZap(/*stop_script=*/false);
   }
 
   Window window_;
@@ -642,9 +727,11 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   ui::SimpleMenuModel menu_;
   std::unique_ptr<views::MenuRunner> runner_;
   base::WeakPtr<content::WebContents> page_;  // the card's page, last time it was asked for (the zap picker is stopped on it)
-  base::OneShotTimer save_timer_;
+  base::OneShotTimer colour_timer_;
   base::RepeatingTimer poll_;
-  bool dirty_ = false;
+  std::optional<std::pair<double, double>> pending_colour_;  // hue and saturation of a drag, not written yet
+  std::optional<blink::DocumentToken> zap_document_;
+  int epoch_ = 0;
   bool writing_ = false;
   bool zapping_ = false;
   bool poll_in_flight_ = false;
@@ -652,6 +739,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
   raw_ptr<LibraryTextButton> close_ = nullptr;
   raw_ptr<LibraryTextButton> name_ = nullptr;
   raw_ptr<LibraryTextButton> reset_ = nullptr;
+  raw_ptr<views::Label> status_ = nullptr;
   raw_ptr<HueField> field_ = nullptr;
   raw_ptr<LibraryTextButton> tint_ = nullptr;
   raw_ptr<LibraryTextButton> invert_ = nullptr;
@@ -679,13 +767,11 @@ void BoostEditorPanel::ShowCode() {
   CodeView* view = dialog->SetContentsView(std::make_unique<CodeView>(boost_.css, boost_.js));
   dialog->SetAcceptCallbackWithClose(base::BindRepeating(
       [](base::WeakPtr<BoostEditorPanel> panel, CodeView* view) -> bool {
-        const std::string css = view->Css(), js = view->Js();
-        if (css.size() > boost::kMaxCodeBytes || js.size() > boost::kMaxCodeBytes) {
-          view->ShowError(u"The CSS and the JavaScript can each be up to 64 KiB.");
-          return false;
-        }
-        if (panel) panel->SaveCode(css, js);
-        return true;
+        if (!panel) return true;
+        const std::u16string problem = panel->SaveCode(view->Css(), view->Js());
+        if (problem.empty()) return true;
+        view->ShowError(problem);
+        return false;
       },
       weak_.GetWeakPtr(), base::Unretained(view)));
   constrained_window::CreateBrowserModalDialogViews(std::move(dialog), window_->GetWindow()->GetNativeWindow())->Show();

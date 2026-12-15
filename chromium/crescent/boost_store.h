@@ -49,6 +49,8 @@ inline std::optional<Boost> FromValue(const base::Value& value) {
   const base::DictValue* record = value.GetIfDict();
   if (!record) return std::nullopt;
   Boost b;
+  // A stored record is on only when it says so with a true: a missing or damaged flag never turns on a saved script (a new Boost is on by default, in NewBoost).
+  b.enabled = false;
   const std::string* text = record->FindString("id");
   if (!text) return std::nullopt;
   b.id = *text;
@@ -87,14 +89,21 @@ inline std::vector<Boost> ReadBoosts(const PrefService* prefs) {
   for (const base::Value& value : prefs->GetList(kBoostsPref)) {
     if (list.size() >= kMaxBoosts) break;
     std::optional<Boost> b = FromValue(value);
-    if (b && !FindBoost(list, b->id)) list.push_back(std::move(*b));
+    if (!b || FindBoost(list, b->id)) continue;
+    // Past the budget for all Boosts together a record keeps its place and its look but loses its code and zapped elements (the same rule as a write's).
+    if (TotalPayloadBytes(list) + PayloadBytes(*b) > kMaxTotalPayloadBytes) {
+      b->css.clear();
+      b->js.clear();
+      b->zapped.clear();
+    }
+    list.push_back(std::move(*b));
   }
   return list;
 }
 
-// Writes the list, but only a valid one: false, and nothing written, if any record breaks the rules, an id is there twice or the list is too long.
+// Writes the list, but only a valid one: false, and nothing written, if any record breaks the rules, an id is there twice, the list is too long or the code and zapped elements of all of them together are over the budget.
 inline bool WriteBoosts(PrefService* prefs, const std::vector<Boost>& list) {
-  if (!prefs || list.size() > kMaxBoosts) return false;
+  if (!prefs || list.size() > kMaxBoosts || !FitsBudget(list)) return false;
   base::ListValue values;
   std::vector<std::string> ids;
   for (const Boost& b : list) {

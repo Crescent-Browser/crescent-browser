@@ -342,7 +342,12 @@ void Scripts() {
   EXPECT(user.find("location.hostname") < user.find("document.title"));
   const std::string zap = ZapStartScript("example.com");
   EXPECT(Has(zap, "location.hostname!==host") && Has(zap, "'Escape'") && Has(zap, "nth-of-type") && Has(zap, "LIMIT=512") && Has(zap, "(\"example.com\")"));
-  EXPECT(Has(ZapPollScript(), "queue.splice(0)") && Has(ZapStopScript(), "z.stop()"));
+  EXPECT(Has(ZapPollScript("example.com"), "queue.splice(0,64)") && Has(ZapStopScript("example.com"), "z.stop()"));
+  // Poll and stop do nothing on another host, like every other script; the picker takes only events the person made, and its queue is bounded.
+  EXPECT(Has(ZapPollScript("example.com"), "location.hostname!==host") && Has(ZapStopScript("example.com"), "location.hostname!==host"));
+  EXPECT(Has(ZapPollScript("example.com"), "(\"example.com\")") && Has(ZapStopScript("example.com"), "(\"example.com\")"));
+  EXPECT(Has(zap, "e.isTrusted!==true") && Has(zap, "QUEUE=64") && Has(zap, "z.queue.length<QUEUE"));
+  EXPECT(kMaxPickQueue == 64);
 }
 
 // The preference: written and read back, and the rules on the way in and out.
@@ -414,9 +419,61 @@ void Store() {
   if (fixed.size() == 2) {
     const Boost& r = fixed[0];
     EXPECT(r.id == "00000000-0000-4000-8000-00000000000a" && r.name == "My Boost" && r.created_ms == 0 && r.color_mode == ColorMode::kOff && r.hue == 360 && r.saturation == 1);
-    EXPECT(r.font.empty() && r.font_scale_percent == 100 && r.text_case == TextCase::kNone && r.zapped == std::vector<std::string>{"#ok"} && r.css.empty() && r.enabled);
+    EXPECT(r.font.empty() && r.font_scale_percent == 100 && r.text_case == TextCase::kNone && r.zapped == std::vector<std::string>{"#ok"} && r.css.empty() && !r.enabled);  // no flag: off
     EXPECT(IsValid(r));
     EXPECT(fixed[1].host == "a.example" && IsValid(fixed[1]));
+  }
+
+  // A record is on only when it says true: nothing else turns on a saved script.
+  {
+    base::ListValue flags;
+    for (int i = 0; i < 4; ++i) {
+      base::DictValue r = ToValue(Make(20 + i));
+      r.Set("js", "x();");
+      if (i == 0) r.Remove("enabled");
+      if (i == 1) r.Set("enabled", "yes");
+      if (i == 2) r.Set("enabled", 1);
+      flags.Append(std::move(r));
+    }
+    base::DictValue on = ToValue(Make(24));
+    on.Set("enabled", true);
+    flags.Append(std::move(on));
+    prefs.SetList(kBoostsPref, std::move(flags));
+    const std::vector<Boost> got = ReadBoosts(&prefs);
+    EXPECT(got.size() == 5 && !got[0].enabled && !got[1].enabled && !got[2].enabled && !got[3].enabled && got[4].enabled);
+    EXPECT(NewBoost(Id(1), "example.com", 0).enabled);  // a new one is on
+  }
+
+  // All together, the code and zapped elements stay inside one MiB: a write over it is refused, a read keeps the record and loses what is over.
+  {
+    EXPECT(kMaxTotalPayloadBytes == 1024 * 1024);
+    std::vector<Boost> fat;
+    for (int i = 1; i <= 16; ++i) {
+      Boost b = Make(i);
+      b.css = std::string(32 * 1024, 'c');
+      b.js = std::string(32 * 1024, 'j');
+      fat.push_back(b);
+    }
+    EXPECT(TotalPayloadBytes(fat) == kMaxTotalPayloadBytes && FitsBudget(fat));
+    EXPECT(WriteBoosts(&prefs, fat));
+    Boost one_more = Make(17);
+    one_more.zapped = {"#a"};
+    fat.push_back(one_more);
+    EXPECT(PayloadBytes(one_more) == 2 && !FitsBudget(fat));
+    EXPECT(!WriteBoosts(&prefs, fat) && ReadBoosts(&prefs).size() == 16);  // refused, and what was there is kept
+    fat.pop_back();
+    fat[3].zapped = {"#x"};
+    EXPECT(!FitsBudget(fat));
+    base::ListValue over;
+    for (const Boost& b : fat) over.Append(ToValue(b));  // as an older build or a hand edit could have left it
+    over.Append(ToValue(one_more));
+    prefs.SetList(kBoostsPref, std::move(over));
+    const std::vector<Boost> trimmed = ReadBoosts(&prefs);
+    EXPECT(trimmed.size() == 17 && FitsBudget(trimmed));
+    EXPECT(trimmed[3].zapped == std::vector<std::string>{"#x"});  // earlier records keep theirs
+    EXPECT(trimmed[15].css.empty() && trimmed[15].js.empty() && trimmed[15].id == Id(16));  // the one that went over lost its code
+    EXPECT(trimmed[16].id == Id(17) && trimmed[16].zapped.empty());
+    EXPECT(WriteBoosts(&prefs, {}));
   }
 
   // Many records: only the first kMaxBoosts are read.

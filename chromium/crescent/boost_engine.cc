@@ -2,7 +2,9 @@
 // Boosts in the browser (crescent/boost_engine.h).
 #include "crescent/boost_engine.h"
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -40,9 +42,35 @@ namespace {
 
 const int kHubKey = 0;
 
-// One per Profile: the Profile's Boosts as the preference holds them (read again only after a change) and the list of pages to tell when it changes.
+// What a host's pages get: the stylesheet of its Boosts that are on, and the scripts (Boost id and code) of those that have one.
+struct HostLook {
+  std::string css;
+  std::vector<std::pair<std::string, std::string>> scripts;
+};
+using Looks = std::map<std::string, HostLook>;
+
+Looks BuildLooks(const std::vector<boost::Boost>& list) {
+  std::set<std::string> hosts;
+  for (const boost::Boost& b : list)
+    if (b.enabled) hosts.insert(b.host);
+  Looks looks;
+  for (const std::string& host : hosts) {
+    const std::vector<const boost::Boost*> active = boost::ActiveFor(list, host);
+    HostLook look;
+    look.css = boost::BuildStylesheetFor(active);
+    for (const boost::Boost* b : active)
+      if (!b->js.empty()) look.scripts.emplace_back(b->id, b->js);
+    if (!look.css.empty() || !look.scripts.empty()) looks.emplace(host, std::move(look));
+  }
+  return looks;
+}
+
+// One per Profile: what each host's pages get, built once for each change of the preference (not once for each page), and the pages to tell, with the hosts whose
+// stylesheet changed: a page of another host is not touched.
 class BoostHub : public base::SupportsUserData::Data, public ProfileObserver {
  public:
+  using ChangedHosts = base::RepeatingCallback<void(const std::set<std::string>&)>;
+
   static BoostHub* For(Profile* profile) {
     auto* hub = static_cast<BoostHub*>(profile->GetUserData(&kHubKey));
     if (!hub) {
@@ -55,19 +83,17 @@ class BoostHub : public base::SupportsUserData::Data, public ProfileObserver {
 
   explicit BoostHub(Profile* profile) : profile_(profile) {
     profile_observation_.Observe(profile);
+    looks_ = BuildLooks(boost::ReadBoosts(profile->GetPrefs()));
     registrar_.Init(profile->GetPrefs());
     registrar_.Add(boost::kBoostsPref, base::BindRepeating(&BoostHub::Changed, base::Unretained(this)));
   }
   ~BoostHub() override = default;
 
-  const std::vector<boost::Boost>& Boosts() {
-    if (dirty_ && profile_) {
-      list_ = boost::ReadBoosts(profile_->GetPrefs());
-      dirty_ = false;
-    }
-    return list_;
+  const HostLook* LookFor(const std::string& host) const {
+    const auto it = looks_.find(host);
+    return it == looks_.end() ? nullptr : &it->second;
   }
-  base::CallbackListSubscription Subscribe(base::RepeatingClosure changed) { return changes_.Add(std::move(changed)); }
+  base::CallbackListSubscription Subscribe(ChangedHosts changed) { return changes_.Add(std::move(changed)); }
 
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile*) override {
@@ -75,92 +101,128 @@ class BoostHub : public base::SupportsUserData::Data, public ProfileObserver {
     registrar_.RemoveAll();
     profile_observation_.Reset();
     profile_ = nullptr;
-    list_.clear();
+    looks_.clear();
   }
 
  private:
   void Changed() {
-    dirty_ = true;
-    changes_.Notify();
+    if (!profile_) return;
+    Looks now = BuildLooks(boost::ReadBoosts(profile_->GetPrefs()));
+    std::set<std::string> changed;
+    for (const auto& [host, look] : now) {
+      const auto old = looks_.find(host);
+      if (old == looks_.end() || old->second.css != look.css) changed.insert(host);
+    }
+    for (const auto& [host, look] : looks_)
+      if (!now.count(host)) changed.insert(host);
+    looks_ = std::move(now);
+    if (!changed.empty()) changes_.Notify(changed);
   }
 
   raw_ptr<Profile> profile_;
   PrefChangeRegistrar registrar_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
-  std::vector<boost::Boost> list_;
-  bool dirty_ = true;
-  base::RepeatingClosureList changes_;
+  Looks looks_;
+  base::RepeatingCallbackList<void(const std::set<std::string>&)> changes_;
 };
 
 void RunInWorld(content::RenderFrameHost* frame, const std::string& script, content::RenderFrameHost::JavaScriptResultCallback done) {
   frame->ExecuteJavaScriptInIsolatedWorld(base::UTF8ToUTF16(script), std::move(done), kBoostWorldId);
 }
 
-// Styles one page. It stays with the page (a tab, or a Peek's or Quick Window's), whatever window it is in.
+// The one place that says whether Boosts may act on a page: its host when they may (and the main frame in `frame`), else empty. A regular Profile; the primary main frame is live,
+// has committed and is not an error page; its document is an http or https address with a host a Boost can name; and it is an HTML document (not a PDF or another plugin
+// document, nor an image or plain text).
+std::string EligibleHost(content::WebContents* contents, content::RenderFrameHost** frame) {
+  if (!contents) return {};
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || profile->IsOffTheRecord()) return {};
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!main || !main->IsRenderFrameLive() || main->IsErrorDocument()) return {};
+  const GURL& url = main->GetLastCommittedURL();
+  if (!url.SchemeIsHTTPOrHTTPS() || !boost::IsValidHost(url.host())) return {};
+  const std::string& mime = contents->GetContentsMimeType();
+  if (mime != "text/html" && mime != "application/xhtml+xml") return {};
+  if (frame) *frame = main;
+  return std::string(url.host());
+}
+
+// Styles one page. It stays with the page (a tab, or a Peek's or Quick Window's), whatever window it is in. What it has put on each document is kept for the document (its
+// token), so a page restored from the back-forward cache, which was styled when it was left, is put right when it comes back.
 class BoostPageHelper : public content::WebContentsObserver, public content::WebContentsUserData<BoostPageHelper> {
  public:
   ~BoostPageHelper() override = default;
 
-  // The page has a document that is loaded or loading and commits: put the Boosts' look on it now.
-  void ApplyNow() { Apply(/*run_scripts=*/false); }
-
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted() || navigation->IsSameDocument()) return;
-    // A new document: nothing of the last one is on it.
-    applied_ = false;
-    scripts_run_.clear();
+    // A new document, or an old one back from the cache: made to match the Boosts as they are now.
     Apply(/*run_scripts=*/false);
   }
   void DOMContentLoaded(content::RenderFrameHost* frame) override {
     if (frame != web_contents()->GetPrimaryMainFrame()) return;
-    // Again (a page that rewrote its document does not lose the look), and the person's script, once.
+    // Again (a page that rewrote its document does not lose the look), and the person's script, once for the document.
     Apply(/*run_scripts=*/true);
   }
 
  private:
   friend class content::WebContentsUserData<BoostPageHelper>;
+
+  struct Document {
+    blink::DocumentToken token;
+    bool styled = false;                // our stylesheet is on it
+    std::set<std::string> scripts_run;  // the Boosts whose script has run in it
+  };
+
   explicit BoostPageHelper(content::WebContents* contents)
       : content::WebContentsObserver(contents), content::WebContentsUserData<BoostPageHelper>(*contents) {
     profile_ = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (!profile_) return;
-    BoostHub* hub = BoostHub::For(profile_);
-    changes_ = hub->Subscribe(base::BindRepeating(&BoostPageHelper::ApplyNow, base::Unretained(this)));
+    changes_ = BoostHub::For(profile_)->Subscribe(base::BindRepeating(&BoostPageHelper::HostsChanged, base::Unretained(this)));
     // A page that is already there (a tab of a window that was open before): the look goes on now.
-    if (contents->GetPrimaryMainFrame() && contents->GetPrimaryMainFrame()->IsRenderFrameLive() && !contents->GetLastCommittedURL().is_empty()) ApplyNow();
+    Apply(/*run_scripts=*/false);
+  }
+
+  // Only a page of a host whose stylesheet changed is touched.
+  void HostsChanged(const std::set<std::string>& hosts) {
+    content::RenderFrameHost* frame = nullptr;
+    const std::string host = EligibleHost(web_contents(), &frame);
+    if (!host.empty() && hosts.count(host)) Apply(/*run_scripts=*/false);
+  }
+
+  Document& DocumentOf(const blink::DocumentToken& token) {
+    for (Document& document : documents_)
+      if (document.token == token) return document;
+    // The newest few: a document that is still in the back-forward cache is among them.
+    if (documents_.size() >= 16) documents_.erase(documents_.begin());
+    documents_.push_back(Document{token});
+    return documents_.back();
   }
 
   void Apply(bool run_scripts) {
-    content::WebContents* contents = web_contents();
-    if (!contents || !profile_ || profile_->IsOffTheRecord()) return;
-    content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
-    if (!frame || !frame->IsRenderFrameLive() || frame->IsErrorDocument()) return;
-    const GURL& url = contents->GetLastCommittedURL();
-    if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return;
-    const std::string host(url.host());
-    const std::vector<boost::Boost>& all = BoostHub::For(profile_)->Boosts();
-    const std::vector<const boost::Boost*> active = boost::ActiveFor(all, host);
-    const std::string css = boost::BuildStylesheetFor(active);
-    if (css.empty()) {
-      // Nothing to say on this page now: what an earlier Boost put there goes.
-      if (applied_) RunInWorld(frame, boost::RemoveScript(host), base::DoNothing());
-      applied_ = false;
-    } else {
-      RunInWorld(frame, boost::ApplyScript(host, css), base::DoNothing());
-      applied_ = true;
+    content::RenderFrameHost* frame = nullptr;
+    const std::string host = EligibleHost(web_contents(), &frame);
+    if (host.empty() || !profile_) return;
+    Document& document = DocumentOf(frame->GetDocumentToken());
+    const HostLook* look = BoostHub::For(profile_)->LookFor(host);
+    if (look && !look->css.empty()) {
+      RunInWorld(frame, boost::ApplyScript(host, look->css), base::DoNothing());
+      document.styled = true;
+    } else if (document.styled) {
+      // Nothing to say on this page now: what a Boost put there before goes (also from a page that came back from the cache).
+      RunInWorld(frame, boost::RemoveScript(host), base::DoNothing());
+      document.styled = false;
     }
-    if (!run_scripts) return;
-    for (const boost::Boost* b : active) {
-      if (b->js.empty() || scripts_run_.count(b->id)) continue;
-      scripts_run_.insert(b->id);
-      RunInWorld(frame, boost::UserScript(host, b->js), base::DoNothing());
+    if (!run_scripts || !look) return;
+    for (const auto& [id, js] : look->scripts) {
+      if (!document.scripts_run.insert(id).second) continue;
+      RunInWorld(frame, boost::UserScript(host, js), base::DoNothing());
     }
   }
 
   raw_ptr<Profile> profile_ = nullptr;
   base::CallbackListSubscription changes_;
-  bool applied_ = false;
-  std::set<std::string> scripts_run_;  // the Boosts whose script has run for this document
+  std::vector<Document> documents_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 WEB_CONTENTS_USER_DATA_KEY_IMPL(BoostPageHelper);
@@ -205,9 +267,15 @@ void AttachBoosts(content::WebContents* contents) {
   BoostPageHelper::CreateForWebContents(contents);
 }
 
-void RunBoostScript(content::WebContents* contents, const std::string& script, base::OnceCallback<void(base::Value)> done) {
-  content::RenderFrameHost* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !frame->IsRenderFrameLive()) {
+std::optional<blink::DocumentToken> BoostDocumentFor(content::WebContents* contents, std::string_view host) {
+  content::RenderFrameHost* frame = nullptr;
+  if (EligibleHost(contents, &frame) != host) return std::nullopt;
+  return frame->GetDocumentToken();
+}
+
+void RunBoostScript(content::WebContents* contents, const blink::DocumentToken& document, const std::string& script, base::OnceCallback<void(base::Value)> done) {
+  content::RenderFrameHost* frame = nullptr;
+  if (EligibleHost(contents, &frame).empty() || !(frame->GetDocumentToken() == document)) {
     std::move(done).Run(base::Value());
     return;
   }

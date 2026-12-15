@@ -52,10 +52,37 @@ test('pages get the helper: windows, Quick Windows and Peeks, never Incognito', 
   const peek = crescent('peek.cc');
   assert.equal((peek.match(/AttachBoosts\(/g) ?? []).length, 2, 'a Peek and a page it adopts');
   const engine = crescent('boost_engine.cc');
-  assert.match(engine, /profile->IsOffTheRecord\(\)\) return;/);
+  assert.match(engine, /profile->IsOffTheRecord\(\)\) return \{\};/);
   assert.match(engine, /SchemeIsHTTPOrHTTPS\(\)/);
+  assert.match(engine, /GetContentsMimeType\(\)/, 'a PDF or other plugin document is not styled');
   assert.match(engine, /ExecuteJavaScriptInIsolatedWorld\(/);
-  assert.match(engine, /boost::ActiveFor\(all, host\)/, 'a page only gets the Boosts of its exact host');
+  assert.match(engine, /EligibleHost\(web_contents\(\), &frame\)/, 'one function decides which pages Boosts may act on');
+  assert.match(engine, /frame->GetDocumentToken\(\) == document/, 'a script made for one document never runs in another');
+});
+
+test('the isolated world id is one ExecuteJavaScriptInIsolatedWorld accepts (it CHECKs id <= ISOLATED_WORLD_ID_MAX)', () => {
+  // content/public/common/isolated_world_ids.h: GLOBAL = 0, CONTENT_END = 1, MAX = CONTENT_END + 10.
+  const CONTENT_END = 1, MAX = CONTENT_END + 10;
+  const header = read('chromium/patches/0008-browser-services-and-features.patch');
+  assert.match(header, /\+  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,/, 'the patch adds a named world to Chromium\'s list');
+  // Chromium's enum as it is upstream (chrome/common/chrome_isolated_world_ids.h at the pinned revision), with ours added where the patch puts it.
+  const names = ['TRANSLATE', 'INDIGO', 'CHROME_INTERNAL', 'AUTOFILL_CUSTOM_FORM_CONTROLS', 'ACTOR', 'CRESCENT_BOOSTS', 'APPLESCRIPT', 'EXTENSIONS'];
+  const id = name => CONTENT_END + 1 + names.indexOf(name);
+  assert.ok(id('CRESCENT_BOOSTS') > 0 && id('CRESCENT_BOOSTS') <= MAX, `the id (${id('CRESCENT_BOOSTS')}) is inside 1..${MAX}`);
+  assert.ok(id('CRESCENT_BOOSTS') < id('EXTENSIONS'), 'below the extensions\' worlds');
+  assert.equal(new Set(names.map(id)).size, names.length, 'no two worlds share an id');
+  // The patch puts it before the macOS-only and extension entries, after Actor.
+  assert.match(header, /ISOLATED_WORLD_ID_ACTOR,\n \n\+  \/\/ Crescent: Boosts' stylesheets and scripts \(crescent\/boost_engine\.h\)\.\n\+  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,/);
+  const engineHeader = crescent('boost_engine.h');
+  assert.match(engineHeader, /kBoostWorldId = ISOLATED_WORLD_ID_CRESCENT_BOOSTS;/);
+  assert.match(engineHeader, /static_assert\(kBoostWorldId <= content::ISOLATED_WORLD_ID_MAX/, 'the compiler checks the range');
+  assert.ok(!/1 << 27/.test(engineHeader + crescent('boost_engine.cc')));
+  // No other call in Crescent passes a literal world id.
+  for (const file of readdirSync(resolve(root, 'chromium/crescent'))) {
+    if (!file.endsWith('.cc')) continue;
+    for (const call of crescent(file).matchAll(/ExecuteJavaScriptInIsolatedWorld\([^;]*?,\s*([^;)]*)\);/gs))
+      assert.ok(/ISOLATED_WORLD_ID_|kBoostWorldId/.test(call[1]), `${file} passes a named world id`);
+  }
 });
 
 test('the editor opens in a Peek with a panel, and its controls are all there', () => {
@@ -65,7 +92,7 @@ test('the editor opens in a Peek with a panel, and its controls are all there', 
     assert.ok(editor.includes(`u"${word}"`), `the editor has "${word}"`);
   assert.match(editor, /kTilesPerRow = 6/);
   assert.match(editor, /base::Milliseconds\(250\)/, 'the zap picker is asked every 250 ms');
-  assert.match(editor, /boost_\.font = boost_\.font == key \? std::string\(\) : key;/, 'choosing the chosen font again clears it');
+  assert.match(editor, /b\.font = b\.font == key \? std::string\(\) : key;/, 'choosing the chosen font again clears it');
 });
 
 test('the Boosts page has the pieces the owner asked for', () => {
@@ -86,9 +113,10 @@ test('the zap picker script is valid JavaScript', () => {
   const start = policy.indexOf('inline std::string ZapStartScript');
   const end = policy.indexOf('inline std::string ZapPollScript');
   const pieces = [...policy.slice(start, end).matchAll(/R"JS\(([\s\S]*?)\)JS"/g)].map(match => match[1]);
-  assert.equal(pieces.length, 2, 'the picker is a raw string, a number, a raw string');
-  const script = `${pieces[0]}512${pieces[1]}("example.com")`;
+  assert.equal(pieces.length, 3, 'the picker is raw strings with the two limits between them');
+  const script = `${pieces[0]}512${pieces[1]}64${pieces[2]}("example.com")`;
   assert.doesNotThrow(() => new vm.Script(script, {filename: 'zap-start.js'}));
   assert.match(script, /location\.hostname!==host/);
   assert.match(script, /'Escape'/);
+  assert.ok(script.includes('e.isTrusted!==true'), 'the picker takes only events the person made');
 });

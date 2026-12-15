@@ -24,8 +24,13 @@ inline constexpr char kBoostsPref[] = "crescent.boosts";
 inline constexpr size_t kMaxBoosts = 200;
 inline constexpr size_t kMaxCodeBytes = 64 * 1024;  // each of the CSS and the script
 inline constexpr size_t kMaxZapped = 500;
+// All of a Profile's Boosts together: the CSS, the script and the zapped selectors of every record add up to at most this many bytes. (200 records of two 64 KiB code fields
+// could be 25 MiB in the Preferences file, which the phone-sync collector treats as unreadable above 16 MiB; one MiB is far more than anyone writes by hand.)
+inline constexpr size_t kMaxTotalPayloadBytes = 1024 * 1024;
 inline constexpr size_t kMaxSelectorChars = 512;
 inline constexpr size_t kMaxNameChars = 60;
+// How many picks the zap picker holds for the next poll, and gives at most in one answer: a page cannot flood the editor.
+inline constexpr size_t kMaxPickQueue = 64;
 inline constexpr size_t kMaxHostChars = 253;
 inline constexpr char kDefaultName[] = "My Boost";
 inline constexpr int kDefaultScalePercent = 100;
@@ -289,6 +294,22 @@ inline bool IsValid(const Boost& b) {
   return true;
 }
 
+// What a Boost holds that can be large: its CSS, its script and its zapped selectors, in bytes.
+inline size_t PayloadBytes(const Boost& b) {
+  size_t bytes = b.css.size() + b.js.size();
+  for (const std::string& selector : b.zapped) bytes += selector.size();
+  return bytes;
+}
+inline size_t TotalPayloadBytes(const std::vector<Boost>& list) {
+  size_t bytes = 0;
+  for (const Boost& b : list) bytes += PayloadBytes(b);
+  return bytes;
+}
+// Do all the Boosts together stay inside the budget?
+inline bool FitsBudget(const std::vector<Boost>& list) { return TotalPayloadBytes(list) <= kMaxTotalPayloadBytes; }
+// The words the editor says when a change is not saved for that reason.
+inline constexpr char kBudgetMessage[] = "Not saved: this Profile's Boosts can hold 1 MiB of code and zapped elements in all.";
+
 // A Boost made as it was read from a preference that someone, or an older build, may have edited: whatever is wrong is put right where that is unambiguous (a name is
 // cleaned or becomes "My Boost", a colour is clamped, an unknown font, size or case goes back to the default, a bad or surplus zapped selector is dropped, code that is too long
 // is dropped) and false is returned where it cannot be (no usable id or host), so that record is left out.
@@ -491,6 +512,11 @@ inline std::string BuildStylesheetFor(const std::vector<const Boost*>& boosts) {
 
 // ---- Scripts the browser injects (into one isolated world; nothing here is visible to the page's own scripts) --------------------------------------------------
 
+// Known limitation: a constructed stylesheet is reachable from the page's own scripts through the CSSOM (document.adoptedStyleSheets), so a page can read a Boost's CSS and
+// zapped selectors, and can remove the sheet. Chromium has no browser-side way to add a user-origin sheet to an ordinary page except the extensions' renderer path
+// (extensions::mojom::LocalFrame, which needs an extension host), so this is what is used; a page that wants to undo a Boost can, and nothing the page does reaches the
+// preference. The sheet is not a <style> element, which a Content-Security-Policy could refuse.
+//
 // Puts the stylesheet on the page (replacing the one it put earlier) and takes the zap picker's own preview rules off, since the sheet now has them. A constructed
 // stylesheet, not a <style> element, so a page's Content-Security-Policy cannot refuse it; the element is the fallback where constructed sheets do not exist. It does
 // nothing on a page whose host is not `host`.
@@ -526,9 +552,9 @@ inline std::string ZapStartScript(std::string_view host) {
 if(location.hostname!==host)return 'other';
 var g=globalThis,d=document;
 if(g.__crescentZap&&g.__crescentZap.active)return 'active';
-var z=g.__crescentZap={active:true,queue:[],sheet:null,hover:null,saved:null,off:null};
+var z=g.__crescentZap={active:true,queue:[],sheet:null,hover:null,saved:null};
 try{z.sheet=new CSSStyleSheet();d.adoptedStyleSheets=d.adoptedStyleSheets.concat([z.sheet]);}catch(e){z.sheet=null;}
-var LIMIT=)JS") + std::to_string(kMaxSelectorChars) + R"JS(;
+var LIMIT=)JS") + std::to_string(kMaxSelectorChars) + R"JS(,QUEUE=)JS" + std::to_string(kMaxPickQueue) + R"JS(;
 function esc(s){return (g.CSS&&g.CSS.escape)?g.CSS.escape(s):String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&');}
 function unique(sel){try{return d.querySelectorAll(sel).length===1;}catch(e){return false;}}
 function selectorFor(el){
@@ -549,13 +575,13 @@ function selectorFor(el){
   return unique(s)?s:null;
 }
 function restore(){if(z.hover&&z.saved){z.hover.style.outline=z.saved.o;z.hover.style.outlineOffset=z.saved.f;}z.hover=null;z.saved=null;}
-function inert(e){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}
-function move(e){var t=e.target;if(!t||t.nodeType!==1||t===d.documentElement||t===d.body){restore();return;}
+function inert(e){if(e.isTrusted!==true)return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}
+function move(e){if(e.isTrusted!==true)return;var t=e.target;if(!t||t.nodeType!==1||t===d.documentElement||t===d.body){restore();return;}
   if(t===z.hover)return;restore();z.hover=t;z.saved={o:t.style.outline,f:t.style.outlineOffset};t.style.outline='2px solid #7c5cff';t.style.outlineOffset='-2px';}
-function click(e){inert(e);var t=e.target;if(!t||t.nodeType!==1||t===d.documentElement||t===d.body)return;
+function click(e){if(e.isTrusted!==true)return;inert(e);var t=e.target;if(!t||t.nodeType!==1||t===d.documentElement||t===d.body)return;
   restore();var s=selectorFor(t);
-  if(s&&s.length<=LIMIT){z.queue.push(s);if(z.sheet){try{z.sheet.insertRule(s+'{display:none !important}',z.sheet.cssRules.length);}catch(x){}}}}
-function key(e){if(e.key==='Escape'){inert(e);stop();}}
+  if(s&&s.length<=LIMIT&&z.queue.length<QUEUE){z.queue.push(s);if(z.sheet){try{z.sheet.insertRule(s+'{display:none !important}',z.sheet.cssRules.length);}catch(x){}}}}
+function key(e){if(e.isTrusted===true&&e.key==='Escape'){inert(e);stop();}}
 function stop(){if(!z.active)return;z.active=false;restore();
   ['mousemove','click','mousedown','mouseup','pointerdown','pointerup','auxclick','contextmenu','keydown'].forEach(function(n){g.removeEventListener(n,z.handlers[n],true);});}
 z.handlers={mousemove:move,click:click,mousedown:inert,mouseup:inert,pointerdown:inert,pointerup:inert,auxclick:inert,contextmenu:inert,keydown:key};
@@ -564,13 +590,13 @@ Object.keys(z.handlers).forEach(function(n){g.addEventListener(n,z.handlers[n],t
 return 'started';
 }))JS" + "(" + JsLiteral(host) + ")";
 }
-inline std::string ZapPollScript() {
-  return "(function(){var z=globalThis.__crescentZap;if(!z)return JSON.stringify({active:false,picked:[]});var p=z.queue.splice(0);"
-         "return JSON.stringify({active:!!z.active,picked:p});})()";
+inline std::string ZapPollScript(std::string_view host) {
+  return std::string("(function(host){var none=JSON.stringify({active:false,picked:[]});if(location.hostname!==host)return none;var z=globalThis.__crescentZap;if(!z)return none;"
+                     "var p=z.queue.splice(0,") + std::to_string(kMaxPickQueue) + ");z.queue.length=0;return JSON.stringify({active:!!z.active,picked:p});})(" + JsLiteral(host) + ")";
 }
-inline std::string ZapStopScript() {
-  return "(function(){var z=globalThis.__crescentZap;if(!z)return JSON.stringify({active:false,picked:[]});if(z.stop)z.stop();var p=z.queue.splice(0);"
-         "return JSON.stringify({active:false,picked:p});})()";
+inline std::string ZapStopScript(std::string_view host) {
+  return std::string("(function(host){var none=JSON.stringify({active:false,picked:[]});if(location.hostname!==host)return none;var z=globalThis.__crescentZap;if(!z)return none;if(z.stop)z.stop();"
+                     "var p=z.queue.splice(0,") + std::to_string(kMaxPickQueue) + ");z.queue.length=0;return JSON.stringify({active:false,picked:p});})(" + JsLiteral(host) + ")";
 }
 
 }  // namespace crescent::boost

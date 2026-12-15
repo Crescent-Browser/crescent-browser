@@ -1884,3 +1884,17 @@ index 202abb66b4..82f8535915 100644
    <int value="259" label="0x103 - STILL_ACTIVE."/>
    <int value="1285" label="ERROR_DELAY_LOAD_FAILED"/>
    <int value="1717" label="RPC_S_UNKNOWN_IF"/>
+diff --git a/chrome/common/chrome_isolated_world_ids.h b/chrome/common/chrome_isolated_world_ids.h
+index a095f3c9f5..3c6e1e2b7d 100644
+--- a/chrome/common/chrome_isolated_world_ids.h
++++ b/chrome/common/chrome_isolated_world_ids.h
+@@ -25,6 +25,9 @@ enum ChromeIsolatedWorldIDs {
+   // Isolated world ID for Chrome Actor.
+   ISOLATED_WORLD_ID_ACTOR,
+ 
++  // Crescent: Boosts' stylesheets and scripts (crescent/boost_engine.h).
++  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,
++
+ #if BUILDFLAG(IS_MAC)
+   // Isolated world ID for AppleScript.
+   ISOLATED_WORLD_ID_APPLESCRIPT,
