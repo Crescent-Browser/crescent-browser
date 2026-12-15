@@ -26,13 +26,13 @@ Decide what kind of change it is, then read the guide for that file.
 | --- | --- | --- |
 | A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
 | Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
-| An entry in the command bar: a page, a search, an action on the current page | `commands.jsonc` | [commands.md](commands.md) |
+| An entry in the command bar: a page, a search, an action on the current page, a page in a split or a Space, a file, a list of Crescent's own commands, your own program | `commands.jsonc` | [commands.md](commands.md) |
 | A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
-| A program that a command, provider, Live Folder or widget runs (nothing asks for one yet) | `scripts/` | [programs.md](programs.md) |
+| A program that a command runs (providers, Live Folders and widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md) |
 
 **Anything else is not supported yet.** Say so plainly, and say what the nearest supported thing is, if there is one. Do not reach for a workaround: do not edit Crescent's preferences or `Local State`, do not write browser policies, do not patch the app, and do not add an extension to fake it.
 

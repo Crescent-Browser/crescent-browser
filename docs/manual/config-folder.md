@@ -78,11 +78,11 @@ Your own entries in the command bar, in JSON with comments. Each entry has an `i
 }
 ```
 
-Type `gh crescent` in the command bar and press Return. That is a `url` entry, and it is what the browser runs today.
+Type `gh crescent` in the command bar and press Return. That is a `url` entry.
 
-`open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. `crescent config check` checks all four. This version reads `open`, `steps` and `run` and does not run them: the command bar does not offer them, and Return still only opens a `url` entry. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml).
+`open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects, run one after another. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. All four run, from the command bar and from a key, and `crescent config check` checks all four. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml). See [Commands](commands.md) for what each kind does and what a notice says.
 
-Programs in `scripts/` are not started yet. Nothing looks a program up on `PATH`.
+A program in `scripts/` starts only while **Run my programs** is on (Settings > Advanced > Programs) and it meets the rules in [Programs Crescent runs](programs.md). Nothing looks a program up on `PATH`. The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where a script goes and what it gets. Crescent ships no scripts and never writes into `scripts/`.
 
 Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 

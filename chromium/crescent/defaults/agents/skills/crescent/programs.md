@@ -1,6 +1,6 @@
 # Programs that Crescent runs
 
-Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Nothing in Crescent asks for one yet.** Commands that run come in a later release. Until then, say so plainly: there is nothing to write that would run, and a `run` entry is read and checked but never started.
+Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Only commands ask for one so far**: a `run` entry of `commands.jsonc`, and a `run` step of a `steps` entry ([commands.md](commands.md)). Providers, Live Folders and widgets come later: do not write one that you say will run.
 
 This page is for what you may tell the person, and what you must never do.
 

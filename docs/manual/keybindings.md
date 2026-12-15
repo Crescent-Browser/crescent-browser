@@ -75,7 +75,9 @@ A website may use the same key. A plain line gives the command its usual rule (t
 
 ### Your own commands
 
-A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) by its id. A `url` entry opens its page in a new tab. For an entry that takes text (`{query}`), the key opens the command bar with the entry's alias typed. An `open`, `steps` or `run` entry is read and checked, and this version does not run it from a key: a line that names one is read and does nothing (the shipped key for that command stays), and `crescent config check` and `config-status.json` say "is not a url entry". An entry limited to some sites does nothing elsewhere.
+A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) by its id, whatever its kind. A `url` entry opens its page in a new tab. An `open` entry opens its page or file as it says, in a new tab when it does not say where. A `steps` entry runs its steps one after another, and a `run` entry starts its program (when Run my programs is on). For an entry that takes text (`{query}`), the key opens the command bar with the entry's alias typed. An entry limited to some sites does nothing elsewhere.
+
+A key has no command bar to show why an entry did not run, so a notice says it: "Standup is still running", "Standup stopped at step 2: split.create is not available now", "Note: Turn on Run my programs in Settings > Advanced". A private or guest window says "Note is not offered in a private window" for an entry that uses `{url}`, `{host}` or `{title}`. [Commands](commands.md) says what each kind does.
 
 ### Presets
 

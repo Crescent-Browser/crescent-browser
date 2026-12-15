@@ -5,7 +5,9 @@
 
 Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps` and `run`. Optional keys are `aliases`, `sites`, `timeout` (a `run` entry only) and `notify` (a `run` or a `steps` entry). An entry that is not a `run` entry and has a `timeout`, or is not a `run` or `steps` entry and has a `notify`, is refused.
 
-The browser runs a `url` entry today: Return opens that page. `open`, `steps` and `run` are read and checked by `crescent config check`, and this version does not run them. Until it does, the command bar does not offer them: an alias or a title of such an entry finds nothing, `@actions` does not list them, and their alias does not take a search engine's keyword away. A key that names one of them in `keybindings.toml` is read and does nothing, and the check and `config-status.json` say so; only a `url` entry's key opens its page. See [Keyboard shortcuts](keybindings.md#your-own-commands).
+All four kinds run. In the command bar a `url` entry opens its page, as any page typed in the bar does. An `open`, a `steps` and a `run` entry show up in `@actions` and are found by their title or alias like the others, with the word "Command" beside them. Return runs the entry. A key in `keybindings.toml` that names one runs it the same way. See [Keyboard shortcuts](keybindings.md#your-own-commands). `crescent config check` reads and checks all four kinds.
+
+An entry that cannot run yet is shown with the reason after its title, for example "Standup: turn on Run my programs" or "Notes: choose a folder for `notes` on this computer". Return on it does nothing. A private or guest window does not offer an entry that uses `{url}`, `{host}` or `{title}`.
 
 Your ids start with `user.`. An id that starts with `crescent.` is only for changing an entry Crescent ships. Settings never writes this file.
 
@@ -32,9 +34,15 @@ A page, with a place, or a file.
 
 A `{path:name}` that `local/paths.toml` does not have is kept. The entry waits, and `crescent config check` says to choose that folder on this computer. A full path works here and is marked as this computer only.
 
+**What it does.**
+
+* A page opens as `in` says. Without `in`, Return in the command bar behaves as for any page: Cmd+Return opens a background tab, Cmd+Shift+Return a new tab in front, Shift+Return a split. A key opens a new tab. A written `in` wins over those keys. `split` is refused with "a split cannot be made here: the tab is pinned or already split" when the tab in front cannot be split.
+* With `space`, the window shows that Space first, and the page opens in it. When no Space has that name, nothing opens and a notice says "this Profile has no Space named Work".
+* A path is opened with the app the system chooses for it. A path that is not there says "<path> is not there".
+
 ## steps
 
-A list of 1 to 20 steps, run one after another once the browser can run them. A step is:
+A list of 1 to 20 steps, run one after another. A step is:
 
 * a string: a command id (`split.create`), an action id (`split.add_left`), or the id of another entry that is not itself `steps`;
 * `{ "command": "sidebar.toggle", "optional": true }` — a failure of an optional step does not stop the chain;
@@ -47,6 +55,18 @@ A step `{ "mode": … }` is refused for now with "mode steps come in a later ver
 `"optional": true` may be written on any object step. A step that names nothing is reported: `entry 3: step 2 names split.creat, which is not a command`.
 
 A step that names an entry may name one written later in the file. It may name a `url`, `open` or `run` entry that is kept (see below). It may not name a `steps` entry, and a `steps` entry may not name itself: the step is refused with "a step cannot run another steps entry".
+
+**How a chain runs.**
+
+* Each step starts after the one before it, as a task of its own, so the window has settled. A command that needs longer than that (a split being made) can be followed by `{ "wait_ms": 300 }`.
+* A step that fails stops the chain. Nothing that already ran is undone. A notice names the step: "Standup stopped at step 2: split.create is not available now". A step marked `optional` that fails is skipped and the chain goes on.
+* A command step fails with "is not available now" when the command is switched off in that window (the Split View command in a pinned tab, say).
+* An `open` step that follows a command that made a new tab, such as `split.create`, fills that new tab instead of opening another one next to it. Written with `"in": "split"` right after `split.create`, it fails with "a split cannot be made here", because the tab is already split.
+* A `run` step waits for its program unless it says `"wait": false`. A program that is not waited for is started and left alone; if it fails later, a notice says so.
+* One chain runs in a window at a time. Asking for a second says "Standup is still running". A chain is stopped after 120 seconds, and so is the program it is waiting for. A chain whose window is closed ends without a notice.
+* `notify` is `failure` (the default: a notice when the chain stops), `always` (also "Standup: done") or `never`. A request that is refused before anything starts says why whatever `notify` says.
+
+A `steps` entry that names an entry with `{query}` needs text after its alias, as the entry does.
 
 ## Which entries are kept
 
@@ -68,7 +88,15 @@ Your own program, with no shell. The first argument is `scripts/<name>` (a progr
 
 At most 32 arguments. Each is one argument: a value is not split and not escaped. `{query}`, `{url}`, `{host}`, `{title}`, `{space}`, `{date}` and `{time}` are allowed, also after a place (`{downloads}/notes-{date}.md`, `{path:notes}/{title}`, `~/notes-{date}`). An argument that is a path is checked as one: it may not contain `..`, and a place is only at its start. `{query}` needs an alias. `timeout` is a whole number of seconds from 1 to 300. `notify` is `failure` (the default), `always` or `never`.
 
-A value may start with `-`. A program that passes `{title}` or `{query}` to a shell is still at risk; do not do that.
+A value may start with `-`. **`{title}`, `{query}`, `{url}` and `{host}` are text you do not control**: a page can put anything in its title. A program that passes them to a shell (`sh -c`, `osascript -e`, `eval`) is at risk; do not do that. Quote them in a script.
+
+**What it does.**
+
+* The entry runs only while **Run my programs** is on (Settings > Advanced > Programs) and the program meets the rules in [Programs Crescent runs](programs.md). While it is off, the entry is shown with "turn on Run my programs", and a key that names it shows a notice, "Add Page to Notes: Turn on Run my programs in Settings > Advanced".
+* The arguments are filled in when the program starts, from the tab in front at that moment. An argument that is a path is checked then: it may not contain `..`.
+* A program that needs `{query}` and gets no text, or `{url}` or `{host}` while the tab shows no web page, or `{title}` with no tab, does not start. The notice says what was missing: "Note: it needs the tab to show a web page".
+* It is stopped after `timeout` seconds (30 if you leave it out). The notice is "Add Page to Notes: scripts/add-note exited with 1", "… timed out", or "… did not run: <why>".
+* The program runs in your config folder with nothing on its input. What it prints is not shown in a notice.
 
 ```jsonc
 // commands.jsonc
@@ -81,7 +109,9 @@ A value may start with `-`. A program that passes `{title}` or `{query}` to a sh
 }
 ```
 
-This version does not start a program on any system. `crescent config check` is not built for Windows yet, so a Windows computer has no check; the browser there reads the entries as it does anywhere.
+Programs start on macOS and Linux for now. On other systems the entry is shown as one that cannot run. `crescent config check` is not built for Windows yet, so a Windows computer has no check; the browser there reads the entries as it does anywhere.
+
+The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where to put a script and what it gets.
 
 ## Your own menus
 
@@ -134,9 +164,9 @@ Type `@actions`. Your groups come first, then Crescent's actions. Press Return o
 * An empty group says "Nothing in this menu yet".
 * A row is listed only when the ordinary lists of that bar would offer its command: it can run here and now, and in the bar of a new split pane it is left out when a plain search there would not offer the command either. A row for a command that is switched off, or an entry that needs a page of its site, is left out until it can run.
 * A row for a search entry (one with `{query}` in its address) says what to type after its name, "Search Docs: type what to search", whatever its title is.
-* A row for an entry that this version does not run (`open`, `steps` and `run` entries) is kept and left out of the bar. `crescent config check` says so.
+* A row for an `open`, a `steps` or a `run` entry is a row like the others. One that cannot run now is listed with the reason after its title, and Return on it does nothing.
 
-`hidden = true` takes a command out of the command bar's search, out of `@actions` and out of every list. It wins everywhere: a row of yours that names a hidden command is not shown either, in a group or at the top, and `crescent config check` says so (`menu.work.finish: names tab.archive, which is hidden; the row is not shown`). What it does not take away is the command itself. Its keys keep working. A `steps` entry may name it (running steps comes later, so this version does not run it yet). For an entry in `commands.jsonc` the alias keeps working too: type the alias and a space, `doc `, and the bar finds the entry even though it is hidden. If it is a search entry, the bar then waits for what to search, and `doc what is a monad` runs it. A key bound to a hidden search entry does exactly that: it opens the bar with its alias and a space already typed. The key always reaches the entry it is bound to, even when another entry shares the alias (one of them hidden, say) or an action or a page from your history has the same name: that entry is the first row, and it is selected, while the first word in the field is still the alias the key typed. Everything else the bar finds stays below it, in its own order, and the arrow keys move the selection as they always do. Change that word and the entry stops leading. With nothing typed after the word, Return does nothing: the row says what to type. An entry with no alias has no word to type, so it is not found by its title either (a search entry always has an alias, and any other entry runs straight from its key).
+`hidden = true` takes a command out of the command bar's search, out of `@actions` and out of every list. It wins everywhere: a row of yours that names a hidden command is not shown either, in a group or at the top, and `crescent config check` says so (`menu.work.finish: names tab.archive, which is hidden; the row is not shown`). What it does not take away is the command itself. Its keys keep working. A `steps` entry may name it, and the step runs. For an entry in `commands.jsonc` the alias keeps working too: type the alias and a space, `doc `, and the bar finds the entry even though it is hidden. If it is a search entry, the bar then waits for what to search, and `doc what is a monad` runs it. A key bound to a hidden search entry does exactly that: it opens the bar with its alias and a space already typed. The key always reaches the entry it is bound to, even when another entry shares the alias (one of them hidden, say) or an action or a page from your history has the same name: that entry is the first row, and it is selected, while the first word in the field is still the alias the key typed. Everything else the bar finds stays below it, in its own order, and the arrow keys move the selection as they always do. Change that word and the entry stops leading. With nothing typed after the word, Return does nothing: the row says what to type. An entry with no alias has no word to type, so it is not found by its title either (a search entry always has an alias, and any other entry runs straight from its key).
 
 In **Settings > Shortcuts** a renamed command reads "Done · Archive Tab", so you still know which command it is. A new title that is the command's own name is shown once. A hidden one says "Hidden from the command bar" before its keys, or before "Unassigned". Its keys are the same.
 

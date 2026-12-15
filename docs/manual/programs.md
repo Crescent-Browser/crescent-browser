@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**Nothing uses this yet.** Crescent can run a program, but no command, provider, Live Folder or widget asks it to. Commands that run come in a later release. The switch and the rules are here now, so you can read them before then.
+**Only commands use this so far.** A `run` entry of `commands.jsonc`, and a `run` step of a `steps` entry, start a program ([Commands](commands.md#run)). Providers, Live Folders and widgets come later.
 
 ## Run my programs
 
