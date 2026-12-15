@@ -56,7 +56,7 @@
 #include "base/i18n/time_formatting.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
-#include "ui/views/controls/label.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "crescent/space_icon_policy.h"
@@ -1255,11 +1255,19 @@ class ArchiveFilterChip : public views::LabelButton {
     SetFocusBehavior(FocusBehavior::ALWAYS);
     SetInstallFocusRingOnFocus(true);
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    SetElideBehavior(gfx::ELIDE_TAIL);
+    SetTooltipText(name);
     GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
     GetViewAccessibility().SetName(name);
     Update();
   }
   bool is_on() const { return on_; }
+  // A legal Space name is up to 256 characters: its chip stops at a width and shows the start of the name.
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
+    gfx::Size size = views::LabelButton::CalculatePreferredSize(available);
+    size.set_width(std::min(size.width(), kMaxWidth));
+    return size;
+  }
   void OnThemeChanged() override {
     views::LabelButton::OnThemeChanged();
     Update();
@@ -1273,6 +1281,7 @@ class ArchiveFilterChip : public views::LabelButton {
 
  private:
   static constexpr float kRadius = 15;
+  static constexpr int kMaxWidth = 220;
   void Toggle() {
     on_ = !on_;
     Update();
@@ -1304,9 +1313,9 @@ class ArchiveChipWrap : public views::View {
   METADATA_HEADER(ArchiveChipWrap, views::View)
  public:
   gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
-    return Place(available.width().is_bounded() ? std::optional<int>(available.width().value()) : std::nullopt, false);
+    return Place(available.width().is_bounded() && available.width().value() > 0 ? std::optional<int>(available.width().value()) : std::nullopt, false);
   }
-  void Layout(PassKey) override { Place(width(), true); }
+  void Layout(PassKey) override { Place(width() > 0 ? std::optional<int>(width()) : std::nullopt, true); }
 
  private:
   static constexpr int kGap = 6;
@@ -1315,13 +1324,14 @@ class ArchiveChipWrap : public views::View {
     int x = 0, y = 0, line = 0, widest = 0;
     for (views::View* child : children()) {
       if (!child->GetVisible()) continue;
-      const gfx::Size size = child->GetPreferredSize();
+      gfx::Size size = child->GetPreferredSize();
+      if (width) size.set_width(std::min(size.width(), *width));  // a chip never grows past its line
       if (x > 0 && width && x + size.width() > *width) {
         x = 0;
         y += line + kGap;
         line = 0;
       }
-      if (apply) child->SetBoundsRect(GetMirroredRect(gfx::Rect(gfx::Point(x, y), size)));
+      if (apply) child->SetBoundsRect(gfx::Rect(gfx::Point(x, y), size));  // logical bounds: Views mirrors them itself
       x += size.width();
       widest = std::max(widest, x);
       x += kGap;
@@ -1360,20 +1370,33 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     search_->SetFontList(gfx::FontList().DeriveWithSizeDelta(2));
     header_layout->SetFlexForView(search_,1);
     filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
+    // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
+    filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
     filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
     search_->SetPlaceholderText(u"Search Archive…");
     search_->GetViewAccessibility().SetName(u"Search Archive");
     search_->set_controller(this);
-    BuildFilterPanel();
     auto scroll = std::make_unique<views::ScrollView>();
     crescent::UseSubtleScrollBars(scroll.get());
     scroll->SetBackgroundColor(std::nullopt);
     scroll->ClipHeightTo(0, 2000);
+    // The filter panel and the rows share the one scroller, so many Space chips can never take the page from the results.
+    auto content = std::make_unique<views::View>();
+    content->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
+    BuildFilterPanel(content.get());
     auto rows = std::make_unique<views::View>();
     rows->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets(), 6));
-    rows_ = scroll->SetContents(std::move(rows));
+    rows_ = content->AddChildView(std::move(rows));
+    scroll->SetContents(std::move(content));
     layout->SetFlexForView(AddChildView(std::move(scroll)), 1);
+    // The Spaces (renamed, added or deleted here or in another window) and the pages an import or a Quick Window filed
+    // change what the chips and the list show: look again, after the change is over.
+    if (auto* prefs = browser->GetProfile()->GetPrefs()) {
+      prefs_.Init(prefs);
+      for (const char* name : {kWorkspaceRegistryPref, kImportedArchivePref})
+        if (prefs->FindPreference(name)) prefs_.Add(name, base::BindRepeating(&ArchiveView::Schedule, weak_.GetWeakPtr()));
+    }
     if (service_) { service_->AddObserver(this); service_->LoadTabsFromLastSession(); }
     // Archived tabs are kept for 60 days: what has outlived that goes when the Archive opens (and is not listed meanwhile).
     ExpireArchive(browser->GetProfile());
@@ -1462,14 +1485,15 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     if (!IsValidWorkspaceRegistry(registry) || !registry.FindList("spaces")) return spaces;
     for (const auto& value : *registry.FindList("spaces")) {
       const auto& record = value.GetDict();
+      if (IsDraftSpaceRecord(record)) continue;  // a Space still being created (Create a Space, in any window) has no chip yet
       spaces.push_back({*record.FindString("id"), base::UTF8ToUTF16(*record.FindString("name")), SpaceIcon(record)});
     }
     return spaces;
   }
   // The panel that unfolds under the search field (Filter, Done, Esc): a title with Done, and a row of chips for each
   // question. The chips of "Where was the tab?" follow the Profile's Spaces (RefreshSpaceChips).
-  void BuildFilterPanel() {
-    panel_ = AddChildView(std::make_unique<views::View>());
+  void BuildFilterPanel(views::View* parent) {
+    panel_ = parent->AddChildView(std::make_unique<views::View>());
     panel_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(10, 12), 8));
     panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     panel_->GetViewAccessibility().SetName(u"Filter Archived Tabs");
@@ -1482,7 +1506,8 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     title->SetSubpixelRenderingEnabled(false);
     title->SetEnabledColor(kColorToolbarButtonIcon);
     title_layout->SetFlexForView(title, 1);
-    title_row->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), u"Done"));
+    auto* done = title_row->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), u"Done"));
+    done->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
     const auto section = [this](const std::u16string& question) {
       auto* label = panel_->AddChildView(std::make_unique<views::Label>(question));
       label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
@@ -1495,7 +1520,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
       return row;
     };
     auto* reasons = section(u"How was the tab closed?");
-    reasons->AddChildView(std::make_unique<ArchiveFilterChip>(u"Auto-Closed", u"Auto-Closed", filter_.auto_closed,
+    first_chip_ = reasons->AddChildView(std::make_unique<ArchiveFilterChip>(u"Auto-Closed", u"Auto-Closed", filter_.auto_closed,
         base::BindRepeating(&ArchiveView::SetReasonChip, weak_.GetWeakPtr(), true)));
     reasons->AddChildView(std::make_unique<ArchiveFilterChip>(u"Manually Closed", u"Manually Closed", filter_.manually_closed,
         base::BindRepeating(&ArchiveView::SetReasonChip, weak_.GetWeakPtr(), false)));
@@ -1557,13 +1582,13 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   void SetFiltersOpen(bool open) {
     if (open == filters_open_) return;
     filters_open_ = open;
-    // The keyboard stays with the Filter button when the chip it was on folds away.
-    views::FocusManager* focus = GetFocusManager();
-    const bool inside = focus && focus->GetFocusedView() && panel_->Contains(focus->GetFocusedView());
     panel_->SetVisible(open);
     UpdateFilterButton();
-    if (!open && inside) filter_button_->RequestFocus();
     InvalidateLayout();
+    // Opened, the keyboard goes into the panel (so Esc reaches this view, also after a click with the mouse); folded, back
+    // to the Filter button.
+    if (open) first_chip_->RequestFocus();
+    else filter_button_->RequestFocus();
   }
   void Schedule() {
     if (queued_) return;
@@ -1702,7 +1727,8 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
         if (row.split) description = u"Split view · " + description;
         if (row.of_split) description = u"Part of a split view · " + description;
         if (row.quick) description += u" · Quick Window";
-        if (!row.imported_id.empty()) description += u" · Imported";
+        // Kept in the same list as pages an import brought, so only a record no Quick Window made is said to be imported.
+        else if (!row.imported_id.empty()) description += u" · Imported";
         button->GetViewAccessibility().SetDescription(description);
       }
     }
@@ -1825,6 +1851,8 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   raw_ptr<LibraryTextButton> filter_button_;
   raw_ptr<views::View> panel_;
   raw_ptr<views::View> places_;  // the chips of "Where was the tab?"
+  raw_ptr<views::View> first_chip_;
+  PrefChangeRegistrar prefs_;
   std::vector<SpaceChip> space_chips_;
   bool places_built_ = false;
   raw_ptr<views::View> rows_;
