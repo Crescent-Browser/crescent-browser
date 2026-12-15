@@ -449,10 +449,10 @@ void Store() {
     EXPECT(kMaxTotalPayloadBytes == 1024 * 1024);
     std::vector<Boost> fat;
     for (int i = 1; i <= 16; ++i) {
-      Boost b = Make(i);
-      b.css = std::string(32 * 1024, 'c');
-      b.js = std::string(32 * 1024, 'j');
-      fat.push_back(b);
+      Boost big = Make(i);
+      big.css = std::string(32 * 1024, 'c');
+      big.js = std::string(32 * 1024, 'j');
+      fat.push_back(big);
     }
     EXPECT(TotalPayloadBytes(fat) == kMaxTotalPayloadBytes && FitsBudget(fat));
     EXPECT(WriteBoosts(&prefs, fat));
@@ -465,7 +465,7 @@ void Store() {
     fat[3].zapped = {"#x"};
     EXPECT(!FitsBudget(fat));
     base::ListValue over;
-    for (const Boost& b : fat) over.Append(ToValue(b));  // as an older build or a hand edit could have left it
+    for (const Boost& kept : fat) over.Append(ToValue(kept));  // as an older build or a hand edit could have left it
     over.Append(ToValue(one_more));
     prefs.SetList(kBoostsPref, std::move(over));
     const std::vector<Boost> trimmed = ReadBoosts(&prefs);
