@@ -90,6 +90,9 @@ namespace crescent {
 namespace {
 
 constexpr int kHeaderHeight = 40;
+// A panel beside the card (PeekView::SetPanel): its width and the space between it and the card.
+constexpr int kPanelWidth = 200;
+constexpr int kPanelGap = 10;
 constexpr float kCardRadius = 12.f;
 
 // The card's room in the page: a band of the page stays visible around it
@@ -174,6 +177,10 @@ class PeekView : public views::View,
   ~PeekView() override = default;
 
   void SetPage(content::WebContents* contents);
+  content::WebContents* Page() { return web_contents(); }
+  base::WeakPtr<PeekView> AsWeakPtr() { return weak_.GetWeakPtr(); }
+  // A panel beside the card (OpenPeekWithPanel): the card gives it room at the trailing side.
+  void SetPanel(std::unique_ptr<views::View> panel);
   // Follows `page`, the source pane's page view, in bounds.
   void Follow(views::View* page);
   // The keyboard goes to the page. While the card grows its page is hidden
@@ -219,12 +226,14 @@ class PeekView : public views::View,
   raw_ptr<views::View> header_ = nullptr;
   raw_ptr<views::Label> host_ = nullptr;
   raw_ptr<views::WebView> web_view_ = nullptr;
+  raw_ptr<views::View> panel_ = nullptr;
   base::ScopedObservation<views::View, views::ViewObserver> page_{this};
   // Growing from the link: the chip it starts as, and how far along it is.
   gfx::SlideAnimation grow_{this};
   gfx::Rect grow_origin_;
   bool growing_ = false;
   bool wants_focus_ = false;  // the page is to take the keyboard once it shows
+  base::WeakPtrFactory<PeekView> weak_{this};
 };
 
 BEGIN_METADATA(PeekView)
@@ -263,6 +272,8 @@ class PeekController : public TabStripModelObserver {
   // `origin`: where the pointer was when the link was activated (screen
   // coordinates), which the card grows from.
   void Open(tabs::TabInterface* source, const content::OpenURLParams& params, std::optional<gfx::Point> origin);
+  // Opens `url` over `source` with no link, and gives the view that `factory` makes the room beside the card.
+  void OpenWithPanel(tabs::TabInterface* source, const GURL& url, PeekPanelFactory factory);
   void Close(tabs::TabInterface* source);
   // Posted: a Peek's own callbacks (a key, a button, window.close) can't
   // destroy it while it's still running them.
@@ -495,9 +506,18 @@ void PeekView::AnimationEnded(const gfx::Animation*) {
   }
 }
 
+void PeekView::SetPanel(std::unique_ptr<views::View> panel) {
+  if (panel_) RemoveChildViewT(panel_.get());
+  panel_ = panel ? AddChildView(std::move(panel)) : nullptr;
+  InvalidateLayout();
+}
+
 void PeekView::Layout(PassKey) {
+  // With a panel, the card gives up the room the panel and the gap need at the trailing side.
+  gfx::Rect area = GetLocalBounds();
+  if (panel_) area.set_width(std::max(0, area.width() - kPanelWidth - kPanelGap));
   const gfx::Rect full =
-      CardBounds(GetLocalBounds(), PeekSizeFromInt(PeekInt(source_, kPeekSizePref, kDefaultPeekSize)));
+      CardBounds(area, PeekSizeFromInt(PeekInt(source_, kPeekSizePref, kDefaultPeekSize)));
   // While it grows, only the card's shape shows; its header and page appear
   // once it has arrived.
   const bool growing = Growing();
@@ -516,6 +536,12 @@ void PeekView::Layout(PassKey) {
   }
   host_->SetBounds(14, 0, std::max(0, right - 14), kHeaderHeight);
   web_view_->SetBounds(0, kHeaderHeight, card.width(), std::max(0, card.height() - kHeaderHeight));
+  if (panel_) {
+    // At the card's top, as tall as it needs and no taller than the card.
+    panel_->SetVisible(!growing);
+    const int height = std::min(card.height(), panel_->GetHeightForWidth(kPanelWidth));
+    panel_->SetBounds(card.right() + kPanelGap, card.y(), kPanelWidth, height);
+  }
 }
 
 void PeekView::OnPaint(gfx::Canvas* canvas) {
@@ -527,7 +553,7 @@ void PeekView::OnPaint(gfx::Canvas* canvas) {
 
 bool PeekView::OnMousePressed(const ui::MouseEvent& event) {
   // A click on the scrim, beside the card, closes the Peek.
-  if (card_->bounds().Contains(event.location())) return false;
+  if (card_->bounds().Contains(event.location()) || (panel_ && panel_->bounds().Contains(event.location()))) return false;
   controller_->CloseSoon(source_);
   return true;
 }
@@ -574,6 +600,22 @@ void PeekController::Open(tabs::TabInterface* source, const content::OpenURLPara
   entry->contents->GetController().LoadURLWithParams(load);
   peeks_[source] = std::move(entry);
   Update();
+}
+
+void PeekController::OpenWithPanel(tabs::TabInterface* source, const GURL& url, PeekPanelFactory factory) {
+  content::OpenURLParams params(url, content::Referrer(), WindowOpenDisposition::kNewForegroundTab, ui::PAGE_TRANSITION_LINK,
+                                /*is_renderer_initiated=*/false);
+  Open(source, params, std::nullopt);
+  PeekView* view = ViewFor(source);
+  if (!view || !factory) return;
+  PeekPanelHooks hooks;
+  hooks.page = base::BindRepeating([](base::WeakPtr<PeekView> view) -> content::WebContents* { return view ? view->Page() : nullptr; }, view->AsWeakPtr());
+  hooks.close = base::BindRepeating(
+      [](base::WeakPtr<PeekController> controller, base::WeakPtr<tabs::TabInterface> tab) {
+        if (controller && tab) controller->CloseSoon(tab.get());
+      },
+      weak_.GetWeakPtr(), source->GetWeakPtr());
+  view->SetPanel(std::move(factory).Run(std::move(hooks)));
 }
 
 void PeekController::Close(tabs::TabInterface* source) {
@@ -815,6 +857,15 @@ bool MaybeOpenPeek(BrowserWindowInterface* browser, content::WebContents* source
   PeekController* controller = PeekController::For(browser, true);
   if (!controller) return false;
   controller->Open(tab, params, display::Screen::Get()->GetCursorScreenPoint());
+  return true;
+}
+
+bool OpenPeekWithPanel(BrowserWindowInterface* browser, const GURL& url, PeekPanelFactory panel) {
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL || !url.SchemeIsHTTPOrHTTPS()) return false;
+  tabs::TabInterface* tab = browser->GetTabStripModel()->GetActiveTab();
+  PeekController* controller = tab ? PeekController::For(browser, true) : nullptr;
+  if (!controller) return false;
+  controller->OpenWithPanel(tab, url, std::move(panel));
   return true;
 }
 
