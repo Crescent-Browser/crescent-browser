@@ -43,7 +43,7 @@ class BoundEntryWiringTest(unittest.TestCase):
     def test_the_rows_of_entries_are_asked_for_with_the_bound_entry(self):
         rows = body_of(self.bar, "CommandBar::AppendUserCommandRows")
         self.assertIn("const std::string bound = CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_);", rows)
-        self.assertRegex(rows, r"CommandBarEntryRows\(entries, context, [^;]*&MenuFileEntries::Get\(\)\.resolved\(\), bound\)\)")
+        self.assertRegex(rows, r"CommandBarEntryRows\(entries, context, [^;]*&MenuFileEntries::Get\(\)\.resolved\(\), bound,\s*EntryMatchOptions\(browser_\.get\(\)\)\.wait_text\)\)")
 
     def test_the_plain_functions_use_it(self):
         match = body_of(self.entries, "MatchCommandEntries")
@@ -51,7 +51,7 @@ class BoundEntryWiringTest(unittest.TestCase):
         self.assertEqual(match.count("led(entry, "), 3, "the hidden, the typed-alias and the ordinary match each give the bound entry its score")
         self.assertIn("kCommandBarBoundEntryScore", match)
         rows = body_of(self.entries, "CommandBarEntryRows")
-        self.assertIn("menus, bound_id)", rows)
+        self.assertIn("menus, bound_id, options)", rows)
 
 
 class MenuChangeWiringTest(unittest.TestCase):

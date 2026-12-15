@@ -204,7 +204,7 @@ class WiringTest(unittest.TestCase):
 
     def test_an_alias_of_a_hidden_entry_still_wins_over_an_engines_keyword(self):
         self.assertIn("CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), word, &MenuFileEntries::Get().resolved())", body_of(self.bar, "CommandBar::KeywordFor"))
-        self.assertIn("&MenuFileEntries::Get().resolved(), bound)", body_of(self.bar, "CommandBar::AppendUserCommandRows"))
+        self.assertIn("&MenuFileEntries::Get().resolved(), bound,", body_of(self.bar, "CommandBar::AppendUserCommandRows"))
 
     # ---- Settings > Shortcuts ----
     def test_a_row_of_shortcuts_is_the_plain_functions_text(self):

@@ -1353,8 +1353,8 @@ class ConfigService::Worker {
   }
 
   // The ids of commands.jsonc's entries, in the two lists keybindings.toml is read with. A key runs an entry only when the browser runs it from a key
-  // (config::CommandRunsInBrowser: a url entry for now). A key that names another entry that reads cleanly is read, says so, and binds nothing, so an open, steps
-  // or run entry is never bound to a key, whatever the file says.
+  // (config::CommandRunsInBrowser: every kind runs). A key that names an entry that reads cleanly and that the browser does not run is read, says so, and
+  // binds nothing.
   config::CommandKeyIds CommandEntryKeyIds() {
     config::CommandKeyIds ids;
     if (const auto& commands = entries_[config::kCommandsFileName].commands) ids = config::KeyIdsOf(commands->entries);
@@ -1708,7 +1708,7 @@ class ConfigService::Worker {
       output.status.more_warnings = resolved.more_warnings;
       keys = std::move(resolved);
     } else if (name == config::kMenusFileName) {
-      // The rows may name an entry of commands.jsonc, read before this file; one the browser does not run yet is kept and left out of the command bar.
+      // The rows may name an entry of commands.jsonc, read before this file; one the browser does not run is kept and left out of the command bar.
       const config::CommandKeyIds key_ids = CommandEntryKeyIds();
       config::MenusResolved resolved = config::ResolveMenus(output.merged, key_ids.runs, key_ids.waits);
       output.status.warnings = resolved.warnings;

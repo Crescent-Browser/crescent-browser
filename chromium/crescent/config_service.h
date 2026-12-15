@@ -319,7 +319,7 @@ class ConfigService {
 
   // ---- Programs ----
   // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
-  // ReportProgramRun. Nothing declares a program yet: commands that run come in PR 3.4, which calls this each time it has read the entries. Safe to call before the first load.
+  // ReportProgramRun. CommandFileEntries::DeclarePrograms calls this each time it has read the entries (the `run` entries and `run` steps of commands.jsonc). Safe to call before the first load.
   void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs);
   // A program ended (or could not be started). The runner (crescent/script_runner.h) tells this. The run is shown on the entry that declares that very program (same
   // kind, id, declaring file and the real path of the program, every link followed, which is worked out for the entry when the status is written: config::LastRunIsOf), so a

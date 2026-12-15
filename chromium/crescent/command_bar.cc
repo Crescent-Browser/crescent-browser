@@ -25,7 +25,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/base_paths.h"
 #include "base/feature_list.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/location.h"
@@ -39,6 +42,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/path_service.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
@@ -48,6 +53,8 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/autocomplete/shortcuts_backend_factory.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/platform_util.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -66,6 +73,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/contents_container_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/favicon_base/favicon_callback.h"
@@ -102,11 +110,15 @@
 #include "crescent/command_bar_placement.h"
 #include "crescent/command_bar_rank.h"
 #include "crescent/command_bar_scope.h"
+#include "crescent/command_actions.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/command_registry.h"
 #include "crescent/folder_registry.h"
+#include "crescent/link_file_routes.h"
 #include "crescent/menu_file_entries.h"
+#include "crescent/notices.h"
 #include "crescent/page_bar_policy.h"
+#include "crescent/script_runner.h"
 #include "crescent/settings_shortcut_catalog.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/sidebar_commands.h"
@@ -119,6 +131,9 @@
 #include "crescent/start_page_policy.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
+#include <native/core/config/links_map.h>
+#include <native/core/config/places.h>
+#include <native/core/config/program_rules.h>
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_focus_type.pb.h"
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
@@ -354,6 +369,72 @@ std::optional<RegisteredTarget> RegisteredTargetOf(std::string_view id) {
     return target;
   }
   return std::nullopt;
+}
+
+constexpr config::Os ThisOs() {
+#if BUILDFLAG(IS_MAC)
+  return config::Os::kMac;
+#elif BUILDFLAG(IS_WIN)
+  return config::Os::kWindows;
+#else
+  return config::Os::kLinux;
+#endif
+}
+
+// The places a path and a program of commands.jsonc are filled with (config::CommandContext): this computer's folders, the config folder, and the names local/paths.toml
+// gives. Read when it is asked, so a folder moved in Settings, or a name added to local/paths.toml, counts at once.
+config::CommandContext CommandPlaces(BrowserWindowInterface* browser) {
+  config::CommandContext places;
+  places.windows = ThisOs() == config::Os::kWindows;
+  const auto folder_text = [](int key) {
+    base::FilePath folder;
+    return base::PathService::Get(key, &folder) ? folder.AsUTF8Unsafe() : std::string();
+  };
+  places.home = folder_text(base::DIR_HOME);
+  places.documents = folder_text(chrome::DIR_USER_DOCUMENTS);
+  places.desktop = folder_text(base::DIR_USER_DESKTOP);
+  // The Profile's own download folder (Settings > Downloads), not the system's.
+  places.downloads = folder_text(chrome::DIR_DEFAULT_DOWNLOADS);
+  if (browser) {
+    if (auto* downloads = DownloadPrefs::FromBrowserContext(browser->GetProfile())) {
+      const base::FilePath chosen = downloads->DownloadPath();
+      if (!chosen.empty()) places.downloads = chosen.AsUTF8Unsafe();
+    }
+  }
+  if (ConfigService* service = ConfigService::Get()) {
+    places.config_folder = service->config_folder().AsUTF8Unsafe();
+    if (const config::Value* merged = service->merged(config::kPathsFileName)) places.paths = config::ResolvePaths(*merged, ThisOs()).paths;
+  }
+  return places;
+}
+
+// The key keybindings.toml gives an entry of commands.jsonc, as the bar shows it beside the row; empty when no line binds it.
+std::u16string EntryKeyText(const std::string& id) {
+  const FileKeymap& keymap = ActiveFileKeymap();
+  for (const auto& target : keymap.targets) {
+    if (target.second != id) continue;
+    for (const auto& key : keymap.keys) {
+      if (key.second.command == target.first) return key.first.GetShortcutText();
+    }
+  }
+  return std::u16string();
+}
+
+// What the bar asks of the matching in this window (command_file_entries.h): a private or guest window does not offer an entry that hands the page's text on, and an entry
+// that cannot run now says why. The words are made when the row is made, from the switch, the platform and the places as they are then.
+CommandMatchOptions EntryMatchOptions(BrowserWindowInterface* browser) {
+  CommandMatchOptions options;
+  options.off_the_record = browser->GetProfile()->IsOffTheRecord();
+  const std::string refusal = config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed());
+  options.wait_text = [refusal, places = CommandPlaces(browser)](const config::CommandEntry& entry) {
+    return CommandEntryWaitText(entry, CommandFileEntries::Get().entries(), refusal, places);
+  };
+  return options;
+}
+
+// What the row of an entry says it is: a page of its own kind opens like a typed page ("Action", as always); the others are commands.
+std::u16string EntryDetail(const config::CommandEntry* entry) {
+  return entry && entry->kind != config::CommandKind::kUrl ? u"Command" : u"Action";
 }
 
 bool IsNormalWindow(BrowserWindowInterface* browser) {
@@ -1676,7 +1757,7 @@ MenuRowFacts CommandBar::MenuFactsFor(const config::MenuNode& node) const {
     const config::CommandEntry* entry = CommandFileEntries::Get().Find(node.command);
     if (!entry || mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane) return facts;
     auto* active = browser_->GetTabStripModel()->GetActiveTab();
-    if (const std::optional<CommandEntryMatch> row = CommandEntryListRow(*entry, active ? PageURL(active) : GURL())) {
+    if (const std::optional<CommandEntryMatch> row = CommandEntryListRow(*entry, active ? PageURL(active) : GURL(), CommandFileEntries::Get().entries(), EntryMatchOptions(browser_.get()))) {
       const std::u16string own = base::UTF8ToUTF16(entry->title);
       facts.available = true;
       facts.own_name = MenuShownName(over, own);
@@ -1728,14 +1809,18 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
     } else if (listed.node->target == config::MenuTarget::kEntry) {
       const config::CommandEntry* entry = CommandFileEntries::Get().Find(listed.node->command);
       auto* active = browser_->GetTabStripModel()->GetActiveTab();
-      const std::optional<CommandEntryMatch> match = entry ? CommandEntryListRow(*entry, active ? PageURL(active) : GURL()) : std::nullopt;
+      const std::optional<CommandEntryMatch> match =
+          entry ? CommandEntryListRow(*entry, active ? PageURL(active) : GURL(), CommandFileEntries::Get().entries(), EntryMatchOptions(browser_.get())) : std::nullopt;
       if (!match) continue;
       row.kind = RowKind::kAction;
       row.command = kUserCommandAction;
       row.user_id = match->id;
       row.runnable = match->runnable;
       row.title = listed.title;
-      row.detail = u"Action";
+      // An entry that cannot run now says why after the name menus.toml gave it.
+      if (!match->waits.empty()) row.title += u": " + base::UTF8ToUTF16(match->waits);
+      row.detail = EntryDetail(entry);
+      row.hint = EntryKeyText(entry->id);
       row.icon = Icon(match->is_template ? vector_icons::kSearchIcon : kOpenInNewIcon);
     } else {
       const std::optional<RegisteredTarget> target = RegisteredTargetOf(listed.node->command);
@@ -1793,15 +1878,18 @@ void CommandBar::AppendUserCommandRows(std::u16string_view query, std::vector<Ro
   // The entry the key was bound to (while the first word typed is still its word) comes back with the highest score (kCommandBarBoundEntryScore), so the cut of ActionRows
   // keeps it and the merge in AppendTypedRows puts it first.
   const std::string bound = CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_);
-  for (CommandEntryMatch& match : CommandBarEntryRows(entries, context, query.empty() ? std::u16string() : user_text_, active ? PageURL(active) : GURL(), &MenuFileEntries::Get().resolved(), bound)) {
+  for (CommandEntryMatch& match : CommandBarEntryRows(entries, context, query.empty() ? std::u16string() : user_text_, active ? PageURL(active) : GURL(), &MenuFileEntries::Get().resolved(), bound,
+                                                      EntryMatchOptions(browser_.get()).wait_text)) {
     Row row;
     row.kind = RowKind::kAction;
     row.command = kUserCommandAction;
+    const config::CommandEntry* entry = CommandFileEntries::Get().Find(match.id);
+    row.detail = EntryDetail(entry);
+    row.hint = EntryKeyText(match.id);
     row.user_id = std::move(match.id);
     row.user_text = std::move(match.text);
     row.runnable = match.runnable;
     row.title = std::move(match.title);
-    row.detail = u"Action";
     row.icon = Icon(match.is_template ? vector_icons::kSearchIcon : kOpenInNewIcon);
     rows->push_back(std::move(row));
     found->push_back(match.score);
@@ -2889,12 +2977,19 @@ void CommandBar::RunAction(int command, bool left) {
 // with Shift, and, as for a typed page, the tab the bar was opened for in a blank window (Ctrl+Cmd+N) and on Cmd+L. The placeholders are filled now, from the tab that
 // is active now, and the entry's sites are checked again against it (the page may have changed since the row was found); if the finished address is not a valid web
 // address, or the entry is not offered for this page any more, the entry does nothing (the bar stays as it is) and the reason is logged once.
+//
+// An entry that is a chain, a program, or a page with a place of its own (`in`, `space`, or a path) closes the bar the way an action does and runs once the bar has gone
+// (command_actions.h): a notice says what it could not do.
 void CommandBar::RunUserCommand(const Row& row) {
   auto* browser = browser_.get();
   if (!browser) return;
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(row.user_id);
   auto* active = browser->GetTabStripModel()->GetActiveTab();
-  const CommandEntryRun run = PlanCommandEntryRun(entry, row.runnable, row.user_text, active ? PageURL(active) : GURL());
+  CommandPlanFacts facts;
+  facts.title = active ? active->GetContents()->GetTitle() : std::u16string();
+  facts.off_the_record = browser->GetProfile()->IsOffTheRecord();
+  facts.entries = &CommandFileEntries::Get().entries();
+  const CommandEntryRun run = PlanCommandEntryRun(entry, row.runnable, row.user_text, active ? PageURL(active) : GURL(), facts);
   switch (run.kind) {
     case CommandEntryRun::Kind::kNothing:
       if (entry && row.runnable) CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
@@ -2905,6 +3000,23 @@ void CommandBar::RunUserCommand(const Row& row) {
       return;
     case CommandEntryRun::Kind::kOpen:
       break;
+    case CommandEntryRun::Kind::kPlaced:
+    case CommandEntryRun::Kind::kSteps:
+    case CommandEntryRun::Kind::kRun: {
+      // Copied before the bar closes: closing may take the row and the list it came from with it.
+      auto window = browser_;
+      config::CommandEntry chosen = *entry;
+      std::u16string typed = row.user_text;
+      const CommandBarDestination destination = Destination();
+      Close(/*committed=*/false);
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<BrowserWindowInterface> window, config::CommandEntry entry, std::u16string text, CommandBarDestination destination) {
+                           if (window && IsNormalWindow(window.get())) RunCommandEntry(window.get(), entry, text, destination);
+                         },
+                         window, std::move(chosen), std::move(typed), destination));
+      return;
+    }
   }
   AutocompleteMatch match;
   match.destination_url = run.url;
@@ -3307,14 +3419,210 @@ void AddSplitOnLeft(BrowserWindowInterface* browser) {
   if (IsNormalWindow(browser) && CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) OpenSplitPane(browser, /*left=*/true);
 }
 
+namespace {
+
+// What a command of commands.jsonc asks of one window (command_actions.h): the facts it fills a program with, the commands it runs, and the pages and paths it opens. A
+// host is made for each run and kept by it, so what it remembers is that run's.
+class WindowCommandHost final : public CommandActionsHost {
+ public:
+  explicit WindowCommandHost(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()), window_id_(reinterpret_cast<uintptr_t>(browser)) {}
+
+  uint64_t WindowId() const override { return window_id_; }
+
+  CommandWindowFacts Facts() const override {
+    CommandWindowFacts facts;
+    auto* browser = browser_.get();
+    facts.alive = browser && IsNormalWindow(browser);
+    if (!facts.alive) return facts;
+    facts.private_window = browser->GetProfile()->IsOffTheRecord();
+    if (auto* active = browser->GetTabStripModel()->GetActiveTab()) {
+      facts.page = PageURL(active);
+      facts.title = base::UTF16ToUTF8(active->GetContents()->GetTitle());
+    }
+    if (const base::DictValue* record = SpaceRecord(browser, ActiveSpace(browser))) {
+      if (const std::string* name = record->FindString("name")) facts.space = *name;
+    }
+    return facts;
+  }
+
+  const std::vector<config::CommandEntry>& Entries() const override { return CommandFileEntries::Get().entries(); }
+
+  config::CommandContext Places() const override { return CommandPlaces(browser_.get()); }
+
+  base::FilePath DeclaredIn() const override {
+    ConfigService* service = ConfigService::Get();
+    return service && !service->config_folder().empty() ? service->config_folder().AppendASCII(config::kCommandsFileName) : base::FilePath();
+  }
+
+  std::string ProgramsRefusal() const override { return config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed()); }
+
+  std::string RunCommand(const std::string& id) override {
+    auto* browser = browser_.get();
+    if (!browser || !IsNormalWindow(browser)) return "cannot run: the window is closed";
+    const std::optional<RegisteredTarget> target = RegisteredTargetOf(id);
+    if (!target) return "cannot be run by this version";
+    // What the window had before: a command that makes a tab (a split pane) is told apart from one that does not by what changed (FreshTab).
+    auto* model = browser->GetTabStripModel();
+    auto* active = model->GetActiveTab();
+    before_active_ = active ? active->GetWeakPtr() : nullptr;
+    before_count_ = model->count();
+    if (target->command == kSplitRightCommandBarCommand) {
+      if (!CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) return "is not available now";
+      OpenSplitPane(browser, target->left);
+    } else if (target->command == kWelcomeAction) {
+      ShowCrescentWelcome(browser);
+    } else if (target->command == kGuideAction) {
+      ShowCrescentGuide(browser);
+    } else {
+      if (!chrome::IsCommandEnabled(browser, target->command)) return "is not available now";
+      chrome::ExecuteCommand(browser, target->command);
+    }
+    return std::string();
+  }
+
+  void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) override {
+    auto* browser = browser_.get();
+    if (!browser || !IsNormalWindow(browser)) {
+      std::move(done).Run("the window is closed");
+      return;
+    }
+    if (request.path.empty()) {
+      std::move(done).Run(OpenPage(browser, request));
+      return;
+    }
+    // The system opens it, and it may take a while: the answer comes when it has.
+    const base::FilePath file = base::FilePath::FromUTF8Unsafe(request.path);
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&KindOfPath, file),
+                                                 base::BindOnce(&WindowCommandHost::OpenKnownPath, browser_, file, std::move(done)));
+  }
+
+  uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override { return ScriptRunner::Get().Run(std::move(request), std::move(done)); }
+  void CancelProgram(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
+  void ShowNotice(const std::u16string& text) override {
+    if (browser_) ShowTextNotice(browser_.get(), text);
+  }
+
+ private:
+  enum class PathKind { kMissing, kFile, kFolder };
+
+  static PathKind KindOfPath(const base::FilePath& file) {
+    if (base::DirectoryExists(file)) return PathKind::kFolder;
+    return base::PathExists(file) ? PathKind::kFile : PathKind::kMissing;
+  }
+
+  static void OpenKnownPath(base::WeakPtr<BrowserWindowInterface> window, base::FilePath file, base::OnceCallback<void(std::string)> done, PathKind kind) {
+    if (!window) {
+      std::move(done).Run("the window is closed");
+      return;
+    }
+    if (kind == PathKind::kMissing) {
+      std::move(done).Run(file.AsUTF8Unsafe() + " is not there");
+      return;
+    }
+    platform_util::OpenItem(window->GetProfile(), file, kind == PathKind::kFolder ? platform_util::OPEN_FOLDER : platform_util::OPEN_FILE,
+                            base::BindOnce(
+                                [](base::OnceCallback<void(std::string)> done, platform_util::OpenOperationResult result) {
+                                  std::move(done).Run(result == platform_util::OPEN_SUCCEEDED ? std::string() : std::string("the system could not open it"));
+                                },
+                                std::move(done)));
+  }
+
+  // Shows the Space the entry names (by its name, as a link's Space is named) so the page opens in it; empty when it does, else why not.
+  std::string ShowSpaceNamed(BrowserWindowInterface* browser, const std::string& name) const {
+    if (!CanUseSpaces(browser)) return "this window has no Spaces";
+    const std::vector<config::SpaceName> spaces = SpaceNamesFromRegistry(browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref));
+    for (const config::SpaceName& space : spaces) {
+      if (space.name.empty() || !config::SameName(space.name, name)) continue;
+      if (space.id != ActiveSpace(browser) && !SwitchSpace(browser, space.id)) return "it could not switch to the Space " + name;
+      return std::string();
+    }
+    return "this Profile has no Space named " + name;
+  }
+
+  // The tab the last command of the run made, while it is still the active one and nothing has been shown in it: after split.create, the pane that waits for a page.
+  // Null when the last command made none (the active tab is the one it had, or the window has no more tabs than it had).
+  tabs::TabInterface* FreshTab(BrowserWindowInterface* browser) const {
+    auto* model = browser->GetTabStripModel();
+    auto* active = model->GetActiveTab();
+    if (!active || active == before_active_.get() || model->count() <= before_count_) return nullptr;
+    return active->GetContents()->GetController().GetEntryCount() <= 1 ? active : nullptr;
+  }
+
+  std::string OpenPage(BrowserWindowInterface* browser, const CommandOpenRequest& request) {
+    if (!request.space.empty()) {
+      const std::string problem = ShowSpaceNamed(browser, request.space);
+      if (!problem.empty()) return problem;
+    }
+    // The pane a command made waits for its page: the page goes there, and not into a second tab.
+    if (request.after_command && request.in == config::OpenIn::kTab) {
+      if (tabs::TabInterface* fresh = FreshTab(browser)) {
+        NavigateParams params(browser, request.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+        params.disposition = WindowOpenDisposition::kCurrentTab;
+        params.source_contents = fresh->GetContents();
+        params.tabstrip_add_types = AddTabTypes::ADD_ACTIVE;
+        ::Navigate(&params);
+        fresh->GetContents()->Focus();
+        return std::string();
+      }
+    }
+    CommandBarDestination destination = request.in_set ? CommandBarDestination::kNewTab : request.destination;
+    switch (request.in) {
+      case config::OpenIn::kWindow: {
+        // A new window of the Profile starts with the Profile's pins, as Cmd+N does.
+        RequestWindowPins(browser->GetProfile());
+        NavigateParams params(browser->GetProfile(), request.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+        params.disposition = WindowOpenDisposition::kNewWindow;
+        ::Navigate(&params);
+        return std::string();
+      }
+      case config::OpenIn::kSplit:
+        return OpenInSplitView(browser, request.url) ? std::string() : std::string("a split cannot be made here: the tab is pinned or already split");
+      case config::OpenIn::kBackground:
+        destination = CommandBarDestination::kBackgroundTab;
+        break;
+      case config::OpenIn::kTab:
+        break;
+    }
+    if (destination == CommandBarDestination::kSplitView) {
+      if (OpenInSplitView(browser, request.url)) return std::string();
+      destination = CommandBarDestination::kNewTab;
+    }
+    auto* active = browser->GetTabStripModel()->GetActiveTab();
+    NavigateParams params(browser, request.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    // Over a Space's empty state the page opens there, as from the bar.
+    const bool over_filler = destination == CommandBarDestination::kDefault && active && IsSpaceFiller(active);
+    params.disposition = over_filler                                          ? WindowOpenDisposition::kCurrentTab
+                         : destination == CommandBarDestination::kBackgroundTab ? WindowOpenDisposition::kNewBackgroundTab
+                                                                              : WindowOpenDisposition::kNewForegroundTab;
+    params.tabstrip_add_types = AddTabTypes::ADD_ACTIVE;
+    ::Navigate(&params);
+    return std::string();
+  }
+
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  uint64_t window_id_ = 0;
+  base::WeakPtr<tabs::TabInterface> before_active_;
+  int before_count_ = 0;
+};
+
+}  // namespace
+
+std::string RunCommandEntry(BrowserWindowInterface* browser, const config::CommandEntry& entry, std::u16string_view text, CommandBarDestination destination) {
+  if (!IsNormalWindow(browser)) return "the window is closed";
+  CommandRunRequest request;
+  request.entry = entry;
+  request.text = std::u16string(text);
+  request.destination = destination;
+  return CommandActions::Get().Run(std::make_shared<WindowCommandHost>(browser), std::move(request));
+}
+
 void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id) {
   if (!IsNormalWindow(browser)) return;
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);
   if (!entry) return;
-  // An entry the browser does not run (only a url entry is run for now) does nothing at all, and the bar is left as it is: a key can reach it only after the file
-  // changed under a key that was bound to something else, and closing the bar or opening one for it would be a change the person did not ask for.
-  if (!config::CommandRunsInBrowser(*entry)) {
-    CommandFileEntries::Get().LogRefusedOnce(entry->id, "this version does not run an open, steps or run entry");
+  // A private or guest window does not hand the page's address, host or title on: the key says so, as the bar's own row would not have been there.
+  if (browser->GetProfile()->IsOffTheRecord() && config::CommandUsesPageText(*entry, CommandFileEntries::Get().entries())) {
+    ShowTextNotice(browser, base::UTF8ToUTF16(CommandNotOfferedText(entry->title)));
     return;
   }
   auto* host = HostFor(browser, true);
@@ -3329,10 +3637,24 @@ void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id)
     host->Open(Mode::kNewTab, {}, plan.prefill, /*pasted=*/true, plan.bound_id, plan.bound_word);
     return;
   }
-  const CommandEntryRun run = PlanCommandEntryRun(entry, /*runnable=*/true, {}, page);
-  if (run.kind != CommandEntryRun::Kind::kOpen) {
-    CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
-    return;
+  CommandPlanFacts facts;
+  facts.title = active ? active->GetContents()->GetTitle() : std::u16string();
+  facts.off_the_record = browser->GetProfile()->IsOffTheRecord();
+  facts.entries = &CommandFileEntries::Get().entries();
+  const CommandEntryRun run = PlanCommandEntryRun(entry, /*runnable=*/true, {}, page, facts);
+  switch (run.kind) {
+    case CommandEntryRun::Kind::kNothing:
+    case CommandEntryRun::Kind::kRebuild:
+      CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
+      return;
+    case CommandEntryRun::Kind::kPlaced:
+    case CommandEntryRun::Kind::kSteps:
+    case CommandEntryRun::Kind::kRun:
+      // A key has no bar to wait for: it runs now, and a notice says what it could not do.
+      RunCommandEntry(browser, *entry, {}, CommandBarDestination::kDefault);
+      return;
+    case CommandEntryRun::Kind::kOpen:
+      break;
   }
   NavigateParams params(browser, run.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   // Over a Space's empty state the page opens there, as from the bar.

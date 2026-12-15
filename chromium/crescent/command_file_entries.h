@@ -14,6 +14,10 @@
 // it is then. If the entry is not offered for it, or the finished address is not a valid http(s) address, the entry does nothing (the bar stays as it was) and the reason is
 // logged once.
 //
+// The other kinds (`open`, `steps` and `run`) are rows of the bar too: the bar finds them like a url entry, says "Command" next to them and the key their keybindings.toml
+// line gives them, and runs them through command_actions.h. A row that cannot run now says why after its title ("Add Page to Notes: turn on Run my programs"; CommandEntryWaitText).
+// A private or guest window does not offer an entry that would hand the page's address, host or title to a program or another page (config::CommandUsesPageText).
+//
 // The matching, filling and what the bar offers and runs (CommandBarEntryRows, PlanCommandEntryRun) are pure (tested in commands_file_smoke); everything else runs on the UI
 // thread. The entries are checked once, on the config service's file sequence (ConfigService::commands_resolved); nothing here checks them again.
 #ifndef CRESCENT_COMMAND_FILE_ENTRIES_H_
@@ -21,15 +25,18 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/sequence_checker.h"
 #include "base/strings/escape.h"
@@ -42,6 +49,8 @@
 #include "crescent/menu_bar.h"
 #include "url/gurl.h"
 #include <native/core/config/commands_map.h>
+#include <native/core/config/program_rules.h>
+#include <native/core/config/templates.h>
 
 namespace crescent {
 
@@ -97,14 +106,62 @@ inline GURL FillCommandEntryURL(const config::CommandEntry& entry, std::u16strin
   return url;
 }
 
+// The address an `open` page opens: its url with {query}, {url}, {host} and {title} filled in, each one escaped as a query component. The same rules as FillCommandEntryURL,
+// checked when it runs: Empty (and *problem says why) unless the page the entry needs is there and the result is a valid http or https address with a host (the host of the
+// template is literal, so a placeholder can only fill the path, the query or the fragment). `title` is the tab's title: text the page chose, and an empty one is a value.
+inline GURL FillOpenSpecURL(const config::OpenSpec& open, std::u16string_view text, const GURL& tab_page, std::u16string_view title, std::string* problem = nullptr) {
+  const auto fail = [&](const char* why) {
+    if (problem) *problem = why;
+    return GURL();
+  };
+  const GURL page = CommandPageURL(tab_page);
+  if (open.uses_query && text.empty()) return fail("it needs text after its alias");
+  if (open.uses_page && !page.is_valid()) return fail("it needs the tab to show a web page");
+  config::TemplateValues values;
+  values.query = EscapeCommandText(text);
+  if (page.is_valid()) {
+    values.url = base::EscapeQueryParamValue(CommandPageAddress(page), false);
+    values.host = base::EscapeQueryParamValue(page.host(), false);
+  }
+  values.title = EscapeCommandText(title);
+  const GURL url(config::FillTemplate(open.url, values));
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return fail("the address it makes is not a valid web address");
+  return url;
+}
+
+// Whether the entry is offered in this window: for this page (CommandEntryOffered) and, in a private or guest window, only when it does not hand the page's text on.
+inline bool CommandOfferedHere(const config::CommandEntry& entry, const std::vector<config::CommandEntry>& entries, const GURL& page, bool off_the_record) {
+  return CommandEntryOffered(entry, page) && !(off_the_record && config::CommandUsesPageText(entry, entries));
+}
+
+// Why an entry cannot run now, as the words that follow its title in a row ("turn on Run my programs"), or empty when it can. `programs_refusal` is
+// config::ProgramStartRefusal (empty when programs can run); `places` is what the browser fills a path with (CommandContext), and CommandPlaceProblem judges the entry's
+// places by it.
+inline std::string CommandEntryWaitText(const config::CommandEntry& entry, const std::vector<config::CommandEntry>& entries, const std::string& programs_refusal,
+                                        const config::CommandContext& places) {
+  if (!programs_refusal.empty() && config::CommandRunsProgram(entry, entries)) {
+    return programs_refusal == config::kProgramsSwitchMessage ? std::string("turn on Run my programs") : programs_refusal;
+  }
+  return config::CommandPlaceProblem(entry, entries, places);
+}
+
 // One entry found by what was typed.
 struct CommandEntryMatch {
   std::string id;
   std::u16string title;  // what the row shows: the entry's title, or "<title>: <text>" for a template that has text, or "<title>: type what to search"
   std::u16string text;   // a template's typed text (after the alias), trimmed; empty when there is none
-  bool runnable = true;  // false: a template with no text yet; Return does nothing
+  bool runnable = true;  // false: a template with no text yet, or an entry that cannot run now (`waits`); Return does nothing
   bool is_template = false;  // the entry's URL has {query}
+  std::string waits;     // why the entry cannot run now ("turn on Run my programs"); empty when it can. The title then ends with it
   int score = 0;
+};
+
+// What the matching asks of the window besides the typed text.
+struct CommandMatchOptions {
+  // A private or guest window: an entry that would hand the page's address, host or title on is not offered (CommandOfferedHere).
+  bool off_the_record = false;
+  // Why an entry cannot run now, or empty (CommandEntryWaitText). Not set: every offered entry can.
+  std::function<std::string(const config::CommandEntry&)> wait_text;
 };
 
 // How well the first word typed finds an entry by one of its aliases (both folded): the word is the alias, or the start of one that has at least 3 letters; anything
@@ -117,7 +174,7 @@ inline int CommandEntryAliasScore(std::u16string_view word, std::u16string_view 
 
 // Whether any entry has this word (as typed, any case) as an alias. An alias in the person's file wins over a search engine's keyword with the same text, so the bar does
 // not enter keyword mode for it. It does not matter where the entry is offered: the word means the entry everywhere. An entry the browser does not run
-// (config::CommandRunsInBrowser: only a url entry for now) has no alias here: the bar offers nothing for it, so its word must not take a search engine's keyword away.
+// (config::CommandRunsInBrowser: every kind runs now) has no alias here; the check stays so that one place says what the browser runs.
 // An alias that menus.toml gives an entry counts as the entry's own, and so does the alias of an entry that menus.toml hides: hidden takes an entry out of search and lists,
 // and its alias followed by a space still selects it, so the word still means the entry.
 inline bool CommandEntriesHaveAlias(const std::vector<config::CommandEntry>& entries, std::u16string_view word, const config::MenusResolved* menus = nullptr) {
@@ -175,13 +232,14 @@ inline constexpr int kCommandBarBoundEntryScore = std::numeric_limits<int>::max(
 
 // The entries the bar offers for `typed` (the field's text as typed, not folded) on `page`, in file order, each with the score the bar ranks it by. `list_all` (the @actions
 // scope with nothing typed) offers every entry that is offered for the page, unranked. Nothing matches an empty `typed` otherwise. An entry the browser does not run
-// (config::CommandRunsInBrowser: only a url entry for now) is never offered, by title, by alias or in @actions: Return on it could do nothing. `menus` (menus.toml) can
+// (config::CommandRunsInBrowser: every kind runs now) is never offered, by title, by alias or in @actions. `menus` (menus.toml) can
 // give an entry a new title, which the row then shows and which finds it with its own title, and more aliases. With `hidden = true` the entry is out of title search, of
 // @actions and of every list, and is still selected by its alias and a space (CommandEntrySelectors) and by its key: a key bound to a hidden search entry opens the bar with
 // its word and a space typed, and that finds it. `bound_id` (CommandEntryBoundTo; empty: none) is the entry a key opened the bar for: its row has kCommandBarBoundEntryScore,
 // which leads every other row of the bar, those of this list and the bar's own, even a template that waits for text.
 inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, bool list_all,
-                                                           const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view()) {
+                                                           const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view(),
+                                                           const CommandMatchOptions& options = CommandMatchOptions()) {
   std::vector<CommandEntryMatch> found;
   std::u16string trimmed;
   base::TrimWhitespace(typed, base::TRIM_ALL, &trimmed);
@@ -203,7 +261,7 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
   // The entry a key opened the bar for leads: whatever else the word finds, and whatever else the bar lists.
   const auto led = [bound_id](const config::CommandEntry& entry, int score) { return !bound_id.empty() && entry.id == bound_id ? kCommandBarBoundEntryScore : score; };
   for (const config::CommandEntry& entry : entries) {
-    if (!config::CommandRunsInBrowser(entry) || !CommandEntryOffered(entry, page)) continue;
+    if (!config::CommandRunsInBrowser(entry) || !CommandOfferedHere(entry, entries, page, options.off_the_record)) continue;
     const config::MenuNode* over = MenuOverride(menus, entry.id);
     const std::u16string own_title = base::UTF8ToUTF16(entry.title);
     const std::u16string title = MenuShownName(over, own_title);
@@ -213,6 +271,14 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
     match.runnable = !entry.uses_query;
     match.is_template = entry.uses_query;
     if (entry.uses_query) match.title = title + u": " + kUserCommandNeedsText;
+    // An entry that cannot run now says why after its title, in place of what a template says about its text, and never leads the list (but the one a key was bound to does).
+    const std::string waits = options.wait_text ? options.wait_text(entry) : std::string();
+    const auto settle = [&waits, &title](CommandEntryMatch& row) {
+      if (waits.empty()) return;
+      row.runnable = false;
+      row.waits = waits;
+      row.title = title + u": " + base::UTF8ToUTF16(waits);
+    };
     if (MenuHides(over)) {
       // Out of title search, @actions and every list: only its alias and a space select it.
       if (lead_word.empty()) continue;
@@ -225,11 +291,14 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
         match.title = title + u": " + lead_rest;
         match.score = kCommandBarNameStartScore + 100;
       }
+      settle(match);
+      if (!match.runnable) match.score = std::min(match.score, kCommandBarAliasScore);
       match.score = led(entry, match.score);
       found.push_back(std::move(match));
       continue;
     }
     if (query.empty()) {
+      settle(match);
       found.push_back(std::move(match));  // @actions, nothing typed: every entry, in file order
       continue;
     }
@@ -244,7 +313,8 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
         match.text = rest;
         match.runnable = true;
         match.title = title + u": " + rest;
-        match.score = led(entry, kCommandBarNameStartScore + 100);
+        settle(match);
+        match.score = led(entry, match.runnable ? kCommandBarNameStartScore + 100 : kCommandBarAliasScore);
         found.push_back(std::move(match));
         continue;
       }
@@ -260,6 +330,7 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
     if (!score) continue;
     // A row that cannot run (a template with no text yet) never leads: typing its exact title and Return still searches for it. The one a key was bound to does: the key
     // opened the bar to type its text, and Return with none does nothing (led, below).
+    settle(match);
     if (!match.runnable) score = std::min(score, kCommandBarAliasScore);
     match.score = led(entry, score);
     found.push_back(std::move(match));
@@ -269,14 +340,21 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
 
 // The row of one entry listed whole, as a row of a group in menus.toml shows it: nothing is typed, so a template says what to type and runs nothing. None when the
 // browser does not run the entry (config::CommandRunsInBrowser) or it is not offered for this tab's page.
-inline std::optional<CommandEntryMatch> CommandEntryListRow(const config::CommandEntry& entry, const GURL& tab_page) {
-  if (!config::CommandRunsInBrowser(entry) || !CommandEntryOffered(entry, CommandPageURL(tab_page))) return std::nullopt;
+inline std::optional<CommandEntryMatch> CommandEntryListRow(const config::CommandEntry& entry, const GURL& tab_page, const std::vector<config::CommandEntry>& entries = {},
+                                                            const CommandMatchOptions& options = CommandMatchOptions()) {
+  if (!config::CommandRunsInBrowser(entry) || !CommandOfferedHere(entry, entries, CommandPageURL(tab_page), options.off_the_record)) return std::nullopt;
   CommandEntryMatch match;
   match.id = entry.id;
   match.title = base::UTF8ToUTF16(entry.title);
   match.runnable = !entry.uses_query;
   match.is_template = entry.uses_query;
   if (entry.uses_query) match.title += u": " + std::u16string(kUserCommandNeedsText);
+  const std::string waits = options.wait_text ? options.wait_text(entry) : std::string();
+  if (!waits.empty()) {
+    match.runnable = false;
+    match.waits = waits;
+    match.title = base::UTF8ToUTF16(entry.title) + u": " + base::UTF8ToUTF16(waits);
+  }
   return match;
 }
 
@@ -305,39 +383,79 @@ inline CommandEntryKeyPlan PlanCommandEntryKey(const config::CommandEntry& entry
 // What the bar knows about itself when it lists entries (command_bar.cc fills it in; everything it decides is here, so the smoke can test it).
 struct CommandBarEntryContext {
   bool pane = false;            // a split pane's bar (the new pane and the neighbour's): it has no place for a new tab, so it offers no entry
-  bool off_the_record = false;  // a private window: it offers the entries as it offers Crescent's own actions
+  bool off_the_record = false;  // a private or guest window: it offers every entry that does not hand the page's address, host or title on (CommandOfferedHere)
   bool actions_scope = false;   // the @actions scope: with nothing typed it lists every entry that is offered here
 };
 
 // The rows of entries the bar shows for the text typed in its field, on the tab showing `tab_page` (any address; CommandPageURL is applied).
 inline std::vector<CommandEntryMatch> CommandBarEntryRows(const std::vector<config::CommandEntry>& entries, const CommandBarEntryContext& context, std::u16string_view typed,
-                                                           const GURL& tab_page, const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view()) {
+                                                           const GURL& tab_page, const config::MenusResolved* menus = nullptr, std::string_view bound_id = std::string_view(),
+                                                           std::function<std::string(const config::CommandEntry&)> wait_text = nullptr) {
   if (context.pane || entries.empty()) return {};
-  return MatchCommandEntries(entries, typed, CommandPageURL(tab_page), context.actions_scope && CommandBarFold(typed).empty(), menus, bound_id);
+  CommandMatchOptions options;
+  options.off_the_record = context.off_the_record;
+  options.wait_text = std::move(wait_text);
+  return MatchCommandEntries(entries, typed, CommandPageURL(tab_page), context.actions_scope && CommandBarFold(typed).empty(), menus, bound_id, options);
 }
 
-// What Return does on a row of an entry. kNothing: the row cannot run (a template with no text), or the address does not come out valid, or the entry is not offered for
-// this tab any more (its sites, or the web page it needs: the guard is checked again now, whatever the bar showed when the row was found); `problem` says why in the last
-// two cases. kRebuild: the entry is gone (the file changed while the bar was open): nothing runs and the list is made again. kOpen: open `url`.
+// What Return does on a row of an entry. kNothing: the row cannot run (a template with no text, or an entry that waits: `waits`), or the address does not come out valid, or
+// the entry is not offered for this tab any more (its sites, or the web page it needs: the guard is checked again now, whatever the bar showed when the row was found), or
+// this is a private window and the entry would hand the page's text on; `problem` says why in the last three cases. kRebuild: the entry is gone (the file changed while the bar
+// was open): nothing runs and the list is made again. kOpen: open `url` the way a typed page opens (a `url` entry, and an `open` entry that names no place to open it in).
+// kPlaced: an `open` entry that names `in`, a Space or a path: command_actions.h runs it. kSteps and kRun: command_actions.h runs the chain or the program; whatever it
+// refuses there it says in a notice.
 struct CommandEntryRun {
-  enum class Kind { kNothing, kRebuild, kOpen };
+  enum class Kind { kNothing, kRebuild, kOpen, kPlaced, kSteps, kRun };
   Kind kind = Kind::kNothing;
   GURL url;
   std::string problem;
 };
-inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bool runnable, std::u16string_view text, const GURL& tab_page) {
+
+// What the plan needs to know of the window besides the tab's address.
+struct CommandPlanFacts {
+  std::u16string title;        // the tab's title, for {title}
+  bool off_the_record = false;  // a private or guest window
+  raw_ptr<const std::vector<config::CommandEntry>> entries = nullptr;  // the list a step's entry is looked up in
+};
+inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bool runnable, std::u16string_view text, const GURL& tab_page,
+                                           const CommandPlanFacts& facts = CommandPlanFacts()) {
   CommandEntryRun run;
   if (!runnable) return run;
   if (!entry) {
     run.kind = CommandEntryRun::Kind::kRebuild;
     return run;
   }
-  if (!config::CommandRunsInBrowser(*entry)) {
-    run.problem = "this version does not run an open, steps or run entry";
+  const std::vector<config::CommandEntry> none;
+  if (facts.off_the_record && config::CommandUsesPageText(*entry, facts.entries ? *facts.entries : none)) {
+    run.problem = "it is not offered in a private window";
     return run;
   }
-  run.url = FillCommandEntryURL(*entry, text, tab_page, &run.problem);
-  if (run.url.is_valid()) run.kind = CommandEntryRun::Kind::kOpen;
+  switch (entry->kind) {
+    case config::CommandKind::kUrl:
+      run.url = FillCommandEntryURL(*entry, text, tab_page, &run.problem);
+      if (run.url.is_valid()) run.kind = CommandEntryRun::Kind::kOpen;
+      break;
+    case config::CommandKind::kOpen: {
+      if (!entry->open.path.empty() || entry->open.in_set || !entry->open.space.empty()) {
+        run.kind = CommandEntryRun::Kind::kPlaced;
+        break;
+      }
+      if (!CommandEntryOffered(*entry, CommandPageURL(tab_page))) {
+        run.problem = entry->uses_page && !CommandPageURL(tab_page).is_valid() ? "it needs the tab to show a web page"
+                                                                               : "it is only offered on its own sites, and this page is not one of them";
+        break;
+      }
+      run.url = FillOpenSpecURL(entry->open, text, tab_page, facts.title, &run.problem);
+      if (run.url.is_valid()) run.kind = CommandEntryRun::Kind::kOpen;
+      break;
+    }
+    case config::CommandKind::kSteps:
+      run.kind = CommandEntryRun::Kind::kSteps;
+      break;
+    case config::CommandKind::kRun:
+      run.kind = CommandEntryRun::Kind::kRun;
+      break;
+  }
   return run;
 }
 
@@ -368,6 +486,11 @@ class CommandFileEntries : public ConfigObserver {
   // Logs, once for each id, why an entry did nothing. A later change of the file makes it say so again.
   void LogRefusedOnce(const std::string& id, const std::string& problem);
 
+  // Tells the config service the programs the entries declare (each `run` entry, and each `run` step of a chain), kind "command", for config-status.json: what program each is,
+  // where it resolves, and why it does not run now (the platform, the Run my programs switch, or what the disk says: CheckProgram). The disk is looked at on a pool thread and
+  // the list is handed over when that is done; a later call makes an earlier one's answer stale. Called when the entries or local/paths.toml change and when the switch does.
+  void DeclarePrograms();
+
   // ConfigObserver
   void OnConfigFileChanged(const std::string& file, const config::Value& merged, const config::FileStatus& status) override;
 
@@ -379,13 +502,17 @@ class CommandFileEntries : public ConfigObserver {
   // Returns whether the entries or their warnings are different from before.
   bool Apply(const config::CommandsResolved& resolved);
 
+  void Declared(uint64_t generation, std::vector<config::ProgramEntry> programs);
+
   raw_ptr<ConfigService> service_ = nullptr;
+  uint64_t declare_generation_ = 0;
   std::vector<config::CommandEntry> entries_;
   std::vector<std::string> warnings_;
   size_t more_warnings_ = 0;
   std::vector<std::string> logged_;
   base::RepeatingClosureList subscribers_;
   SEQUENCE_CHECKER(sequence_checker_);
+  base::WeakPtrFactory<CommandFileEntries> weak_{this};
 };
 
 }  // namespace crescent

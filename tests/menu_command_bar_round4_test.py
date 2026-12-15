@@ -32,7 +32,8 @@ class BoundEntryLeadsTheListTest(unittest.TestCase):
         # one is not.
         self.assertRegex(match, r"if \(!match\.runnable\) score = std::min\(score, kCommandBarAliasScore\);\s*match\.score = led\(entry, score\);")
         self.assertRegex(match, r"match\.score = led\(entry, match\.score\);\s*found\.push_back")
-        self.assertRegex(match, r"match\.score = led\(entry, kCommandBarNameStartScore \+ 100\);\s*found\.push_back")
+        # The typed alias with text is the template being used; an entry that waits (programs off, a place missing) is capped below the alias score, like a template with no text.
+        self.assertRegex(match, r"match\.score = led\(entry, match\.runnable \? kCommandBarNameStartScore \+ 100 : kCommandBarAliasScore\);\s*found\.push_back")
 
     def test_autocomplete_never_reaches_the_bound_score(self):
         # A suggestion may score INT_MAX, and the merge keeps the first of a tie (autocomplete comes before the actions): its score stops one below.

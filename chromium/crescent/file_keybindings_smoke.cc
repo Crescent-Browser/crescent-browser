@@ -261,8 +261,9 @@ void Run() {
   service.reset();
 }
 
-// An open, steps or run entry is read and checked but not run yet (browser PR 3.4): a key that names one binds nothing, and the status says so. A url entry's key still works.
-void OnlyAUrlEntryIsBound() {
+// A key can name any entry of commands.jsonc: a page, an open, a chain or a program. Each key is bound and goes down the command path, and running it hands the entry's id to
+// the browser, which runs it (command_actions.h: RunCommandFileEntry).
+void EveryKindOfEntryIsBound() {
   World world;
   TestingPrefServiceSimple prefs;
   prefs.registry()->RegisterDictionaryPref(crescent::kShortcutOverrides);
@@ -292,20 +293,27 @@ void OnlyAUrlEntryIsBound() {
   }
   Check(resolved->warnings.empty(), "…and nothing is said against any of them");
   Check(resolved->entries[2].id == "user.chain" && resolved->entries[2].kind == config::CommandKind::kSteps && resolved->entries[2].steps.size() == 2 &&
-            resolved->entries[2].steps[1].kind == config::StepKind::kWait && resolved->entries[2].steps[1].wait_ms == 100 && !config::CommandRunsInBrowser(resolved->entries[2]),
-        "…the chain was accepted whole, and the browser does not run it");
-  Check(WaitUntil([&] { return !crescent::ActiveFileKeymap().targets.empty(); }), "the file is read and applied");
+            resolved->entries[2].steps[1].kind == config::StepKind::kWait && resolved->entries[2].steps[1].wait_ms == 100 && config::CommandRunsInBrowser(resolved->entries[2]),
+        "…the chain was accepted whole, and the browser runs it");
+  Check(WaitUntil([&] { return crescent::ActiveFileKeymap().targets.size() == 4; }), "the file is read and applied: all four keys are bound");
   const crescent::FileKeymap keymap = crescent::ActiveFileKeymap();
-  Check(keymap.targets.size() == 1 && keymap.keys.size() == 1, "only the url entry's key is bound");
-  const auto bound = crescent::ResolveBoundShortcut(&prefs, Key("Mod+Alt+Shift+4"), std::nullopt);
-  Check(bound.command && crescent::IsKeybindingTargetId(*bound.command), "the url entry's key goes down the command path");
-  for (const char* chord : {"Mod+Alt+Shift+5", "Mod+Alt+Shift+6", "Mod+Alt+Shift+7"}) {
-    const auto not_run = crescent::ResolveBoundShortcut(&prefs, Key(chord), std::nullopt);
-    Check(!not_run.command && !not_run.customized, std::string(chord) + ": a key that names an open, steps or run entry runs nothing and takes nothing over");
+  Check(keymap.targets.size() == 4 && keymap.keys.size() == 4, "every key that names an entry is bound");
+  std::vector<std::string> ran;
+  crescent::KeybindingTargetActions actions;
+  actions.entry = base::BindLambdaForTesting([&](const std::string& id) { ran.push_back(id); });
+  struct BoundKey {
+    const char* chord;
+    const char* id;
+  };
+  const std::vector<BoundKey> bound_keys = {{"Mod+Alt+Shift+4", "user.board"}, {"Mod+Alt+Shift+5", "user.note"}, {"Mod+Alt+Shift+6", "user.chain"}, {"Mod+Alt+Shift+7", "user.opener"}};
+  for (const BoundKey& key : bound_keys) {
+    const auto bound = crescent::ResolveBoundShortcut(&prefs, Key(key.chord), std::nullopt);
+    Check(bound.command && crescent::IsKeybindingTargetId(*bound.command), std::string(key.chord) + ": the key goes down the command path");
+    ran.clear();
+    Check(bound.command && crescent::DispatchKeybindingTarget(*bound.command, actions) && ran == std::vector<std::string>{key.id}, std::string(key.chord) + ": and runs the entry " + key.id);
   }
-  Check(WaitUntil([&] { return world.Status().find("is not a url entry") != std::string::npos; }), "config-status.json says that the entry is not run by a key yet");
-  Check(world.Status().find("user.note") != std::string::npos && world.Status().find("user.chain") != std::string::npos && world.Status().find("user.opener") != std::string::npos, "…for each of the three");
-  Check(world.Status().find("has no entry") == std::string::npos, "…and not as an entry that does not exist");
+  // The keys were resolved against these entries, so the file has nothing to say about them: the old "is not a url entry" is gone.
+  Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("has no entry") == std::string::npos, "config-status.json does not say that an entry is not run by a key, or that it does not exist");
   service.reset();
 }
 
@@ -1266,7 +1274,7 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment task_environment;
   KeyNames();
   Run();
-  OnlyAUrlEntryIsBound();
+  EveryKindOfEntryIsBound();
   SettingsPage();
   Move();
   MoveBeforeAChange();

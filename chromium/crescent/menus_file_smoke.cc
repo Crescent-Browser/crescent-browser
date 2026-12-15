@@ -753,16 +753,17 @@ void TheServiceFollowsTheFile() {
   Attached attached(w.Options());
   Check(attached.Status() && attached.Status()->state == config::FileState::kOk, "menus.toml is read");
   Check(WaitUntil([&] { return !Menus().nodes.empty(); }), "the menus arrive");
-  // The service resolves the file once, on its own sequence, with the entries of commands.jsonc: user.later is no entry here, so that row is refused.
-  const config::MenusResolved expected = Resolve(kMenus, {"user.jira"}, {"user.standup"});
+  // The service resolves the file once, on its own sequence, with the entries of commands.jsonc: user.later is no entry here, so that row is refused. The browser runs every
+  // kind of entry, so the steps entry's row runs too.
+  const config::MenusResolved expected = Resolve(kMenus, {"user.jira", "user.standup"}, {});
   Check(Menus() == expected, "the menus are what the core resolves from the file and the entries");
   Check(NodeIds(Menus()) == "work work.ci work.ci.rerun work.jira work.standup play secret tab.archive site.toggle_blocking", "the nodes, depth first, in their order, then the overrides: " + NodeIds(Menus()));
   const config::MenuNode* standup = Menus().Find("work.standup");
-  Check(standup != nullptr && !standup->runs, "a steps entry is kept and the browser does not run it yet");
+  Check(standup != nullptr && standup->runs, "a steps entry is kept and the browser runs it");
   EntryWorld entry_world;
-  Check(RowIds(crescent::MenuGroupRows(Menus(), "work", u"", entry_world)) == "work.ci work.jira", "the bar lists the row of a url entry, not the steps entry and not the row that is no entry");
+  Check(RowIds(crescent::MenuGroupRows(Menus(), "work", u"", entry_world)) == "work.ci work.jira work.standup", "the bar lists the row of a url entry and the steps entry's, not the row that is no entry: " + RowIds(crescent::MenuGroupRows(Menus(), "work", u"", entry_world)));
   Check(MenuFileEntries::Get().OverrideOf("tab.archive") != nullptr && MenuFileEntries::Get().OverrideOf("tab.archive")->title == "Done", "OverrideOf answers from the same menus");
-  // Two warnings: user.later is no command or entry, user.standup is an entry the browser does not run yet.
+  // One warning: user.later is no command or entry.
   Check(Has(Menus().warnings, "menu.work.later: command \"user.later\" is not a command or an entry of commands.jsonc"), "the row that names nothing is refused: " + (Menus().warnings.empty() ? std::string() : Menus().warnings[0]));
   Check(attached.Status()->warnings == Menus().warnings, "the service's status has the same warnings");
 }
@@ -827,14 +828,18 @@ void ACommandsChangeMovesTheRows() {
   Check(NodeIds(Menus()) == "work work.board" && Menus().Find("work.board") && Menus().Find("work.board")->runs && Menus().warnings.empty(), "…with no warning left");
   Check(WaitUntil([&] { return attached.Status()->warnings.empty(); }), "the service's status has none either");
 
-  // The same entry as a steps entry: kept, not run.
+  // The same entry as a steps entry: kept and run like any other, so its row runs and nothing is said against it.
   Write(w.Commands(), R"({"commands": [
     {"id": "user.base", "title": "Base", "url": "https://base.example/"},
     {"id": "user.jira", "title": "Jira Board", "steps": ["user.base", {"wait_ms": 100}]}]})");
-  Check(WaitUntil([&] { return Menus().Find("work.board") && !Menus().Find("work.board")->runs; }), "an entry the browser does not run keeps its row and the row stops running");
-  Check(Menus().warnings.size() == 1 && Menus().warnings[0].find("menu.work.board: user.jira is an entry the browser does not run yet") == 0, "…with the reason");
+  Check(WaitUntil([&] {
+          const config::CommandEntry* entry = CommandFileEntries::Get().Find("user.jira");
+          return entry && entry->kind == config::CommandKind::kSteps;
+        }),
+        "the entry is a steps entry now");
+  Check(Menus().Find("work.board") && Menus().Find("work.board")->runs && Menus().warnings.empty(), "…and its row still runs, with no warning");
   EntryWorld entry_world;
-  Check(RowIds(crescent::MenuGroupRows(Menus(), "work", u"", entry_world)).empty(), "…and the bar lists nothing");
+  Check(RowIds(crescent::MenuGroupRows(Menus(), "work", u"", entry_world)) == "work.board", "…and the bar lists it");
 
   base::DeleteFile(w.Commands());
   Check(WaitUntil([&] { return Menus().nodes.size() == 1; }), "an entry that goes takes its row with it");
@@ -935,8 +940,7 @@ void ShippedDefaultSetsNothing() {
   Check(WaitUntil([&] { return Menus().nodes.size() == 6; }), "the examples in the shipped default's comments are six good nodes");
   // Groups and rows first, depth first, in the file's order; the overrides of commands after them (the order the core resolves them in).
   Check(NodeIds(Menus()) == "work work.ci work.ci.rerun work.standup tab.archive site.toggle_blocking", "…the ones it describes: " + NodeIds(Menus()));
-  Check(attached.Status()->warnings.size() == 1 && attached.Status()->warnings[0].find("menu.work.standup: user.standup is an entry the browser does not run yet") == 0,
-        "…and the only thing said is that the steps entry is not run yet");
+  Check(attached.Status()->warnings.empty(), "…and nothing is said against them: the steps entry is run like the page entry");
   // The comment tells what the file says it does: the words in it are the words of the checks.
   for (const char* phrase : {"at most 500 tables", "up to 4 levels", "Up to 3 more words", "hidden", "title", "aliases", "order", "steps", "[menu.tab.archive]", "menu bar"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);

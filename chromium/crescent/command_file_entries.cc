@@ -5,9 +5,65 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/environment.h"
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/task/thread_pool.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#include "build/build_config.h"
+#include "crescent/script_runner.h"
+#include <native/core/config/places.h>
+#include <native/core/config/program_rules.h>
+#include <native/core/config/program_status.h>
 
 namespace crescent {
+
+namespace {
+
+constexpr config::Os ThisOs() {
+#if BUILDFLAG(IS_MAC)
+  return config::Os::kMac;
+#elif BUILDFLAG(IS_WIN)
+  return config::Os::kWindows;
+#else
+  return config::Os::kLinux;
+#endif
+}
+
+struct DeclaredProgram {
+  std::string id;
+  std::string program;  // argv[0] as written
+};
+
+// The programs the entries declare, each once: a `run` entry, and each `run` step of a chain under the chain's id. A step that names a `run` entry runs that entry's program,
+// which is declared with the entry.
+std::vector<DeclaredProgram> DeclaredProgramsOf(const std::vector<config::CommandEntry>& entries) {
+  std::vector<DeclaredProgram> found;
+  const auto add = [&found](const std::string& id, const std::vector<std::string>& argv) {
+    if (argv.empty()) return;
+    const bool known = std::ranges::any_of(found, [&](const DeclaredProgram& have) { return have.id == id && have.program == argv.front(); });
+    if (!known) found.push_back({id, argv.front()});
+  };
+  for (const config::CommandEntry& entry : entries) {
+    if (entry.kind == config::CommandKind::kRun) add(entry.id, entry.argv);
+    if (entry.kind != config::CommandKind::kSteps) continue;
+    for (const config::CommandStep& step : entry.steps) {
+      if (step.kind == config::StepKind::kRun) add(entry.id, step.argv);
+    }
+  }
+  return found;
+}
+
+// Looks at the disk for each program: why it would not start, or empty. A pool thread.
+std::vector<std::string> LookAtPrograms(base::FilePath config_folder, base::FilePath declared_in, std::vector<std::string> programs) {
+  std::vector<std::string> skipped;
+  skipped.reserve(programs.size());
+  for (const std::string& program : programs) skipped.push_back(CheckProgram(config_folder, declared_in, program).skipped);
+  return skipped;
+}
+
+}  // namespace
 
 std::optional<std::string> NormalizeCommandSite(std::string_view text) { return NormalizeRouteSite(base::UTF8ToUTF16(text)); }
 
@@ -32,6 +88,7 @@ void CommandFileEntries::Attach(ConfigService* service) {
   if (const config::CommandsResolved* resolved = service->commands_resolved()) {
     if (Apply(*resolved)) subscribers_.Notify();
   }
+  DeclarePrograms();
 }
 
 void CommandFileEntries::Detach(ConfigService* service) {
@@ -49,6 +106,7 @@ void CommandFileEntries::ResetForTesting() {
   warnings_.clear();
   more_warnings_ = 0;
   logged_.clear();
+  ++declare_generation_;
   subscribers_.Notify();
 }
 
@@ -73,12 +131,75 @@ void CommandFileEntries::LogRefusedOnce(const std::string& id, const std::string
 
 void CommandFileEntries::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // local/paths.toml decides where a `{path:name}` program is, so a change of it changes what the programs resolve to.
+  if (file == config::kPathsFileName && service_) DeclarePrograms();
   if (file != config::kCommandsFileName || !service_) return;
   // The service resolved the file once, on its own sequence, before it told anyone. A file that does not parse keeps its last good entries (the service's value is
   // that); an edit that changes nothing tells nobody.
   if (const config::CommandsResolved* resolved = service_->commands_resolved()) {
-    if (Apply(*resolved)) subscribers_.Notify();
+    if (Apply(*resolved)) {
+      subscribers_.Notify();
+      DeclarePrograms();
+    }
   }
+}
+
+void CommandFileEntries::DeclarePrograms() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!service_) return;
+  const uint64_t generation = ++declare_generation_;
+  const std::vector<DeclaredProgram> declared = DeclaredProgramsOf(entries_);
+  if (declared.empty()) {
+    service_->SetDeclaredPrograms({});
+    return;
+  }
+  const base::FilePath folder = service_->config_folder();
+  config::PlaceInputs inputs;
+  inputs.os = ThisOs();
+  inputs.config_folder = folder.AsUTF8Unsafe();
+  if (auto home = base::Environment::Create()->GetVar("HOME")) inputs.home = *home;
+  if (const config::Value* merged = service_->merged(config::kPathsFileName)) inputs.paths = config::ResolvePaths(*merged, ThisOs()).paths;
+  std::vector<config::ProgramEntry> programs;
+  std::vector<std::string> names;
+  for (const DeclaredProgram& item : declared) {
+    config::ProgramEntry entry;
+    entry.kind = "command";
+    entry.id = item.id;
+    entry.file = config::kCommandsFileName;
+    entry.program = item.program;
+    const config::ResolvedPlace place = config::ResolvePlace(item.program, inputs, config::PlaceUse::kProgram);
+    if (place.ok) entry.resolved = place.path;
+    else entry.skipped = place.message.empty() ? std::string("the place it names is not on this computer") : place.message;
+    programs.push_back(std::move(entry));
+    names.push_back(item.program);
+  }
+  // The platform and the switch first, as the runner looks at them first: the disk is not looked at when they already say no.
+  const std::string refusal = config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed());
+  if (!refusal.empty() || !base::ThreadPoolInstance::Get()) {
+    for (config::ProgramEntry& entry : programs) {
+      if (entry.skipped.empty()) entry.skipped = refusal;
+    }
+    service_->SetDeclaredPrograms(std::move(programs));
+    return;
+  }
+  const base::FilePath declared_in = folder.AppendASCII(config::kCommandsFileName);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT}, base::BindOnce(&LookAtPrograms, folder, declared_in, std::move(names)),
+      base::BindOnce(
+          [](base::WeakPtr<CommandFileEntries> self, uint64_t generation, std::vector<config::ProgramEntry> programs, std::vector<std::string> skipped) {
+            if (!self) return;
+            for (size_t i = 0; i < programs.size() && i < skipped.size(); ++i) {
+              if (programs[i].skipped.empty()) programs[i].skipped = skipped[i];
+            }
+            self->Declared(generation, std::move(programs));
+          },
+          weak_.GetWeakPtr(), generation, std::move(programs)));
+}
+
+void CommandFileEntries::Declared(uint64_t generation, std::vector<config::ProgramEntry> programs) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (generation != declare_generation_ || !service_) return;  // a newer list is on its way, or the service has gone
+  service_->SetDeclaredPrograms(std::move(programs));
 }
 
 bool CommandFileEntries::Apply(const config::CommandsResolved& resolved) {
