@@ -23,7 +23,7 @@
 // late in the shutdown (ConfigService::StopBrowserService, its last step), sends KILL at once to every group that is still kept and reaps its leader. The TERM grace of a
 // quit is then however long the shutdown takes between Quit and that call, which is short: a program that needs time to clean up should not count on it.
 //
-// Nothing in the browser calls this yet but the smoke (PR 3.4 runs commands). The runner reports each run that started to the config service, which lists the programs
+// Commands call this (command_actions.cc runs a `run` entry and a `run` step). The runner reports each run that started to the config service, which lists the programs
 // in config-status.json (ConfigService::SetDeclaredPrograms and ReportProgramRun).
 //
 // Threads: ScriptRunner is used on the UI thread. Every look at the disk is on one blocking sequence of its own, and the watching of the processes on another, so a slow

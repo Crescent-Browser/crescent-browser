@@ -15,8 +15,11 @@ namespace crescent {
 // (the caller then skips the bubble).
 bool ShowZoomNotice(BrowserWindowInterface* browser, content::WebContents* contents);
 
-// Capture Page's "Capture copied" (crescent/page_capture.cc); a showing one is
-// updated in place.
-void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text);
+// A line of text as a notice: Capture Page's "Capture copied" (crescent/page_capture.cc) and what a command of commands.jsonc says when it stopped
+// (crescent/command_actions.h). A showing one is updated in place.
+void ShowTextNotice(BrowserWindowInterface* browser, const std::u16string& text);
+
+// The name capture used before the commands used the notice too.
+inline void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text) { ShowTextNotice(browser, text); }
 
 }  // namespace crescent

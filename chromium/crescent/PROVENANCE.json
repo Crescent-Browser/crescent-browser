@@ -225,6 +225,15 @@
     "collapsed_folder_policy.h": {
       "provenance": "crescent"
     },
+    "command_actions.cc": {
+      "provenance": "crescent"
+    },
+    "command_actions.h": {
+      "provenance": "crescent"
+    },
+    "command_actions_smoke.cc": {
+      "provenance": "crescent"
+    },
     "command_bar.cc": {
       "provenance": "crescent"
     },
@@ -435,6 +444,9 @@
       "provenance": "crescent"
     },
     "defaults/migrations/README": {
+      "provenance": "crescent"
+    },
+    "defaults/scripts/README": {
       "provenance": "crescent"
     },
     "defaults/settings.toml": {
