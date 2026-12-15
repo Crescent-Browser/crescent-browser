@@ -20,6 +20,13 @@
 // placeholder that does not exist, a step that is not well formed, ...) is ignored and reported as one warning ("entry 3: ..."; the status line and Settings put
 // "commands.jsonc: " in front, as the file's name goes in front of the other files' warnings); every other entry still applies.
 //
+// A provider is an entry with a `provider` object instead (docs/plans/v0.2/files-and-rules.md, item b): the command bar will run the person's own program as they type
+// and show what it prints as rows. It takes at least one alias, and at most one of `open`, `run` and `steps` for what Return does with a chosen row (with none of them,
+// the row's value must be an http(s) address, and Return opens it); `url` is not written with it. Return's templates may use {query}, {value} and {label}: not the page's
+// {url}, {host} or {title}. The object has `run` (the program, with {query} and nothing else but a leading {path:name}) and the optional `min_chars` (0 to 20, default 1),
+// `timeout_ms` (200 to 10,000, default 2,000), `cache_seconds` (0 to 3,600, default 30) and `max_rows` (1 to 20, default 6). This version reads and checks a provider;
+// it runs nothing, and CommandRunsInBrowser says no. provider_rows.h reads what the program prints, provider_cache.h remembers it.
+//
 // `url` is what the browser runs today: an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here, and left with an empty `url`, so the
 // browser's current page opener does nothing with them; CommandRunsInBrowser is the one place that says which kinds the browser runs, and the browser's key
 // bindings, matching, aliases and @actions all ask it. A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step
@@ -27,17 +34,20 @@
 //
 // Which entries are kept (DecideList in commands_map.cc: one pass for each rule, so it is linear in the size of the file and the same every time):
 //   1. Each entry is read on its own first. An entry with a shape or field error is refused; it holds no id and takes no place.
-//   2. Among the entries that are not chains (url, open and run), the first one in the file holds its id. A later entry with that id is refused as a duplicate, and
+//   2. Among the entries that are not chains (url, open, run and provider), the first one in the file holds its id. A later entry with that id is refused as a duplicate, and
 //      the warning names the entry that holds the id.
 //   3. A `steps` entry (a chain) whose id an entry that is not a chain holds is refused as a duplicate of it, whichever of them was written first. Among chains, the
 //      first one in the file holds its id.
 //   4. In the order of the file, the first kMaxCommandEntries entries that hold an id (chains included) are kept; the rest are refused as past the limit, with one
 //      warning for the first of them.
-//   5. A kept chain is good only if every step names a registry command or an entry that is not a chain and is inside the limit. A step may name an entry written
-//      later in the file. A step that names a `steps` entry (a chain, or itself) is refused with "a step cannot run another steps entry"; a chain never depends on
-//      another chain, so the order chains are written in cannot change anything. A chain that is not good is refused with the step at fault, and it keeps its place and
-//      its id: a `steps` entry that is refused for its steps still counts toward the kMaxCommandEntries and keeps its id (a later chain with that id is its duplicate, and
-//      a step that names it is told it is a steps entry), so a page the limit leaves out because of it stays out. This is a limit of the rule, written down in the manual.
+//   5. A kept chain, and a kept provider whose Return action is `steps`, is good only if every step names a registry command or an entry that is not a chain, not a
+//      provider and is inside the limit. A step may name an entry written later in the file. A step that names a `steps` entry (a chain, or itself) is refused with
+//      "a step cannot run another steps entry"; one that names a provider (itself included) is refused with "a step cannot run a provider". A chain or a provider
+//      never depends on another chain or provider, so the order they are written in cannot change anything. One that is not good is refused with the step at fault,
+//      and it keeps its place and its id: a `steps` entry that is refused for its steps still counts toward the kMaxCommandEntries and keeps its id (a later chain
+//      with that id is its duplicate, and a step that names it is told it is a steps entry), so a page the limit leaves out because of it stays out. This is a limit
+//      of the rule, written down in the manual.
+// A provider holds its id as a url, open or run entry does (rule 2): it is not a chain, whatever its Return action is.
 // The ids are decided before the limit (rules 2 and 3 read the whole file): an entry the limit leaves out still holds its id against a chain written before it.
 //
 // Placeholders in the URL: {query} (what was typed after the alias), {url} (the current page's address, without its user name, password and fragment) and {host} (its host). Anything else in braces, or a stray
@@ -85,7 +95,16 @@ inline constexpr size_t kMaxCommandArgs = 32;
 // How many warnings are kept for the file; the ones left out are counted (CommandsResolved::more_warnings).
 inline constexpr size_t kMaxCommandsWarnings = 20;
 // The keys an unknown-key warning names, in the order an entry writes them.
-inline constexpr char kCommandEntryKeys[] = "id, title, url, open, steps, run, timeout, notify, aliases and sites";
+inline constexpr char kCommandEntryKeys[] = "id, title, url, open, steps, run, provider, timeout, notify, aliases and sites";
+// A provider's own keys (`provider.<key>`): the ranges and defaults.
+inline constexpr char kProviderKeys[] = "run, min_chars, timeout_ms, cache_seconds and max_rows";
+inline constexpr int kProviderDefaultMinChars = 1;
+inline constexpr int kProviderMaxMinChars = 20;
+inline constexpr int kProviderDefaultCacheSeconds = 30;
+inline constexpr int kProviderMaxCacheSeconds = 3600;
+inline constexpr int kProviderDefaultMaxRows = 6;
+inline constexpr int kProviderMaxMaxRows = 20;
+// timeout_ms is 200 to 10,000, default 2,000: the provider's ProgramLimits (program_rules.h, LimitsFor(ScriptKind::kProvider)).
 
 // Where an item of the merged list was written: the person's file or the file Crescent ships, and its 1-based place in that file's list (counting the entries that were
 // ignored), which is the number a warning uses ("entry 3" for the person's file, "shipped entry 3" for the shipped one). `refusal` is not empty for an entry the id rules
@@ -97,8 +116,9 @@ struct CommandOrigin {
   std::string refusal;
 };
 
-// What an entry does. kUrl is today's page. The others are resolved and not run by the browser yet.
-enum class CommandKind { kUrl, kOpen, kSteps, kRun };
+// What an entry does. kUrl is today's page. The others are resolved and not run by the browser yet. kProvider is an entry with a `provider` object: what Return does with
+// a row is `provider.action`, kept in the entry's own `open`, `steps` and `argv`.
+enum class CommandKind { kUrl, kOpen, kSteps, kRun, kProvider };
 
 // Where an open page goes. kTab is the default: where a typed page opens, and the bar's Cmd and Shift choices still apply unless `in` was written.
 enum class OpenIn { kTab, kBackground, kSplit, kWindow };
@@ -141,7 +161,25 @@ struct CommandStep {
   bool operator==(const CommandStep&) const = default;
 };
 
-// One entry that read cleanly. For kUrl, `url` is the page the browser opens. For the other kinds `url` is empty, so today's opener does nothing.
+// What Return does with the row a person chose in a provider's list. kOpenAddress: none of open, run and steps was written, so the row's value is the address that
+// opens. The others are the entry's `open`, `run` (its `argv`) and `steps`.
+enum class ProviderAction { kOpenAddress, kOpen, kRun, kSteps };
+
+// The `provider` object of a kProvider entry. The program is `argv` (the object's `run`, checked like a run entry's argument list, with {query} and nothing else but a
+// leading {path:name}); the entry's own `argv` is what Return runs when the action is kRun.
+struct ProviderSpec {
+  std::vector<std::string> argv;
+  int min_chars = kProviderDefaultMinChars;  // how many characters after the alias before the program runs; 0 runs it with an empty query
+  int timeout_ms = 2000;
+  int cache_seconds = kProviderDefaultCacheSeconds;
+  int max_rows = kProviderDefaultMaxRows;
+  ProviderAction action = ProviderAction::kOpenAddress;
+  bool operator==(const ProviderSpec&) const = default;
+};
+
+// One entry that read cleanly. For kUrl, `url` is the page the browser opens. For the other kinds `url` is empty, so today's opener does nothing. A field added to this
+// struct, to OpenSpec, to CommandStep or to ProviderSpec has to be written in ProviderCacheContent too (provider_cache.cc reads each through a structured binding, so it
+// stops compiling until it is): a provider's cached answers are only valid for the entry as it was.
 struct CommandEntry {
   size_t number = 0;  // 1-based place in the list of the file it was written in, counting the entries that were ignored ("entry 3")
   bool shipped = false;  // written in the file Crescent ships (an entry of the person's file that changes it counts as the person's)
@@ -156,6 +194,7 @@ struct CommandEntry {
   OpenSpec open;
   std::vector<CommandStep> steps;
   std::vector<std::string> argv;
+  ProviderSpec provider;  // meaningful when kind is kProvider
   int timeout_s = 0;  // 0: the command's own limit (30 seconds). A written timeout is 1 to 300.
   CommandNotify notify = CommandNotify::kFailure;
   bool uses_title = false;
@@ -206,7 +245,7 @@ struct CommandsResolved {
 // places are not known here) and a program is not refused for the platform. `check_places` is what `crescent config check` sets, so an unknown place is also a warning.
 struct CommandContext {
   bool check_places = false;
-  bool windows = false;  // programs load and are listed, with kProgramsPlatformMessage
+  bool windows = false;  // a run entry and a provider are listed and inert (kInertNotRun), with kProgramsPlatformMessage as their status; check_places adds the warning
   std::string home;
   std::string downloads;
   std::string documents;
@@ -217,12 +256,13 @@ struct CommandContext {
 
 // Reads the merged commands.jsonc (OverlayCommandsChecked of the shipped default and the user's file; `origins` is its answer's, and gives each item's file and number
 // for the warnings; without it every item counts as the person's file, numbered by its place in `merged`). Never fails: whatever is wrong becomes a warning, and the
-// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, open, steps, run, timeout, notify, aliases and sites`.
+// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites`.
 // A step that names nothing is `entry 3: step 2 names split.creat, which is not a command`.
 CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr,
                                  const CommandContext* context = nullptr);
 
-// What the browser runs today, from a key and from the command bar: a url entry. This is the one place that says so; PR 3.4 runs the rest and changes it.
+// What the browser runs today, from a key and from the command bar: a url entry. This is the one place that says so; PR 3.4 runs the rest and changes it. A provider is
+// not a url entry: no key binds it, and it is found by nothing, until the bar shows providers (PR 3.6).
 inline bool CommandRunsInBrowser(const CommandEntry& entry) { return entry.kind == CommandKind::kUrl; }
 
 // The ids keybindings.toml may name. `runs` are the entries the browser runs. `waits` are entries that read cleanly and are not run yet: a key that names one is
@@ -271,6 +311,9 @@ enum class ArgumentRole { kArgument, kProgram };
 std::string CheckFilledPathArgument(std::string_view written, std::string_view filled, const CommandContext* context = nullptr,
                                     ArgumentRole role = ArgumentRole::kArgument);
 
+// The rule for a command's title, shared by every text the person reads from a file or a program: true when `text` has a control character (C0, DEL, C1), a line or
+// paragraph separator or a bidirectional control. A byte that is not UTF-8 counts as a character of its own.
+bool HasControlLikeCharacter(std::string_view text);
 // The text rules a title and an alias follow. commands.jsonc reads its own with them, and so does menus.toml (menus_map.h), so a title that one file takes the other takes.
 //   TrimTitleText      the text without the ASCII white space and the no-break and other Unicode spaces at both ends
 //   HasControlCharacter  a C0 or C1 control, a line or paragraph separator, or a bidirectional control (which could make a text read in another order)
