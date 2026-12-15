@@ -58,6 +58,7 @@
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/events/event.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/start_page.h"
@@ -1243,7 +1244,7 @@ class ArchiveEntryButton : public LibraryTextButton {
 BEGIN_METADATA(ArchiveEntryButton)
 END_METADATA
 // One toggle chip of the Archived Tabs filter panel: a rounded pill that is filled while it is on. A focusable toggle
-// button (Space or Return switches it) whose accessible name is `name`, pressed state included.
+// button (Space switches it, and Return, which Views leaves out on macOS) whose accessible name is `name`, pressed state included.
 class ArchiveFilterChip : public views::LabelButton {
   METADATA_HEADER(ArchiveFilterChip, views::LabelButton)
  public:
@@ -1262,6 +1263,20 @@ class ArchiveFilterChip : public views::LabelButton {
     Update();
   }
   bool is_on() const { return on_; }
+  // Another text and name, the chip and its focus staying.
+  void SetLook(const std::u16string& text, const std::u16string& name) {
+    SetText(text);
+    SetTooltipText(name);
+    GetViewAccessibility().SetName(name);
+  }
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    // Views presses a focused button with Return except on macOS (PlatformStyle::kReturnClicksFocusedControl).
+    if (!views::PlatformStyle::kReturnClicksFocusedControl && event.key_code() == ui::VKEY_RETURN) {
+      Toggle();
+      return true;
+    }
+    return views::LabelButton::OnKeyPressed(event);
+  }
   // A legal Space name is up to 256 characters: its chip stops at a width and shows the start of the name.
   gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
     gfx::Size size = views::LabelButton::CalculatePreferredSize(available);
@@ -1394,8 +1409,10 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     // change what the chips and the list show: look again, after the change is over.
     if (auto* prefs = browser->GetProfile()->GetPrefs()) {
       prefs_.Init(prefs);
-      for (const char* name : {kWorkspaceRegistryPref, kImportedArchivePref})
-        if (prefs->FindPreference(name)) prefs_.Add(name, base::BindRepeating(&ArchiveView::Schedule, weak_.GetWeakPtr()));
+      if (prefs->FindPreference(kWorkspaceRegistryPref))
+        prefs_.Add(kWorkspaceRegistryPref, base::BindRepeating(&ArchiveView::RegistryChanged, weak_.GetWeakPtr()));
+      if (prefs->FindPreference(kImportedArchivePref))
+        prefs_.Add(kImportedArchivePref, base::BindRepeating(&ArchiveView::Schedule, weak_.GetWeakPtr()));
     }
     if (service_) { service_->AddObserver(this); service_->LoadTabsFromLastSession(); }
     // Archived tabs are kept for 60 days: what has outlived that goes when the Archive opens (and is not listed meanwhile).
@@ -1529,27 +1546,74 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     panel_->SetVisible(filters_open_);
     UpdateFilterButton();
   }
-  // The chips of "Where was the tab?": a Space each (its icon, then its name), then Quick Window. Made again only when the
-  // Profile's Spaces are not the ones shown (a renamed or added Space, a deleted one, which also leaves the filter).
-  void RefreshSpaceChips() {
-    if (!window_) return;
+  // The chips of "Where was the tab?": a Space each (its icon, then its name), then Quick Window. A chip that stays keeps
+  // its view (and the keyboard focus on it) while its name or icon change; a Space that came gets a chip, one that went
+  // loses it and leaves the filter. Returns whether the Spaces the Archive lists changed (a Space came or went, or the
+  // filter lost one): then the results must be built again; a renamed one changes nothing but its chip.
+  bool RefreshSpaceChips() {
+    if (!window_) return false;
     std::vector<SpaceChip> spaces = ReadSpaceChips();
     const bool first = !places_built_;
     places_built_ = true;
-    if (!first && spaces == space_chips_) return;
+    if (!first && spaces == space_chips_) return false;
+    const auto ids = [](const std::vector<SpaceChip>& list) {
+      std::vector<std::string> out;
+      for (const SpaceChip& chip : list) out.push_back(chip.id);
+      return out;
+    };
+    bool listed_changed = first || ids(spaces) != ids(space_chips_);
     space_chips_ = std::move(spaces);
+    const size_t before = filter_.spaces.size();
     PruneArchiveFilterSpaces(filter_, [this](const std::string& id) {
       return std::ranges::any_of(space_chips_, [&id](const SpaceChip& chip) { return chip.id == id; });
     });
-    places_->RemoveAllChildViews();
-    for (const SpaceChip& space : space_chips_) {
-      places_->AddChildView(std::make_unique<ArchiveFilterChip>(space.icon.empty() ? space.name : space.icon + u" " + space.name, space.name,
-          filter_.spaces.contains(space.id), base::BindRepeating(&ArchiveView::SetSpaceChip, weak_.GetWeakPtr(), space.id)));
+    listed_changed = listed_changed || filter_.spaces.size() != before;
+    // The chips of Spaces that are gone go; if one had the keyboard, a control that stays gets it.
+    bool lost_focus = false;
+    for (auto it = space_views_.begin(); it != space_views_.end();) {
+      if (std::ranges::any_of(space_chips_, [&](const SpaceChip& chip) { return chip.id == it->first; })) {
+        ++it;
+        continue;
+      }
+      lost_focus = lost_focus || it->second->HasFocus();
+      places_->RemoveChildViewT(it->second.get());
+      it = space_views_.erase(it);
     }
-    // Pages a Quick Window archived on its own are recorded as such (crescent/archive_export.h ArchiveRecord).
-    places_->AddChildView(std::make_unique<ArchiveFilterChip>(u"Quick Window", u"Quick Window", filter_.quick_window,
-        base::BindRepeating(&ArchiveView::SetQuickWindowChip, weak_.GetWeakPtr())));
+    for (size_t i = 0; i < space_chips_.size(); ++i) {
+      const SpaceChip& space = space_chips_[i];
+      const std::u16string text = space.icon.empty() ? space.name : space.icon + u" " + space.name;
+      auto found = std::ranges::find(space_views_, space.id, &std::pair<std::string, raw_ptr<ArchiveFilterChip>>::first);
+      ArchiveFilterChip* chip;
+      if (found != space_views_.end()) {
+        chip = found->second;
+        chip->SetLook(text, space.name);
+      } else {
+        chip = places_->AddChildView(std::make_unique<ArchiveFilterChip>(text, space.name, filter_.spaces.contains(space.id),
+            base::BindRepeating(&ArchiveView::SetSpaceChip, weak_.GetWeakPtr(), space.id)));
+        space_views_.emplace_back(space.id, chip);
+      }
+      places_->ReorderChildView(chip, i);
+    }
+    if (!quick_chip_) {
+      // Pages a Quick Window archived on its own are recorded as such (crescent/archive_export.h ArchiveRecord).
+      quick_chip_ = places_->AddChildView(std::make_unique<ArchiveFilterChip>(u"Quick Window", u"Quick Window", filter_.quick_window,
+          base::BindRepeating(&ArchiveView::SetQuickWindowChip, weak_.GetWeakPtr())));
+    }
+    places_->ReorderChildView(quick_chip_, space_chips_.size());
+    if (lost_focus && first_chip_) first_chip_->RequestFocus();
     UpdateFilterButton();
+    return listed_changed;
+  }
+  // The Profile's Spaces changed in preferences (any window, sync): the chips follow; the results are built again only
+  // when the Spaces they list changed, not for a theme or another change of a Space.
+  void RegistryChanged() {
+    if (spaces_queued_) return;
+    spaces_queued_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ArchiveView::RefreshSpaces, weak_.GetWeakPtr()));
+  }
+  void RefreshSpaces() {
+    spaces_queued_ = false;
+    if (RefreshSpaceChips()) Schedule();
   }
   void SetReasonChip(bool automatic, bool on) {
     (automatic ? filter_.auto_closed : filter_.manually_closed) = on;
@@ -1854,7 +1918,10 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   raw_ptr<views::View> first_chip_;
   PrefChangeRegistrar prefs_;
   std::vector<SpaceChip> space_chips_;
+  std::vector<std::pair<std::string, raw_ptr<ArchiveFilterChip>>> space_views_;  // the chip of each Space shown
+  raw_ptr<ArchiveFilterChip> quick_chip_;
   bool places_built_ = false;
+  bool spaces_queued_ = false;
   raw_ptr<views::View> rows_;
   bool queued_ = false;
   size_t total_shown_ = 0;
