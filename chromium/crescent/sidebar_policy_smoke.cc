@@ -807,7 +807,7 @@ void SpacesBoardRows() {
   CHECK(*grandchild.FindString("parent_id") == copy->renamed.at(id('b')));
   CHECK(*copy->records[2].GetDict().FindString("sort") == "name_asc" && copy->records[2].GetDict().FindBool("collapsed") == true);  // "c": its look kept
   // The source is untouched, and the result with the copy added is a valid set of folders.
-  CHECK(*FindSidebarFolder(placed, id('a'))->FindString("space_id") == space);
+  CHECK(*crescent::FindSidebarFolder(placed, id('a'))->FindString("space_id") == space);
   {
     base::DictValue registry;
     registry.Set("version", 1);

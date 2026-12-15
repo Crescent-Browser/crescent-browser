@@ -2297,7 +2297,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   SpaceOutlineRow row;
   gfx::Point grab;                // where in the row it was held
   gfx::Point last;                // the pointer, on screen
-  views::ViewTracker source;bool made_layer=false;
+  std::unique_ptr<views::ViewTracker> source;bool made_layer=false;
   BoardTarget target;
   bool canceled=false;
   int step_x=0,step_y=0;size_t scroll_card=0;
@@ -2579,6 +2579,7 @@ class SpaceRowButton : public views::LabelButton {
   const SkColor ink=SkColor(active?tokens.tab_selected_text:tokens.tab_text);
   SetEnabledTextColors(ink);SetTextColor(views::Button::STATE_DISABLED,ink);
   SetImageLabelSpacing(8);
+  label()->SetElideBehavior(gfx::ELIDE_TAIL);
   // The sidebar's own indent: a level is 12 pt.
   SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0,6+12*int(std::min<size_t>(row_.depth,8)),0,0)));
   SetMinSize(gfx::Size(0,SidebarRowHeight()));
@@ -2756,7 +2757,7 @@ bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& pre
  drag.row=button->row();
  drag.grab=press-view->GetBoundsInScreen().OffsetFromOrigin();
  drag.last=press;
- drag.source.SetView(view);
+ drag.source=std::make_unique<views::ViewTracker>(view);
  const auto& image=button->GetImageModel(views::Button::STATE_NORMAL);
  ghost_=strip_->AddChildView(std::make_unique<SpaceRowGhost>(image?*image:ui::ImageModel(),drag.row.title,card->tokens()));
  mark_=strip_->AddChildView(std::make_unique<BoardDropMark>());
@@ -2989,7 +2990,7 @@ void SpacesPage::FinishRow(bool drop) {
  row_scroll_timer_.Stop();keys_.reset();
  if(ghost_) strip_->RemoveChildViewT(std::exchange(ghost_,nullptr).get());
  if(mark_) strip_->RemoveChildViewT(std::exchange(mark_,nullptr).get());
- if(views::View* source=drag.source.view()) {
+ if(views::View* source=drag.source?drag.source->view():nullptr) {
   if(drag.made_layer) source->DestroyLayer();
   else if(source->layer()) source->layer()->SetOpacity(1);
  }
@@ -3099,7 +3100,7 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   page->Track("edit:"+key,icon_button);
   auto* space_title=header->AddChildView(std::make_unique<LibraryTextButton>(show_space,name));
   space_title->SetEnabledTextColors(SkColor(tokens.text));
-  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);space_title->SetMinSize(gfx::Size(24,28));
+  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);space_title->SetMinSize(gfx::Size(24,28));space_title->label()->SetElideBehavior(gfx::ELIDE_TAIL);
   space_title->GetViewAccessibility().SetName(u"Show Space: "+name);
   hl->SetFlexForView(space_title,1);page->Track("title:"+key,space_title);
   // Right-click on the header: the Space's menu, which has Delete Space.
@@ -3109,7 +3110,10 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   space_title->set_context_menu_controller(card);
   // The Profile chip: the Space's Profile, as a pill; it opens the list of Profiles (the Space menu's Set Profile ▸ and New Profile…).
   const auto profile_name=LocalProfileDisplayName(profile);
-  auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name),tokens));
+  auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,10),tokens));
+  // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
+  chip->label()->SetElideBehavior(gfx::ELIDE_TAIL);
+  chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),88),24));
   chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
     if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
   },source,path,id,base::Unretained(chip)));
