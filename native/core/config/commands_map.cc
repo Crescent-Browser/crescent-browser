@@ -364,13 +364,15 @@ TemplateAllow PathTemplateAllow() {
 }
 
 // `text` is judged exactly as it is given: the caller trims what it keeps trimmed (a program, an open path) and passes an argument as it was written.
-ActionRead DecidePlace(std::string_view text, PlaceUse use, const CommandContext* context) {
+// `check_length` is false for a run argument: FillArguments has measured it already, by what is written outside the placeholders, and the text given here has a
+// stand-in word in each placeholder, which is not the argument's length.
+ActionRead DecidePlace(std::string_view text, PlaceUse use, const CommandContext* context, bool check_length = true) {
   ActionRead read;
   if (HasControlLike(text)) {
     read.problem = "the path has a control character";
     return read;
   }
-  if (text.size() > kMaxTemplateArgBytes) {
+  if (check_length && text.size() > kMaxTemplateArgBytes) {
     read.problem = "the path is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
     return read;
   }
@@ -664,7 +666,7 @@ ActionRead ReadArgv(const Value& list, const CommandContext* context, std::vecto
     // works on this computer only, which the entry says (local_only). The argument was scanned above with the placeholders a run allows, so {date} or {title} after a
     // place is as valid here as it is in any other argument: only the path itself is checked now.
     if (ArgHasPlace(scan) || words[a].starts_with("~/") || IsAbsolutePath(os, words[a])) {
-      const ActionRead place = DecidePlace(WithWordsFilled(words[a]), PlaceUse::kPath, context);
+      const ActionRead place = DecidePlace(WithWordsFilled(words[a]), PlaceUse::kPath, context, /*check_length=*/false);
       if (!place.ok) {
         read.problem = place.problem;
         return read;

@@ -353,6 +353,9 @@ void Addresses() {
   Rows("Fix\thttps://example.com:/x\n", {{"Fix", "https://example.com:/x", ""}}, "a colon and no port digits is the address's own business", address);
   Dropped("Fix\thttps://example.com:80a/\n", 1, "a port with a letter", address);
   Dropped("Fix\thttps://example.com:123456/\n", 1, "a port of six digits", address);
+  Rows("Fix\thttps://example.com:000443/\n", {{"Fix", "https://example.com:000443/", ""}}, "a port with leading zeros is the same number", address);
+  Rows("Fix\thttps://example.com:65535/\n", {{"Fix", "https://example.com:65535/", ""}}, "the highest port", address);
+  Dropped("Fix\thttps://example.com:65536/\n", 1, "a port above 65535", address);
   Dropped("Fix\thttps://a:b:c/\n", 1, "two colons outside brackets", address);
   Dropped("Fix\thttps://example.com\xC2\x85/\n", 1, "a C1 control in the address", address);
   Dropped("Fix\thttps://exa\xE2\x80\x8Bmple.com/\n", 1, "a zero-width space in the host", address);

@@ -157,9 +157,13 @@ bool IsPlainWebAddress(std::string_view text, size_t max_bytes) {
   }
   if (host.empty()) return false;
   if (after.empty()) return true;
-  if (after.front() != ':' || after.size() > 6) return false;  // :port, at most five digits
+  if (after.front() != ':') return false;
+  // :port is digits whose number is at most 65535; leading zeros are part of the same number (:000443 is :443).
+  uint32_t port = 0;
   for (const char c : after.substr(1)) {
     if (c < '0' || c > '9') return false;
+    port = port * 10 + static_cast<uint32_t>(c - '0');
+    if (port > 65535) return false;
   }
   return true;
 }

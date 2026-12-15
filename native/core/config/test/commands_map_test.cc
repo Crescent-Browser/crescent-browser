@@ -1532,6 +1532,13 @@ void ArgumentLengths() {
           "entry 1: an argument is longer than 4096 bytes", "provider.run: 4,097 literal bytes and {query}");
   Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"provider\": {\"run\": [\"/bin/echo\", \"{query}\"]}, \"run\": [\"/bin/echo\", \"" + lit + "{value}\"]}").entries.size() == 1,
         "a provider's Return run: 4,090 literal bytes and {value}");
+  // A path argument is measured the same way: its place check sees a stand-in word in each placeholder, which does not count.
+  std::string path_4096;
+  for (int i = 0; i < 2048; ++i) path_4096 += "/a";
+  Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"provider\": {\"run\": [\"/bin/echo\", \"" + path_4096 + "{query}\"], \"min_chars\": 0}}").entries.size() == 1,
+        "provider.run: a path argument of 4,096 literal bytes and {query}");
+  Check(One(run_head + path_4096 + "{query}\"]}").entries.size() == 1, "a run: a path argument of 4,096 literal bytes and {query}");
+  Refused(run_head + path_4096 + "a{query}\"]}", "entry 1: an argument is longer than 4096 bytes", "a run: a path argument of 4,097 literal bytes and {query}");
   // The filled text is what holds when the program starts.
   CommandContext known;
   Check(CheckFilledPathArgument(lit + "{query}", lit + "123456", &known).empty(), "after filling: 4,096 bytes is fine");
