@@ -510,7 +510,7 @@ void ABadEntryIsRefusedOnItsOwn() {
   Check(Has(warnings, "entry 2: title is empty") && Has(warnings, "entry 3: id \"crescent.three\" starts with \"crescent.\", which is only for changing an entry Crescent ships; start yours with \"user.\"") &&
             Has(warnings, "entry 4: url must start with https:// or http://") &&
             Has(warnings, "entry 5: url has {nope}, which isn't a placeholder; use {query}, {url} or {host}") &&
-            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, timeout, notify, aliases and sites") &&
+            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites") &&
             Has(warnings, "entry 7: uses {query} but has no aliases; add one (\"aliases\": [\"gh\"]), then type it, a space and what to fill in") &&
             Has(warnings, "entry 8: has 4 aliases; at most 3 are allowed"),
         "each warning reads as designed");
@@ -738,7 +738,7 @@ void ShippedDefaultSetsNothing() {
   Check(Entries().empty() && CommandFileEntries::Get().warnings().empty(), "no entry, no warning");
   Check(attached.service.status_line().kind == config::StatusLine::Kind::kNoFiles, "the status line says there are no config files yet");
 
-  // The examples in its comments, uncommented, are good entries. url ones still open. open, steps and run are resolved and not run.
+  // The examples in its comments, uncommented, are good entries. url ones still open. open, steps, run and provider are resolved and not run.
   std::string examples;
   size_t pos = 0;
   while (pos < shipped.size()) {
@@ -749,7 +749,7 @@ void ShippedDefaultSetsNothing() {
     if (line.starts_with("    // { \"id\"")) examples += line.substr(7) + "\n";
   }
   Write(w.Commands(), "{\"commands\": [\n" + examples + "]}");
-  Check(WaitUntil([&] { return Entries().size() == 7; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are seven good entries");
+  Check(WaitUntil([&] { return Entries().size() == 8; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are eight good entries");
   Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(Match("board")) == "user.jira" && Ids(Match("archive", "https://example.com/")) == "user.archive",
         "…and the url ones still open");
   const config::CommandEntry* standup = nullptr;
@@ -759,8 +759,17 @@ void ShippedDefaultSetsNothing() {
   Check(standup && standup->kind == config::CommandKind::kSteps && standup->url.empty(), "a steps example is resolved and has no page");
   const crescent::CommandEntryRun inert = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
   Check(inert.kind == crescent::CommandEntryRun::Kind::kNothing, "the browser does not run a steps entry yet");
+  // The provider example is resolved too, and the browser neither finds it nor runs it: only a url entry is found and run.
+  const config::CommandEntry* issues = nullptr;
+  for (const config::CommandEntry& entry : Entries()) {
+    if (entry.id == "user.issues") issues = &entry;
+  }
+  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsInBrowser(*issues), "a provider example is resolved and is not a url entry");
+  Check(Match("issue login").empty() && Match("issues").empty(), "the browser does not offer a provider yet");
+  const crescent::CommandEntryRun provider_run = crescent::PlanCommandEntryRun(issues, true, {}, GURL("https://example.com/"));
+  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing, "the browser does not run a provider yet");
   // The comment tells what the file says it does: the words in it are the words of the checks.
-  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps"})
+  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps", "provider"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);
   Check(shipped.find("Mac") == std::string::npos || shipped.find("macOS") != std::string::npos, "it says \"macOS\", not \"Mac\"");
 }

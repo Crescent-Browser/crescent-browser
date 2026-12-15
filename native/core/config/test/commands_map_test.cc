@@ -15,6 +15,7 @@
 #include "native/core/config/jsonc.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
+#include "native/core/config/templates.h"
 
 using namespace crescent::config;
 
@@ -286,9 +287,9 @@ void Sites() {
 void Shapes() {
   g_section = "shapes";
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"colour\": \"red\"}",
-         "entry 1: unknown key \"colour\"; use id, title, url, open, steps, run, timeout, notify, aliases and sites", "an unknown key");
+         "entry 1: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites", "an unknown key");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"alises\": [\"a\"]}",
-         "entry 1: unknown key \"alises\"; use id, title, url, open, steps, run, timeout, notify, aliases and sites", "a misspelled key");
+         "entry 1: unknown key \"alises\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites", "a misspelled key");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"run\": [\"/bin/echo\"]}",
          "entry 1: has url and run; write exactly one of url, open, steps and run", "url and run together");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"secrets\": [\"TOKEN\"]}", "entry 1: secrets come with Step 5's secrets work", "secrets is reserved");
@@ -334,7 +335,7 @@ void Shapes() {
     Check(whole && r.warnings[0].find("\xE2\x80\xA6") != std::string::npos, "a long key of wide characters is cut between characters, with an ellipsis");
   }
   r = One("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"" + std::string(500, 'k') + "\": 1}");
-  Check(r.warnings.size() == 1 && r.warnings[0].size() < 150, "a long key is cut in a warning");
+  Check(r.warnings.size() == 1 && r.warnings[0].size() < 160, "a long key is cut in a warning");
 }
 
 void Caps() {
@@ -651,7 +652,7 @@ void ShippedDefault(const std::string& path) {
     if (line.rfind(marker, 0) == 0) uncommented += line.substr(7) + "\n";
   }
   CommandsResolved examples = Resolve("{\"commands\": [" + uncommented + "]}");
-  Check(examples.entries.size() == 7 && examples.warnings.empty(), "the seven examples in the comments are good entries: " + (examples.warnings.empty() ? std::to_string(examples.entries.size()) : examples.warnings[0]));
+  Check(examples.entries.size() == 8 && examples.warnings.empty(), "the eight examples in the comments are good entries: " + (examples.warnings.empty() ? std::to_string(examples.entries.size()) : examples.warnings[0]));
   // The shipped default merged with nothing changes nothing.
   LayerInput in;
   in.name = kCommandsFileName;
@@ -868,7 +869,9 @@ void Actions() {
 // The ids of the entries that are kept, in the order of the list.
 std::string KeptSet(const CommandsResolved& r) {
   std::string out;
-  for (const CommandEntry& entry : r.entries) out += (out.empty() ? "" : ",") + entry.id + (entry.kind == CommandKind::kSteps ? "(chain)" : "");
+  for (const CommandEntry& entry : r.entries) {
+    out += (out.empty() ? "" : ",") + entry.id + (entry.kind == CommandKind::kSteps ? "(chain)" : entry.kind == CommandKind::kProvider ? "(provider)" : "");
+  }
   return out;
 }
 
@@ -1115,6 +1118,429 @@ void PlaceholderWarnings() {
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"{path:Finance}/x\"]}", "entry 1: {path:Finance} is not a place name", "a place name that is not a name");
 }
 
+// A provider entry: its object, then the other keys (each with its comma first). The default alias is "j".
+const char kProviderRun[] = "{\"run\": [\"/bin/echo\", \"{query}\"]}";
+std::string ProviderJson(const std::string& provider = kProviderRun, const std::string& rest = ", \"aliases\": [\"j\"]", const std::string& id = "user.a") {
+  return "{\"id\": \"" + id + "\", \"title\": \"T\"" + rest + ", \"provider\": " + provider + "}";
+}
+
+void Providers() {
+  g_section = "providers";
+  // The design's own example, and what a bare provider holds.
+  CommandsResolved jira = Resolve(R"({"commands": [{ "id": "user.jira", "title": "Jira", "aliases": ["jira"],
+    "provider": { "run": ["/usr/local/bin/jira-search", "{query}"], "min_chars": 2, "timeout_ms": 1500, "cache_seconds": 60, "max_rows": 8 },
+    "open": "https://acme.atlassian.net/browse/{value}" }]})");
+  Check(jira.entries.size() == 1 && jira.warnings.empty(), "the design's example is good: " + Joined(jira.warnings));
+  if (jira.entries.size() == 1) {
+    const CommandEntry& entry = jira.entries[0];
+    Check(entry.kind == CommandKind::kProvider && entry.provider.action == ProviderAction::kOpen && entry.open.url == "https://acme.atlassian.net/browse/{value}" && entry.url.empty(),
+          "a provider with an open: Return opens it, and the browser's page field stays empty");
+    Check(entry.provider.argv == std::vector<std::string>({"/usr/local/bin/jira-search", "{query}"}) && entry.provider.min_chars == 2 && entry.provider.timeout_ms == 1500 &&
+              entry.provider.cache_seconds == 60 && entry.provider.max_rows == 8,
+          "the object's program and four numbers");
+    Check(entry.uses_query && !entry.uses_page && !entry.uses_title && entry.local_only && !entry.inert && entry.aliases == std::vector<std::string>({"jira"}), "it uses {query}, is local_only for its full path");
+    Check(!CommandRunsInBrowser(entry), "the browser does not run a provider");
+  }
+  CommandsResolved bare = One(ProviderJson());
+  Check(bare.entries.size() == 1 && bare.warnings.empty(), "a provider with only a run and an alias is good: " + Joined(bare.warnings));
+  if (bare.entries.size() == 1) {
+    const ProviderSpec& spec = bare.entries[0].provider;
+    Check(spec.min_chars == 1 && spec.timeout_ms == 2000 && spec.cache_seconds == 30 && spec.max_rows == 6 && spec.action == ProviderAction::kOpenAddress, "the defaults: 1, 2,000, 30, 6 and the row's address");
+    Check(bare.entries[0].open.url.empty() && bare.entries[0].steps.empty() && bare.entries[0].argv.empty() && bare.entries[0].timeout_s == 0, "and no Return action of its own");
+  }
+  // Every other kind keeps its provider empty and its kind.
+  CommandsResolved others = Resolve(R"({"commands": [{"id": "user.p", "title": "P", "url": "https://e.com"}, {"id": "user.o", "title": "O", "open": "https://e.com"}]})");
+  Check(others.entries.size() == 2 && others.entries[0].kind == CommandKind::kUrl && others.entries[1].kind == CommandKind::kOpen && others.entries[0].provider == ProviderSpec() &&
+            others.entries[1].provider == ProviderSpec(),
+        "an entry that is not a provider has an empty provider");
+
+  // What Return does with a row: nothing written, open, run or steps; at most one.
+  CommandsResolved open_in = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": {\"url\": \"https://e.com/{value}?q={query}&l={label}\", \"in\": \"split\", \"space\": \"Work\"}"));
+  Check(open_in.entries.size() == 1 && open_in.warnings.empty() && open_in.entries[0].open.in == OpenIn::kSplit && open_in.entries[0].open.space == "Work" && open_in.entries[0].provider.action == ProviderAction::kOpen,
+        "an open may be an object with a place, and use {value}, {query} and {label}: " + Joined(open_in.warnings));
+  CommandsResolved run_ret = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{value}\", \"{label}\", \"{query}\"], \"timeout\": 10, \"notify\": \"always\""));
+  Check(run_ret.entries.size() == 1 && run_ret.warnings.empty() && run_ret.entries[0].provider.action == ProviderAction::kRun && run_ret.entries[0].argv.size() == 4 && run_ret.entries[0].timeout_s == 10 &&
+            run_ret.entries[0].notify == CommandNotify::kAlways && run_ret.entries[0].provider.argv.size() == 2,
+        "a run Return action is the entry's own argv, with its timeout and notify, and the provider's program stays its own: " + Joined(run_ret.warnings));
+  CommandsResolved steps_ret = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [\"split.create\", {\"open\": \"https://e.com/{value}\"}, {\"run\": [\"/bin/echo\", \"{label}\"], \"wait\": false}, {\"wait_ms\": 100}], \"notify\": \"never\""));
+  Check(steps_ret.entries.size() == 1 && steps_ret.warnings.empty() && steps_ret.entries[0].provider.action == ProviderAction::kSteps && steps_ret.entries[0].steps.size() == 4 &&
+            steps_ret.entries[0].notify == CommandNotify::kNever,
+        "steps may use {value} and {label} in an open and a run step: " + Joined(steps_ret.warnings));
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com\", \"run\": [\"/bin/echo\"]"), "entry 1: has open and run; a provider takes at most one of open, steps and run", "open and run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com\", \"steps\": [\"split.create\"], \"run\": [\"/bin/echo\"]"),
+          "entry 1: has open, steps and run; a provider takes at most one of open, steps and run", "all three");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"url\": \"https://e.com\""), "entry 1: a provider has no url; write the page as open, or leave it out to open the row's address", "url with a provider");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"url\": \"https://e.com\", \"open\": \"https://e.com\""), "entry 1: a provider has no url; write the page as open, or leave it out to open the row's address",
+          "url and open with a provider: url is what is said");
+  // Without a provider the old rule is the one that is said.
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"open\": \"https://e.com\", \"run\": [\"/bin/echo\"]}", "entry 1: has open and run; write exactly one of url, open, steps and run", "no provider: exactly one");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\"}", "entry 1: needs one of url, open, steps or run", "no provider and nothing: one is needed");
+
+  // An alias is required.
+  Refused(ProviderJson(kProviderRun, ""), "entry 1: a provider needs an alias; add one (\"aliases\": [\"jira\"]), then type it, a space and what to search for", "no alias");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": []"), "entry 1: a provider needs an alias; add one (\"aliases\": [\"jira\"]), then type it, a space and what to search for", "an empty alias list");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\"]}", ""), "entry 1: a provider needs an alias; add one (\"aliases\": [\"jira\"]), then type it, a space and what to search for",
+          "no alias, and the program does not use {query} either");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"@j\"]"), "entry 1: alias \"@j\" can't start with @: the command bar keeps those for its own scopes (@spaces, @actions, @tabs, ...); write it without the @", "an @ alias");
+  CommandsResolved three = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\", \"jira\", \"issues\"]"));
+  Check(three.entries.size() == 1 && three.entries[0].aliases.size() == 3, "three aliases");
+  CommandsResolved no_query = One(ProviderJson("{\"run\": [\"/bin/echo\"]}"));
+  Check(no_query.entries.size() == 1 && no_query.warnings.empty() && !no_query.entries[0].uses_query, "a program that does not use {query} is allowed, and the entry does not use it");
+  CommandsResolved ret_query = One(ProviderJson("{\"run\": [\"/bin/echo\"]}", ", \"aliases\": [\"j\"], \"open\": \"https://e.com/?q={query}\""));
+  Check(ret_query.entries.size() == 1 && ret_query.entries[0].uses_query, "{query} in what Return opens counts");
+  // The sites rule is still the entry's own.
+  CommandsResolved sites = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"sites\": [\"example.com\"]"));
+  Check(sites.entries.size() == 1 && sites.entries[0].sites == std::vector<std::string>({"example.com"}), "sites still work");
+
+  // The object.
+  const std::string use = "use run, min_chars, timeout_ms, cache_seconds and max_rows";
+  Refused(ProviderJson("[\"/bin/echo\"]"), "entry 1: provider must be an object, such as { \"run\": [\"scripts/jira-search\", \"{query}\"] }", "an array");
+  Refused(ProviderJson("\"/bin/echo\""), "entry 1: provider must be an object, such as { \"run\": [\"scripts/jira-search\", \"{query}\"] }", "a string");
+  Refused(ProviderJson("5"), "entry 1: provider must be an object, such as { \"run\": [\"scripts/jira-search\", \"{query}\"] }", "a number");
+  Refused(ProviderJson("{}"), "entry 1: provider needs run, the program that prints the rows, such as [\"scripts/jira-search\", \"{query}\"]", "an empty object");
+  Refused(ProviderJson("{\"min_chars\": 2}"), "entry 1: provider needs run, the program that prints the rows, such as [\"scripts/jira-search\", \"{query}\"]", "no run");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\"], \"colour\": 1}"), "entry 1: provider has unknown key \"colour\"; " + use, "an unknown key");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\"], \"timeout\": 1}"), "entry 1: provider has unknown key \"timeout\"; " + use, "timeout is not a provider key");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\"], \"max_row\": 1}"), "entry 1: provider has unknown key \"max_row\"; " + use, "a misspelled key");
+  Refused(ProviderJson("{\"run\": \"/bin/echo\"}"), "entry 1: provider.run must be a list of arguments in quotes, such as [\"scripts/jira-search\", \"{query}\"]", "run is a string");
+  Refused(ProviderJson("{\"run\": []}"), "entry 1: provider.run needs a program", "run is empty");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", 5]}"), "entry 1: provider.run must be a list of arguments in quotes", "run holds a number");
+  // Null is not written.
+  CommandsResolved null_provider = One("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"provider\": null}");
+  Check(null_provider.entries.size() == 1 && null_provider.entries[0].kind == CommandKind::kUrl && null_provider.warnings.empty(), "a null provider counts as not written");
+
+  // The four numbers: the end of each range, one past it, and a value that is not a whole number.
+  const auto read = [&](const std::string& key, const std::string& value) { return One(ProviderJson("{\"run\": [\"/bin/echo\"], \"" + key + "\": " + value + "}")); };
+  const auto spec_of = [&](const std::string& key, const std::string& value, int ProviderSpec::*field) {
+    CommandsResolved r = read(key, value);
+    return r.entries.size() == 1 ? r.entries[0].provider.*field : -1;
+  };
+  Check(spec_of("min_chars", "0", &ProviderSpec::min_chars) == 0 && spec_of("min_chars", "20", &ProviderSpec::min_chars) == 20, "min_chars 0 and 20");
+  Check(spec_of("timeout_ms", "200", &ProviderSpec::timeout_ms) == 200 && spec_of("timeout_ms", "10000", &ProviderSpec::timeout_ms) == 10000, "timeout_ms 200 and 10,000");
+  Check(spec_of("cache_seconds", "0", &ProviderSpec::cache_seconds) == 0 && spec_of("cache_seconds", "3600", &ProviderSpec::cache_seconds) == 3600, "cache_seconds 0 and 3,600");
+  Check(spec_of("max_rows", "1", &ProviderSpec::max_rows) == 1 && spec_of("max_rows", "20", &ProviderSpec::max_rows) == 20, "max_rows 1 and 20");
+  const struct {
+    const char* key;
+    const char* range;
+    const char* low;
+    const char* high;
+  } ranges[] = {{"min_chars", "from 0 to 20", "-1", "21"},
+                {"timeout_ms", "from 200 to 10000", "199", "10001"},
+                {"cache_seconds", "from 0 to 3600", "-1", "3601"},
+                {"max_rows", "from 1 to 20", "0", "21"}};
+  for (const auto& range : ranges) {
+    const std::string want = std::string("entry 1: provider.") + range.key + " must be a whole number " + range.range;
+    for (const char* bad : {range.low, range.high, "1.5", "\"3\"", "true", "null"}) {
+      CommandsResolved r = read(range.key, bad);
+      // A null counts as not written: the default stands and the entry is good.
+      if (std::string(bad) == "null") {
+        Check(r.entries.size() == 1 && r.warnings.empty(), std::string(range.key) + " null is not written");
+        continue;
+      }
+      Check(r.entries.empty() && r.warnings.size() == 1 && r.warnings[0] == want, std::string(range.key) + " " + bad + ": " + Joined(r.warnings));
+    }
+  }
+
+  // provider.run: {query} and nothing else but a leading place.
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{url}\"]}"), "entry 1: provider.run may use {query} only; {url} is not a placeholder here", "{url}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{host}\"]}"), "entry 1: provider.run may use {query} only; {host} is not a placeholder here", "{host}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{title}\"]}"), "entry 1: provider.run may use {query} only; {title} is not a placeholder here", "{title}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{value}\"]}"), "entry 1: provider.run may use {query} only; {value} is not a placeholder here", "{value}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{label}\"]}"), "entry 1: provider.run may use {query} only; {label} is not a placeholder here", "{label}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{date}\"]}"), "entry 1: provider.run may use {query} only; {date} is not a placeholder here", "{date}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{space}\"]}"), "entry 1: provider.run may use {query} only; {space} is not a placeholder here", "{space}");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{downloads}/x\"]}"), "entry 1: provider.run may use {query} only; {downloads} is not a placeholder here", "a folder word");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{path:notes}/x\"]}"), "entry 1: provider.run may use {query} only; {path:notes} is not a placeholder here", "a place after the program");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{selection}\"]}"), "entry 1: {selection} is not a placeholder", "a name that is not a placeholder");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{secret:TOKEN}\"]}"), std::string("entry 1: ") + kSecretsMessage, "a secret");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{query\"]}"), "entry 1: a { with no } after it", "an unclosed brace");
+  Refused(ProviderJson("{\"run\": [\"{query}\"]}"), std::string("entry 1: ") + kArgv0PlaceholderMessage, "{query} as the program");
+  Refused(ProviderJson("{\"run\": [\"gh\", \"{query}\"]}"), "entry 1: write the full path, or name it in local/paths.toml", "a bare program");
+  Refused(ProviderJson("{\"run\": [\"/bin/../bin/echo\"]}"), "entry 1: a path cannot contain ..", "a .. in the program");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"/tmp/../x\"]}"), "entry 1: a path cannot contain ..", "a .. in an argument that is a path");
+  std::string many_args = "{\"run\": [\"/bin/echo\"";
+  for (int i = 0; i < 31; ++i) many_args += ", \"a\"";
+  Check(One(ProviderJson(many_args + "]}")).entries.size() == 1, "32 arguments");
+  Refused(ProviderJson(many_args + ", \"a\"]}"), "entry 1: has 33 arguments; at most 32 are allowed", "33 arguments");
+  CommandsResolved scripts = One(ProviderJson("{\"run\": [\"scripts/jira-search\", \"{query}\", \"--limit=5\", \"x{query}y\"]}"));
+  Check(scripts.entries.size() == 1 && scripts.warnings.empty() && !scripts.entries[0].inert && scripts.entries[0].uses_query, "scripts/<name> and several uses of {query}: " + Joined(scripts.warnings));
+  CommandsResolved leading = One(ProviderJson("{\"run\": [\"{path:finance}/jira-search\", \"{query}\"]}"));
+  Check(leading.entries.size() == 1 && leading.warnings.empty() && leading.entries[0].inert && leading.entries[0].inert_code == kInertNoPath &&
+            leading.entries[0].status == "choose a folder for `finance` on this computer",
+        "a leading {path:name} that this computer does not have waits, with no warning until the places are checked");
+  CommandContext places;
+  places.check_places = true;
+  places.paths.push_back({"tools", "/opt/tools"});
+  CommandsResolved known = ResolveWith("{\"commands\": [" + ProviderJson("{\"run\": [\"{path:tools}/jira-search\", \"{query}\"]}") + "]}", places);
+  Check(known.entries.size() == 1 && known.warnings.empty() && !known.entries[0].inert && !known.entries[0].local_only, "a place this computer has is fine");
+  CommandsResolved missing = ResolveWith("{\"commands\": [" + ProviderJson("{\"run\": [\"{path:finance}/jira-search\", \"{query}\"]}") + "]}", places);
+  Check(missing.entries.size() == 1 && missing.entries[0].inert && missing.warnings.size() == 1 && missing.warnings[0] == "entry 1: choose a folder for `finance` on this computer",
+        "and one it does not have is a warning when the places are checked, and the entry stays: " + Joined(missing.warnings));
+  CommandsResolved home = One(ProviderJson("{\"run\": [\"/bin/echo\", \"~/notes\"]}"));
+  Check(home.entries.size() == 1 && home.warnings.empty(), "a ~/ argument is still a path that is checked");
+  CommandsResolved absolute = One(ProviderJson("{\"run\": [\"/bin/echo\", \"/tmp/x\"]}"));
+  Check(absolute.entries.size() == 1 && absolute.entries[0].local_only, "a full path is local_only");
+
+  // What Return opens or runs works from the row, never from the page.
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com/{url}\""), "entry 1: open has {url}, which isn't a placeholder; use {query}, {value} or {label}", "{url} in an open");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com/{host}\""), "entry 1: open has {host}, which isn't a placeholder; use {query}, {value} or {label}", "{host} in an open");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com/{title}\""), "entry 1: open has {title}, which isn't a placeholder; use {query}, {value} or {label}", "{title} in an open");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": {\"url\": \"https://e.com/{url}\"}"), "entry 1: open has {url}, which isn't a placeholder; use {query}, {value} or {label}", "{url} in an open object");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://{value}.example.com/\""), "entry 1: a placeholder can't be part of the site name; write it after the first /", "{value} in the site");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com/{value\""), "entry 1: open has a { with no } after it; placeholders are {query}, {value} and {label}", "an unclosed brace in an open");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"ftp://e.com/{value}\""), "entry 1: open must start with https:// or http://", "a scheme");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"{value}\""), "entry 1: open must start with https:// or http://", "a value as the whole address");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://user@e.com/{value}\""), "entry 1: open can't hold a user name or password", "a login");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{url}\"]"), "entry 1: {url} is not a placeholder here", "{url} in a run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{title}\"]"), "entry 1: {title} is not a placeholder here", "{title} in a run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{date}\"]"), "entry 1: {date} is not a placeholder here", "{date} in a run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"{value}\"]"), std::string("entry 1: ") + kArgv0PlaceholderMessage, "{value} as the program");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"gh\", \"{value}\"]"), "entry 1: write the full path, or name it in local/paths.toml", "a bare program in a run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"open\": \"https://e.com/{url}\"}]"), "entry 1: step 1: open has {url}, which isn't a placeholder; use {query}, {value} or {label}", "{url} in an open step");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"run\": [\"/bin/echo\", \"{title}\"]}]"), "entry 1: step 1: {title} is not a placeholder here", "{title} in a run step");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": []"), "entry 1: steps needs at least one step", "no steps");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"mode\": \"focus\"}]"), "entry 1: step 1: mode steps come in a later version", "a mode step");
+  // A place may start a run's argument here as it may in a run entry, and the shape is checked.
+  CommandsResolved place_arg = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{downloads}/{value}.md\"]"));
+  Check(place_arg.entries.size() == 1 && place_arg.warnings.empty(), "a place at the start of a run's argument with a {value} after it: " + Joined(place_arg.warnings));
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{downloads}/../{value}\"]"), "entry 1: a path cannot contain ..", "a .. after a place");
+  // The row's placeholders are for a provider's Return action only.
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com/{value}\"}", "entry 1: url has {value}, which isn't a placeholder; use {query}, {url} or {host}", "{value} in a url entry");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"open\": \"https://e.com/{value}\"}", "entry 1: open has {value}, which isn't a placeholder; use {query}, {url}, {host} or {title}", "{value} in an open entry");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"{value}\"]}", "entry 1: {value} is not a placeholder here", "{value} in a run entry");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"{label}\"]}", "entry 1: {label} is not a placeholder here", "{label} in a run entry");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"open\": \"https://e.com/{value}\"}]}", "entry 1: step 1: open has {value}, which isn't a placeholder; use {query}, {url}, {host} or {title}",
+          "{value} in a chain's open step");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"run\": [\"/bin/echo\", \"{value}\"]}]}", "entry 1: step 1: {value} is not a placeholder here", "{value} in a chain's run step");
+  // ...and the page's placeholders stay as they were for the entries that have them.
+  CommandsResolved page = Resolve(R"({"commands": [
+    {"id": "user.u", "title": "U", "aliases": ["u"], "url": "https://e.com/{query}/{url}/{host}"},
+    {"id": "user.o", "title": "O", "aliases": ["o"], "open": "https://e.com/{query}/{url}/{host}/{title}"},
+    {"id": "user.r", "title": "R", "run": ["/bin/echo", "{url}", "{host}", "{title}", "{space}", "{date}", "{time}", "{query}"], "aliases": ["r"]},
+    {"id": "user.c", "title": "C", "steps": [{"open": "https://e.com/{title}"}, {"run": ["/bin/echo", "{url}"]}]}
+  ]})");
+  Check(page.entries.size() == 4 && page.warnings.empty(), "the page's placeholders are as they were: " + Joined(page.warnings));
+
+  // timeout and notify are for the run or the steps that Return does.
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"timeout\": 10"), "entry 1: timeout is for the run that Return does; the provider's own limit is provider.timeout_ms", "timeout with no run");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"open\": \"https://e.com/{value}\", \"timeout\": 10"), "entry 1: timeout is for the run that Return does; the provider's own limit is provider.timeout_ms",
+          "timeout with an open");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"notify\": \"always\""), "entry 1: notify is for the run or steps that Return does; this provider has neither", "notify with no run or steps");
+  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\"], \"timeout\": 301"), "entry 1: timeout must be from 1 to 300 seconds", "the run's timeout keeps its range");
+  CommandsResolved timed = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\"], \"timeout\": 300, \"notify\": \"never\""));
+  Check(timed.entries.size() == 1 && timed.entries[0].timeout_s == 300 && timed.entries[0].provider.timeout_ms == 2000, "a run's timeout does not touch the provider's");
+
+  // A program that does not run here: the Windows sentence, and the entry is inert.
+  CommandContext windows;
+  windows.check_places = true;
+  windows.windows = true;
+  CommandsResolved on_windows = ResolveWith("{\"commands\": [" + ProviderJson("{\"run\": [\"C:\\\\Tools\\\\jira.exe\", \"{query}\"]}") + "]}", windows);
+  Check(on_windows.entries.size() == 1 && on_windows.entries[0].inert && on_windows.entries[0].inert_code == kInertNotRun && on_windows.warnings.size() == 1 &&
+            on_windows.warnings[0] == "entry 1: programs run on macOS and Linux for now",
+        "on Windows a provider loads, is inert and says so: " + Joined(on_windows.warnings));
+  CommandsResolved elsewhere = ResolveWith("{\"commands\": [" + ProviderJson() + "]}", places);
+  Check(elsewhere.entries.size() == 1 && !elsewhere.entries[0].inert && elsewhere.warnings.empty(), "...and elsewhere it is not");
+
+  // Keys: a provider is not a url entry, so no key binds it (ResolveKeybindings says "is not a url entry").
+  const CommandKeyIds ids = KeyIdsOf(jira.entries);
+  Check(ids.runs.empty() && ids.waits == std::vector<std::string>({"user.jira"}), "a key may name a provider and runs nothing");
+}
+
+// How providers are kept among the other entries (the rules of commands_map.h): they hold their id like a page, and a step may not name one.
+void ProviderKeeping() {
+  g_section = "provider keeping";
+  const std::string provider = ProviderJson(kProviderRun, ", \"aliases\": [\"j\"]", "user.p");
+  // A provider holds its id as a url, open or run entry does: the first holds it, in either order, and a chain with its id is a duplicate of it.
+  CommandsResolved dup = Resolve(ListOf({provider, PageEntry("user.p")}));
+  CheckEq(KeptSet(dup), "user.p(provider)", "a provider before a page with its id: the provider holds it");
+  Check(dup.warnings.size() == 1 && dup.warnings[0] == "entry 2: id \"user.p\" is already used by entry 1", "and the page is the duplicate: " + Joined(dup.warnings));
+  CommandsResolved dup_back = Resolve(ListOf({PageEntry("user.p"), provider}));
+  CheckEq(KeptSet(dup_back), "user.p", "a page before a provider with its id: the page holds it");
+  Check(dup_back.warnings.size() == 1 && dup_back.warnings[0] == "entry 2: id \"user.p\" is already used by entry 1", "and the provider is the duplicate: " + Joined(dup_back.warnings));
+  CommandsResolved chain_before = Resolve(ListOf({ChainEntry("user.p", "split.create"), provider}));
+  CheckEq(KeptSet(chain_before), "user.p(provider)", "a chain written before a provider with its id is a duplicate of the provider, as it is of a page");
+  Check(chain_before.warnings.size() == 1 && chain_before.warnings[0] == "entry 1: id \"user.p\" is already used by entry 2", "and says so: " + Joined(chain_before.warnings));
+  CommandsResolved two = Resolve(ListOf({provider, ProviderJson(kProviderRun, ", \"aliases\": [\"k\"]", "user.p")}));
+  Check(two.entries.size() == 1 && two.warnings.size() == 1 && two.warnings[0] == "entry 2: id \"user.p\" is already used by entry 1", "two providers with one id: the first holds it");
+  // A provider that is refused for its own shape holds no id.
+  CommandsResolved freed = Resolve(ListOf({ProviderJson(kProviderRun, "", "user.p"), PageEntry("user.p")}));
+  CheckEq(KeptSet(freed), "user.p", "a provider with no alias holds no id: the page after it does");
+  Check(freed.warnings.size() == 1 && freed.warnings[0].rfind("entry 1: a provider needs an alias", 0) == 0, "and only the alias is said: " + Joined(freed.warnings));
+
+  // A step may not name a provider. The sentence names the step, as it does for a chain.
+  const std::string by_provider = "entry 2: step 1 names user.p, which is a provider; a step cannot run a provider";
+  CommandsResolved named = Resolve(ListOf({provider, ChainEntry("user.c", "user.p")}));
+  CheckEq(KeptSet(named), "user.p(provider)", "a chain that names a provider is refused; the provider is kept");
+  Check(named.warnings.size() == 1 && named.warnings[0] == by_provider, "with a sentence that names the step: " + Joined(named.warnings));
+  Check(named.diagnostics.size() == 1 && named.diagnostics[0].kind == CommandDiagnosticKind::kStepTarget && named.diagnostics[0].at == 1, "it is a step-target problem at the chain");
+  CommandsResolved later = Resolve(ListOf({ChainEntry("user.c", "user.p"), provider}));
+  CheckEq(KeptSet(later), "user.p(provider)", "a provider written after the chain that names it: the same");
+  Check(later.warnings.size() == 1 && later.warnings[0] == "entry 1: step 1 names user.p, which is a provider; a step cannot run a provider", "and the same sentence: " + Joined(later.warnings));
+  // A step may name a page, an open or a run entry, as it always could.
+  CommandsResolved fine = Resolve(ListOf({PageEntry("user.a"), ChainEntry("user.c", "user.a")}));
+  CheckEq(KeptSet(fine), "user.a,user.c(chain)", "a chain that names a page is as it was");
+  // A refused chain keeps its place and id (the documented limit), whatever the reason.
+  CommandsResolved held = Resolve(ListOf({ChainEntry("user.c", "user.p"), provider, ChainEntry("user.c", "split.create")}));
+  Check(held.entries.size() == 1 && held.warnings.size() == 2 && held.warnings[1] == "entry 3: id \"user.c\" is already used by entry 1", "a chain refused for naming a provider still holds its id: " + Joined(held.warnings));
+
+  // A provider whose Return action is steps is checked by the same rule as a chain.
+  const auto with_steps = [&](const std::string& steps, const std::string& id = "user.s") { return ProviderJson(kProviderRun, ", \"aliases\": [\"s\"], \"steps\": " + steps, id); };
+  CommandsResolved ok = Resolve(ListOf({PageEntry("user.a"), "{\"id\": \"user.r\", \"title\": \"R\", \"run\": [\"/bin/echo\"]}", with_steps("[\"user.a\", \"user.r\", \"split.create\"]")}));
+  CheckEq(KeptSet(ok), "user.a,user.r,user.s(provider)", "a provider's steps may name registry commands, a page and a run entry");
+  Check(ok.warnings.empty(), "with nothing said: " + Joined(ok.warnings));
+  CommandsResolved to_chain = Resolve(ListOf({ChainEntry("user.c", "split.create"), with_steps("[\"user.c\"]")}));
+  CheckEq(KeptSet(to_chain), "user.c(chain)", "a provider whose steps name a chain is refused");
+  Check(to_chain.warnings.size() == 1 && to_chain.warnings[0] == "entry 2: step 1 names user.c, which is a steps entry; a step cannot run another steps entry", "naming the step: " + Joined(to_chain.warnings));
+  CommandsResolved to_provider = Resolve(ListOf({provider, with_steps("[\"split.create\", \"user.p\"]")}));
+  CheckEq(KeptSet(to_provider), "user.p(provider)", "a provider whose steps name a provider is refused");
+  Check(to_provider.warnings.size() == 1 && to_provider.warnings[0] == "entry 2: step 2 names user.p, which is a provider; a step cannot run a provider", "naming the step: " + Joined(to_provider.warnings));
+  CommandsResolved to_self = Resolve(ListOf({with_steps("[\"user.s\"]")}));
+  Check(to_self.entries.empty() && to_self.warnings.size() == 1 && to_self.warnings[0] == "entry 1: step 1 names user.s, which is a provider; a step cannot run a provider", "a provider whose steps name itself is refused: " + Joined(to_self.warnings));
+  CommandsResolved ring = Resolve(ListOf({with_steps("[\"user.t\"]", "user.s"), with_steps("[\"user.s\"]", "user.t")}));
+  Check(ring.entries.empty() && ring.warnings.size() == 2, "two providers that name each other are both refused: " + Joined(ring.warnings));
+  CommandsResolved nowhere = Resolve(ListOf({with_steps("[\"split.creat\"]")}));
+  Check(nowhere.entries.empty() && nowhere.warnings.size() == 1 && nowhere.warnings[0] == "entry 1: step 1 names split.creat, which is not a command", "a step that names nothing: " + Joined(nowhere.warnings));
+  CommandsResolved bad_steps_hold = Resolve(ListOf({with_steps("[\"split.creat\"]"), PageEntry("user.s")}));
+  Check(bad_steps_hold.entries.empty() && bad_steps_hold.warnings.size() == 2 && bad_steps_hold.warnings[1] == "entry 2: id \"user.s\" is already used by entry 1",
+        "a provider refused for its steps still holds its id, as a chain does: " + Joined(bad_steps_hold.warnings));
+  CommandsResolved by_chain = Resolve(ListOf({with_steps("[\"split.creat\"]"), ChainEntry("user.c", "user.s")}));
+  Check(by_chain.entries.empty() && by_chain.warnings.size() == 2 && by_chain.warnings[1] == "entry 2: step 1 names user.s, which is a provider; a step cannot run a provider",
+        "and a step that names it is told it is a provider: " + Joined(by_chain.warnings));
+  CommandsResolved row_step = Resolve(ListOf({PageEntry("user.a"), with_steps("[{\"open\": \"https://e.com/{value}\"}, \"user.a\"]")}));
+  CheckEq(KeptSet(row_step), "user.a,user.s(provider)", "and a provider's open step may use {value}");
+
+  // The limit counts a provider, and a step may not name a page the limit leaves out.
+  std::vector<std::string> entries;
+  for (int i = 0; i < 199; ++i) entries.push_back(PageEntry("user.p" + std::to_string(i)));
+  entries.push_back(provider);
+  entries.push_back(PageEntry("user.last"));
+  CommandsResolved capped = Resolve(ListOf(entries));
+  Check(capped.entries.size() == 200 && capped.entries.back().id == "user.p" && capped.warnings.size() == 1 && capped.warnings[0] == "only the first 200 entries are used; the other 1 are ignored",
+        "a provider is one of the 200: " + Joined(capped.warnings));
+  entries.pop_back();
+  entries.pop_back();
+  entries.push_back(with_steps("[\"user.last\"]"));
+  entries.push_back(PageEntry("user.last"));
+  CommandsResolved past = Resolve(ListOf(entries));
+  Check(past.entries.size() == 199 && past.warnings.size() >= 1 && past.warnings[0] == "entry 200: step 1 names user.last, which would be past the limit of 200 entries",
+        "a provider's step that names a page the limit leaves out is told so: " + Joined(past.warnings));
+
+  // Whatever order they are written in, the same set is kept: every order of six, with providers and chains that name each other.
+  const std::vector<std::string> mixed = {PageEntry("user.a"), ProviderJson(kProviderRun, ", \"aliases\": [\"p\"]", "user.p"), ChainEntry("user.c", "user.a"),
+                                         ChainEntry("user.d", "user.p"), with_steps("[\"user.a\", \"user.p\"]", "user.q"), with_steps("[\"user.a\"]", "user.r")};
+  std::vector<size_t> order = {0, 1, 2, 3, 4, 5};
+  std::string want;
+  bool same_every_time = true;
+  do {
+    std::vector<std::string> shuffled;
+    for (const size_t i : order) shuffled.push_back(mixed[i]);
+    CommandsResolved r = Resolve(ListOf(shuffled));
+    std::vector<std::string> ids;
+    for (const CommandEntry& entry : r.entries) ids.push_back(entry.id);
+    std::sort(ids.begin(), ids.end());
+    std::string got;
+    for (const std::string& id : ids) got += id + ",";
+    if (want.empty()) want = got;
+    same_every_time = same_every_time && got == want && r.warnings.size() == 2;
+  } while (std::next_permutation(order.begin(), order.end()));
+  Check(same_every_time && want == "user.a,user.c,user.p,user.r,", "720 orders keep the same set and say the same two things: " + want);
+
+  // The files read together: a chain in the local file that names a provider of the shared file is refused, and the local file says so.
+  const CommandsOverlay shared = OverlayCommandsChecked(ParseOrDie("{\"commands\": []}"), ParseOrDie(ListOf({provider})));
+  const CommandsOverlay local = CheckLocalCommands(ParseOrDie(ListOf({ChainEntry("user.c", "user.p")})), {});
+  const CombinedCommands both = CombineCommandFiles(shared.merged, shared.origins, local.merged, local.origins, SiteNormalizer(), nullptr);
+  Check(both.shared.warnings.empty() && both.local.warnings.size() == 1 && both.local.warnings[0] == "entry 1: step 1 names user.p, which is a provider; a step cannot run a provider" && both.resolved.entries.size() == 1,
+        "the local file names the step that names a provider of the shared file: " + Joined(both.local.warnings));
+  const CommandsOverlay local_provider = CheckLocalCommands(ParseOrDie(ListOf({ProviderJson(kProviderRun, "", "user.l")})), {});
+  const CombinedCommands bad_local = CombineCommandFiles(shared.merged, shared.origins, local_provider.merged, local_provider.origins, SiteNormalizer(), nullptr);
+  Check(bad_local.local.warnings.size() == 1 && bad_local.local.warnings[0].rfind("entry 1: a provider needs an alias", 0) == 0 && bad_local.shared.warnings.empty(),
+        "a provider with no alias in the local file is said by the local file: " + Joined(bad_local.local.warnings));
+}
+
+// A row's {value} and {label} are in the argument shape check that the runner makes after filling.
+void RowArguments() {
+  g_section = "row arguments";
+  CommandContext known;
+  known.check_places = true;
+  known.home = "/Users/example";
+  known.downloads = "/Users/example/Downloads";
+  known.paths.push_back({"notes", "/Volumes/Work/Notes"});
+  Check(CheckFilledPathArgument("{value}", "PROJ-1", &known).empty(), "a value that stays a name is fine");
+  Check(!CheckFilledPathArgument("{value}", "/etc/passwd", &known).empty() && !CheckFilledPathArgument("{label}", "~/x", &known).empty(),
+        "a value or a label that makes an argument a path is refused after filling");
+  Check(CheckFilledPathArgument("{downloads}/{value}.md", "/Users/example/Downloads/PROJ-1.md", &known).empty(), "a place with a value after it is fine");
+  Check(CheckFilledPathArgument("{downloads}/{value}.md", "/Users/example/Downloads/../x.md", &known) == "a path cannot contain ..", "a value with .. in it, after a place, is refused");
+  Check(CheckFilledPathArgument("{path:notes}/{label}", "/Volumes/Work/Notes/../x", &known) == "a path cannot contain ..", "...and after {path:name}");
+  Check(!CheckFilledPathArgument("{value}/x", "/x", &known).empty(), "an empty value that makes `/x`");
+  Check(CheckFilledPathArgument("{url}", "x", &known).empty(), "the page's placeholders are still read");
+}
+
+// A program does not run on Windows yet. What the browser is told does not depend on whether the places are checked: the browser passes check_places = false.
+void ProvidersOnWindows() {
+  g_section = "providers on Windows";
+  const std::string kWindowsMessage = "programs run on macOS and Linux for now";
+  const std::string text = R"({"commands": [
+    {"id": "user.p", "title": "P", "aliases": ["p"], "provider": {"run": ["C:\\Tools\\search.exe", "{query}"]}},
+    {"id": "user.r", "title": "R", "run": ["C:\\Tools\\echo.exe"]},
+    {"id": "user.u", "title": "U", "url": "https://e.com"}]})";
+  for (const bool check_places : {false, true}) {
+    CommandContext windows;
+    windows.windows = true;
+    windows.check_places = check_places;
+    const std::string how = check_places ? " (check_places on)" : " (check_places off, as the browser passes it)";
+    CommandsResolved r = ResolveWith(text, windows);
+    Check(r.entries.size() == 3, "the entries still load on Windows" + how + ": " + Joined(r.warnings));
+    if (r.entries.size() != 3) continue;
+    const CommandEntry& provider = r.entries[0];
+    Check(provider.kind == CommandKind::kProvider && provider.inert && provider.inert_code == kInertNotRun, "a provider is inert with NOT_RUN" + how);
+    Check(provider.status == kWindowsMessage, "...and says why: " + provider.status + how);
+    Check(r.entries[1].inert && r.entries[1].inert_code == kInertNotRun && r.entries[1].status == kWindowsMessage, "a run entry is inert in the same way" + how);
+    Check(!r.entries[2].inert && r.entries[2].status.empty(), "a url entry is not touched" + how);
+    if (check_places) {
+      Check(r.warnings.size() == 2 && r.warnings[0] == "entry 1: programs run on macOS and Linux for now" && r.warnings[1] == "entry 2: programs run on macOS and Linux for now",
+            "check says it in a warning: " + Joined(r.warnings));
+    } else {
+      Check(r.warnings.empty(), "the browser's context has no warning to show: " + Joined(r.warnings));
+    }
+  }
+  // Without a Windows context nothing changes.
+  CommandContext linux_check;
+  linux_check.check_places = true;
+  const CommandsResolved fine = ResolveWith(R"({"commands": [{"id": "user.p", "title": "P", "aliases": ["p"], "provider": {"run": ["/bin/echo", "{query}"]}}]})", linux_check);
+  Check(fine.entries.size() == 1 && !fine.entries[0].inert && fine.entries[0].status.empty() && fine.warnings.empty(), "a provider is not inert off Windows: " + Joined(fine.warnings));
+  const CommandsResolved none = Resolve(R"({"commands": [{"id": "user.p", "title": "P", "aliases": ["p"], "provider": {"run": ["/bin/echo", "{query}"]}}]})");
+  Check(none.entries.size() == 1 && !none.entries[0].inert, "...and with no context at all");
+}
+
+// An argument's limit of 4,096 bytes counts what is written outside the placeholders when the file is read, and the filled text when the program starts.
+void ArgumentLengths() {
+  g_section = "argument length";
+  const std::string lit = std::string(4090, 'a');
+  const std::string run_head = "{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"run\": [\"/bin/echo\", \"";
+  CommandsResolved ok = One(run_head + lit + "{query}\"]}");
+  Check(ok.entries.size() == 1 && ok.warnings.empty(), "a run: 4,090 literal bytes and {query} is kept (4,097 written): " + Joined(ok.warnings));
+  Check(One(run_head + std::string(4096, 'a') + "{query}\"]}").entries.size() == 1, "a run: 4,096 literal bytes and {query}");
+  Refused(run_head + std::string(4097, 'a') + "{query}\"]}", "entry 1: an argument is longer than 4096 bytes", "a run: 4,097 literal bytes and {query}");
+  Refused(run_head + std::string(4097, 'a') + "\"]}", "entry 1: an argument is longer than 4096 bytes", "a run: 4,097 literal bytes");
+  Check(One(run_head + lit + "{query}{query}{query}\"]}").entries.size() == 1, "a run: the placeholders do not count, however many");
+  Check(One(run_head + "{query}" + lit + "{query}\"]}").entries.size() == 1, "a run: a placeholder at the start and at the end");
+  // A run step, and a provider's own program and Return action.
+  Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"steps\": [{\"run\": [\"/bin/echo\", \"" + lit + "{query}\"]}]}").entries.size() == 1, "a run step");
+  Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"provider\": {\"run\": [\"/bin/echo\", \"" + lit + "{query}\"]}}").entries.size() == 1,
+        "provider.run: 4,090 literal bytes and {query}");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"provider\": {\"run\": [\"/bin/echo\", \"" + std::string(4097, 'a') + "{query}\"]}}",
+          "entry 1: an argument is longer than 4096 bytes", "provider.run: 4,097 literal bytes and {query}");
+  Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"aliases\": [\"a\"], \"provider\": {\"run\": [\"/bin/echo\", \"{query}\"]}, \"run\": [\"/bin/echo\", \"" + lit + "{value}\"]}").entries.size() == 1,
+        "a provider's Return run: 4,090 literal bytes and {value}");
+  // The filled text is what holds when the program starts.
+  CommandContext known;
+  Check(CheckFilledPathArgument(lit + "{query}", lit + "123456", &known).empty(), "after filling: 4,096 bytes is fine");
+  Check(CheckFilledPathArgument(lit + "{query}", lit + "1234567", &known) == "an argument is longer than 4096 bytes", "after filling: 4,097 bytes is refused");
+  Check(CheckFilledPathArgument(lit + "{query}", std::string(10000, 'q'), &known) == "an argument is longer than 4096 bytes", "after filling: a long query is refused");
+  Check(CheckFilledPathArgument("/bin/{query}", "/bin/" + std::string(5000, 'x'), &known) == "an argument is longer than 4096 bytes", "after filling: a path argument too");
+  Check(CheckFilledPathArgument("{query}", std::string(4097, 'x'), &known, ArgumentRole::kProgram) == "an argument is longer than 4096 bytes", "after filling: a program too");
+}
+
 void KeyIds() {
   g_section = "key ids";
   CommandsResolved r = Resolve(R"({"commands": [
@@ -1270,6 +1696,11 @@ int main(int argc, char** argv) {
   Speed();
   PathArguments();
   PlaceholderWarnings();
+  Providers();
+  ProviderKeeping();
+  RowArguments();
+  ProvidersOnWindows();
+  ArgumentLengths();
   KeyIds();
   Combined();
   CombinedWarnings();

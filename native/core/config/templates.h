@@ -112,7 +112,13 @@ struct FilledArgs {
   std::string name;
 };
 
-// Each element is one argument. argv[0] takes no placeholder except a leading {path:name}. More than 32 arguments, or one longer than 4096 bytes once filled, refuses the run.
-FilledArgs FillArguments(const std::vector<std::string>& argv, const TemplateValues& values, const TemplateAllow& element_allow);
+// How the limit of kMaxTemplateArgBytes is counted for one argument. A file is read before anything is typed or chosen, so it counts the bytes the argument is written
+// with outside its placeholders (kLiteral: 4090 bytes and {query} is fine, as the text that fills {query} is not known yet). The runner counts the text it filled (kFilled,
+// the default): that is the limit that holds when a program starts.
+enum class ArgumentLength { kFilled, kLiteral };
+
+// Each element is one argument. argv[0] takes no placeholder except a leading {path:name}. More than 32 arguments, or one longer than 4096 bytes (counted as `length`
+// says), refuses the run.
+FilledArgs FillArguments(const std::vector<std::string>& argv, const TemplateValues& values, const TemplateAllow& element_allow, ArgumentLength length = ArgumentLength::kFilled);
 
 }  // namespace crescent::config

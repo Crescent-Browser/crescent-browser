@@ -128,6 +128,23 @@ void Fill() {
   const crescent::config::FilledArgs long_arg = FillArguments({std::string(kMaxTemplateArgBytes + 1, 'a')}, values, CommandRunAllow());
   CheckEq(long_arg.problem, "an argument is longer than 4096 bytes", "4097 bytes");
   Check(FillArguments({std::string(kMaxTemplateArgBytes, 'a')}, values, CommandRunAllow()).ok, "4096 bytes");
+  // A file is read before anything is filled in: it counts the bytes outside the placeholders. The runner counts what it filled.
+  using crescent::config::ArgumentLength;
+  const std::string head(kMaxTemplateArgBytes - 6, 'a');
+  Check(FillArguments({"/bin/echo", head + "{query}"}, crescent::config::TemplateValues(), CommandRunAllow(), ArgumentLength::kLiteral).ok, "literal: 4,090 bytes and {query} (4,097 written)");
+  Check(FillArguments({"/bin/echo", std::string(kMaxTemplateArgBytes, 'a') + "{query}{title}"}, crescent::config::TemplateValues(), CommandRunAllow(), ArgumentLength::kLiteral).ok,
+        "literal: 4,096 bytes and two placeholders");
+  CheckEq(FillArguments({"/bin/echo", std::string(kMaxTemplateArgBytes + 1, 'a') + "{query}"}, crescent::config::TemplateValues(), CommandRunAllow(), ArgumentLength::kLiteral).problem,
+          "an argument is longer than 4096 bytes", "literal: 4,097 bytes and {query}");
+  CheckEq(FillArguments({"/bin/echo", head + "{query}"}, crescent::config::TemplateValues(), CommandRunAllow()).problem, "an argument is longer than 4096 bytes",
+          "the default counts the text as it is: 4,090 bytes and a {query} left as written are 4,097");
+  crescent::config::TemplateValues ten = values;
+  ten.query = "0123456789";
+  CheckEq(FillArguments({"/bin/echo", head + "{query}"}, ten, CommandRunAllow()).problem, "an argument is longer than 4096 bytes", "filled: 4,090 bytes and a 10-byte query");
+  crescent::config::TemplateValues six = values;
+  six.query = "012345";
+  Check(FillArguments({"/bin/echo", head + "{query}"}, six, CommandRunAllow()).ok, "filled: 4,090 bytes and a 6-byte query is 4,096");
+  CheckEq(FillArguments({"/bin/echo", head + "{query}"}, ten, CommandRunAllow(), ArgumentLength::kLiteral).problem, "", "literal: what fills the placeholder is not counted");
 }
 
 }  // namespace
