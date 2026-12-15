@@ -81,7 +81,10 @@
 #include "crescent/phone_sync_collector.h"
 #include "crescent/import_materializer.h"
 #include "crescent/imported_state.h"
+#include "crescent/link_file_routes.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/live_folders.h"
+#include "crescent/live_script_state.h"
 #include "crescent/page_icon.h"
 #include "crescent/prism_views.h"
 #include "crescent/profile_handoff.h"
@@ -1485,8 +1488,16 @@ bool DeleteFolderNow(Profile* profile, const std::string& id) {
     for (auto& made : MakeTablessPins(window, tabless, space)) contents->tabs.push_back(std::move(made));
   CloseTabs(window ? CloseTabsIntoArchive(window, contents->tabs, space) : contents->tabs);
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+  // A folder that a program fills is not made again by the file's entry: its id goes on the Profile's dismissed list (Live Folders in the Space menu makes it again on request).
+  const std::vector<std::string> live_ids = LiveScriptIdsOfFolders(folders, contents->folders);
   if (!DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), id)) return false;
   prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  if (!live_ids.empty()) {
+    base::ListValue dismissed = prefs->GetList(kLiveScriptDismissedPref).Clone();
+    bool changed = false;
+    for (const std::string& live_id : live_ids) changed = DismissLiveScript(dismissed, live_id) || changed;
+    if (changed) prefs->SetList(kLiveScriptDismissedPref, std::move(dismissed));
+  }
   ForgetRetainedPins(profile, "", contents->folders);
   RefreshAll();
   return true;
@@ -2827,6 +2838,7 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     menu_.AddSeparator(ui::NORMAL_SEPARATOR);
     menu_.AddItem(kNewFolder, u"New Folder");
     live_.AddItem(kLiveFeed, u"Feed (RSS or Atom)…");
+    AddLiveFileEntries(owner);
     menu_.AddSubMenu(kLiveFolders, u"Live Folders", &live_);
     menu_.AddSeparator(ui::NORMAL_SEPARATOR);
     menu_.AddItem(kShare, u"Share Space…");
@@ -2915,6 +2927,9 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
       action = base::BindOnce([](std::string id, base::FilePath target, BrowserWindowInterface* w) {
         MoveSpaceToProfile(w, id, target);
       }, id, target);
+    } else if (command >= kLiveFileBase && command < kLiveFileBase + static_cast<int>(live_file_ids_.size())) {
+      action = base::BindOnce([](std::string entry, BrowserWindowInterface* w) { MakeLiveScriptFolder(w, entry); },
+                              live_file_ids_[static_cast<size_t>(command - kLiveFileBase)]);
     } else if (command >= kExportBase && command < kExportBase + static_cast<int>(export_ids_.size())) {
       action = base::BindOnce([](std::string id, std::string target, BrowserWindowInterface* w) {
         ExportSpace(w->GetWeakPtr(), id, target);
@@ -2948,7 +2963,23 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     kShare, kExport, kManage, kDelete, kUseProfileTheme, kAllSnoozed, kDeleteWhy,
     kProfileBase = 100,
     kExportBase = 300,
+    kLiveFileBase = 500,
   };
+  // The entries of live-folders.toml that are for this Space and have no folder in the Profile (never made, or the person deleted it): each makes its folder here.
+  void AddLiveFileEntries(Profile* owner) {
+    const config::LiveFoldersResolved& file = LiveFolderFileEntries::Get().resolved();
+    const std::string profile_name = LinkRouteProfileName(owner);
+    const std::string space_name = base::UTF16ToUTF8(SpaceName(owner->GetPrefs(), space_));
+    const base::DictValue& folders = owner->GetPrefs()->GetDict(kSidebarFoldersPref);
+    for (const config::LiveFolderEntry& entry : file.entries) {
+      if (live_file_ids_.size() >= kMaxLiveFileItems) break;
+      if (entry.inert || !LiveEntryIsForProfile(entry, profile_name) || !config::SameName(entry.space, space_name) || !FolderOfLiveScript(folders, entry.id).empty()) continue;
+      if (live_file_ids_.empty()) live_.AddSeparator(ui::NORMAL_SEPARATOR);
+      live_.AddItem(kLiveFileBase + static_cast<int>(live_file_ids_.size()), u"“" + base::UTF8ToUTF16(entry.name) + u"” (live-folders.toml)");
+      live_file_ids_.push_back(entry.id);
+    }
+  }
+  static constexpr size_t kMaxLiveFileItems = 20;
   void Closed();
   // Counts the menu closed and tells its opener, each exactly once.
   void Release() {
@@ -2969,6 +3000,7 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
   ui::SimpleMenuModel menu_, profiles_, live_, export_;
   std::vector<base::FilePath> profile_paths_;
   std::vector<std::string> export_ids_;
+  std::vector<std::string> live_file_ids_;  // the entries of live-folders.toml listed under Live Folders, by command
   std::unique_ptr<views::MenuRunner> runner_;
   base::WeakPtrFactory<SpaceMenu> weak_{this};
 };
@@ -3344,6 +3376,7 @@ void ConfirmDeleteFolder(BrowserWindowInterface* window, const std::string& fold
   }
   if (body.empty()) body = u"The folder is empty.";
   if (record->FindString(kLiveFeedKey)) body += u" The feed is no longer followed.";
+  if (LiveScriptIdOf(*record)) body += u" live-folders.toml does not make it again; the Space menu's Live Folders can.";
   auto model = ui::DialogModel::Builder()
                    .SetTitle(u"Delete “" + base::UTF8ToUTF16(*record->FindString("name")) + u"”?")
                    .AddParagraph(ui::DialogModelLabel(body))

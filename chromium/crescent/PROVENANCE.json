@@ -431,6 +431,9 @@
     "defaults/links.toml": {
       "provenance": "crescent"
     },
+    "defaults/live-folders.toml": {
+      "provenance": "crescent"
+    },
     "defaults/menus.toml": {
       "provenance": "crescent"
     },
@@ -796,10 +799,25 @@
     "live_feed.h": {
       "provenance": "crescent"
     },
+    "live_folder_file_entries.cc": {
+      "provenance": "crescent"
+    },
+    "live_folder_file_entries.h": {
+      "provenance": "crescent"
+    },
     "live_folders.cc": {
       "provenance": "crescent"
     },
     "live_folders.h": {
+      "provenance": "crescent"
+    },
+    "live_script_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "live_script_state.cc": {
+      "provenance": "crescent"
+    },
+    "live_script_state.h": {
       "provenance": "crescent"
     },
     "login_database.cc": {

@@ -42,6 +42,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/file_settings.h"
 #include "crescent/hook_events.h"
@@ -745,6 +746,7 @@ struct ConfigService::FileUpdate {
   std::optional<config::CommandsResolved> commands;  // commands.jsonc only, likewise
   std::optional<config::KeybindingsResolved> keys;   // keybindings.toml only, likewise
   std::optional<config::MenusResolved> menus;        // menus.toml only, likewise
+  std::optional<config::LiveFoldersResolved> live;   // live-folders.toml only, likewise
 };
 
 struct ConfigService::UpdateBatch {
@@ -844,6 +846,27 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (programs == declared_programs_) return;
     declared_programs_ = std::move(programs);
+    if (status_written_) WriteStatusFile();
+  }
+
+  void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    std::vector<config::ProgramEntry> next;
+    for (const config::ProgramEntry& program : declared_programs_) {
+      if (program.kind != kind) next.push_back(program);
+    }
+    for (config::ProgramEntry& program : programs) {
+      if (program.kind == kind) next.push_back(std::move(program));
+    }
+    if (next == declared_programs_) return;
+    declared_programs_ = std::move(next);
+    if (status_written_) WriteStatusFile();
+  }
+
+  void SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (folders == live_folder_statuses_) return;
+    live_folder_statuses_ = std::move(folders);
     if (status_written_) WriteStatusFile();
   }
 
@@ -1167,6 +1190,7 @@ class ConfigService::Worker {
     std::optional<config::KeybindingsResolved> keys;  // keybindings.toml only, from `keys_text` and commands.jsonc's ids
     std::string keys_text;  // keybindings.toml only: the last text that parsed (the warnings name its lines), empty when there is no file
     std::optional<config::MenusResolved> menus;  // menus.toml only, from `merged` and commands.jsonc's ids
+    std::optional<config::LiveFoldersResolved> live;  // live-folders.toml only, from `merged`
     Fingerprint fingerprint;
     std::unique_ptr<base::FilePathWatcher> target_watcher;
     base::FilePath watched_target;
@@ -1636,7 +1660,7 @@ class ConfigService::Worker {
 
   FileUpdate MakeUpdate(const std::string& name) {
     const Entry& entry = entries_[name];
-    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus};
+    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live};
   }
 
   // Reads one file and keeps what it found. Returns true when the merged value or the state is different from before (or this is its first load).
@@ -1670,6 +1694,7 @@ class ConfigService::Worker {
     std::optional<config::CommandsResolved> commands;
     std::optional<config::KeybindingsResolved> keys;
     std::optional<config::MenusResolved> menus;
+    std::optional<config::LiveFoldersResolved> live;
     std::string keys_text;
     if (name == config::kSettingsFileName) {
       config::SettingsResolved resolved = config::ResolveSettings(output.merged);
@@ -1714,6 +1739,14 @@ class ConfigService::Worker {
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       menus = std::move(resolved);
+    } else if (name == config::kLiveFoldersFileName) {
+      // Each table is checked on its own, as commands.jsonc's entries are, with the same context: a {path:name} that this check cannot place is not a warning here.
+      config::CommandContext command_context;
+      command_context.windows = CurrentOs() == config::Os::kWindows;
+      config::LiveFoldersResolved resolved = config::ResolveLiveFolders(output.merged, &command_context);
+      output.status.warnings = resolved.warnings;
+      output.status.more_warnings = resolved.more_warnings;
+      live = std::move(resolved);
     } else if (name == config::kPathsFileName) {
       // The same check `config check` runs. A name such as Finance is a warning here too, or the browser would say every file loaded.
       config::PathsResolved resolved = config::ResolvePaths(output.merged, CurrentOs());
@@ -1721,7 +1754,7 @@ class ConfigService::Worker {
       output.status.more_warnings = resolved.more_warnings;
     }
     const bool changed =
-        !entry.loaded || output.status != entry.status || !config::Equivalent(output.merged, entry.merged) || keys != entry.keys || menus != entry.menus;
+        !entry.loaded || output.status != entry.status || !config::Equivalent(output.merged, entry.merged) || keys != entry.keys || menus != entry.menus || live != entry.live;
     // A problem is logged once, when it appears or changes: a file that stays broken through many reloads says nothing more.
     if (!startup_read_only_ && IsProblem(output.status) && (!entry.loaded || output.status != entry.status)) {
       const config::StatusLine line = config::SummarizeStatus({output.status});
@@ -1733,6 +1766,7 @@ class ConfigService::Worker {
                    << (name == config::kCommandsFileName      ? "; that entry is ignored"
                     : name == config::kKeybindingsFileName ? ""
                     : name == config::kMenusFileName       ? "; that menu line is ignored"
+                    : name == config::kLiveFoldersFileName ? "; that live folder is ignored"
                                                            : "; that key is ignored");
     }
     entry.loaded = true;
@@ -1744,6 +1778,7 @@ class ConfigService::Worker {
     entry.keys = std::move(keys);
     entry.keys_text = std::move(keys_text);
     entry.menus = std::move(menus);
+    entry.live = std::move(live);
     entry.fingerprint = fingerprint;
     return changed;
   }
@@ -1996,6 +2031,7 @@ class ConfigService::Worker {
         program.over_limit = last->second.over_limit;
       }
     }
+    document.live_folders = live_folder_statuses_;
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
     document.config_sync = config_sync_;
@@ -2225,6 +2261,7 @@ class ConfigService::Worker {
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
   // The programs the files declare (nothing does yet), and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
   std::vector<config::ProgramEntry> declared_programs_;
+  std::vector<config::LiveFolderStatus> live_folder_statuses_;
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::unique_ptr<HeardWatcher> folder_watcher_;
@@ -2288,6 +2325,16 @@ void ConfigService::SetShortcutOverrides(std::vector<config::SettingsKey> overri
 void ConfigService::SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetDeclaredPrograms).WithArgs(std::move(programs));
+}
+
+void ConfigService::SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetDeclaredProgramsOfKind).WithArgs(std::move(kind), std::move(programs));
+}
+
+void ConfigService::SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetLiveFolderStatuses).WithArgs(std::move(folders));
 }
 
 void ConfigService::ReportProgramRun(config::ProgramLastRun last) {
@@ -2454,6 +2501,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.commands.has_value()) commands_ = std::move(update.commands);
     if (update.keys.has_value()) keys_ = std::move(update.keys);
     if (update.menus.has_value()) menus_ = std::move(update.menus);
+    if (update.live.has_value()) live_folders_ = std::move(update.live);
   }
   for (ConfigObserver& observer : observers_) {
     for (const FileUpdate& update : batch.files) {
@@ -2587,6 +2635,7 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   LinkFileRoutes::Get().Attach(service.get());
   CommandFileEntries::Get().Attach(service.get());
   MenuFileEntries::Get().Attach(service.get());
+  LiveFolderFileEntries::Get().Attach(service.get());
   HookEvents::Get().Attach(service.get());
   ScriptRunner::Get().Attach(service.get());  // after the hooks' Attach, which stops the runner it finds
   service->Start();
@@ -2611,6 +2660,7 @@ void ConfigService::StopBrowserService() {
   LinkFileRoutes::Get().Detach(BrowserService().get());
   CommandFileEntries::Get().Detach(BrowserService().get());
   MenuFileEntries::Get().Detach(BrowserService().get());
+  LiveFolderFileEntries::Get().Detach(BrowserService().get());
   HookEvents::Get().Detach(BrowserService().get());
   ScriptRunner::Get().Detach(BrowserService().get());
   BrowserService().reset();

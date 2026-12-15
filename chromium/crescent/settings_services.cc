@@ -9,6 +9,7 @@
 #include "crescent/import_materializer.h"
 #include "crescent/keychain_namespace.h"
 #include "crescent/onboarding.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/live_folders.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/folder_registry.h"
@@ -197,6 +198,14 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
         [](base::WeakPtr<BrowserWindowInterface> browser) {
           if (browser) crescent::RefreshLiveFolders(browser.get());
         }, browser_));
+    // live-folders.toml: a folder is made, and its program run, soon after the file gains or changes an entry (not inside the config service's own notice).
+    live_file_subscription_ = crescent::LiveFolderFileEntries::Get().Subscribe(base::BindRepeating(
+        [](base::WeakPtr<BrowserWindowInterface> browser) {
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+              base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
+                if (window) crescent::RefreshLiveFolders(window.get());
+              }, browser));
+        }, browser_));
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,
         base::BindOnce([](base::WeakPtr<BrowserWindowInterface> browser) {
           if (!browser) return;
@@ -328,6 +337,7 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
   PrefChangeRegistrar preferences_;
   base::RepeatingTimer timer_;
   base::RepeatingTimer live_timer_;
+  base::CallbackListSubscription live_file_subscription_;
   base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_observation_{this};
   base::ScopedObservation<ProfileAttributesStorage, ProfileAttributesStorageObserver> attributes_observation_{this};
   base::WeakPtrFactory<CrescentAutoArchive> weak_import_{this};

@@ -4,6 +4,8 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include "crescent/live_folders.h"
+#include "crescent/live_script_state.h"
 #include "crescent/safe_mode.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/subtle_scroll.h"
@@ -593,6 +595,8 @@ constexpr int kSortRuleBase = 10;   // 10–16, in kFolderSorts order
 constexpr int kFoldersAboveCommand = 17;
 constexpr int kApplySortCommand = 18;
 constexpr int kKeepOrderCommand = 19;
+// "Refresh Now" of a Live Folder (a feed's, or one a program fills).
+constexpr int kRefreshNowCommand = 5;
 
 // A folder's menu: the one definition, opened as the context menu of the folder's row (right-click, Control-click, the
 // context-menu key, or a screen reader's "show menu"). The folder row has no buttons, as in Arc.
@@ -602,6 +606,7 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
       : window_(browser->GetWeakPtr()), folder_(std::move(id)), menu_(this), sort_menu_(this) {
     menu_.AddItem(1, u"Move Folder…");
     menu_.AddItem(2, u"Rename Folder…");
+    if (IsLiveFolder(browser, folder_)) menu_.AddItem(kRefreshNowCommand, u"Refresh Now");
     // Sort: a rule for what this folder shows, kept apart from the order you dragged.
     int command = kSortRuleBase;
     for (const FolderSort sort : kFolderSorts) {
@@ -626,7 +631,7 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
   }
   bool IsCommandIdEnabled(int command) const override {
     const bool sort_command = command >= kSortRuleBase && command <= kKeepOrderCommand;
-    if (!(command >= 1 && command <= 4) && !sort_command) return false;
+    if (!(command >= 1 && command <= kRefreshNowCommand) && !sort_command) return false;
     if (!window_ || !CanUseFolders(window_.get())) return false;
     auto* prefs = window_->GetProfile()->GetPrefs();
     if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder_, ActiveSpace(window_.get())))
@@ -688,10 +693,16 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
           if (!window) return;
           if (command == 1) ShowMoveFolder(window.get(), folder);
           else if (command == 2) ShowRenameFolder(window.get(), folder);
+          else if (command == kRefreshNowCommand) RefreshLiveFolderNow(window.get(), folder);
           else ConfirmDeleteFolder(window.get(), folder);
         }, window_, folder_, command));
   }
  private:
+  // A folder of a feed, or one that a program fills.
+  static bool IsLiveFolder(BrowserWindowInterface* browser, const std::string& folder) {
+    const base::DictValue* record = FindSidebarFolder(browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), folder);
+    return record && (record->FindString(kLiveFeedKey) || LiveScriptIdOf(*record));
+  }
   void Release() {
     if (std::exchange(held_, false)) {
       SidebarMenuClosed();
@@ -2465,6 +2476,23 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       title->SetMinSize(gfx::Size(0, RowHeight()));
       title->SetTooltipText(name);
       layout->SetFlexForView(title, 1);
+      // A Live Folder that a program fills says when its program failed (a small mark beside the name), and when the file no longer has its entry (the folder's own tooltip).
+      const LiveFolderNotice notice = NoticeForLiveFolder(browser, id);
+      if (notice.mark) {
+        auto* mark = header->AddChildView(std::make_unique<views::Label>(u"!"));
+        mark->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2).DeriveWithWeight(gfx::Font::Weight::BOLD));
+        mark->SetEnabledColor(ui::kColorSysOnError);
+        mark->SetAutoColorReadabilityEnabled(false);
+        mark->SetSubpixelRenderingEnabled(false);
+        mark->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(1, 6)));
+        mark->SetBackground(views::CreateRoundedRectBackground(ui::kColorSysError, 9));
+        mark->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(8, 4, 8, 2));
+        mark->SetTooltipText(notice.tooltip);
+        mark->GetViewAccessibility().SetRole(ax::mojom::Role::kImage);
+        mark->GetViewAccessibility().SetName(notice.tooltip);
+      } else if (!notice.tooltip.empty()) {
+        title->SetTooltipText(name + u"\n" + notice.tooltip);
+      }
       if (const size_t due = DueInFolder(children, pins, id); due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));

@@ -201,6 +201,61 @@ void ImportedPins() {
   Check(!none.pins.empty() && none.pins.front().imported, "(with no library nothing is marked anew)");
 }
 
+// The items of a Live Folder that a program fills (live-folders.toml) are not published: each computer runs the program itself, and nothing but the program can say what they are.
+// The folder is, with the pins the person made in it; the items of a feed's folder still are.
+void ProgramFilledFolders() {
+  base::ListValue script_items;
+  script_items.Append(base::DictValue().Set("id", "item-1").Set("url", "https://example.com/1").Set("title", "One"));
+  script_items.Append(base::DictValue().Set("id", "item-2").Set("url", "https://example.com/2").Set("title", "Two"));
+  script_items.Append("early-build-item");  // early builds stored identities alone
+  base::ListValue feed_items;
+  feed_items.Append(base::DictValue().Set("id", "feed-1").Set("url", "https://example.com/news/1").Set("title", "News one"));
+  auto record = [](const char* id, const char* name) { return base::DictValue().Set("id", id).Set("name", name).Set("space_id", kHome).Set("parent_id", ""); };
+  base::ListValue records;
+  records.Append(record("script-folder", "Review").Set("live_script", "review").Set("live_items", std::move(script_items)));
+  records.Append(record("feed-folder", "News").Set("live_feed", "https://example.com/feed.xml").Set("live_items", std::move(feed_items)));
+  records.Append(record("plain", "Mine"));
+  // A folder with a live_script and no items yet, and one whose live_script is empty text: no pin is the program's.
+  records.Append(record("new-script-folder", "Fresh").Set("live_script", "fresh"));
+  records.Append(record("odd", "Odd").Set("live_script", "").Set("live_items", base::ListValue().Append("odd-item")));
+  const base::DictValue folders = base::DictValue().Set("version", 1).Set("folders", std::move(records));
+
+  CollectedProfile p;
+  p.id = kProfile;
+  p.name = "Personal";
+  p.spaces = {{kHome, "Home", ""}};
+  p.folders = {{"script-folder", "Review", kHome, "", std::nullopt, std::nullopt}, {"feed-folder", "News", kHome, "", std::nullopt, std::nullopt},
+               {"plain", "Mine", kHome, "", std::nullopt, std::nullopt}, {"new-script-folder", "Fresh", kHome, "", std::nullopt, std::nullopt},
+               {"odd", "Odd", kHome, "", std::nullopt, std::nullopt}};
+  p.pins = {{"item-1", "https://example.com/1", "One", "", kHome, "script-folder", false},
+            {"item-2", "https://example.com/2", "Two", "", kHome, "script-folder", false},
+            {"early-build-item", "https://example.com/3", "Three", "", kHome, "script-folder", false},
+            {"mine", "https://example.com/mine", "My own pin", "", kHome, "script-folder", false},
+            {"feed-1", "https://example.com/news/1", "News one", "", kHome, "feed-folder", false},
+            {"plain-pin", "https://example.com/plain", "Plain", "", kHome, "plain", false},
+            {"odd-item", "https://example.com/odd", "Odd", "", kHome, "odd", false}};
+  MarkGeneratedPins(folders, &p);
+  std::set<std::string> generated;
+  for (const CollectedPin& pin : p.pins)
+    if (pin.generated) generated.insert(pin.identity);
+  Check(generated == std::set<std::string>({"item-1", "item-2", "early-build-item"}), "the pins that stand for a program's items (and only those) are marked");
+  PublishSnapshot s;
+  AppendProfile(p, &s);
+  for (const char* id : {"item-1", "item-2", "early-build-item"}) Check(Find(s, Id(p, id)) == nullptr, std::string(id) + " (a program's item) is not published");
+  Check(Find(s, Id(p, "script-folder")) && Find(s, Id(p, "script-folder"))->parent == Id(p, kHome), "the folder a program fills is published");
+  Check(Find(s, Id(p, "mine")) && Find(s, Id(p, "mine"))->parent == Id(p, "script-folder"), "a pin the person made in it is published");
+  Check(Find(s, Id(p, "feed-1")) && Find(s, Id(p, "feed-1"))->parent == Id(p, "feed-folder"), "the items of a feed's folder are still published");
+  Check(Find(s, Id(p, "plain-pin")) && Find(s, Id(p, "odd-item")), "pins of other folders are published, and a live_script with no id is none");
+  Check(Find(s, Id(p, "new-script-folder")) != nullptr, "a folder that has no items yet is published");
+
+  // Nothing is marked from a Profile with no folders, and a mark does not outlive the items it was made from.
+  MarkGeneratedPins(base::DictValue(), &p);
+  Check(std::none_of(p.pins.begin(), p.pins.end(), [](const CollectedPin& pin) { return pin.generated; }), "with no folder record nothing is marked");
+  PublishSnapshot all;
+  AppendProfile(p, &all);
+  Check(Find(all, Id(p, "item-1")) != nullptr, "an item is the person's as soon as the folder no longer holds it (Keep as Pin)");
+}
+
 // A title that is not known (an unloaded pin has not got its page's yet) is not an empty one: the planner keeps the one the Hub has, and uses the address when there is none.
 void UnknownTitles() {
   CollectedProfile p;
@@ -1551,6 +1606,7 @@ int main(int argc, char** argv) {
   LocalWelcome();
   Fallbacks();
   ImportedPins();
+  ProgramFilledFolders();
   UnknownTitles();
   NoSpacesYet();
   AnEmptiedProfileHasNoHome();

@@ -1,0 +1,54 @@
+# live-folders.toml
+
+`live-folders.toml` declares Live Folders that a program of the person's fills: a folder in the sidebar whose pins are the pages the program prints. It is TOML, and every table is called `live.<id>`. The id is the table's name: lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 48 bytes.
+
+```toml
+# live-folders.toml
+[live.review]
+name = "Review"
+space = "Work"
+run = ["scripts/prs-to-review"]
+every = "10m"
+max_items = 25
+```
+
+| Key | Rule |
+| --- | --- |
+| `name` | Needed. The folder's name when Crescent makes it, 1 to 200 bytes on one line. |
+| `space` | Needed. The name of a Space in the person's Profile, as the sidebar shows it. Capital letters do not matter. |
+| `profile` | Optional. One Profile's name. Without it every Profile that has the Space gets the folder. |
+| `run` | Needed. The program and its arguments, a list of text, at most 32. No shell, no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path. A bare name such as `gh` is refused. |
+| `every` | Optional. A number and a unit (`s`, `m`, `h`, `d`, `w`): from `5m` to `24h`. Default `30m`. |
+| `max_items` | Optional. 1 to 50. Default 25. |
+
+## The program
+
+It prints JSON, at most 256 KiB, in one of two shapes:
+
+```json
+[ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" } ]
+{ "items": [ { "title": "Fix the login page", "url": "https://github.com/acme/app/pull/812" } ] }
+```
+
+`url` is needed: `http` or `https`, at most 2,048 bytes, no user name or password. `title` is optional. An item of another shape is left out. An empty list empties the folder. Anything that is not a list of items is a failure, and the folder keeps what it had.
+
+**Make the program print a stable address for each item.** The folder knows an item by its address. An address that changes each run (a time, a counter, a tracking part) makes every item new every run. For pull requests that need review: `gh search prs --review-requested=@me --state=open --json title,url` prints the first shape as it is, so `scripts/prs-to-review` can be `#!/bin/sh` and that command.
+
+## Rules to keep
+
+1. **A program is code that runs on its own.** Show the person the whole script, and say when it runs, before you write it into `scripts/`. Never put a secret in an argument or in a script others can read. See [programs.md](programs.md) for what a program must be.
+2. **Never turn on Run my programs yourself.** Until it is on, nothing runs and the folder says "Turn on Run my programs in Settings > Advanced". Tell the person where the switch is.
+3. A table that is wrong is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables.
+4. Crescent makes each folder once for an id, at the top of its Space. After that the entry only fills the folder: renaming the entry's `name` does not rename a folder that exists. If the person deletes the folder, Crescent does not make it again; the Space menu's Live Folders brings it back.
+5. An entry that is taken out of the file leaves its folder where it is, not updating.
+6. The items are not synced to the person's other computers or phone: each computer runs the program itself.
+7. `local/live-folders.toml` is laid over this file by id and is read by `crescent config check`. The running browser does not apply it yet, so do not put an entry only there.
+8. Settings never writes `live-folders.toml`.
+
+## Seeing what happened
+
+`config-status.json` has `liveFolders`: for each folder its `id`, when it last ran (`lastRun`), when it last took an answer (`lastOk`), its `items` and `skipped` counts and a `problem` when it could not be made or run. The program is also in `programs` with the kind `live_folder`. A folder whose program failed shows a small warning mark; its tooltip says what happened, for example "Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10." The folder's menu has **Refresh Now**.
+
+Give the person the way back: the backup's name, as for every file.
+
+The full manual page is `docs/manual/live-folders.md` in Crescent's source.

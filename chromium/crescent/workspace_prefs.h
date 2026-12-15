@@ -5,6 +5,7 @@
 #include "crescent/space_icon_policy.h"
 #include "crescent/browser_import.h"
 #include "crescent/folder_registry.h"
+#include "crescent/live_folders.h"
 #include "crescent/settings_policy.h"
 #include "crescent/settings_icon_policy.h"
 #include "crescent/appearance.h"
@@ -130,6 +131,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kProfileRemovedSpacePref, "");
   registry->RegisterStringPref(kProfileTrashedSpacePref, "");
   registry->RegisterDictionaryPref(kSidebarFoldersPref);
+  registry->RegisterListPref(kLiveScriptDismissedPref);  // the ids of the live-folders.toml entries whose folder the person deleted (crescent/live_folders.h)
   registry->RegisterDictionaryPref(kSplitWidthsPref);
   registry->RegisterListPref(kMoveRecentPref);
   registry->RegisterIntegerPref(kAutoArchiveHours, 12);

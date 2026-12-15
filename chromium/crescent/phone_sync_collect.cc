@@ -15,6 +15,7 @@
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "base/values.h"
+#include "crescent/live_folders.h"
 #include "crescent/onboarding.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
@@ -84,6 +85,31 @@ void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile)
   }
   for (CollectedPin& pin : profile->pins) {
     pin.imported = brought.contains(pin.identity);
+  }
+}
+
+void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile) {
+  std::set<std::string> generated;
+  const base::ListValue* list = folders.FindList("folders");
+  if (list) {
+    for (const base::Value& value : *list) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* script = record ? record->FindString(kLiveScriptKey) : nullptr;
+      const base::ListValue* items = record && script && !script->empty() ? record->FindList(kLiveItemsKey) : nullptr;
+      if (!items) {
+        continue;
+      }
+      for (const base::Value& item : *items) {
+        // An item is {id, url, title}; early builds stored the identity alone.
+        const std::string* identity = item.is_string() ? &item.GetString() : (item.is_dict() ? item.GetDict().FindString("id") : nullptr);
+        if (identity && !identity->empty()) {
+          generated.insert(*identity);
+        }
+      }
+    }
+  }
+  for (CollectedPin& pin : profile->pins) {
+    pin.generated = generated.contains(pin.identity);
   }
 }
 
@@ -429,6 +455,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     const CollectedPin& pin = profile.pins[i];
     const std::string_view url = pin.url;
     if (url.substr(0, url.find_first_of("?#")) == kGuideURL) continue;
+    if (pin.generated) continue;  // an item of a Live Folder that a program fills: each computer runs the program itself
     if (pin.identity.empty() || !pin_ids.insert(pin.identity).second || (no_space && !pin.favorite)) {
       continue;
     }
