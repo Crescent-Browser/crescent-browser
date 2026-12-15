@@ -440,7 +440,7 @@ void Store() {
     flags.Append(std::move(on));
     prefs.SetList(kBoostsPref, std::move(flags));
     const std::vector<Boost> got = ReadBoosts(&prefs);
-    EXPECT(got.size() == 5 && !got[0].enabled && !got[1].enabled && !got[2].enabled && !got[3].enabled && got[4].enabled);
+    EXPECT(got.size() == 5 && !got[0].enabled && !got[1].enabled && !got[2].enabled && got[3].enabled && got[4].enabled);  // only an explicit true is on
     EXPECT(NewBoost(Id(1), "example.com", 0).enabled);  // a new one is on
   }
 
@@ -472,7 +472,7 @@ void Store() {
     EXPECT(trimmed.size() == 17 && FitsBudget(trimmed));
     EXPECT(trimmed[3].zapped == std::vector<std::string>{"#x"});  // earlier records keep theirs
     EXPECT(trimmed[15].css.empty() && trimmed[15].js.empty() && trimmed[15].id == Id(16));  // the one that went over lost its code
-    EXPECT(trimmed[16].id == Id(17) && trimmed[16].zapped.empty());
+    EXPECT(trimmed[16].id == Id(17) && trimmed[16].zapped == std::vector<std::string>{"#a"});  // the next one fits in what the cleared one gave back
     EXPECT(WriteBoosts(&prefs, {}));
   }
 
