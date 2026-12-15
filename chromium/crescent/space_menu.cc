@@ -2886,6 +2886,23 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     if (alive && !alive->runner_->IsRunning()) alive->Closed();
   }
 
+  // Only the Profile list (the menu's "Set Profile ▸" submenu, with New Profile…) as a menu of its own, from the Profile chip of a Space's card on the Spaces page:
+  // below the chip, its right edge the menu's. Its items are the Space menu's own (ExecuteCommand), so a choice moves the Space exactly as there.
+  void RunProfileList(views::View* anchor) {
+    views::Widget* widget = anchor ? anchor->GetWidget() : nullptr;
+    if (!widget) {
+      Closed();
+      return;
+    }
+    held_ = true;
+    SidebarMenuOpened();
+    runner_ = std::make_unique<views::MenuRunner>(&profiles_, views::MenuRunner::HAS_MNEMONICS,
+                                                  base::BindRepeating(&SpaceMenu::Closed, weak_.GetWeakPtr()));
+    const base::WeakPtr<SpaceMenu> alive = weak_.GetWeakPtr();
+    runner_->RunMenuAt(widget, nullptr, anchor->GetBoundsInScreen(), views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kMouse);
+    if (alive && !alive->runner_->IsRunning()) alive->Closed();
+  }
+
   bool IsCommandIdChecked(int command) const override {
     const int index = command - kProfileBase;
     return index >= 0 && index < static_cast<int>(profile_paths_.size()) &&
@@ -3400,6 +3417,19 @@ void ShowSpaceMenu(BrowserWindowInterface* window, const base::FilePath& profile
   current.reset();
   current = std::make_unique<SpaceMenu>(window, profile, space_id, std::move(on_closed));
   current->Run(anchor, point, context_menu, placement);
+}
+
+void ShowSpaceProfileMenu(BrowserWindowInterface* window, const base::FilePath& profile, const std::string& space_id,
+                          views::View* anchor, base::RepeatingClosure on_closed) {
+  Profile* owner = LoadedProfile(profile);
+  if (!window || !owner || !anchor || !FindSpace(owner->GetPrefs(), space_id)) {
+    if (on_closed) on_closed.Run();
+    return;
+  }
+  auto& current = CurrentMenu();
+  current.reset();
+  current = std::make_unique<SpaceMenu>(window, profile, space_id, std::move(on_closed));
+  current->RunProfileList(anchor);
 }
 
 std::unique_ptr<views::View> CreateSpaceTitleRow(BrowserWindowInterface* browser) {

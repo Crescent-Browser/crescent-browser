@@ -21,6 +21,7 @@
 #include "crescent/settings_features.h"
 #include "crescent/folder_preview_policy.h"
 #include "crescent/folder_sort_policy.h"
+#include "crescent/split_row_policy.h"
 #include "crescent/pin_row_drag.h"
 #include "crescent/sidebar_keys.h"
 #include "crescent/residency.h"
@@ -3882,12 +3883,14 @@ base::DictValue* MutableFolder(base::DictValue& data, std::string_view id) {
 // One list of the active Space's pinned outline, in display order: "" the
 // top level, else a folder (as the pinned section and the folders draw it).
 // `without`: pins read as already gone from the list.
+// `in_space`: the Space whose list this is (empty: the window's shown one), for the Spaces page, whose cards read any Space of the Profile.
 std::vector<SourceItem> OutlineOrder(BrowserWindowInterface* browser, const base::DictValue& data,
                                      const std::string& list,
                                      std::map<std::string, tabs::TabInterface*>* tabs_by_id,
                                      const std::set<std::string>& without = {},
-                                     const std::string& appended = {}) {
-  const auto active = ActiveSpace(browser);
+                                     const std::string& appended = {},
+                                     const std::string& in_space = {}) {
+  const auto active = in_space.empty() ? ActiveSpace(browser) : in_space;
   const auto imported = list.empty() ? PresentedImportedIDs(browser) : std::set<std::string>();
   std::vector<std::string> identities;
   std::optional<split_tabs::SplitTabId> last_split;
@@ -4040,6 +4043,62 @@ void KeepFolderOrder(BrowserWindowInterface* browser, const std::string& folder)
   RefreshSpaces(browser, false);
 }
 
+// A pin (`tab`, a split view's first page) or a folder (`folder`) of Space `active`, which sat in list `from_list`, goes to `place` in a list of the same Space: the
+// order of that list is written (and the pin moved beside its new neighbours in the strip), the folder re-parented. What the sidebar's drop does, for any Space of the
+// window's Profile (the Spaces page's cards). False when nothing was changed.
+bool PlaceRowInSpace(BrowserWindowInterface* browser, const std::string& active, tabs::TabInterface* tab,
+                     const std::string& folder, const std::string& from_list, RowPlace place) {
+  auto* model = browser->GetTabStripModel();
+  auto* prefs = browser->GetProfile()->GetPrefs();
+  const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  // In a folder that a rule orders: no new place by hand inside it; from elsewhere the tab joins the end of its
+  // manual order (the rule shows where it lands).
+  if (!place.list.empty() && FolderSortOf(browser, place.list) != FolderSort::kManual) {
+    if (place.list == from_list) return false;
+    place.before.clear();
+    place.first = false;
+  }
+  auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (!place.list.empty() && !IsFolderInSpace(draft, spaces, place.list, active)) return false;
+  const SourceItem moved = tab ? SourceItem{TabArchiveIdentity(contents), false} : SourceItem{folder, true};
+  std::map<std::string, tabs::TabInterface*> tabs_by_id;
+  const auto source_order = OutlineOrder(browser, draft, from_list, nullptr, {}, {}, active);
+  const auto order = MoveInOrder(OutlineOrder(browser, draft, place.list, &tabs_by_id, {}, {}, active), moved, place);
+  if (place.list == from_list && SameOrder(order, source_order)) return false;
+  if (!tab && place.list != from_list &&
+      (IsWithinFolder(FolderParents(draft), place.list, folder) ||
+       !MoveSidebarFolder(draft, spaces, folder, place.list))) {
+    return false;
+  }
+  // The list it joins gets its new order; the list it left keeps its own.
+  WritePlacements(draft, order);
+  OrderFolderRecords(draft, order);
+  if (place.list != from_list) {
+    auto rest = source_order;
+    std::erase_if(rest, [&](const SourceItem& item) { return item.id == moved.id && item.folder == moved.folder; });
+    WritePlacements(draft, rest);
+  }
+  if (!IsValidSidebarFolders(draft, spaces)) return false;
+  if (tab) {
+    // Pins keep Chromium's order: the pin goes beside its new neighbours.
+    const auto at = std::ranges::find_if(order, [&](const SourceItem& item) { return item.id == moved.id && !item.folder; });
+    tabs::TabInterface* before = nullptr;
+    tabs::TabInterface* after = nullptr;
+    for (auto it = std::next(at); it != order.end() && !before; ++it)
+      if (!it->folder && tabs_by_id.contains(it->id)) before = tabs_by_id[it->id];
+    for (auto it = at; it != order.begin() && !before && !after;) {
+      --it;
+      if (!it->folder && tabs_by_id.contains(it->id)) after = tabs_by_id[it->id];
+    }
+    for (tabs::TabInterface* page : RowTabs(model, tab)) SetTabFolder(page->GetContents(), place.list);
+    MoveRowBeside(model, tab, before, after);
+  }
+  prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+  RefreshSpaces(browser, false);
+  return true;
+}
+
 void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> dragged,
                   std::string folder, std::string from_list, RowDragTarget target) {
   if (!window || !CanUseFolders(window.get()) || target.kind == RowDragTarget::Kind::kNone) return;
@@ -4095,51 +4154,7 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
     case RowDragTarget::Kind::kPlace:
       break;
   }
-  RowPlace place = target.place;
-  // In a folder that a rule orders: no new place by hand inside it; from elsewhere the tab joins the end of its
-  // manual order (the rule shows where it lands).
-  if (!place.list.empty() && FolderSortOf(browser, place.list) != FolderSort::kManual) {
-    if (place.list == from_list) return;
-    place.before.clear();
-    place.first = false;
-  }
-  auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
-  if (!place.list.empty() && !IsFolderInSpace(draft, spaces, place.list, active)) return;
-  const SourceItem moved = tab ? SourceItem{TabArchiveIdentity(contents), false} : SourceItem{folder, true};
-  std::map<std::string, tabs::TabInterface*> tabs_by_id;
-  const auto source_order = OutlineOrder(browser, draft, from_list, nullptr);
-  const auto order = MoveInOrder(OutlineOrder(browser, draft, place.list, &tabs_by_id), moved, place);
-  if (place.list == from_list && SameOrder(order, source_order)) return;
-  if (!tab && place.list != from_list &&
-      (IsWithinFolder(FolderParents(draft), place.list, folder) ||
-       !MoveSidebarFolder(draft, spaces, folder, place.list))) {
-    return;
-  }
-  // The list it joins gets its new order; the list it left keeps its own.
-  WritePlacements(draft, order);
-  OrderFolderRecords(draft, order);
-  if (place.list != from_list) {
-    auto rest = source_order;
-    std::erase_if(rest, [&](const SourceItem& item) { return item.id == moved.id && item.folder == moved.folder; });
-    WritePlacements(draft, rest);
-  }
-  if (!IsValidSidebarFolders(draft, spaces)) return;
-  if (tab) {
-    // Pins keep Chromium's order: the pin goes beside its new neighbours.
-    const auto at = std::ranges::find_if(order, [&](const SourceItem& item) { return item.id == moved.id && !item.folder; });
-    tabs::TabInterface* before = nullptr;
-    tabs::TabInterface* after = nullptr;
-    for (auto it = std::next(at); it != order.end() && !before; ++it)
-      if (!it->folder && tabs_by_id.contains(it->id)) before = tabs_by_id[it->id];
-    for (auto it = at; it != order.begin() && !before && !after;) {
-      --it;
-      if (!it->folder && tabs_by_id.contains(it->id)) after = tabs_by_id[it->id];
-    }
-    for (tabs::TabInterface* page : RowTabs(model, tab)) SetTabFolder(page->GetContents(), place.list);
-    MoveRowBeside(model, tab, before, after);
-  }
-  prefs->SetDict(kSidebarFoldersPref, std::move(draft));
-  RefreshSpaces(browser, false);
+  PlaceRowInSpace(browser, active, tab, folder, from_list, target.place);
 }
 
 void ShowDropLine(views::View* region, const gfx::Rect& line, BrowserWindowInterface* browser) {
@@ -4791,6 +4806,136 @@ void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder) {
   target.place = RowPlace{folder, "", false};
   ApplyRowDrop(browser->GetWeakPtr(), first->GetWeakPtr(), std::string(), TabFolder(first->GetContents()),
                std::move(target));
+}
+
+
+// ---- The Spaces page's cards: a Space's pinned section as rows, and a row moved within it.
+
+namespace {
+// What one Space's outline is read from: the window's strip, the folders, and the pins that wait to be made.
+struct OutlineSource {
+  BrowserWindowInterface* browser = nullptr;
+  std::string space;
+  const base::DictValue* data = nullptr;
+  SidebarFolderChildren children;
+  SortPins pins;  // by list ("" the top level), in the strip's order
+  std::map<std::string, std::vector<PendingSpaceRow>> pending;  // by list
+  bool folders_valid = false;
+};
+
+void AppendOutlineList(const OutlineSource& source, const std::string& list, size_t depth, std::vector<SpaceOutlineRow>& out) {
+  if (depth > kMaxSidebarFolderDepth) return;
+  std::vector<tabs::TabInterface*> list_pins;
+  if (const auto it = source.pins.find(list); it != source.pins.end()) list_pins = it->second;
+  // A split view is one row; its first pane stands for it in the order (as the folder panel's rows).
+  std::vector<std::vector<tabs::TabInterface*>> rows;
+  for (auto* tab : list_pins) {
+    if (const auto split = tab->GetSplit(); split && !rows.empty() && rows.back().front()->GetSplit() == split) {
+      rows.back().push_back(tab);
+      continue;
+    }
+    rows.push_back({tab});
+  }
+  std::vector<std::string> identities;
+  for (const auto& row : rows) identities.push_back(TabArchiveIdentity(row.front()->GetContents()));
+  std::vector<const base::DictValue*> list_folders;
+  std::vector<OutlinePlacement> placements;
+  if (const auto it = source.children.find(list); it != source.children.end())
+    for (const auto* record : it->second) {
+      list_folders.push_back(record);
+      placements.push_back(ReadOutlinePlacement(*record));
+    }
+  // The top level places an unplaced folder first, a folder's own list after its pins (OutlineOrder, AppendList).
+  std::vector<OutlineItem> outline = OrderOutlineList(identities, placements, /*unplaced_first=*/list.empty());
+  // A rule shows the folder in its order, and leaves the order underneath as it is.
+  if (const auto* own = list.empty() ? nullptr : FindSidebarFolder(*source.data, list);
+      own && ReadFolderSort(*own) != FolderSort::kManual) {
+    std::vector<tabs::TabInterface*> row_tabs;
+    for (const auto& row : rows) row_tabs.push_back(row.front());
+    outline = SortedOutlineFor(*own, outline, row_tabs, list_folders, source.children, source.pins);
+  }
+  for (const auto& item : outline) {
+    if (item.folder) {
+      const auto& record = *list_folders[item.index];
+      SpaceOutlineRow row;
+      row.kind = SpaceOutlineRow::Kind::kFolder;
+      row.id = *record.FindString("id");
+      row.list = list;
+      row.depth = depth;
+      row.title = base::UTF8ToUTF16(*record.FindString("name"));
+      row.ruled = ReadFolderSort(record) != FolderSort::kManual;
+      out.push_back(std::move(row));
+      AppendOutlineList(source, out.back().id, depth + 1, out);
+      continue;
+    }
+    const auto& pages = rows[item.index];
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kPin;
+    row.id = identities[item.index];
+    row.list = list;
+    row.depth = depth;
+    row.split = pages.size() > 1 || pages.front()->IsSplit();
+    row.tab = pages.front()->GetWeakPtr();
+    for (auto* tab : pages) row.title += (row.title.empty() ? u"" : u" | ") + PinLabel(tab);
+    out.push_back(std::move(row));
+  }
+  // Imported pins not made yet wait at the end of the folder they are in (their order among the others is the import's, which the sidebar's own list does not show).
+  if (const auto it = source.pending.find(list); it != source.pending.end())
+    for (const PendingSpaceRow& pending : it->second) {
+      SpaceOutlineRow row;
+      row.kind = SpaceOutlineRow::Kind::kPending;
+      row.id = pending.id;
+      row.list = list;
+      row.depth = depth;
+      row.split = pending.titles.size() > 1;
+      row.title = JoinSplitTitles(pending.titles);
+      out.push_back(std::move(row));
+    }
+}
+}  // namespace
+
+std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || space_id.empty() || profile->IsOffTheRecord() || (window && window->GetProfile() != profile)) return out;
+  auto* prefs = profile->GetPrefs();
+  const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);
+  if (!HasSpaceID(registry, space_id)) return out;
+  OutlineSource source;
+  source.browser = window;
+  source.space = space_id;
+  source.data = &prefs->GetDict(kSidebarFoldersPref);
+  source.folders_valid = IsValidSidebarFolders(*source.data, registry);
+  if (source.folders_valid) source.children = IndexSidebarFolderChildren(*source.data, space_id);
+  // A pin of a folder that is not in this Space's records (a stale record) shows at the top level, never nowhere.
+  const auto known = IndexSidebarFolderIDs(*source.data, space_id);
+  if (window) for (auto* tab : *window->GetTabStripModel()) {
+    // The sidebar lists no Favorite and no sleeping pin in the Space's outline.
+    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || SpaceForTab(window, tab) != space_id || IsTabAsleep(tab)) continue;
+    std::string list = TabFolder(tab->GetContents());
+    if (!list.empty() && (!source.folders_valid || !known.contains(list))) continue;
+    source.pins[list].push_back(tab);
+  }
+  for (const PendingSpaceRow& row : PendingRowsOfSpace(profile, space_id))
+    source.pending[source.folders_valid && known.contains(row.folder_id) ? row.folder_id : std::string()].push_back(row);
+  AppendOutlineList(source, "", 0, out);
+  return out;
+}
+
+bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab,
+                   const std::string& folder, const std::string& from_list, const std::string& list,
+                   const std::string& before, bool first) {
+  if (!window || !CanUseFolders(window)) return false;
+  auto* model = window->GetTabStripModel();
+  auto* prefs = window->GetProfile()->GetPrefs();
+  // The pin or folder must still be where it was dragged from (the page may have changed since the drop).
+  if (folder.empty()) {
+    if (!tab || tab->GetBrowserWindowInterface() != window || !tab->IsPinned() ||
+        model->GetIndexOfTab(tab) == TabStripModel::kNoTab || SpaceForTab(window, tab) != space_id ||
+        IsFavorite(tab->GetContents()) || TabFolder(tab->GetContents()) != from_list) return false;
+  } else if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder, space_id)) {
+    return false;
+  }
+  return PlaceRowInSpace(window, space_id, tab, folder, from_list, RowPlace{list, before, first});
 }
 
 }  // namespace crescent

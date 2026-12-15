@@ -64,6 +64,7 @@
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
 #include "crescent/spaces_page_policy.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/tab_switcher_policy.h"
 #include "crescent/tabs_left_tip_policy.h"
 #include "crescent/user_file_save.h"
@@ -685,6 +686,40 @@ void SpaceCardFooter() {
   CHECK(crescent::SpaceMenuAboveAnchor(button, 668) == gfx::Rect(400, 640, 28, 28));  // already at the display's bottom
   CHECK(crescent::SpaceMenuAboveAnchor(button, 100) == button);                    // a display above it (no change)
   std::cout << "SPACE_CARD_FOOTER_PASS\n";
+}
+
+// A Space's card on the Spaces page: which rows show while folders are shut, and the Profile chip's short name (spaces_board_policy.h).
+void SpacesBoardRows() {
+  using crescent::BoardRowRef;
+  using crescent::BoardRowsShown;
+  // Work (folder) holds a pin and Docs (folder); Docs holds a pin; a loose pin; Misc (folder) holds a pin.
+  const std::vector<BoardRowRef> rows = {{"work", "", true}, {"p1", "work", false}, {"docs", "work", true}, {"p2", "docs", false},
+                                         {"p3", "", false}, {"misc", "", true}, {"p4", "misc", false}};
+  // Every folder starts shut: only the top level shows.
+  auto shown = BoardRowsShown(rows, {});
+  CHECK((shown == std::vector<bool>{true, false, false, false, true, true, false}));
+  // Work open: its pin and the folder Docs show (shut); Docs' pin does not.
+  shown = BoardRowsShown(rows, {"work"});
+  CHECK((shown == std::vector<bool>{true, true, true, false, true, true, false}));
+  // Docs open under a shut Work: nothing of it shows (a row shows only when every folder above it is open).
+  shown = BoardRowsShown(rows, {"docs"});
+  CHECK((shown == std::vector<bool>{true, false, false, false, true, true, false}));
+  shown = BoardRowsShown(rows, {"work", "docs", "misc"});
+  CHECK(std::ranges::all_of(shown, [](bool row) { return row; }));
+  CHECK(BoardRowsShown({}, {"work"}).empty());
+  // A row whose folder is not listed (stale data) is as a top-level row of a shut folder: hidden until that folder is open.
+  CHECK((BoardRowsShown({{"x", "gone", false}}, {}) == std::vector<bool>{false}));
+  CHECK((BoardRowsShown({{"x", "gone", false}}, {"gone"}) == std::vector<bool>{true}));
+  // A loop in malformed data ends: nothing shows.
+  CHECK((BoardRowsShown({{"a", "b", true}, {"b", "a", true}, {"c", "a", false}}, {}) == std::vector<bool>{false, false, false}));
+  // The chip's name: short names whole, long ones cut with an ellipsis, an empty one "Profile"; never half of a surrogate pair.
+  CHECK(crescent::ShortProfileName(u"Work") == u"Work");
+  CHECK(crescent::ShortProfileName(u"") == u"Profile");
+  CHECK(crescent::ShortProfileName(u"Exactly 14 cha") == u"Exactly 14 cha");
+  CHECK(crescent::ShortProfileName(u"A very long Profile name") == u"A very long Pr…");
+  CHECK(crescent::ShortProfileName(u"abcdefghijklm\U0001F600tail", 14) == u"abcdefghijklm…");
+  CHECK(crescent::ShortProfileName(u"abcdefghijkl\U0001F600tail", 14) == u"abcdefghijkl\U0001F600…");
+  std::cout << "SPACES_BOARD_PASS\n";
 }
 
 void SpacePictures() {
@@ -6011,6 +6046,7 @@ int main() {
   SpacePictures();
   SpaceDrag();
   SpaceCardFooter();
+  SpacesBoardRows();
   SpaceRowOrder();
   SpacesPageWidth();
   SpaceSlide();
