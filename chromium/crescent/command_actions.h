@@ -37,6 +37,7 @@
 #include "base/no_destructor.h"
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
+#include "crescent/command_bar_rank.h"
 #include "crescent/command_bar_scope.h"
 #include "crescent/script_runner.h"
 #include "url/gurl.h"
