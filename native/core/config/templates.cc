@@ -253,7 +253,7 @@ std::string FillTemplate(std::string_view text, const TemplateValues& values) {
   return out;
 }
 
-FilledArgs FillArguments(const std::vector<std::string>& argv, const TemplateValues& values, const TemplateAllow& element_allow) {
+FilledArgs FillArguments(const std::vector<std::string>& argv, const TemplateValues& values, const TemplateAllow& element_allow, ArgumentLength length) {
   FilledArgs filled;
   if (argv.size() > kMaxTemplateArgs) {
     filled.problem = "has " + std::to_string(argv.size()) + " arguments; at most " + std::to_string(kMaxTemplateArgs) + " are allowed";
@@ -286,7 +286,12 @@ FilledArgs FillArguments(const std::vector<std::string>& argv, const TemplateVal
       }
     }
     const std::string arg = FillTemplate(argv[i], values);
-    if (arg.size() > kMaxTemplateArgBytes) {
+    size_t counted = arg.size();
+    if (length == ArgumentLength::kLiteral) {
+      counted = argv[i].size();
+      for (const PlaceholderUse& use : scan.placeholders) counted -= use.end - use.begin;
+    }
+    if (counted > kMaxTemplateArgBytes) {
       filled.problem = "an argument is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
       return filled;
     }

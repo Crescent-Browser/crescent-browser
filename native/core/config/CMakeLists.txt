@@ -121,6 +121,17 @@ target_link_libraries(crescent_config_safe_mode_test PRIVATE crescent_config_cor
 target_compile_options(crescent_config_safe_mode_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_safe_mode COMMAND crescent_config_safe_mode_test)
 
+# What a command-bar provider prints and the memory of its answers (v0.2 step 3, PR 3.5). Nothing is started.
+add_executable(crescent_config_provider_rows_test ${CMAKE_CURRENT_SOURCE_DIR}/test/provider_rows_test.cc)
+target_link_libraries(crescent_config_provider_rows_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_provider_rows_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_provider_rows COMMAND crescent_config_provider_rows_test)
+
+add_executable(crescent_config_provider_cache_test ${CMAKE_CURRENT_SOURCE_DIR}/test/provider_cache_test.cc)
+target_link_libraries(crescent_config_provider_cache_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_provider_cache_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_provider_cache COMMAND crescent_config_provider_cache_test)
+
 # menus.toml (v0.2 step 3, PR 3.7): the three kinds of node, reserved names, quoted keys, fields written as tables, the limits, the order, entries the browser does not
 # run, the same title and alias rules as commands.jsonc, local/menus.toml laid over the shared file. The argument is the shipped default file, which the test parses.
 add_executable(crescent_config_menus_test ${CMAKE_CURRENT_SOURCE_DIR}/test/menus_map_test.cc)
