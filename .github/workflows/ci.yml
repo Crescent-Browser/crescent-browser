@@ -1,0 +1,171 @@
+name: Browser core CI
+# Minutes are billed per job, rounded up, and macOS costs about ten times Linux.
+# So: skip changes none of these tests read, run only the jobs a change needs, stop
+# superseded runs, and put a pull request on Linux alone. The merged result still
+# runs on all three. Nothing here builds or signs Chromium: that happens in the
+# private builder, outside GitHub-hosted runners (docs/releases.md).
+#
+# When it runs: only for a pull request that is ready for review, and for the merge to main. A push to any other
+# branch starts nothing, and neither does a draft pull request: open a draft to work in the open, and mark it ready for
+# review to get a run (and a new one for each later push).
+# The release workflows start only from a tag or by hand (docs/releases.md); nothing starts from a branch push.
+#
+# Which jobs run comes from the changed paths (tools/ci-changed-paths.mjs):
+#   core     Node conformance tests + CMake core tests
+#   tooling  Python tests of the release, patch and signing tools
+#   ios      macOS Swift/iOS job (placeholder until the iOS work adds its steps)
+# A change only to packages/protocol/** or native/core/** runs core (and ios), no tooling.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'research/**'
+      - 'design/**'
+      - 'assets/**'
+      - '**/*.md'
+      - '*.html'
+  pull_request:
+    # opened, reopened and synchronize are the defaults; ready_for_review starts the run for a draft marked ready.
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths-ignore:
+      - 'docs/**'
+      - 'research/**'
+      - 'design/**'
+      - 'assets/**'
+      - '**/*.md'
+      - '*.html'
+permissions:
+  contents: read
+concurrency:
+  group: core-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  changes:
+    # The one gate: every other job needs this one, so a draft pull request skips them all.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.paths.outputs.core }}
+      tooling: ${{ steps.paths.outputs.tooling }}
+      ios: ${{ steps.paths.outputs.ios }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # What changed: the paths from `git diff --name-only` against the base (the pull
+      # request's base, or the commit before a push). With no usable base, every job runs.
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$PUSH_BEFORE"
+          if [ "$EVENT" = pull_request ]; then base="$PR_BASE"; fi
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+            echo "Changed since $base:"
+            sed 's/^/  /' "$RUNNER_TEMP/changed.txt"
+            node tools/ci-changed-paths.mjs < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "No usable base commit ('$base'): every job runs."
+            node tools/ci-changed-paths.mjs --all | tee -a "$GITHUB_OUTPUT"
+          fi
+  core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm test
+      - name: Test the hosted vault with local workerd
+        if: runner.os == 'Linux'
+        working-directory: packages/cloud/worker
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - run: node tools/app-icons.mjs check  # the app icon set: masters, derived files, generated catalogues (also run inside npm test)
+      - if: runner.os == 'Linux'  # libwebp: the snapshot core's WebP encoder test (CMake skips it without it); libicu: the address classifier test (skipped without ICU on the other systems)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebp-dev libicu-dev
+      - run: cmake -S . -B build/ci -DCRESCENT_CORE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/ci --config Release
+      - run: ctest --test-dir build/ci -C Release --output-on-failure
+  tooling:
+    needs: changes
+    if: needs.changes.outputs.tooling == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -B tests/release_gate_test.py
+      - run: python3 -B tests/patch_stream_test.py
+      - run: python3 -B tests/sign_plan_test.py
+      - run: python3 -B tests/record_layout_test.py
+      - run: python3 -B tests/install_qa_retire_test.py
+      - run: python3 -B tests/build_manifest_test.py
+      - run: python3 -B tests/overlay_files_test.py
+      - run: python3 -B tests/check_index_test.py
+      - run: python3 -B tests/copy_shortcut_defaults_test.py
+      - run: python3 -B tests/command_registry_defaults_test.py
+      - run: python3 -B tests/fetch_chromium_tarball_test.py
+      - run: python3 -B tests/benchmark_browser_test.py
+      - run: python3 -B tests/portability_audit_test.py
+      - run: python3 -B tests/audit_test.py
+      - run: python3 -B tests/check_args_preset_test.py
+      - run: python3 -B tests/update_manifest_test.py
+      - run: python3 -B tests/filter_list_manifest_test.py
+      - run: python3 -B tests/filter_lists_dnr_test.py
+      - run: python3 -B tests/notarize_test.py
+      - run: python3 -B tests/stable_signature_test.py
+      - run: python3 -B tests/install_qa_app_test.py
+      - run: python3 -B tests/rebase_chromium_patches_test.py
+      - run: python3 -B tests/bump_chromium_pin_test.py
+      - run: python3 -B tests/generate_product_strings_test.py
+      - run: python3 -B tests/ci_build_test.py
+      - run: python3 -B tests/release_assemble_test.py
+      - run: python3 -B tests/ios_release_test.py
+      - run: python3 -B tests/ios_release_ipa_test.py
+      - run: python3 -B tests/release_workflows_test.py
+      - run: python3 -B tests/release_identity_test.py
+      - run: python3 -B tests/release_build_number_test.py
+      - run: python3 -B tests/release_builder_flow_test.py
+      - run: python3 -B tests/release_dmg_signing_test.py
+      - run: python3 -B tests/sign_apply_identity_test.py
+      - run: python3 -B tests/release_keys_test.py
+      - run: python3 -B tests/release_key_history_test.py
+      - run: python3 -B tests/ci_triggers_test.py
+  ios:
+    # Runs only when ios/**, native/** or packages/protocol/** changed, and only for a
+    # pull request or a push to main. PLACEHOLDER: the iOS work owns the real Swift and
+    # Xcode steps; until then this prints a note and lists ios/.
+    needs: changes
+    if: >-
+      needs.changes.outputs.ios == 'true' &&
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Placeholder (no iOS build or test runs yet)
+        run: |
+          echo "PLACEHOLDER: ios/, native/ or packages/protocol/ changed. The Swift and iOS steps are added by the iOS work; nothing is built or tested here yet."
+          ls ios

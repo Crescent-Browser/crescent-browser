@@ -1,0 +1,21 @@
+{
+  "pass": true,
+  "date": "2026-11-11T00:33:56.425814+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "[1111/083356.386254:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/083356.389219:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/083356.389369:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/083356.389476:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "after review focus fix",
+      "output": "[1111/084213.707921:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/084213.710612:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/084213.710725:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/084213.710824:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n"
+    }
+  ]
+}

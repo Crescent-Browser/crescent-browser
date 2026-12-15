@@ -1,0 +1,51 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "diff_counts": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 16,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028d3"
+      ],
+      "pid": 78501,
+      "returned_element_count": 16,
+      "since": "s000028d2",
+      "since_status": "no_change",
+      "snapshot_id": "s000028d4",
+      "timeout_ms": 1000,
+      "total_element_count": 16,
+      "tree_diff": "no change since s000028d2. Rows and indices are as before; use snapshot_id s000028d4 in element_tokens (s000028d4:N).",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26650
+    },
+    "summary": "no change since s000028d2",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [2] AXMenuItem \"Rename Space…\".",
+      "ok": true,
+      "target": {
+        "element": "[2] AXMenuItem \"Rename Space…\"",
+        "window": {
+          "app": null,
+          "pid": 78501,
+          "title": null,
+          "window_id": 26650
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

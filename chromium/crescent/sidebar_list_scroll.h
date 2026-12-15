@@ -1,0 +1,72 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The sidebar's tab list is one scroller (owner request 2026-12-14; Arc has one): the Favorites, the pinned rows, the line and the Today
+// rows scroll together. Chromium's vertical tab strip gives the pinned rows and the Today rows a scroll view each (TabStripView's
+// pinned_tabs_scroll_view() and unpinned_tabs_scroll_view()), squeezed into the strip's height by CalculatePinnedContainerMainAxisSize, so a
+// long list of pins scrolled in a box of its own with Today under it in another. The strip now sits in a scroll view of the sidebar's
+// (VerticalTabStripRegionView::AddTabStripView), in a tall enough box that the strip's own two never overflow: the strip's layout gives
+// each its whole content when its height is not bounded (tab_strip_view_layout.cc), and this one scrolls them together. Everything that
+// scrolled the two (the active tab brought into view, the drag's auto-scroll, the pictures of a Space swipe) asks for it by the helpers below.
+// The Space title row, the Favorites and the footer are what they were: the title row and the Favorites are the first rows of the pinned
+// container, so they scroll with the list as they scrolled with the pinned box; the footer and the Space bar are outside it.
+#pragma once
+
+#include <algorithm>
+#include <memory>
+
+#include "base/functional/callback.h"
+#include "ui/events/event_handler.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/layout/layout_types.h"
+#include "ui/views/view.h"
+#include "ui/views/view_utils.h"
+
+namespace crescent {
+
+// The id of that scroll view (the one above the tab strip).
+inline constexpr int kSidebarListScrollViewId = 2212;
+
+// The sidebar's list scroller above `view` (the view itself when it is that one): null when there is none (a strip that is not in the
+// sidebar, or a window whose region has not been given one yet).
+inline views::ScrollView* SidebarListScrollOf(views::View* view) {
+  for (views::View* up = view; up; up = up->parent()) {
+    if (up->GetID() == kSidebarListScrollViewId) return views::AsViewClass<views::ScrollView>(up);
+  }
+  return nullptr;
+}
+
+// `scroll_view`, or the list's scroller when it has one above it: the scroll view that actually scrolls what `scroll_view` shows.
+inline views::ScrollView* ScrollViewOfSidebarList(views::ScrollView* scroll_view) {
+  views::ScrollView* list = scroll_view ? SidebarListScrollOf(scroll_view) : nullptr;
+  return list ? list : scroll_view;
+}
+
+// What the list scrolls: the tab strip, at the height all its rows need. A scroll view asks its contents how big they want to be with
+// the viewport's height as the bound, and a box layout would pass that bound on to the strip, which squeezes its pinned and Today rows into
+// it (the squeeze this replaces): this asks with no bound on the height, and lays the strip out at the height it answers.
+class SidebarListBox : public views::View {
+ public:
+  SidebarListBox();
+  ~SidebarListBox() override;
+  // (defined in subtle_scroll.cc)
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available_size) const override;
+  void Layout(PassKey) override;
+};
+
+// Told when anything scrolls the list: a wheel or trackpad scroll (with its momentum) or a scroll gesture over it or any row in it. The list
+// scrolls in the compositor, so no callback of the scroll view itself runs for those; this is put on the list as a pre-target handler (defined in
+// subtle_scroll.cc). It does not handle the events.
+class SidebarListScrollWatch : public ui::EventHandler {
+ public:
+  explicit SidebarListScrollWatch(base::RepeatingClosure scrolled);
+  ~SidebarListScrollWatch() override;
+  void OnMouseEvent(ui::MouseEvent* event) override;
+  void OnScrollEvent(ui::ScrollEvent* event) override;
+  void OnGestureEvent(ui::GestureEvent* event) override;
+
+ private:
+  base::RepeatingClosure scrolled_;
+};
+
+}  // namespace crescent

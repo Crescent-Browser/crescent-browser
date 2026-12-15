@@ -1,0 +1,78 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013ee",
+  "element_count": 178,
+  "elements": [
+    {
+      "actions": [
+        "AXRaise"
+      ],
+      "depth": 0,
+      "element_index": 0,
+      "element_token": "s00002a85:0",
+      "frame": {
+        "h": 1006.0,
+        "w": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "label": "New saved page - Pinned - Crescent - Your Chromium",
+      "role": "AXWindow",
+      "screenshot_frame": {
+        "h": 1006,
+        "w": 1200,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "actions": [
+        "AXPress",
+        "AXShowMenu"
+      ],
+      "depth": 3,
+      "element_index": 15,
+      "element_token": "s00002a85:15",
+      "enabled": true,
+      "frame": {
+        "h": 28.0,
+        "w": 224.0,
+        "x": 30.0,
+        "y": 150.0
+      },
+      "label": "Open pin: 🚀 Voyager QA",
+      "parent_index": 0,
+      "role": "AXRadioButton",
+      "screenshot_frame": {
+        "h": 28,
+        "w": 224,
+        "x": 8,
+        "y": 98
+      },
+      "selected": true,
+      "value": "1"
+    }
+  ],
+  "elements_complete": false,
+  "filtered_element_count": 2,
+  "pid": 64877,
+  "returned_element_count": 2,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s00002a85",
+  "timeout_ms": 1000,
+  "total_element_count": 178,
+  "tree_format": "elements",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 27248,
+  "window_title": "New saved page"
+}

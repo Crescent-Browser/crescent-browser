@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "method": "Read-only XML inspection of the shipped scripting dictionary; not REA decompilation or runtime automation",
+  "source": "Dia 1.56.2 / Contents/Resources/Dia.sdef",
+  "sha256": "00f905fed90740e2bbe50c084ff2cf23fc699e6ed4de1798819061a208b521b9",
+  "observed": [
+    {
+      "class": "tab",
+      "properties": [
+        {
+          "name": "id",
+          "access": "r"
+        },
+        {
+          "name": "title",
+          "access": "r"
+        },
+        {
+          "name": "URL",
+          "access": "rw"
+        },
+        {
+          "name": "loading",
+          "access": "r"
+        },
+        {
+          "name": "isPinned",
+          "access": "r"
+        },
+        {
+          "name": "isFocused",
+          "access": "r"
+        }
+      ],
+      "elements": []
+    },
+    {
+      "class": "profile",
+      "properties": [
+        {
+          "name": "name",
+          "access": "r"
+        },
+        {
+          "name": "index",
+          "access": "r"
+        }
+      ],
+      "elements": [
+        {
+          "type": "tab",
+          "description": "A profile exposes its tabs as one ordered collection: favorites first, then pinned tabs, then the tabs open in windows.",
+          "access": "rw"
+        }
+      ]
+    }
+  ],
+  "inference": "A future opt-in, read-only public automation bridge may recover some live Dia tab inventory without reading source encryption keys.",
+  "limits": [
+    "No runtime scripting test performed.",
+    "The dictionary exposes profile name/index, not a stable engine-directory mapping.",
+    "No folder hierarchy or split geometry is declared on these classes.",
+    "Permission, completeness and source identity binding remain unverified."
+  ]
+}

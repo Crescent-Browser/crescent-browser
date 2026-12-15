@@ -1,0 +1,116 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26818 of pid 1545",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 26818 of pid 1545",
+      "line": 2,
+      "ms": 7,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=26818 pid=1545 size=1200x1006 elements=175 snapshot_id=s0000293b",
+      "line": null,
+      "ms": 337,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [13] AXRadioButton \"Saved starting page\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2181,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 26818 of pid 1545",
+      "line": 4,
+      "ms": 19,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=26818 pid=1545 size=1200x1006 elements=252 snapshot_id=s0000293d",
+      "line": null,
+      "ms": 250,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [29] AXMenuItem \"Pin\".",
+      "line": 7,
+      "ms": 1212,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 26818 of pid 1545",
+      "line": 8,
+      "ms": 20,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=26818 pid=1545 size=1200x1006 elements=45 snapshot_id=s0000293e",
+      "line": null,
+      "ms": 121,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 4157,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001357",
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000293d"
+      ],
+      "pid": 1545,
+      "returned_element_count": 45,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s0000293e",
+      "text": "window_id=26818 pid=1545 size=1200x1006 elements=45 snapshot_id=s0000293e\nelement_token for row [N] = s0000293e:N (row [1] is \"s0000293e:1\")\n\n- [0] AXWindow \"Saved starting page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\"]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - AXButton \"Clear Today\"\n    - [4] AXButton \"Spaces: Home\" [actions=[press]]\n    - [5] AXPopUpButton \"View site information\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [7] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [8] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [9] AXButton \"Your Chromium\" [actions=[press]]\n    - [10] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [11] AXWebArea \"Saved starting page\"\n    - [12] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [13] AXHeading \"Saved starting page\"\n    - [15] AXStaticText = \"Fixture extension active\"\n    - [16] AXLink \"Navigate away from saved page\"\n    - [18] AXLink \"Open a new page to pin\"\n    - [20] AXLink \"Return to original starting page\"\n    - [22] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [23] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [24] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [26] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [27] AXButton \"New tab\" [actions=[press]]\n    - [28] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [29] AXButton [actions=[press]]\n  - [30] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [31] AXButton [actions=[press]]\n- [32] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [33] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [34] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [36] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [37] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [38] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [39] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [40] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [41] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [42] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [43] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [44] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n\nInvalidated snapshots s0000293d: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Saved starting page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\"]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - AXButton \"Clear Today\"\n    - [4] AXButton \"Spaces: Home\" [actions=[press]]\n    - [5] AXPopUpButton \"View site information\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [7] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [8] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [9] AXButton \"Your Chromium\" [actions=[press]]\n    - [10] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [11] AXWebArea \"Saved starting page\"\n    - [12] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [13] AXHeading \"Saved starting page\"\n    - [15] AXStaticText = \"Fixture extension active\"\n    - [16] AXLink \"Navigate away from saved page\"\n    - [18] AXLink \"Open a new page to pin\"\n    - [20] AXLink \"Return to original starting page\"\n    - [22] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [23] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [24] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [26] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [27] AXButton \"New tab\" [actions=[press]]\n    - [28] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [29] AXButton [actions=[press]]\n  - [30] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [31] AXButton [actions=[press]]\n- [32] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [33] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [34] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [36] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [37] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [38] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [39] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [40] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [41] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [42] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [43] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [44] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 26818,
+      "window_title": "Saved starting page"
+    }
+  }
+}

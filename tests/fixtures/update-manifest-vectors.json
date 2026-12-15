@@ -1,0 +1,636 @@
+{
+ "comment": "Conformance vectors for Crescent update manifests (docs/releases.md, \"Update manifest format\"). THROWAWAY TEST KEYS: the seeds are published here and must never be pinned in a browser or in release/update-signing-keys.json. A verifier must give `result` for each case: \"accept\" or the rejection reason code. Context: verify at `now`, against `keys`, for a client at `installedBuild` expecting `expect`, with the downloaded file `file`. Regenerate: python3 -B tests/update_manifest_test.py --write-vectors.",
+ "rfc8032Test2": {
+  "secretKey": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+  "publicKey": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+  "message": "72",
+  "signature": "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+ },
+ "testSeeds": {
+  "conformance-test-1": "5456b0f4243e89c42f2b9fa7f62c67edc2a12547edefdd2999aa5f9240d1fae2",
+  "conformance-test-2": "90bdb87c1b2163766973858761d011c703f3de78289f07226e2f8f64c932563b",
+  "conformance-test-3": "62b8b6041d80436fbe813f8ff363873b13070668ebbe1e4878ee31e2fce07c11"
+ },
+ "keys": {
+  "schemaVersion": 1,
+  "keys": [
+   {
+    "keyId": "conformance-test-1",
+    "publicKey": "SSxupvReG8QsywerXdWgirQcg8iPpe9yrxvqMl9Gu9I=",
+    "status": "active"
+   },
+   {
+    "keyId": "conformance-test-2",
+    "publicKey": "nbMYesM5P/gHW/MTXTmbkspO56giRkTL1kBXnaySCuw=",
+    "status": "retired"
+   }
+  ]
+ },
+ "payloadHex": "4372657363656e7420636f6e666f726d616e63652074657374207061796c6f61640a",
+ "canonicalization": [
+  {
+   "input": "{\"numbers\":[333333333.33333329,1E30,4.50,2e-3,0.000000000000000000000000001],\"string\":\"\\u20ac$\\u000F\\u000aA'\\u0042\\u0022\\u005c\\\\\\\"\\/\",\"literals\":[null,true,false]}",
+   "canonical": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}"
+  },
+  {
+   "input": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew Letter Dalet With Dagesh\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji: Grinning Face\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin Small Letter O With Diaeresis\"}",
+   "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"Latin Small Letter O With Diaeresis\",\"€\":\"Euro Sign\",\"😀\":\"Emoji: Grinning Face\",\"דּ\":\"Hebrew Letter Dalet With Dagesh\"}"
+  },
+  {
+   "input": "[1e21,1e20,1e-6,1e-7,-0.0,0.1,100,1.0,0.25,9007199254740991]",
+   "canonical": "[1e+21,100000000000000000000,0.000001,1e-7,0,0.1,100,1,0.25,9007199254740991]"
+  }
+ ],
+ "cases": [
+  {
+   "name": "valid",
+   "why": "a correct manifest",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept",
+   "canonicalManifest": "{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"}",
+   "signature": "B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg=="
+  },
+  {
+   "name": "valid-reformatted",
+   "why": "whitespace, member order and number spelling do not matter: the signature covers the canonical bytes",
+   "envelope": "{\n  \"signatures\": [\n    {\n      \"keyId\": \"conformance-test-1\",\n      \"signature\": \"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"\n    }\n  ],\n  \"manifest\": {\n    \"expiresAt\": \"2026-12-31T00:00:00Z\",\n    \"issuedAt\": \"2026-12-01T00:00:00Z\",\n    \"rollout\": 2.5e-1,\n    \"releaseNotes\": \"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\n    \"minimumSystemVersion\": \"15.4\",\n    \"sha256\": \"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\n    \"size\": 34,\n    \"url\": \"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\n    \"arch\": \"arm64\",\n    \"platform\": \"macos\",\n    \"channel\": \"stable\",\n    \"build\": 4.2e1,\n    \"version\": \"1.2.3\",\n    \"product\": \"Crescent Browser\",\n    \"schemaVersion\": 1\n  }\n}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "valid-rotation",
+   "why": "an active and a retired signature: the active one counts",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"},{\"keyId\":\"conformance-test-2\",\"signature\":\"nvNMeqyh1tbFFeJcJYgyiOukjCZykgPY7pcFNGtqz5VLfHimBZOz7RqYMK1go6YP4B14c1SM0q61If2HbaVqCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "valid-unpinned-extra",
+   "why": "a signature by a key this client does not pin is ignored",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"},{\"keyId\":\"conformance-test-3\",\"signature\":\"JCleUf4qlMKCoUR1jRhMif6wjAxFOA9PsPau6eMw0uvFA58ozcHG9TEiBvMj7lhPwn4UCJfdeFFOOWBlx3pkCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "retired-only",
+   "why": "only a retired key signed it",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-2\",\"signature\":\"nvNMeqyh1tbFFeJcJYgyiOukjCZykgPY7pcFNGtqz5VLfHimBZOz7RqYMK1go6YP4B14c1SM0q61If2HbaVqCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "retired-key"
+  },
+  {
+   "name": "unpinned-only",
+   "why": "only a key the client does not pin signed it",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-3\",\"signature\":\"JCleUf4qlMKCoUR1jRhMif6wjAxFOA9PsPau6eMw0uvFA58ozcHG9TEiBvMj7lhPwn4UCJfdeFFOOWBlx3pkCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "untrusted-key"
+  },
+  {
+   "name": "tampered",
+   "why": "the build was changed after signing",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":43,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "bad-signature"
+  },
+  {
+   "name": "wrong-key",
+   "why": "signed by another key under a pinned key id",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"JCleUf4qlMKCoUR1jRhMif6wjAxFOA9PsPau6eMw0uvFA58ozcHG9TEiBvMj7lhPwn4UCJfdeFFOOWBlx3pkCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "bad-signature"
+  },
+  {
+   "name": "unknown-manifest-field",
+   "why": "a signed manifest with a field the format does not define",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"delta\":\"x\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"Qid7lfhvX4/fC0x3fkTFK4cIch4ApZpQAH/MmyFw+Enu4G1g7kK2n8lGasrS8cu8XHHq7RmwHJr3zi1HccPGDA==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "unknown-envelope-field",
+   "why": "an envelope member the format does not define",
+   "envelope": "{\"comment\":\"x\",\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "missing-field",
+   "why": "releaseNotes is missing",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"vEuG1xko75G/csjo/Yl8nkPao9+6izPEAHcO0uB6MNI5r/UdYoKtufnY2U9gWZzxw9B9L71hI40goaN7GV5aCQ==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "missing-field"
+  },
+  {
+   "name": "expired",
+   "why": "now is at expiresAt",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-31T00:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "expired"
+  },
+  {
+   "name": "not-yet-valid",
+   "why": "issuedAt is more than 300 s after now",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-11-30T23:54:59Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "not-yet-valid"
+  },
+  {
+   "name": "clock-skew-allowed",
+   "why": "issuedAt is exactly 300 s after now",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-11-30T23:55:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "rollback-same-build",
+   "why": "build equals the installed build",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 42,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "rollback"
+  },
+  {
+   "name": "rollback-older-build",
+   "why": "build below the installed build",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 50,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "rollback"
+  },
+  {
+   "name": "downgrade-allowed",
+   "why": "an explicit downgrade is allowed",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 50,
+    "allowDowngrade": true,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "size-mismatch",
+   "why": "the downloaded file has another size",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 35,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "size-mismatch"
+  },
+  {
+   "name": "sha256-mismatch",
+   "why": "the downloaded file has another SHA-256",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
+    }
+   },
+   "result": "sha256-mismatch"
+  },
+  {
+   "name": "wrong-target",
+   "why": "the client is an Intel Mac",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "x64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "wrong-target"
+  },
+  {
+   "name": "duplicate-member",
+   "why": "a member appears twice",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "malformed"
+  },
+  {
+   "name": "signature-not-canonical-base64",
+   "why": "base64 without its padding",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "malformed"
+  },
+  {
+   "name": "rollout-too-precise",
+   "why": "rollout has more than 4 decimals",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.12345,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"hI83RxdihhhR23hXKvSBe8vKU3ipeA+zdkuL9Y28214ja4ysh9iJgu54j1cVXXXZAZ1cioyGq9nsxjCmRvFADg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "invalid-field"
+  },
+  {
+   "name": "string-with-escape",
+   "why": "strings are printable ASCII without quote or backslash",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\\n\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"Nh+7lNGvoagudyIGhxcVwCmrQaCcqCjU4RhRXYwxm1Ms16U7XeevXXN+0wMQGfboThlK29o32gB2JkeEyTdRAQ==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "invalid-field"
+  },
+  {
+   "name": "validity-too-long",
+   "why": "more than 90 days between issuedAt and expiresAt",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2027-03-02T00:00:01Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"+oZMtFfwgruYuhSX6XKB0S3Fn1jpQoFclsddEeqDTWqnseiO8qyblCHuvU8yegBMhDhqFqAytEgb+I6bhE+HCw==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "invalid-field"
+  },
+  {
+   "name": "platform-not-a-string",
+   "why": "a field of another type is a bad field, never a crash",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":[],\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"seg2zlzcNSX2VZqaBQKs16+G4OFEK+eAyP/LuryfSufrIlGxFrTlIrVInRBvcczjqrMkyEtfk/iZw7wSURp3Ag==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "invalid-field"
+  },
+  {
+   "name": "integer-beyond-2-53",
+   "why": "an integer past 2^53-1 cannot be canonicalized exactly, so the envelope is malformed",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":9007199254740992,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"B5U/2myOKyubSc/V6L3CZUzVB9OdqJgXMCnaKwqnvOst84P0+hZu5R6LIzIfRXz2UjOmhxrBIiOhTW9O2+GvBg==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "malformed"
+  },
+  {
+   "name": "build-not-integer",
+   "why": "build is not an integer",
+   "envelope": "{\"manifest\":{\"arch\":\"arm64\",\"build\":42.5,\"channel\":\"stable\",\"expiresAt\":\"2026-12-31T00:00:00Z\",\"issuedAt\":\"2026-12-01T00:00:00Z\",\"minimumSystemVersion\":\"15.4\",\"platform\":\"macos\",\"product\":\"Crescent Browser\",\"releaseNotes\":\"https://github.com/Crescent-Browser/crescent-browser/releases/tag/v1.2.3\",\"rollout\":0.25,\"schemaVersion\":1,\"sha256\":\"3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5\",\"size\":34,\"url\":\"https://github.com/Crescent-Browser/crescent-browser/releases/download/v1.2.3/Crescent-Browser-v1.2.3-macos-arm64.dmg\",\"version\":\"1.2.3\"},\"signatures\":[{\"keyId\":\"conformance-test-1\",\"signature\":\"jE8KBfqjgEZzH2+Gby+T175afc4R6QqzaMrtHNdB2y7k85xf3VjxfCAGgHvK/XJWBY+Q0n8wEJy1QpF3piWxDA==\"}]}",
+   "context": {
+    "now": "2026-12-01T12:00:00Z",
+    "installedBuild": 41,
+    "allowDowngrade": false,
+    "expect": {
+     "product": "Crescent Browser",
+     "channel": "stable",
+     "platform": "macos",
+     "arch": "arm64"
+    },
+    "file": {
+     "size": 34,
+     "sha256": "3b5608018ddda542425f03bb94a14c9c46f9769570cadc15ac8bc4657367b2d5"
+    }
+   },
+   "result": "invalid-field"
+  }
+ ]
+}

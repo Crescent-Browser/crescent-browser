@@ -1,0 +1,7846 @@
+{
+ "runs": 10,
+ "conditions": [
+  "none",
+  "synthetic-30k",
+  "synthetic-150k",
+  "lists-merged",
+  "lists-naive",
+  "lists-merged-dynamic",
+  "ubol",
+  "ubol+synthetic-150k"
+ ],
+ "markers": {
+  "list": "000491b06a.com",
+  "ubol": "static.criteo.net",
+  "builtin": "marker-builtin-ads.test"
+ },
+ "install": {
+  "synthetic-30k": [
+   {
+    "run": 0,
+    "load": "{ 1.30 1.50 2.21 }",
+    "loadMs": [
+     68
+    ],
+    "loadedMs": 68,
+    "activeMs": 82,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 1,
+    "load": "{ 1.50 1.53 2.21 }",
+    "loadMs": [
+     64
+    ],
+    "loadedMs": 64,
+    "activeMs": 78,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 2,
+    "load": "{ 2.01 1.65 2.22 }",
+    "loadMs": [
+     64
+    ],
+    "loadedMs": 64,
+    "activeMs": 77,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 3,
+    "load": "{ 1.72 1.60 2.19 }",
+    "loadMs": [
+     71
+    ],
+    "loadedMs": 71,
+    "activeMs": 84,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 4,
+    "load": "{ 1.93 1.65 2.20 }",
+    "loadMs": [
+     65
+    ],
+    "loadedMs": 65,
+    "activeMs": 78,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 5,
+    "load": "{ 1.72 1.62 2.18 }",
+    "loadMs": [
+     78
+    ],
+    "loadedMs": 78,
+    "activeMs": 91,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 6,
+    "load": "{ 2.00 1.70 2.20 }",
+    "loadMs": [
+     70
+    ],
+    "loadedMs": 70,
+    "activeMs": 83,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 7,
+    "load": "{ 3.03 1.94 2.27 }",
+    "loadMs": [
+     67
+    ],
+    "loadedMs": 67,
+    "activeMs": 80,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 8,
+    "load": "{ 2.79 1.95 2.27 }",
+    "loadMs": [
+     65
+    ],
+    "loadedMs": 65,
+    "activeMs": 68,
+    "indexedBytes": 4146577
+   },
+   {
+    "run": 9,
+    "load": "{ 3.06 2.06 2.30 }",
+    "loadMs": [
+     66
+    ],
+    "loadedMs": 66,
+    "activeMs": 80,
+    "indexedBytes": 4146577
+   }
+  ],
+  "synthetic-150k": [
+   {
+    "run": 0,
+    "load": "{ 1.30 1.50 2.21 }",
+    "loadMs": [
+     366
+    ],
+    "loadedMs": 366,
+    "activeMs": 395,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 1,
+    "load": "{ 1.50 1.53 2.21 }",
+    "loadMs": [
+     333
+    ],
+    "loadedMs": 333,
+    "activeMs": 361,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 2,
+    "load": "{ 1.39 1.50 2.19 }",
+    "loadMs": [
+     342
+    ],
+    "loadedMs": 342,
+    "activeMs": 371,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 3,
+    "load": "{ 1.72 1.60 2.19 }",
+    "loadMs": [
+     335
+    ],
+    "loadedMs": 335,
+    "activeMs": 361,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 4,
+    "load": "{ 1.85 1.64 2.19 }",
+    "loadMs": [
+     344
+    ],
+    "loadedMs": 344,
+    "activeMs": 373,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 5,
+    "load": "{ 2.30 1.74 2.22 }",
+    "loadMs": [
+     350
+    ],
+    "loadedMs": 350,
+    "activeMs": 377,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 6,
+    "load": "{ 2.00 1.70 2.20 }",
+    "loadMs": [
+     363
+    ],
+    "loadedMs": 363,
+    "activeMs": 389,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 7,
+    "load": "{ 3.11 1.98 2.28 }",
+    "loadMs": [
+     344
+    ],
+    "loadedMs": 344,
+    "activeMs": 370,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 8,
+    "load": "{ 2.80 1.96 2.27 }",
+    "loadMs": [
+     354
+    ],
+    "loadedMs": 354,
+    "activeMs": 384,
+    "indexedBytes": 21587417
+   },
+   {
+    "run": 9,
+    "load": "{ 3.06 2.08 2.30 }",
+    "loadMs": [
+     376
+    ],
+    "loadedMs": 376,
+    "activeMs": 404,
+    "indexedBytes": 21587417
+   }
+  ],
+  "lists-merged": [
+   {
+    "run": 0,
+    "load": "{ 1.35 1.51 2.21 }",
+    "loadMs": [
+     70
+    ],
+    "loadedMs": 70,
+    "activeMs": 87,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 1,
+    "load": "{ 1.46 1.52 2.20 }",
+    "loadMs": [
+     77
+    ],
+    "loadedMs": 77,
+    "activeMs": 92,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 2,
+    "load": "{ 1.51 1.53 2.19 }",
+    "loadMs": [
+     75
+    ],
+    "loadedMs": 75,
+    "activeMs": 88,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 3,
+    "load": "{ 2.01 1.65 2.22 }",
+    "loadMs": [
+     76
+    ],
+    "loadedMs": 76,
+    "activeMs": 90,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 4,
+    "load": "{ 1.85 1.64 2.19 }",
+    "loadMs": [
+     71
+    ],
+    "loadedMs": 71,
+    "activeMs": 75,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 5,
+    "load": "{ 2.36 1.76 2.22 }",
+    "loadMs": [
+     74
+    ],
+    "loadedMs": 74,
+    "activeMs": 88,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 6,
+    "load": "{ 2.00 1.71 2.19 }",
+    "loadMs": [
+     69
+    ],
+    "loadedMs": 69,
+    "activeMs": 83,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 7,
+    "load": "{ 3.11 1.98 2.28 }",
+    "loadMs": [
+     68
+    ],
+    "loadedMs": 68,
+    "activeMs": 81,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 8,
+    "load": "{ 2.80 1.96 2.27 }",
+    "loadMs": [
+     72
+    ],
+    "loadedMs": 72,
+    "activeMs": 86,
+    "indexedBytes": 4760849
+   },
+   {
+    "run": 9,
+    "load": "{ 3.06 2.08 2.30 }",
+    "loadMs": [
+     73
+    ],
+    "loadedMs": 73,
+    "activeMs": 88,
+    "indexedBytes": 4760849
+   }
+  ],
+  "lists-naive": [
+   {
+    "run": 0,
+    "load": "{ 1.35 1.51 2.21 }",
+    "loadMs": [
+     185
+    ],
+    "loadedMs": 185,
+    "activeMs": 199,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 1,
+    "load": "{ 1.46 1.52 2.20 }",
+    "loadMs": [
+     192
+    ],
+    "loadedMs": 192,
+    "activeMs": 206,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 2,
+    "load": "{ 1.51 1.53 2.19 }",
+    "loadMs": [
+     182
+    ],
+    "loadedMs": 182,
+    "activeMs": 195,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 3,
+    "load": "{ 1.85 1.62 2.21 }",
+    "loadMs": [
+     184
+    ],
+    "loadedMs": 184,
+    "activeMs": 198,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 4,
+    "load": "{ 1.74 1.60 2.19 }",
+    "loadMs": [
+     193
+    ],
+    "loadedMs": 193,
+    "activeMs": 206,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 5,
+    "load": "{ 2.36 1.76 2.22 }",
+    "loadMs": [
+     186
+    ],
+    "loadedMs": 186,
+    "activeMs": 199,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 6,
+    "load": "{ 2.00 1.71 2.19 }",
+    "loadMs": [
+     187
+    ],
+    "loadedMs": 187,
+    "activeMs": 200,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 7,
+    "load": "{ 2.94 1.96 2.28 }",
+    "loadMs": [
+     188
+    ],
+    "loadedMs": 188,
+    "activeMs": 202,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 8,
+    "load": "{ 2.82 1.98 2.28 }",
+    "loadMs": [
+     181
+    ],
+    "loadedMs": 181,
+    "activeMs": 195,
+    "indexedBytes": 12822465
+   },
+   {
+    "run": 9,
+    "load": "{ 3.21 2.12 2.32 }",
+    "loadMs": [
+     190
+    ],
+    "loadedMs": 190,
+    "activeMs": 203,
+    "indexedBytes": 12822465
+   }
+  ],
+  "lists-merged-dynamic": [
+   {
+    "run": 0,
+    "load": "{ 1.40 1.51 2.21 }",
+    "loadMs": [
+     3
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 117
+    },
+    "loadedMs": 222,
+    "activeMs": 228,
+    "indexedBytes": 0
+   },
+   {
+    "run": 1,
+    "load": "{ 1.42 1.51 2.19 }",
+    "loadMs": [
+     5
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 114
+    },
+    "loadedMs": 221,
+    "activeMs": 227,
+    "indexedBytes": 0
+   },
+   {
+    "run": 2,
+    "load": "{ 2.19 1.67 2.24 }",
+    "loadMs": [
+     6
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 113
+    },
+    "loadedMs": 213,
+    "activeMs": 218,
+    "indexedBytes": 0
+   },
+   {
+    "run": 3,
+    "load": "{ 1.85 1.62 2.21 }",
+    "loadMs": [
+     4
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 119
+    },
+    "loadedMs": 222,
+    "activeMs": 228,
+    "indexedBytes": 0
+   },
+   {
+    "run": 4,
+    "load": "{ 1.74 1.60 2.19 }",
+    "loadMs": [
+     4
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 114
+    },
+    "loadedMs": 220,
+    "activeMs": 225,
+    "indexedBytes": 0
+   },
+   {
+    "run": 5,
+    "load": "{ 1.78 1.63 2.19 }",
+    "loadMs": [
+     2
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 121
+    },
+    "loadedMs": 223,
+    "activeMs": 229,
+    "indexedBytes": 0
+   },
+   {
+    "run": 6,
+    "load": "{ 3.04 1.93 2.27 }",
+    "loadMs": [
+     2
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 127
+    },
+    "loadedMs": 242,
+    "activeMs": 249,
+    "indexedBytes": 0
+   },
+   {
+    "run": 7,
+    "load": "{ 2.94 1.96 2.28 }",
+    "loadMs": [
+     4
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 119
+    },
+    "loadedMs": 230,
+    "activeMs": 237,
+    "indexedBytes": 0
+   },
+   {
+    "run": 8,
+    "load": "{ 2.82 1.98 2.28 }",
+    "loadMs": [
+     3
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 117
+    },
+    "loadedMs": 223,
+    "activeMs": 229,
+    "indexedBytes": 0
+   },
+   {
+    "run": 9,
+    "load": "{ 3.21 2.12 2.32 }",
+    "loadMs": [
+     3
+    ],
+    "dynamic": {
+     "rules": 14889,
+     "leftOutRegex": 15,
+     "updateMs": 116
+    },
+    "loadedMs": 220,
+    "activeMs": 226,
+    "indexedBytes": 0
+   }
+  ],
+  "ubol": [
+   {
+    "run": 0,
+    "load": "{ 1.40 1.51 2.21 }",
+    "loadMs": [
+     235
+    ],
+    "loadedMs": 235,
+    "activeMs": 249,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 1,
+    "load": "{ 1.42 1.51 2.19 }",
+    "loadMs": [
+     235
+    ],
+    "loadedMs": 235,
+    "activeMs": 250,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 2,
+    "load": "{ 2.19 1.67 2.24 }",
+    "loadMs": [
+     233
+    ],
+    "loadedMs": 233,
+    "activeMs": 247,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 3,
+    "load": "{ 1.78 1.61 2.20 }",
+    "loadMs": [
+     234
+    ],
+    "loadedMs": 234,
+    "activeMs": 248,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 4,
+    "load": "{ 1.92 1.64 2.20 }",
+    "loadMs": [
+     230
+    ],
+    "loadedMs": 230,
+    "activeMs": 244,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 5,
+    "load": "{ 1.78 1.63 2.19 }",
+    "loadMs": [
+     266
+    ],
+    "loadedMs": 266,
+    "activeMs": 279,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 6,
+    "load": "{ 2.17 1.73 2.21 }",
+    "loadMs": [
+     242
+    ],
+    "loadedMs": 242,
+    "activeMs": 256,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 7,
+    "load": "{ 2.79 1.95 2.27 }",
+    "loadMs": [
+     243
+    ],
+    "loadedMs": 243,
+    "activeMs": 257,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 8,
+    "load": "{ 3.15 2.06 2.30 }",
+    "loadMs": [
+     232
+    ],
+    "loadedMs": 232,
+    "activeMs": 246,
+    "indexedBytes": 14047572
+   },
+   {
+    "run": 9,
+    "load": "{ 3.75 2.25 2.37 }",
+    "loadMs": [
+     243
+    ],
+    "loadedMs": 243,
+    "activeMs": 257,
+    "indexedBytes": 14047572
+   }
+  ],
+  "ubol+synthetic-150k": [
+   {
+    "run": 0,
+    "load": "{ 1.45 1.52 2.21 }",
+    "loadMs": [
+     341,
+     235
+    ],
+    "loadedMs": 576,
+    "activeMs": 580,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 1,
+    "load": "{ 1.39 1.50 2.19 }",
+    "loadMs": [
+     338,
+     226
+    ],
+    "loadedMs": 564,
+    "activeMs": 567,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 2,
+    "load": "{ 2.10 1.66 2.23 }",
+    "loadMs": [
+     333,
+     225
+    ],
+    "loadedMs": 558,
+    "activeMs": 573,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 3,
+    "load": "{ 1.78 1.61 2.20 }",
+    "loadMs": [
+     335,
+     232
+    ],
+    "loadedMs": 567,
+    "activeMs": 582,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 4,
+    "load": "{ 1.93 1.65 2.20 }",
+    "loadMs": [
+     348,
+     232
+    ],
+    "loadedMs": 580,
+    "activeMs": 596,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 5,
+    "load": "{ 1.72 1.62 2.18 }",
+    "loadMs": [
+     351,
+     229
+    ],
+    "loadedMs": 580,
+    "activeMs": 584,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 6,
+    "load": "{ 2.17 1.73 2.21 }",
+    "loadMs": [
+     346,
+     233
+    ],
+    "loadedMs": 579,
+    "activeMs": 594,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 7,
+    "load": "{ 3.03 1.94 2.27 }",
+    "loadMs": [
+     337,
+     229
+    ],
+    "loadedMs": 566,
+    "activeMs": 569,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 8,
+    "load": "{ 3.06 2.06 2.30 }",
+    "loadMs": [
+     366,
+     235
+    ],
+    "loadedMs": 601,
+    "activeMs": 605,
+    "indexedBytes": 35634989
+   },
+   {
+    "run": 9,
+    "load": "{ 3.75 2.25 2.37 }",
+    "loadMs": [
+     346,
+     230
+    ],
+    "loadedMs": 576,
+    "activeMs": 580,
+    "indexedBytes": 35634989
+   }
+  ]
+ },
+ "start": {
+  "none": [
+   {
+    "run": 0,
+    "load": "{ 2.80 2.38 2.40 }",
+    "endpointMs": 111,
+    "pageRequestMs": 225,
+    "loadEventMs": 230,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163.1,
+     "browserMiB": 55.4,
+     "extensionMiB": 0,
+     "rendererMiB": 63.4,
+     "browserPeakMiB": 55.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2839.06
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.25 2.98 2.69 }",
+    "endpointMs": 153,
+    "pageRequestMs": 316,
+    "loadEventMs": 320,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 162.7,
+     "browserMiB": 55.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.2,
+     "browserPeakMiB": 57.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 3.25 2.98 2.72 }",
+    "endpointMs": 120,
+    "pageRequestMs": 238,
+    "loadEventMs": 243,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163.1,
+     "browserMiB": 55.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.4,
+     "browserPeakMiB": 55.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2815.06
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 2.69 3.15 2.86 }",
+    "endpointMs": 82,
+    "pageRequestMs": 190,
+    "loadEventMs": 194,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163,
+     "browserMiB": 55.4,
+     "extensionMiB": 0,
+     "rendererMiB": 63.4,
+     "browserPeakMiB": 55.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 3.28 3.18 2.92 }",
+    "endpointMs": 94,
+    "pageRequestMs": 199,
+    "loadEventMs": 204,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163.3,
+     "browserMiB": 55.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.3,
+     "browserPeakMiB": 55.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 5.13 3.82 3.22 }",
+    "endpointMs": 195,
+    "pageRequestMs": 329,
+    "loadEventMs": 335,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 162.6,
+     "browserMiB": 55.5,
+     "extensionMiB": 0,
+     "rendererMiB": 63.1,
+     "browserPeakMiB": 55.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 4.78 4.04 3.40 }",
+    "endpointMs": 120,
+    "pageRequestMs": 245,
+    "loadEventMs": 251,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163.5,
+     "browserMiB": 55.6,
+     "extensionMiB": 0,
+     "rendererMiB": 63.1,
+     "browserPeakMiB": 55.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 6.78 5.36 4.06 }",
+    "endpointMs": 163,
+    "pageRequestMs": 289,
+    "loadEventMs": 294,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 163.6,
+     "browserMiB": 55.4,
+     "extensionMiB": 0,
+     "rendererMiB": 64,
+     "browserPeakMiB": 55.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 3.85 5.00 4.19 }",
+    "endpointMs": 109,
+    "pageRequestMs": 229,
+    "loadEventMs": 235,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 162.9,
+     "browserMiB": 55.5,
+     "extensionMiB": 0,
+     "rendererMiB": 62.9,
+     "browserPeakMiB": 55.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 7.83 6.62 5.22 }",
+    "endpointMs": 292,
+    "pageRequestMs": 499,
+    "loadEventMs": 506,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 0,
+    "probesBlocked": 0,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 160.3,
+     "browserMiB": 55.2,
+     "extensionMiB": 0,
+     "rendererMiB": 63.6,
+     "browserPeakMiB": 55.4,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 4442.12
+    },
+    "histograms": {},
+    "matching": {
+     "requests": 600,
+     "evaluations": 0,
+     "meanMicroseconds": null
+    }
+   }
+  ],
+  "synthetic-30k": [
+   {
+    "run": 0,
+    "load": "{ 3.15 2.51 2.45 }",
+    "endpointMs": 89,
+    "pageRequestMs": 201,
+    "loadEventMs": 207,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.4,
+     "browserMiB": 62.4,
+     "extensionMiB": 0,
+     "rendererMiB": 63.6,
+     "browserPeakMiB": 62.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 12447
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 13049
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 11053
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 1180
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 30.4
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.06 2.70 2.53 }",
+    "endpointMs": 125,
+    "pageRequestMs": 254,
+    "loadEventMs": 262,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 168.2,
+     "browserMiB": 59.6,
+     "extensionMiB": 0,
+     "rendererMiB": 64.1,
+     "browserPeakMiB": 62.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4828
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 5157
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 4266
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 434
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 31.7
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 5.34 3.44 2.89 }",
+    "endpointMs": 227,
+    "pageRequestMs": 371,
+    "loadEventMs": 391,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.4,
+     "browserMiB": 62.5,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 62.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2815.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 5626
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 5981
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 4988
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 516
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 30.6
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 2.28 3.02 2.82 }",
+    "endpointMs": 97,
+    "pageRequestMs": 209,
+    "loadEventMs": 215,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 167.9,
+     "browserMiB": 59.5,
+     "extensionMiB": 0,
+     "rendererMiB": 64.4,
+     "browserPeakMiB": 62.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4543
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 4835
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 4016
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 420
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 29.8
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 4.56 3.48 3.03 }",
+    "endpointMs": 172,
+    "pageRequestMs": 284,
+    "loadEventMs": 292,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.3,
+     "browserMiB": 62.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 62.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 2908
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 3079
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 2549
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 288
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 29.9
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 4.45 3.75 3.22 }",
+    "endpointMs": 176,
+    "pageRequestMs": 288,
+    "loadEventMs": 294,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.1,
+     "browserMiB": 62.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.5,
+     "browserPeakMiB": 62.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 10112
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 10601
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 8981
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 956
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 38.9
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 4.89 4.13 3.45 }",
+    "endpointMs": 171,
+    "pageRequestMs": 314,
+    "loadEventMs": 321,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.8,
+     "browserMiB": 62.3,
+     "extensionMiB": 0,
+     "rendererMiB": 64,
+     "browserPeakMiB": 62.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 5042
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 5356
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 4421
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 498
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 31.8
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 7.58 5.70 4.22 }",
+    "endpointMs": 128,
+    "pageRequestMs": 252,
+    "loadEventMs": 259,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 168.7,
+     "browserMiB": 59.6,
+     "extensionMiB": 0,
+     "rendererMiB": 64.1,
+     "browserPeakMiB": 62.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4442
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 4747
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 3907
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 428
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 31.9
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 3.52 4.83 4.14 }",
+    "endpointMs": 156,
+    "pageRequestMs": 266,
+    "loadEventMs": 273,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 167.6,
+     "browserMiB": 59.6,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 62.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4838
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 5149
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 4307
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 430
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 35.1
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 7.16 5.89 4.70 }",
+    "endpointMs": 197,
+    "pageRequestMs": 353,
+    "loadEventMs": 364,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.1,
+     "browserMiB": 62.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 62.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3793.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 6030
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 6302
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 86,
+      "sum": 5353
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 570
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 37.7
+    }
+   }
+  ],
+  "synthetic-150k": [
+   {
+    "run": 0,
+    "load": "{ 3.10 2.56 2.47 }",
+    "endpointMs": 112,
+    "pageRequestMs": 238,
+    "loadEventMs": 246,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.4,
+     "browserMiB": 79,
+     "extensionMiB": 0,
+     "rendererMiB": 64,
+     "browserPeakMiB": 79.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 22
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 19457
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 19751
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 1282
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 18046
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 123
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.83 2.90 2.61 }",
+    "endpointMs": 134,
+    "pageRequestMs": 257,
+    "loadEventMs": 266,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.4,
+     "browserMiB": 79.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 79.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 25
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 19817
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 20120
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 1252
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 18453
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 124.2
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 2.60 2.85 2.65 }",
+    "endpointMs": 94,
+    "pageRequestMs": 197,
+    "loadEventMs": 204,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.2,
+     "browserMiB": 79,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 79.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 24
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 51197
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 51755
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 3179
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 47821
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 126.5
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 3.54 3.24 2.91 }",
+    "endpointMs": 92,
+    "pageRequestMs": 205,
+    "loadEventMs": 212,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 186.8,
+     "browserMiB": 79,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 79.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 23
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 51194
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 51752
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 3330
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 47675
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 125.5
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 4.13 3.47 3.04 }",
+    "endpointMs": 162,
+    "pageRequestMs": 274,
+    "loadEventMs": 281,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.4,
+     "browserMiB": 79.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 79.4,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 25
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 12545
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 12717
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 823
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 11666
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 132.1
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 3.86 3.66 3.19 }",
+    "endpointMs": 94,
+    "pageRequestMs": 199,
+    "loadEventMs": 205,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.3,
+     "browserMiB": 79.2,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 79.4,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 24
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 46409
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 46917
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 3071
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 43151
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 121.9
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 4.83 4.18 3.49 }",
+    "endpointMs": 195,
+    "pageRequestMs": 322,
+    "loadEventMs": 330,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.9,
+     "browserMiB": 79.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.5,
+     "browserPeakMiB": 79.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 27
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 22349
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 22690
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 1384
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 20847
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 158.9
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 6.87 5.66 4.25 }",
+    "endpointMs": 108,
+    "pageRequestMs": 269,
+    "loadEventMs": 276,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 189.1,
+     "browserMiB": 79.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.9,
+     "browserPeakMiB": 79.3,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 24
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 21551
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 21874
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 1411
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 20026
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 141.1
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 4.41 4.92 4.20 }",
+    "endpointMs": 185,
+    "pageRequestMs": 329,
+    "loadEventMs": 341,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 188,
+     "browserMiB": 79.3,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 79.5,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 29
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 24503
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 24854
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 1575
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 22772
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 139.3
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 7.47 6.07 4.81 }",
+    "endpointMs": 245,
+    "pageRequestMs": 468,
+    "loadEventMs": 488,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 187.5,
+     "browserMiB": 79.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.1,
+     "browserPeakMiB": 79.4,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3729.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 33
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 42,
+      "sum": 27194
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 42,
+      "sum": 27519
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 42,
+      "sum": 1651
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 84,
+      "sum": 25166
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 178.2
+    }
+   }
+  ],
+  "lists-merged": [
+   {
+    "run": 0,
+    "load": "{ 3.30 2.63 2.50 }",
+    "endpointMs": 107,
+    "pageRequestMs": 211,
+    "loadEventMs": 220,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.3,
+     "browserMiB": 63,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 63.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1304
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1524
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 268
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2788
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1197
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 19.2
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.48 2.90 2.62 }",
+    "endpointMs": 107,
+    "pageRequestMs": 228,
+    "loadEventMs": 235,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.8,
+     "browserMiB": 62.9,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 63,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1564
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1850
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 339
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2791
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1434
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 19.1
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 2.37 2.77 2.62 }",
+    "endpointMs": 121,
+    "pageRequestMs": 237,
+    "loadEventMs": 241,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.4,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 64.1,
+     "browserPeakMiB": 63,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1489
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1761
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 321
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2864
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1375
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15.8
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 4.29 3.34 2.87 }",
+    "endpointMs": 107,
+    "pageRequestMs": 215,
+    "loadEventMs": 222,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.8,
+     "browserMiB": 62.9,
+     "extensionMiB": 0,
+     "rendererMiB": 63.6,
+     "browserPeakMiB": 63.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2815.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1609
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1907
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 356
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2956
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1474
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 16
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 4.02 3.50 3.06 }",
+    "endpointMs": 91,
+    "pageRequestMs": 200,
+    "loadEventMs": 207,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.5,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 64.4,
+     "browserPeakMiB": 63,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 868
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1024
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 167
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2469
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 803
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15.4
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 3.20 3.52 3.16 }",
+    "endpointMs": 127,
+    "pageRequestMs": 237,
+    "loadEventMs": 243,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171,
+     "browserMiB": 63,
+     "extensionMiB": 0,
+     "rendererMiB": 63.6,
+     "browserPeakMiB": 63.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1376
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1630
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 301
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2871
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1274
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 20.7
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 5.67 4.43 3.60 }",
+    "endpointMs": 151,
+    "pageRequestMs": 280,
+    "loadEventMs": 286,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 172,
+     "browserMiB": 63.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.5,
+     "browserPeakMiB": 63.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 5
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1803
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2141
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 394
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2798
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1652
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15.8
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 6.25 5.60 4.27 }",
+    "endpointMs": 132,
+    "pageRequestMs": 264,
+    "loadEventMs": 273,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.9,
+     "browserMiB": 63.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.7,
+     "browserPeakMiB": 63.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1547
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1852
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 332
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2922
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1420
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 16
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 4.70 4.95 4.23 }",
+    "endpointMs": 158,
+    "pageRequestMs": 309,
+    "loadEventMs": 314,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.6,
+     "browserMiB": 62.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.5,
+     "browserPeakMiB": 63.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1470
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1746
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 320
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2857
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1363
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 23.4
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 6.54 5.97 4.81 }",
+    "endpointMs": 141,
+    "pageRequestMs": 264,
+    "loadEventMs": 272,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.9,
+     "browserMiB": 63.1,
+     "extensionMiB": 0,
+     "rendererMiB": 64.2,
+     "browserPeakMiB": 63.2,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3697.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 2098
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2429
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 414
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 2895
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1897
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15.1
+    }
+   }
+  ],
+  "lists-naive": [
+   {
+    "run": 0,
+    "load": "{ 2.50 2.50 2.45 }",
+    "endpointMs": 119,
+    "pageRequestMs": 237,
+    "loadEventMs": 243,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.6,
+     "browserMiB": 70.6,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 70.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 12
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1869
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2415
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 683
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5180
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 201
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 1422
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 11.1
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.70 3.00 2.66 }",
+    "endpointMs": 108,
+    "pageRequestMs": 222,
+    "loadEventMs": 227,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.7,
+     "browserMiB": 70.6,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 70.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 13
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 825
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1074
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 297
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5419
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 70
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 646
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 9.1
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 2.74 2.81 2.64 }",
+    "endpointMs": 106,
+    "pageRequestMs": 223,
+    "loadEventMs": 230,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.5,
+     "browserMiB": 70.5,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 70.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 12
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 970
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1266
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 347
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 4826
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 74
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 772
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 10
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 3.81 3.30 2.87 }",
+    "endpointMs": 117,
+    "pageRequestMs": 237,
+    "loadEventMs": 242,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.5,
+     "browserMiB": 70.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 70.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2815.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 13
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 915
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1200
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 327
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5101
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 77
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 725
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 11.1
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 2.68 3.06 2.85 }",
+    "endpointMs": 229,
+    "pageRequestMs": 345,
+    "loadEventMs": 350,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 176.7,
+     "browserMiB": 70.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 70.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2844.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 15
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 6218
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 10552
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 2004
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 4387
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 371
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 5380
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 10.4
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 2.77 3.41 3.13 }",
+    "endpointMs": 157,
+    "pageRequestMs": 286,
+    "loadEventMs": 294,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 176.5,
+     "browserMiB": 70.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 70.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 18
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1065
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1376
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 385
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5427
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 84
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 825
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 14.6
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 6.55 4.77 3.75 }",
+    "endpointMs": 124,
+    "pageRequestMs": 245,
+    "loadEventMs": 250,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 179.4,
+     "browserMiB": 70.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.7,
+     "browserPeakMiB": 70.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 13
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 916
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1193
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 322
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5182
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 72
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 717
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 12.9
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 6.08 5.62 4.32 }",
+    "endpointMs": 96,
+    "pageRequestMs": 214,
+    "loadEventMs": 220,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.8,
+     "browserMiB": 70.4,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 70.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 12
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1741
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2234
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 621
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5261
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 174
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 1348
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 9.3
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 5.79 5.18 4.33 }",
+    "endpointMs": 262,
+    "pageRequestMs": 429,
+    "loadEventMs": 440,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 174.5,
+     "browserMiB": 70.7,
+     "extensionMiB": 0,
+     "rendererMiB": 64.2,
+     "browserPeakMiB": 70.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 4113.62
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 20
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1307
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1680
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 513
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 5383
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 99
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 1034
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 18.1
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 7.58 6.32 4.97 }",
+    "endpointMs": 116,
+    "pageRequestMs": 247,
+    "loadEventMs": 252,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 178.4,
+     "browserMiB": 70.5,
+     "extensionMiB": 0,
+     "rendererMiB": 64.1,
+     "browserPeakMiB": 70.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3665.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 3,
+      "sum": 16
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 836
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1050
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 3,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 129,
+      "sum": 278
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 129,
+      "sum": 4796
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 43,
+      "sum": 73
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 86,
+      "sum": 650
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 11.3
+    }
+   }
+  ],
+  "lists-merged-dynamic": [
+   {
+    "run": 0,
+    "load": "{ 2.66 2.52 2.46 }",
+    "endpointMs": 145,
+    "pageRequestMs": 280,
+    "loadEventMs": 297,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.5,
+     "browserMiB": 62.7,
+     "extensionMiB": 0,
+     "rendererMiB": 64,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1080
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1391
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 277
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1227
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 956
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 11.9
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.41 2.99 2.66 }",
+    "endpointMs": 118,
+    "pageRequestMs": 264,
+    "loadEventMs": 272,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.8,
+     "browserMiB": 62.9,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 63.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1013
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1292
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 247
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1178
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 893
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 12.1
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 3.34 2.94 2.69 }",
+    "endpointMs": 166,
+    "pageRequestMs": 275,
+    "loadEventMs": 282,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.7,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 63.5,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1026
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1344
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 257
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1203
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 902
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15.9
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 3.44 3.27 2.87 }",
+    "endpointMs": 94,
+    "pageRequestMs": 201,
+    "loadEventMs": 205,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.3,
+     "browserMiB": 62.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.5,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1852
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2361
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 436
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1115
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 1663
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 17.9
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 2.94 3.10 2.87 }",
+    "endpointMs": 142,
+    "pageRequestMs": 299,
+    "loadEventMs": 309,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.7,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 63.5,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 6
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 938
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1202
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 236
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1202
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 833
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 12.1
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 4.04 3.54 3.09 }",
+    "endpointMs": 105,
+    "pageRequestMs": 221,
+    "loadEventMs": 229,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 170.6,
+     "browserMiB": 62.7,
+     "extensionMiB": 0,
+     "rendererMiB": 63.6,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 952
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1253
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 239
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1192
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 853
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 11.6
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 7.82 5.20 3.93 }",
+    "endpointMs": 110,
+    "pageRequestMs": 226,
+    "loadEventMs": 231,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 63,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 994
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1306
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 238
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1154
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 875
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 13.9
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 4.42 5.27 4.22 }",
+    "endpointMs": 166,
+    "pageRequestMs": 288,
+    "loadEventMs": 293,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 172.2,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 64.6,
+     "browserPeakMiB": 63,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 3
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 980
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1258
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 228
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1110
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 879
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 15
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 6.42 5.36 4.42 }",
+    "endpointMs": 553,
+    "pageRequestMs": 1015,
+    "loadEventMs": 1024,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.2,
+     "browserMiB": 62.9,
+     "extensionMiB": 0,
+     "rendererMiB": 63.9,
+     "browserPeakMiB": 63.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3945.62
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1627
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 2491
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 520
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1268
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 1479
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 19.2
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 7.40 6.38 5.03 }",
+    "endpointMs": 154,
+    "pageRequestMs": 283,
+    "loadEventMs": 290,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 171.8,
+     "browserMiB": 62.8,
+     "extensionMiB": 0,
+     "rendererMiB": 63.8,
+     "browserPeakMiB": 62.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 3625.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 1,
+      "sum": 4
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 1062
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 43,
+      "sum": 1367
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 1,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.LessThan15Rules": {
+      "count": 43,
+      "sum": 260
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 1172
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 43,
+      "sum": 944
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 600,
+     "meanMicroseconds": 17.4
+    }
+   }
+  ],
+  "ubol": [
+   {
+    "run": 0,
+    "load": "{ 2.73 2.56 2.48 }",
+    "endpointMs": 132,
+    "pageRequestMs": 241,
+    "loadEventMs": 260,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 188.9,
+     "browserMiB": 69.1,
+     "extensionMiB": 0,
+     "rendererMiB": 75.4,
+     "browserPeakMiB": 77.1,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 3707
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 33
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 4084
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 473
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 3892
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 183
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2666
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 172,
+      "sum": 886
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 19
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 1
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 17.1
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 3.06 2.94 2.66 }",
+    "endpointMs": 180,
+    "pageRequestMs": 293,
+    "loadEventMs": 308,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 189.4,
+     "browserMiB": 69.1,
+     "extensionMiB": 0,
+     "rendererMiB": 76,
+     "browserPeakMiB": 76.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 3444
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 33
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 3818
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 447
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 3866
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 9
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 171
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2444
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 172,
+      "sum": 864
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 19
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 16.8
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 3.56 3.01 2.72 }",
+    "endpointMs": 171,
+    "pageRequestMs": 361,
+    "loadEventMs": 395,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 189.4,
+     "browserMiB": 68.7,
+     "extensionMiB": 0,
+     "rendererMiB": 76.3,
+     "browserPeakMiB": 75.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4290
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 37
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 4728
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 528
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 3909
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 9
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 149
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 3097
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 172,
+      "sum": 1006
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 20
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 16.4
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 3.83 3.36 2.91 }",
+    "endpointMs": 155,
+    "pageRequestMs": 278,
+    "loadEventMs": 301,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 189.2,
+     "browserMiB": 69,
+     "extensionMiB": 0,
+     "rendererMiB": 75.8,
+     "browserPeakMiB": 75.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 3304
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 41
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 3664
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 424
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 3857
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 16
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 174
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2340
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 172,
+      "sum": 820
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 26
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 21.1
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 3.10 3.12 2.88 }",
+    "endpointMs": 139,
+    "pageRequestMs": 239,
+    "loadEventMs": 261,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 268,
+     "browserMiB": 114.2,
+     "extensionMiB": 33.4,
+     "rendererMiB": 75.9,
+     "browserPeakMiB": 155.3,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 2154
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 28
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 2389
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 255
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 43,
+      "sum": 3928
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 8
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 160
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 1575
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 172,
+      "sum": 489
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 17
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 1
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 19.3
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 3.60 3.49 3.09 }",
+    "endpointMs": 182,
+    "pageRequestMs": 306,
+    "loadEventMs": 326,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 265.5,
+     "browserMiB": 114.6,
+     "extensionMiB": 30.9,
+     "rendererMiB": 75.7,
+     "browserPeakMiB": 155.5,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 8
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 3130
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 40
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 3414
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 326
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 37,
+      "sum": 293
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 80,
+      "sum": 7562
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 166
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2066
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 209,
+      "sum": 935
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 25
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 18.1
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 4.81 3.84 3.29 }",
+    "endpointMs": 260,
+    "pageRequestMs": 398,
+    "loadEventMs": 418,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 265.6,
+     "browserMiB": 114.1,
+     "extensionMiB": 31,
+     "rendererMiB": 75.8,
+     "browserPeakMiB": 155.2,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 7
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4140
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 29
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 4515
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 463
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 37,
+      "sum": 448
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 80,
+      "sum": 7541
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 166
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2576
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 209,
+      "sum": 1364
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 19
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 21.7
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 4.32 5.19 4.23 }",
+    "endpointMs": 240,
+    "pageRequestMs": 378,
+    "loadEventMs": 399,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 264.9,
+     "browserMiB": 114.7,
+     "extensionMiB": 30.9,
+     "rendererMiB": 75.1,
+     "browserPeakMiB": 155.5,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2828.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 8
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 4452
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 40
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 4878
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 485
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 37,
+      "sum": 467
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 80,
+      "sum": 7477
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 12
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 158
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 2827
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 209,
+      "sum": 1431
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 24
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 0
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 19.7
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 7.56 5.71 4.57 }",
+    "endpointMs": 241,
+    "pageRequestMs": 450,
+    "loadEventMs": 488,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 267.3,
+     "browserMiB": 114.6,
+     "extensionMiB": 30.5,
+     "rendererMiB": 77.1,
+     "browserPeakMiB": 155,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 3905.62
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 10
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 5806
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 41
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 6291
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 627
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 38,
+      "sum": 588
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 81,
+      "sum": 7579
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 12
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 150
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 3569
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 210,
+      "sum": 1995
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 27
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 1
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 25.8
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 6.57 6.28 5.03 }",
+    "endpointMs": 681,
+    "pageRequestMs": 1053,
+    "loadEventMs": 1103,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 40,
+    "probesBlocked": 40,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 266.3,
+     "browserMiB": 114.7,
+     "extensionMiB": 30.9,
+     "rendererMiB": 76.2,
+     "browserPeakMiB": 155.9,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 3769.69
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 1,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 7,
+      "sum": 8
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 43,
+      "sum": 6096
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 2,
+      "sum": 52
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 45,
+      "sum": 6627
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 1,
+      "sum": 1
+     },
+     "LoadRulesetResult": {
+      "count": 7,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 2,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 43,
+      "sum": 654
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 37,
+      "sum": 610
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 80,
+      "sum": 7523
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 15
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 149
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 129,
+      "sum": 3942
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 209,
+      "sum": 1925
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 14,
+      "sum": 31
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 1
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 40
+    }
+   }
+  ],
+  "ubol+synthetic-150k": [
+   {
+    "run": 0,
+    "load": "{ 2.85 2.62 2.50 }",
+    "endpointMs": 131,
+    "pageRequestMs": 247,
+    "loadEventMs": 263,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 211.6,
+     "browserMiB": 91.7,
+     "extensionMiB": 0,
+     "rendererMiB": 75.7,
+     "browserPeakMiB": 101.8,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2831.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 31
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 31689
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 42
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 32262
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 635
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 83,
+      "sum": 7637
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 155
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 1727
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 4030
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 24342
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 332,
+      "sum": 1314
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 25
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 85
+    }
+   },
+   {
+    "run": 1,
+    "load": "{ 2.66 2.86 2.64 }",
+    "endpointMs": 167,
+    "pageRequestMs": 282,
+    "loadEventMs": 297,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 212.1,
+     "browserMiB": 91.6,
+     "extensionMiB": 0,
+     "rendererMiB": 76,
+     "browserPeakMiB": 102.6,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 32
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 28136
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 39
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 28670
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 606
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 83,
+      "sum": 7613
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 9
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 149
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 1525
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 3811
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 21264
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 332,
+      "sum": 1282
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 26
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 84.3
+    }
+   },
+   {
+    "run": 2,
+    "load": "{ 3.36 2.99 2.72 }",
+    "endpointMs": 154,
+    "pageRequestMs": 275,
+    "loadEventMs": 289,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 211.5,
+     "browserMiB": 91,
+     "extensionMiB": 0,
+     "rendererMiB": 76.1,
+     "browserPeakMiB": 99.9,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2823.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 28
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 167,
+      "sum": 27916
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 44
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 86,
+      "sum": 28437
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 550
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 83,
+      "sum": 7612
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 154
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 84,
+      "sum": 1516
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 3620
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 168,
+      "sum": 21344
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 332,
+      "sum": 1205
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 30
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 76.2
+    }
+   },
+   {
+    "run": 3,
+    "load": "{ 3.15 3.25 2.89 }",
+    "endpointMs": 105,
+    "pageRequestMs": 218,
+    "loadEventMs": 226,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 201.2,
+     "browserMiB": 91.5,
+     "extensionMiB": 0,
+     "rendererMiB": 65.4,
+     "browserPeakMiB": 91.7,
+     "processes": 8,
+     "pressure": "normal",
+     "swapUsedMiB": 2807.06
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 29
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 39778
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 34
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 40443
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 701
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 83,
+      "sum": 7526
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 7
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 137
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 2141
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 4875
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 30930
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 332,
+      "sum": 1516
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 23
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 87.8
+    }
+   },
+   {
+    "run": 4,
+    "load": "{ 3.24 3.16 2.90 }",
+    "endpointMs": 137,
+    "pageRequestMs": 252,
+    "loadEventMs": 266,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 293.6,
+     "browserMiB": 139.3,
+     "extensionMiB": 34.1,
+     "rendererMiB": 75.8,
+     "browserPeakMiB": 178.3,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 32
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 21170
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 44
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 21547
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 374
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 83,
+      "sum": 7560
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 10
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 166
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 1177
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 2570
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 16445
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 332,
+      "sum": 819
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 27
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 80.5
+    }
+   },
+   {
+    "run": 5,
+    "load": "{ 3.57 3.50 3.10 }",
+    "endpointMs": 131,
+    "pageRequestMs": 252,
+    "loadEventMs": 268,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 291.6,
+     "browserMiB": 140,
+     "extensionMiB": 31.1,
+     "rendererMiB": 76.3,
+     "browserPeakMiB": 177.5,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 30
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 167,
+      "sum": 29571
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 44
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 86,
+      "sum": 30076
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 561
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 74,
+      "sum": 612
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 157,
+      "sum": 14837
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 11
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 168
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 84,
+      "sum": 1558
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 3757
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 168,
+      "sum": 22135
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 406,
+      "sum": 1863
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 31
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 86.6
+    }
+   },
+   {
+    "run": 6,
+    "load": "{ 5.40 4.08 3.39 }",
+    "endpointMs": 216,
+    "pageRequestMs": 355,
+    "loadEventMs": 371,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 292,
+     "browserMiB": 140.1,
+     "extensionMiB": 30.8,
+     "rendererMiB": 76,
+     "browserPeakMiB": 177.9,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 30
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 167,
+      "sum": 34450
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 38
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 86,
+      "sum": 35112
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 706
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 74,
+      "sum": 695
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 157,
+      "sum": 14712
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 9
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 163
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 84,
+      "sum": 1790
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 4271
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 168,
+      "sum": 25843
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 406,
+      "sum": 2216
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 26
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 83.7
+    }
+   },
+   {
+    "run": 7,
+    "load": "{ 7.58 5.36 4.02 }",
+    "endpointMs": 165,
+    "pageRequestMs": 297,
+    "loadEventMs": 317,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 292.4,
+     "browserMiB": 139.9,
+     "extensionMiB": 30.9,
+     "rendererMiB": 76.5,
+     "browserPeakMiB": 178.1,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 2836.88
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 34
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 37767
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 41
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 38445
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 735
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 74,
+      "sum": 716
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 157,
+      "sum": 14625
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 11
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 168
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 1984
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 4670
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 28417
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 406,
+      "sum": 2348
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 25
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 91
+    }
+   },
+   {
+    "run": 8,
+    "load": "{ 7.11 5.76 4.62 }",
+    "endpointMs": 248,
+    "pageRequestMs": 403,
+    "loadEventMs": 423,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 292.4,
+     "browserMiB": 140.6,
+     "extensionMiB": 30.5,
+     "rendererMiB": 76.2,
+     "browserPeakMiB": 178.7,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 3801.56
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 39
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 166,
+      "sum": 41594
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 39
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 85,
+      "sum": 42275
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 83,
+      "sum": 794
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 72,
+      "sum": 774
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 155,
+      "sum": 14682
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 9
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 163
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 83,
+      "sum": 2233
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 249,
+      "sum": 5269
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 166,
+      "sum": 31079
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 404,
+      "sum": 2641
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 22
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 97.7
+    }
+   },
+   {
+    "run": 9,
+    "load": "{ 6.53 6.29 5.07 }",
+    "endpointMs": 1013,
+    "pageRequestMs": 1540,
+    "loadEventMs": 1610,
+    "requestsThrough": 0,
+    "parserRequestsThrough": 0,
+    "probes": 80,
+    "probesBlocked": 80,
+    "otherPages": [
+     "about:blank"
+    ],
+    "memory": {
+     "footprintMiB": 291.8,
+     "browserMiB": 139.9,
+     "extensionMiB": 30.9,
+     "rendererMiB": 76.5,
+     "browserPeakMiB": 176.3,
+     "processes": 9,
+     "pressure": "normal",
+     "swapUsedMiB": 4218
+    },
+    "histograms": {
+     "AddRulesetCalledTwiceInSuccession": {
+      "count": 2,
+      "sum": 0
+     },
+     "CreateVerifiedMatcherTime": {
+      "count": 10,
+      "sum": 42
+     },
+     "EvaluateBeforeRequestTime.SingleExtension2": {
+      "count": 168,
+      "sum": 59958
+     },
+     "EvaluateHeadersReceivedTime.SingleExtension2": {
+      "count": 4,
+      "sum": 50
+     },
+     "EvaluateRequestTime.AllExtensions3": {
+      "count": 86,
+      "sum": 60925
+     },
+     "IsLargeRegexRule": {
+      "count": 767,
+      "sum": 0
+     },
+     "LoadRulesetExtensionVersionMatch.OnExtensionLoad": {
+      "count": 2,
+      "sum": 2
+     },
+     "LoadRulesetResult": {
+      "count": 10,
+      "sum": 0
+     },
+     "ReadDynamicRulesJSONStatus": {
+      "count": 2,
+      "sum": 0
+     },
+     "RedundantSetReadyToExecuteApiCalls": {
+      "count": 4,
+      "sum": 0
+     },
+     "RegexRuleSize": {
+      "count": 767,
+      "sum": 31409
+     },
+     "RegexRulesBeforeRequestActionTime.100To500Rules": {
+      "count": 84,
+      "sum": 1608
+     },
+     "RegexRulesBeforeRequestActionTime.Over500Rules": {
+      "count": 72,
+      "sum": 1018
+     },
+     "RegexRulesBeforeRequestEvaluationPercentage": {
+      "count": 156,
+      "sum": 14519
+     },
+     "RegexRulesHeadersReceivedActionTime.15To100Rules": {
+      "count": 2,
+      "sum": 13
+     },
+     "RegexRulesHeadersReceivedEvaluationPercentage": {
+      "count": 2,
+      "sum": 171
+     },
+     "ResponseHeaderAdded": {
+      "count": 1,
+      "sum": 1
+     },
+     "RulesetMatchingBeforeRequestActionTime.10000To30000Rules": {
+      "count": 84,
+      "sum": 5255
+     },
+     "RulesetMatchingBeforeRequestActionTime.1000To10000Rules": {
+      "count": 252,
+      "sum": 6815
+     },
+     "RulesetMatchingBeforeRequestActionTime.30000To100000Rules": {
+      "count": 168,
+      "sum": 43571
+     },
+     "RulesetMatchingBeforeRequestActionTime.LessThan1000Rules": {
+      "count": 408,
+      "sum": 3814
+     },
+     "RulesetMatchingHeadersReceivedActionTime.LessThan1000Rules": {
+      "count": 20,
+      "sum": 33
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTime": {
+      "count": 1,
+      "sum": 0
+     },
+     "Extensions.WebRequest.BeforeRequestDeclarativeNetRequestEvaluationTimeInMicroseconds": {
+      "count": 1,
+      "sum": 1
+     }
+    },
+    "matching": {
+     "requests": 600,
+     "evaluations": 1200,
+     "meanMicroseconds": 105.7
+    }
+   }
+  ]
+ },
+ "templates": {
+  "none": {
+   "extensions": [],
+   "indexedBytes": 0
+  },
+  "synthetic-30k": {
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 3,
+     "available": 300000,
+     "dynamic": 0
+    }
+   ],
+   "indexedBytes": 4146577
+  },
+  "synthetic-150k": {
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 3,
+     "available": 180000,
+     "dynamic": 0
+    }
+   ],
+   "indexedBytes": 21587417
+  },
+  "lists-merged": {
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 3,
+     "available": 315111,
+     "dynamic": 0
+    }
+   ],
+   "indexedBytes": 4760849
+  },
+  "lists-naive": {
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 3,
+     "available": 219699,
+     "dynamic": 0
+    }
+   ],
+   "indexedBytes": 12822465
+  },
+  "lists-merged-dynamic": {
+   "dynamic": {
+    "rules": 14889,
+    "leftOutRegex": 15,
+    "updateMs": 117
+   },
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 0,
+     "available": 330000,
+     "dynamic": 14889
+    }
+   ],
+   "indexedBytes": 0
+  },
+  "ubol": {
+   "extensions": [
+    {
+     "name": "uBlock Origin Lite",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "uBlock Origin Lite",
+     "rulesets": 6,
+     "available": 310911,
+     "dynamic": 182
+    }
+   ],
+   "indexedBytes": 14047572
+  },
+  "ubol+synthetic-150k": {
+   "extensions": [
+    {
+     "name": "builtin",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    },
+    {
+     "name": "uBlock Origin Lite",
+     "state": "ENABLED",
+     "location": "UNPACKED",
+     "warnings": 0
+    }
+   ],
+   "dnr": [
+    {
+     "name": "builtin",
+     "rulesets": 3,
+     "available": 180000,
+     "dynamic": 0
+    },
+    {
+     "name": "uBlock Origin Lite",
+     "rulesets": 6,
+     "available": 190911,
+     "dynamic": 182
+    }
+   ],
+   "indexedBytes": 35634989
+  }
+ },
+ "startedAt": "2026-11-30T11:20:26.794Z",
+ "summary": {
+  "none": {
+   "endpointMs": {
+    "n": 10,
+    "median": 120,
+    "q1": 109.5,
+    "q3": 160.5,
+    "min": 82,
+    "max": 292
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 241.5,
+    "q1": 226,
+    "q3": 309.3,
+    "min": 190,
+    "max": 499
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 247,
+    "q1": 231.3,
+    "q3": 313.5,
+    "min": 194,
+    "max": 506
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 163.1,
+    "q1": 162.8,
+    "q3": 163.3,
+    "min": 160.3,
+    "max": 163.6
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 55.4,
+    "q1": 55.3,
+    "q3": 55.5,
+    "min": 55.2,
+    "max": 55.6
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 63.4,
+    "q1": 63.1,
+    "q3": 63.4,
+    "min": 62.9,
+    "max": 64
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 55.6,
+    "q1": 55.5,
+    "q3": 55.6,
+    "min": 55.4,
+    "max": 57.9
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "evaluationMicrosecondsPerRequest": null,
+   "errors": 0
+  },
+  "synthetic-30k": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 66.5,
+    "q1": 65,
+    "q3": 69.5,
+    "min": 64,
+    "max": 78
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 80,
+    "q1": 78,
+    "q3": 82.8,
+    "min": 68,
+    "max": 91
+   },
+   "indexedMiB": 4,
+   "endpointMs": {
+    "n": 10,
+    "median": 163.5,
+    "q1": 125.8,
+    "q3": 175,
+    "min": 89,
+    "max": 227
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 275,
+    "q1": 252.5,
+    "q3": 307.5,
+    "min": 201,
+    "max": 371
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 282.5,
+    "q1": 259.8,
+    "q3": 314.3,
+    "min": 207,
+    "max": 391
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 170.2,
+    "q1": 168.3,
+    "q3": 170.4,
+    "min": 167.6,
+    "max": 171.1
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 62.3,
+    "q1": 59.6,
+    "q3": 62.3,
+    "min": 59.5,
+    "max": 62.5
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 63.7,
+    "q1": 63.7,
+    "q3": 64.1,
+    "min": 63.5,
+    "max": 64.4
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 62.6,
+    "q1": 62.5,
+    "q3": 62.7,
+    "min": 62.5,
+    "max": 62.8
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 4,
+    "q1": 3,
+    "q3": 4,
+    "min": 3,
+    "max": 4
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 31.8,
+    "q1": 30.5,
+    "q3": 34.3,
+    "min": 29.8,
+    "max": 38.9
+   },
+   "errors": 0
+  },
+  "synthetic-150k": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 347,
+    "q1": 342.5,
+    "q3": 360.8,
+    "min": 333,
+    "max": 376
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 375,
+    "q1": 370.3,
+    "q3": 387.8,
+    "min": 361,
+    "max": 404
+   },
+   "indexedMiB": 20.6,
+   "endpointMs": {
+    "n": 10,
+    "median": 123,
+    "q1": 97.5,
+    "q3": 179.3,
+    "min": 92,
+    "max": 245
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 263,
+    "q1": 213.3,
+    "q3": 310,
+    "min": 197,
+    "max": 468
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 271,
+    "q1": 220.5,
+    "q3": 317.8,
+    "min": 204,
+    "max": 488
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 187.4,
+    "q1": 187.3,
+    "q3": 187.8,
+    "min": 186.8,
+    "max": 189.1
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 79.1,
+    "q1": 79,
+    "q3": 79.3,
+    "min": 79,
+    "max": 79.3
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 63.9,
+    "q1": 63.9,
+    "q3": 64.1,
+    "min": 63.7,
+    "max": 64.9
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 79.4,
+    "q1": 79.2,
+    "q3": 79.4,
+    "min": 79.1,
+    "max": 79.5
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 24.5,
+    "q1": 24,
+    "q3": 26.5,
+    "min": 22,
+    "max": 33
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 129.3,
+    "q1": 124.5,
+    "q3": 140.7,
+    "min": 121.9,
+    "max": 178.2
+   },
+   "errors": 0
+  },
+  "lists-merged": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 72.5,
+    "q1": 70.3,
+    "q3": 74.8,
+    "min": 68,
+    "max": 77
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 87.5,
+    "q1": 83.8,
+    "q3": 88,
+    "min": 75,
+    "max": 92
+   },
+   "indexedMiB": 4.5,
+   "endpointMs": {
+    "n": 10,
+    "median": 124,
+    "q1": 107,
+    "q3": 138.8,
+    "min": 91,
+    "max": 158
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 237,
+    "q1": 218.3,
+    "q3": 264,
+    "min": 200,
+    "max": 309
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 242,
+    "q1": 225.3,
+    "q3": 272.8,
+    "min": 207,
+    "max": 314
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 171.4,
+    "q1": 170.9,
+    "q3": 171.8,
+    "min": 170.6,
+    "max": 172
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 63,
+    "q1": 62.8,
+    "q3": 63.1,
+    "min": 62.7,
+    "max": 63.1
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 64,
+    "q1": 63.6,
+    "q3": 64.4,
+    "min": 63.5,
+    "max": 64.7
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 63.1,
+    "q1": 63,
+    "q3": 63.2,
+    "min": 63,
+    "max": 63.2
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 3,
+    "q1": 3,
+    "q3": 3,
+    "min": 3,
+    "max": 5
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 16,
+    "q1": 15.8,
+    "q3": 19.2,
+    "min": 15.1,
+    "max": 23.4
+   },
+   "errors": 0
+  },
+  "lists-naive": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 186.5,
+    "q1": 184.3,
+    "q3": 189.5,
+    "min": 181,
+    "max": 193
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 199.5,
+    "q1": 198.3,
+    "q3": 202.8,
+    "min": 195,
+    "max": 206
+   },
+   "indexedMiB": 12.2,
+   "endpointMs": {
+    "n": 10,
+    "median": 118,
+    "q1": 110,
+    "q3": 148.8,
+    "min": 96,
+    "max": 262
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 241,
+    "q1": 226.5,
+    "q3": 276.3,
+    "min": 214,
+    "max": 429
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 246.5,
+    "q1": 233,
+    "q3": 283.5,
+    "min": 220,
+    "max": 440
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 178.5,
+    "q1": 177.1,
+    "q3": 178.7,
+    "min": 174.5,
+    "max": 179.4
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 70.7,
+    "q1": 70.5,
+    "q3": 70.7,
+    "min": 70.4,
+    "max": 70.7
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 63.8,
+    "q1": 63.7,
+    "q3": 63.9,
+    "min": 63.7,
+    "max": 64.2
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 70.8,
+    "q1": 70.7,
+    "q3": 70.9,
+    "min": 70.6,
+    "max": 70.9
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 13,
+    "q1": 12.3,
+    "q3": 15.8,
+    "min": 12,
+    "max": 20
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 11.1,
+    "q1": 10.1,
+    "q3": 12.5,
+    "min": 9.1,
+    "max": 18.1
+   },
+   "errors": 0
+  },
+  "lists-merged-dynamic": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 222,
+    "q1": 220.3,
+    "q3": 223,
+    "min": 213,
+    "max": 242
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 228,
+    "q1": 226.3,
+    "q3": 229,
+    "min": 218,
+    "max": 249
+   },
+   "indexedMiB": 0,
+   "dynamicUpdateMs": {
+    "n": 10,
+    "median": 117,
+    "q1": 114.5,
+    "q3": 119,
+    "min": 113,
+    "max": 127
+   },
+   "endpointMs": {
+    "n": 10,
+    "median": 143.5,
+    "q1": 112,
+    "q3": 163,
+    "min": 94,
+    "max": 553
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 277.5,
+    "q1": 235.5,
+    "q3": 286.8,
+    "min": 201,
+    "max": 1015
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 286,
+    "q1": 241.3,
+    "q3": 296,
+    "min": 205,
+    "max": 1024
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 171.1,
+    "q1": 170.7,
+    "q3": 171.7,
+    "min": 170.3,
+    "max": 172.2
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 62.8,
+    "q1": 62.7,
+    "q3": 62.8,
+    "min": 62.7,
+    "max": 62.9
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 63.8,
+    "q1": 63.5,
+    "q3": 63.9,
+    "min": 63.5,
+    "max": 64.6
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 62.9,
+    "q1": 62.9,
+    "q3": 63,
+    "min": 62.9,
+    "max": 63.1
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 3,
+    "q1": 3,
+    "q3": 4,
+    "min": 3,
+    "max": 7
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 14.5,
+    "q1": 12.1,
+    "q3": 17,
+    "min": 11.6,
+    "max": 19.2
+   },
+   "errors": 0
+  },
+  "ubol": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 235,
+    "q1": 233.3,
+    "q3": 242.8,
+    "min": 230,
+    "max": 266
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 249.5,
+    "q1": 247.3,
+    "q3": 256.8,
+    "min": 244,
+    "max": 279
+   },
+   "indexedMiB": 13.4,
+   "endpointMs": {
+    "n": 10,
+    "median": 181,
+    "q1": 159,
+    "q3": 240.8,
+    "min": 132,
+    "max": 681
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 333.5,
+    "q1": 281.8,
+    "q3": 393,
+    "min": 239,
+    "max": 1053
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 360.5,
+    "q1": 302.8,
+    "q3": 413.3,
+    "min": 260,
+    "max": 1103
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 265.2,
+    "q1": 189.4,
+    "q3": 266.1,
+    "min": 188.9,
+    "max": 268
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 114.2,
+    "q1": 69.1,
+    "q3": 114.6,
+    "min": 68.7,
+    "max": 114.7
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 30.7,
+    "q1": 0,
+    "q3": 30.9,
+    "min": 0,
+    "max": 33.4
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 75.9,
+    "q1": 75.7,
+    "q3": 76.2,
+    "min": 75.1,
+    "max": 77.1
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 155.1,
+    "q1": 76.9,
+    "q3": 155.5,
+    "min": 75.6,
+    "max": 155.9
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 7,
+    "q1": 7,
+    "q3": 8,
+    "min": 7,
+    "max": 10
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 19.5,
+    "q1": 17.4,
+    "q3": 21.6,
+    "min": 16.4,
+    "max": 40
+   },
+   "errors": 0
+  },
+  "ubol+synthetic-150k": {
+   "installLoadMs": {
+    "n": 10,
+    "median": 576,
+    "q1": 566.3,
+    "q3": 579.8,
+    "min": 558,
+    "max": 601
+   },
+   "installActiveMs": {
+    "n": 10,
+    "median": 581,
+    "q1": 574.8,
+    "q3": 591.5,
+    "min": 567,
+    "max": 605
+   },
+   "indexedMiB": 34,
+   "endpointMs": {
+    "n": 10,
+    "median": 159.5,
+    "q1": 132.5,
+    "q3": 203.8,
+    "min": 105,
+    "max": 1013
+   },
+   "pageRequestMs": {
+    "n": 10,
+    "median": 278.5,
+    "q1": 252,
+    "q3": 340.5,
+    "min": 218,
+    "max": 1540
+   },
+   "loadEventMs": {
+    "n": 10,
+    "median": 293,
+    "q1": 266.5,
+    "q3": 357.5,
+    "min": 226,
+    "max": 1610
+   },
+   "requestsThrough": {
+    "n": 10,
+    "median": 0,
+    "q1": 0,
+    "q3": 0,
+    "min": 0,
+    "max": 0
+   },
+   "footprintMiB": {
+    "n": 10,
+    "median": 291.7,
+    "q1": 211.7,
+    "q3": 292.3,
+    "min": 201.2,
+    "max": 293.6
+   },
+   "browserMiB": {
+    "n": 10,
+    "median": 139.6,
+    "q1": 91.6,
+    "q3": 140,
+    "min": 91,
+    "max": 140.6
+   },
+   "extensionMiB": {
+    "n": 10,
+    "median": 30.7,
+    "q1": 0,
+    "q3": 30.9,
+    "min": 0,
+    "max": 34.1
+   },
+   "rendererMiB": {
+    "n": 10,
+    "median": 76.1,
+    "q1": 75.9,
+    "q3": 76.3,
+    "min": 65.4,
+    "max": 76.5
+   },
+   "browserPeakMiB": {
+    "n": 10,
+    "median": 176.9,
+    "q1": 102,
+    "q3": 178.1,
+    "min": 91.7,
+    "max": 178.7
+   },
+   "rulesetLoadMsAllRulesets": {
+    "n": 10,
+    "median": 31.5,
+    "q1": 30,
+    "q3": 33.5,
+    "min": 28,
+    "max": 42
+   },
+   "evaluationMicrosecondsPerRequest": {
+    "n": 10,
+    "median": 85.8,
+    "q1": 83.9,
+    "q3": 90.2,
+    "min": 76.2,
+    "max": 105.7
+   },
+   "errors": 0
+  }
+ },
+ "finishedAt": "2026-11-30T11:58:41.826Z"
+}

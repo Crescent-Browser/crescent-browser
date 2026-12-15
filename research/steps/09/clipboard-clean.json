@@ -1,0 +1,8 @@
+{
+  "pass": true,
+  "text": "http://127.0.0.1:56589/saved?id=7&path=a%2Fb&repeat=1&repeat=2#chapter",
+  "types": [
+    "NSStringPboardType",
+    "public.utf8-plain-text"
+  ]
+}

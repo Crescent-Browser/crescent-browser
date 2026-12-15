@@ -1,0 +1,13 @@
+{
+  "pass": true,
+  "librarySha256": "76be3f7f0e86dea37d045bebe61b4e5a9da01fb61a86f42023ccd9e495bc1e33",
+  "checks": [
+    "Two windows independently restore Home and Renamed QA 🚀 after quit/restart",
+    "Closed focused Home window reopens with Unfocus button preserved while Work remains open",
+    "Second full restart PID 13694 Home window 26941 retains Unfocus and Spaces: Home; Work window 26938 retains Spaces: Renamed QA 🚀"
+  ],
+  "limits": [
+    "Synthetic Default Profile on macOS arm64; existing-window merge and crash recovery not exercised",
+    "Background native accessibility/menu delivery, not physical HID shortcuts"
+  ]
+}

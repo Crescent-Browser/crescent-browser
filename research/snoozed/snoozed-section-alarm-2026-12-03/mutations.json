@@ -1,0 +1,112 @@
+[
+  {
+    "rule": "Due pins offer Wake now",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL a due pin keeps its clock and Due on hover and focus"
+  },
+  {
+    "rule": "Hover leaves the time visible",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 2,
+    "first": "FAIL hover replaces the time with Wake now"
+  },
+  {
+    "rule": "Row focus leaves the time visible",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL row focus reveals Wake now"
+  },
+  {
+    "rule": "Button focus hides Wake now",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL button focus keeps Wake now visible"
+  },
+  {
+    "rule": "Resting pins lose their time",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 2,
+    "first": "FAIL a sleeping row at rest shows the alarm and time"
+  },
+  {
+    "rule": "Empty times reserve a label",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL the clock stands alone without a time"
+  },
+  {
+    "rule": "An empty time prevents waking",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL a sleeping pin can wake without a label"
+  },
+  {
+    "rule": "The wake button loses its accessible name and tooltip",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL the wake button is named 'Wake now', as the menu's item says it"
+  },
+  {
+    "rule": "The card and page override the platform Return action",
+    "file": "all_snoozed_policy.h",
+    "smoke": "all_snoozed_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL card and page leave Return on Wake now to the platform"
+  },
+  {
+    "rule": "The indicator uses an unchecked accent over the Space gradient",
+    "file": "snooze_icon.h",
+    "smoke": "theme_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1743,
+    "first": "FAIL prism/default/dark snooze indicator uses sidebar row ink"
+  },
+  {
+    "rule": "The Due badge lets the row highlight show through",
+    "file": "snooze_icon.h",
+    "smoke": "theme_smoke",
+    "built": true,
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 234,
+    "first": "FAIL prism/default/dark opaque Due badge contrast"
+  }
+]

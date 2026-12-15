@@ -1,0 +1,832 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Crescent Cloud device sign-in (RFC 8628 device authorization grant), as
+// specified by crescent-cloud/docs/device-sign-in.md. Pure rules: the accounts
+// origin, request bodies, response parsing and the polling state machine.
+// Checked by cloud_account_smoke; the network side is cloud_account.cc.
+//
+// An account is only for Crescent Cloud. Browsing, import and self-hosted Hub
+// sync never depend on it, and nothing here sends sync keys or telemetry.
+#ifndef CRESCENT_CLOUD_ACCOUNT_POLICY_H_
+#define CRESCENT_CLOUD_ACCOUNT_POLICY_H_
+
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
+#include "base/values.h"
+#include "crescent/cloud_endpoints.h"
+#include "crescent/replica_slots.h"
+#include "url/gurl.h"
+
+namespace crescent::cloud {
+
+// --crescent-accounts-origin=https://accounts-dev.crescentbrowser.com or
+// http://localhost:8790 selects the dev or local service. Only accounts
+// endpoints (cloud_endpoints.h) are accepted; anything else falls back to
+// production.
+inline constexpr char kAccountsOriginSwitch[] = "crescent-accounts-origin";
+inline constexpr char kDesktopClientId[] = "crescent-desktop";
+inline constexpr char kDeviceCodeGrantType[] = "urn:ietf:params:oauth:grant-type:device_code";
+// Responses are small JSON documents; anything larger is refused.
+inline constexpr size_t kMaxResponseBytes = 64 * 1024;
+
+// A valid override, reduced to its origin; nullopt if it isn't one.
+inline std::optional<GURL> ParseAccountsOrigin(std::string_view text) {
+  const GURL url{std::string(text)};
+  if (!IsAccountsEndpoint(url) || url.has_username() || url.has_password() ||
+      url.has_query() || url.has_ref() || (url.path() != "/" && !url.path().empty())) {
+    return std::nullopt;
+  }
+  return url.DeprecatedGetOriginAsURL();
+}
+
+inline GURL AccountsOrigin(std::optional<std::string_view> override_text) {
+  if (override_text) {
+    if (auto origin = ParseAccountsOrigin(*override_text)) return *origin;
+  }
+  return GURL(kProductionAccountsOrigin);
+}
+
+// <origin>/api/auth/<path>
+inline GURL AccountsEndpoint(const GURL& origin, std::string_view path) {
+  return origin.Resolve("/api/auth/" + std::string(path));
+}
+
+inline std::string CodeRequestBody() {
+  base::DictValue body;
+  body.Set("client_id", kDesktopClientId);
+  return base::WriteJson(body).value_or("{}");
+}
+
+inline std::string TokenRequestBody(std::string_view device_code) {
+  base::DictValue body;
+  body.Set("grant_type", kDeviceCodeGrantType);
+  body.Set("device_code", device_code);
+  body.Set("client_id", kDesktopClientId);
+  return base::WriteJson(body).value_or("{}");
+}
+
+inline std::optional<base::DictValue> ParseObject(std::string_view body) {
+  if (body.size() > kMaxResponseBytes) return std::nullopt;
+  return base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+}
+
+// The "error" of an OAuth error response, or empty.
+inline std::string ErrorCode(std::string_view body) {
+  const auto dict = ParseObject(body);
+  const std::string* error = dict ? dict->FindString("error") : nullptr;
+  return error ? *error : std::string();
+}
+
+// The listener accepts only this origin-form HTTP request target.
+inline constexpr std::string_view kNativeCallbackPrefix = "/oauth/callback?";
+
+enum class SocialAuthBrowserTarget { kSystem, kCrescent, kArc };
+
+inline SocialAuthBrowserTarget SocialAuthBrowserForBundle(std::string_view bundle_id) {
+  if (bundle_id == "com.crescentbrowser.macos" ||
+      bundle_id == "com.crescentbrowser.macos.dev" ||
+      bundle_id == "com.crescentbrowser.macos.qa" ||
+      bundle_id.starts_with("com.crescentbrowser.macos.dev.") ||
+      bundle_id.starts_with("com.crescentbrowser.macos.qa.")) {
+    return SocialAuthBrowserTarget::kCrescent;
+  }
+  if (bundle_id == "company.thebrowser.Browser") return SocialAuthBrowserTarget::kArc;
+  return SocialAuthBrowserTarget::kSystem;
+}
+
+enum class SocialAuthBrowserLaunch {
+  kFailed,
+  kDefaultBrowser,
+  kLittleCrescent,
+  kLittleArc,
+  kArcDefault,
+  kArcUnconfirmed,
+};
+
+inline bool IsSocialProvider(std::string_view provider) {
+  return provider == "apple" || provider == "google" || provider == "microsoft";
+}
+
+inline std::vector<std::string> ParseNativeSocialProviders(std::string_view body) {
+  const auto response = ParseObject(body);
+  if (!response || !response->FindBool("nativeOAuthLoopback").value_or(false)) return {};
+  const auto* providers = response->FindList("providers");
+  if (!providers) return {};
+
+  std::vector<std::string> result;
+  for (const auto& provider : *providers) {
+    const auto* id = provider.GetIfString();
+    if (id && IsSocialProvider(*id) && !std::ranges::contains(result, *id)) {
+      result.push_back(*id);
+    }
+  }
+  return result;
+}
+
+// ---- The sign-in options Welcome and Settings > Account both show (owner request 2026-12-06) ----
+// A person whose account uses Apple, Google or Microsoft signs in from Settings the way Welcome does: the same native sign-in (CloudAccount::SocialAuth), the same providers in the same order,
+// only the ones the account service offers, the same progress words and the same words for how it ended. welcome.js has the same texts (tests/leaving_the_hub.test.mjs compares them).
+inline constexpr std::array<std::string_view, 3> kSocialProviderOrder = {"apple", "google", "microsoft"};
+inline constexpr std::string_view kSocialCancelText = "Cancel sign-in";
+inline constexpr std::string_view kEmailSignInText = "Sign in with email";
+// The providers the account service offers, in Welcome's order (Apple, Google, Microsoft); anything else, and a repeat, is left out.
+inline std::vector<std::string> OrderedSocialProviders(const std::vector<std::string>& offered) {
+  std::vector<std::string> result;
+  for (std::string_view provider : kSocialProviderOrder) {
+    if (std::ranges::contains(offered, provider)) result.emplace_back(provider);
+  }
+  return result;
+}
+inline std::string_view SocialProviderName(std::string_view provider) {
+  if (provider == "apple") return "Apple";
+  if (provider == "google") return "Google";
+  if (provider == "microsoft") return "Microsoft";
+  return {};
+}
+inline std::string SocialButtonText(std::string_view provider) { return "Continue with " + std::string(SocialProviderName(provider)); }
+// What the sign-in says from the press until the browser window is open.
+inline std::string SocialWaitingText(std::string_view provider) {
+  return "Finish signing in with " + std::string(SocialProviderName(provider)) + " in the window that opens.";
+}
+// Once it is open: the window it opened in (Little Crescent in this app, or the person's own default browser). `unconfirmed`: Arc was asked and has not said it opened the page.
+inline std::string SocialProgressText(std::string_view provider, SocialAuthBrowserLaunch launch) {
+  std::string browser;
+  switch (launch) {
+    case SocialAuthBrowserLaunch::kLittleCrescent: browser = "Little Crescent"; break;
+    case SocialAuthBrowserLaunch::kLittleArc: browser = "Little Arc"; break;
+    case SocialAuthBrowserLaunch::kArcDefault:
+    case SocialAuthBrowserLaunch::kArcUnconfirmed: browser = "Arc"; break;
+    case SocialAuthBrowserLaunch::kDefaultBrowser: browser = "your default browser"; break;
+    case SocialAuthBrowserLaunch::kFailed: return SocialWaitingText(provider);
+  }
+  if (launch == SocialAuthBrowserLaunch::kArcUnconfirmed)
+    return "Check " + browser + " for the " + std::string(SocialProviderName(provider)) + " sign-in window. If it didn’t open, cancel and try again.";
+  return "Finish signing in with " + std::string(SocialProviderName(provider)) + " in " + browser + ".";
+}
+// How a sign-in that did not finish ended (the reply CloudAccount::SocialAuth gives). "" for a sign-in that worked. An unknown answer is the general failure.
+inline std::string_view SocialResultText(std::string_view result) {
+  if (result == "signedIn") return {};
+  if (result == "cancelled") return "Sign-in cancelled.";
+  if (result == "unverified") return "Open the verification link in your email, then choose the same sign-in option again.";
+  if (result == "expired") return "The sign-in window expired. Start sign-in again.";
+  if (result == "unavailable") return "This sign-in option is unavailable. Try another option.";
+  if (result == "browserOpenFailed") return "Crescent Browser couldn’t open your default browser. Check your macOS default browser setting and try again.";
+  if (result == "busy") return "Another account request is in progress. Try again in a moment.";
+  if (result == "offline") return "Crescent Browser couldn’t reach the account service. Check your connection and try again.";
+  if (result == "rateLimited") return "Too many attempts. Wait a few minutes and try again.";
+  return "Crescent Browser couldn’t complete sign-in. Try again.";
+}
+
+inline bool IsNativeOpaqueValue(std::string_view value) {
+  return value.size() >= 16 && value.size() <= 128 &&
+         std::ranges::all_of(value, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
+inline GURL ParseNativeAuthorizationURL(std::string_view body,
+                                        const GURL& accounts_origin) {
+  const auto response = ParseObject(body);
+  const std::string* start_url =
+      response ? response->FindString("authorization_url") : nullptr;
+  const GURL url(start_url ? *start_url : std::string());
+  constexpr std::string_view kRequestPrefix = "request=";
+  if (!url.is_valid() || url.DeprecatedGetOriginAsURL() != accounts_origin ||
+      url.has_username() || url.has_password() || url.has_ref() ||
+      url.path() != "/api/auth/native/authorize" ||
+      !url.query().starts_with(kRequestPrefix) ||
+      !IsNativeOpaqueValue(url.query().substr(kRequestPrefix.size()))) {
+    return GURL();
+  }
+  return url;
+}
+
+struct NativeAuthorizationCallback {
+  std::string code;
+  std::string error;
+};
+
+inline std::optional<NativeAuthorizationCallback> ParseNativeLoopbackRequest(
+    std::string_view method,
+    std::string_view host,
+    std::string_view target,
+    int port,
+    std::string_view expected_state) {
+  if (method != "GET" || port < 1024 || port > 65535 ||
+      host != "127.0.0.1:" + std::to_string(port) ||
+      !target.starts_with(kNativeCallbackPrefix) || target.size() > 320 ||
+      !IsNativeOpaqueValue(expected_state)) {
+    return std::nullopt;
+  }
+  const auto params = base::SplitStringPiece(target.substr(kNativeCallbackPrefix.size()),
+                                             "&", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  if (params.size() != 2) return std::nullopt;
+  const auto state = params.front().starts_with("state=") ? params.front() : params.back();
+  const auto result = params.front().starts_with("state=") ? params.back() : params.front();
+  if (!state.starts_with("state=") || state.substr(6) != expected_state) {
+    return std::nullopt;
+  }
+  if (result == "error=access_denied") return NativeAuthorizationCallback{.error = "cancelled"};
+  if (result == "error=email_not_verified") return NativeAuthorizationCallback{.error = "unverified"};
+  if (result == "error=authentication_failed") return NativeAuthorizationCallback{.error = "failed"};
+  if (!result.starts_with("code=") || !IsNativeOpaqueValue(result.substr(5))) {
+    return std::nullopt;
+  }
+  return NativeAuthorizationCallback{.code = std::string(result.substr(5))};
+}
+
+// 1. POST /device/code.
+struct CodeResponse {
+  std::string device_code;  // Secret: memory only.
+  std::string user_code;
+  GURL page;                // Where the user approves (on the accounts origin).
+  base::TimeDelta expires_in;
+  base::TimeDelta interval;
+};
+
+// A registry role blocks a competing import even when the stored replica
+// belongs to a different account. Inspecting or driving it needs the binding.
+inline bool MatchesReplicaBinding(std::string_view confirmed,
+                                  std::string_view active,
+                                  std::string_view persisted) {
+  return !confirmed.empty() && confirmed == active &&
+         (persisted.empty() || persisted == confirmed);
+}
+
+// Whose is the pairing a Mac saved with a Hub? Each account has its own (replica_slots.h), so what matters for the signed-in account is only whether ITS pairing is saved:
+//   kThisAccount     the account's own slot, or the legacy pairing (saved before slots) that is recorded as theirs or that their own answers show to be theirs (the service's
+//                    registered Hub, or the Hub this session saved, is that pairing's Hub): it moves into their slot
+//   kAnotherAccount  the legacy pairing, recorded as another account's: not this account's, never judged by this account's answers
+//   kUnknown         the legacy pairing, owner never recorded, nothing shows whose it is: nobody's yet, never deleted on anybody's answer
+//   kNone            nothing is saved for this account
+// A pairing that is not provably this account's is never deleted on this account's answer, and it no longer stops this account from joining a Hub of its own (its slot is separate).
+enum class ReplicaOwner { kNone, kThisAccount, kAnotherAccount, kUnknown };
+inline ReplicaOwner OwnerOfSlot(SlotKind kind) {
+  switch (kind) {
+    case SlotKind::kNone: return ReplicaOwner::kNone;
+    case SlotKind::kOwn:
+    case SlotKind::kLegacyOwn:
+    case SlotKind::kLegacyAdoptable: return ReplicaOwner::kThisAccount;
+    case SlotKind::kLegacyForeign: return ReplicaOwner::kAnotherAccount;
+    case SlotKind::kLegacyUnproven: return ReplicaOwner::kUnknown;
+  }
+  return ReplicaOwner::kNone;
+}
+
+// A joining Mac has JOINED its Hub once its replica has left the first full pull: it is enrolled (it holds the vault) and the replica is past "pairing" and "bootstrap" (the
+// replica's own durable needsBootstrap flag, desktop_replica.cc: Status). "blocked" is not evidence either way (it hides that flag), and a failed later pull never undoes it.
+inline bool ReplicaFirstPullDone(std::string_view phase, bool has_vault) {
+  return has_vault && (phase == "selectProfile" || phase == "projectProfile" || phase == "profileMissing" || phase == "ready");
+}
+// When the joined mark is written: the relationship this run is joining for is the saved replica, its first pull is done, and the mark does not say so yet.
+inline bool ShouldRecordJoined(std::string_view relationship, std::string_view saved, std::string_view joined, std::string_view phase, bool has_vault) {
+  return !relationship.empty() && relationship == saved && ReplicaFirstPullDone(phase, has_vault) && joined != relationship;
+}
+// The saved replica is the one that completed its first pull: the joined mark names the same relationship as the saved replica. Neither Welcome's reloads, the Hub being
+// switched off, nor the once-a-minute routine pull change it.
+inline bool ReplicaJoined(std::string_view saved, std::string_view joined) {
+  return !saved.empty() && saved == joined;
+}
+
+// The account service has answered authoritatively for the one signed-in account: it registered no Hub at all ("none"), or a Hub of a different relationship.
+// Then a saved replica THAT THIS ACCOUNT OWNS can never sync again and would keep this Mac from hosting or from joining the new Hub, so it is stale. A replica of
+// the registered Hub is live and never stale; one that belongs to another account, or to nobody this Mac can name, is never judged by this answer (switching
+// accounts must not cost the first account its pairing). Nothing is judged while several Profiles are signed in or without a saved replica.
+inline bool ReplicaIsStale(std::string_view role,
+                           std::string_view registered,
+                           std::string_view saved,
+                           int signed_in_count,
+                           ReplicaOwner owner) {
+  if (signed_in_count != 1 || saved.empty() || owner != ReplicaOwner::kThisAccount) return false;
+  return role == "none" || (!registered.empty() && registered != saved);
+}
+
+// Does the saved pairing make this Mac a joining Mac for the signed-in account? Only the account's own does.
+inline bool ReplicaMakesThisAccountAClient(ReplicaOwner owner) {
+  return owner == ReplicaOwner::kThisAccount;
+}
+
+// This Mac hosts the account's Hub, its Hub is not running (Crescent was just opened: only a browser window starts the Hub by itself, and Welcome
+// has none), and the account service says setup is finished (the Recovery Kit was confirmed here). Nothing is left for the person to decide,
+// so the Hub starts without a click, as it will once the first browser window opens. Not when onboarding already ended: from then on the Hub
+// follows the person's own Phone sync switch, and a Mac they turned it off on stays off. An unfinished host (the kit never confirmed) is
+// never started by itself; "Start my Personal Hub" stays an explicit choice there, with Undo.
+inline bool ShouldResumeFinishedHub(bool hub_off, bool server_ready, bool server_initialized,
+                                    bool onboarding_completed) {
+  return hub_off && (server_ready || server_initialized) && !onboarding_completed;
+}
+
+// Why a Hub could not be claimed or joined, for the Welcome page: each reason has its own words there.
+//   profiles      several Profiles are signed in (a rule of the browser)
+//   otherAccount  another account of this browser holds a connection to its own Hub from this Mac, and a Mac is either a Hub or a joining Mac, so this account cannot host here
+//   otherHub      this Mac hosts another account's Hub, so this account cannot join a Hub here (and is never offered to retire it)
+//   relationship  a saved connection to another Hub that the account service has not (yet) said is dead
+//   revoked       the Hub this Mac joined removed it
+//   connection    the saved connection is stopped (paused, blocked or unreadable)
+//   leftover      sync data from an earlier join is on this Mac without a finished connection
+//   other         anything else
+enum class SetupConflict { kProfiles, kOtherAccount, kOtherHub, kRelationship, kRevoked, kConnection, kLeftover, kOther };
+struct ConflictFacts {
+  int signed_in_count = 1;
+  bool replica_saved = false;          // THIS account's own pairing is saved
+  bool other_pairing_here = false;     // another account's (or nobody's nameable) pairing is saved on this Mac
+  bool hub_of_another_account = false; // the Hub on this Mac belongs to another account
+  std::string_view join_phase;
+  bool leftover_client_data = false;
+};
+inline SetupConflict ClassifySetupConflict(const ConflictFacts& facts) {
+  if (facts.signed_in_count != 1) return SetupConflict::kProfiles;
+  if (facts.replica_saved) {
+    if (facts.join_phase == "revoked") return SetupConflict::kRevoked;
+    if (facts.join_phase == "paused" || facts.join_phase == "blocked" || facts.join_phase == "unavailable")
+      return SetupConflict::kConnection;
+    return SetupConflict::kRelationship;
+  }
+  if (facts.hub_of_another_account) return SetupConflict::kOtherHub;
+  if (facts.other_pairing_here) return SetupConflict::kOtherAccount;
+  return facts.leftover_client_data ? SetupConflict::kLeftover : SetupConflict::kOther;
+}
+inline std::string_view SetupConflictName(SetupConflict conflict) {
+  switch (conflict) {
+    case SetupConflict::kProfiles: return "profiles";
+    case SetupConflict::kOtherAccount: return "otherAccount";
+    case SetupConflict::kOtherHub: return "otherHub";
+    case SetupConflict::kRelationship: return "relationship";
+    case SetupConflict::kRevoked: return "revoked";
+    case SetupConflict::kConnection: return "connection";
+    case SetupConflict::kLeftover: return "leftover";
+    case SetupConflict::kOther: return "other";
+  }
+  return "other";
+}
+
+// This Mac has a Hub of its own on disk (a Hub it hosted before: its folder holds the Hub's vault), and the account's Hub is on another Mac. A Mac is either a Hub or
+// a joining Mac, never both at once, so joining first needs an explicit choice: the old Hub is retired (moved aside whole, never deleted). Never while a connection
+// to another Hub is saved (that is a different refusal), and never for the Mac the account service names as the host.
+// A Hub that belongs to another account is never this account's to retire (replica_slots.h: HubOwnerIsAnotherAccount); it blocks joining outright.
+inline bool MustRetireOldHubToJoin(bool old_hub_on_disk, bool replica_saved, bool account_host_is_this_mac, bool hub_of_another_account = false) {
+  return old_hub_on_disk && !replica_saved && !account_host_is_this_mac && !hub_of_another_account;
+}
+
+inline std::optional<CodeResponse> ParseCodeResponse(std::string_view body,
+                                                     const GURL& origin) {
+  const auto dict = ParseObject(body);
+  if (!dict) return std::nullopt;
+  const std::string* device_code = dict->FindString("device_code");
+  const std::string* user_code = dict->FindString("user_code");
+  const std::optional<int> expires_in = dict->FindInt("expires_in");
+  // The user code is shown and put in a URL: letters, digits and hyphens only.
+  const auto code_char = [](char c) { return base::IsAsciiAlphaNumeric(c) || c == '-'; };
+  if (!device_code || device_code->empty() || device_code->size() > 1024 || !user_code ||
+      user_code->size() < 4 || user_code->size() > 16 ||
+      !std::ranges::all_of(*user_code, code_char) || !expires_in || *expires_in <= 0) {
+    return std::nullopt;
+  }
+  CodeResponse code;
+  code.device_code = *device_code;
+  code.user_code = *user_code;
+  code.expires_in = base::Seconds(std::min(*expires_in, 1800));
+  code.interval = base::Seconds(dict->FindInt("interval").value_or(5));
+  // Only open a page on the accounts origin, never one the response names
+  // elsewhere; fall back to the documented page.
+  const std::string* complete = dict->FindString("verification_uri_complete");
+  const GURL page = complete ? GURL(*complete) : GURL();
+  code.page = page.is_valid() && page.DeprecatedGetOriginAsURL() == origin
+                  ? page
+                  : origin.Resolve("/device?user_code=" + code.user_code);
+  return code;
+}
+
+// "EZA8CNQY" -> "EZA8-CNQY", easier to read and compare.
+inline std::u16string DisplayUserCode(std::string_view code) {
+  std::string text(code);
+  if (text.size() == 8) text.insert(4, "-");
+  return base::ASCIIToUTF16(text);
+}
+
+// 2. POST /device/token.
+enum class PollOutcome {
+  kPending,      // authorization_pending
+  kSlowDown,     // slow_down
+  kDenied,       // access_denied
+  kExpired,      // expired_token
+  kInvalidGrant, // invalid_grant, invalid_client: the code can't be used
+  kRateLimited,  // HTTP 429
+  kOffline,      // No response at all.
+  kServerError,  // 5xx, or a response that makes no sense.
+  kApproved,     // 200 with a Bearer token.
+};
+
+// `http_status` is 0 when no response arrived.
+inline PollOutcome ClassifyTokenResponse(int http_status, std::string_view error,
+                                         bool has_token) {
+  if (http_status == 0) return PollOutcome::kOffline;
+  if (http_status == 200) return has_token ? PollOutcome::kApproved : PollOutcome::kServerError;
+  if (http_status == 429) return PollOutcome::kRateLimited;
+  if (error == "authorization_pending") return PollOutcome::kPending;
+  if (error == "slow_down") return PollOutcome::kSlowDown;
+  if (error == "access_denied") return PollOutcome::kDenied;
+  if (error == "expired_token") return PollOutcome::kExpired;
+  if (error == "invalid_grant" || error == "invalid_client") return PollOutcome::kInvalidGrant;
+  return PollOutcome::kServerError;
+}
+
+// The access token of a 200 response, if it is a Bearer token.
+inline std::optional<std::string> ParseAccessToken(std::string_view body) {
+  const auto dict = ParseObject(body);
+  const std::string* token = dict ? dict->FindString("access_token") : nullptr;
+  const std::string* type = dict ? dict->FindString("token_type") : nullptr;
+  if (!token || token->empty() || token->size() > 4096 || !base::IsStringASCII(*token) ||
+      !type || !base::EqualsCaseInsensitiveASCII(*type, "bearer")) {
+    return std::nullopt;
+  }
+  return *token;
+}
+
+// 3. GET /get-session. JSON null (HTTP 200) means the token no longer works.
+struct AccountInfo {
+  std::string name;
+  std::string email;
+  std::string id;  // the service's id for the account; empty when the answer carries none
+};
+enum class SessionCheck { kSignedIn, kSignedOut, kUnknown };
+
+inline SessionCheck ParseSession(int http_status, std::string_view body, AccountInfo* info) {
+  if (http_status != 200) return SessionCheck::kUnknown;
+  if (body.size() > kMaxResponseBytes) return SessionCheck::kUnknown;
+  const auto value = base::JSONReader::Read(body, base::JSON_PARSE_RFC);
+  if (!value) return SessionCheck::kUnknown;
+  if (value->is_none()) return SessionCheck::kSignedOut;
+  const base::DictValue* dict = value->GetIfDict();
+  const base::DictValue* user = dict ? dict->FindDict("user") : nullptr;
+  const std::string* email = user ? user->FindString("email") : nullptr;
+  if (!dict || !dict->FindDict("session") || !email) return SessionCheck::kUnknown;
+  if (info) {
+    const std::string* name = user->FindString("name");
+    info->name = name ? *name : std::string();
+    info->email = *email;
+    const std::string* id = user->FindString("id");
+    info->id = id && !id->empty() && id->size() <= 128 &&
+                       std::ranges::all_of(*id, [](char c) { return c > 0x20 && c < 0x7f; })
+                   ? *id : std::string();
+  }
+  return SessionCheck::kSignedIn;
+}
+
+// Why starting sign-in failed.
+enum class Failure { kOffline, kRateLimited, kServer };
+
+inline Failure ClassifyStartFailure(int http_status) {
+  if (http_status == 0) return Failure::kOffline;
+  if (http_status == 429) return Failure::kRateLimited;
+  return Failure::kServer;
+}
+
+// The polling state machine. It never polls faster than the server's interval,
+// adds 5 s for each slow_down, backs off on errors and stops at the code's
+// expiry, so a user waiting on the page can't cause a tight loop.
+class DeviceFlow {
+ public:
+  enum class State {
+    kIdle,
+    kRequestingCode,
+    kWaiting,
+    kApproved,
+    kDenied,     // The user chose Deny on the website.
+    kExpired,    // The code expired or can't be used: start again.
+    kFailed,     // See failure().
+    kCancelled,  // The user cancelled in Crescent.
+  };
+
+  static constexpr base::TimeDelta kMinInterval = base::Seconds(5);
+  static constexpr base::TimeDelta kSlowDownStep = base::Seconds(5);
+  static constexpr base::TimeDelta kMaxInterval = base::Seconds(60);
+  // Consecutive 429 responses before polling stops with kRateLimited.
+  static constexpr int kMaxRateLimited = 3;
+
+  void BeginRequest() {
+    state_ = State::kRequestingCode;
+    failures_ = 0;
+    rate_limited_ = 0;
+  }
+
+  // The code arrived: start waiting. `interval` is the server's; Crescent
+  // never polls faster than 5 s or slower than 60 s between answers.
+  void CodeReceived(base::TimeTicks now, base::TimeDelta expires_in, base::TimeDelta interval) {
+    if (state_ != State::kRequestingCode) return;
+    interval_ = std::clamp(interval, kMinInterval, kMaxInterval);
+    deadline_ = now + expires_in;
+    state_ = State::kWaiting;
+  }
+
+  void CodeFailed(Failure failure) {
+    if (state_ != State::kRequestingCode) return;
+    state_ = State::kFailed;
+    failure_ = failure;
+  }
+
+  // How long to wait before the next poll, or nullopt when there is none. A
+  // poll that would land after the code expires ends the flow as kExpired.
+  std::optional<base::TimeDelta> NextPollDelay(base::TimeTicks now) {
+    if (state_ != State::kWaiting) return std::nullopt;
+    const base::TimeDelta delay = CurrentDelay();
+    if (now + delay >= deadline_) {
+      state_ = State::kExpired;
+      return std::nullopt;
+    }
+    return delay;
+  }
+
+  void PollResult(PollOutcome outcome) {
+    if (state_ != State::kWaiting) return;
+    switch (outcome) {
+      case PollOutcome::kPending:
+        failures_ = 0;
+        rate_limited_ = 0;
+        return;
+      case PollOutcome::kSlowDown:
+        failures_ = 0;
+        interval_ = std::min(interval_ + kSlowDownStep, kMaxInterval);
+        return;
+      case PollOutcome::kRateLimited:
+        interval_ = std::min(interval_ + kSlowDownStep, kMaxInterval);
+        if (++rate_limited_ >= kMaxRateLimited) {
+          state_ = State::kFailed;
+          failure_ = Failure::kRateLimited;
+        }
+        return;
+      case PollOutcome::kOffline:
+      case PollOutcome::kServerError:
+        ++failures_;
+        return;
+      case PollOutcome::kDenied:
+        state_ = State::kDenied;
+        return;
+      case PollOutcome::kExpired:
+      case PollOutcome::kInvalidGrant:
+        state_ = State::kExpired;
+        return;
+      case PollOutcome::kApproved:
+        state_ = State::kApproved;
+        return;
+    }
+  }
+
+  void Cancel() {
+    if (state_ == State::kRequestingCode || state_ == State::kWaiting) {
+      state_ = State::kCancelled;
+    }
+  }
+
+  State state() const { return state_; }
+  Failure failure() const { return failure_; }
+  base::TimeDelta interval() const { return interval_; }
+  // Polling continues after errors (offline, 5xx), at a longer delay.
+  bool retrying() const { return state_ == State::kWaiting && failures_ > 0; }
+
+ private:
+  base::TimeDelta CurrentDelay() const {
+    if (failures_ == 0) return interval_;
+    return std::min(interval_ * (1 << std::min(failures_, 4)), kMaxInterval);
+  }
+
+  State state_ = State::kIdle;
+  Failure failure_ = Failure::kServer;
+  base::TimeDelta interval_ = kMinInterval;
+  base::TimeTicks deadline_;
+  int failures_ = 0;
+  int rate_limited_ = 0;
+};
+
+// What the Account page says for a finished or failed flow.
+inline std::u16string_view FlowMessage(const DeviceFlow& flow) {
+  switch (flow.state()) {
+    case DeviceFlow::State::kDenied:
+      return u"Sign-in was cancelled.";
+    case DeviceFlow::State::kExpired:
+      return u"The sign-in code expired. Start again to get a new one.";
+    case DeviceFlow::State::kCancelled:
+      return u"";
+    case DeviceFlow::State::kFailed:
+      switch (flow.failure()) {
+        case Failure::kOffline:
+          return u"Can’t reach Crescent Cloud. Check your connection and try again.";
+        case Failure::kRateLimited:
+          return u"Too many attempts. Wait a minute, then try again.";
+        case Failure::kServer:
+          return u"Crescent Cloud couldn’t start sign-in. Try again later.";
+      }
+      return u"";
+    case DeviceFlow::State::kWaiting:
+      return flow.retrying() ? u"Can’t reach Crescent Cloud. Still trying…"
+                             : u"Waiting for you to allow this device…";
+    case DeviceFlow::State::kIdle:
+    case DeviceFlow::State::kRequestingCode:
+    case DeviceFlow::State::kApproved:
+      return u"";
+  }
+  return u"";
+}
+
+// ---- Signing out ----
+// `revoked`: the server ended the session. `removed`: nothing saved on this
+// computer can sign the Profile in at a later start. With neither, the session
+// would come back, so the Profile is not signed out.
+inline bool SignOutDone(bool revoked, bool removed) {
+  return revoked || removed;
+}
+inline std::u16string_view SignOutMessage(bool revoked, bool removed) {
+  if (revoked && removed) return u"";
+  if (removed) {
+    return u"Signed out on this device. Crescent Cloud couldn’t be reached, so the session will end when it expires.";
+  }
+  if (revoked) {
+    return u"Signed out. The saved sign-in couldn’t be deleted from this computer, but it no longer works.";
+  }
+  return u"Not signed out: Crescent Cloud couldn’t be reached and the saved sign-in couldn’t be removed from this computer. Check that the Profile folder can be changed, then sign out again.";
+}
+
+// ---- Linking a phone through the account (crescent-cloud docs/device-sign-in.md, `/api/link`) ----
+//
+// Owner decision 2026-11-25: a phone signed in to the same account (its user ID) syncs with this browser by default, with no QR code and
+// no approval click. While this Profile is signed in and phone sync is on, the browser asks the accounts service whether a phone of the
+// same account wants to be linked, answers each request with a one-time pairing code from its Hub, and approves a pairing that arrives on
+// such a code without the prompt. Every other pairing (a scanned or typed code) keeps the prompt.
+
+struct LinkRequest {
+  std::string id;
+  std::string name;      // the phone's name, as it asked
+  std::string platform;  // "ios" or "android"
+};
+
+// The service's request ids: 16 to 64 of A-Z a-z 0-9 - _.
+inline bool IsLinkId(std::string_view id) {
+  return id.size() >= 16 && id.size() <= 64 &&
+         std::ranges::all_of(id, [](char c) { return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_'; });
+}
+
+// `GET /api/link` -> the open requests, at most five, each checked; anything malformed is skipped.
+inline std::vector<LinkRequest> ParseLinkRequests(int http_status, std::string_view body) {
+  std::vector<LinkRequest> requests;
+  if (http_status != 200) return requests;
+  const auto dict = ParseObject(body);
+  const base::ListValue* list = dict ? dict->FindList("requests") : nullptr;
+  if (!list) return requests;
+  for (const base::Value& item : *list) {
+    const base::DictValue* entry = item.GetIfDict();
+    const std::string* id = entry ? entry->FindString("id") : nullptr;
+    const std::string* name = entry ? entry->FindString("name") : nullptr;
+    const std::string* platform = entry ? entry->FindString("platform") : nullptr;
+    if (!id || !IsLinkId(*id) || !name || name->empty() || !base::IsStringUTF8(*name) ||
+        base::UTF8ToUTF16(*name).size() > 64 ||
+        std::ranges::any_of(*name, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }) ||
+        !platform || (*platform != "ios" && *platform != "android" && *platform != "macos")) {
+      continue;
+    }
+    requests.push_back({*id, *name, *platform});
+    if (requests.size() == 5) break;
+  }
+  return requests;
+}
+
+// <origin>/api/link, or <origin>/api/link/<id>/code for the answer.
+inline GURL LinkEndpoint(const GURL& origin, std::string_view answer_id = {}) {
+  if (answer_id.empty()) return origin.Resolve("/api/link");
+  return origin.Resolve("/api/link/" + std::string(answer_id) + "/code");
+}
+
+// The answer's body, or nullopt for anything that is not one of this Hub's pairing codes.
+inline std::optional<std::string> LinkCodeBody(std::string_view pairing_url) {
+  constexpr std::string_view kPrefix = "crescent-pair://v2?d=";
+  if (!base::StartsWith(pairing_url, kPrefix) || pairing_url.size() > 4000 ||
+      !std::ranges::all_of(pairing_url.substr(kPrefix.size()),
+                           [](char c) { return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_'; })) {
+    return std::nullopt;
+  }
+  base::DictValue body;
+  body.Set("code", pairing_url);
+  return base::WriteJson(body);
+}
+
+// ---- Moving the Hub to another computer (issue #274; docs/design/hub-switch.md, section 5.1) ----
+// The account service's three new actions of `POST /api/hub-setup` (offer, accept, cancel) and lookup answer with the row, which now also says `moveSeq` and `move`
+// ({"id", "to": "this"|"other"} or null). An old service answers `400 invalid_request` to the actions and has neither field.
+struct HubMoveAnswer {
+  int status = 0;
+  bool row = false;            // a 200 with a role, ready and initialized: the answer is the account's row
+  std::string error;           // the body's `error` of a refusal: not_owner, not_ready, target_hosts, move_conflict, move_cancelled, invalid_request, …
+  std::string role;            // none | host | client
+  std::string relationship;
+  std::string hosting;
+  bool ready = false;
+  int64_t move_seq = 0;
+  std::string move_id;         // "" when no move is pending or accepted
+  std::string move_to;         // "this" | "other" | ""
+};
+inline HubMoveAnswer ParseHubMoveAnswer(int http_status, std::string_view body) {
+  HubMoveAnswer answer;
+  answer.status = http_status;
+  const std::optional<base::DictValue> row = ParseObject(body);
+  if (!row) return answer;
+  if (const std::string* error = row->FindString("error")) answer.error = error->substr(0, 64);
+  if (http_status == 409) {
+    answer.move_seq = static_cast<int64_t>(row->FindDouble("moveSeq").value_or(0));
+    return answer;
+  }
+  const std::string* role = row->FindString("role");
+  if (http_status != 200 || !role || !row->FindBool("ready").has_value()) return answer;
+  answer.row = true;
+  answer.role = *role;
+  if (const std::string* relationship = row->FindString("relationship")) answer.relationship = *relationship;
+  if (const std::string* hosting = row->FindString("hosting")) answer.hosting = *hosting;
+  answer.ready = *row->FindBool("ready");
+  answer.move_seq = static_cast<int64_t>(row->FindDouble("moveSeq").value_or(0));
+  if (const base::DictValue* move = row->FindDict("move")) {
+    if (const std::string* id = move->FindString("id")) answer.move_id = id->substr(0, 64);
+    if (const std::string* to = move->FindString("to")) answer.move_to = (*to == "this" || *to == "other") ? *to : std::string();
+  }
+  return answer;
+}
+// The body of one of the actions. `to` is the target installation's SHA-256 (hex), only for offer; `seq` only for offer and cancel; `move` is the move's UUID.
+inline std::string HubMoveBody(std::string_view action, std::string_view relationship, std::string_view to, std::string_view move, int64_t seq) {
+  base::DictValue body;
+  body.Set("action", std::string(action));
+  if (!relationship.empty()) body.Set("relationship", std::string(relationship));
+  if (!to.empty()) body.Set("to", std::string(to));
+  if (!move.empty()) body.Set("move", std::string(move));
+  if (seq > 0) body.Set("seq", static_cast<int>(seq));
+  return base::WriteJson(body).value_or("{}");
+}
+
+// How often to look: every 15 s for the first ten minutes after phone sync is on and the Profile signed in (the person is probably
+// setting up their phone now), then every minute. A phone's request lives ten minutes and it asks again while it waits.
+inline constexpr base::TimeDelta kLinkQuickPeriod = base::Minutes(10);
+inline constexpr base::TimeDelta kLinkQuickInterval = base::Seconds(15);
+inline constexpr base::TimeDelta kLinkSlowInterval = base::Minutes(1);
+inline base::TimeDelta LinkPollDelay(base::TimeDelta since_start) {
+  return since_start < kLinkQuickPeriod ? kLinkQuickInterval : kLinkSlowInterval;
+}
+
+// Two or more Profiles of this computer can be signed in to the same account (the Hub computer's Default and a second Profile). A phone of that account is linked once: ONE of those Profiles
+// looks for the phone's request, makes the code and answers; the others stay quiet, so there are never two codes and never a refusal for having two Profiles (owner rule 2026-12-12).
+struct LinkProfile {
+  std::string folder;  // the Profile's folder name ("Default", "Profile 1")
+  bool owns_hub;       // the account service says this Profile hosts the account's Hub
+};
+// The index of the Profile that links phones, -1 when there is none: the one that owns the Hub, else the first by folder name. Every window of every Profile asks with the same list, so they
+// all name the same one; when that one signs out or closes, the next ask names the remaining one.
+inline int ProfileThatLinksPhones(const std::vector<LinkProfile>& profiles) {
+  int best = -1;
+  for (int i = 0; i < static_cast<int>(profiles.size()); ++i) {
+    if (best < 0 || (profiles[i].owns_hub && !profiles[best].owns_hub) ||
+        (profiles[i].owns_hub == profiles[best].owns_hub && profiles[i].folder < profiles[best].folder)) {
+      best = i;
+    }
+  }
+  return best;
+}
+// Whether a code is made for a phone's request. `signed_in`: the Profiles of this computer with a session (the saved files and the loaded ones); `same_account`: those of them that are loaded and
+// known to be signed in to this account. A Profile signed in to something unknown (another account's, or one not read yet) is not guessed about: the person is told (the Hub is the whole
+// browser's, so a phone of another account would see its Spaces). `leader`: this Profile is ProfileThatLinksPhones.
+inline bool MayMintLinkCode(int signed_in, int same_account, bool leader) {
+  return leader && same_account >= 1 && signed_in <= same_account;
+}
+
+// Whether a loaded Profile counts as "another Profile that keeps the account" for the one that wants to sign out: it is signed in (not signing out), to the same account, and its own sign-out has not
+// failed. A Profile stuck in a failed sign-out is not one that can keep the Hub: the same rule leaves it out of the Profiles that may link phones, so counting it would let this Profile sign out
+// and leave only a Profile that links nothing.
+inline bool KeepsTheAccount(bool signed_in, bool sign_out_failed, bool same_account) { return signed_in && !sign_out_failed && same_account; }
+
+// Which Profiles with a saved session are known to be signed in to `account_id`, without loading or decrypting any session. `session_folders`: the folder names of the Profiles that have a session
+// (the saved files and the loaded ones); `same_loaded`: the folder names of the loaded Profiles known to be signed in to this account; `recorded`: Local State's {folder name: account id}
+// (kProfileAccountsPref), written when a Profile signs in or its session is checked and cleared when it signs out. A Profile that was closed (Chromium unloads a Profile when its windows
+// close) still counts when its recorded id is this account's. An empty or different or missing id never counts: a Profile that is not known is not guessed to be the same account.
+inline int CountSameAccountSessions(const std::vector<std::string>& session_folders, const std::vector<std::string>& same_loaded, const base::DictValue& recorded, std::string_view account_id) {
+  int count = 0;
+  for (const std::string& folder : session_folders) {
+    if (std::find(same_loaded.begin(), same_loaded.end(), folder) != same_loaded.end()) {
+      ++count;
+      continue;
+    }
+    const std::string* id = recorded.FindString(folder);
+    if (!account_id.empty() && id && *id == account_id) ++count;
+  }
+  return count;
+}
+
+// How long a code made for a linked phone stays usable before the browser ends it (the phone uses it within seconds).
+inline constexpr base::TimeDelta kLinkCodeLife = base::Minutes(3);
+
+}  // namespace crescent::cloud
+
+#endif  // CRESCENT_CLOUD_ACCOUNT_POLICY_H_

@@ -1,0 +1,49 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The Afterglow theme as Crescent ships it. This folder is replaced on every update; Crescent reads it and never writes it.
+name = "Afterglow"
+summary = "Space gradients, no toolbar, content in a card"
+rules = "afterglow"
+shade_label = "Space colour"
+scheme = "auto"      # auto | light | dark
+texture = "theme"    # theme | smooth | facets | dots | ripples
+grain = 20           # 0..100
+glow = 35            # 0..100
+
+# Each [shades.<id>] table is a colour a Space can pick; the first is the default.
+# primary and secondary are the two ends of the sidebar's gradient.
+
+[shades.sage]
+name = "Sage"
+primary = "#D6E5C6"
+secondary = "#D9C8EC"
+accent = "#6F8F4E"
+
+[shades.dusk]
+name = "Dusk"
+primary = "#F6D6C4"
+secondary = "#E9C3D8"
+accent = "#C4602F"
+
+[shades.tide]
+name = "Tide"
+primary = "#C9E1F2"
+secondary = "#D1D6F4"
+accent = "#3B78C4"
+
+[shades.rose]
+name = "Rose"
+primary = "#F3CFD9"
+secondary = "#E4CDF0"
+accent = "#B8467A"
+
+[shades.graphite]
+name = "Graphite"
+primary = "#DADBDF"
+secondary = "#C9CBD2"
+accent = "#55596A"
+
+[shades.aurora]
+name = "Aurora"
+primary = "#42CFAE"
+secondary = "#7264CB"
+accent = "#326C70"

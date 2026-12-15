@@ -1,0 +1,174 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#pragma once
+#include <map>
+#include <optional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "base/callback_list.h"
+#include "base/values.h"
+#include "base/functional/callback.h"
+#include "components/prefs/pref_service.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "crescent/default_keys.h"
+#include "crescent/use_both_policy.h"
+#include <native/core/config/keybindings_edit.h>
+#include <native/core/config/keybindings_map.h>
+#if defined(__OBJC__)
+@class NSEvent;
+#endif
+namespace views { class Widget; }
+namespace crescent {
+class ConfigService;
+// ---- The choices Settings saved before it wrote keybindings.toml ----
+// Local State. They are moved into the file once (MoveSavedShortcuts) and cleared; until then they apply above the file, as they used to.
+inline constexpr char kShortcutOverrides[] = "crescent.shortcut_overrides";
+// A copy of the saved choices from before they were moved, and that they have been (a tidy-up: the record of the move is kShortcutsMoveFileName,
+// crescent/config_service.h).
+inline constexpr char kShortcutOverridesBackup[] = "crescent.shortcut_overrides_backup";
+inline constexpr char kShortcutOverridesMoved[] = "crescent.shortcut_overrides_moved";
+struct ShortcutOverride {
+  int command;
+  std::optional<ui::Accelerator> accelerator;
+  ShortcutPriority priority;
+};
+// Saved as version 2 ("priority": browser, both or website). Version 1 stored
+// a "browserPriority" boolean; it reads as browser or website.
+inline constexpr int kShortcutOverridesVersion = 2;
+// Keys that web apps commonly take (Cmd+S, Cmd+F, Cmd+P) default to Use Both.
+bool DefaultsToUseBoth(int command);
+// The saved choice for a command, if any (nullopt for unreadable settings).
+std::optional<ShortcutPriority> SavedShortcutPriority(PrefService* prefs, int command);
+struct ShortcutDefault { int command; ui::Accelerator accelerator; };
+// The choices still waiting to move: empty once they have moved. An entry that can't be read is left out and the others still apply; none when the whole is
+// damaged or from a later version.
+std::optional<std::vector<ShortcutOverride>> ReadShortcutOverrides(PrefService* prefs);
+std::optional<ui::Accelerator> ParseShortcut(std::u16string_view text);
+// The keys a text names, whether or not a person may assign them (Cmd+Q is the
+// system's): what ParseShortcut reads before its safety check.
+std::optional<ui::Accelerator> ParseShortcutKeys(std::u16string_view text);
+std::u16string FormatShortcut(const ui::Accelerator& accelerator);
+bool IsSafeShortcut(const ui::Accelerator& accelerator);
+// Tests only: writes one saved choice as an earlier version of Settings did.
+void SetShortcutOverrideForTesting(PrefService* prefs, int command,
+    std::optional<ui::Accelerator> accelerator, ShortcutPriority priority);
+struct ShortcutResolution {
+  bool customized;
+  std::optional<int> command;  // Empty when a former default is unbound.
+};
+ShortcutResolution ResolveShortcut(const std::vector<ShortcutOverride>& overrides,
+    const ui::Accelerator& accelerator, std::optional<int> default_command);
+// The key that runs `command` now, for labels: the person's own binding (none
+// once they unbound it), else the first of `defaults` (the platform's keys for
+// it, preferred first) that no other command's binding has taken. It names only
+// keys that ResolveShortcut sends to `command`.
+std::optional<ui::Accelerator> EffectiveShortcut(const std::vector<ShortcutOverride>& overrides,
+    int command, const std::vector<ui::Accelerator>& defaults);
+// ---- keybindings.toml (issue #282; native/core/config/keybindings_map.h) ----
+// Keys are, lowest first: the shipped ones, the file's preset, the file, then (until they have moved into the file) the choices saved by Settings for the
+// commands they name. Without a file the keymap is empty and everything below answers as the saved choices alone would.
+struct FileKey {
+  std::optional<int> command;  // none: the key does nothing
+  ShortcutPriority priority = ShortcutPriority::kBrowser;
+  bool kept = false;  // a shipped key that stays beside the command's new one
+  bool operator==(const FileKey&) const = default;
+};
+struct FileKeymap {
+  std::map<ui::Accelerator, FileKey> keys;
+  std::map<int, std::optional<ui::Accelerator>> shown;  // the key in menus and labels, for commands whose key the file changed
+  std::map<int, std::string> targets;                   // the id behind each number of IsKeybindingTargetId
+  bool operator==(const FileKeymap&) const = default;
+};
+FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved);
+// The browser's keymap, on the UI thread. Empty until a file is read.
+const FileKeymap& ActiveFileKeymap();
+void SetFileKeymap(FileKeymap keymap);
+base::CallbackListSubscription SubscribeFileKeymap(base::RepeatingClosure callback);
+const FileKey* FindFileKey(const FileKeymap& keymap, const ui::Accelerator& accelerator);
+// An accelerator as a chord of the file (the other way is AcceleratorForChord, crescent/default_keys.h); none for a key the file has no name for.
+std::optional<config::KeyChord> ChordForAccelerator(const ui::Accelerator& accelerator);
+// What a key does, given the command the shipped tables would run.
+ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& overrides, const FileKeymap& keymap,
+    const ui::Accelerator& accelerator, std::optional<int> default_command);
+ShortcutResolution ResolveBoundShortcut(PrefService* prefs, const ui::Accelerator& accelerator, std::optional<int> default_command);
+// The key a person chose for `command`, for menus and labels: none when neither Settings nor the file says anything about it (the platform's keys then apply),
+// and an empty inner value when it was left without a key.
+std::optional<std::optional<ui::Accelerator>> ChosenShortcut(PrefService* prefs, int command);
+// The priority of the file's line for the key `pressed`, when it runs `command`. None for a shipped key, and where Settings has saved a choice for the command.
+std::optional<ShortcutPriority> FileShortcutPriority(PrefService* prefs, int command, const ui::Accelerator& pressed);
+// Who gets `pressed` when it runs `command` and a website also uses it: the choice saved by Settings, else FileShortcutPriority. None when neither says.
+std::optional<ShortcutPriority> BoundShortcutPriority(PrefService* prefs, int command, const std::optional<ui::Accelerator>& pressed);
+// The choices saved by Settings, by id, for the file's warnings.
+std::vector<config::SettingsKey> SettingsKeysForFile(PrefService* prefs);
+// Keeps the browser's keymap as keybindings.toml reads. Once; a second call does nothing until the service it followed is gone.
+void FollowFileKeybindings(ConfigService* service);
+// Tells the service what Settings has saved, for the clash warnings. Each window calls it when the saved choices change.
+void ReportShortcutOverrides(ConfigService* service, PrefService* local_state);
+// ---- Settings > Shortcuts as a view of the file (issue #282, PR 4) ----
+// All on the UI thread. Writes happen on the config file sequence (ConfigService::ChangeKeybindings); the file's reload then updates the keys.
+enum class ShortcutKeySource { kDefault, kPreset, kFile, kSaved };
+// "Default", "Preset", "File", or "Settings" for a choice that has not moved into the file yet.
+std::u16string_view ShortcutKeySourceName(ShortcutKeySource source);
+struct ShortcutKeyInEffect {
+  ui::Accelerator key;
+  ShortcutKeySource source;
+  bool operator==(const ShortcutKeyInEffect&) const = default;
+};
+// The keys that run `command`, the one menus show first, from the last version of the file that could be read.
+std::vector<ShortcutKeyInEffect> ShortcutKeysOf(const ConfigService* service, PrefService* local_state, int command);
+// Why Settings cannot write keybindings.toml now, as one line; empty when it can.
+std::string KeybindingsCannotSave(const ConfigService* service);
+// The first thing the file's reader skipped, as the Shortcuts page shows it ("keybindings.toml, line 4: ..."); empty when there is nothing.
+std::u16string ShortcutFileWarning(const ConfigService* service);
+// What the editor of one command holds when Save is pressed.
+struct ShortcutDraft {
+  bool recorded = false;  // a key was recorded, whether or not it differs from the one shown
+  std::u16string text;    // the field, and what it held when the editor opened
+  std::u16string initial_text;
+  std::optional<ui::Accelerator> initial_binding;
+  config::CommandPriority priority = config::CommandPriority::kBrowser;
+  config::CommandPriority initial_priority = config::CommandPriority::kBrowser;
+};
+// The priority the editor of `command` starts from, for the key `binding` it shows: what is configured, whatever the window is doing. A choice Settings saved,
+// else the file's line for that key, else the command's own (the registry's). Full screen, app windows and a claimed key change only who gets a key as it is
+// pressed (KeyShortcutPriority, crescent/use_both.h), never what Settings shows or writes.
+config::CommandPriority ShortcutEditorPriority(PrefService* prefs, int command, const std::optional<ui::Accelerator>& binding);
+// The change Save makes for it; none when there is nothing to save, and none with `invalid` set when the text is not a key a person may choose.
+std::optional<config::KeybindingsChange> ShortcutDraftChange(const std::string& id, const ShortcutDraft& draft, bool* invalid);
+// Makes one change. Saved choices that have not moved yet move first, in a write of their own; where that fails the change is not made, Reset All included. `defaults` are the platform's keys
+// (GetPlatformShortcutDefaults): those of text editing and the system are refused. `done` may run before this returns.
+void SaveKeybindings(ConfigService* service, PrefService* local_state, config::KeybindingsChange change, const std::vector<ShortcutDefault>& defaults,
+    base::OnceCallback<void(config::KeybindingsSaved)> done);
+// The one-time move of the saved choices into the file, for a run that may change the person's files. The choices are copied to kShortcutOverridesBackup first
+// and cleared once the move is recorded as done (ConfigService::MoveShortcuts); a move that fails for any reason leaves them, for the next start. `done` runs
+// only when there was something to move.
+void MoveSavedShortcuts(ConfigService* service, PrefService* local_state,
+    base::OnceCallback<void(config::KeybindingsSaved)> done = base::OnceCallback<void(config::KeybindingsSaved)>());
+// A refusal, or what a Reset could not give back, in the words Settings shows; empty for a plain success.
+std::u16string DescribeKeybindingsResult(const config::KeybindingsSaved& result);
+// Runs what a number of IsKeybindingTargetId stands for. False when the number stands for nothing now.
+struct KeybindingTargetActions {
+  base::RepeatingClosure add_left_split;
+  base::RepeatingClosure welcome;
+  base::RepeatingClosure getting_started;
+  base::RepeatingCallback<void(const std::string& id)> entry;  // of commands.jsonc
+};
+bool DispatchKeybindingTarget(int command, const KeybindingTargetActions& actions);
+// Desktop adapter: the platform's own keys for `command`, preferred first.
+std::vector<ui::Accelerator> PlatformShortcutsFor(int command);
+// Desktop adapter; includes protected editing/native-menu combinations.
+std::vector<ShortcutDefault> GetPlatformShortcutDefaults();
+void RestoreMacShortcutMenus();
+void ApplyMacShortcutMenus();
+void UpdateMacShortcutMenus();
+class ShortcutKeyCapture {
+ public:
+  virtual ~ShortcutKeyCapture() = default;
+};
+std::unique_ptr<ShortcutKeyCapture> CaptureMacShortcut(
+    const std::vector<views::Widget*>& windows,
+    base::RepeatingCallback<void(std::optional<ui::Accelerator>)> callback);
+#if defined(__OBJC__)
+ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command);
+#endif
+}  // namespace crescent

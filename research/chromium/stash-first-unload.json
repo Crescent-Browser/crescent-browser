@@ -1,0 +1,117 @@
+[
+  {
+    "time": "2026-11-10T15:14:42.492Z",
+    "tabs": [
+      {
+        "id": 943654306,
+        "url": "http://127.0.0.1:56845/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 943654307,
+        "url": "http://127.0.0.1:56845/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  },
+  {
+    "time": "2026-11-10T15:14:42.993Z",
+    "tabs": [
+      {
+        "id": 943654306,
+        "url": "http://127.0.0.1:56845/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 943654307,
+        "url": "http://127.0.0.1:56845/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  },
+  {
+    "time": "2026-11-10T15:14:43.492Z",
+    "tabs": [
+      {
+        "id": 943654306,
+        "url": "http://127.0.0.1:56845/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 943654307,
+        "url": "http://127.0.0.1:56845/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  },
+  {
+    "time": "2026-11-10T15:14:43.993Z",
+    "tabs": [
+      {
+        "id": 943654306,
+        "url": "http://127.0.0.1:56845/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 943654307,
+        "url": "http://127.0.0.1:56845/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  },
+  {
+    "time": "2026-11-10T15:14:44.488Z",
+    "tabs": [
+      {
+        "id": 943654306,
+        "url": "http://127.0.0.1:56845/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 943654307,
+        "url": "http://127.0.0.1:56845/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  }
+]

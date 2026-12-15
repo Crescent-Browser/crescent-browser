@@ -1,0 +1,33 @@
+{
+  "pass": true,
+  "headless": true,
+  "mockKeychain": true,
+  "checks": [
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.pin_emoji.v1": "",
+        "crescent.pin_name.v1": "",
+        "crescent.space_id.v1": "fd1eec3f-35f4-4607-842c-d7bf37721a33",
+        "url": "http://127.0.0.1:56589/saved"
+      },
+      "verifiedPinCount": 2,
+      "spaceMembershipVerified": true
+    },
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.pin_emoji.v1": "",
+        "crescent.pin_name.v1": "",
+        "crescent.space_id.v1": "fd1eec3f-35f4-4607-842c-d7bf37721a33",
+        "url": "http://127.0.0.1:56589/saved"
+      },
+      "verifiedPinCount": 2,
+      "spaceMembershipVerified": true
+    }
+  ]
+}

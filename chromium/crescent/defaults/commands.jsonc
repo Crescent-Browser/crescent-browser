@@ -1,0 +1,62 @@
+// Copyright 2026 Crescent Authors. MIT License.
+//
+// Crescent's shipped defaults for commands.jsonc.
+//
+// This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own
+// command-bar entries go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+// Updates keep your changes, Settings never writes commands.jsonc, and a mistake in it never stops the browser. An entry that is wrong is ignored on its own (every other entry
+// still applies) and the problem is listed in Settings > Advanced and in config-status.json. A mistake in the file's writing itself (a bracket or a quote that is not
+// closed) is different: the file cannot be read at all, Settings > Advanced says which line and column, and Crescent keeps the last entries that read cleanly until the
+// file is fixed (after a restart, there are none until then).
+//
+// The file is JSON with two extras: // and /* */ comments, and a comma after the last item of a list or object. It is one { } object with one list, "commands".
+// The same file serves every Profile. Entries show up in the command bar (Cmd+T on macOS, Ctrl+T elsewhere) like Crescent's own actions: type part of the title or one
+// of the aliases, or type @actions and Tab to see them all (the list scrolls; every entry that is offered on the page you are on is in it). Return opens the page in a new
+// tab, as for any page typed in the bar: Cmd+Return (Ctrl+Return elsewhere) in a background tab, Cmd+Shift+Return in a new tab in front, Shift+Return in Split View. In a
+// blank window (Ctrl+Cmd+N) and from the address (Cmd+L) the page opens in the tab the bar was opened for.
+//
+// Each entry has these keys:
+//
+//   "id"       required. A name no other entry has, in lowercase words joined by dots: letters a to z, digits and _. Your own entries start with "user.", such as
+//              "user.jira"; an id that starts any other way is refused with a warning that says so. The one exception: an entry in your file may use the id of an entry
+//              that Crescent's shipped commands.jsonc defines (they start with "crescent.") to change it; it changes only the keys it names, and every other key of the
+//              shipped entry stays. An id that starts with "crescent." and is not one of the shipped ones is refused. The shipped file may only use ids that start so.
+//   "title"    required. What the command bar shows. Up to 200 bytes.
+//   "url"      required. The page to open. It must start with https:// or http:// and be at most 2048 bytes. Write a space as %20.
+//   "aliases"  optional. Up to 3 one-word names. Typing one finds the entry, as it does for Crescent's own actions ("board" finds "Jira Board"): the first word you type
+//              has to be the alias, or the start of it when that start is at least 3 letters ("boa" finds "board", "b" does not). An alias that starts with @ is refused:
+//              the command bar keeps those for @actions, @spaces, @tabs and the rest. An alias is yours: when a search engine has a keyword with the same text, typing it
+//              (and a space) finds the entry and does not turn the bar into a search of that engine.
+//   "sites"    optional. Domains, such as ["example.com"]. The entry is offered only while the page in the tab is on one of those sites or their subdomains, the way
+//              "Site is" matches in Settings > Links. Without "sites", the entry is offered everywhere.
+//
+// Placeholders. A URL can have these, written in braces; they are filled in when you run the entry:
+//
+//   {query}    what you typed after the alias. Type "gh crescent browser" and Return, and {query} becomes crescent%20browser. The entry needs at least one alias to be
+//              typed; without text after the alias it opens nothing (the row says "type what to search").
+//   {url}      the address of the page in the tab (escaped, so it can sit inside another address), without the user name and password in it and without the part
+//              after #: those never go to the site the entry opens.
+//   {host}     the site of the page in the tab (www.example.com).
+//   An entry with {url} or {host} is offered only while the tab shows a web page (http or https). Anything else in braces, or a stray brace, refuses the entry.
+//   The site you open is always the one written in the URL: a placeholder can fill the path, the query or the part after #, never the part between // and the first /.
+//
+// Other things to know: an entry is checked again when you press Return, against the page you are on then: if it is offered only on some sites (or needs a web page) and the
+// page is not one of those any more, it does nothing. An entry whose finished address is not a valid http or https address does nothing. At most 200 entries are used. A "null" value counts as not
+// written. Private windows use these entries as they use Crescent's own actions.
+//
+// Running one of Crescent's own commands by its id, from an entry, comes later; the entry keys for it are not defined yet.
+//
+// The examples below are comments: take the // off one to use it.
+{
+  "commands": [
+    // Opens a page.
+    // { "id": "user.jira", "title": "Jira Board", "url": "https://jira.example.com/board", "aliases": ["board"] },
+
+    // A template: what you type after the alias fills {query}. Type "gh crescent" in the command bar and press Return.
+    // { "id": "user.github_search", "title": "Search GitHub", "url": "https://github.com/search?q={query}", "aliases": ["gh"] },
+
+    // Uses the current page and is offered only on these sites.
+    // { "id": "user.archive", "title": "Open in the Web Archive", "url": "https://web.archive.org/web/{url}", "sites": ["example.com"] },
+  ],
+}

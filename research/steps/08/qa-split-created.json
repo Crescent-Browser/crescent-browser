@@ -1,0 +1,62 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001305",
+      "element_count": 62,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002873"
+      ],
+      "pid": 48687,
+      "returned_element_count": 62,
+      "screenshot_file_path": "<repo>/research/steps/08/qa-split.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002873",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s00002874",
+      "timeout_ms": 1000,
+      "total_element_count": 62,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Saved starting page - Right view - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXPopUpButton \"View site information\" [actions=[press]]\n    - [7] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [8] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [9] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [10] AXButton \"You\" [actions=[press]]\n    - [11] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [12] AXWebArea \"New saved page\"\n    - [13] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [14] AXHeading \"New saved page\"\n    - [16] AXStaticText = \"Fixture extension active\"\n    - [17] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [19] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [21] AXLink \"Return to original starting page\" [actions=[press]]\n    - [23] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [24] AXStaticText = \"127.0.0.1:56589\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"Saved starting page\"\n    - [28] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [29] AXHeading \"Saved starting page\"\n    - [31] AXStaticText = \"Fixture extension active\"\n    - [32] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [34] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [36] AXLink \"Return to original starting page\" [actions=[press]]\n    - [38] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [39] AXButton \"Close This View\" [actions=[press]]\n    - [40] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [41] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [42] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [43] AXRadioButton \"Sleeping notes - Pinned\" [actions=[press]]\n    - [44] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" [actions=[press]]\n    - [45] AXRadioButton \"New saved page - Left view\" [actions=[press]]\n      - [46] AXButton \"Close\" [actions=[press]]\n    - [47] AXRadioButton \"Saved starting page - Right view\" [actions=[press]]\n      - [48] AXButton \"Close\" [actions=[press]]\n    - [49] AXButton \"New tab\" [actions=[press]]\n    - [50] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [51] AXButton [actions=[press]]\n  - [52] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [53] AXButton [actions=[press]]\n- [54] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [55] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [56] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [57] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [58] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [59] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [60] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [61] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (5 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (5 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26488,
+      "window_title": "Saved starting page"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [30] AXStaticText \"\".",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 48687,
+          "title": null,
+          "window_id": 26488
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

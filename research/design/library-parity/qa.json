@@ -1,0 +1,112 @@
+{
+  "schema": "crescent-library-qa/v1",
+  "date": "2026-11-13",
+  "status": "Selected automated and macOS native gates passed; long-idle closure soak remains unverified",
+  "latestPackage": "build/qa-library44/Crescent Browser.receipt.json",
+  "buildManifestSha256": "1a3358978f1a18e4a7f8da0a739ac8b54cc22d8a12175ec14b3ee7cd4bfbf8ab",
+  "installedApp": "<home>/Applications/Crescent QA/Crescent Browser.app",
+  "bundleId": "org.crescent.browser.qa",
+  "reference": "Arc ledger library-parity/observations.json (not distributed)",
+  "automated": {
+    "workspaceRegistrySmoke": "passed; includes ARCHIVE_REASON_AND_SEARCH_PASS, local archive identity/structure and auto-archive guards",
+    "chromeBuild": "passed",
+    "GNHeaderDependencies": "Header dependency check OK",
+    "downloadNamesAndBytes": "DOWNLOAD_NAME_CONTENT_AND_COLLISION_PASS; original server names, expected numeric collision suffix, exact text and PNG bytes",
+    "restoredPages": "LIBRARY_TAB_STATE_PASS for /beta and oldest /gamma recovery after restart",
+    "stagedSource": "library_views.cc matches authoritative source; manifest recorded by build wrapper",
+    "signing": "strict local ad-hoc verification passed; not notarized",
+    "installer": "Syntax pass; ignores fixture server argv but refuses live browser executable before mutation"
+  },
+  "nativeChecks": [
+    {
+      "build": "QA40 / QA43 / QA44",
+      "case": "Bottom-left Library click replaces sidebar; hover opens recent downloads with image thumbnails, filenames and relative age",
+      "pass": true
+    },
+    {
+      "build": "QA40",
+      "case": "Moving into popup preserves it; moving away closes it",
+      "pass": true
+    },
+    {
+      "build": "QA40",
+      "case": "Clicking text download opens TextEdit and exact synthetic content is readable",
+      "pass": true
+    },
+    {
+      "build": "QA40",
+      "case": "Reveal in Finder opens fixture downloads folder; exact selected-row AX check was inconclusive",
+      "pass": true,
+      "limit": "Folder opening verified; selected-file highlight not asserted"
+    },
+    {
+      "build": "QA40 / QA43",
+      "case": "Cancel preserves file; confirmed Delete File removes exact synthetic file; history removal preserves file on disk",
+      "pass": true
+    },
+    {
+      "build": "QA40",
+      "case": "Archive updates on manual close; case-insensitive search, reason filter exclusion/inclusion and native restore work",
+      "pass": true
+    },
+    {
+      "build": "QA41 / QA43",
+      "case": "Manual archive survives normal quit/relaunch and restores the expected page",
+      "pass": true
+    },
+    {
+      "build": "QA42",
+      "case": "Downloads history loads after restart; history-removed item stays absent",
+      "pass": true
+    },
+    {
+      "build": "QA42",
+      "case": "Peer Profile has empty Downloads and Archive while primary Profile has test entries",
+      "pass": true
+    },
+    {
+      "build": "QA42 / QA44",
+      "case": "Oldest of 31 consecutive synthetic archive entries remains searchable by sequence=00 before and after restart; restores Archive Gamma",
+      "pass": true
+    },
+    {
+      "build": "QA43",
+      "case": "Hover popup context menu remains open and unchanged while three downloads complete; dismisses normally without crash",
+      "pass": true
+    },
+    {
+      "build": "QA44",
+      "case": "Deleted image remains Removed after restart; Delete File menu item disabled; surviving image thumbnail loads",
+      "pass": true
+    },
+    {
+      "build": "QA40–QA43",
+      "case": "Normal browser shutdown returns exit 0, signal null, no crash markers",
+      "pass": true
+    }
+  ],
+  "fixesFoundByQA": [
+    "Library startup enablement no longer depends on not-yet-registered command state",
+    "Initialize Chromium deferred DownloadHistory when either downloads surface opens",
+    "Refresh missing-file state after initial history query, including subsequent surface openings",
+    "Guard row rebuild and popup dismissal during Cocoa native menu tracking as well as Views menus",
+    "Transparent scroll backgrounds; original archive-box icon; preserve thumbnail aspect ratio",
+    "Installer executable identity check avoids matching a fixture server argument"
+  ],
+  "unverified": [
+    "Elapsed-time automatic closure: policy and persisted reason tests pass, but accelerated stopped-session aging was inconclusive because restored activity timestamps refreshed. No long-idle soak claim.",
+    "Windows/Linux native runtime, full 1000-entry performance, group/split stress and cross-Space live stress not rerun here; existing integrity guards retained.",
+    "Arc download context actions were user-described; no personal Arc files opened or deleted. REA evidence is matching static metadata, not native decompilation.",
+    "No complete Arc Media/Easel/Boost Library parity, release certification, or guaranteed day-based archive retention."
+  ],
+  "screenshots": [
+    "hover-final.png",
+    "downloads-final.png",
+    "archive-capacity-restart.png"
+  ],
+  "preview": {
+    "fixtureTool": "tools/chromium-library-qa.mjs",
+    "receipt": "build/crescent-library-qa-fixture.json",
+    "scope": "Only task-created synthetic Profiles/pages/files. QA44 and loopback fixture remain open for owner testing."
+  }
+}

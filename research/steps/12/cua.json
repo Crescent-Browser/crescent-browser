@@ -1,0 +1,42 @@
+{
+  "pass": true,
+  "date": "2026-11-10T23:23:11.579157+00:00",
+  "installedLibrarySha256": "6e0476d3e6dfb627b662309a2344f201d9a51d915dc00e876c5a488691ccc772",
+  "checks": [
+    "One Spaces toolbar popup exposes Create and Rename.",
+    "Native chooser selects Work by its saved entry.",
+    "Empty new name is rejected; normalized Unicode rename succeeds.",
+    "Stable IDs and other Profile registry remain unchanged.",
+    "Actual Cancel after entering another name leaves Home unchanged.",
+    "Renamed name appears after clean quit/restart.",
+    "Fresh Profile can rename default Home without creating another Space.",
+    "Malformed saved preference disables Spaces control and remains unchanged."
+  ],
+  "limits": [
+    "This step renames saved Space records; native tab-set switching/assignment remain Parts 13\u201315.",
+    "Native macOS synthetic Profiles only; Windows/Linux and physical keyboard operation remain unverified.",
+    "Permission/schema changes or deletion while a native rename dialog is open remain runtime gaps; the core rejects missing IDs and invalid schemas.",
+    "The default Home registry now initializes once in normal writable Profiles so it can be renamed immediately."
+  ],
+  "routeNotes": [
+    "Cua required popup windows to be addressed separately from the main browser window.",
+    "A premature cancellation flag from a shell that continued after a refused action was replaced by qa-cancel.json and fresh persisted-state verification."
+  ],
+  "receipts": [
+    "qa-menu.json",
+    "qa-open-rename.json",
+    "qa-rename-dialog.json",
+    "qa-select-space.json",
+    "qa-empty-rejected.json",
+    "qa-save.json",
+    "qa-cancel.json",
+    "identity-isolation.json",
+    "renamed-registry.json",
+    "qa-restart.json",
+    "qa-home-before.json",
+    "qa-home-save.json",
+    "home-registry.json",
+    "qa-corrupt-disabled.json",
+    "corrupt-preserved.json"
+  ]
+}

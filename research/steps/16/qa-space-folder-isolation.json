@@ -1,0 +1,72 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27138 of pid 55922",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27138 of pid 55922",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=335 snapshot_id=s00002a4b",
+      "line": null,
+      "ms": 252,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "window 27141 of pid 55922",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 5,
+      "detail": "window 27141 of pid 55922",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=27141 pid=55922 size=1200x1006 elements=373 snapshot_id=s00002a4c",
+      "line": null,
+      "ms": 180,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 6,
+  "elapsed_ms": 441,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "pass": true,
+    "windows": [
+      {
+        "tree": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n  - [13] AXWebArea \"New saved page\"\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [29] AXStaticText = \"📁 Launch Notes\"",
+        "window": 27138
+      },
+      {
+        "tree": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n  - [60] AXButton \"Close This View\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [65] AXStaticText = \"📁 Home Notes\"",
+        "window": 27141
+      }
+    ]
+  }
+}

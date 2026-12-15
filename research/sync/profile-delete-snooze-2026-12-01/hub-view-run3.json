@@ -1,0 +1,242 @@
+{
+ "what": "The fake phone (one paired session) looking at the Hub: step 2 after it snoozed Alpha; step 4 after the computer deleted the Profile Personal and moved its two Spaces to Work",
+ "steps": [
+  {
+   "step": 1,
+   "ok": true,
+   "missing": [],
+   "unexpected": [],
+   "nodes": [
+    {
+     "type": "profile",
+     "name": "Personal",
+     "snooze": null,
+     "id_tail": "111111111111",
+     "parent_tail": "root"
+    },
+    {
+     "type": "pin",
+     "name": "Beta",
+     "snooze": null,
+     "id_tail": "3eaa0ff73c5f",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha",
+     "snooze": null,
+     "id_tail": "42301541c4dc",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "space",
+     "name": "Reading",
+     "snooze": null,
+     "id_tail": "000000000002",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "profile",
+     "name": "Work",
+     "snooze": null,
+     "id_tail": "222222222222",
+     "parent_tail": "root"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "222222222222"
+    }
+   ]
+  },
+  {
+   "step": 2,
+   "ok": true,
+   "missing": [],
+   "unexpected": [],
+   "nodes": [
+    {
+     "type": "profile",
+     "name": "Personal",
+     "snooze": null,
+     "id_tail": "111111111111",
+     "parent_tail": "root"
+    },
+    {
+     "type": "pin",
+     "name": "Beta",
+     "snooze": null,
+     "id_tail": "3eaa0ff73c5f",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha",
+     "snooze": 1796113950965,
+     "id_tail": "42301541c4dc",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "space",
+     "name": "Reading",
+     "snooze": null,
+     "id_tail": "000000000002",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "profile",
+     "name": "Work",
+     "snooze": null,
+     "id_tail": "222222222222",
+     "parent_tail": "root"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "222222222222"
+    }
+   ]
+  },
+  {
+   "step": 3,
+   "ok": true,
+   "missing": [],
+   "unexpected": [],
+   "nodes": [
+    {
+     "type": "profile",
+     "name": "Personal",
+     "snooze": null,
+     "id_tail": "111111111111",
+     "parent_tail": "root"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha renamed here",
+     "snooze": null,
+     "id_tail": "3eaa0ff73c5f",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha",
+     "snooze": 1796113950965,
+     "id_tail": "42301541c4dc",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "space",
+     "name": "Reading",
+     "snooze": null,
+     "id_tail": "000000000002",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "profile",
+     "name": "Work",
+     "snooze": null,
+     "id_tail": "222222222222",
+     "parent_tail": "root"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "222222222222"
+    }
+   ]
+  },
+  {
+   "step": 4,
+   "ok": false,
+   "missing": [],
+   "unexpected": [
+    "Personal"
+   ],
+   "nodes": [
+    {
+     "type": "profile",
+     "name": "Personal",
+     "snooze": null,
+     "id_tail": "111111111111",
+     "parent_tail": "trash"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha renamed here",
+     "snooze": null,
+     "id_tail": "3eaa0ff73c5f",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "94c636487152",
+     "parent_tail": "111111111111"
+    },
+    {
+     "type": "pin",
+     "name": "Alpha",
+     "snooze": 1796113950965,
+     "id_tail": "42301541c4dc",
+     "parent_tail": "000000000001"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "222222222222"
+    },
+    {
+     "type": "space",
+     "name": "Reading",
+     "snooze": null,
+     "id_tail": "000000000002",
+     "parent_tail": "222222222222"
+    },
+    {
+     "type": "profile",
+     "name": "Work",
+     "snooze": null,
+     "id_tail": "222222222222",
+     "parent_tail": "root"
+    },
+    {
+     "type": "space",
+     "name": "Home",
+     "snooze": null,
+     "id_tail": "000000000001",
+     "parent_tail": "222222222222"
+    }
+   ]
+  }
+ ]
+}

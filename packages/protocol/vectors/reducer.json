@@ -1,0 +1,7387 @@
+{
+ "protocol": 2,
+ "description": "Reducer vectors (SPEC section 6). Apply commands in seq order to `initial` (empty when null); `expect.state` is the serialized state (canonical JSON of it hashes to stateHash); `expect.conflicts` is the conflict log of the replay (informational: it is not part of a snapshot and not hashed).",
+ "scenarios": [
+  {
+   "name": "basic-tree",
+   "description": "Every node type, placement in each kind of container, content and meta updates, and keyed collections.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "docs",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Docs"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pin-a",
+        "type": "pin",
+        "parent": "docs",
+        "pos": "i",
+        "content": {
+         "url": "https://example.com/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pin-b",
+        "type": "pin",
+        "parent": "home",
+        "pos": "j",
+        "content": {
+         "url": "https://example.com/b",
+         "title": "B"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "tab-1",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "i",
+        "content": {
+         "url": "https://news.example/",
+         "title": "News"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "fav-1",
+        "type": "pin",
+        "parent": "fav:prof",
+        "pos": "i",
+        "content": {
+         "url": "https://mail.example/",
+         "title": "Mail"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.setMeta",
+        "id": "docs",
+        "meta": {
+         "name": "Documents",
+         "icon": "folder"
+        }
+       },
+       {
+        "op": "node.setContent",
+        "id": "pin-a",
+        "content": {
+         "url": "https://example.com/a2",
+         "title": "A2"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "search.engine",
+        "value": "duckduckgo",
+        "scope": "all"
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "ui.swipe",
+        "value": true,
+        "scope": "phones"
+       },
+       {
+        "op": "collection.put",
+        "collection": "extensions",
+        "key": "ublock",
+        "value": {
+         "enabled": true,
+         "id": "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev2",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "collection.delete",
+        "collection": "settings",
+        "key": "ui.swipe"
+       },
+       {
+        "op": "node.move",
+        "id": "tab-1",
+        "parent": "archive:home",
+        "pos": "i"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "b51e20527bdbed703f959e3fb94151970d888aea83c81e7b43922b23c0d8b0aa"
+    },
+    {
+     "seq": 3,
+     "stateHash": "98f7bd4bb344a43daa06124b7add26ee1f9d646f9aada096ed9dd2c28329f1d8"
+    },
+    {
+     "seq": 4,
+     "stateHash": "6e70fb9579aba2533c15fc7610875ae55bbc89e9fdf40af7096c810300acf270"
+    },
+    {
+     "seq": 5,
+     "stateHash": "9f1d5807b6d5f292f25de1997dfae1a2f9046129166267cf700556e8b67d3180"
+    },
+    {
+     "seq": 6,
+     "stateHash": "962b5b41f0b2dca74831757a487e63ad5e244e9945293e3ba81de151aa434905"
+    }
+   ],
+   "expect": {
+    "stateHash": "962b5b41f0b2dca74831757a487e63ad5e244e9945293e3ba81de151aa434905",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "docs",
+       "type": "folder",
+       "parent": "home",
+       "pos": "i",
+       "meta": {
+        "name": "Documents",
+        "icon": "folder"
+       }
+      },
+      {
+       "id": "fav-1",
+       "type": "pin",
+       "parent": "fav:prof",
+       "pos": "i",
+       "content": {
+        "url": "https://mail.example/",
+        "title": "Mail"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "pin-a",
+       "type": "pin",
+       "parent": "docs",
+       "pos": "i",
+       "content": {
+        "url": "https://example.com/a2",
+        "title": "A2"
+       }
+      },
+      {
+       "id": "pin-b",
+       "type": "pin",
+       "parent": "home",
+       "pos": "j",
+       "content": {
+        "url": "https://example.com/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "tab-1",
+       "type": "tab",
+       "parent": "archive:home",
+       "pos": "i",
+       "content": {
+        "url": "https://news.example/",
+        "title": "News"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "extensions": {
+       "ublock": {
+        "value": {
+         "enabled": true,
+         "id": "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+        }
+       }
+      },
+      "settings": {
+       "search.engine": {
+        "value": "duckduckgo",
+        "scope": "all"
+       }
+      }
+     },
+     "tombstones": []
+    },
+    "conflicts": []
+   }
+  },
+  {
+   "name": "concurrent-moves-cannot-make-a-cycle",
+   "description": "Two devices, both based on seq 2, move folder X under Y and Y under X. The Hub orders them; the second would close a loop and is a no-op, never a corrupt tree (SYNC-1).",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "x",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "X"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "y",
+        "type": "folder",
+        "parent": "home",
+        "pos": "j",
+        "meta": {
+         "name": "Y"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "x",
+        "parent": "y",
+        "pos": "i"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "y",
+        "parent": "x",
+        "pos": "i"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "x",
+        "parent": "x",
+        "pos": "i"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev2",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "z",
+        "type": "folder",
+        "parent": "y",
+        "pos": "i",
+        "meta": {
+         "name": "Z"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "y",
+        "parent": "z",
+        "pos": "i"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "5ac05ba03c8b462d2fad1981c339408fabc7193fcdec671babc7cb4e8682e95e"
+    },
+    {
+     "seq": 3,
+     "stateHash": "051f4aa6044eb89f1c1a4b9d178d2255311f5c482e7c2790c36a3f1eabc174ae"
+    },
+    {
+     "seq": 4,
+     "stateHash": "051f4aa6044eb89f1c1a4b9d178d2255311f5c482e7c2790c36a3f1eabc174ae"
+    },
+    {
+     "seq": 5,
+     "stateHash": "051f4aa6044eb89f1c1a4b9d178d2255311f5c482e7c2790c36a3f1eabc174ae"
+    },
+    {
+     "seq": 6,
+     "stateHash": "e069869e8a4e969d3011129278f81b95f71371cbbafe1e58e37625d656cec64d"
+    }
+   ],
+   "expect": {
+    "stateHash": "e069869e8a4e969d3011129278f81b95f71371cbbafe1e58e37625d656cec64d",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      },
+      {
+       "id": "x",
+       "type": "folder",
+       "parent": "y",
+       "pos": "i",
+       "meta": {
+        "name": "X"
+       }
+      },
+      {
+       "id": "y",
+       "type": "folder",
+       "parent": "home",
+       "pos": "j",
+       "meta": {
+        "name": "Y"
+       }
+      },
+      {
+       "id": "z",
+       "type": "folder",
+       "parent": "y",
+       "pos": "i",
+       "meta": {
+        "name": "Z"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "CYCLE",
+      "id": "y"
+     },
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 0,
+      "code": "CYCLE",
+      "id": "x"
+     },
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 1,
+      "code": "CYCLE",
+      "id": "y"
+     }
+    ]
+   }
+  },
+  {
+   "name": "trash-rescue-purge-and-tombstones",
+   "description": "Delete is a move to the Trash and a later move rescues it. Purging removes a subtree for good; ids stay tombstoned so a late replay cannot bring them back (SYNC-3).",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "F"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "p1",
+        "type": "pin",
+        "parent": "f",
+        "pos": "i",
+        "content": {
+         "url": "https://e/1",
+         "title": "One"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "p2",
+        "type": "pin",
+        "parent": "f",
+        "pos": "j",
+        "content": {
+         "url": "https://e/2",
+         "title": "Two"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "keep",
+        "type": "pin",
+        "parent": "home",
+        "pos": "k",
+        "content": {
+         "url": "https://e/k",
+         "title": "Keep"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "p1"
+       },
+       {
+        "op": "node.trash",
+        "id": "f"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "p1",
+        "parent": "home",
+        "pos": "a"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev2",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.purge",
+        "id": "keep"
+       },
+       {
+        "op": "node.purge",
+        "id": "f"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "p2",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/2",
+         "title": "Two again"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "p2",
+        "parent": "home",
+        "pos": "i"
+       },
+       {
+        "op": "node.setMeta",
+        "id": "f",
+        "meta": {
+         "name": "gone"
+        }
+       },
+       {
+        "op": "node.setContent",
+        "id": "p1",
+        "content": {
+         "url": "https://e/1b",
+         "title": "One b"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "f55fd486de2f4736757ca4cf3d3ff3ebc41bb06df439bd71001a47bdb7e73f1e"
+    },
+    {
+     "seq": 3,
+     "stateHash": "71830d6bb13db24c5e915f6ca74d23d93e056d84ea8921d230d357e2407e140e"
+    },
+    {
+     "seq": 4,
+     "stateHash": "36fce41904eb362e42636420cc2e943287a3a23850aed2da9956897ee9d6bfd2"
+    },
+    {
+     "seq": 5,
+     "stateHash": "160e462971fd07ce63e0e533b332cb25d30627e66b222bbf8eb83db50d2724ce"
+    },
+    {
+     "seq": 6,
+     "stateHash": "b0ca5128912db879cd85b26e328b2580a2b70e0a8e448147c5a7f800d950f278"
+    }
+   ],
+   "expect": {
+    "stateHash": "b0ca5128912db879cd85b26e328b2580a2b70e0a8e448147c5a7f800d950f278",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "keep",
+       "type": "pin",
+       "parent": "home",
+       "pos": "k",
+       "content": {
+        "url": "https://e/k",
+        "title": "Keep"
+       }
+      },
+      {
+       "id": "p1",
+       "type": "pin",
+       "parent": "home",
+       "pos": "a",
+       "content": {
+        "url": "https://e/1b",
+        "title": "One b"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": [
+      "f",
+      "p2"
+     ]
+    },
+    "conflicts": [
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "CONCURRENT_OVERWRITE",
+      "id": "p1",
+      "field": "p"
+     },
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 0,
+      "code": "NOT_IN_TRASH",
+      "id": "keep"
+     },
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 0,
+      "code": "TOMBSTONED",
+      "id": "p2"
+     },
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 1,
+      "code": "TOMBSTONED",
+      "id": "p2"
+     },
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 2,
+      "code": "TOMBSTONED",
+      "id": "f"
+     }
+    ]
+   }
+  },
+  {
+   "name": "missing-parent-and-wrong-type",
+   "description": "Ops that name a parent that is gone or of the wrong kind do nothing and are noted.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "work"
+       },
+       {
+        "op": "node.purge",
+        "id": "work"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev2",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "folder",
+        "parent": "work",
+        "pos": "i",
+        "meta": {
+         "name": "Late folder"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "p",
+        "type": "pin",
+        "parent": "nope",
+        "pos": "i",
+        "content": {
+         "url": "https://e/p",
+         "title": "P"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "t",
+        "type": "tab",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/t",
+         "title": "Tab in a Space"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "s",
+        "type": "space",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Space in a Space"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "ok",
+        "type": "folder",
+        "parent": "home",
+        "pos": "a",
+        "meta": {
+         "name": "Fine"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "ok",
+        "parent": "today:home",
+        "pos": "i"
+       },
+       {
+        "op": "node.move",
+        "id": "ghost",
+        "parent": "home",
+        "pos": "i"
+       },
+       {
+        "op": "node.create",
+        "id": "fv",
+        "type": "pin",
+        "parent": "fav:home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/f",
+         "title": "Fav in a Space-id container"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "fv2",
+        "type": "pin",
+        "parent": "fav:prof",
+        "pos": "i",
+        "content": {
+         "url": "https://e/f",
+         "title": "Fav"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "60f5b97f30fdb093ba6be5df9df3313fa46ef851255e846fa01eb35aa7398517"
+    },
+    {
+     "seq": 3,
+     "stateHash": "1114513d5481ef6adc7d8dd584e9a091f2914ced9733fb303385ec2f32a45c2c"
+    },
+    {
+     "seq": 4,
+     "stateHash": "8cc0121907a6978f7bf7be72ea48da454c07eb342723ec144ad6b59741e1cd94"
+    }
+   ],
+   "expect": {
+    "stateHash": "8cc0121907a6978f7bf7be72ea48da454c07eb342723ec144ad6b59741e1cd94",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "fv2",
+       "type": "pin",
+       "parent": "fav:prof",
+       "pos": "i",
+       "content": {
+        "url": "https://e/f",
+        "title": "Fav"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "ok",
+       "type": "folder",
+       "parent": "home",
+       "pos": "a",
+       "meta": {
+        "name": "Fine"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": [
+      "work"
+     ]
+    },
+    "conflicts": [
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 0,
+      "code": "PARENT_MISSING",
+      "id": "f"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 1,
+      "code": "PARENT_MISSING",
+      "id": "p"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 2,
+      "code": "BAD_PARENT_TYPE",
+      "id": "t"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 3,
+      "code": "BAD_PARENT_TYPE",
+      "id": "s"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "BAD_PARENT_TYPE",
+      "id": "ok"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 1,
+      "code": "NODE_MISSING",
+      "id": "ghost"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 2,
+      "code": "PARENT_MISSING",
+      "id": "fv"
+     }
+    ]
+   }
+  },
+  {
+   "name": "scalar-last-writer-and-atomic-groups",
+   "description": "Fields are written as groups: a rename and a move by different devices both stand; two renames from the same base keep the later seq and log a CONCURRENT_OVERWRITE. A group is replaced whole, never merged field by field.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Original"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "p",
+        "type": "pin",
+        "parent": "home",
+        "pos": "j",
+        "content": {
+         "url": "https://e/p",
+         "title": "P"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.setMeta",
+        "id": "f",
+        "meta": {
+         "name": "From dev1",
+         "icon": "star"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.setMeta",
+        "id": "f",
+        "meta": {
+         "name": "From dev2"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "p",
+        "parent": "f",
+        "pos": "i"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev2",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "p",
+        "content": {
+         "url": "https://e/p",
+         "title": "Title only"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "p",
+        "content": {
+         "url": "https://e/p2",
+         "title": "New page",
+         "icon": "globe"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "c2558e7e7b1bae37262bed763def542912896fe78ac72928a6498b37a5127cec"
+    },
+    {
+     "seq": 3,
+     "stateHash": "d4060f3837930ed94b53242fd2bd2aec7d2eb7895fb09048d7c1d1b013a7d85f"
+    },
+    {
+     "seq": 4,
+     "stateHash": "57f478f1f66b3aed16e628ce323eacf00bebe5eedbe7f8d52b4c9796728cfe63"
+    },
+    {
+     "seq": 5,
+     "stateHash": "0070100984dd3c48cbbf8e090ef8853ccf7ba902e545a1600eff3dafe9d2cb29"
+    },
+    {
+     "seq": 6,
+     "stateHash": "6f55229dc9aee38dac7c52acee759005e08ae07d359f46fc65351ab7e69fcd9b"
+    }
+   ],
+   "expect": {
+    "stateHash": "6f55229dc9aee38dac7c52acee759005e08ae07d359f46fc65351ab7e69fcd9b",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "f",
+       "type": "folder",
+       "parent": "home",
+       "pos": "i",
+       "meta": {
+        "name": "From dev2"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "p",
+       "type": "pin",
+       "parent": "f",
+       "pos": "i",
+       "content": {
+        "url": "https://e/p2",
+        "title": "New page",
+        "icon": "globe"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "CONCURRENT_OVERWRITE",
+      "id": "f",
+      "field": "m"
+     },
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 0,
+      "code": "CONCURRENT_OVERWRITE",
+      "id": "p",
+      "field": "c"
+     }
+    ]
+   }
+  },
+  {
+   "name": "collections-last-writer",
+   "description": "Settings and other keyed records: the later seq wins, deletes are idempotent, scope travels with the value.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "search.engine",
+        "value": "google",
+        "scope": "all"
+       },
+       {
+        "op": "collection.put",
+        "collection": "history",
+        "key": "h1",
+        "value": {
+         "url": "https://e/h",
+         "at": 1
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev2",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "search.engine",
+        "value": "kagi",
+        "scope": "all"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "collection.delete",
+        "collection": "settings",
+        "key": "missing"
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "bar.collapse",
+        "value": {
+         "on": true
+        }
+       },
+       {
+        "op": "collection.put",
+        "collection": "nope",
+        "key": "k",
+        "value": 1
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "bad key",
+        "value": 1
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "7fa4cf4be06758f86611742f708c2cbf5f3260afcd36e9f19adfa7badf2feab5"
+    },
+    {
+     "seq": 3,
+     "stateHash": "a661ad14f002d21d5979df7aa08b1e44c6f9db3c8ff08242551194472f4835c8"
+    },
+    {
+     "seq": 4,
+     "stateHash": "f00134bc8bf54a6622a7df45c5db7ba7fb1e2cab494901f908b875fb3b667085"
+    }
+   ],
+   "expect": {
+    "stateHash": "f00134bc8bf54a6622a7df45c5db7ba7fb1e2cab494901f908b875fb3b667085",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "history": {
+       "h1": {
+        "value": {
+         "url": "https://e/h",
+         "at": 1
+        }
+       }
+      },
+      "settings": {
+       "bar.collapse": {
+        "value": {
+         "on": true
+        }
+       },
+       "search.engine": {
+        "value": "kagi",
+        "scope": "all"
+       }
+      }
+     },
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 0,
+      "code": "CONCURRENT_OVERWRITE",
+      "collection": "settings",
+      "key": "search.engine"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 2,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 3,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "split-normalization",
+   "description": "A split is normalized once per command: members and layout are reconciled, weights become integers that sum to 10000 (largest remainder, ties to the earlier index), an out-of-range focus falls back to the first child (SYNC-8).",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "a",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "b",
+        "type": "pin",
+        "parent": "home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/b",
+         "title": "B"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "c",
+        "type": "pin",
+        "parent": "home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/c",
+         "title": "C"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "d",
+        "type": "pin",
+        "parent": "home",
+        "pos": "d",
+        "content": {
+         "url": "https://e/d",
+         "title": "D"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "e",
+        "type": "pin",
+        "parent": "home",
+        "pos": "e",
+        "content": {
+         "url": "https://e/e",
+         "title": "E"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "pin",
+        "parent": "home",
+        "pos": "f",
+        "content": {
+         "url": "https://e/f",
+         "title": "F"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "g",
+        "type": "pin",
+        "parent": "home",
+        "pos": "g",
+        "content": {
+         "url": "https://e/g",
+         "title": "G"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "h",
+        "type": "pin",
+        "parent": "home",
+        "pos": "h",
+        "content": {
+         "url": "https://e/h",
+         "title": "H"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "s1",
+        "type": "split",
+        "parent": "home",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "a",
+          "b",
+          "c"
+         ],
+         "ratios": [
+          1,
+          2,
+          1
+         ],
+         "focus": "a"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "a",
+        "parent": "s1",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "b",
+        "parent": "s1",
+        "pos": "b"
+       },
+       {
+        "op": "node.move",
+        "id": "c",
+        "parent": "s1",
+        "pos": "c"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "s2",
+        "type": "split",
+        "parent": "home",
+        "pos": "q",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "d",
+          "e"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "d"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "d",
+        "parent": "s2",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "e",
+        "parent": "s2",
+        "pos": "b"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev2",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "split.setLayout",
+        "id": "s2",
+        "layout": {
+         "orientation": "vertical",
+         "children": [
+          "e",
+          "d"
+         ],
+         "ratios": [
+          1,
+          1,
+          1
+         ],
+         "focus": "zzz"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev2",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "s3",
+        "type": "split",
+        "parent": "home",
+        "pos": "r",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "h",
+          "g"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "h"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "f",
+        "parent": "s3",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "g",
+        "parent": "s3",
+        "pos": "b"
+       },
+       {
+        "op": "node.move",
+        "id": "h",
+        "parent": "s3",
+        "pos": "c"
+       },
+       {
+        "op": "split.setLayout",
+        "id": "s3",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "h",
+          "g",
+          "f"
+         ],
+         "ratios": [
+          1,
+          1,
+          1
+         ],
+         "focus": "g"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "3ffa55dfa0bffbcd2dea0be4ccc5bfb22efcd60820a10bed1e9502661afd449a"
+    },
+    {
+     "seq": 3,
+     "stateHash": "c7c4defd47a5a16b083f479bcdf9183651ca7203aa5e4d46be3f87114f6571ba"
+    },
+    {
+     "seq": 4,
+     "stateHash": "6821ea1bc680e4548565ce440657ccd7dad83f01dd9e7821c5021e8ff8b4b567"
+    },
+    {
+     "seq": 5,
+     "stateHash": "fc5a23fab75b2b68ab82f6e028f197d6382cdc31457dfebaba5b3bf078592df4"
+    },
+    {
+     "seq": 6,
+     "stateHash": "c4df9952367d9d4b472fd015400de04021eaa5056a1066b97f2db5a31bdf656b"
+    }
+   ],
+   "expect": {
+    "stateHash": "c4df9952367d9d4b472fd015400de04021eaa5056a1066b97f2db5a31bdf656b",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "a",
+       "type": "pin",
+       "parent": "s1",
+       "pos": "a",
+       "content": {
+        "url": "https://e/a",
+        "title": "A"
+       }
+      },
+      {
+       "id": "b",
+       "type": "pin",
+       "parent": "s1",
+       "pos": "b",
+       "content": {
+        "url": "https://e/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "c",
+       "type": "pin",
+       "parent": "s1",
+       "pos": "c",
+       "content": {
+        "url": "https://e/c",
+        "title": "C"
+       }
+      },
+      {
+       "id": "d",
+       "type": "pin",
+       "parent": "s2",
+       "pos": "a",
+       "content": {
+        "url": "https://e/d",
+        "title": "D"
+       }
+      },
+      {
+       "id": "e",
+       "type": "pin",
+       "parent": "s2",
+       "pos": "b",
+       "content": {
+        "url": "https://e/e",
+        "title": "E"
+       }
+      },
+      {
+       "id": "f",
+       "type": "pin",
+       "parent": "s3",
+       "pos": "a",
+       "content": {
+        "url": "https://e/f",
+        "title": "F"
+       }
+      },
+      {
+       "id": "g",
+       "type": "pin",
+       "parent": "s3",
+       "pos": "b",
+       "content": {
+        "url": "https://e/g",
+        "title": "G"
+       }
+      },
+      {
+       "id": "h",
+       "type": "pin",
+       "parent": "s3",
+       "pos": "c",
+       "content": {
+        "url": "https://e/h",
+        "title": "H"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "s1",
+       "type": "split",
+       "parent": "home",
+       "pos": "p",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "a",
+         "b",
+         "c"
+        ],
+        "ratios": [
+         2500,
+         5000,
+         2500
+        ],
+        "focus": "a"
+       }
+      },
+      {
+       "id": "s2",
+       "type": "split",
+       "parent": "home",
+       "pos": "q",
+       "layout": {
+        "orientation": "vertical",
+        "children": [
+         "e",
+         "d"
+        ],
+        "ratios": [
+         5000,
+         5000
+        ],
+        "focus": "e"
+       }
+      },
+      {
+       "id": "s3",
+       "type": "split",
+       "parent": "home",
+       "pos": "r",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "h",
+         "g",
+         "f"
+        ],
+        "ratios": [
+         3334,
+         3333,
+         3333
+        ],
+        "focus": "g"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": []
+   }
+  },
+  {
+   "name": "split-membership-changes",
+   "description": "Members that leave or join a split reset the weights to even; a split left with one member dissolves and the survivor takes its place; the fifth member is refused.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "t1",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/1",
+         "title": "1"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "t2",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/2",
+         "title": "2"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "t3",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/3",
+         "title": "3"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "t4",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "d",
+        "content": {
+         "url": "https://e/4",
+         "title": "4"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "t5",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "e",
+        "content": {
+         "url": "https://e/5",
+         "title": "5"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "sp",
+        "type": "split",
+        "parent": "today:home",
+        "pos": "f",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "t1",
+          "t2",
+          "t3",
+          "t4"
+         ],
+         "ratios": [
+          4,
+          3,
+          2,
+          1
+         ],
+         "focus": "t1"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "t1",
+        "parent": "sp",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "t2",
+        "parent": "sp",
+        "pos": "b"
+       },
+       {
+        "op": "node.move",
+        "id": "t3",
+        "parent": "sp",
+        "pos": "c"
+       },
+       {
+        "op": "node.move",
+        "id": "t4",
+        "parent": "sp",
+        "pos": "d"
+       },
+       {
+        "op": "node.move",
+        "id": "t5",
+        "parent": "sp",
+        "pos": "e"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev2",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "t3"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "t5",
+        "parent": "sp",
+        "pos": "a"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "t4"
+       },
+       {
+        "op": "node.trash",
+        "id": "t1"
+       },
+       {
+        "op": "node.trash",
+        "id": "t5"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "116fca14f01a2cba9008ba67ca9feab0dc1b32b0381112d2f192f465762581ce"
+    },
+    {
+     "seq": 3,
+     "stateHash": "afd6877a326697f0faf0734003b1f2345a9970e3933453fc0a781dd8e42d7136"
+    },
+    {
+     "seq": 4,
+     "stateHash": "5b90d1d9bca16a20e04f84d9c6bcb65ba80a71d16d449cbee569b31a3437739e"
+    },
+    {
+     "seq": 5,
+     "stateHash": "42fbd422a4c8009e72b8e6d2087579e0b0525e9efbe9689e10a5c212b247b942"
+    }
+   ],
+   "expect": {
+    "stateHash": "42fbd422a4c8009e72b8e6d2087579e0b0525e9efbe9689e10a5c212b247b942",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "sp",
+       "type": "split",
+       "parent": "trash",
+       "pos": "i",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "t2"
+        ],
+        "ratios": [
+         10000
+        ],
+        "focus": "t2"
+       }
+      },
+      {
+       "id": "t1",
+       "type": "tab",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/1",
+        "title": "1"
+       }
+      },
+      {
+       "id": "t2",
+       "type": "tab",
+       "parent": "today:home",
+       "pos": "f",
+       "content": {
+        "url": "https://e/2",
+        "title": "2"
+       }
+      },
+      {
+       "id": "t3",
+       "type": "tab",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/3",
+        "title": "3"
+       }
+      },
+      {
+       "id": "t4",
+       "type": "tab",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/4",
+        "title": "4"
+       }
+      },
+      {
+       "id": "t5",
+       "type": "tab",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/5",
+        "title": "5"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 10,
+      "code": "SPLIT_FULL",
+      "id": "t5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "reserved-ids-and-literal-keys",
+   "description": "\"root\" and \"trash\" are container names, not node ids; collection keys are strings; \"__proto__\" is an ordinary key and survives serialization.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "root",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Named like a container"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "trash",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Also a container"
+        }
+       },
+       {
+        "op": "node.trash",
+        "id": "trash"
+       },
+       {
+        "op": "node.create",
+        "id": "ok",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/ok",
+         "title": "Fine"
+        }
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": 5,
+        "value": 1
+       },
+       {
+        "op": "collection.delete",
+        "collection": "settings",
+        "key": 5
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "__proto__",
+        "value": {
+         "a": 1
+        }
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "constructor",
+        "value": "x"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "e6ac9f2b3f7cc1fb1a4d6a649108bd978d7a22462dc2ea4ce37f48133147b865"
+    }
+   ],
+   "expect": {
+    "stateHash": "e6ac9f2b3f7cc1fb1a4d6a649108bd978d7a22462dc2ea4ce37f48133147b865",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "ok",
+       "type": "pin",
+       "parent": "home",
+       "pos": "a",
+       "content": {
+        "url": "https://e/ok",
+        "title": "Fine"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "settings": {
+       "__proto__": {
+        "value": {
+         "a": 1
+        }
+       },
+       "constructor": {
+        "value": "x"
+       }
+      }
+     },
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 0,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 1,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 2,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 4,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 5,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "split-legality",
+   "description": "A split holds pins under a Space or folder and tabs under Today, so when it dissolves the survivor lands somewhere legal. Creating a member of the other kind is refused; MOVING a page into a split makes it what the split holds (pin or tab, same id), and moving a split makes its members what the new place holds.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "folder",
+        "parent": "home",
+        "pos": "a",
+        "meta": {
+         "name": "F"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pa",
+        "type": "pin",
+        "parent": "f",
+        "pos": "a",
+        "content": {
+         "url": "https://e/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pb",
+        "type": "pin",
+        "parent": "f",
+        "pos": "b",
+        "content": {
+         "url": "https://e/b",
+         "title": "B"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pc",
+        "type": "pin",
+        "parent": "f",
+        "pos": "c",
+        "content": {
+         "url": "https://e/c",
+         "title": "C"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "ta",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/ta",
+         "title": "TA"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "tb",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/tb",
+         "title": "TB"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "tc",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/tc",
+         "title": "TC"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "pinned",
+        "type": "split",
+        "parent": "f",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "pa",
+          "pb"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "pa"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "pa",
+        "parent": "pinned",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "pb",
+        "parent": "pinned",
+        "pos": "b"
+       },
+       {
+        "op": "node.create",
+        "id": "open",
+        "type": "split",
+        "parent": "today:home",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "ta",
+          "tb"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "ta"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "ta",
+        "parent": "open",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "tb",
+        "parent": "open",
+        "pos": "b"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "np",
+        "type": "pin",
+        "parent": "open",
+        "pos": "d",
+        "content": {
+         "url": "https://e/np",
+         "title": "NP"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "nt",
+        "type": "tab",
+        "parent": "pinned",
+        "pos": "d",
+        "content": {
+         "url": "https://e/nt",
+         "title": "NT"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "tc",
+        "parent": "pinned",
+        "pos": "c"
+       },
+       {
+        "op": "node.move",
+        "id": "pc",
+        "parent": "open",
+        "pos": "c"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "open",
+        "parent": "f",
+        "pos": "q"
+       },
+       {
+        "op": "node.move",
+        "id": "pinned",
+        "parent": "today:home",
+        "pos": "q"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "pb"
+       },
+       {
+        "op": "node.trash",
+        "id": "tb"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "ua",
+        "type": "tab",
+        "parent": "archive:home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/ua",
+         "title": "UA"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "ub",
+        "type": "tab",
+        "parent": "archive:home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/ub",
+         "title": "UB"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "sleep",
+        "type": "split",
+        "parent": "archive:home",
+        "pos": "b",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "ua",
+          "ub"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "ua"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "ua",
+        "parent": "sleep",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "ub",
+        "parent": "sleep",
+        "pos": "b"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 7,
+     "device": "dev1",
+     "baseSeq": 6,
+     "command": {
+      "v": 2,
+      "id": "c7",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c7",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "sleep",
+        "parent": "f",
+        "pos": "z"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "09d3e4cdb2e222b39eba6fc4b583d64d0a75bfe4f91353ae037667a8cb2c39de"
+    },
+    {
+     "seq": 3,
+     "stateHash": "9b12aab87af95f9d8a025509a9aec190c69681dd3afd04ef83fdc3fcfe7cc99d"
+    },
+    {
+     "seq": 4,
+     "stateHash": "abae47405640a88b7bec32102ab07cc8f91d084eb24941151485c3b7ba2787ed"
+    },
+    {
+     "seq": 5,
+     "stateHash": "f21ed5c92f8a8551dd2d92744bd78de836245c07b587210267a72013ba7f70f2"
+    },
+    {
+     "seq": 6,
+     "stateHash": "adde625c99fe1a7b18cb4a6aa3d89d2356d96ec4af0a97ae1bce1b8be6435f2e"
+    },
+    {
+     "seq": 7,
+     "stateHash": "cdb9564aeded6061b7aee714052de9a33713fef7634ab2035130c63319aa2dc5"
+    }
+   ],
+   "expect": {
+    "stateHash": "cdb9564aeded6061b7aee714052de9a33713fef7634ab2035130c63319aa2dc5",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "f",
+       "type": "folder",
+       "parent": "home",
+       "pos": "a",
+       "meta": {
+        "name": "F"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "open",
+       "type": "split",
+       "parent": "f",
+       "pos": "q",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "ta",
+         "pc"
+        ],
+        "ratios": [
+         5000,
+         5000
+        ],
+        "focus": "ta"
+       }
+      },
+      {
+       "id": "pa",
+       "type": "tab",
+       "parent": "pinned",
+       "pos": "a",
+       "content": {
+        "url": "https://e/a",
+        "title": "A"
+       }
+      },
+      {
+       "id": "pb",
+       "type": "tab",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "pc",
+       "type": "pin",
+       "parent": "open",
+       "pos": "c",
+       "content": {
+        "url": "https://e/c",
+        "title": "C"
+       }
+      },
+      {
+       "id": "pinned",
+       "type": "split",
+       "parent": "today:home",
+       "pos": "q",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "pa",
+         "tc"
+        ],
+        "ratios": [
+         5000,
+         5000
+        ],
+        "focus": "pa"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "sleep",
+       "type": "split",
+       "parent": "f",
+       "pos": "z",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "ua",
+         "ub"
+        ],
+        "ratios": [
+         5000,
+         5000
+        ],
+        "focus": "ua"
+       }
+      },
+      {
+       "id": "ta",
+       "type": "pin",
+       "parent": "open",
+       "pos": "a",
+       "content": {
+        "url": "https://e/ta",
+        "title": "TA"
+       }
+      },
+      {
+       "id": "tb",
+       "type": "pin",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/tb",
+        "title": "TB"
+       }
+      },
+      {
+       "id": "tc",
+       "type": "tab",
+       "parent": "pinned",
+       "pos": "c",
+       "content": {
+        "url": "https://e/tc",
+        "title": "TC"
+       }
+      },
+      {
+       "id": "ua",
+       "type": "pin",
+       "parent": "sleep",
+       "pos": "a",
+       "content": {
+        "url": "https://e/ua",
+        "title": "UA"
+       }
+      },
+      {
+       "id": "ub",
+       "type": "pin",
+       "parent": "sleep",
+       "pos": "b",
+       "content": {
+        "url": "https://e/ub",
+        "title": "UB"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 0,
+      "code": "BAD_PARENT_TYPE",
+      "id": "np"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 1,
+      "code": "BAD_PARENT_TYPE",
+      "id": "nt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pin-and-unpin-keep-the-page-identity",
+   "description": "Cmd+D is a move: a tab moved under a Space becomes a pin with the same id, and a pin moved back under Today becomes a tab. Favorites hold pins. Nothing is recreated, so references from other devices stay valid; the page keeps its content.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "page",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/page",
+         "title": "A page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "other",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/other",
+         "title": "Other"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "page",
+        "parent": "home",
+        "pos": "a"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "page",
+        "content": {
+         "url": "https://e/page2",
+         "title": "Renamed on the phone"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "other",
+        "parent": "fav:prof",
+        "pos": "a"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "page",
+        "parent": "today:home",
+        "pos": "c"
+       },
+       {
+        "op": "node.move",
+        "id": "other",
+        "parent": "today:home",
+        "pos": "d"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "page",
+        "parent": "root",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "page",
+        "parent": "archive:home",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "page",
+        "parent": "home",
+        "pos": "b"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "fb370dfe34314d51f7796bcf06ceb3302bf027f647c4b6f1aefd967b8f8b32d7"
+    },
+    {
+     "seq": 3,
+     "stateHash": "9272a76bff1cbacb24a02efc21dbe1151ff7bfdff881e7004bac238f7d02a97f"
+    },
+    {
+     "seq": 4,
+     "stateHash": "875de90fd237a66983f2e6fcfae40f9b81540e4745a0edbf75e63575d6ebdc7a"
+    },
+    {
+     "seq": 5,
+     "stateHash": "fac7d7739c8e3e800a571a7c04136ff08f36bdc73030a7648979d2da22429eea"
+    },
+    {
+     "seq": 6,
+     "stateHash": "9d6b2e807b4187a1e313b44bdeb18983d1bfec117ca241e43ebf43c48e358e2b"
+    }
+   ],
+   "expect": {
+    "stateHash": "9d6b2e807b4187a1e313b44bdeb18983d1bfec117ca241e43ebf43c48e358e2b",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "other",
+       "type": "tab",
+       "parent": "today:home",
+       "pos": "d",
+       "content": {
+        "url": "https://e/other",
+        "title": "Other"
+       }
+      },
+      {
+       "id": "page",
+       "type": "pin",
+       "parent": "home",
+       "pos": "b",
+       "content": {
+        "url": "https://e/page2",
+        "title": "Renamed on the phone"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 0,
+      "code": "BAD_PARENT_TYPE",
+      "id": "page"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nested-split-layouts",
+   "description": "A layout is a tree: branches with their own orientation and ratios, at most four members in all. Members that vanish collapse their branches; a branch that changed restarts its weights; members missing from the tree are appended at the root; a root that holds one branch is that branch (SYNC-8).",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "a",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "b",
+        "type": "pin",
+        "parent": "home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/b",
+         "title": "B"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "c",
+        "type": "pin",
+        "parent": "home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/c",
+         "title": "C"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "d",
+        "type": "pin",
+        "parent": "home",
+        "pos": "d",
+        "content": {
+         "url": "https://e/d",
+         "title": "D"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "e",
+        "type": "pin",
+        "parent": "home",
+        "pos": "e",
+        "content": {
+         "url": "https://e/e",
+         "title": "E"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "grid",
+        "type": "split",
+        "parent": "home",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "ratios": [
+          3,
+          1
+         ],
+         "children": [
+          {
+           "orientation": "vertical",
+           "ratios": [
+            1,
+            1
+           ],
+           "children": [
+            "a",
+            "b"
+           ]
+          },
+          {
+           "orientation": "vertical",
+           "ratios": [
+            2,
+            1
+           ],
+           "children": [
+            "c",
+            "d"
+           ]
+          }
+         ],
+         "focus": "c"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "a",
+        "parent": "grid",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "b",
+        "parent": "grid",
+        "pos": "b"
+       },
+       {
+        "op": "node.move",
+        "id": "c",
+        "parent": "grid",
+        "pos": "c"
+       },
+       {
+        "op": "node.move",
+        "id": "d",
+        "parent": "grid",
+        "pos": "d"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "b"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev2",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "e",
+        "parent": "grid",
+        "pos": "e"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "split.setLayout",
+        "id": "grid",
+        "layout": {
+         "orientation": "vertical",
+         "ratios": [
+          1,
+          1,
+          1
+         ],
+         "children": [
+          "a",
+          "a",
+          {
+           "orientation": "horizontal",
+           "ratios": [
+            1,
+            1
+           ],
+           "children": [
+            "ghost",
+            "c"
+           ]
+          }
+         ],
+         "focus": "ghost"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 7,
+     "device": "dev1",
+     "baseSeq": 6,
+     "command": {
+      "v": 2,
+      "id": "c7",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c7",
+      "ops": [
+       {
+        "op": "split.setLayout",
+        "id": "grid",
+        "layout": {
+         "orientation": "horizontal",
+         "ratios": [
+          1
+         ],
+         "children": [
+          {
+           "orientation": "vertical",
+           "ratios": [
+            1,
+            3
+           ],
+           "children": [
+            "e",
+            "a",
+            "c"
+           ]
+          }
+         ],
+         "focus": "a"
+        }
+       },
+       {
+        "op": "split.setLayout",
+        "id": "grid",
+        "layout": {
+         "orientation": "horizontal",
+         "ratios": [
+          1,
+          1
+         ],
+         "children": [
+          {
+           "orientation": "vertical",
+           "ratios": [
+            1,
+            1
+           ],
+           "children": [
+            {
+             "orientation": "horizontal",
+             "ratios": [
+              1,
+              1
+             ],
+             "children": [
+              {
+               "orientation": "vertical",
+               "ratios": [
+                1,
+                1
+               ],
+               "children": [
+                "a",
+                "c"
+               ]
+              },
+              "e"
+             ]
+            },
+            "a"
+           ]
+          },
+          "c"
+         ],
+         "focus": null
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "af8ce10ab24a5f973898fa0e020fe215936a356cd1085e75f9c16ea7bc08187a"
+    },
+    {
+     "seq": 3,
+     "stateHash": "652e9926eb6b603f532b807b11ec2abe702a91a6bfc94a4294eeef2b132f7890"
+    },
+    {
+     "seq": 4,
+     "stateHash": "a78375fc35df7e7a2a054e53abc88d6d82b07a0581daab95e58d828c6b4c474a"
+    },
+    {
+     "seq": 5,
+     "stateHash": "45cec18da03ecbd57d9ea3d9e89cfab403871e202adfeaac9d1bf6d5c284f514"
+    },
+    {
+     "seq": 6,
+     "stateHash": "d58d3f2ed20df2f0bbd6a7ca78b29aa34552f24cb4efd016792170d5d1130711"
+    },
+    {
+     "seq": 7,
+     "stateHash": "b4e4eba3083926eb7f3fdcb9228c0f32bf2d8c50baa64b9e23f45425e63af378"
+    }
+   ],
+   "expect": {
+    "stateHash": "b4e4eba3083926eb7f3fdcb9228c0f32bf2d8c50baa64b9e23f45425e63af378",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "a",
+       "type": "pin",
+       "parent": "grid",
+       "pos": "a",
+       "content": {
+        "url": "https://e/a",
+        "title": "A"
+       }
+      },
+      {
+       "id": "b",
+       "type": "pin",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "c",
+       "type": "pin",
+       "parent": "grid",
+       "pos": "c",
+       "content": {
+        "url": "https://e/c",
+        "title": "C"
+       }
+      },
+      {
+       "id": "d",
+       "type": "pin",
+       "parent": "grid",
+       "pos": "d",
+       "content": {
+        "url": "https://e/d",
+        "title": "D"
+       }
+      },
+      {
+       "id": "e",
+       "type": "pin",
+       "parent": "grid",
+       "pos": "e",
+       "content": {
+        "url": "https://e/e",
+        "title": "E"
+       }
+      },
+      {
+       "id": "grid",
+       "type": "split",
+       "parent": "home",
+       "pos": "p",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         {
+          "orientation": "vertical",
+          "children": [
+           "e",
+           "a",
+           "c"
+          ],
+          "ratios": [
+           3334,
+           3333,
+           3333
+          ]
+         },
+         "d"
+        ],
+        "ratios": [
+         5000,
+         5000
+        ],
+        "focus": "a"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 7,
+      "command": "c7",
+      "op": 1,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "surviving-branch-keeps-its-weights",
+   "description": "When a root loses panes until it holds one branch, that branch becomes the root with its own divider ratios untouched (a 70/30 pair stays 70/30); the weights restart only where the children changed.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "a",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "b",
+        "type": "pin",
+        "parent": "home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/b",
+         "title": "B"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "c",
+        "type": "pin",
+        "parent": "home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/c",
+         "title": "C"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "sp",
+        "type": "split",
+        "parent": "home",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "ratios": [
+          1,
+          1
+         ],
+         "children": [
+          "a",
+          {
+           "orientation": "vertical",
+           "ratios": [
+            7,
+            3
+           ],
+           "children": [
+            "b",
+            "c"
+           ]
+          }
+         ],
+         "focus": "b"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "a",
+        "parent": "sp",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "b",
+        "parent": "sp",
+        "pos": "b"
+       },
+       {
+        "op": "node.move",
+        "id": "c",
+        "parent": "sp",
+        "pos": "c"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "a"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "65c3537ed0a644d3ab8dbf024151b41a4a98648f9d3d94fdedb7cef34e2949d9"
+    },
+    {
+     "seq": 3,
+     "stateHash": "586ad936f3e0cdc430b20ae052563cdaab6742991650fdb9f9c8f8dafb5ac579"
+    }
+   ],
+   "expect": {
+    "stateHash": "586ad936f3e0cdc430b20ae052563cdaab6742991650fdb9f9c8f8dafb5ac579",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "a",
+       "type": "pin",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/a",
+        "title": "A"
+       }
+      },
+      {
+       "id": "b",
+       "type": "pin",
+       "parent": "sp",
+       "pos": "b",
+       "content": {
+        "url": "https://e/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "c",
+       "type": "pin",
+       "parent": "sp",
+       "pos": "c",
+       "content": {
+        "url": "https://e/c",
+        "title": "C"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "sp",
+       "type": "split",
+       "parent": "home",
+       "pos": "p",
+       "layout": {
+        "orientation": "vertical",
+        "children": [
+         "b",
+         "c"
+        ],
+        "ratios": [
+         7000,
+         3000
+        ],
+        "focus": "b"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": []
+   }
+  },
+  {
+   "name": "collection-value-depth",
+   "description": "A collection value sits four levels below the root of the serialized state, so its own nesting is limited to 60 (a command alone would allow more); a value at the limit seals, applies and hashes.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "deep",
+        "value": [
+         [
+          [
+           [
+            [
+             [
+              [
+               [
+                [
+                 [
+                  [
+                   [
+                    [
+                     [
+                      [
+                       [
+                        [
+                         [
+                          [
+                           [
+                            [
+                             [
+                              [
+                               [
+                                [
+                                 [
+                                  [
+                                   [
+                                    [
+                                     [
+                                      [
+                                       [
+                                        [
+                                         [
+                                          [
+                                           [
+                                            [
+                                             [
+                                              [
+                                               [
+                                                [
+                                                 [
+                                                  [
+                                                   [
+                                                    [
+                                                     [
+                                                      [
+                                                       [
+                                                        [
+                                                         [
+                                                          [
+                                                           [
+                                                            [
+                                                             [
+                                                              [
+                                                               [
+                                                                [
+                                                                 [
+                                                                  [
+                                                                   [
+                                                                    1
+                                                                   ]
+                                                                  ]
+                                                                 ]
+                                                                ]
+                                                               ]
+                                                              ]
+                                                             ]
+                                                            ]
+                                                           ]
+                                                          ]
+                                                         ]
+                                                        ]
+                                                       ]
+                                                      ]
+                                                     ]
+                                                    ]
+                                                   ]
+                                                  ]
+                                                 ]
+                                                ]
+                                               ]
+                                              ]
+                                             ]
+                                            ]
+                                           ]
+                                          ]
+                                         ]
+                                        ]
+                                       ]
+                                      ]
+                                     ]
+                                    ]
+                                   ]
+                                  ]
+                                 ]
+                                ]
+                               ]
+                              ]
+                             ]
+                            ]
+                           ]
+                          ]
+                         ]
+                        ]
+                       ]
+                      ]
+                     ]
+                    ]
+                   ]
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       },
+       {
+        "op": "collection.put",
+        "collection": "settings",
+        "key": "too-deep",
+        "value": [
+         [
+          [
+           [
+            [
+             [
+              [
+               [
+                [
+                 [
+                  [
+                   [
+                    [
+                     [
+                      [
+                       [
+                        [
+                         [
+                          [
+                           [
+                            [
+                             [
+                              [
+                               [
+                                [
+                                 [
+                                  [
+                                   [
+                                    [
+                                     [
+                                      [
+                                       [
+                                        [
+                                         [
+                                          [
+                                           [
+                                            [
+                                             [
+                                              [
+                                               [
+                                                [
+                                                 [
+                                                  [
+                                                   [
+                                                    [
+                                                     [
+                                                      [
+                                                       [
+                                                        [
+                                                         [
+                                                          [
+                                                           [
+                                                            [
+                                                             [
+                                                              [
+                                                               [
+                                                                [
+                                                                 [
+                                                                  [
+                                                                   [
+                                                                    [
+                                                                     1
+                                                                    ]
+                                                                   ]
+                                                                  ]
+                                                                 ]
+                                                                ]
+                                                               ]
+                                                              ]
+                                                             ]
+                                                            ]
+                                                           ]
+                                                          ]
+                                                         ]
+                                                        ]
+                                                       ]
+                                                      ]
+                                                     ]
+                                                    ]
+                                                   ]
+                                                  ]
+                                                 ]
+                                                ]
+                                               ]
+                                              ]
+                                             ]
+                                            ]
+                                           ]
+                                          ]
+                                         ]
+                                        ]
+                                       ]
+                                      ]
+                                     ]
+                                    ]
+                                   ]
+                                  ]
+                                 ]
+                                ]
+                               ]
+                              ]
+                             ]
+                            ]
+                           ]
+                          ]
+                         ]
+                        ]
+                       ]
+                      ]
+                     ]
+                    ]
+                   ]
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "7884da72e29c9c314d7bd151f15f0010f8f4a1303f32f36c0f94a1fc011a6ab3"
+    }
+   ],
+   "expect": {
+    "stateHash": "7884da72e29c9c314d7bd151f15f0010f8f4a1303f32f36c0f94a1fc011a6ab3",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "settings": {
+       "deep": {
+        "value": [
+         [
+          [
+           [
+            [
+             [
+              [
+               [
+                [
+                 [
+                  [
+                   [
+                    [
+                     [
+                      [
+                       [
+                        [
+                         [
+                          [
+                           [
+                            [
+                             [
+                              [
+                               [
+                                [
+                                 [
+                                  [
+                                   [
+                                    [
+                                     [
+                                      [
+                                       [
+                                        [
+                                         [
+                                          [
+                                           [
+                                            [
+                                             [
+                                              [
+                                               [
+                                                [
+                                                 [
+                                                  [
+                                                   [
+                                                    [
+                                                     [
+                                                      [
+                                                       [
+                                                        [
+                                                         [
+                                                          [
+                                                           [
+                                                            [
+                                                             [
+                                                              [
+                                                               [
+                                                                [
+                                                                 [
+                                                                  [
+                                                                   [
+                                                                    1
+                                                                   ]
+                                                                  ]
+                                                                 ]
+                                                                ]
+                                                               ]
+                                                              ]
+                                                             ]
+                                                            ]
+                                                           ]
+                                                          ]
+                                                         ]
+                                                        ]
+                                                       ]
+                                                      ]
+                                                     ]
+                                                    ]
+                                                   ]
+                                                  ]
+                                                 ]
+                                                ]
+                                               ]
+                                              ]
+                                             ]
+                                            ]
+                                           ]
+                                          ]
+                                         ]
+                                        ]
+                                       ]
+                                      ]
+                                     ]
+                                    ]
+                                   ]
+                                  ]
+                                 ]
+                                ]
+                               ]
+                              ]
+                             ]
+                            ]
+                           ]
+                          ]
+                         ]
+                        ]
+                       ]
+                      ]
+                     ]
+                    ]
+                   ]
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 2,
+      "command": "c2",
+      "op": 1,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "split-trash-rescue-and-duplicate-children",
+   "description": "A split left in the Trash is normalized again when rescued: with one member it dissolves at once. A layout that lists a member twice is normalized to each member once.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "a",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/a",
+         "title": "A"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "b",
+        "type": "pin",
+        "parent": "home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/b",
+         "title": "B"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "c",
+        "type": "pin",
+        "parent": "home",
+        "pos": "c",
+        "content": {
+         "url": "https://e/c",
+         "title": "C"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "s1",
+        "type": "split",
+        "parent": "home",
+        "pos": "p",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "a",
+          "b"
+         ],
+         "ratios": [
+          1,
+          1
+         ],
+         "focus": "a"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "a",
+        "parent": "s1",
+        "pos": "a"
+       },
+       {
+        "op": "node.move",
+        "id": "b",
+        "parent": "s1",
+        "pos": "b"
+       },
+       {
+        "op": "node.create",
+        "id": "s2",
+        "type": "split",
+        "parent": "home",
+        "pos": "q",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "c"
+         ],
+         "ratios": [
+          1
+         ],
+         "focus": "c"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "split.setLayout",
+        "id": "s1",
+        "layout": {
+         "orientation": "horizontal",
+         "children": [
+          "a",
+          "a",
+          "b"
+         ],
+         "ratios": [
+          1,
+          1,
+          1
+         ],
+         "focus": "a"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "s1"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.trash",
+        "id": "b"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev2",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "s1",
+        "parent": "home",
+        "pos": "r"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "4969c48dace89ce761fd002426d6b92378092b9bf17ae99f92ffa1ef3ff254e0"
+    },
+    {
+     "seq": 3,
+     "stateHash": "4969c48dace89ce761fd002426d6b92378092b9bf17ae99f92ffa1ef3ff254e0"
+    },
+    {
+     "seq": 4,
+     "stateHash": "386cd86e31721319ff1a59f6123de4305e06ec1e7687021151b17d0463f53d1a"
+    },
+    {
+     "seq": 5,
+     "stateHash": "3b36bb682bf96c3eb6a29a2df0769e342fe9eb31bc7b7cbaecb871b80e5be3af"
+    },
+    {
+     "seq": 6,
+     "stateHash": "14f37b0baf46a53d963d4f3abd960915f0953c95e4fcc41f800cdd1ded57f5cf"
+    }
+   ],
+   "expect": {
+    "stateHash": "14f37b0baf46a53d963d4f3abd960915f0953c95e4fcc41f800cdd1ded57f5cf",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "a",
+       "type": "pin",
+       "parent": "home",
+       "pos": "r",
+       "content": {
+        "url": "https://e/a",
+        "title": "A"
+       }
+      },
+      {
+       "id": "b",
+       "type": "pin",
+       "parent": "trash",
+       "pos": "i",
+       "content": {
+        "url": "https://e/b",
+        "title": "B"
+       }
+      },
+      {
+       "id": "c",
+       "type": "pin",
+       "parent": "home",
+       "pos": "c",
+       "content": {
+        "url": "https://e/c",
+        "title": "C"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "s1",
+       "type": "split",
+       "parent": "trash",
+       "pos": "i",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [
+         "a"
+        ],
+        "ratios": [
+         10000
+        ],
+        "focus": "a"
+       }
+      },
+      {
+       "id": "s2",
+       "type": "split",
+       "parent": "trash",
+       "pos": "i",
+       "layout": {
+        "orientation": "horizontal",
+        "children": [],
+        "ratios": [],
+        "focus": null
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": []
+   }
+  },
+  {
+   "name": "invalid-commands-and-ops",
+   "description": "A command that breaks the shape rules is ignored whole; an unknown or malformed op is skipped and the rest of the command stands. A command still uses its seq.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "bad-actor",
+      "actor": {
+       "type": "robot"
+      },
+      "cause": "x",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f1",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Never"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.explode",
+        "id": "x"
+       },
+       {
+        "op": "node.create",
+        "id": "f2",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Survives"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "f3",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i"
+       },
+       {
+        "op": "node.create",
+        "id": "f4",
+        "type": "folder",
+        "parent": "home",
+        "pos": "ZZZ",
+        "meta": {
+         "name": "bad pos"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "f5",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "agent"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "f2",
+        "type": "folder",
+        "parent": "home",
+        "pos": "i",
+        "meta": {
+         "name": "Again"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "f6",
+        "type": "pin",
+        "parent": "home",
+        "pos": "k",
+        "content": {
+         "url": "u",
+         "title": "t"
+        },
+        "meta": {
+         "name": "extra group"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 3,
+     "stateHash": "25cf7d0e5f80fb490708b9771e64cfce8b4eedbebec3d25674b6e1e1a723a1ee"
+    },
+    {
+     "seq": 4,
+     "stateHash": "25cf7d0e5f80fb490708b9771e64cfce8b4eedbebec3d25674b6e1e1a723a1ee"
+    }
+   ],
+   "expect": {
+    "stateHash": "25cf7d0e5f80fb490708b9771e64cfce8b4eedbebec3d25674b6e1e1a723a1ee",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "f2",
+       "type": "folder",
+       "parent": "home",
+       "pos": "i",
+       "meta": {
+        "name": "Survives"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 2,
+      "command": "bad-actor",
+      "op": -1,
+      "code": "INVALID_COMMAND"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 0,
+      "code": "UNKNOWN_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 2,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 3,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 4,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "ALREADY_EXISTS",
+      "id": "f2"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 1,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "share-extension-pin",
+   "description": "What the iOS Share extension queues (ios/CrescentMobile/Model/Outbox.swift: id, kind pinURL, url, title, spaceID, profileID, origin) becomes one command: id = the outbox id, cause = the same id, actor user named \"share-extension\", one node.create of a pin whose NODE id is that same id exactly as the phone writes it (the phone already uses it: AppEnvironment.importOutbox), under the Space the phone resolved before queueing, at the end of the Space's pinned list. A retry of the same command is harmless (ALREADY_EXISTS) because the pin id is the command id.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "pin-existing",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://example.com/first",
+         "title": "First"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "phone",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "6F1C2A54-0000-4000-8000-000000000001",
+      "actor": {
+       "type": "user",
+       "name": "share-extension"
+      },
+      "cause": "6F1C2A54-0000-4000-8000-000000000001",
+      "at": 1800000000000,
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "6F1C2A54-0000-4000-8000-000000000001",
+        "type": "pin",
+        "parent": "home",
+        "pos": "r",
+        "content": {
+         "url": "https://example.com/shared",
+         "title": "Shared from Safari"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "phone",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "6F1C2A54-0000-4000-8000-000000000001",
+      "actor": {
+       "type": "user",
+       "name": "share-extension"
+      },
+      "cause": "6F1C2A54-0000-4000-8000-000000000001",
+      "at": 1800000000000,
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "6F1C2A54-0000-4000-8000-000000000001",
+        "type": "pin",
+        "parent": "home",
+        "pos": "r",
+        "content": {
+         "url": "https://example.com/shared",
+         "title": "Shared from Safari"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "8cefaee83bd4f48ba01de2cac97e3752e37015a5ba1246788ec651adec99b7ee"
+    },
+    {
+     "seq": 3,
+     "stateHash": "ab8199c982e1b17b65e4dc5621150cf378dc32873fbc150b8575fdaadded4b66"
+    },
+    {
+     "seq": 4,
+     "stateHash": "ab8199c982e1b17b65e4dc5621150cf378dc32873fbc150b8575fdaadded4b66"
+    }
+   ],
+   "expect": {
+    "stateHash": "ab8199c982e1b17b65e4dc5621150cf378dc32873fbc150b8575fdaadded4b66",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "6F1C2A54-0000-4000-8000-000000000001",
+       "type": "pin",
+       "parent": "home",
+       "pos": "r",
+       "content": {
+        "url": "https://example.com/shared",
+        "title": "Shared from Safari"
+       }
+      },
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "pin-existing",
+       "type": "pin",
+       "parent": "home",
+       "pos": "i",
+       "content": {
+        "url": "https://example.com/first",
+        "title": "First"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 4,
+      "command": "6F1C2A54-0000-4000-8000-000000000001",
+      "op": 0,
+      "code": "ALREADY_EXISTS",
+      "id": "6F1C2A54-0000-4000-8000-000000000001"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pin-snooze",
+   "description": "A pin's snooze (SPEC 6.1) is part of its content: set, changed, woken by a rewrite without it, and set again; a value of 0, from 2100 on, or not an integer makes the whole op invalid and the content stays as it was.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "p",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/p",
+         "title": "P"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "q",
+        "type": "pin",
+        "parent": "home",
+        "pos": "j",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "phone",
+     "baseSeq": 2,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "p",
+        "content": {
+         "url": "https://e/p",
+         "title": "P",
+         "snooze": 1800000000000
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "p",
+        "content": {
+         "url": "https://e/p",
+         "title": "P",
+         "snooze": 1800000360000
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 4,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "q",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q",
+         "snooze": 0
+        }
+       },
+       {
+        "op": "node.setContent",
+        "id": "q",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q",
+         "snooze": 4102444800000
+        }
+       },
+       {
+        "op": "node.setContent",
+        "id": "q",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q",
+         "snooze": "1800000000000"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "phone",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "p",
+        "content": {
+         "url": "https://e/p",
+         "title": "P"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 7,
+     "device": "phone",
+     "baseSeq": 6,
+     "command": {
+      "v": 2,
+      "id": "c7",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c7",
+      "ops": [
+       {
+        "op": "node.setContent",
+        "id": "q",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q",
+         "snooze": 4102444799999
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "e0043e8a3c73e4acae4b720d92b4f2d07130933f8268b96a552947e227866fee"
+    },
+    {
+     "seq": 3,
+     "stateHash": "a5e3c1a07e858de18abcf801b4d9687fafd6ecb11b281ccacac152fd8ad4c727"
+    },
+    {
+     "seq": 4,
+     "stateHash": "2f64d2a10d4c11c2cb63cfa1a54aa6ea4864566ed490711601ff39b1718d7c4e"
+    },
+    {
+     "seq": 5,
+     "stateHash": "2f64d2a10d4c11c2cb63cfa1a54aa6ea4864566ed490711601ff39b1718d7c4e"
+    },
+    {
+     "seq": 6,
+     "stateHash": "e0043e8a3c73e4acae4b720d92b4f2d07130933f8268b96a552947e227866fee"
+    },
+    {
+     "seq": 7,
+     "stateHash": "9cb17b1ee35abaea5830a7efc438f1e389d55a59d16bceb88c012ab9f7ad68b6"
+    }
+   ],
+   "expect": {
+    "stateHash": "9cb17b1ee35abaea5830a7efc438f1e389d55a59d16bceb88c012ab9f7ad68b6",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "p",
+       "type": "pin",
+       "parent": "home",
+       "pos": "i",
+       "content": {
+        "url": "https://e/p",
+        "title": "P"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "q",
+       "type": "pin",
+       "parent": "home",
+       "pos": "j",
+       "content": {
+        "url": "https://e/q",
+        "title": "Q",
+        "snooze": 4102444799999
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 0,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 1,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 2,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "snapshot-plus-tail-equals-replay",
+   "description": "Bootstrapping from the snapshot at seq 4 and replaying the tail gives the same state as replaying from the start; tombstones in the snapshot keep a purged id from coming back.",
+   "initial": {
+    "upTo": 4,
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "settings": {
+       "k": {
+        "value": 1
+       }
+      }
+     },
+     "tombstones": [
+      "f",
+      "p"
+     ]
+    }
+   },
+   "commands": [
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "p",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/p",
+         "title": "late replay of a purged id"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "q",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://e/q",
+         "title": "Q"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev1",
+     "baseSeq": 5,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "q",
+        "parent": "home",
+        "pos": "a"
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 5,
+     "stateHash": "560aad2b07048d158d71b07e6efd4769298d0f5fe2ea776704f59d4464b4565d"
+    },
+    {
+     "seq": 6,
+     "stateHash": "18c882824940ef27db124fb310378012b32b20b106ff2e94a0d3cd41525cdd34"
+    }
+   ],
+   "expect": {
+    "stateHash": "18c882824940ef27db124fb310378012b32b20b106ff2e94a0d3cd41525cdd34",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "q",
+       "type": "pin",
+       "parent": "home",
+       "pos": "a",
+       "content": {
+        "url": "https://e/q",
+        "title": "Q"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {
+      "settings": {
+       "k": {
+        "value": 1
+       }
+      }
+     },
+     "tombstones": [
+      "f",
+      "p"
+     ]
+    },
+    "conflicts": [
+     {
+      "seq": 5,
+      "command": "c5",
+      "op": 0,
+      "code": "TOMBSTONED",
+      "id": "p"
+     }
+    ]
+   },
+   "fullReplayHash": "18c882824940ef27db124fb310378012b32b20b106ff2e94a0d3cd41525cdd34"
+  },
+  {
+   "name": "captures",
+   "description": "A snapshot is a pin or tab with a capture group (reader version 3, SPEC 6.9): created with one, set and removed by node.setCapture, kept through moves, the Trash and becoming a tab or a pin; a capture set concurrently from two devices is the later seq, noted.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "snap-1",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://example.com/a",
+         "title": "A snapshot"
+        },
+        "capture": {
+         "hash": "98c64c8ae66ca1f50af31d7dec04a7f34ab6981ef103d4abb80d28d2fd959c0d",
+         "bytes": 1001,
+         "key": "aCxCxSbj9eh+7OolaUxDXBagC/MWvRqNxgebzR2PnkY=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "live",
+        "type": "pin",
+        "parent": "home",
+        "pos": "j",
+        "content": {
+         "url": "https://example.com/b",
+         "title": "Live"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "snap-tab",
+        "type": "tab",
+        "parent": "today:home",
+        "pos": "i",
+        "content": {
+         "url": "https://example.com/t",
+         "title": "A tab snapshot"
+        },
+        "capture": {
+         "hash": "2315198fc1c24bb3828592b30bb93bd3370d46465faec5eebcfdada3a70f3a09",
+         "bytes": 1001,
+         "key": "OIo94r0fANGLfDWj7RMDLayQfVnbnspurwNqaIZAmjA=",
+         "capturedAt": 1764151200000,
+         "mode": "reader"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev1",
+     "baseSeq": 2,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.setCapture",
+        "id": "live",
+        "capture": {
+         "hash": "db0c31313d7902949d89d90cf5cd5e22a6b186b904b0c62be0133773347c4c39",
+         "bytes": 1001,
+         "key": "4+5sxwXwYUD4MtYjFvPLHHoyTwTUy6ncjQ+BJeX1OTw=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.move",
+        "id": "snap-1",
+        "parent": "today:home",
+        "pos": "j"
+       },
+       {
+        "op": "node.trash",
+        "id": "snap-tab"
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "snap-tab",
+        "parent": "home",
+        "pos": "k"
+       },
+       {
+        "op": "node.setCapture",
+        "id": "live",
+        "capture": null
+       }
+      ]
+     }
+    },
+    {
+     "seq": 5,
+     "device": "dev1",
+     "baseSeq": 3,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c5",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c5",
+      "ops": [
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "379a9a2715f6bf31715d9ba4023275b5eae49921a516e464d2030cd057de48e1",
+         "bytes": 1008,
+         "key": "/JTU09SDWnfeFDKBAsjsiqSuIcCVbIZK+SSr9Ii5PCw=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 6,
+     "device": "dev2",
+     "baseSeq": 3,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c6",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c6",
+      "ops": [
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "63c3b9f4b85a4c65b02f9492a86e76af30ab692923cabb3eb9175ad851853223",
+         "bytes": 1013,
+         "key": "n4IE1iIlt/O+5/sOMlSjkMWXr/GhZVyQsxx3fLhlN/w=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "852ce6a7a797905e98421d77bf122767724a0882ad4e250b6317638542a4fe8b"
+    },
+    {
+     "seq": 3,
+     "stateHash": "4a4aa0b99eb2065c592e9fd43cee41c13bdeb9db0bea425c1a7f6f1ced5f7081"
+    },
+    {
+     "seq": 4,
+     "stateHash": "a5a21eab91b1f0d460b686da4bca6f0dd1fcd524042cd9b8de5f66f8b7ac3803"
+    },
+    {
+     "seq": 5,
+     "stateHash": "f316fd20713dab1813ebbd6754e91c30751862883b7601ac827bf5c86f8b3978"
+    },
+    {
+     "seq": 6,
+     "stateHash": "fe1c3c086db43a1feadd08e0cc9df997de61a3f77aefe40a483afb27138445c6"
+    }
+   ],
+   "expect": {
+    "stateHash": "fe1c3c086db43a1feadd08e0cc9df997de61a3f77aefe40a483afb27138445c6",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "live",
+       "type": "pin",
+       "parent": "home",
+       "pos": "j",
+       "content": {
+        "url": "https://example.com/b",
+        "title": "Live"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "snap-1",
+       "type": "tab",
+       "parent": "today:home",
+       "pos": "j",
+       "content": {
+        "url": "https://example.com/a",
+        "title": "A snapshot"
+       },
+       "capture": {
+        "hash": "63c3b9f4b85a4c65b02f9492a86e76af30ab692923cabb3eb9175ad851853223",
+        "bytes": 1013,
+        "key": "n4IE1iIlt/O+5/sOMlSjkMWXr/GhZVyQsxx3fLhlN/w=",
+        "capturedAt": 1764151200000,
+        "mode": "page"
+       }
+      },
+      {
+       "id": "snap-tab",
+       "type": "pin",
+       "parent": "home",
+       "pos": "k",
+       "content": {
+        "url": "https://example.com/t",
+        "title": "A tab snapshot"
+       },
+       "capture": {
+        "hash": "2315198fc1c24bb3828592b30bb93bd3370d46465faec5eebcfdada3a70f3a09",
+        "bytes": 1001,
+        "key": "OIo94r0fANGLfDWj7RMDLayQfVnbnspurwNqaIZAmjA=",
+        "capturedAt": 1764151200000,
+        "mode": "reader"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 6,
+      "command": "c6",
+      "op": 0,
+      "code": "CONCURRENT_OVERWRITE",
+      "id": "snap-1",
+      "field": "x"
+     }
+    ]
+   }
+  },
+  {
+   "name": "capture-refusals",
+   "description": "What a capture may not be: on a folder (WRONG_TYPE, or INVALID_OP in a create), malformed (zero or too many bytes, a key that is not 32 bytes, an unknown mode, an upper-case hash, another field), missing, or on a node that is gone. Inside a command marked minReaderVersion 2 captures are what a version-2 reader makes of them: setCapture is UNKNOWN_OP and a create that carries one is INVALID_OP, so every replica applies the same.",
+   "initial": null,
+   "commands": [
+    {
+     "seq": 1,
+     "device": "dev1",
+     "baseSeq": 0,
+     "command": {
+      "v": 2,
+      "id": "c1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "prof",
+        "type": "profile",
+        "parent": "root",
+        "pos": "i",
+        "meta": {
+         "name": "Personal"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "home",
+        "type": "space",
+        "parent": "prof",
+        "pos": "i",
+        "meta": {
+         "name": "Home"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "work",
+        "type": "space",
+        "parent": "prof",
+        "pos": "j",
+        "meta": {
+         "name": "Work"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 2,
+     "device": "dev1",
+     "baseSeq": 1,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "snap-1",
+        "type": "pin",
+        "parent": "home",
+        "pos": "i",
+        "content": {
+         "url": "https://example.com/a",
+         "title": "A snapshot"
+        },
+        "capture": {
+         "hash": "98c64c8ae66ca1f50af31d7dec04a7f34ab6981ef103d4abb80d28d2fd959c0d",
+         "bytes": 1001,
+         "key": "aCxCxSbj9eh+7OolaUxDXBagC/MWvRqNxgebzR2PnkY=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "live",
+        "type": "pin",
+        "parent": "home",
+        "pos": "j",
+        "content": {
+         "url": "https://example.com/b",
+         "title": "Live"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 3,
+     "device": "dev2",
+     "baseSeq": 2,
+     "minReaderVersion": 3,
+     "command": {
+      "v": 2,
+      "id": "c3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c3",
+      "ops": [
+       {
+        "op": "node.setCapture",
+        "id": "home",
+        "capture": {
+         "hash": "3f48928f58c1f4dd07e975e7f643c892353eaaab30321d42c7a4bcf9c940385b",
+         "bytes": 1001,
+         "key": "drlFQ1zoCfkpPRgt+NpDBRSwIZ0oB5hE3Wywd9DZ8qE=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "972944f40ee53862032ba55ae0945f8d3fa5de458dbaa63a83d3d6eea74fdd49",
+         "bytes": 0,
+         "key": "oaATx7Xzes9rlWKRLJ7GbOspoOi5eBo4pgDIGDlaXDU=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "972944f40ee53862032ba55ae0945f8d3fa5de458dbaa63a83d3d6eea74fdd49",
+         "bytes": 1001,
+         "key": "AAAA",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "972944f40ee53862032ba55ae0945f8d3fa5de458dbaa63a83d3d6eea74fdd49",
+         "bytes": 1001,
+         "key": "oaATx7Xzes9rlWKRLJ7GbOspoOi5eBo4pgDIGDlaXDU=",
+         "capturedAt": 1764151200000,
+         "mode": "print"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "ABC",
+         "bytes": 1001,
+         "key": "oaATx7Xzes9rlWKRLJ7GbOspoOi5eBo4pgDIGDlaXDU=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "972944f40ee53862032ba55ae0945f8d3fa5de458dbaa63a83d3d6eea74fdd49",
+         "bytes": 1001,
+         "key": "oaATx7Xzes9rlWKRLJ7GbOspoOi5eBo4pgDIGDlaXDU=",
+         "capturedAt": 1764151200000,
+         "mode": "page",
+         "extra": 1
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1",
+        "capture": {
+         "hash": "972944f40ee53862032ba55ae0945f8d3fa5de458dbaa63a83d3d6eea74fdd49",
+         "bytes": 12582913,
+         "key": "oaATx7Xzes9rlWKRLJ7GbOspoOi5eBo4pgDIGDlaXDU=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.setCapture",
+        "id": "snap-1"
+       },
+       {
+        "op": "node.setCapture",
+        "id": "ghost",
+        "capture": {
+         "hash": "6394ac43c31fc8c383cd5327f973fc77e9ec40e2bc1e21850fce884f5642db37",
+         "bytes": 1001,
+         "key": "aK3A4Ers4CdC0HQOy8ds5q06qF2LYvFNuHdEmKhGiPA=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "f",
+        "type": "folder",
+        "parent": "home",
+        "pos": "l",
+        "meta": {
+         "name": "F"
+        },
+        "capture": {
+         "hash": "015c1af76744ef69e3ee62db9e68283d88e81291fd02dbc7cc2117935645f77f",
+         "bytes": 1001,
+         "key": "geMWrkDraqw7X51oEuqAvf6O5IDm80HqEi6zv8Xo9bw=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "seq": 4,
+     "device": "dev2",
+     "baseSeq": 3,
+     "command": {
+      "v": 2,
+      "id": "c4",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-c4",
+      "ops": [
+       {
+        "op": "node.setCapture",
+        "id": "live",
+        "capture": {
+         "hash": "af162c4c575b6346e1674344bd2a5a75a3bdf04169d01a6353daef0d3dcd2264",
+         "bytes": 1010,
+         "key": "ICujxHH2JUn77/8+HAmdVkqpKk2CieNRhq3wDHgNFEY=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "v2-pin",
+        "type": "pin",
+        "parent": "home",
+        "pos": "m",
+        "content": {
+         "url": "https://example.com/v2",
+         "title": "V2"
+        },
+        "capture": {
+         "hash": "d5008fb8901c52dec05c058568af6bf26e1392a7a88320b88b3ee3fe9263d472",
+         "bytes": 1002,
+         "key": "0FQJOFZD2uRb18x9wU7jgvcZC8qDiejL12t3MAqnCUo=",
+         "capturedAt": 1764151200000,
+         "mode": "page"
+        }
+       },
+       {
+        "op": "node.create",
+        "id": "v2-plain",
+        "type": "pin",
+        "parent": "home",
+        "pos": "n",
+        "content": {
+         "url": "https://example.com/v2p",
+         "title": "V2 plain"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "checkpoints": [
+    {
+     "seq": 1,
+     "stateHash": "8ab05c706156ede2306cc5f31a0be5278cd086c35f8f3bfe66a42a1bb8dfa49c"
+    },
+    {
+     "seq": 2,
+     "stateHash": "0d4a90135a03cedd661470a15c5caa356a9b07cfe6575b80422cf6b9757b6986"
+    },
+    {
+     "seq": 3,
+     "stateHash": "0d4a90135a03cedd661470a15c5caa356a9b07cfe6575b80422cf6b9757b6986"
+    },
+    {
+     "seq": 4,
+     "stateHash": "87bb55eba6c8930ab262c6cb8ecee4a81364efe4ba265df7eaf1c8fd7bbce37a"
+    }
+   ],
+   "expect": {
+    "stateHash": "87bb55eba6c8930ab262c6cb8ecee4a81364efe4ba265df7eaf1c8fd7bbce37a",
+    "state": {
+     "v": 2,
+     "nodes": [
+      {
+       "id": "home",
+       "type": "space",
+       "parent": "prof",
+       "pos": "i",
+       "meta": {
+        "name": "Home"
+       }
+      },
+      {
+       "id": "live",
+       "type": "pin",
+       "parent": "home",
+       "pos": "j",
+       "content": {
+        "url": "https://example.com/b",
+        "title": "Live"
+       }
+      },
+      {
+       "id": "prof",
+       "type": "profile",
+       "parent": "root",
+       "pos": "i",
+       "meta": {
+        "name": "Personal"
+       }
+      },
+      {
+       "id": "snap-1",
+       "type": "pin",
+       "parent": "home",
+       "pos": "i",
+       "content": {
+        "url": "https://example.com/a",
+        "title": "A snapshot"
+       },
+       "capture": {
+        "hash": "98c64c8ae66ca1f50af31d7dec04a7f34ab6981ef103d4abb80d28d2fd959c0d",
+        "bytes": 1001,
+        "key": "aCxCxSbj9eh+7OolaUxDXBagC/MWvRqNxgebzR2PnkY=",
+        "capturedAt": 1764151200000,
+        "mode": "page"
+       }
+      },
+      {
+       "id": "v2-plain",
+       "type": "pin",
+       "parent": "home",
+       "pos": "n",
+       "content": {
+        "url": "https://example.com/v2p",
+        "title": "V2 plain"
+       }
+      },
+      {
+       "id": "work",
+       "type": "space",
+       "parent": "prof",
+       "pos": "j",
+       "meta": {
+        "name": "Work"
+       }
+      }
+     ],
+     "collections": {},
+     "tombstones": []
+    },
+    "conflicts": [
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 0,
+      "code": "WRONG_TYPE",
+      "id": "home"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 1,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 2,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 3,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 4,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 5,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 6,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 7,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 8,
+      "code": "NODE_MISSING",
+      "id": "ghost"
+     },
+     {
+      "seq": 3,
+      "command": "c3",
+      "op": 9,
+      "code": "INVALID_OP"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 0,
+      "code": "UNKNOWN_OP"
+     },
+     {
+      "seq": 4,
+      "command": "c4",
+      "op": 1,
+      "code": "INVALID_OP"
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "pass": true,
+  "importStatus": "already_present",
+  "sourceDisabledRetained": true,
+  "nativeDisableReasons": [
+    1
+  ],
+  "packageFilesUnchanged": true,
+  "packageFileCount": 74,
+  "scope": "Actual native output after receipt-only interruption fixture, retry and orderly quit.",
+  "limits": "Does not inject every installer/process crash or instrument extension events."
+}

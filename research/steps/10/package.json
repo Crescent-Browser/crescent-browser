@@ -1,0 +1,19 @@
+{
+  "app": "<repo>/build/qa-step10-reviewed/Crescent Browser.app",
+  "bundleId": "org.crescent.browser.qa",
+  "version": "157.0.8103.51",
+  "componentLibraries": 518,
+  "signedMachFiles": 534,
+  "signing": "local ad-hoc; strict verification passed; not notarized",
+  "sourceRevision": "653674df293788cf4932c40d914e9e15b41a2d31",
+  "patches": {
+    "0001-native-vertical-tabs-and-pin-shortcut.patch": "d72a9329efd0acc90866f7fa56cdd8cbe4d5ae192e3101ffc94f5374772acb53",
+    "0002-macos-crescent-brand-and-data-directory.patch": "64f11741fe3111d381593b2d65a9b2198553bbc1d7219a901e10df6e763b0e49",
+    "0003-crescent-product-strings.patch": "56f6f26ffc0750ec328c006917dfb5758f43a2997742723eaec424ed85c962c6",
+    "0004-pinned-stash-lifecycle.patch": "d581040403e4bf27772ef99003f90c9e1f4151425ad463ea11a99b04959c6a56"
+  },
+  "buildCompletedAt": "2026-11-10T22:34:39Z",
+  "buildManifestSha256": "54fa2b35844a6c9feb07fbc1d1f341f6e5f6c5c0b087560aaf9319ee4485db75",
+  "qaIdentity": true,
+  "scope": "Development packaging only; no production update channel or release certification."
+}

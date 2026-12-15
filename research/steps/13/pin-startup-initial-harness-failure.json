@@ -1,0 +1,6 @@
+{
+  "pass": false,
+  "headless": true,
+  "error": "Error: The seeded pinned page was not opened: [\"chrome://profile-picker/\"]",
+  "checks": []
+}

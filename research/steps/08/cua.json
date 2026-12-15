@@ -1,0 +1,31 @@
+{
+  "pass": true,
+  "date": "2026-11-10T22:05:25.637299+00:00",
+  "checks": [
+    "Mixed loaded/unloaded pins retained; unpinned Settings sentinel removed.",
+    "Toolbar and menu disable when only pins remain and re-enable when unpinned tabs are opened.",
+    "Native Cmd+Shift+K menu equivalent clears an unpinned two-pane split.",
+    "Reopen Closed Tab restores both panes and their orientation as one split.",
+    "A synthetic beforeunload page presents Leave site; Cancel retains the page.",
+    "After removing protection, Clear Today leaves one fresh New Tab and the window open."
+  ],
+  "limits": [
+    "Native macOS synthetic Profiles and mock keychain only; Windows/Linux and physical HID shortcuts remain unverified.",
+    "CommandActionUpdater was exercised natively; legacy updater execution and deferred-close repinning/moving remain runtime gaps.",
+    "Closing an active Today tab may activate and load the nearest retained pin under Chromium selection behavior.",
+    "Clear Today uses Chromium recently closed history; the dedicated Crescent Archive UI remains Part 20.",
+    "Split layout restoration was observed in-session; restoration after a full browser restart and final loaded content in both restored panes are not certified."
+  ],
+  "receipts": [
+    "qa-clear.json",
+    "qa-disabled.json",
+    "qa-split-created.json",
+    "qa-clear-split.json",
+    "qa-clear-split-observed.json",
+    "qa-restore-split.json",
+    "qa-confirmation.json",
+    "qa-cancel.json",
+    "qa-cancel-retained.json",
+    "qa-nopins-fallback.json"
+  ]
+}

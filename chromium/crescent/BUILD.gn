@@ -1,0 +1,1522 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# Crescent's first native Chromium adapter. The core sources are copied by
+# tools/stage-chromium.py from the project's single authoritative implementation.
+import("//crescent/app_icons.gni")
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("browser_import_parser_mojom") {
+  sources = [ "browser_import_parser.mojom" ]
+  deps = [ "//mojo/public/mojom/base", "//sandbox/policy/mojom", "//skia/public/mojom" ]
+}
+# Page icons from a Chromium-family Favicons database, read in memory.
+source_set("favicon_import") {
+  sources = [ "favicon_import.cc", "favicon_import.h" ]
+  public_deps = [ "//base", "//skia" ]
+  deps = [ "//sql", "//third_party/sqlite", "//ui/gfx/codec", "//url" ]
+}
+executable("favicon_import_smoke") {
+  testonly = true
+  sources = [ "favicon_import_smoke.cc" ]
+  deps = [ ":favicon_import", "//base", "//sql", "//third_party/sqlite", "//ui/gfx/codec" ]
+}
+# Reads "Login Data" files: linked only by the sandboxed parser and its tests.
+source_set("login_database") {
+  sources = [ "login_database.cc" ]
+  deps = [ ":core", "//sql", "//third_party/sqlite" ]
+}
+source_set("browser_import_parser_service") {
+  sources = [ "browser_import_parser_service.cc", "browser_import_parser_service.h" ]
+  deps = [ ":core", ":favicon_import", ":login_database" ]
+  public_deps = [ ":browser_import_parser_mojom", "//mojo/public/cpp/bindings" ]
+}
+# chrome://crescent-welcome page resources (onboarding and Getting Started),
+# embedded into a generated header.
+# prism-engine.js is staged from design/prism-engine.js (the single source).
+action("onboarding_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [
+    "onboarding/welcome.html",
+    "onboarding/welcome.css",
+    "onboarding/brands/apple.svg",
+    "onboarding/brands/google.svg",
+    "onboarding/brands/microsoft.svg",
+    "onboarding/brands/DEVICON-LICENSE.txt",
+    "onboarding/brands/SVGL-LICENSE.txt",
+    "onboarding/brands/THESVG-LICENSE.txt",
+    "onboarding/brands/arc.svg",
+    "onboarding/brands/chrome.svg",
+    "onboarding/brands/cloudflare.svg",
+    "onboarding/brands/edge.svg",
+    "onboarding/brands/figma.svg",
+    "onboarding/brands/firefox.svg",
+    "onboarding/brands/github.svg",
+    "onboarding/brands/gmail.svg",
+    "onboarding/brands/google-calendar.svg",
+    "onboarding/brands/netbird.svg",
+    "onboarding/brands/notion.svg",
+    "onboarding/brands/slack.svg",
+    "onboarding/brands/spotify.svg",
+    "onboarding/brands/tailscale.svg",
+    "onboarding/brands/wireguard.svg",
+    "onboarding/brands/youtube.svg",
+    "onboarding/brands/zen.svg",
+    "onboarding/brands/zerotier.svg",
+    "onboarding/pixel.png",
+    "onboarding/aurora.png",
+    "onboarding/pull.js",
+    "onboarding/welcome.js",
+    "onboarding/guide.html",
+    "onboarding/guide.css",
+    "onboarding/guide.js",
+    "onboarding/practice.html",
+    "onboarding/practice.css",
+    "onboarding/practice.js",
+    "onboarding/field-guide.webp",
+    "onboarding/tour-poster.jpg",
+    "onboarding/travel-pin.webp",
+    "onboarding/welcome-tour.mp4",
+    "onboarding/prism-engine.js",
+    "onboarding/fonts/Geist-Variable.woff2",
+    "onboarding/fonts/GeistMono-Variable.woff2",
+    "onboarding/fonts/InstrumentSerif-Regular.ttf",
+    "onboarding/fonts/InstrumentSerif-Italic.ttf",
+    "onboarding/fonts/Geist-OFL.txt",
+    "onboarding/fonts/InstrumentSerif-OFL.txt",
+  ]
+  outputs = [ "$target_gen_dir/onboarding_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + rebase_path(inputs, root_build_dir)
+}
+# The shared app icons (branding/app-icons, listed in the generated app_icons.gni), embedded so the picker and the Dock icon work on any
+# desktop system. Names are the PNGs' basenames, as app_icon_catalog.h lists them.
+action("app_icon_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = app_icon_files
+  outputs = [ "$target_gen_dir/app_icon_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=app_icons" ] + rebase_path(inputs, root_build_dir)
+}
+# The VPN providers' logos for Settings > Away from home: PNGs rasterized at 2x (56 px) from onboarding/brands/*.svg, because native Views cannot draw SVG.
+# Names are the PNGs' basenames, as settings_icons.cc looks them up.
+action("settings_brand_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [
+    "settings_brands/vpn-tailscale.png",
+    "settings_brands/vpn-zerotier.png",
+    "settings_brands/vpn-netbird.png",
+    "settings_brands/vpn-warp.png",
+    "settings_brands/vpn-wireguard.png",
+  ]
+  outputs = [ "$target_gen_dir/settings_brand_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=settings_brands" ] + rebase_path(inputs, root_build_dir)
+}
+# Snapshots: the shared extractor (run in an isolated world; never served to a page) and the viewer page's files.
+action("snapshot_extract_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [ "native/core/snapshot/extract.js" ]
+  outputs = [ "$target_gen_dir/snapshot_extract_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=snapshot_extract" ] + rebase_path(inputs, root_build_dir)
+}
+action("snapshot_viewer_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [
+    "snapshot_viewer/viewer.html",
+    "snapshot_viewer/viewer.css",
+    "snapshot_viewer/viewer.js",
+    "snapshot_viewer/snapshot.svg",
+  ]
+  outputs = [ "$target_gen_dir/snapshot_viewer_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=snapshot_viewer" ] + rebase_path(inputs, root_build_dir)
+}
+# chrome://crescent-start (the empty page: the Space's colours and nothing else) resources.
+action("start_page_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [
+    "start_page/start.html",
+    "start_page/start.css",
+    "start_page/start.js",
+  ]
+  outputs = [ "$target_gen_dir/start_page_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=start_page" ] +
+         rebase_path(inputs, root_build_dir)
+}
+source_set("onboarding_public") {
+  public = [ "onboarding.h", "mac_notifications.h", "prism_views.h", "floating_sidebar.h" ]
+  public_deps = [ "//base" ]
+}
+# The Keep Loaded flag, read by the performance manager's policies.
+# Header-only; its users already depend on //base and //content. No public
+# deps, so adding it does not change their compile flags.
+source_set("keep_loaded") {
+  public = [ "keep_loaded.h" ]
+}
+# Deceptive download names: what Crescent shows, and the content-type
+# mismatch Chromium's download target determiner warns about (patch 0008).
+source_set("download_names") {
+  public = [ "download_names.h", "user_file_save.h" ]
+  public_deps = [ "//base", "//third_party/icu" ]
+}
+# Declarations of Crescent notice and "Use Both" functions; the definitions
+# are compiled into //chrome/browser/ui/views/frame:browser_view.
+source_set("notices_public") {
+  public = [ "notices.h", "page_capture.h", "use_both.h", "residency.h", "residency_policy.h", "window_pins.h" ]
+  public_deps = [ ":sidebar_commands", "//base", "//ui/base" ]
+}
+# The download indicator: what Chromium's download UI calls when a download
+# starts. Declarations only; the definitions are compiled into
+# //chrome/browser/ui/views/frame:browser_view.
+source_set("download_indicator_public") {
+  public = [ "download_indicator.h" ]
+  public_deps = [ "//base", "//ui/gfx/geometry" ]
+}
+# The warnings and choices on a download's row in the recent downloads list:
+# the rules, and the reader of Chromium's download popup model they use.
+source_set("download_choices") {
+  sources = [ "download_choices_chromium.cc" ]
+  public = [ "download_choices.h", "download_choices_chromium.h" ]
+  public_deps = [ "//base", "//chrome/browser/download", "//components/download/public/common:public", "//components/webapps/common", "//ui/color:color_headers", "//ui/views" ]
+  deps = [
+    ":download_names",
+    "//net",
+    "//chrome/app:generated_resources",
+    "//chrome/browser/download/bubble",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/download",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/events",
+  ]
+}
+# Chromium's download service says here when it makes a download manager.
+source_set("download_manager_signal") {
+  sources = [ "download_manager_signal.cc" ]
+  public = [ "download_manager_signal.h" ]
+  public_deps = [ "//base" ]
+}
+# How many of a Profile's downloads run, and wait for a choice.
+source_set("download_count") {
+  sources = [ "download_count.cc" ]
+  public = [ "download_count.h", "download_indicator_policy.h" ]
+  public_deps = [ ":themes", "//base", "//components/download/content/public", "//ui/gfx/geometry" ]
+  deps = [
+    ":download_choices",
+    ":download_manager_signal",
+    "//chrome/browser/download",
+    "//chrome/browser/download/bubble",
+    "//chrome/browser/profiles:profile",
+    "//components/download/public/common:public",
+    "//content/public/browser",
+  ]
+}
+# Crescent's rules against Chromium's own download popup model, run with a mock
+# download in a test Profile.
+executable("download_choices_smoke") {
+  testonly = true
+  sources = [ "download_choices_smoke.cc" ]
+  deps = [
+    ":download_choices",
+    ":download_count",
+    ":download_manager_signal",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser:chrome_content_browser_client",
+    "//chrome/browser/download",
+    "//chrome/browser/download:impl",
+    "//chrome/browser/download/bubble:impl",
+    "//chrome/browser/safe_browsing",
+    "//chrome/browser/ui/download",
+    "//chrome/browser/ui/download:impl",
+    "//chrome/common",
+    "//chrome/test/base:chrome_unit_test_suite",
+    "//chrome/test/base:testing_browser_process_impl",
+    "//chrome/test/base:testing_profile_impl",
+    "//chrome/utility",
+    "//components/download/public/common:test_support",
+    "//components/enterprise/common/proto:connectors_proto",
+    "//components/enterprise/connectors/core",
+    "//ui/events",
+    "//ui/views",
+    "//components/safe_browsing/core/common",
+    "//components/safe_browsing/core/common:safe_browsing_prefs",
+    "//components/safe_browsing/core/common/proto:csd_proto",
+    "//content/test:test_support",
+    "//mojo/core/embedder",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+  data_deps = [ "//chrome:packed_resources", "//ui/resources:ui_test_pak" ]
+}
+# The page bar above every page: the pure rules and the declarations other
+# targets call. Definitions are compiled into
+# //chrome/browser/ui/views/frame:browser_view.
+source_set("page_bar_public") {
+  public = [ "page_bar.h", "page_bar_policy.h", "start_page.h" ]
+  public_deps = [ "//base", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+}
+executable("page_bar_policy_smoke") {
+  testonly = true
+  sources = [ "page_bar_policy.h", "page_bar_policy_smoke.cc", "start_page.h", "start_page_policy.h" ]
+  deps = [ ":theme_test_support", ":themes", "//base", "//base:i18n", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+}
+# Shortcut bubbles on icon buttons: the pure rules and the declarations other
+# targets call. Definitions are compiled into
+# //chrome/browser/ui/views/frame:browser_view.
+source_set("shortcut_tooltip_public") {
+  public = [ "shortcut_tooltip.h", "shortcut_tooltip_policy.h", "split_row.h" ]
+  public_deps = [ "//base", "//ui/base", "//ui/events", "//ui/events:events_base" ]
+}
+executable("shortcut_tooltip_policy_smoke") {
+  testonly = true
+  sources = [ "shortcut_tooltip_policy.h", "shortcut_tooltip_policy_smoke.cc", "split_row.h" ]
+  deps = [ "//base", "//ui/base", "//ui/events", "//ui/events:events_base" ]
+}
+# When the sidebar's tab list scrolls a row into view by itself (sidebar_reveal_policy.h): used by Chromium's tab strip model, the
+# tab strip views and the browser view, so it is a production target of its own, not part of the smoke.
+source_set("sidebar_reveal_policy") {
+  sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
+}
+source_set("sidebar_commands") {
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h" ]
+  public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
+  public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
+}
+
+if (is_mac) {
+  executable("sidebar_shortcut_smoke") {
+    testonly = true
+    sources = [
+      "native_menu_shortcuts_mac.h",
+      "sidebar_shortcut_smoke.mm",
+      "//chrome/browser/ui/cocoa/accelerators_cocoa.mm",
+      "//chrome/browser/ui/cocoa/accelerators_cocoa.h",
+    ]
+    deps = [
+      ":default_keys",
+      ":sidebar_commands",
+      "//base",
+      "//build:branding_buildflags",
+      "//chrome/app:command_ids",
+      "//printing/buildflags",
+      "//ui/base",
+      "//ui/events:events_base",
+      "//ui/events",
+    ]
+    frameworks = [ "Cocoa.framework" ]
+  }
+  # keybindings.toml in macOS's menus and with Fn (issue #282); the rest of applying it is file_keybindings_smoke, on every system.
+  executable("file_keybindings_menu_smoke") {
+    testonly = true
+    sources = [
+      "file_keybindings_menu_smoke.mm",
+      "mac_fn_key.h",
+      "shortcut_menus_mac.h",
+    ]
+    deps = [
+      ":shortcut_prefs",
+      ":sidebar_commands",
+      "//base",
+      "//components/prefs",
+      "//components/prefs:test_support",
+      "//ui/base",
+      "//ui/events",
+      "//ui/events:events_base",
+    ]
+    frameworks = [ "Cocoa.framework" ]
+  }
+  # The command registry (issue #282) against the numbers, the shortcut parser and the accelerator tables.
+  executable("command_registry_smoke") {
+    testonly = true
+    sources = [
+      "command_registry_smoke.mm",
+      "shortcut_menus_mac.h",
+      "//chrome/browser/global_keyboard_shortcuts_mac.mm",
+      "//chrome/browser/ui/cocoa/accelerators_cocoa.mm",
+      "//chrome/browser/ui/cocoa/accelerators_cocoa.h",
+      "//chrome/browser/ui/cocoa/main_menu_builder.mm",
+      "//chrome/browser/ui/cocoa/main_menu_builder.h",
+    ]
+    deps = [
+      ":config_core",
+      ":default_keys",
+      ":shortcut_prefs",
+      ":sidebar_commands",
+      "//base",
+      "//build:branding_buildflags",
+      "//chrome/app:branded_strings",
+      "//chrome/app:command_ids",
+      "//chrome/app:generated_resources",
+      "//chrome/browser:global_keyboard_shortcuts_mac",
+      "//chrome/browser/ui:accelerator_table",
+      "//components/prefs",
+      "//components/prefs:test_support",
+      "//components/strings:components_strings",
+      "//printing/buildflags",
+      "//ui/base",
+      "//ui/events:events_base",
+      "//ui/events",
+      "//ui/strings:ui_strings",
+
+      # What the headers of the menu builder name (profiles, sessions, features).
+      "//chrome/common:buildflags",
+      "//components/safe_browsing:buildflags",
+      "//components/sessions",
+      "//content/public/browser",
+      "//device/vr/buildflags",
+      "//extensions/buildflags",
+      "//media:media_buildflags",
+      "//pdf:buildflags",
+      "//services/screen_ai/buildflags",
+      "//ui/base:buildflags",
+    ]
+    frameworks = [ "Cocoa.framework" ]
+  }
+}
+
+source_set("core") {
+  deps = [ ":themes", ":workspace_registry", "//third_party/boringssl" ]
+  sources = [
+    "browser_import.cc",
+    "browser_import_decode.cc",
+    "chromium_session_import.cc",
+    "chromium_session_import.h",
+    "imported_state.cc",
+    "imported_state.h",
+    "other_device_file_policy.h",
+    "import_persistence.cc",
+    "import_persistence.h",
+    "import_review.cc",
+    "import_review.h",
+    "browser_import_files.cc",
+    "browser_import_files.h",
+    "browser_import.h",
+    "import_sources.h",
+    "import_keychain.h",
+    "login_import.cc",
+    "login_import.h",
+    "source_safe_storage.cc",
+    "source_safe_storage.h",
+    "sidebar_header_policy.h",
+    "moz_lz4.cc",
+    "moz_lz4.h",
+    "arc_import.cc",
+    "arc_import.h",
+    "extension_import_plan.cc",
+    "extension_import_plan.h",
+    "native/core/arc_import_impl.h",
+    "native/core/arc_import_result.h",
+    "native/core/model.cc",
+    "native/core/model.h",
+    "pin_state.h",
+    "crash_recovery.cc",
+    "crash_recovery.h",
+  ]
+  if (is_mac) {
+    sources += [ "source_safe_storage_mac.mm" ]
+  }
+  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//crypto" ]
+  include_dirs = [ "." ]
+}
+
+executable("pin_state_smoke") {
+  testonly = true
+  sources = [ "pin_state_smoke.cc" ]
+  deps = [ ":core" ]
+  include_dirs = [ "." ]
+}
+
+# Fail-closed policy for the browser's own requests to Google (PR 7); linked
+# into the network service.
+source_set("request_policy") {
+  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h" ]
+  public_deps = [ "//base" ]
+  deps = [ "//net", "//url" ]
+}
+executable("request_policy_smoke") {
+  testonly = true
+  sources = [ "request_policy_smoke.cc" ]
+  deps = [ ":request_policy", "//base", "//url" ]
+}
+executable("native_messaging_smoke") {
+  testonly = true
+  sources = [ "native_messaging_dirs.h", "native_messaging_smoke.cc" ]
+  deps = [ "//base" ]
+}
+# Which keychain item holds a directory's Safe Storage key (port plan PR 3).
+source_set("keychain_namespace") {
+  sources = [ "keychain_namespace.cc", "keychain_namespace.h" ]
+  deps = [ "//base" ]
+}
+# Reading the directory for it (POSIX); the decision itself stays pure.
+source_set("keychain_files") {
+  sources = [ "keychain_files.cc", "keychain_files.h" ]
+  public_deps = [ ":keychain_namespace" ]
+  deps = [ "//base" ]
+}
+if (is_mac) {
+  source_set("keychain_startup") {
+    sources = [ "keychain_startup.h", "keychain_startup_mac.mm" ]
+    deps = [
+      ":keychain_files",
+      ":keychain_namespace",
+      "//base",
+      "//chrome/common:chrome_features",
+      "//chrome/common:constants",
+      "//components/os_crypt/common:keychain_password_mac",
+      "//components/os_crypt/common:switches",
+      "//components/prefs",
+    ]
+    frameworks = [ "AppKit.framework" ]
+  }
+}
+executable("keychain_namespace_smoke") {
+  testonly = true
+  sources = [ "keychain_namespace_smoke.cc" ]
+  deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
+}
+# Snapshots on the desktop: the pure rules (addresses, refusals, space, the index).
+executable("snapshot_policy_smoke") {
+  testonly = true
+  sources = [ "snapshot_policy.h", "snapshot_policy_smoke.cc" ]
+  deps = [ "//base", "//url" ]
+}
+# Archived tabs are kept for 60 days (issue #345): the age rule and the pages an import brought. Pure, no Chromium types.
+executable("archive_expiry_smoke") {
+  testonly = true
+  sources = [ "archive_expiry_policy.h", "archive_expiry_smoke.cc" ]
+}
+# A snapshot file nothing uses goes 30 days after nothing used it (issue #345): the watching rule, its note and the viewer addresses that count as use. Pure, no Chromium types.
+executable("snapshot_cleanup_smoke") {
+  testonly = true
+  sources = [ "archive_expiry_policy.h", "snapshot_cleanup_policy.h", "snapshot_cleanup_smoke.cc" ]
+}
+# Snapshots of PDFs (docs/page-snapshots.md, section 3.4). The reader parses untrusted bytes with PDFium, so only its sandboxed service (registered in
+# chrome/utility) and its smoke link it; the browser asks the service through the mojom.
+mojom("snapshot_pdf_mojom") {
+  sources = [ "snapshot_pdf.mojom" ]
+  deps = [ "//mojo/public/mojom/base", "//sandbox/policy/mojom", "//skia/public/mojom" ]
+}
+# PDFium's own C++ helpers (public/cpp) include from its root, as //pdf's do.
+config("pdfium_includes") {
+  include_dirs = [ "//third_party/pdfium" ]
+}
+source_set("snapshot_pdf_reader") {
+  sources = [ "snapshot_pdf_reader.cc", "snapshot_pdf_reader.h" ]
+  configs += [ ":pdfium_includes" ]
+  public_deps = [ "//base", "//skia" ]
+  deps = [ "//third_party/pdfium", "//url" ]
+  visibility = [ ":snapshot_pdf_service", ":snapshot_pdf_smoke" ]
+}
+source_set("snapshot_pdf_service") {
+  sources = [ "snapshot_pdf_service.cc", "snapshot_pdf_service.h" ]
+  deps = [ ":snapshot_pdf_reader" ]
+  public_deps = [ ":snapshot_pdf_mojom", "//mojo/public/cpp/bindings" ]
+}
+executable("snapshot_pdf_smoke") {
+  testonly = true
+  sources = [ "snapshot_pdf_smoke.cc" ]
+  configs += [ ":pdfium_includes" ]
+  deps = [ ":snapshot_core", ":snapshot_pdf_reader", "//base", "//skia", "//third_party/pdfium" ]
+}
+executable("sidebar_policy_smoke") {
+  testonly = true
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "sidebar_policy_smoke.cc" ]
+  deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
+           "//ui/gfx/geometry", "//url" ]
+}
+
+# Crescent Cloud device sign-in: pure rules and the sealed session file. The
+# network side (cloud_account.cc) is compiled into
+# //chrome/browser/ui/views/frame:browser_view.
+source_set("cloud_account_policy") {
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h" ]
+  public_deps = [ "//base", "//crypto", "//url" ]
+}
+source_set("cloud_session_store") {
+  sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
+  public_deps = [ "//base" ]
+  deps = [ "//components/os_crypt/async/common" ]
+}
+executable("cloud_account_smoke") {
+  testonly = true
+  sources = [ "cloud_account_smoke.cc" ]
+  deps = [
+    ":cloud_account_policy",
+    ":cloud_session_store",
+    "//base",
+    "//components/os_crypt/async/browser:test_support",
+    "//crypto",
+    "//components/os_crypt/async/common",
+    "//url",
+  ]
+}
+# The Archive's record of a split view of two to four pages, through the
+# patched closed-tab history.
+executable("archive_record_smoke") {
+  testonly = true
+  sources = [ "archive_expiry_history.h", "archive_expiry_policy.h", "archive_keys.h", "archive_record_smoke.cc", "split_layout.h", "split_rejoin.h" ]
+  deps = [
+    "//base",
+    "//base/test:test_support",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/browser:test_support",
+    "//components/sessions",
+    "//components/split_tabs",
+    "//components/strings:components_strings",
+    "//components/tab_groups",
+    "//ui/base",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+# ... and through many orders of what closes a page, keeps it and brings it
+# back.
+executable("archive_sequence_smoke") {
+  testonly = true
+  sources = [ "archive_keys.h", "archive_policy.h", "archive_sequence_smoke.cc", "split_layout.h", "split_row.h" ]
+  deps = [
+    "//base",
+    "//base:i18n",
+    "//base/test:test_support",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/browser:test_support",
+    "//components/sessions",
+    "//components/strings:components_strings",
+    "//components/split_tabs",
+    "//components/tab_groups",
+    "//ui/base",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+executable("residency_smoke") {
+  testonly = true
+  sources = [ "residency_policy.h", "residency_smoke.cc" ]
+  deps = [ "//base" ]
+}
+executable("keyboard_policy_smoke") {
+  testonly = true
+  sources = [ "keyboard_policy_smoke.cc", "notice_policy.h", "use_both_policy.h" ]
+  deps = [ "//base" ]
+}
+
+executable("sidebar_header_smoke") {
+  testonly = true
+  sources = [ "sidebar_header_smoke.cc" ]
+  deps = [ ":core" ]
+}
+
+executable("extension_import_smoke") {
+  testonly = true
+  sources = [ "extension_import_smoke.cc" ]
+  deps = [ ":core" ]
+  include_dirs = [ "." ]
+}
+
+executable("import_smoke") {
+  testonly = true
+  sources = [ "import_smoke.cc" ]
+  deps = [ ":core" ]
+  include_dirs = [ "." ]
+}
+
+source_set("link_copy") {
+  public = [ "link_copy.h" ]
+  public_deps = [ "//base", "//url" ]
+}
+executable("link_copy_smoke") {
+  testonly = true
+  sources = [ "link_copy_smoke.cc" ]
+  deps = [ ":link_copy", "//components/shared_highlighting/core/common" ]
+}
+
+source_set("workspace_registry") {
+  public = [ "workspace_registry.h", "workspace_selection.h", "folder_registry.h", "folder_preview_policy.h" ]
+  public_deps = [ "//base", "//base:i18n", "//components/prefs" ]
+}
+# Prism tokens and the per-Profile colour mode. Header-only and Skia-free so
+# preference registration can include it.
+source_set("appearance") {
+  public = [ "appearance.h" ]
+  public_deps = [ "//components/prefs" ]
+}
+# Whole-window themes: per-Profile settings, the theme catalog and resolved
+# tokens. Skia-free like :appearance, and reads no file (:theme_files does).
+source_set("themes") {
+  public = [ "themes.h" ]
+  sources = [ "themes.cc" ]
+  public_deps = [ ":appearance", ":config_core", "//base", "//components/prefs" ]
+  deps = [ "//base:i18n" ]
+}
+source_set("read_regular_file") {
+  sources = [ "read_regular_file.cc", "read_regular_file.h" ]
+  public_deps = [ "//base" ]
+}
+# The shipped themes (defaults/themes/<id>/crescent.toml, issue #281) read into the catalog.
+source_set("theme_files") {
+  sources = [ "theme_files.cc", "theme_files.h" ]
+  public_deps = [ ":config_core", ":themes", "//base" ]
+  deps = [ ":read_regular_file" ]
+}
+# Crescent's colour mixer, appended to Chromium's (chrome_color_mixers.cc).
+source_set("theme_mixer") {
+  public = [ "theme_mixer.h" ]
+  sources = [ "theme_mixer.cc" ]
+  public_deps = [ ":themes" ]
+  deps = [ "//base", "//chrome/browser/ui/color:color_headers", "//skia", "//ui/color" ]
+}
+# Test-only: loads the shipped themes from the staged source tree, as the browser does from its app.
+source_set("theme_test_support") {
+  testonly = true
+  sources = [ "theme_test_support.h" ]
+  public_deps = [ ":theme_files", "//base" ]
+}
+executable("theme_smoke") {
+  testonly = true
+  sources = [ "look_history.h", "page_frame.h", "tab_appearance.h", "theme_slots.h", "theme_smoke.cc" ]
+  deps = [ ":theme_mixer", ":theme_test_support", ":workspace_registry", "//base", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color", "//ui/gfx" ]
+}
+# The built-in themes read from files give exactly what the constexpr tables gave, and a damaged install still works.
+executable("theme_files_smoke") {
+  testonly = true
+  sources = [ "theme_files_smoke.cc", "theme_oracle.h", "theme_oracle_values.h" ]
+  deps = [ ":config_service", ":theme_files", ":theme_test_support", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+# A person's own theme folders: what is read at startup, what each draws, and what happens where one is missing.
+executable("user_themes_smoke") {
+  testonly = true
+  sources = [ "look_history.h", "onboarding_spaces.h", "user_themes_smoke.cc" ]
+  deps = [ ":config_service", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color" ]
+}
+# Three colours, palette themes and Save as theme.
+executable("theme_save_smoke") {
+  testonly = true
+  sources = [ "look_history.h", "onboarding_spaces.h", "theme_save.h", "theme_save_smoke.cc" ]
+  deps = [ ":config_service", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+# Live theme reload and Follow Omarchy: the browser's own start and watchers over temporary folders.
+executable("theme_live_smoke") {
+  testonly = true
+  sources = [ "look_history.h", "theme_choices.h", "theme_live_smoke.cc", "theme_save.h" ]
+  deps = [ ":config_service", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
+}
+# Native Prism logo mesh and faceted surface painters.
+source_set("prism") {
+  public = [ "prism_mark.h" ]
+  sources = [ "prism_mark.cc" ]
+  public_deps = [ ":appearance", "//skia", "//ui/gfx" ]
+  deps = [ "//base", "//cc/paint" ]
+}
+source_set("workspace_prefs") {
+  sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
+  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h" ]
+  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+}
+
+# The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.
+source_set("default_keys") {
+  sources = [ "default_keys.cc" ]
+  public = [ "default_keys.h" ]
+  if (is_mac) {
+    sources += [ "default_keys_mac.mm" ]
+    frameworks = [ "Cocoa.framework" ]
+  }
+  public_deps = [ ":config_core", ":sidebar_commands", "//build:buildflag_header_h", "//ui/base", "//ui/events", "//ui/events:events_base" ]
+}
+
+source_set("shortcut_prefs") {
+  sources = [ "settings_shortcuts.cc" ]
+  public = [ "settings_shortcuts.h" ]
+  public_deps = [ ":config_core", ":default_keys", ":sidebar_commands", "//base", "//components/prefs", "//ui/base", "//ui/events" ]
+  deps = [ ":config_service" ]
+}
+
+# keybindings.toml applied (issue #282): lookup, live reload, the targets without a command number and Settings' choices above the file.
+executable("file_keybindings_smoke") {
+  testonly = true
+  sources = [ "file_keybindings_smoke.cc" ]
+  deps = [
+    ":config_service",
+    ":shortcut_prefs",
+    ":sidebar_commands",
+    "//base",
+    "//base:i18n",
+    "//base/test:test_support",
+    "//build:buildflag_header_h",
+    "//components/prefs",
+    "//components/prefs:test_support",
+    "//ui/base",
+    "//ui/events",
+  ]
+}
+
+source_set("settings_icons") {
+  public = [ "settings_icons.h" ]
+  sources = [ "settings_icons.cc" ]
+  public_deps = [ ":prism", ":workspace_prefs", "//ui/gfx" ]
+  deps = [ ":app_icon_resources", ":settings_brand_resources", "//base", "//cc/paint", "//skia", "//ui/gfx/codec" ]
+}
+executable("settings_icon_smoke") {
+  testonly = true
+  sources = [ "settings_icon_smoke.cc" ]
+  deps = [ ":app_icon_resources", ":prism", ":settings_icons", "//base", "//ui/gfx/codec" ]
+}
+executable("workspace_registry_smoke") {
+  testonly = true
+  sources = [ "workspace_registry_smoke.cc" ]
+  deps = [ ":theme_test_support", ":workspace_prefs", "//components/sessions" ]
+}
+
+executable("settings_actions_smoke") {
+  testonly = true
+  sources = [ "default_browser_policy.h", "import_review.h", "look_history.h", "onboarding_spaces.h", "profile_look.h", "settings_actions_smoke.cc", "theme_choices.h", "theme_save.h" ]
+  deps = [ ":config_service", ":theme_files", ":theme_test_support", ":workspace_prefs", ":shortcut_prefs", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
+}
+
+source_set("command_bar_rank") {
+  public = [ "command_bar_placement.h", "command_bar_rank.h", "command_bar_scope.h" ]
+  public_deps = [ "//base", "//base:i18n", "//ui/gfx/geometry", "//url" ]
+}
+executable("command_bar_placement_smoke") {
+  testonly = true
+  sources = [ "command_bar_placement_smoke.cc" ]
+  deps = [ ":command_bar_rank" ]
+}
+executable("command_bar_smoke") {
+  testonly = true
+  sources = [ "command_bar_smoke.cc" ]
+  deps = [ ":command_bar_rank" ]
+}
+
+executable("browser_import_smoke") {
+  testonly = true
+  sources = [ "browser_import_smoke.cc", "import_default_policy.h", "other_device_file_policy.h" ]
+  deps = [ ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
+}
+
+# Real Mojo quarantine reply lifetime regression, without the full test suite.
+executable("quarantine_lifecycle_smoke") {
+  testonly = true
+  sources = [ "quarantine_lifecycle_smoke.cc" ]
+  deps = [
+    "//base",
+    "//components/services/quarantine:quarantine",
+    "//mojo/core/embedder",
+    "//mojo/public/cpp/bindings",
+    "//url",
+  ]
+}
+
+# ---- The sync core and the command layer (issues #64, #69) ----
+# The same C++20 sources CMake and the iOS package build, staged by tools/stage-chromium.py into native/core/sync and native/core/command. They report refusals
+# by throwing ProtocolError inside the core and catching it at the C boundary (crescent_sync.h), so these targets compile with exceptions on (Chromium's libc++ is
+# built with them); no Chromium frame sits between a throw and its catch. Chromium's style plugins and extra warnings are for Chromium's own code; these targets keep the warning level the CMake build holds.
+template("portable_cpp") {
+  target(invoker.kind, target_name) {
+    forward_variables_from(invoker, "*", [ "kind" ])
+    configs -= [
+      "//build/config/clang:extra_warnings",
+      "//build/config/clang:find_bad_constructs",
+      "//build/config/clang:unsafe_buffers",
+      "//build/config/compiler:chromium_code",
+      "//build/config/compiler:no_exceptions",
+    ]
+    configs += [ "//build/config/compiler:no_chromium_code", "//build/config/compiler:exceptions", ":sync_include" ]
+  }
+}
+# The sources include "native/core/..." from the repository root, which is //crescent once staged. It is a system include directory so that Chromium's style plugin
+# and warnings, which are for Chromium's own code, stay quiet in the core's headers when Chromium-style files include them.
+#
+# A system directory has a cost: Chromium's toolchain compiles with -MMD, whose depfile leaves system headers out, so ninja recorded no dependency on
+# native/core/** headers and did not rebuild an object when one changed. PR #347 added a field to struct Node in model.h; objects built earlier kept the old
+# layout, were linked with new ones, and every Hub or joined client aborted in ~Node ("pointer being freed was not allocated"). clang's -sys-header-deps puts
+# system headers in the -MMD depfile (a second -MD is refused by -Werror as an unused argument); every target that gets this config, through its configs or
+# through public_configs, is tracked. Windows builds record headers through /showIncludes:user and are not covered by this yet.
+# Check on the build machine: "ninja -t deps obj/crescent/sync_core/apply.o" must list native/core/sync/model.h.
+config("sync_include") {
+  if (is_win) {
+    cflags = [ "/imsvc" + rebase_path("//crescent", root_build_dir) ]  # clang-cl's spelling of -isystem
+  } else {
+    cflags = [ "-isystem", rebase_path("//crescent", root_build_dir), "-Xclang", "-sys-header-deps" ]
+  }
+}
+# The library sources are the list in sources.txt (CMake and the iOS package read it too) and the desktop-only list in desktop_sources.txt; the headers are listed here.
+sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "" ])
+sync_library_sources += filter_exclude(read_file("native/core/sync/desktop_sources.txt", "list lines"), [ "#*", "" ])
+portable_cpp("sync_core") {
+  kind = "source_set"
+  sources = []
+  foreach(name, sync_library_sources) {
+    sources += [ "native/core/sync/$name" ]
+  }
+  sources += [
+    "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
+    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
+    "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
+    "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
+  ]
+  deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
+  if (is_mac) {
+    sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
+  }
+  public_configs = [ ":sync_include" ]
+}
+# The crescent_crypto table over BoringSSL (the file builds against OpenSSL 3 too; <openssl/base.h> says which).
+portable_cpp("sync_crypto") {
+  kind = "source_set"
+  sources = [ "native/core/sync/providers/openssl_crypto.cc", "native/core/sync/providers/openssl_crypto.h" ]
+  public_deps = [ ":sync_core" ]
+  deps = [ "//third_party/boringssl" ]
+}
+# A small blocking HTTP client and server over POSIX sockets, for the end-to-end test.
+if (is_posix) {
+  portable_cpp("sync_http") {
+    kind = "source_set"
+    testonly = true
+    sources = [ "native/core/sync/tools/http.cc", "native/core/sync/tools/http.h" ]
+    public_deps = [ ":sync_core" ]
+  }
+}
+
+# The browser's parts of the Hub host, in Chromium's own style: the store table on Chromium's SQLite, and the listener on Chromium's sockets.
+source_set("sync_sqlite_store") {
+  sources = [ "sync_sqlite_store.cc", "sync_sqlite_store.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+  deps = [ "//sql", "//third_party/sqlite" ]
+}
+# The pure parts of phone sync in Settings: what the Hub service's answers mean, the words for its refusals, the pairing code as a QR matrix.
+source_set("phone_sync_model") {
+  sources = [ "phone_sync_model.cc", "phone_sync_model.h", "device_names_policy.h", "phone_sync_qa.h" ]
+  public_deps = [ "//base" ]
+  deps = [ "//components/qr_code_generator" ]
+}
+executable("phone_sync_smoke") {
+  testonly = true
+  sources = [ "phone_sync_smoke.cc" ]
+  deps = [ ":phone_sync_model", "//base" ]
+}
+# What the browser has (a Profile's Spaces, folders and pins as plain values) as the publisher's snapshot; the reading of prefs and windows is phone_sync_collector.cc. other_computers_rules.cc
+# (the out-of-line members of the rules the "On your other computers" section needs) is here because the browser view and other_computers_smoke both depend on this set.
+source_set("phone_sync_collect") {
+  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h" ]
+  deps = [ ":onboarding_public" ]
+  public_deps = [ ":sync_core", "//base" ]
+}
+executable("phone_sync_collect_smoke") {
+  testonly = true
+  sources = [ "phone_sync_collect_smoke.cc" ]
+  deps = [ ":phone_sync_collect", "//base" ]
+}
+# Deleting a Profile: the pure rules (the typed name, the counts, the choice for Spaces, the send before the delete, the host's list of deleted Profiles).
+source_set("profile_delete_policy") {
+  sources = [ "profile_delete_policy.cc", "profile_delete_policy.h" ]
+  public_deps = [ "//base" ]
+  deps = [ "//third_party/icu" ]
+}
+# The declaration of the dialog that deletes a Profile (profile_delete_view.cc is compiled with the browser view), for the Chromium code that used to delete Profiles itself.
+source_set("profile_delete_public") {
+  sources = [ "profile_delete.h" ]
+  public_deps = [ "//base", "//ui/gfx" ]
+}
+executable("profile_delete_smoke") {
+  testonly = true
+  sources = [ "profile_delete_smoke.cc", "snapshot_policy.h" ]
+  deps = [ ":core", ":profile_delete_policy", "//base", "//base:i18n", "//url" ]
+}
+# Snooze over sync: the browser's collector and apply choices against the real publisher, the real apply planner and the core's Hub (docs/plans/all-snoozed-list.md).
+# Deleting a Profile through the host's path against the core's Hub: a stale snapshot of a moved Space, a deletion called off with no window, a Profile never sent.
+# A joined Mac's sync rules (mac_sync_policy.h, change_origin.h, the collector's limits): pure, with synthetic values.
+executable("mac_sync_smoke") {
+  testonly = true
+  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h" ]
+  deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
+}
+# Moving the Hub to another computer (issue #274): the two state machines, the preconditions, the words and the swap and demote steps (hub_move_policy.h), pure.
+executable("hub_move_smoke") {
+  testonly = true
+  sources = [ "hub_move_smoke.cc", "hub_move_policy.h", "mac_sync_policy.h", "held_folders.h", "hub_link_policy.h", "profile_node_name.h" ]
+  deps = [ ":sync_core", "//base" ]  # (hub_link_policy.h reads the record: crescent::sync::Published)
+}
+# The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
+executable("hub_link_smoke") {
+  testonly = true
+  sources = [ "hub_link_smoke.cc", "hub_link_policy.h", "held_folders.h", "mac_sync_policy.h", "profile_node_name.h" ]
+  deps = [ ":phone_sync_collect", ":profile_delete_policy", ":sync_core", "//base" ]
+}
+executable("phone_sync_delete_smoke") {
+  testonly = true
+  sources = [ "phone_sync_delete_smoke.cc" ]
+  deps = [ ":phone_sync_collect", ":profile_delete_policy", ":sync_crypto", ":sync_core", "//base" ]
+}
+# Blocking ads, trackers and cookie banners on the computer (docs/plans/content-blocking-desktop.md): the rules that need no browser, with a smoke.
+source_set("content_blocking_policy") {
+  public = [ "content_blocking_policy.h" ]
+  public_deps = [ "//base", "//url" ]
+}
+executable("content_blocking_smoke") {
+  testonly = true
+  sources = [ "content_blocking_smoke.cc" ]
+  deps = [ ":content_blocking_policy", "//base", "//base:i18n", "//net", "//url" ]
+}
+# The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
+source_set("content_blocking_prefs") {
+  public = [ "content_blocking_prefs.h" ]
+  public_deps = [ ":content_blocking_policy", "//base", "//components/pref_registry", "//components/prefs" ]
+}
+source_set("content_blocking_history") {
+  sources = [ "content_blocking_history.cc" ]
+  public = [ "content_blocking_history.h" ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":content_blocking_prefs",
+    "//components/history/core/browser",
+    "//components/user_prefs",
+    "//content/public/browser",
+  ]
+}
+
+source_set("content_blocking_mirror") {
+  sources = [ "content_blocking_mirror.cc" ]
+  public = [ "content_blocking_mirror.h" ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":content_blocking_prefs",
+    "//components/prefs",
+    "//components/user_prefs",
+    "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
+  ]
+}
+# ---- The config folder (issue #279): shipped defaults and the user's own files, never mixed ----
+# The portable half (native/core/config, tested by CMake on every OS) built into the browser, and its smoke.
+portable_cpp("config_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/config/command_registry.cc",
+    "native/core/config/command_registry.h",
+    "native/core/config/command_registry_table.h",
+    "native/core/config/commands_map.cc",
+    "native/core/config/commands_map.h",
+    "native/core/config/editor.cc",
+    "native/core/config/folder.cc",
+    "native/core/config/hooks.cc",
+    "native/core/config/hooks.h",
+    "native/core/config/internal.h",
+    "native/core/config/jsonc.cc",
+    "native/core/config/jsonc.h",
+    "native/core/config/keybindings_edit.cc",
+    "native/core/config/keybindings_edit.h",
+    "native/core/config/keybindings_map.cc",
+    "native/core/config/keybindings_map.h",
+    "native/core/config/layers.cc",
+    "native/core/config/links_map.cc",
+    "native/core/config/links_map.h",
+    "native/core/config/loader.h",
+    "native/core/config/migrations.cc",
+    "native/core/config/migrations.h",
+    "native/core/config/numeric.cc",
+    "native/core/config/parser.cc",
+    "native/core/config/reset.cc",
+    "native/core/config/reset.h",
+    "native/core/config/serialize.cc",
+    "native/core/config/settings_map.cc",
+    "native/core/config/settings_map.h",
+    "native/core/config/status.cc",
+    "native/core/config/theme_files.cc",
+    "native/core/config/theme_files.h",
+    "native/core/config/theme_palette.cc",
+    "native/core/config/theme_palette.h",
+    "native/core/config/theme_save.cc",
+    "native/core/config/theme_save.h",
+    "native/core/config/toml.h",
+    "native/core/config/value.cc",
+    "native/core/config/write.cc",
+  ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("config_core_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/config/test/config_test.cc" ]
+  deps = [ ":config_core" ]
+}
+portable_cpp("config_loader_core_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/config/test/loader_test.cc" ]
+  deps = [ ":config_core" ]
+}
+# The service: one per browser, files read off the UI thread, a watcher, config-status.json, the write path.
+# It also holds settings.toml's layer above every Profile's preferences (file_settings.*), which listens to the service.
+# Hooks (hooks/ in the config folder, hook_*.{h,cc}) are here too: the service lists them, the runner starts them.
+source_set("config_service") {
+  sources = [ "command_file_entries.cc", "command_file_entries.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "theme_save.h" ]
+  public_deps = [ ":command_bar_rank", ":config_core", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
+  deps = [ ":read_regular_file" ]
+  if (is_mac) {
+    frameworks = [ "CoreFoundation.framework" ]
+  }
+}
+executable("config_reset_smoke") {
+  testonly = true
+  sources = [ "config_reset_smoke.cc" ]
+  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+}
+executable("hooks_smoke") {
+  testonly = true
+  sources = [ "hooks_smoke.cc" ]
+  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+}
+executable("commands_file_smoke") {
+  testonly = true
+  sources = [ "commands_file_smoke.cc" ]
+  deps = [ ":config_service", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+executable("links_file_smoke") {
+  testonly = true
+  sources = [ "links_file_smoke.cc" ]
+  deps = [ ":config_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+executable("file_settings_smoke") {
+  testonly = true
+  sources = [ "file_settings_smoke.cc" ]
+  deps = [ ":theme_test_support", ":config_service", ":content_blocking_prefs", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+executable("config_service_smoke") {
+  testonly = true
+  sources = [ "config_service_smoke.cc" ]
+  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+}
+# The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
+# without it there are no example files and every theme is drawn as one that could not be read.
+# The built-in theme folders (issue #281). List every folder of defaults/themes here.
+crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
+if (is_mac) {
+  bundle_data("crescent_defaults") {
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/settings.toml" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
+    public_deps = [
+      ":crescent_default_hooks",
+      ":crescent_default_migrations",
+    ]
+    foreach(theme, crescent_shipped_themes) {
+      public_deps += [ ":crescent_default_theme_$theme" ]
+    }
+  }
+  foreach(theme, crescent_shipped_themes) {
+    bundle_data("crescent_default_theme_$theme") {
+      sources = [ "defaults/themes/$theme/crescent.toml" ]
+      outputs = [ "{{bundle_resources_dir}}/defaults/themes/$theme/{{source_file_part}}" ]
+    }
+  }
+  # Only a note on how hooks work: Crescent ships none.
+  bundle_data("crescent_default_hooks") {
+    sources = [ "defaults/hooks/README" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/hooks/{{source_file_part}}" ]
+  }
+  # Migrations of the person's config files (native/core/config/migrations.h). List every <timestamp>-<name>.toml here.
+  bundle_data("crescent_default_migrations") {
+    sources = [ "defaults/migrations/README" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/migrations/{{source_file_part}}" ]
+  }
+}
+# The built-in extension's files, inside the app's resources folder as "crescent_blocking" (the browser loads it from there as a component extension).
+if (is_mac) {
+  bundle_data("crescent_blocking_extension") {
+    sources = [
+      "content_blocking/extension/LICENSE.txt",
+      "content_blocking/extension/NOTICE.txt",
+      "content_blocking/extension/content_script.js",
+      "content_blocking/extension/hiding-cookie-banners.json",
+      "content_blocking/extension/lists-manifest.json",
+      "content_blocking/extension/manifest.json",
+      "content_blocking/extension/rules-ads.json",
+      "content_blocking/extension/rules-cookie-banners.json",
+      "content_blocking/extension/rules-trackers.json",
+      "content_blocking/extension/service_worker.js",
+    ]
+    outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
+  }
+}
+# The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).
+executable("all_snoozed_smoke") {
+  testonly = true
+  sources = [ "all_snoozed_policy.h", "all_snoozed_smoke.cc", "all_snoozed_title.h", "settings_shortcut_catalog.h", "sidebar_keys.h", "snooze_policy.h", "space_switch_policy.h" ]
+  deps = [ ":sidebar_commands", "//base", "//base:i18n", "//third_party/icu" ]
+}
+# The Snoozed entry of the tab strip (tabs on top) and its card: when it is shown, its count and name, and when the card opens and closes (snoozed_tab_policy.h).
+executable("snoozed_tab_smoke") {
+  testonly = true
+  sources = [ "all_snoozed_policy.h", "all_snoozed_title.h", "snooze_policy.h", "snoozed_tab_policy.h", "snoozed_tab_smoke.cc" ]
+  deps = [ "//base", "//base:i18n", "//third_party/icu" ]
+}
+# Closing a window's last page and closing its empty state.
+executable("last_tab_smoke") {
+  testonly = true
+  sources = [ "last_tab_policy.h", "last_tab_smoke.cc" ]
+}
+# A saved tab group whose close stops: its note ends with the close, and a tab that stays keeps its own address (closing_groups.h).
+executable("closing_groups_smoke") {
+  testonly = true
+  sources = [ "closing_groups.h", "closing_groups_smoke.cc" ]
+  deps = [ "//base", "//url" ]
+}
+# What the start after an unclean exit restores of the last session, and the sync guard around it (crash_recovery.h): pure, with synthetic values.
+executable("crash_recovery_smoke") {
+  testonly = true
+  sources = [ "crash_recovery_smoke.cc" ]
+  deps = [ ":core" ]
+  include_dirs = [ "." ]
+}
+executable("phone_sync_snooze_smoke") {
+  testonly = true
+  sources = [ "phone_sync_snooze_smoke.cc" ]
+  deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
+}
+# "On your other computers" (the sidebar's section of the other devices' open tabs): what is shown, from the text of the Hub's tree, with the rules for members and silent devices
+# (other_computers_policy.h; the views, other_computers.cc, are compiled with the browser view).
+executable("other_computers_smoke") {
+  testonly = true
+  sources = [ "other_computers_smoke.cc", "other_computers_policy.h", "url_display.h" ]
+  deps = [ ":phone_sync_collect", ":sync_core", "//base", "//base:i18n", "//url" ]
+}
+# Which peers the Hub serves and which addresses go into a pairing code.
+source_set("sync_network") {
+  sources = [ "sync_network.cc", "sync_network.h" ]
+  public_deps = [ "//base", "//net" ]
+}
+executable("sync_network_smoke") {
+  testonly = true
+  sources = [ "sync_network_smoke.cc" ]
+  deps = [ ":sync_network", "//base" ]
+}
+# The optional "reach your Hub away from home" route: providers, this Mac's own VPN address, typed-address checks, row statuses, the Wi-Fi name rule.
+source_set("vpn_route") {
+  sources = [ "vpn_route.cc", "vpn_route.h" ]
+  public_deps = [ ":sync_network", "//base", "//net" ]
+}
+executable("vpn_route_smoke") {
+  testonly = true
+  sources = [ "vpn_route_smoke.cc" ]
+  deps = [ ":vpn_route", "//base" ]
+}
+# A joined Mac finds its Hub again on the local network by itself (issue #377): when to look, the back-off, which Bonjour services are worth a connection (hub_rediscovery_policy.h), pure.
+# (hub_rediscovery.cc, the controller, is compiled with the browser: chromium/patches/0010-desktop-hub-client.patch.)
+executable("hub_rediscovery_smoke") {
+  testonly = true
+  sources = [ "hub_rediscovery_policy.h", "hub_rediscovery_smoke.cc" ]
+  deps = [ "//base" ]
+}
+# The Hub's Bonjour advertisement and a joined Mac's browse for it (macOS: dns_sd); a stub elsewhere.
+source_set("sync_bonjour") {
+  sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
+  public_deps = [ "//base" ]
+}
+if (is_mac) {
+  executable("sync_bonjour_smoke") {
+    testonly = true
+    sources = [ "sync_bonjour_smoke.cc" ]
+    deps = [ ":sync_bonjour", "//base" ]
+  }
+}
+source_set("sync_http_host") {
+  sources = [ "sync_http_host.cc", "sync_http_host.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+  deps = [ "//net", "//net/traffic_annotation" ]
+}
+source_set("sync_sealed_store") {
+  sources = [ "sync_sealed_store.cc", "sync_sealed_store.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+  deps = [ "//components/os_crypt/async/common" ]
+}
+# The Hub host's service: the core's DesktopHub on SQLite files with the keys sealed by OSCrypt, served by the listener.
+source_set("sync_hub_service") {
+  sources = [ "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
+  public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
+  deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+}
+if (is_mac) {
+  portable_cpp("sync_replica_service") {
+    kind = "source_set"
+    sources = [ "sync_hub_keys.h", "sync_replica_service.cc", "sync_replica_service.h" ]
+    public_deps = [ "//base" ]
+    deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  }
+}
+portable_cpp("command_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/command/command.cc", "native/core/command/command.h", "native/core/command/inverse.cc", "native/core/command/inverse.h",
+    "native/core/command/layer.cc", "native/core/command/layer.h", "native/core/command/policy.cc", "native/core/command/policy.h",
+  ]
+  public_deps = [ ":sync_core" ]
+}
+
+# The tests of the portable code, built with Chromium's compiler, libc++ and BoringSSL. Run them with tools/chromium-sync-core-smoke.py.
+# header_test.c and header_test.cc share an object file name, so the C file is a target of its own.
+portable_cpp("sync_header_c") {
+  kind = "source_set"
+  testonly = true
+  sources = [ "native/core/sync/header_test.c" ]
+  deps = [ ":sync_core" ]
+}
+portable_cpp("sync_header_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/header_test.cc" ]
+  deps = [ ":sync_core", ":sync_header_c" ]
+}
+portable_cpp("sync_vectors_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/vectors_test.cc", "native/core/sync/test/vectors_more.cc", "native/core/sync/test/vectors_more.h" ]
+  deps = [ ":sync_crypto" ]
+}
+portable_cpp("sync_core_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/core_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+portable_cpp("sync_desktop_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/desktop_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+portable_cpp("sync_publisher_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/publisher_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+portable_cpp("sync_apply_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/apply_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# The reducer's observer reports every change of a node (model.h: ApplyObserver).
+portable_cpp("sync_observer_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/observer_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# Theme records and the theme sync plan (SPEC 6.11).
+portable_cpp("sync_theme_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/theme_sync_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# Site icon records and the icon sync plan (SPEC 6.12).
+portable_cpp("sync_icon_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/icon_sync_test.cc", "native/core/sync/test/icon_test_support.h" ]
+  deps = [ ":sync_crypto" ]
+}
+# Theme sync in the browser (issue #281): the host that runs the plan, and the theme folders it reads, writes and keeps copies of.
+source_set("theme_sync_host") {
+  sources = [ "theme_sync_files.cc", "theme_sync_files.h", "theme_sync_host.cc", "theme_sync_host.h" ]
+  public_deps = [ ":sync_core", ":theme_files", "//base" ]
+  deps = [ ":read_regular_file", ":sync_crypto" ]
+}
+# The synthetic icon address of site icon sync on Chromium's own icon store, with a real history database (docs/plans/sync-favicons.md section 8 item 6).
+executable("site_icon_store_smoke") {
+  testonly = true
+  sources = [ "site_icon_store_smoke.cc", "site_icon_sync_policy.h" ]
+  deps = [
+    ":phone_sync_collect",
+    ":sync_core",
+    "//base",
+    "//base/test:test_support",
+    "//components/favicon/core",
+    "//components/favicon/core:history_implementation",
+    "//components/favicon_base",
+    "//components/history/core/browser",
+    "//components/history/core/test",
+    "//skia",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/gfx/codec",
+    "//url",
+  ]
+}
+executable("theme_sync_smoke") {
+  testonly = true
+  sources = [ "theme_sync_smoke.cc" ]
+  deps = [ ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
+}
+portable_cpp("sync_link_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/link_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# Two desktops and a phone around one Hub, with random edits, outages and restarts (docs/design/mac-to-mac-sync.md).
+portable_cpp("sync_two_desktop_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/two_desktop_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# Moving the Hub from one computer to another (docs/design/hub-switch.md): the real calls, the Hub as oracle.
+portable_cpp("sync_hub_move_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hub_move_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+portable_cpp("sync_capi_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/capi_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+if (is_posix) {
+  portable_cpp("sync_e2e_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/e2e_test.cc", "native/core/sync/test/e2e_host.h" ]
+    deps = [ ":sync_crypto", ":sync_http" ]
+  }
+}
+# Snapshots (docs/page-snapshots.md, native/core/snapshot/README.md): the writer of Crescent Snapshot HTML. The desktop encodes with Skia's libwebp; the
+# core's webp.cc and C interface are the phone's and CMake's.
+portable_cpp("snapshot_core") {
+  kind = "source_set"
+  sources = [ "native/core/snapshot/snapshot.cc", "native/core/snapshot/snapshot.h", "native/core/snapshot/webp.h" ]
+  public_deps = [ ":sync_core" ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("snapshot_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/snapshot/test/snapshot_test.cc" ]
+  deps = [ ":snapshot_core" ]
+}
+portable_cpp("command_layer_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/command/test/command_test.cc" ]
+  deps = [ ":command_core" ]
+}
+if (is_posix) {
+  executable("sync_http_host_smoke") {
+    testonly = true
+    sources = [ "sync_http_host_smoke.cc" ]
+    deps = [ ":sync_http_host", "//base" ]
+  }
+}
+executable("sync_sealed_store_smoke") {
+  testonly = true
+  sources = [ "sync_sealed_store_smoke.cc" ]
+  deps = [
+    ":sync_crypto",
+    ":sync_sealed_store",
+    ":sync_sqlite_store",
+    "//base",
+    "//components/os_crypt/async/browser:test_support",
+    "//components/os_crypt/async/common",
+  ]
+}
+if (is_posix) {
+  # The service with a fake phone over real sockets; exceptions on like the other smokes that call the core directly.
+  portable_cpp("sync_hub_service_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "sync_hub_service_smoke.cc" ]
+    deps = [
+      ":sync_crypto",
+      ":sync_hub_service",
+      ":sync_http",
+      ":sync_sealed_store",
+      ":sync_sqlite_store",
+      "//base",
+      "//components/os_crypt/async/browser:test_support",
+      "//components/os_crypt/async/common",
+    ]
+  }
+}
+if (is_posix) {
+  executable("sync_store_smoke") {
+    testonly = true
+    sources = [ "sync_store_smoke.cc" ]
+    deps = [ ":sync_sqlite_store", "//base" ]
+  }
+}
+if (is_mac) {
+  portable_cpp("sync_desktop_replica_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/desktop_replica_test.cc", "sync_e2e_host.h" ]
+    defines = [ "CRESCENT_E2E_HOST=\"crescent/sync_e2e_host.h\"" ]
+    deps = [ ":sync_crypto", ":sync_http_host", ":sync_sqlite_store", "//base" ]
+  }
+}
+# The same end-to-end scenarios as sync_e2e_smoke, with the desktop on the browser's own parts: SQLite files and SyncHttpHost.
+if (is_posix) {
+  portable_cpp("sync_host_e2e_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/e2e_test.cc", "native/core/sync/test/e2e_host.h", "sync_e2e_host.h" ]
+    defines = [ "CRESCENT_E2E_HOST=\"crescent/sync_e2e_host.h\"" ]
+    deps = [ ":sync_crypto", ":sync_http", ":sync_http_host", ":sync_sqlite_store", "//base" ]
+  }
+}
+group("sync_core_smokes") {
+  testonly = true
+  deps = [
+    ":command_layer_smoke",
+    ":config_core_smoke",
+    ":config_loader_core_smoke",
+    ":snapshot_smoke",
+    ":sync_hub_service",
+    ":sync_sealed_store_smoke",
+    ":sync_capi_smoke",
+    ":sync_core_smoke",
+    ":sync_desktop_smoke",
+    ":sync_publisher_smoke",
+    ":sync_apply_smoke",
+    ":sync_link_smoke",
+    ":sync_two_desktop_smoke",
+    ":sync_observer_smoke",
+    ":sync_theme_smoke",
+    ":sync_icon_smoke",
+    ":theme_sync_smoke",
+    ":site_icon_store_smoke",
+    ":sync_hub_move_smoke",
+    ":hub_move_smoke",
+    ":hub_link_smoke",
+    ":hub_rediscovery_smoke",
+    ":mac_sync_smoke",
+    ":phone_sync_smoke",
+    ":phone_sync_collect_smoke",
+    ":phone_sync_snooze_smoke",
+    ":other_computers_smoke",
+    ":phone_sync_delete_smoke",
+    ":profile_delete_smoke",
+    ":content_blocking_smoke",
+    ":sync_header_smoke",
+    ":sync_network_smoke",
+    ":vpn_route_smoke",
+    ":sync_vectors_smoke",
+  ]
+  if (is_mac) {
+    deps += [
+      ":sync_bonjour_smoke",  # needs the system's mDNS responder and /usr/bin/dns-sd
+      ":sync_desktop_replica_smoke",
+    ]
+  }
+  if (is_posix) {
+    # These use POSIX sockets, fork and files directly, like the CMake build, which skips them on Windows.
+    deps += [
+      ":sync_hub_service_smoke",
+      ":sync_e2e_smoke",
+      ":sync_host_e2e_smoke",
+      ":sync_http_host_smoke",
+      ":sync_store_smoke",
+    ]
+  }
+}

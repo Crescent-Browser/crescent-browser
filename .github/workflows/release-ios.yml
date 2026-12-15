@@ -1,0 +1,171 @@
+name: Release the iPhone app
+run-name: ${{ github.event_name == 'push' && format('Tag {0}', github.ref_name) || format('Test build of {0}', github.ref_name) }}
+# Crescent Mobile for iOS, from an ios-v* tag to TestFlight (docs/releases.md, "iOS releases"):
+#
+#   source    checks the tag (ios-vMAJOR.MINOR.PATCH, optionally -beta.N or -rc.N), that its commit is on main, and the
+#             version and build number (tools/release/ios_release.py check). Nothing is built before it passes.
+#   archive   an unsigned Release archive of that commit, then an ad hoc signature that carries the entitlements. It uses
+#             no secret and no account, so it is also what a manual run does.
+#   publish   tag pushes only, and only after a reviewer approves the ios-release environment: Xcode's export with
+#             cloud-managed Apple Distribution signing (an App Store Connect API key, no certificate in GitHub), a check of
+#             the signed IPA, Apple's validation, and the upload to App Store Connect. The build then shows up in TestFlight.
+#
+# Start a release by pushing the tag; nothing else starts it. Run manually ("Run workflow", any branch) it is a test build:
+# the first two jobs only, with no secret, and nothing is signed or uploaded. This workflow never submits the build for
+# App Review and never releases it: that is a separate step in App Store Connect.
+on:
+  push:
+    tags:
+      - 'ios-v*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source:
+    name: Check the run
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+      build: ${{ steps.source.outputs.build }}
+      release: ${{ steps.source.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: source
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          # The build number is the run number: it only grows, and App Store Connect needs that. A re-run of a failed
+          # run keeps it, which is right when nothing was uploaded and unneeded when something was.
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: python3 tools/release/ios_release.py check
+
+  archive:
+    name: Archive (unsigned)
+    needs: source
+    # The iPhone app needs Xcode 27; GitHub's macos-26 images stop at Xcode 26.6 (docs/releases.md).
+    runs-on: ${{ vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      # The project file is generated (ios/project.yml), so XcodeGen is needed; pinned by its SHA-256, which GitHub lists
+      # for the release asset.
+      - name: Install XcodeGen
+        env:
+          XCODEGEN_VERSION: '2.48.0'
+          XCODEGEN_SHA256: 620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892
+        run: |
+          set -euo pipefail
+          curl -sSL --fail --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-release"
+          bin="$(find "$RUNNER_TEMP/xcodegen-release" -type f -name xcodegen -perm -u+x | head -n 1)"
+          test -n "$bin"
+          "$bin" --version | grep -qx "Version: $XCODEGEN_VERSION"
+          dirname "$bin" >> "$GITHUB_PATH"
+      - name: Archive
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          BUILD_NUMBER: ${{ needs.source.outputs.build }}
+        run: python3 tools/release/ios_release.py archive --version "$VERSION" --build "$BUILD_NUMBER" --output "$RUNNER_TEMP/ios"
+      - name: Pack the archive
+        if: needs.source.outputs.release == 'true'
+        run: tar -C "$RUNNER_TEMP/ios" -cf "$RUNNER_TEMP/Crescent.xcarchive.tar" Crescent.xcarchive
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.source.outputs.release == 'true'
+        with:
+          name: ios-archive
+          path: ${{ runner.temp }}/Crescent.xcarchive.tar
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Sign and upload to TestFlight
+    needs: [source, archive]
+    if: needs.source.outputs.release == 'true'
+    runs-on: ${{ vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
+    # The App Store Connect API key lives only in this environment; give it required reviewers and limit it to ios-v* tags
+    # (docs/releases.md). The approval is the go-ahead for the upload.
+    environment: ios-release
+    timeout-minutes: 60
+    steps:
+      - name: Name the key and export folders
+        run: |
+          echo "API_PRIVATE_KEYS_DIR=$RUNNER_TEMP/asc-keys" >> "$GITHUB_ENV"
+          echo "EXPORT=$RUNNER_TEMP/ios-export" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ios-archive
+          path: archive-input
+      - name: Unpack the archive
+        run: tar -xf archive-input/Crescent.xcarchive.tar -C "$RUNNER_TEMP"
+      - name: Write the App Store Connect API key
+        env:
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          for name in KEY_P8 KEY_ID ISSUER_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Add ASC_KEY_P8, ASC_KEY_ID and ASC_ISSUER_ID to the ios-release environment (docs/releases.md)."
+              exit 1
+            fi
+          done
+          umask 077
+          mkdir -p "$API_PRIVATE_KEYS_DIR"
+          printf '%s\n' "$KEY_P8" > "$API_PRIVATE_KEYS_DIR/AuthKey_${KEY_ID}.p8"
+      - name: Export with Apple Distribution signing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 tools/release/ios_release.py export --archive "$RUNNER_TEMP/Crescent.xcarchive" --output "$EXPORT/ipa"
+      - name: Check the signed IPA
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          BUILD_NUMBER: ${{ needs.source.outputs.build }}
+        run: python3 tools/release/ios_release.py check-ipa --ipa "$EXPORT/ipa/Crescent.ipa" --version "$VERSION" --build "$BUILD_NUMBER"
+      - name: Validate and upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 tools/release/ios_release.py upload --ipa "$EXPORT/ipa/Crescent.ipa"
+      - name: Say what happens next
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.source.outputs.version }}
+          BUILD_NUMBER: ${{ needs.source.outputs.build }}
+          COMMIT: ${{ needs.source.outputs.commit }}
+        run: |
+          {
+            echo "### Crescent ${VERSION} (${BUILD_NUMBER}) uploaded from \`${TAG}\`"
+            echo
+            echo "Commit \`${COMMIT}\`. App Store Connect now processes the build (a few minutes)."
+            echo
+            echo "1. App Store Connect, Crescent, TestFlight: when the build shows, answer the export compliance question."
+            echo "2. Add it to a TestFlight group to test it."
+            echo "3. To release it: App Store Connect, the version page, choose this build, then Add for Review (App Review is not skipped)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$API_PRIVATE_KEYS_DIR"

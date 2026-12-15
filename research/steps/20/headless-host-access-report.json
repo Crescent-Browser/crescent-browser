@@ -1,0 +1,109 @@
+{
+  "captureTime": "2026-11-11 11:29:44.6806 +0800",
+  "procName": "Crescent Browser",
+  "procPath": "/Users/USER/Downloads/*/Crescent Browser.app/Contents/MacOS/Crescent Browser",
+  "exception": {
+    "codes": "0x0000000000000000, 0x0000000000000000",
+    "rawCodes": [
+      0,
+      0
+    ],
+    "type": "EXC_CRASH",
+    "signal": "SIGABRT"
+  },
+  "termination": {
+    "flags": 0,
+    "code": 6,
+    "namespace": "SIGNAL",
+    "indicator": "Abort trap: 6",
+    "byProc": "Crescent Browser",
+    "byPid": 33943
+  },
+  "asi": {
+    "libsystem_c.dylib": [
+      "abort() called"
+    ]
+  },
+  "faultingThread": 0,
+  "faultingFrames": [
+    {
+      "symbol": "__pthread_kill",
+      "symbolLocation": 8,
+      "imageIndex": 513,
+      "imageOffset": 37688
+    },
+    {
+      "symbol": "pthread_kill",
+      "symbolLocation": 276,
+      "imageIndex": 514,
+      "imageOffset": 26396
+    },
+    {
+      "symbol": "abort",
+      "symbolLocation": 148,
+      "imageIndex": 515,
+      "imageOffset": 501056
+    },
+    {
+      "symbol": "___RegisterApplication_block_invoke",
+      "symbolLocation": 12752,
+      "imageIndex": 516,
+      "imageOffset": 197816
+    },
+    {
+      "symbol": "_dispatch_client_callout",
+      "symbolLocation": 16,
+      "imageIndex": 517,
+      "imageOffset": 108224
+    },
+    {
+      "symbol": "_dispatch_once_callout",
+      "symbolLocation": 32,
+      "imageIndex": 517,
+      "imageOffset": 17312
+    },
+    {
+      "symbol": "_RegisterApplication",
+      "symbolLocation": 164,
+      "imageIndex": 516,
+      "imageOffset": 6536
+    },
+    {
+      "symbol": "TransformProcessType",
+      "symbolLocation": 112,
+      "imageIndex": 516,
+      "imageOffset": 27208
+    },
+    {
+      "symbol": "headless::InitializePlatform()",
+      "symbolLocation": 96,
+      "imageIndex": 3,
+      "imageOffset": 31516940
+    },
+    {
+      "symbol": "headless::InitHeadlessMode()",
+      "symbolLocation": 76,
+      "imageIndex": 3,
+      "imageOffset": 31515532
+    },
+    {
+      "symbol": "ChromeMain",
+      "symbolLocation": 580,
+      "imageIndex": 3,
+      "imageOffset": 43012
+    },
+    {
+      "symbol": "main",
+      "symbolLocation": 292,
+      "imageIndex": 0,
+      "imageOffset": 1668
+    },
+    {
+      "symbol": "start",
+      "symbolLocation": 6688,
+      "imageIndex": 518,
+      "imageOffset": 196952
+    }
+  ],
+  "assessment": "Matches PID33943 from the restricted-shell Part17 headless test. Faulting stack is macOS application registration called by headless initialization. Equivalent startup round-trip passed with required host access; this does not establish a new product-code crash."
+}

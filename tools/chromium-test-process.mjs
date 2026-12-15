@@ -1,0 +1,161 @@
+import {execFile, spawn} from 'node:child_process';
+import {mkdtempSync} from 'node:fs';
+import {access, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {promisify} from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export async function findTestBrowser(requested) {
+  if (requested) { const path = resolve(requested); await access(path); return path; }
+  for (const path of [
+    '.cache/chromium/src/out/Crescent/Crescent Browser.app/Contents/MacOS/Crescent Browser',
+    '.cache/chromium/src/out/Crescent/Chromium.app/Contents/MacOS/Chromium',
+  ]) {
+    try { const binary = resolve(path); await access(binary); return binary; } catch {}
+  }
+  throw new Error('Build the full Chromium browser first, or provide an explicit test-browser path.');
+}
+
+// Callers supply only their newly-created test data directory. The fixture uses
+// a mock keychain and a loopback-only debugger, without changing browser defaults.
+// Automated runs never touch macOS Notification Center, so no system
+// authorization prompt can appear. Only the last --disable-features switch is
+// honoured, so merge into a caller-supplied one instead of adding a second.
+export function withoutSystemNotifications(extraArguments = []) {
+  const index = extraArguments.findIndex(a => a.startsWith('--disable-features='));
+  if (index < 0) return [...extraArguments, '--disable-features=SystemNotifications'];
+  const merged = [...extraArguments];
+  if (!merged[index].split('=')[1].split(',').includes('SystemNotifications')) merged[index] += ',SystemNotifications';
+  return merged;
+}
+
+// For a smoke test that serves its own pages: every other host name resolves to nothing, so the browser under test
+// reaches only this computer. The sentinel is Chromium's "^NOTFOUND" (net/base/host_mapping_rules.cc). Any other spelling (a tilde in
+// place of the caret was used here until 2026-12-02) is read as a host name and handed on to the real resolver, so the browser may
+// then ask the network; tests/offline_rules.test.mjs fails on every other spelling in the repository.
+export const NOT_FOUND = '^NOTFOUND';
+// `mapped`: rules before the catch-all, such as 'MAP *.test 127.0.0.1' (the first rule that matches wins).
+export function onlyLocalHosts(mapped = []) {
+  return `--host-resolver-rules=${[...mapped, `MAP * ${NOT_FOUND}`, 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost'].join(', ')}`;
+}
+export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
+
+// `addresses`: what the command line asks the browser to open; none for a start that only restores its session.
+//
+// The config folder (settings.toml and the other files of ~/.config/crescent) belongs to the person, not to a data directory, and a test with its own
+// --user-data-dir would otherwise read and write the real one. So a test browser gets a folder of its own, made new and removed when the browser is stopped,
+// unless the caller names one (--crescent-config-dir, or CRESCENT_CONFIG_DIR in the environment it passes).
+export function launchTestBrowser(app, dataDirectory, extension, profile = 'Default', extraArguments = [],
+    addresses = ['about:blank'], childEnvironment = process.env) {
+  extraArguments = withoutSystemNotifications(extraArguments);
+  let ownConfigDirectory = null;
+  if (!extraArguments.some(a => a.startsWith('--crescent-config-dir=')) && childEnvironment.CRESCENT_CONFIG_DIR === undefined) {
+    ownConfigDirectory = mkdtempSync(join(tmpdir(), 'crescent-test-config-'));
+    childEnvironment = {...childEnvironment, CRESCENT_CONFIG_DIR: ownConfigDirectory};
+  }
+  const removeConfigDirectory = () => ownConfigDirectory ? rm(ownConfigDirectory, {recursive: true, force: true}).catch(() => {}) : Promise.resolve();
+  const child = spawn(app, [
+    `--user-data-dir=${dataDirectory}`, `--profile-directory=${profile}`,
+    ...(extension ? [`--load-extension=${extension}`] : []), '--remote-debugging-port=0',
+    '--remote-debugging-address=127.0.0.1', '--use-mock-keychain',
+    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', ...extraArguments, ...addresses,
+  ], {detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
+  let output = '';
+  const collect = data => { output = (output + data.toString()).slice(-1000000); };
+  child.stdout?.on('data', collect);
+  child.stderr?.on('data', collect);
+  const exited = new Promise(r => {
+    child.once('exit', (code, signal) => r({pass: false, error: 'Browser exited before the probe', code, signal}));
+    child.once('error', error => r({pass: false, error: error.message}));
+  });
+  async function closeGracefully() {
+    try {
+      const [port, path] = (await readFile(resolve(dataDirectory, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+      if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !/^\/devtools\/browser\/[a-zA-Z0-9-]+$/.test(path)) return;
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+      await new Promise(r => {
+        const finish = () => { clearTimeout(timer); try { socket.close(); } catch {} r(); };
+        const timer = setTimeout(finish, 1500);
+        socket.addEventListener('open', () => {
+          try { socket.send(JSON.stringify({id: 1, method: 'Browser.close'})); } catch {}
+          finish();
+        });
+        socket.addEventListener('error', finish);
+      });
+    } catch {}
+  }
+  return {
+    pid: child.pid,
+    configDirectory: ownConfigDirectory,
+    exited,
+    output: () => output,
+    // Ends every process of the browser at once, as a crash does: nothing is saved on the way out.
+    async kill() {
+      if (!child.pid) return;
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      await groupGone(child.pid, 5000);
+      await removeConfigDirectory();
+    },
+    // Closes the browser, then ends its process group and waits until no
+    // process in it is left (the helpers too), so its Profile folder is free.
+    async stop() {
+      if (child.pid) {
+        await closeGracefully();
+        const done = await Promise.race([exited.then(() => true), new Promise(r => setTimeout(() => r(false), 3000))]);
+        try { process.kill(-child.pid, done ? 'SIGTERM' : 'SIGKILL'); } catch {}
+        if (!await groupGone(child.pid, 5000)) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+          await groupGone(child.pid, 2000);
+        }
+      }
+      child.stdout?.destroy(); child.stderr?.destroy();
+      await removeConfigDirectory();
+    },
+  };
+}
+
+// Whether no process is left in the group led by `pid` (the browser is
+// started detached, so its helpers share its group), polling until `ms`.
+async function groupGone(pid, ms) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') return true;
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+
+// Whether a process launched on a data folder under `directory` is still
+// running. Chromium's macOS code-sign-clone cleanup helper is started
+// detached, outside the browser's process group, with the browser's
+// --user-data-dir, and recreates that folder as it starts.
+async function processesUsing(directory) {
+  const {stdout} = await execFileAsync('ps', ['-axww', '-o', 'args=']);
+  return stdout.split('\n').some(line => line.includes(`--user-data-dir=${directory}`));
+}
+
+// Removes a test Profile folder after `stop()`. Never throws, so cleanup
+// can't fail a run: returns whether the folder is gone, and the error if not.
+// It waits (up to 15 s) until no process launched on the folder is left. A
+// straggler writing into it makes rm fail with ENOTEMPTY, so rm retries.
+export async function removeAfterExit(directory) {
+  try {
+    const deadline = Date.now() + 15000;
+    while (await processesUsing(directory)) {
+      if (Date.now() >= deadline) throw new Error('A process still uses the Profile folder');
+      await new Promise(r => setTimeout(r, 200));
+    }
+    await rm(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+    await new Promise(r => setTimeout(r, 300));
+    await access(directory).then(() => { throw new Error('Profile folder came back after removal'); }, () => {});
+    return {removed: true};
+  } catch (error) {
+    return {removed: false, error: error.message};
+  }
+}

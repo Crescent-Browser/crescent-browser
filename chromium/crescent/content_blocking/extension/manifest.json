@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Crescent Blocking",
+  "version": "1.0.0",
+  "description": "Blocks ads, trackers and cookie banners. Built into Crescent; it has no network access of its own.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8nVxGTtZeHjrESBgDBUp0g9NCWbDH+X+kokMx1qOvmpOwyh9sFEz0pV2SsjbnXGbt9qPk4KS7ngA3Y53s9Lc9O5I+4cU6Dia1e/0T+DcigZo0MgoYVl+Xfav8VhVAzTG35en74Wasz/Hb1WIfjkHxBusn4mk3cXGGD+XrwAj4aKDaqbxeGuTl2basLGWqEn+2N8CU00t3L+oA51xhMjo17rwbRPlkTCP/wG+k3eqfHplLZKY2qos6EPLw2co74VhB0JsryD13rqn+YX6AjrLnSFFkHPzGKMDRD7D0PksdQ2mY7+gAIoiM2kngAXs/yWNwpN0zHIpk7Wi5+3fR/jgEwIDAQAB",
+  "permissions": ["declarativeNetRequest", "storage"],
+  "background": {"service_worker": "service_worker.js"},
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["content_script.js"],
+    "run_at": "document_start",
+    "all_frames": false,
+    "match_about_blank": false
+  }],
+  "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'none'"}
+}

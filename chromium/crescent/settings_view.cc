@@ -1,0 +1,4969 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Independently implemented from observed Arc settings; no source/assets copied.
+#include "crescent/subtle_scroll.h"
+#include "crescent/command_bar_scope.h"
+#include "crescent/url_display.h"
+#include "crescent/content_blocking_mirror.h"
+#include "crescent/content_blocking_policy.h"
+#include "crescent/crescent_export.h"
+#include "crescent/crescent_export_writer.h"
+#include "crescent/imported_state.h"
+#include "cc/paint/paint_flags.h"
+#include "crescent/page_frame.h"
+#include "crescent/tab_appearance.h"
+#include "crescent/tab_appearance.h"
+#include "crescent/prism_views.h"
+#include "crescent/themes.h"
+#include "crescent/theme_choices.h"
+#include "crescent/theme_sync_browser.h"
+#include "crescent/space_theme_editor.h"
+#include "cc/paint/paint_shader.h"
+#include "cc/paint/path_effect.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/scoped_canvas.h"
+#include "ui/gfx/text_utils.h"
+#include "ui/views/context_menu_controller.h"
+#include "ui/views/controls/highlight_path_generator.h"
+#include "crescent/cloud_account.h"
+#include "crescent/command_registry.h"
+#include "crescent/config_service.h"
+#include "crescent/file_settings.h"
+#include "chrome/browser/platform_util.h"
+#include "crescent/cloud_account_policy.h"
+#include "crescent/mac_sync_policy.h"
+#include "crescent/hub_rediscovery_policy.h"
+#include "crescent/workspace_prefs.h"
+#include "crescent/hub_routes.h"
+#include "crescent/phone_sync.h"
+#include "crescent/vpn_route.h"
+#include "crescent/recovery_kit_file.h"
+#include "crescent/profile_delete.h"
+#include "crescent/phone_sync_model.h"
+#include "crescent/default_browser.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "crescent/workspace_commands.h"
+#include "crescent/library_profile_observer.h"
+#include "crescent/browser_import.h"
+#include "crescent/settings_policy.h"
+#include "crescent/link_file_routes.h"
+#include "crescent/link_routing.h"
+#include "crescent/settings_actions.h"
+#include "crescent/settings_pref_observations.h"
+#include "crescent/settings_features.h"
+#include "crescent/settings_profile_counts.h"
+#include "crescent/settings_icons.h"
+#include "crescent/prism_mark.h"
+#include "crescent/onboarding.h"
+#include "crescent/settings_shortcut_catalog.h"
+#include "crescent/settings_shortcuts.h"
+#include "crescent/shortcut_tooltip.h"
+#include "crescent/shortcut_tooltip_policy.h"
+#include "crescent/sidebar_commands.h"
+#include "crescent/snapshot_store.h"
+#include "chrome/app/chrome_command_ids.h"
+#include <algorithm>
+#include <array>
+#include <map>
+#include <utility>
+#include <cstdint>
+#include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
+#include "base/callback_list.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "base/scoped_multi_source_observation.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/json/json_writer.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "crescent/desktop_sync_join.h"
+#include "crescent/hub_move.h"
+#include "crescent/mac_sync.h"
+#include "crescent/mass_removal_policy.h"
+#include "crescent/phone_sync_collector.h"
+#include "crescent/user_file_save.h"
+#include "crescent/folder_registry.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "chrome/browser/sessions/session_restore.h"
+#include "crescent/profile_restoring.h"
+#include "ui/base/ime/text_input_type.h"
+#endif
+#include "third_party/blink/public/common/page/page_zoom.h"
+#include "chrome/browser/ui/zoom/chrome_zoom_level_prefs.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_attributes_storage_observer.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/profiles/profile_window.h"
+#include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/ui/webui/profile_helper.h"
+#include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_command_controller.h"
+#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "components/tabs/public/tab_interface.h"
+#include "components/tabs/public/split_tab_data.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "components/translate/core/browser/translate_pref_names.h"
+#include "components/translate/core/browser/translate_prefs.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/common/pref_names.h"
+#include "components/constrained_window/constrained_window_views.h"
+#include "components/prefs/pref_service.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "components/search_engines/template_url.h"
+#include "components/search_engines/template_url_service.h"
+#include "components/search_engines/template_url_service_observer.h"
+#include "components/search_engines/template_url_starter_pack_data.h"
+#include "components/vector_icons/vector_icons.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/font_list.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/simple_combobox_model.h"
+#include "ui/base/models/dialog_model.h"
+#include "ui/menus/simple_menu_model.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
+#include "ui/shell_dialogs/selected_file_info.h"
+#include "ui/base/class_property.h"
+#include "ui/views/background.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/button/image_button.h"
+#include "ui/views/controls/button/toggle_button.h"
+#include "ui/views/animation/ink_drop.h"
+#include "ui/views/controls/button/checkbox.h"
+#include "ui/views/controls/button/radio_button.h"
+#include "ui/views/controls/combobox/combobox.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/image_view.h"
+#include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/bubble/bubble_dialog_model_host.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/focus/focus_manager.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/window/dialog_delegate.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
+#include "ui/views/view_tracker.h"
+#include "ui/views/view_utils.h"
+#include "ui/gfx/image/image_skia.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include <native/core/config/command_registry.h>
+#if BUILDFLAG(IS_MAC)
+#include "ui/views/widget/native_widget_mac.h"
+#include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
+#endif
+
+struct CrescentSettingsWindow {
+  base::WeakPtr<views::Widget> widget;
+  ~CrescentSettingsWindow() {
+    if (widget && !widget->IsClosed()) widget->Close();
+  }
+};
+DEFINE_UI_CLASS_PROPERTY_TYPE(CrescentSettingsWindow*)
+
+namespace crescent {
+#if BUILDFLAG(IS_MAC)
+// settings_platform_mac.mm: the window's title bar as tall as a toolbar, so the traffic lights sit centred in the bar above the page.
+void ConfigureSettingsWindowChrome(gfx::NativeWindow window);
+#endif
+namespace {
+bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate);
+// settings.toml's [search] suggestions is Chromium's own preference; its map names it by string (native/core/config/settings_map.cc).
+static_assert(std::string_view(prefs::kSearchSuggestEnabled) == std::string_view(kSearchSuggestPref), "the map's name for search suggestions is Chromium's");
+DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentSettingsWindow, kSettingsWindow)
+// Settings' look is modelled on a grouped sidebar settings window: a sidebar of pages, inset grouped lists, section headers above the groups.
+constexpr SkColor kSurface = SkColorSetRGB(32, 31, 31);          // the page behind the groups (active window)
+constexpr SkColor kSurfaceInactive = SkColorSetRGB(36, 34, 34);  // and while the window is not the active one
+constexpr SkColor kSidebar = SkColorSetRGB(44, 43, 40);
+constexpr SkColor kCard = SkColorSetRGB(38, 37, 37);              // a group
+constexpr SkColor kLine = SkColorSetRGB(64, 63, 63);              // separators inside a group
+constexpr SkColor kButton = SkColorSetRGB(58, 57, 57);            // small secondary buttons
+constexpr SkColor kText = SkColorSetRGB(228, 227, 226);
+constexpr SkColor kMuted = SkColorSetRGB(140, 140, 140);
+constexpr SkColor kAccent = SkColorSetRGB(73, 95, 250);
+constexpr int kPagesSidebarWidth = 196;
+constexpr int kToolbarHeight = 52;
+constexpr int kRowHeight = 42;
+constexpr int kRowPadding = 7;  // above and below a row's content
+// The chip a VPN provider's logo sits on: light, so a dark mark (Tailscale, WireGuard) stays visible on Settings' dark cards.
+constexpr SkColor kLogoChip = SkColorSetRGB(244, 244, 246);
+
+// A small window in Settings > Appearance that shows the choices as they are:
+// the sidebar's edge, its rows' height and spacing, its Favorites, a tab not
+// loaded, and how the page sits in the window. Redrawn whenever they change.
+class AppearancePreview : public views::View {
+  METADATA_HEADER(AppearancePreview, views::View)
+
+ public:
+  struct Choices {
+    int frame = 0;      // PageFrame
+    int scale = kDefaultTabScale;
+    int spacing = kDefaultTabSpacing;
+    int favorites = kDefaultFavoriteColumns;
+    bool dim_unloaded = false;
+    bool on_right = false;
+  };
+  explicit AppearancePreview(Choices choices) : choices_(choices) {
+    SetPreferredSize(gfx::Size(300, 150));
+    GetViewAccessibility().SetRole(ax::mojom::Role::kImage);
+    GetViewAccessibility().SetName(Description());
+  }
+
+  // Text for a screen reader: the choices in words.
+  std::u16string Description() const {
+    static constexpr std::array<const char16_t*, 3> kSize = {u"compact", u"default", u"large"};
+    static constexpr std::array<const char16_t*, 3> kGap = {u"tight", u"default", u"roomy"};
+    return std::u16string(u"Preview: sidebar on the ") + (choices_.on_right ? u"right" : u"left") + u", " +
+           kSize[static_cast<size_t>(ParseTabScale(choices_.scale))] + u" rows, " +
+           kGap[static_cast<size_t>(ParseTabSpacing(choices_.spacing))] + u" spacing, " +
+           base::NumberToString16(ParseFavoriteColumns(choices_.favorites)) + u" Favorites per row";
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    const gfx::Rect all = GetLocalBounds();
+    const auto fill = [&](const gfx::Rect& rect, SkColor color, float radius) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(color);
+      if (radius > 0) {
+        canvas->DrawRoundRect(rect, radius, flags);
+      } else {
+        canvas->DrawRect(gfx::RectF(rect), flags);
+      }
+    };
+    fill(all, kSurface, 8);
+    constexpr int kSidebarWidth = 104;
+    const gfx::Rect sidebar(choices_.on_right ? all.right() - kSidebarWidth : all.x(), all.y(), kSidebarWidth, all.height());
+    fill(sidebar, SkColorSetA(kLine, 150), choices_.on_right ? 0 : 0);
+    // The page: a rounded or square card with a margin, or all the rest.
+    const PageFrame frame = ParsePageFrame(choices_.frame);
+    gfx::Rect page(choices_.on_right ? all.x() : sidebar.right(), all.y(), all.width() - kSidebarWidth, all.height());
+    const int inset = PageFrameInset(frame, 6);
+    page.Inset(gfx::Insets(inset));
+    const int radius = PageFrameRadius(frame, 7);
+    fill(page, kCard, static_cast<float>(radius));
+    // The bar above the page: navigation, the address and the page's buttons.
+    const gfx::Rect bar(page.x(), page.y(), page.width(), 14);
+    fill(bar, SkColorSetA(kLine, 255), static_cast<float>(radius));
+    fill(gfx::Rect(bar.x(), bar.bottom() - radius, bar.width(), radius), SkColorSetA(kLine, 255), 0);
+    for (int dot = 0; dot < 3; ++dot) fill(gfx::Rect(bar.x() + 6 + dot * 8, bar.y() + 5, 4, 4), SkColorSetA(kText, 150), 2);
+    fill(gfx::Rect(bar.CenterPoint().x() - 22, bar.y() + 5, 44, 4), SkColorSetA(kText, 120), 2);
+    for (int dot = 0; dot < 2; ++dot) fill(gfx::Rect(bar.right() - 10 - dot * 8, bar.y() + 5, 4, 4), SkColorSetA(kText, 150), 2);
+    for (int line = 0; line < 4; ++line) {
+      fill(gfx::Rect(page.x() + 10, bar.bottom() + 8 + line * 12, line == 0 ? 90 : 120 - line * 12, 5), SkColorSetA(kText, 60), 2);
+    }
+    // The sidebar: Favorites, then rows at half size.
+    int y = sidebar.y() + 8;
+    const int columns = ParseFavoriteColumns(choices_.favorites);
+    const int gap = 3;
+    const int tile = (kSidebarWidth - 16 - gap * (columns - 1)) / columns;
+    for (int i = 0; i < columns; ++i)
+      fill(gfx::Rect(sidebar.x() + 8 + i * (tile + gap), y, tile, std::min(tile, 18)), SkColorSetA(kText, 70), 3);
+    y += std::min(tile, 18) + 8;
+    const int row = TabRowHeightFor(choices_.scale) / 2;
+    const int row_gap = TabRowGapFor(choices_.spacing);  // Not halved: Tight and Default must look different.
+    for (int i = 0; i < 6 && y + row <= all.bottom() - 6; ++i) {
+      const bool selected = i == 2;
+      const bool unloaded = i == 3 && choices_.dim_unloaded;  // Within view at every size.
+      const gfx::Rect bounds(sidebar.x() + 6, y, kSidebarWidth - 12, row);
+      if (selected) fill(bounds, SkColorSetA(kAccent, 120), 3);
+      fill(gfx::Rect(bounds.x() + 5, bounds.y() + (row - 7) / 2, 7, 7), SkColorSetA(kText, unloaded ? 50 : 170), 3.5f);
+      fill(gfx::Rect(bounds.x() + 17, bounds.y() + (row - 4) / 2, 50 + (i * 7) % 20, 4), SkColorSetA(kText, unloaded ? 45 : 140), 2);
+      y += row + row_gap;
+    }
+  }
+
+ private:
+  Choices choices_;
+};
+BEGIN_METADATA(AppearancePreview)
+END_METADATA
+// The pages, in the order of the sidebar.
+enum Page : size_t {
+  kPageGeneral, kPageAccount, kPageTabs, kPagePrivacy, kPageProfiles, kPageLinks, kPageAppearance, kPageShortcuts, kPageAdvanced,
+};
+static_assert(kPagePrivacy == kSettingsPrivacySection, "content_blocking_policy.h names the Privacy page by number");
+constexpr std::array<std::u16string_view, 9> kSections = {
+    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced"};
+constexpr std::array<const gfx::VectorIcon*, 9> kSectionIcons = {
+    &vector_icons::kSettingsIcon, &vector_icons::kAccountCircleIcon, &kTabIcon, &vector_icons::kShieldIcon,
+    &vector_icons::kPersonTextIcon, &vector_icons::kLinkIcon, &kBrushFilledIcon, &vector_icons::kKeyboardIcon,
+    &vector_icons::kTuneIcon};
+
+void StyleLabel(views::Label* label, SkColor color, int size_delta) {
+  label->SetSubpixelRenderingEnabled(false);
+  label->SetEnabledColor(color);
+  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  label->SetMultiLine(true);
+  label->SetAllowCharacterBreak(true);
+  if (size_delta) label->SetFontList(label->font_list().DeriveWithSizeDelta(size_delta));
+}
+
+// A secondary button: a small rounded rectangle, light text, at the end of a row or under a group.
+void StyleButton(views::LabelButton* button) {
+  button->SetTextSubpixelRenderingEnabled(false);
+  button->SetEnabledTextColors(kText);
+  button->SetBackground(views::CreateRoundedRectBackground(kButton, 6));
+  button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 12)));
+  button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+  views::FocusRing::Install(button);
+}
+
+void StyleToggle(views::ToggleButton* toggle) {
+  toggle->SetThumbOnColor(SK_ColorWHITE);
+  toggle->SetThumbOffColor(SK_ColorWHITE);
+  toggle->SetTrackOnColor(kAccent);
+  toggle->SetTrackOffColor(SkColorSetRGB(80, 79, 78));
+}
+
+// The main button of a sheet: the accent, with white text.
+void StyleAccentButton(views::LabelButton* button) {
+  StyleButton(button);
+  button->SetEnabledTextColors(SK_ColorWHITE);
+  button->SetBackground(views::CreateRoundedRectBackground(kAccent, 6));
+}
+
+// A switch as the system draws one: a 38 by 22 track, fully rounded, with a white round knob that has a slight shadow. On is the accent; off is grey. It is a toggle button in
+// every other way (its role, name, state, callback and keyboard use).
+class SettingsSwitch : public views::ToggleButton {
+  METADATA_HEADER(SettingsSwitch, views::ToggleButton)
+ public:
+  SettingsSwitch() { views::InkDrop::Get(this)->SetMode(views::InkDropHost::InkDropMode::OFF); }
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override { return gfx::Size(42, 26); }
+ protected:
+  gfx::Rect GetTrackBounds() const override {
+    gfx::Rect track(GetContentsBounds());
+    track.ClampToCenteredSize(gfx::Size(38, 22));
+    return track;
+  }
+  // The knob is 18 pt, 2 pt in from the track's ends, and a little more for the shadow it draws around itself.
+  gfx::Rect GetThumbBounds() const override {
+    const gfx::Rect track = GetTrackBounds();
+    const int x = track.x() + 2 + static_cast<int>(GetAnimationProgress() * (track.width() - 4 - 18));
+    gfx::Rect knob(x, track.y() + 2, 18, 18);
+    knob.Outset(2);
+    return knob;
+  }
+};
+BEGIN_METADATA(SettingsSwitch)
+END_METADATA
+
+// A 20 pt coloured rounded square with a white glyph, as in a system settings list.
+std::unique_ptr<views::View> MakeChip(const gfx::VectorIcon& icon, SkColor color) {
+  auto chip = std::make_unique<views::View>();
+  auto* layout = chip->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal));
+  layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+  layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  chip->SetPreferredSize(gfx::Size(20, 20));
+  chip->SetBackground(views::CreateRoundedRectBackground(color, 5));
+  auto* image = chip->AddChildView(std::make_unique<views::ImageView>());
+  image->SetImage(ui::ImageModel::FromVectorIcon(icon, SK_ColorWHITE, 13));
+  return chip;
+}
+
+// One page of the sidebar: an outline icon and the page's name; the page on show is filled with the accent.
+class SettingsTabButton : public views::Button {
+  METADATA_HEADER(SettingsTabButton, views::Button)
+ public:
+  SettingsTabButton(PressedCallback callback, size_t section)
+      : views::Button(std::move(callback)), section_(section) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(0, 12, 0, 8), 10));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    image_ = AddChildView(std::make_unique<views::ImageView>());
+    image_->SetImageSize(gfx::Size(16, 16));
+    label_ = AddChildView(std::make_unique<views::Label>(std::u16string(kSections[section])));
+    label_->SetSubpixelRenderingEnabled(false);
+    label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    SetPreferredSize(gfx::Size(kPagesSidebarWidth - 20, 28));
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    views::FocusRing::Install(this);
+    GetViewAccessibility().SetName(std::u16string(kSections[section]));
+    SetSelected(false);
+  }
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    ShowBackground();
+  }
+  void SetSelected(bool selected) {
+    selected_ = selected;
+    // Hover and press belong to the pointer: an accessibility or keyboard press leaves neither behind.
+    if (!IsMouseHovered() && GetState() != STATE_NORMAL) SetState(STATE_NORMAL);
+    const SkColor color = selected ? SK_ColorWHITE : kText;
+    label_->SetEnabledColor(color);
+    image_->SetImage(ui::ImageModel::FromVectorIcon(*kSectionIcons[section_], color, 16));
+    ShowBackground();
+  }
+ private:
+  // The accent when it is the page on show; a little lighter than the sidebar under the pointer, and lighter still while pressed.
+  void ShowBackground() {
+    if (selected_) SetBackground(views::CreateRoundedRectBackground(kAccent, 7));
+    else if (GetState() == STATE_PRESSED && IsMouseHovered()) SetBackground(views::CreateRoundedRectBackground(SkColorSetARGB(38, 255, 255, 255), 7));
+    else if (GetState() == STATE_HOVERED && IsMouseHovered()) SetBackground(views::CreateRoundedRectBackground(SkColorSetARGB(20, 255, 255, 255), 7));
+    else SetBackground(nullptr);
+  }
+  bool selected_ = false;
+  size_t section_;
+  raw_ptr<views::ImageView> image_ = nullptr;
+  raw_ptr<views::Label> label_ = nullptr;
+};
+BEGIN_METADATA(SettingsTabButton)
+END_METADATA
+
+// The page inside the scroll view. The scroll view asks for its size with the height of its window as a bound, and a box layout then shrinks what does not fit; a page is as tall as its
+// groups are and scrolls instead, so the height is never a bound.
+class SettingsBody : public views::View {
+  METADATA_HEADER(SettingsBody, views::View)
+ public:
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available_size) const override {
+    return views::View::CalculatePreferredSize(views::SizeBounds(available_size.width(), views::SizeBound()));
+  }
+};
+BEGIN_METADATA(SettingsBody)
+END_METADATA
+
+// An inset grouped list: rounded, one shade above the page, a hairline between its rows.
+class SettingsGroup : public views::View {
+  METADATA_HEADER(SettingsGroup, views::View)
+ public:
+  explicit SettingsGroup(bool filled = true) {
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
+    if (filled) SetBackground(views::CreateRoundedRectBackground(kCard, 10));
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    views::View::OnPaint(canvas);
+    bool first = true;
+    for (const views::View* child : children()) {
+      if (!child->GetVisible() || child->height() == 0) continue;
+      if (!first) canvas->FillRect(gfx::Rect(10, child->y(), std::max(0, width() - 20), 1), kLine);
+      first = false;
+    }
+  }
+};
+BEGIN_METADATA(SettingsGroup)
+END_METADATA
+
+// One row of a group: an optional chip, the title with its subtitle lines under it, and controls at the end.
+class SettingsRow : public views::View {
+  METADATA_HEADER(SettingsRow, views::View)
+ public:
+  SettingsRow(bool with_title, const std::u16string& text) {
+    layout_ = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(kRowPadding, 10), 10));
+    layout_->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    layout_->set_minimum_cross_axis_size(kRowHeight - 2 * kRowPadding);
+    if (!with_title) return;
+    column_ = AddChildView(std::make_unique<views::View>());
+    column_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 1));
+    title_ = column_->AddChildView(std::make_unique<views::Label>(text));
+    StyleLabel(title_, kText, 0);
+    SetFlexView(column_);
+  }
+  // The view that takes the room the others leave, and wraps its lines there.
+  void SetFlexView(views::View* view) {
+    layout_->SetFlexForView(view, 1);
+    flex_.push_back(view);
+  }
+  // A box layout asks every child of a row for its height at the row's whole width, so text that wraps in the room the other controls leave is measured too short: the
+  // flex views are measured at their own share.
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available_size) const override {
+    const gfx::Size base = views::View::CalculatePreferredSize(available_size);
+    if (flex_.empty() || !available_size.width().is_bounded()) return base;
+    int fixed = 0;
+    int shown = 0;
+    for (const views::View* child : children()) {
+      if (!child->GetVisible()) continue;
+      ++shown;
+      if (std::ranges::find(flex_, child) == flex_.end()) fixed += child->GetPreferredSize(views::SizeBounds()).width();
+    }
+    const int room = available_size.width().value() - 20 - fixed - 10 * std::max(0, shown - 1);
+    const int share = std::max(0, room / static_cast<int>(flex_.size()));
+    int tallest = 0;
+    for (const views::View* view : flex_) {
+      if (view->GetVisible()) tallest = std::max(tallest, view->GetHeightForWidth(share));
+    }
+    return gfx::Size(base.width(), std::max(base.height(), tallest + 2 * kRowPadding));
+  }
+  views::Label* title() const { return title_; }
+  views::BoxLayout* layout() const { return layout_; }
+  // A line of 11 pt muted text under the title; none for a row that has no title.
+  views::Label* AddSubtitle(const std::u16string& text) {
+    if (!column_) return nullptr;
+    auto* label = column_->AddChildView(std::make_unique<views::Label>(text));
+    StyleLabel(label, kMuted, -2);
+    return label;
+  }
+  void AddChip(std::unique_ptr<views::View> chip) { AddChildViewAt(std::move(chip), 0); }
+ private:
+  raw_ptr<views::BoxLayout> layout_ = nullptr;
+  raw_ptr<views::View> column_ = nullptr;
+  raw_ptr<views::Label> title_ = nullptr;
+  std::vector<raw_ptr<views::View>> flex_;
+};
+BEGIN_METADATA(SettingsRow)
+END_METADATA
+
+// A row that is itself a button: its title, optional text at the end, and a "›" when it leads to another page.
+class SettingsNavRow : public views::Button {
+  METADATA_HEADER(SettingsNavRow, views::Button)
+ public:
+  SettingsNavRow(PressedCallback callback, const std::u16string& title, const std::u16string& accessible_name, bool chevron, int height = kRowHeight)
+      : views::Button(std::move(callback)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(kRowPadding, 10), 10));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    layout->set_minimum_cross_axis_size(height - 2 * kRowPadding);
+    title_ = AddChildView(std::make_unique<views::Label>(title));
+    StyleLabel(title_, kText, 0);
+    title_->SetMultiLine(false);
+    layout->SetFlexForView(title_, 1);
+    if (chevron) {
+      auto* image = AddChildView(std::make_unique<views::ImageView>());
+      chevron_ = image;
+      image->SetImage(ui::ImageModel::FromVectorIcon(kChevronRightIcon, kMuted, 14));
+    }
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    views::FocusRing::Install(this);
+    GetViewAccessibility().SetName(accessible_name);
+  }
+  void AddLeading(std::unique_ptr<views::View> view) { AddChildViewAt(std::move(view), 0); }
+  // Muted text before the "›".
+  void SetTrailingText(const std::u16string& text) {
+    // Before the "›" (the focus ring is a child too, so the end of the list is not the place).
+    const size_t at = chevron_ ? GetIndexOf(chevron_).value() : children().size();
+    auto* label = AddChildViewAt(std::make_unique<views::Label>(text), at);
+    StyleLabel(label, kMuted, 0);
+    label->SetMultiLine(false);
+  }
+ private:
+  raw_ptr<views::ImageView> chevron_ = nullptr;
+  raw_ptr<views::Label> title_ = nullptr;
+};
+BEGIN_METADATA(SettingsNavRow)
+END_METADATA
+
+// A pop-up value: the chosen text with "⌃⌄" at the end of its row, no box; it opens a menu of the choices. A pop-up button to the keyboard and to screen readers.
+class PopupValue : public views::Button, public ui::SimpleMenuModel::Delegate {
+  METADATA_HEADER(PopupValue, views::Button)
+ public:
+  using Chosen = base::RepeatingCallback<void(size_t)>;
+  PopupValue(const std::u16string& name, std::vector<std::u16string> items, std::optional<size_t> selected, Chosen chosen)
+      : views::Button(base::BindRepeating(&PopupValue::Open, base::Unretained(this))),
+        items_(std::move(items)), selected_(selected), chosen_(std::move(chosen)), menu_(this) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(4, 0), 2));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    label_ = AddChildView(std::make_unique<views::Label>());
+    StyleLabel(label_, kText, 0);
+    label_->SetMultiLine(false);
+    image_ = AddChildView(std::make_unique<views::ImageView>());
+    image_->SetImage(ui::ImageModel::FromVectorIcon(kUnfoldMoreIcon, kMuted, 14));
+    for (size_t i = 0; i < items_.size(); ++i) menu_.AddCheckItem(static_cast<int>(i) + 1, items_[i]);
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    views::FocusRing::Install(this);
+    auto& accessibility = GetViewAccessibility();
+    accessibility.SetName(name);
+    accessibility.SetRole(ax::mojom::Role::kPopUpButton);
+    ShowSelected();
+  }
+  void SetEnabledLook(bool enabled) {
+    SetEnabled(enabled);
+    label_->SetEnabledColor(enabled ? kText : kMuted);
+  }
+  bool IsCommandIdChecked(int command) const override { return selected_ && static_cast<int>(*selected_) + 1 == command; }
+  void ExecuteCommand(int command, int) override {
+    const size_t index = static_cast<size_t>(command - 1);
+    if (index >= items_.size()) return;
+    selected_ = index;
+    ShowSelected();
+    if (chosen_) chosen_.Run(index);
+  }
+ private:
+  void ShowSelected() {
+    const std::u16string text = selected_ && *selected_ < items_.size() ? items_[*selected_] : std::u16string();
+    label_->SetText(text);
+    GetViewAccessibility().SetValue(text);
+  }
+  void Open() {
+    if (!GetWidget() || !GetEnabled()) return;
+    runner_.reset();
+    runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::HAS_MNEMONICS);
+    runner_->RunMenuAt(GetWidget(), nullptr, GetBoundsInScreen(), views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kMouse);
+  }
+  std::vector<std::u16string> items_;
+  std::optional<size_t> selected_;
+  Chosen chosen_;
+  raw_ptr<views::Label> label_ = nullptr;
+  raw_ptr<views::ImageView> image_ = nullptr;
+  ui::SimpleMenuModel menu_;
+  std::unique_ptr<views::MenuRunner> runner_;
+};
+BEGIN_METADATA(PopupValue)
+END_METADATA
+
+// One icon of the shared app icon set (branding/app-icons) in the App icon grid: its picture, its name under it, and an accent ring when it
+// is the one in use. A radio button to the keyboard and to screen readers; its meaning is its description.
+class AppIconTile : public views::Button {
+  METADATA_HEADER(AppIconTile, views::Button)
+ public:
+  static constexpr int kPicture = 42;
+  AppIconTile(PressedCallback callback, std::u16string_view name, std::u16string_view meaning,
+              const gfx::ImageSkia& picture, bool selected)
+      : views::Button(std::move(callback)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(2), 4));
+    layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    auto* image = AddChildView(std::make_unique<views::ImageView>());
+    image->SetImage(ui::ImageModel::FromImageSkia(picture));
+    image->SetImageSize(gfx::Size(kPicture, kPicture));
+    auto* label = AddChildView(std::make_unique<views::Label>(std::u16string(name)));
+    label->SetSubpixelRenderingEnabled(false);
+    label->SetEnabledColor(selected ? kText : kMuted);
+    label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
+    // The ring is always 2 px wide, so choosing an icon never moves the others.
+    SetBorder(selected ? views::CreateRoundedRectBorder(2, 8, kAccent) : views::CreateEmptyBorder(gfx::Insets(2)));
+    SetPreferredSize(gfx::Size(84, 72));
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    views::FocusRing::Install(this);
+    auto& accessibility = GetViewAccessibility();
+    accessibility.SetName(std::u16string(name));
+    accessibility.SetDescription(std::u16string(meaning));
+    accessibility.SetRole(ax::mojom::Role::kRadioButton);
+    accessibility.SetCheckedState(selected ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+  }
+};
+BEGIN_METADATA(AppIconTile)
+END_METADATA
+
+// A VPN provider's logo, `logo` px at most on either side, on a square chip `chip` px wide: light behind a real logo, so a dark mark stays visible,
+// and a neutral globe for a provider with no logo ("other", or none set up).
+std::unique_ptr<views::View> MakeVpnLogoChip(std::string_view provider, int chip, int logo) {
+  auto view = std::make_unique<views::View>();
+  auto* layout = view->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal));
+  layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+  layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  view->SetPreferredSize(gfx::Size(chip, chip));
+  auto* image = view->AddChildView(std::make_unique<views::ImageView>());
+  const gfx::ImageSkia picture = VpnProviderLogo(provider);
+  if (picture.isNull()) {
+    view->SetBackground(views::CreateRoundedRectBackground(kLine, chip / 4));
+    image->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kMuted, logo * 3 / 4));
+  } else {
+    view->SetBackground(views::CreateRoundedRectBackground(kLogoChip, chip / 4));
+    image->SetImage(ui::ImageModel::FromImageSkia(picture));
+    // Keep the logo's proportions (NetBird's mark is wider than tall).
+    const int longest = std::max(picture.width(), picture.height());
+    image->SetImageSize(gfx::Size(picture.width() * logo / longest, picture.height() * logo / longest));
+  }
+  return view;
+}
+
+// One VPN provider of Settings > Account > Away from home: its logo on a light chip, its short name under it, and an accent ring when it is the one
+// saved or being set up. A radio button to the keyboard and to screen readers, like AppIconTile.
+class VpnProviderTile : public views::Button {
+  METADATA_HEADER(VpnProviderTile, views::Button)
+ public:
+  VpnProviderTile(PressedCallback callback, std::string_view provider, std::u16string_view name, bool selected)
+      : views::Button(std::move(callback)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(2), 4));
+    layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    AddChildView(MakeVpnLogoChip(provider, 36, 28));
+    auto* label = AddChildView(std::make_unique<views::Label>(std::u16string(name)));
+    label->SetSubpixelRenderingEnabled(false);
+    label->SetEnabledColor(selected ? kText : kMuted);
+    label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
+    // The ring is always 2 px wide, so choosing a provider never moves the others.
+    SetBorder(selected ? views::CreateRoundedRectBorder(2, 8, kAccent) : views::CreateEmptyBorder(gfx::Insets(2)));
+    SetPreferredSize(gfx::Size(76, 70));
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    views::FocusRing::Install(this);
+    auto& accessibility = GetViewAccessibility();
+    accessibility.SetName(std::u16string(name));
+    accessibility.SetRole(ax::mojom::Role::kRadioButton);
+    accessibility.SetCheckedState(selected ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+  }
+};
+BEGIN_METADATA(VpnProviderTile)
+END_METADATA
+
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kProfileNameField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kDocumentURLField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kDocumentURLError);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kResetChangesField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRouteMatchField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRoutePatternField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRouteSpaceField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRouteError);
+class DocumentURLDelegate : public ui::DialogModelDelegate {
+ public:
+  explicit DocumentURLDelegate(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {}
+  bool Accept() {
+    if (!browser_) return true;
+    const GURL url(base::UTF16ToUTF8(dialog_model()->GetTextfieldByUniqueId(kDocumentURLField)->text()));
+    auto* prefs = browser_->GetProfile()->GetPrefs();
+    if (!IsDocumentCreationURL(url) || !WritableSetting(prefs, kConfluenceCreateURL, base::Value::Type::STRING)) {
+      dialog_model()->SetVisible(kDocumentURLError, true);
+      return false;
+    }
+    prefs->SetString(kConfluenceCreateURL, url.spec());
+    return true;
+  }
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+};
+// Settings › Links › Add Rule…: a link routing rule (crescent/link_routing.h)
+// appended to the Profile's list.
+class AddLinkRouteDelegate : public ui::DialogModelDelegate {
+ public:
+  AddLinkRouteDelegate(BrowserWindowInterface* browser, std::vector<std::string> spaces)
+      : browser_(browser->GetWeakPtr()), spaces_(std::move(spaces)) {}
+  bool Accept() {
+    if (!browser_) return true;
+    auto* prefs = browser_->GetProfile()->GetPrefs();
+    const LinkRouteMatch match = dialog_model()->GetComboboxByUniqueId(kRouteMatchField)->selected_index() == 1
+                                     ? LinkRouteMatch::kSite
+                                     : LinkRouteMatch::kContains;
+    const auto pattern =
+        NormalizeRoutePattern(match, dialog_model()->GetTextfieldByUniqueId(kRoutePatternField)->text());
+    const size_t space = dialog_model()->GetComboboxByUniqueId(kRouteSpaceField)->selected_index();
+    auto routes = ReadLinkRoutes(prefs->GetList(kLinkRoutesPref));
+    if (!pattern || space >= spaces_.size() || routes.size() >= kMaxLinkRoutes ||
+        !WritableSetting(prefs, kLinkRoutesPref, base::Value::Type::LIST)) {
+      dialog_model()->SetVisible(kRouteError, true);
+      return false;
+    }
+    routes.push_back({match, *pattern, spaces_[space]});
+    prefs->SetList(kLinkRoutesPref, WriteLinkRoutes(routes));
+    return true;
+  }
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  const std::vector<std::string> spaces_;
+};
+class RenameProfileDelegate : public ui::DialogModelDelegate {
+ public:
+  RenameProfileDelegate(BrowserWindowInterface* browser, base::RepeatingClosure changed)
+      : browser_(browser->GetWeakPtr()), changed_(std::move(changed)) {}
+  bool Accept() {
+    if (!browser_) return true;
+    if (!SetProfileDisplayName(browser_->GetProfile()->GetPrefs(), prefs::kProfileName,
+        prefs::kProfileUsingDefaultName,
+        dialog_model()->GetTextfieldByUniqueId(kProfileNameField)->text())) return false;
+    auto* profile = browser_->GetProfile();
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+        [profile](BrowserWindowInterface* window) {
+          if (window->GetProfile() != profile) return true;
+          if (auto* view = BrowserView::GetBrowserViewForBrowser(window);
+              view && view->GetWidget()) {
+            view->UpdateTitleBar();
+            // The visible page title may be unchanged in every open window.
+            view->GetWidget()->GetRootView()->GetViewAccessibility().SetName(
+                view->GetAccessibleWindowTitle());
+          }
+          return true;
+        });
+    changed_.Run();
+    return true;
+  }
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  base::RepeatingClosure changed_;
+};
+// The editor keeps a draft until Save, which writes keybindings.toml (SaveKeybindings, crescent/settings_shortcuts.h). The file is read again for the write,
+// so a draft made stale by an editor or a second window is checked against what is there.
+class ShortcutEditor : public views::View,
+                       public views::TextfieldController {
+  METADATA_HEADER(ShortcutEditor, views::View)
+ public:
+  ShortcutEditor(BrowserWindowInterface* browser, int command,
+      std::u16string title, std::optional<ui::Accelerator> binding,
+      views::DialogDelegate* dialog, views::Widget* owner)
+      : browser_(browser->GetWeakPtr()), command_(command), dialog_(dialog), owner_(owner->GetWeakPtr()) {
+    dialog_->SetTitle(u"Edit shortcut: " + title);
+    dialog_->SetModalType(ui::mojom::ModalType::kWindow);
+    dialog_->SetButtons(0);  // Cancel and Save are in the sheet's own button row, in the look of Settings
+    dialog_->RegisterWindowClosingCallback(base::BindOnce(
+        &ShortcutEditor::StopRecording, weak_.GetWeakPtr()));
+    SetBackground(views::CreateSolidBackground(kSurface));
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(4, 20, 20, 20), 12));
+    layout->set_minimum_cross_axis_size(540);
+    auto* scope = AddChildView(std::make_unique<views::Label>(
+        u"Applies to browser windows in every Profile on this computer."));
+    StyleLabel(scope, kMuted, -1);
+    scope->SetMaximumWidth(540);
+    auto* box = AddChildView(std::make_unique<SettingsGroup>());
+    auto* field_row = new SettingsRow(false, std::u16string());
+    box->AddChildView(field_row);
+    field_ = field_row->AddChildView(std::make_unique<views::Textfield>());
+    field_row->SetFlexView(field_);
+    field_->GetViewAccessibility().SetName(u"Shortcut combination");
+    field_->SetPlaceholderText(u"For example, Cmd+Shift+Y or Ctrl+Shift+Y");
+    if (binding) field_->SetText(FormatShortcut(*binding));
+    initial_binding_ = binding;
+    initial_text_ = std::u16string(field_->GetText());
+    cannot_save_ = KeybindingsCannotSave(ConfigService::Get());
+    field_->set_controller(this);
+    dialog_->SetInitiallyFocusedView(field_);
+    // Return saves, as the sheet's own OK button did; not while recording (Save is disabled then).
+    AddAccelerator(ui::Accelerator(ui::VKEY_RETURN, ui::EF_NONE));
+    auto* actions = new SettingsRow(false, std::u16string());
+    box->AddChildView(actions);
+    auto add_button = [&](const std::u16string& text, base::RepeatingClosure action) {
+      auto* button = actions->AddChildView(std::make_unique<views::LabelButton>(std::move(action), text));
+      StyleButton(button);
+      button->GetViewAccessibility().SetName(text);
+      return button;
+    };
+    record_ = add_button(u"Record", base::BindRepeating(&ShortcutEditor::Record, weak_.GetWeakPtr()));
+    add_button(u"Clear", base::BindRepeating([](base::WeakPtr<ShortcutEditor> editor) {
+      if (!editor) return;
+      editor->StopRecording();
+      editor->field_->SetText(u"");
+      editor->status_->SetText(u"Save to leave this command unassigned.");
+    }, weak_.GetWeakPtr()));
+    auto* reset = add_button(u"Reset This Shortcut", base::BindRepeating(&ShortcutEditor::Reset, weak_.GetWeakPtr()));
+    reset->SetEnabled(cannot_save_.empty());
+    auto* priority_row = new SettingsRow(true, u"When a website also uses it");
+    box->AddChildView(priority_row);
+    // The priority configured for the key shown, not what this window does with it now (in full screen, say): Save may write it.
+    priority_index_ = static_cast<size_t>(ShortcutEditorPriority(g_browser_process->local_state(), command, binding));
+    initial_priority_ = priority_index_;
+    auto* priority = priority_row->AddChildView(std::make_unique<PopupValue>(
+        u"When a website also uses this shortcut",
+        std::vector<std::u16string>{u"Browser first", u"Use both (press again for the browser)", u"Website first"},
+        priority_index_,
+        base::BindRepeating([](base::WeakPtr<ShortcutEditor> editor, size_t index) {
+          if (editor) editor->priority_index_ = index;
+        }, weak_.GetWeakPtr())));
+    (void)priority;
+    status_ = AddChildView(std::make_unique<views::Label>(
+        cannot_save_.empty() ? u"With Use both, the website gets the key first. If it keeps it, press the shortcut again within 2 seconds."
+                             : base::UTF8ToUTF16(cannot_save_)));
+    status_->SetMultiLine(true);
+    StyleLabel(status_, kMuted, -1);
+    status_->SetMaximumWidth(540);
+    auto* buttons = AddChildView(std::make_unique<views::View>());
+    auto* buttons_layout = buttons->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(4, 0, 0, 0), 8));
+    buttons_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+    auto* cancel = buttons->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating([](base::WeakPtr<ShortcutEditor> editor) {
+          if (editor && editor->GetWidget()) editor->GetWidget()->Close();
+        }, weak_.GetWeakPtr()), u"Cancel"));
+    StyleButton(cancel);
+    cancel->GetViewAccessibility().SetName(u"Cancel");
+    save_ = buttons->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating([](base::WeakPtr<ShortcutEditor> editor) {
+          if (editor && editor->Save() && editor->GetWidget()) editor->GetWidget()->Close();
+        }, weak_.GetWeakPtr()), u"Save"));
+    StyleAccentButton(save_);
+    save_->GetViewAccessibility().SetName(u"Save");
+    save_->SetEnabled(cannot_save_.empty());
+  }
+  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
+    if (accelerator.key_code() != ui::VKEY_RETURN) return false;
+    if (save_ && save_->GetEnabled() && Save() && GetWidget()) GetWidget()->Close();
+    return true;
+  }
+  ~ShortcutEditor() override {
+    StopRecording();
+    field_->set_controller(nullptr);
+  }
+
+ private:
+  // True when the sheet can close at once: there is nothing to save. Else the write's answer closes it, or says why not.
+  bool Save() {
+    StopRecording();
+    if (!browser_) return true;
+    if (saving_ || !cannot_save_.empty()) return false;
+    const auto id = CommandStringId(command_);
+    if (!id) return true;
+    ShortcutDraft draft;
+    draft.recorded = recorded_;
+    draft.text = std::u16string(field_->GetText());
+    draft.initial_text = initial_text_;
+    draft.initial_binding = initial_binding_;
+    draft.priority = static_cast<config::CommandPriority>(priority_index_);
+    draft.initial_priority = static_cast<config::CommandPriority>(initial_priority_);
+    bool invalid = false;
+    auto change = ShortcutDraftChange(std::string(*id), draft, &invalid);
+    if (invalid) {
+      status_->SetText(u"Use Command or Control with a key, or a function key. This combination is invalid or reserved.");
+      return false;
+    }
+    if (!change) return true;
+    Send(std::move(*change));
+    return false;
+  }
+  void Reset() {
+    StopRecording();
+    const auto id = CommandStringId(command_);
+    if (!browser_ || saving_ || !id) return;
+    config::KeybindingsChange change;
+    change.kind = config::KeybindingsChange::Kind::kReset;
+    change.id = std::string(*id);
+    Send(std::move(change));
+  }
+  void Send(config::KeybindingsChange change) {
+    saving_ = true;
+    save_->SetEnabled(false);
+    SaveKeybindings(ConfigService::Get(), g_browser_process->local_state(), std::move(change), GetPlatformShortcutDefaults(),
+        base::BindOnce(&ShortcutEditor::Saved, weak_.GetWeakPtr()));
+  }
+  void Saved(config::KeybindingsSaved result) {
+    saving_ = false;
+    save_->SetEnabled(!recording_);
+    const std::u16string text = DescribeKeybindingsResult(result);
+    if (result.ok && text.empty()) {
+      if (GetWidget()) GetWidget()->Close();
+      return;
+    }
+    status_->SetText(text);
+  }
+  void Record() {
+    if (recording_) {
+      StopRecording();
+      status_->SetText(u"Recording canceled. Your draft is unchanged.");
+      return;
+    }
+    recording_ = true;
+    ++capture_generation_;
+    suspended_ = GetFocusManager()->shortcut_handling_suspended();
+    GetFocusManager()->ClearFocus();
+    GetFocusManager()->set_shortcut_handling_suspended(true);
+    record_->SetText(u"Stop Recording");
+    save_->SetEnabled(false);
+    status_->SetText(u"Press keys, then release. Escape cancels recording.");
+#if BUILDFLAG(IS_MAC)
+    std::vector<views::Widget*> windows{GetWidget()};
+    if (owner_) windows.push_back(owner_.get());
+    if (browser_) {
+      if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_.get()))
+        windows.push_back(view->GetWidget());
+    }
+    capture_ = CaptureMacShortcut(windows, base::BindRepeating(
+        &ShortcutEditor::QueueCaptured, weak_.GetWeakPtr()));
+#endif
+    field_->RequestFocus();
+  }
+  void StopRecording() {
+    if (!recording_) return;
+    recording_ = false;
+    ++capture_generation_;
+    capture_pending_ = false;
+    pending_.reset();
+    capture_.reset();
+    if (auto* manager = GetFocusManager())
+      manager->set_shortcut_handling_suspended(suspended_);
+    record_->SetText(u"Record");
+    save_->SetEnabled(cannot_save_.empty() && !saving_);
+  }
+  void QueueCaptured(std::optional<ui::Accelerator> key) {
+    if (capture_pending_) return;
+    capture_pending_ = true;
+    // Complete after native text-input dispatch has unwound. Updating the
+    // dialog/default button from the key-up callback can invalidate its focus.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce([](base::WeakPtr<ShortcutEditor> editor,
+                         uint64_t generation, std::optional<ui::Accelerator> captured) {
+          if (editor && editor->capture_generation_ == generation)
+            editor->Captured(captured);
+        }, weak_.GetWeakPtr(), capture_generation_, key));
+  }
+  void Captured(std::optional<ui::Accelerator> key) {
+    if (!recording_ || !capture_pending_) return;
+    StopRecording();
+    if (!key) {
+      status_->SetText(u"Recording canceled. Your draft is unchanged.");
+    } else if (!IsSafeShortcut(*key)) {
+      status_->SetText(u"This combination is invalid or reserved. Record another shortcut.");
+    } else {
+      field_->SetText(FormatShortcut(*key));
+      recorded_ = true;
+      status_->SetText(u"Shortcut recorded. Save to apply it.");
+    }
+  }
+  bool HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) override {
+    if (!recording_) return false;
+    if (capture_pending_) return true;
+    if (event.type() == ui::EventType::kKeyPressed &&
+        event.key_code() == ui::VKEY_ESCAPE &&
+        ui::Accelerator(event).modifiers() == 0) {
+      QueueCaptured(std::nullopt);
+      return true;
+    }
+    if (event.key_code() == ui::VKEY_SHIFT || event.key_code() == ui::VKEY_CONTROL ||
+        event.key_code() == ui::VKEY_MENU || event.key_code() == ui::VKEY_LWIN ||
+        event.key_code() == ui::VKEY_RWIN) return true;
+    if (event.type() == ui::EventType::kKeyPressed && !pending_)
+      pending_ = ui::Accelerator(event);
+    if (event.type() == ui::EventType::kKeyReleased && pending_ &&
+        event.key_code() == pending_->key_code()) {
+      const auto key = *pending_;
+      QueueCaptured(key.key_code() == ui::VKEY_ESCAPE && key.modifiers() == 0
+          ? std::nullopt : std::make_optional(key));
+    }
+    return true;
+  }
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  const int command_;
+  raw_ptr<views::DialogDelegate> dialog_;
+  raw_ptr<views::Textfield> field_ = nullptr;
+  raw_ptr<views::LabelButton> record_ = nullptr;
+  size_t priority_index_ = 0;
+  raw_ptr<views::LabelButton> save_ = nullptr;
+  raw_ptr<views::Label> status_ = nullptr;
+  bool recording_ = false;
+  bool capture_pending_ = false;
+  uint64_t capture_generation_ = 0;
+  bool suspended_ = false;
+  std::optional<ui::Accelerator> pending_;
+  std::optional<ui::Accelerator> initial_binding_;
+  std::u16string initial_text_;
+  size_t initial_priority_ = 0;
+  std::string cannot_save_;
+  bool saving_ = false;
+  bool recorded_ = false;
+  base::WeakPtr<views::Widget> owner_;
+  std::unique_ptr<ShortcutKeyCapture> capture_;
+  base::WeakPtrFactory<ShortcutEditor> weak_{this};
+};
+BEGIN_METADATA(ShortcutEditor)
+END_METADATA
+
+class ShortcutMoreButton : public views::LabelButton, public ui::SimpleMenuModel::Delegate {
+  METADATA_HEADER(ShortcutMoreButton, views::LabelButton)
+ public:
+  explicit ShortcutMoreButton(BrowserWindowInterface* browser)
+      : views::LabelButton(base::BindRepeating(&ShortcutMoreButton::Open, base::Unretained(this)), u"⋯"),
+        browser_(browser->GetWeakPtr()), menu_(this) {
+    SetTextSubpixelRenderingEnabled(false);
+    GetViewAccessibility().SetName(u"More shortcut options");
+    SetTooltipText(u"More shortcut options");
+    menu_.AddItem(1, u"Extension Shortcuts…");
+  }
+  bool IsCommandIdEnabled(int command) const override {
+    return command == 1 && browser_ && !browser_->GetProfile()->IsOffTheRecord();
+  }
+  void ExecuteCommand(int command, int) override {
+    if (!IsCommandIdEnabled(command)) return;
+    NavigateParams params(browser_.get(), GURL("chrome://extensions/shortcuts"), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.window_action = NavigateParams::WindowAction::kShowWindow;
+    Navigate(&params);
+  }
+ private:
+  void Open() {
+    if (!browser_ || !GetWidget()) return;
+    runner_.reset();
+    runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::HAS_MNEMONICS);
+    runner_->RunMenuAt(GetWidget(), nullptr, GetBoundsInScreen(), views::MenuAnchorPosition::kTopRight,
+                      ui::mojom::MenuSourceType::kMouse);
+  }
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  ui::SimpleMenuModel menu_;
+  std::unique_ptr<views::MenuRunner> runner_;
+};
+BEGIN_METADATA(ShortcutMoreButton)
+END_METADATA
+
+// The Profile's Crescent export as Settings > Advanced > Export Crescent Data writes it (also used, with no dialog, to save a Profile's own library before a joined Mac merges it into the Hub's:
+// mac_sync.cc, through BuildCrescentExportText below). The caller has checked that the Spaces read (SettingsSpaceCount) and that the Archive is loaded (ArchiveReady).
+base::DictValue BuildExportData(BrowserWindowInterface* browser) {
+  PrefService* prefs = browser->GetProfile()->GetPrefs();
+    base::DictValue data;
+    // v2 adds the export id, Favorites and the theme; the import sheet's
+    // Crescent source reads v1 and v2 (crescent/crescent_export.h).
+    data.Set("schema", kCrescentExportSchema);
+    data.Set("exportId", EnsureExportId(prefs));
+    data.Set("profileName", prefs->GetString(prefs::kProfileName));
+    data.Set("organization", ExportOrganizationSettings(prefs));
+    data.Set("appearance", ExportAppearance(prefs));
+    base::ListValue windows;
+    const auto* profile = browser->GetProfile();
+    std::set<std::string> live;  // tabs open now, by id
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+      if (window->GetProfile() != profile) return true;
+      base::ListValue tabs;
+      for (auto* tab : *window->GetTabStripModel()) {
+        auto* contents = tab->GetContents();
+        live.insert(TabArchiveIdentity(contents));
+        const auto saved = SavedURL(contents);
+        const auto raw = tab->IsPinned() && saved.is_valid() ? saved : contents->GetLastCommittedURL();
+        if (!raw.is_valid() || (!raw.SchemeIsHTTPOrHTTPS() && !raw.SchemeIsFile())) continue;
+        base::DictValue item;
+        item.Set("url", DisplaySpec(raw));
+        item.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
+        item.Set("pinned", tab->IsPinned());
+        // A stable id, so a newer export's pages pair with an earlier import's.
+        item.Set("id", TabArchiveIdentity(contents));
+        if (tab->IsPinned()) item.Set("favorite", IsFavorite(contents));
+        item.Set("space", SpaceForTab(window, tab));
+        item.Set("folder", TabFolder(contents));
+        item.Set("pinName", base::UTF16ToUTF8(PinName(contents)));
+        item.Set("pinEmoji", base::UTF16ToUTF8(PinEmoji(contents)));
+        if (const auto split = tab->GetSplit()) {
+          item.Set("split", split->ToString());
+          auto* visual = window->GetTabStripModel()->GetSplitData(*split)->visual_data();
+          item.Set("splitLayout", static_cast<int>(visual->split_layout()));
+          item.Set("splitRatio", visual->split_ratio());
+        }
+        tabs.Append(std::move(item));
+      }
+      base::DictValue record;
+      record.Set("activeSpace", ActiveSpace(window)); record.Set("tabs", std::move(tabs));
+      windows.Append(std::move(record));
+      return true;
+    });
+    // The Archive: closed pages for each Space, ours and any an import
+    // brought that haven't been restored (crescent/archive_export.h).
+    data.Set("archive", ArchiveListToValue(ArchiveRecords(browser)));
+    // Pins an import hasn't created yet (their Space hasn't been opened)
+    // aren't tabs; list them too, so neither export misses them.
+    // Built only when some are waiting (a large library is costly to read).
+    if (const auto& library = prefs->GetDict(kImportedLibraryPref);
+        !PendingImportedPins(library, {}, live).empty()) {
+      auto organization = BuildImportedOrganization(library);
+      const auto index = IndexSidebarFolders(prefs->GetDict(kSidebarFoldersPref));
+      std::erase_if(organization.tab_folder, [&](const auto& entry) { return !index.contains(entry.second); });
+      // A pinned split view not made yet: its panes go out as a split.
+      std::map<std::string, std::pair<std::string, ImportedSplitState>> split_of;  // pane -> (split id, split)
+      for (const auto& [id, split] : ImportedPinnedSplits(library))
+        for (const auto& pane : split.tabs) split_of.emplace(pane, std::make_pair(id, split));
+      base::ListValue pending;
+      for (const auto& pin : PendingImportedPins(library, organization.tab_folder, live)) {
+        const GURL url(pin.url);
+        if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) continue;
+        pending.Append(base::DictValue()
+                           .Set("id", pin.id)
+                           .Set("url", DisplaySpec(url))
+                           .Set("title", pin.title)
+                           .Set("pinned", true)
+                           .Set("favorite", pin.favorite)
+                           .Set("space", pin.space_id)
+                           .Set("folder", pin.folder_id)
+                           .Set("pinName", pin.custom_name)
+                           .Set("pinEmoji", pin.emoji));
+        if (const auto it = split_of.find(pin.id); it != split_of.end()) {
+          auto& item = pending.back().GetDict();
+          item.Set("split", it->second.first);
+          item.Set("splitLayout", it->second.second.stacked ? 1 : 0);
+          item.Set("splitRatio", it->second.second.ratio);
+        }
+      }
+      if (!pending.empty()) windows.Append(base::DictValue().Set("activeSpace", "").Set("tabs", std::move(pending)));
+    }
+    data.Set("windows", std::move(windows));
+    data.Set("contents", "Profile organization, theme and open tabs. Cookies, site storage, passwords, extension secrets and account credentials are excluded. Import it in Settings > Profiles > Import from Browser..., source Crescent.");
+  return data;
+}
+
+// What a reset changed. The diff is columns of text, so its box has a fixed-width face (the first of these the computer has; nothing else uses it).
+constexpr const char* kDiffFontFamilies[] = {"Menlo", "Consolas", "DejaVu Sans Mono", "monospace"};
+// Drawn text is cut off after 10,000 characters (gfx::RenderText), so the diff is shown as pieces of whole lines shorter than that.
+constexpr size_t kDiffPieceCharacters = 8000;
+constexpr int kDiffWidth = 560;
+constexpr int kDiffHeight = 300;
+
+// The unified diff in a box with Crescent's scroll bar: it scrolls with the wheel and, when focused, the arrow and page keys; its text can be selected.
+std::unique_ptr<views::ScrollView> DiffBox(const std::u16string& diff) {
+  const gfx::FontList font(std::vector<std::string>(std::begin(kDiffFontFamilies), std::end(kDiffFontFamilies)), gfx::Font::NORMAL, 12,
+                           gfx::Font::Weight::NORMAL);
+  auto text = std::make_unique<views::View>();
+  text->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(6, 8)));
+  for (size_t begin = 0; begin < diff.size();) {
+    size_t end = diff.size();
+    if (end - begin > kDiffPieceCharacters) {
+      const size_t line_end = diff.rfind(u'\n', begin + kDiffPieceCharacters);
+      if (line_end != std::u16string::npos && line_end > begin) {
+        end = line_end + 1;
+      } else if (const size_t next = diff.find(u'\n', begin); next != std::u16string::npos) {
+        end = next + 1;  // one very long line is a piece of its own
+      }
+    }
+    std::u16string piece = diff.substr(begin, end - begin);
+    if (!piece.empty() && piece.back() == u'\n') piece.pop_back();
+    begin = end;
+    auto* label = text->AddChildView(std::make_unique<views::Label>(piece));
+    label->SetFontList(font);
+    label->SetMultiLine(true);
+    label->SetAllowCharacterBreak(true);
+    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    // Narrower than the box by its insets and the scroll bar, so a line wraps where it is measured; a label measured wider than it is drawn
+    // centres its taller text and cuts off the top.
+    label->SetMaximumWidth(kDiffWidth - 48);
+    label->SetVerticalAlignment(gfx::ALIGN_TOP);
+    label->SetSelectable(true);
+  }
+  auto scroll = std::make_unique<views::ScrollView>();
+  crescent::UseSubtleScrollBars(scroll.get());
+  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+  scroll->SetContents(std::move(text));
+  scroll->SetBackgroundColor(kLine);  // a box set apart from the dialog, as the text field it replaced was
+  scroll->SetPreferredSize(gfx::Size(kDiffWidth, kDiffHeight));
+  scroll->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+  views::FocusRing::Install(scroll.get());
+  scroll->GetViewAccessibility().SetName(u"Changes");
+  return scroll;
+}
+
+// A section header above a group (less room above the first on a page), and a footnote under one.
+void StylePageHeader(views::Label* label, bool first) {
+  StyleLabel(label, kText, 0);
+  label->SetFontList(label->font_list().DeriveWithWeight(gfx::Font::Weight::BOLD));
+  label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(first ? 4 : 22, 10, 8, 10)));
+}
+void StylePageFootnote(views::Label* label) {
+  StyleLabel(label, kMuted, -2);
+  label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(8, 10, 0, 10)));
+}
+
+// ---- The Theme section of a Profile's page (crescent/theme_choices.h) ----
+
+constexpr SkColor kThemeCard = SkColorSetRGB(49, 48, 48);
+constexpr SkColor kThemeCardHover = SkColorSetRGB(58, 57, 57);
+constexpr int kThemeCardsPerLine = 4;
+constexpr int kShadeDotsPerLine = 9;
+// The two radio groups' numbers (views::View::SetGroup), apart from the page's other radio buttons.
+constexpr int kThemeCardGroup = 41;
+constexpr int kShadeDotGroup = 42;
+
+cc::PaintFlags DashedStroke(SkColor color) {
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);
+  flags.setStrokeWidth(1.5f);
+  flags.setColor(color);
+  constexpr float kDashes[] = {3.5f, 3.f};
+  flags.setPathEffect(cc::PathEffect::MakeDash(kDashes, 2, 0));
+  return flags;
+}
+
+// A card or dot of the section. The cards, and the dots, are one Tab stop each (the chosen one, else the first); the arrow keys move among those of `group`,
+// `per_line` to a line (GridStep), and Space or Return chooses.
+class ThemeChoiceButton : public views::Button {
+  METADATA_HEADER(ThemeChoiceButton, views::Button)
+ public:
+  ThemeChoiceButton(PressedCallback callback, views::View* group, int number, int per_line, bool end_aligned)
+      : views::Button(std::move(callback)), group_(group), per_line_(per_line), end_aligned_(end_aligned) {
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    SetGroup(number);
+  }
+  virtual bool chosen() const = 0;
+
+  bool IsGroupFocusTraversable() const override { return false; }
+  views::View* GetSelectedViewForGroup(int) override {
+    const std::vector<ThemeChoiceButton*> all = All();
+    const auto at = std::ranges::find_if(all, [](const ThemeChoiceButton* choice) { return choice->chosen(); });
+    return at != all.end() ? *at : all.empty() ? nullptr : all.front();
+  }
+  // The arrow keys come here, not to the focus manager's own walk of a group, which knows one line only.
+  bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
+    const ui::KeyboardCode key = event.key_code();
+    if (key == ui::VKEY_LEFT || key == ui::VKEY_RIGHT || key == ui::VKEY_UP || key == ui::VKEY_DOWN) return true;
+    return views::Button::SkipDefaultKeyEventProcessing(event);
+  }
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    // On a Mac a button takes Space only.
+    if (event.key_code() == ui::VKEY_RETURN) {
+      NotifyClick(event);
+      return true;
+    }
+    const int forward = base::i18n::IsRTL() ? -1 : 1;
+    int across = 0, down = 0;
+    switch (event.key_code()) {
+      case ui::VKEY_LEFT: across = -forward; break;
+      case ui::VKEY_RIGHT: across = forward; break;
+      case ui::VKEY_UP: down = -1; break;
+      case ui::VKEY_DOWN: down = 1; break;
+      default: return views::Button::OnKeyPressed(event);
+    }
+    const std::vector<ThemeChoiceButton*> all = All();
+    const auto at = std::ranges::find(all, this);
+    if (at != all.end()) {
+      all[GridStep(static_cast<int>(at - all.begin()), static_cast<int>(all.size()), per_line_, across, down, end_aligned_)]
+          ->RequestFocus();
+    }
+    return true;
+  }
+ private:
+  std::vector<ThemeChoiceButton*> All() const {
+    std::vector<ThemeChoiceButton*> all;
+    Collect(group_, &all);
+    return all;
+  }
+  static void Collect(views::View* parent, std::vector<ThemeChoiceButton*>* all) {
+    for (views::View* child : parent->children()) {
+      if (auto* choice = views::AsViewClass<ThemeChoiceButton>(child)) all->push_back(choice);
+      else Collect(child, all);
+    }
+  }
+  const raw_ptr<views::View> group_;
+  const int per_line_;
+  const bool end_aligned_;
+};
+BEGIN_METADATA(ThemeChoiceButton)
+END_METADATA
+
+// One card: a picture of the theme with its name under it, a tag for a theme of one's own and an accent ring when it is the Profile's. A radio button to the
+// keyboard and to screen readers. The last card, "Custom…", is a button with a dashed outline and a "+".
+class ThemeCardButton : public ThemeChoiceButton {
+  METADATA_HEADER(ThemeCardButton, ThemeChoiceButton)
+ public:
+  static constexpr int kPictureWidth = 92;
+  static constexpr int kPictureHeight = 48;
+  ThemeCardButton(PressedCallback callback, views::View* group, const ThemeCardChoice& card, const gfx::ImageSkia& picture,
+                  const std::u16string& summary)
+      : ThemeChoiceButton(std::move(callback), group, kThemeCardGroup, kThemeCardsPerLine, /*end_aligned=*/false),
+        name_(card.name), tag_(card.tag), picture_(picture), selected_(card.selected), custom_(card.custom) {
+    SetPreferredSize(gfx::Size(kPictureWidth + 12, kPictureHeight + 32));
+    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 9);
+    views::FocusRing::Install(this);
+    auto& accessibility = GetViewAccessibility();
+    accessibility.SetName(card.accessible_name);
+    if (custom_) {
+      accessibility.SetRole(ax::mojom::Role::kButton);
+      SetTooltipText(u"Pick colours of your own");
+    } else {
+      accessibility.SetRole(ax::mojom::Role::kRadioButton);
+      accessibility.SetCheckedState(selected_ ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+      std::u16string detail = tag_;
+      if (!summary.empty()) detail += (detail.empty() ? u"" : u". ") + summary;
+      if (!detail.empty()) accessibility.SetDescription(detail);
+      SetTooltipText(summary.empty() ? name_ : name_ + u" — " + summary);
+    }
+  }
+  bool chosen() const override { return selected_; }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const gfx::RectF all(GetLocalBounds());
+    cc::PaintFlags fill;
+    fill.setAntiAlias(true);
+    fill.setColor(GetState() == STATE_HOVERED || GetState() == STATE_PRESSED ? kThemeCardHover : kThemeCard);
+    canvas->DrawRoundRect(all, 9, fill);
+    const gfx::Rect picture((width() - kPictureWidth) / 2, 7, kPictureWidth, kPictureHeight);
+    if (custom_) {
+      canvas->DrawRoundRect(gfx::RectF(picture), 6, DashedStroke(kMuted));
+      cc::PaintFlags plus;
+      plus.setAntiAlias(true);
+      plus.setStrokeWidth(1.5f);
+      plus.setStyle(cc::PaintFlags::kStroke_Style);
+      plus.setColor(kMuted);
+      const gfx::PointF center = gfx::RectF(picture).CenterPoint();
+      canvas->DrawLine(center + gfx::Vector2dF(-7, 0), center + gfx::Vector2dF(7, 0), plus);
+      canvas->DrawLine(center + gfx::Vector2dF(0, -7), center + gfx::Vector2dF(0, 7), plus);
+    } else {
+      canvas->DrawImageInt(picture_, picture.x(), picture.y());
+    }
+    const gfx::FontList small = gfx::FontList().DeriveWithSizeDelta(-1);
+    canvas->DrawStringRectWithFlags(name_, small, GetEnabled() ? kText : kMuted,
+                                    gfx::Rect(4, picture.bottom() + 5, width() - 8, 18), gfx::Canvas::TEXT_ALIGN_CENTER);
+    PaintTag(canvas);
+    if (selected_) {
+      cc::PaintFlags ring;
+      ring.setAntiAlias(true);
+      ring.setStyle(cc::PaintFlags::kStroke_Style);
+      ring.setStrokeWidth(2);
+      ring.setColor(kAccent);
+      gfx::RectF edge = all;
+      edge.Inset(1);
+      canvas->DrawRoundRect(edge, 8, ring);
+    }
+  }
+ private:
+  // The tag's place and look (its words are crescent::ThemeCardTag's).
+  void PaintTag(gfx::Canvas* canvas) {
+    if (tag_.empty()) return;
+    const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-3);
+    const int wide = gfx::GetStringWidth(tag_, font) + 8;
+    const gfx::Rect pill(width() - wide - 4, 3, wide, 13);
+    cc::PaintFlags fill;
+    fill.setAntiAlias(true);
+    fill.setColor(SkColorSetRGB(74, 73, 76));
+    canvas->DrawRoundRect(gfx::RectF(pill), 4, fill);
+    canvas->DrawStringRectWithFlags(tag_, font, kText, pill, gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+  const std::u16string name_;
+  const std::u16string tag_;
+  const gfx::ImageSkia picture_;
+  const bool selected_;
+  const bool custom_;
+};
+BEGIN_METADATA(ThemeCardButton)
+END_METADATA
+
+// One round dot of the shades row: a shade, the picked colours or "+". The selected one has a ring, shows a pencil under the pointer, and edits its colours when
+// pressed again; its menu has the same as "Edit colours…", for the keyboard and screen readers.
+class ShadeDotButton : public ThemeChoiceButton, public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
+  METADATA_HEADER(ShadeDotButton, ThemeChoiceButton)
+ public:
+  ShadeDotButton(PressedCallback callback, views::View* group, const ShadeDot& dot, base::RepeatingCallback<void(views::View*)> edit)
+      : ThemeChoiceButton(std::move(callback), group, kShadeDotGroup, kShadeDotsPerLine, /*end_aligned=*/true),
+        dot_(dot), edit_(std::move(edit)), menu_(this) {
+    SetPreferredSize(gfx::Size(28, 28));
+    views::InstallCircleHighlightPathGenerator(this);
+    views::FocusRing::Install(this);
+    auto& accessibility = GetViewAccessibility();
+    accessibility.SetName(dot_.accessible_name);
+    if (dot_.kind == ShadeDotKind::kAdd) {
+      accessibility.SetRole(ax::mojom::Role::kButton);
+    } else {
+      accessibility.SetRole(ax::mojom::Role::kRadioButton);
+      accessibility.SetCheckedState(dot_.selected ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+    }
+    SetTooltipText(dot_.name);
+    if (dot_.selected) {
+      accessibility.SetDescription(kEditColoursAction);
+      SetTooltipText(dot_.name + u" — " + kEditColoursAction);
+      menu_.AddItem(1, kEditColoursAction);
+      set_context_menu_controller(this);
+    }
+  }
+  ~ShadeDotButton() override { set_context_menu_controller(nullptr); }
+
+  bool chosen() const override { return dot_.selected; }
+  // The same dot in other colours (a colour is being picked).
+  void SetColours(const std::vector<PrismColor>& colours) {
+    if (dot_.colours == colours) return;
+    dot_.colours = colours;
+    SchedulePaint();
+  }
+
+  void ExecuteCommand(int, int) override { edit_.Run(this); }
+  void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point, ui::mojom::MenuSourceType source) override {
+    if (!GetWidget() || !GetEnabled()) return;
+    runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::CONTEXT_MENU);
+    runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()), views::MenuAnchorPosition::kTopLeft, source);
+  }
+
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const gfx::PointF center(width() / 2.0f, height() / 2.0f);
+    constexpr float kRadius = 10;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    if (dot_.kind == ShadeDotKind::kAdd) {
+      canvas->DrawCircle(center, kRadius - 0.75f, DashedStroke(kMuted));
+      flags.setStyle(cc::PaintFlags::kStroke_Style);
+      flags.setStrokeWidth(1.5f);
+      flags.setColor(kMuted);
+      canvas->DrawLine(center + gfx::Vector2dF(-4, 0), center + gfx::Vector2dF(4, 0), flags);
+      canvas->DrawLine(center + gfx::Vector2dF(0, -4), center + gfx::Vector2dF(0, 4), flags);
+      return;
+    }
+    if (dot_.colours.size() > 1) {
+      // Two or three colours, corner to corner.
+      const SkPoint points[2] = {SkPoint::Make(center.x() - kRadius * 0.7f, center.y() - kRadius * 0.7f),
+                                 SkPoint::Make(center.x() + kRadius * 0.7f, center.y() + kRadius * 0.7f)};
+      std::array<SkColor4f, 3> colours;
+      std::array<SkScalar, 3> stops;
+      const size_t count = std::min<size_t>(dot_.colours.size(), 3);
+      for (size_t i = 0; i < count; ++i) {
+        colours[i] = SkColor4f::FromColor(SkColor(dot_.colours[i]));
+        stops[i] = static_cast<SkScalar>(i) / (count - 1);
+      }
+      flags.setShader(cc::PaintShader::MakeLinearGradient(points, colours.data(), stops.data(), static_cast<int>(count),
+                                                          SkTileMode::kClamp));
+    } else if (!dot_.colours.empty()) {
+      flags.setColor(SkColor(dot_.colours.front()));
+    }
+    canvas->DrawCircle(center, kRadius, flags);
+    cc::PaintFlags edge;
+    edge.setAntiAlias(true);
+    edge.setStyle(cc::PaintFlags::kStroke_Style);
+    edge.setStrokeWidth(1);
+    edge.setColor(SkColorSetA(SK_ColorWHITE, 0x40));  // a black shade still reads on the card
+    canvas->DrawCircle(center, kRadius - 0.5f, edge);
+    if (!dot_.selected) return;
+    edge.setStrokeWidth(2);
+    edge.setColor(kAccent);
+    canvas->DrawCircle(center, kRadius + 3, edge);
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      cc::PaintFlags shade;
+      shade.setAntiAlias(true);
+      shade.setColor(SkColorSetA(SK_ColorBLACK, 0x90));
+      canvas->DrawCircle(center, kRadius, shade);
+      gfx::ScopedCanvas scoped(canvas);
+      canvas->Translate(gfx::Vector2d((width() - 12) / 2, (height() - 12) / 2));
+      gfx::PaintVectorIcon(canvas, vector_icons::kEditIcon, 12, SK_ColorWHITE);
+    }
+  }
+ private:
+  ShadeDot dot_;
+  const base::RepeatingCallback<void(views::View*)> edit_;
+  ui::SimpleMenuModel menu_;
+  std::unique_ptr<views::MenuRunner> runner_;
+};
+BEGIN_METADATA(ShadeDotButton)
+END_METADATA
+
+// The section: the theme cards, then the chosen theme's shades, mode, texture, grain and glow. It follows the Profile's theme and the person's themes: built
+// again only where what it is made of changes (ThemeSectionShape), keeping keyboard focus on the control that had it, and else repainted. Not while a dial is
+// being dragged.
+class ProfileThemeSection : public views::View {
+  METADATA_HEADER(ProfileThemeSection, views::View)
+ public:
+  struct Actions {
+    // Prism's Spectrum or Mono, and the line under it when settings.toml sets it.
+    base::RepeatingCallback<void(AppearanceMode)> choose_mode;
+    base::RepeatingCallback<void(views::View*)> add_mode_note;
+    base::RepeatingClosure resized;  // the page's height may have changed
+    // The colour bubble (ShowProfileColourPopover), with the control that opened it. The window hears of these: the page may be drawn again meanwhile.
+    base::RepeatingCallback<void(ThemeFocusTarget, bool)> colours_closed;
+    base::RepeatingClosure theme_saved;
+    base::RepeatingCallback<void(ThemeFocusTarget)> save_dialog_closed;
+  };
+  ProfileThemeSection(base::WeakPtr<BrowserWindowInterface> browser, PickedColourMemory* picked, Actions actions)
+      : browser_(std::move(browser)), picked_(picked), actions_(std::move(actions)) {
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
+    if (browser_) Build(Current());
+    // A theme's file can break, or be fixed, without the list of themes changing: the line under the grid follows (the section is built again only then).
+    if (auto* service = ConfigService::Get()) config_files_ = service->Subscribe(base::BindRepeating(&ProfileThemeSection::QueueRebuild, base::Unretained(this)));
+    // The cards say which themes are synced.
+    theme_sync_ = SubscribeThemeSync(base::BindRepeating(&ProfileThemeSection::QueueRebuild, base::Unretained(this)));
+  }
+  ~ProfileThemeSection() override {
+    weak_.InvalidateWeakPtrs();
+    dots_.clear();
+    RemoveAllChildViews();
+  }
+  void QueueRebuild() {
+    rebuild_wanted_ = true;
+    if (rebuild_posted_ || dragging_) return;
+    rebuild_posted_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce(&ProfileThemeSection::Rebuild, weak_.GetWeakPtr()));
+  }
+  // The person's themes were read again: the pictures of those that changed are drawn anew.
+  void ThemesChanged() {
+    pictures_.Drop(ChangedUserThemes());
+    built_.reset();
+    QueueRebuild();
+  }
+  // Puts keyboard focus on the first of `targets` there is. `unless_elsewhere`: not where focus has gone to something outside the section.
+  void FocusOn(const std::vector<ThemeFocusTarget>& targets, bool unless_elsewhere) {
+    auto* focus = GetFocusManager();
+    if (!focus || (unless_elsewhere && focus->GetFocusedView() && !Contains(focus->GetFocusedView()))) return;
+    for (const ThemeFocusTarget target : targets) {
+      views::View* view = Tracked(target).view();
+      if (view && view->GetViewAccessibility().IsAccessibilityFocusable()) {
+        view->RequestFocus();
+        return;
+      }
+    }
+  }
+
+ private:
+  views::ViewTracker& Tracked(ThemeFocusTarget target) {
+    switch (target) {
+      case ThemeFocusTarget::kSelectedDot: return selected_dot_;
+      case ThemeFocusTarget::kPlusDot: return plus_dot_;
+      case ThemeFocusTarget::kCustomCard: return custom_card_;
+      case ThemeFocusTarget::kSelectedCard: break;
+    }
+    return selected_card_;
+  }
+  // The Profile's theme now, its picked colours taken note of.
+  ThemeSettings Current() {
+    const ThemeSettings current = ReadThemeSettings(browser_->GetProfile()->GetPrefs());
+    picked_->Note(current);
+    return current;
+  }
+  ThemeSectionShape Shape(const ThemeSettings& current) const {
+    ThemeSectionShape shape = ShapeOfThemeSection(current, ThemePrefsWritable(Prefs()), CurrentThemeTokens(browser_->GetProfile()).dark,
+                                                  picked_->Find(current.theme.id).has_value());
+    if (auto* service = ConfigService::Get()) shape.problem = base::UTF8ToUTF16(config::KeptThemeLine(service->themes(), current.theme.id));
+    shape.synced = SyncedThemeIds();
+    return shape;
+  }
+  void Rebuild() {
+    rebuild_posted_ = false;
+    if (dragging_ || !rebuild_wanted_ || !browser_) return;
+    rebuild_wanted_ = false;
+    const ThemeSettings current = Current();
+    if (built_ && *built_ == Shape(current)) {
+      Repaint(current);
+      return;
+    }
+    std::u16string focused;
+    auto* focus = GetFocusManager();
+    if (focus && focus->GetFocusedView() && Contains(focus->GetFocusedView()))
+      focused = focus->GetFocusedView()->GetViewAccessibility().GetCachedName();
+    dots_.clear();
+    RemoveAllChildViews();
+    Build(current);
+    if (!focused.empty()) {
+      if (views::View* again = Named(this, focused)) again->RequestFocus();
+    }
+    PreferredSizeChanged();
+    if (actions_.resized) actions_.resized.Run();
+  }
+  // What a change may alter without altering the shape: the picked colours' dot. The dials follow the Profile themselves.
+  void Repaint(const ThemeSettings& current) {
+    const std::vector<ShadeDot> shades = ProfileShadeDots(current, picked_->Find(current.theme.id));
+    for (size_t i = 0; i < dots_.size() && i < shades.size(); ++i) dots_[i]->SetColours(shades[i].colours);
+  }
+  static views::View* Named(views::View* parent, const std::u16string& name) {
+    for (views::View* child : parent->children()) {
+      if (child->GetViewAccessibility().IsAccessibilityFocusable() && child->GetViewAccessibility().GetCachedName() == name) return child;
+      if (views::View* found = Named(child, name)) return found;
+    }
+    return nullptr;
+  }
+  void Dragging(bool dragging) {
+    dragging_ = dragging;
+    if (!dragging_ && rebuild_wanted_) QueueRebuild();
+  }
+
+  void Header(const std::u16string& text) {
+    StylePageHeader(AddChildView(std::make_unique<views::Label>(text)), children().empty());
+  }
+  void Footnote(const std::u16string& text) {
+    auto* label = AddChildView(std::make_unique<views::Label>(text));
+    StylePageFootnote(label);
+    label->SetMultiLine(true);
+  }
+
+  void Build(const ThemeSettings& current) {
+    const bool writable = ThemePrefsWritable(Prefs());
+    built_ = Shape(current);
+    Cards(current, writable);
+    Options(current, writable);
+  }
+
+  void Cards(const ThemeSettings& current, bool writable) {
+    Header(u"Theme");
+    auto* group = AddChildView(std::make_unique<SettingsGroup>());
+    auto* grid = group->AddChildView(std::make_unique<views::View>());
+    grid->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(10), 10));
+    grid->GetViewAccessibility().SetRole(ax::mojom::Role::kRadioGroup);
+    grid->GetViewAccessibility().SetName(u"Themes");
+    const bool dark_now = CurrentThemeTokens(browser_->GetProfile()).dark;
+    const std::vector<ThemeCardChoice> cards = ProfileThemeCards(current, built_->synced);
+    const int themes = static_cast<int>(std::ranges::count_if(cards, [](const ThemeCardChoice& card) { return !card.custom; }));
+    views::View* line = nullptr;
+    views::BoxLayout* line_layout = nullptr;
+    for (size_t i = 0; i < cards.size(); ++i) {
+      if (i % kThemeCardsPerLine == 0) {
+        line = grid->AddChildView(std::make_unique<views::View>());
+        line_layout = line->SetLayoutManager(
+            std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 10));
+      }
+      const ThemeCardChoice& card = cards[i];
+      auto pressed = card.custom ? base::BindRepeating(&ProfileThemeSection::ChooseCustom, weak_.GetWeakPtr())
+                                 : base::BindRepeating(&ProfileThemeSection::ChooseTheme, weak_.GetWeakPtr(), card.theme);
+      auto* button = line->AddChildView(std::make_unique<ThemeCardButton>(
+          std::move(pressed), grid, card, card.custom ? gfx::ImageSkia() : Picture(card.theme, current.prism_mode, dark_now),
+          card.custom ? std::u16string() : ThemeSummary(card.theme)));
+      if (card.custom) {
+        custom_card_.SetView(button);
+      } else {
+        // "n of m" to a screen reader: the themes, not Custom….
+        button->GetViewAccessibility().SetPosInSet(static_cast<int>(i) + 1);
+        button->GetViewAccessibility().SetSetSize(themes);
+        if (card.selected) selected_card_.SetView(button);
+      }
+      button->SetEnabled(writable);
+      line_layout->SetFlexForView(button, 1);
+    }
+    // The last line's cards are as wide as the others'.
+    for (size_t i = cards.size(); i % kThemeCardsPerLine; ++i) {
+      auto* gap = line->AddChildView(std::make_unique<views::View>());
+      gap->SetPreferredSize(gfx::Size(ThemeCardButton::kPictureWidth + 12, 1));
+      line_layout->SetFlexForView(gap, 1);
+    }
+    if (!built_->problem.empty()) Footnote(built_->problem);
+    if (ThemeMissing(current.theme)) Footnote(ThemeName(current.theme) + u" isn't on this computer");
+    Footnote(u"Each Profile keeps its own theme. The whole window follows it: sidebar, page bars, command bar, toasts and the Start Page.");
+    Footnote(u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers.");
+  }
+
+  const gfx::ImageSkia& Picture(const ThemeRef& theme, AppearanceMode mode, bool dark) {
+    return pictures_.Get(theme, mode, dark, [&] {
+      return BuildThemePreview(ThemeCardLook(theme, mode), dark, ThemeCardButton::kPictureWidth, ThemeCardButton::kPictureHeight, 2.f);
+    });
+  }
+
+  void Options(const ThemeSettings& current, bool writable) {
+    Header(ThemeName(current.theme));
+    auto* group = AddChildView(std::make_unique<SettingsGroup>());
+    if (current.theme.rules == Theme::kPrism) {
+      ModeRows(group);
+    } else {
+      Shades(group, current, writable);
+    }
+    auto popup = [&](const std::u16string& name, std::vector<std::u16string> items, size_t selected,
+                     base::RepeatingCallback<void(size_t)> chosen) {
+      auto* row = group->AddChildView(std::make_unique<SettingsRow>(true, name));
+      row->AddChildView(std::make_unique<PopupValue>(name, std::move(items), std::optional<size_t>(selected), std::move(chosen)))
+          ->SetEnabledLook(writable);
+    };
+    if (ThemeHasScheme(current.theme.rules)) {
+      // A palette is written in one mode, which stands where "Match system" does for the others.
+      popup(u"Appearance", {current.theme.rules == Theme::kPalette ? u"Theme's own" : u"Match system", u"Light", u"Dark"},
+            current.scheme() == ThemeScheme::kLight ? 1 : current.scheme() == ThemeScheme::kDark ? 2 : 0,
+            base::BindRepeating(&ProfileThemeSection::ChooseScheme, weak_.GetWeakPtr()));
+    }
+    popup(u"Texture", ProfileTextureNames(current), TextureChoiceIndex(current),
+          base::BindRepeating(&ProfileThemeSection::ChooseTexture, weak_.GetWeakPtr()));
+    if (RulesUseGrainAndGlow(current.theme.rules)) {
+      for (const bool grain : {true, false}) {
+        auto* row = group->AddChildView(std::make_unique<SettingsRow>(true, grain ? u"Grain" : u"Glow"));
+        row->AddChildView(CreateProfileThemeLevel(browser_->GetProfile(), grain, kText, kCard, kAccent,
+                                                  base::BindRepeating(&ProfileThemeSection::Dragging, weak_.GetWeakPtr())))
+            ->SetEnabled(writable);
+      }
+    }
+  }
+
+  void ModeRows(SettingsGroup* group) {
+    PrefService* prefs = browser_->GetProfile()->GetPrefs();
+    const AppearanceMode mode = ReadAppearanceMode(prefs);
+    const auto* mode_pref = prefs->FindPreference(kAppearanceModePref);
+    const FileSettings::RowState mode_file = FileSettings::Get().Row(kAppearanceModePref, prefs);
+    const bool mode_writable = mode_file.file_controlled ? mode_file.writable : (mode_pref && mode_pref->IsUserModifiable());
+    const std::array<std::pair<AppearanceMode, std::u16string_view>, 2> mode_rows = {{
+        {AppearanceMode::kSpectrum, u"Spectrum — prismatic; each Space brings its own hues"},
+        {AppearanceMode::kMono, u"Mono — graphite and titanium with an ice-blue glint, no hue"}}};
+    for (const auto& [value, text] : mode_rows) {
+      auto* row = group->AddChildView(std::make_unique<SettingsRow>(true, std::u16string(text)));
+      auto* icon = row->AddChildView(std::make_unique<views::ImageView>());
+      icon->SetImage(ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFrom1xBitmap(
+          BuildPrismMarkBitmap(value, 42, prism::kVoid1))));
+      const std::u16string name = value == AppearanceMode::kMono ? u"Mono" : u"Spectrum";
+      auto* radio = row->AddChildView(std::make_unique<views::RadioButton>(u"Use " + name + u" colour mode", 2));
+      radio->SetChecked(value == mode);
+      radio->SetEnabled(mode_writable);
+      radio->SetCallback(base::BindRepeating(actions_.choose_mode, value));
+    }
+    actions_.add_mode_note.Run(group);
+  }
+
+  void Shades(SettingsGroup* group, const ThemeSettings& current, bool writable) {
+    const std::u16string label = ThemePresetLabel(current.theme).empty() ? u"Colour" : ThemePresetLabel(current.theme);
+    auto* row = group->AddChildView(std::make_unique<SettingsRow>(true, label));
+    auto* dots = row->AddChildView(std::make_unique<views::View>());
+    dots->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
+    dots->GetViewAccessibility().SetRole(ax::mojom::Role::kRadioGroup);
+    dots->GetViewAccessibility().SetName(label);
+    const std::vector<ShadeDot> shades = ProfileShadeDots(current, picked_->Find(current.theme.id));
+    const int radios = static_cast<int>(std::ranges::count_if(shades, [](const ShadeDot& dot) { return dot.kind != ShadeDotKind::kAdd; }));
+    views::View* line = nullptr;
+    for (size_t i = 0; i < shades.size(); ++i) {
+      if (i % kShadeDotsPerLine == 0) {
+        line = dots->AddChildView(std::make_unique<views::View>());
+        auto* layout = line->SetLayoutManager(
+            std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
+        layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+      }
+      const ShadeDot& dot = shades[i];
+      const ThemeFocusTarget opener = dot.kind == ShadeDotKind::kAdd ? ThemeFocusTarget::kPlusDot : ThemeFocusTarget::kSelectedDot;
+      auto edit = base::BindRepeating(&ProfileThemeSection::EditColours, weak_.GetWeakPtr(), opener);
+      auto* button = line->AddChildView(std::make_unique<ShadeDotButton>(views::Button::PressedCallback(), dots, dot, edit));
+      // An editing press opens the colours at the dot itself.
+      if (PressOf(dot) == ShadeDotPress::kEdit) {
+        button->SetCallback(base::BindRepeating(edit, static_cast<views::View*>(button)));
+      } else if (dot.kind == ShadeDotKind::kPicked) {
+        button->SetCallback(base::BindRepeating(&ProfileThemeSection::ChoosePicked, weak_.GetWeakPtr()));
+      } else {
+        button->SetCallback(base::BindRepeating(&ProfileThemeSection::ChooseShade, weak_.GetWeakPtr(), dot.preset));
+      }
+      if (dot.kind == ShadeDotKind::kAdd) {
+        plus_dot_.SetView(button);
+      } else {
+        button->GetViewAccessibility().SetPosInSet(static_cast<int>(i) + 1);
+        button->GetViewAccessibility().SetSetSize(radios);
+        if (dot.selected) selected_dot_.SetView(button);
+      }
+      button->SetEnabled(writable);
+      dots_.push_back(button);
+    }
+  }
+
+  PrefService* Prefs() const { return browser_ ? browser_->GetProfile()->GetPrefs() : nullptr; }
+  // Changes of the Profile's theme; the section follows its prefs.
+  void ChooseTheme(const ThemeRef& theme) {
+    if (Prefs()) ChooseProfileTheme(Prefs(), theme);
+  }
+  void ChooseShade(const std::string& id) {
+    if (Prefs()) ChooseProfileShade(Prefs(), id);
+  }
+  void ChoosePicked() {
+    if (!Prefs()) return;
+    if (const auto colours = picked_->Find(ReadTheme(Prefs()).id)) ChooseProfileColours(Prefs(), *colours);
+  }
+  void ChooseScheme(size_t index) {
+    if (Prefs()) ChooseProfileScheme(Prefs(), index);
+  }
+  void ChooseTexture(size_t index) {
+    if (!Prefs()) return;
+    ChooseProfileTexture(Prefs(), index);
+    // The theme's own texture picked by name stores nothing and is "Theme's own": the row is built again to say so, even where no pref changed.
+    built_.reset();
+    QueueRebuild();
+  }
+  void ChooseCustom() {
+    if (custom_card_.view()) EditColours(ThemeFocusTarget::kCustomCard, custom_card_.view());
+  }
+  void EditColours(ThemeFocusTarget opener, views::View* anchor) {
+    if (!browser_ || !anchor || !GetWidget()) return;
+    ShowProfileColourPopover(browser_->GetProfile(), GetWidget(), anchor->GetBoundsInScreen(),
+                             opener == ThemeFocusTarget::kCustomCard,
+                             base::BindOnce(actions_.colours_closed, opener), actions_.theme_saved,
+                             base::BindOnce(actions_.save_dialog_closed, opener));
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> browser_;
+  const raw_ptr<PickedColourMemory> picked_;
+  const Actions actions_;
+  ThemeCardPictures<gfx::ImageSkia> pictures_;
+  std::optional<ThemeSectionShape> built_;
+  std::vector<raw_ptr<ShadeDotButton>> dots_;
+  views::ViewTracker selected_dot_, plus_dot_, custom_card_, selected_card_;
+  bool dragging_ = false;
+  bool rebuild_wanted_ = false;
+  bool rebuild_posted_ = false;
+  base::CallbackListSubscription theme_sync_;
+  base::CallbackListSubscription config_files_;
+  base::WeakPtrFactory<ProfileThemeSection> weak_{this};
+};
+BEGIN_METADATA(ProfileThemeSection)
+END_METADATA
+
+class SettingsView : public views::View, public TemplateURLServiceObserver,
+                     public ui::SelectFileDialog::Listener,
+                     public ProfileManagerObserver, public ProfileObserver,
+                     public ProfileAttributesStorageObserver,
+                     public views::WidgetObserver {
+  METADATA_HEADER(SettingsView, views::View)
+ public:
+  ~SettingsView() override {
+    // The Theme section points at picked_colours_, which goes before the child views do.
+    if (views::View* section = theme_section_.get()) {
+      theme_section_ = nullptr;
+      section->parent()->RemoveChildViewT(section);
+    }
+    if (folder_dialog_) folder_dialog_->ListenerDestroyed();
+    // A sign-in this view started ends with it (Welcome does the same when its page goes). Its answer would reach a view that is going.
+    if (!social_provider_.empty()) {
+      weak_.InvalidateWeakPtrs();
+      if (browser_) {
+        if (auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile())) account->CancelSocialAuth();
+      }
+    }
+  }
+  SettingsView(BrowserWindowInterface* browser, views::DialogDelegate* dialog, size_t section = kPageGeneral, size_t sub = 0)
+      : browser_(browser->GetWeakPtr()), dialog_(dialog) {
+    SetPreferredSize(gfx::Size(780, 620));
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal));
+    // The sidebar runs the full height of the window; on a Mac it is under the traffic lights.
+    auto* sidebar = AddChildView(std::make_unique<views::View>());
+    sidebar->SetBackground(views::CreateSolidBackground(kSidebar));
+    sidebar->SetPreferredSize(gfx::Size(kPagesSidebarWidth, 0));
+#if BUILDFLAG(IS_MAC)
+    constexpr int kSidebarTop = 64;
+#else
+    constexpr int kSidebarTop = 16;
+#endif
+    sidebar->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(kSidebarTop, 10, 12, 10), 2));
+    sidebar->GetViewAccessibility().SetRole(ax::mojom::Role::kNavigation);
+    sidebar->GetViewAccessibility().SetName(u"Settings pages");
+    for (size_t i = 0; i < kSections.size(); ++i) {
+      auto* button = sidebar->AddChildView(std::make_unique<SettingsTabButton>(
+          base::BindRepeating(&SettingsView::QueueGo, base::Unretained(this), i), i));
+      buttons_.push_back(button);
+    }
+    content_ = AddChildView(std::make_unique<views::View>());
+    content_->SetBackground(views::CreateSolidBackground(kSurface));
+    auto* content_layout = content_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
+    layout->SetFlexForView(content_, 1);
+    // The bar above the page: back and forward through the pages seen in this window, then the page's name.
+    auto* toolbar = content_->AddChildView(std::make_unique<views::View>());
+    toolbar->SetPreferredSize(gfx::Size(1, kToolbarHeight));
+    auto* toolbar_layout = toolbar->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 10, 8, 20), 12));
+    toolbar_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    auto* pill = toolbar->AddChildView(std::make_unique<views::View>());
+    pill->SetBackground(views::CreateRoundedRectBackground(SkColorSetRGB(48, 48, 48), 18));
+    pill->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal));
+    auto make_arrow = [&](const gfx::VectorIcon& icon, const std::u16string& name, base::RepeatingClosure action) {
+      auto button = std::make_unique<views::ImageButton>(std::move(action));
+      button->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(icon, kText, 18));
+      button->SetImageModel(views::Button::STATE_DISABLED, ui::ImageModel::FromVectorIcon(icon, SkColorSetRGB(92, 92, 92), 18));
+      button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+      button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+      button->SetPreferredSize(gfx::Size(36, 36));
+      button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+      views::FocusRing::Install(button.get());
+      button->GetViewAccessibility().SetName(name);
+      return pill->AddChildView(std::move(button));
+    };
+    back_ = make_arrow(kKeyboardArrowLeftIcon, u"Back", base::BindRepeating(&SettingsView::GoBack, base::Unretained(this)));
+    forward_ = make_arrow(kKeyboardArrowRightIcon, u"Forward", base::BindRepeating(&SettingsView::GoForward, base::Unretained(this)));
+    title_ = toolbar->AddChildView(std::make_unique<views::Label>());
+    title_->SetSubpixelRenderingEnabled(false);
+    title_->SetEnabledColor(kText);
+    title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    title_->SetFontList(title_->font_list().DeriveWithSizeDelta(4).DeriveWithWeight(gfx::Font::Weight::BOLD));
+    toolbar_layout->SetFlexForView(title_, 1);
+    auto scroll = std::make_unique<views::ScrollView>();
+    crescent::UseSubtleScrollBars(scroll.get(), kText);
+    scroll->SetBackgroundColor(kSurface);
+    scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+    scroll->SetUseContentsPreferredSize(true);  // the page is as tall as its groups; the window scrolls it
+    auto contents = std::make_unique<SettingsBody>();
+    contents->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(20, 20, 28, 20)));
+    body_ = scroll->SetContents(std::move(contents));
+    scroll_ = content_->AddChildView(std::move(scroll));
+    content_layout->SetFlexForView(scroll_, 1);
+    if (auto* manager = g_browser_process->profile_manager()) {
+      manager_observation_.Observe(manager);
+      attributes_observation_.Observe(&manager->GetProfileAttributesStorage());
+      for (auto* profile : manager->GetLoadedProfiles()) ObserveProfile(profile);
+    }
+    default_browser_ = std::make_unique<DefaultBrowserStatus>(
+        browser->GetProfile(),
+        base::BindRepeating(&SettingsView::ShowDefaultBrowser, base::Unretained(this)));
+    // A page below another (a Profile's own settings) starts with its parent behind it, so Back goes there.
+    if (sub) history_.push_back({section, 0}), history_index_ = 0;
+    // Observed before the first page is drawn: a window that opens on a Profile's page shows its search engine at once when the service
+    // has already loaded (no change notice would come to replace "Loading…").
+    if (auto* service = TemplateURLServiceFactory::GetForProfile(browser->GetProfile())) {
+      search_observation_.Observe(service);
+      service->Load();
+    }
+    Select(section, sub);
+    if (browser_) picked_colours_.Note(ReadThemeSettings(ProfilePrefs()));
+    // The theme cards (and Appearance's theme name) follow a theme saved while the window is open.
+    user_themes_subscription_ = SubscribeUserThemes(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+      if (!view) return;
+      if (view->theme_section_) view->theme_section_->ThemesChanged();
+      else if (view->section_ == kPageAppearance) view->QueueSelect(kPageAppearance);
+    }, weak_.GetWeakPtr()));
+    file_keys_subscription_ = SubscribeFileKeymap(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+      if (view && view->section_ == kPageShortcuts) view->QueueSelect(kPageShortcuts);
+    }, weak_.GetWeakPtr()));
+    // And where a key comes from, or whether the file can be saved, may change without any key changing.
+    if (auto* service = ConfigService::Get())
+      shortcut_file_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::ShortcutFileChanged, weak_.GetWeakPtr()));
+    if (auto* state = g_browser_process->local_state(); state && state->FindPreference(kShortcutOverrides)) {
+      local_changes_.Init(state);
+      local_changes_.Add(kShortcutOverrides, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageShortcuts) view->QueueSelect(kPageShortcuts);
+      }, weak_.GetWeakPtr()));
+      for (const char* name : {kBlockAdsAndTrackersPref, kBlockCookieBannersPref}) {
+        if (state->FindPreference(name)) {
+          local_changes_.Add(name, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPagePrivacy) view->QueueSelect(kPagePrivacy);
+          }, weak_.GetWeakPtr()));
+        }
+      }
+      if (state->FindPreference(kSyncThemesPref)) {
+        local_changes_.Add(kSyncThemesPref, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+          if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+        }, weak_.GetWeakPtr()));
+      }
+      if (state->FindPreference(kAppIconStyle)) {
+        local_changes_.Add(kAppIconStyle, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+          if (view && view->section_ == kPageAppearance) view->QueueSelect(kPageAppearance);
+        }, weak_.GetWeakPtr()));
+      }
+    }
+  }
+ public:
+  // Takes the window to a page (after the dispatch that asked).
+  void ShowPage(size_t section, size_t sub) { QueueGoSub(section, sub); }
+ private:
+  gfx::Size GetMinimumSize() const override { return gfx::Size(700, 480); }
+  void AddedToWidget() override {
+    if (!widget_observation_.IsObserving()) widget_observation_.Observe(GetWidget());
+  }
+  void OnWidgetActivationChanged(views::Widget*, bool active) override {
+    if (content_ && scroll_) {
+      content_->SetBackground(views::CreateSolidBackground(active ? kSurface : kSurfaceInactive));
+      scroll_->SetBackgroundColor(active ? kSurface : kSurfaceInactive);
+    }
+    // Back from the system's default-browser dialog, or from changing the
+    // default elsewhere.
+    if (active && default_browser_) default_browser_->WindowActivated();
+  }
+  void OnWidgetDestroying(views::Widget*) override { widget_observation_.Reset(); }
+  // Settings › General: whether Crescent is the default browser, with Make
+  // Default when it isn't (crescent/default_browser.h).
+  void DefaultBrowserRow() {
+    auto* card = Card();
+    auto* row = Row(card, u"");
+    default_title_ = row->title();
+    default_answer_shown_ = false;
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+          if (view && view->default_browser_) view->default_browser_->MakeDefault();
+        }, weak_.GetWeakPtr()), kMakeDefaultLabel));
+    StyleButton(button);
+    button->GetViewAccessibility().SetName(kMakeDefaultLabel);
+    default_button_ = button;
+    default_detail_ = Label(card, u"", true);
+    ShowDefaultBrowser();
+  }
+  void ShowDefaultBrowser() {
+    if (!default_title_ || !default_browser_) return;
+    const DefaultBrowserText text = default_browser_->Text();
+    // Screen readers hear what changed after the first answer, such as macOS
+    // confirming the new default.
+    const bool answered = default_browser_->check() != DefaultBrowserCheck::kChecking;
+    const bool announce = default_answer_shown_ && (default_title_->GetText() != text.title ||
+                                                    default_detail_->GetText() != text.detail);
+    default_answer_shown_ = default_answer_shown_ || answered;
+    default_title_->SetText(text.title);
+    default_detail_->SetText(text.detail);
+    default_button_->GetViewAccessibility().SetDescription(text.detail);
+    if (announce) GetViewAccessibility().AnnouncePolitely(text.title + u". " + text.detail);
+    // Make Default stays while a request is out (pressing it asks again), so
+    // keyboard focus isn't lost while the system asks.
+    if (default_button_->GetVisible() != text.offer) default_button_->SetVisible(text.offer);
+  }
+  void ObserveProfile(Profile* profile) {
+    if (!profile->IsRegularProfile() || profile_observations_.IsObservingSource(profile)) return;
+    saved_space_counts_.erase(profile->GetPath());
+    profile_observations_.AddObservation(profile);
+    const auto changed = base::BindRepeating(&SettingsView::QueueProfilesRefresh, weak_.GetWeakPtr());
+    profile_pref_changes_.Observe(profile->GetPrefs(), {kWorkspaceRegistryPref, prefs::kProfileName}, changed);
+    if (browser_ && profile == browser_->GetProfile()) {
+      profile_pref_changes_.Observe(profile->GetPrefs(),
+          {prefs::kDownloadDefaultDirectory, prefs::kSaveFileDefaultDirectory, prefs::kPromptForDownload}, changed);
+      // settings.toml's state (a link, a mistake, a different file) changes what a row it sets may do, even when no preference changes.
+      if (auto* service = ConfigService::Get(); service && !file_settings_subscription_)
+        file_settings_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::QueueFileSettingsRefresh, weak_.GetWeakPtr()));
+      profile_pref_changes_.Observe(profile->GetPrefs(), {kNewDocumentProvider, kConfluenceCreateURL, kAutomaticPiP, kSharedQuotes, kFolderPreviews, kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekSizePref, kPeekDimPref, kTabSwitcherPref, kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref, kQuickWindowSiteSpacesPref, kLinkRoutesPref, prefs::kRestoreOnStartup, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref, kHideAiOverviewsPref}, changed);
+      profile_pref_changes_.Observe(profile->GetPrefs(), {kAppearanceModePref, kThemePref, kThemeOptionsPref},
+          base::BindRepeating(&SettingsView::ThemeChanged, weak_.GetWeakPtr()));
+      // The card of blocking follows the blocker loading or unloading (it loads a moment after the Profile starts).
+      blocking_available_ = SubscribeToContentBlockingAvailability(profile->GetOriginalProfile(), g_browser_process->local_state(),
+                                                                   base::BindRepeating(&SettingsView::BlockingAvailabilityChanged, weak_.GetWeakPtr()));
+      // Settings › Appearance › Default page zoom follows a change made
+      // elsewhere (chrome://settings, another window's Settings).
+      if (auto* zoom = profile->GetZoomLevelPrefs())
+        default_zoom_changed_ = zoom->RegisterDefaultZoomLevelCallback(changed);
+    }
+  }
+  void OnProfileAdded(Profile* profile) override {
+    ObserveProfile(profile);
+    QueueProfilesRefresh();
+  }
+  void OnProfileAdded(const base::FilePath&) override { QueueProfilesRefresh(); }
+  void OnProfileIsOmittedChanged(const base::FilePath&) override { QueueProfilesRefresh(); }
+  void OnProfileNameChanged(const base::FilePath&, const std::u16string&) override { QueueProfilesRefresh(); }
+  void OnProfileWasRemoved(const base::FilePath& path, const std::u16string&) override {
+    saved_space_counts_.erase(path);
+    QueueProfilesRefresh();
+  }
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    // Capture fresh in-memory state before asynchronous shutdown writes.
+    saved_space_counts_[profile->GetPath()] = SettingsSpaceCount(profile->GetPrefs());
+    profile_pref_changes_.Remove(profile->GetPrefs());
+    if (browser_ && profile == browser_->GetProfile()) {
+      default_zoom_changed_ = {};
+      blocking_available_ = {};
+    }
+    profile_observations_.RemoveObservation(profile);
+    QueueProfilesRefresh();
+  }
+  void OnProfileManagerDestroying() override {
+    profile_pref_changes_.Clear();
+    default_zoom_changed_ = {};
+    blocking_available_ = {};
+    profile_observations_.RemoveAllObservations();
+    attributes_observation_.Reset();
+    manager_observation_.Reset();
+  }
+  // The blocker loaded or unloaded: Privacy (the page with the two switches, or the line that says there is no blocker) is rebuilt if it is the page on show. The other pages
+  // do not show it, and QueueProfilesRefresh does not rebuild Privacy, so a Privacy page opened before the blocker registered kept saying it was not available.
+  void BlockingAvailabilityChanged() {
+    if (BlockingAvailabilityRebuildsSection(section_)) QueueSelect(section_);
+  }
+  // Is the built-in blocker loaded and enabled in the Profile this Settings window belongs to?
+  bool BlockerLoaded() const {
+    return browser_ && ContentBlockingAvailable(browser_->GetProfile()->GetOriginalProfile());
+  }
+  bool DownloadsWritable() const {
+    return CanSetDownloadLocation(ProfilePrefs(), prefs::kDownloadDefaultDirectory,
+        prefs::kSaveFileDefaultDirectory, prefs::kPromptForDownload);
+  }
+  void SetDownloadFolder(const base::FilePath& path) {
+    if (!browser_) return;
+    SetDownloadLocation(ProfilePrefs(), prefs::kDownloadDefaultDirectory,
+        prefs::kSaveFileDefaultDirectory, prefs::kPromptForDownload, path);
+    QueueSelect(kPageProfiles);
+  }
+  void FileSelected(const ui::SelectedFileInfo& file, int) override {
+    folder_dialog_ = nullptr;
+    if (export_data_) {
+      auto data = std::move(*export_data_);
+      export_data_.reset();
+      base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE,
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+          base::BindOnce([](base::FilePath path, std::string data) {
+            // The destination is the person's own folder, not the Profile's.
+            return crescent::SaveToUserPath(path, data);
+          }, file.path(), std::move(data)),
+          base::BindOnce([](base::WeakPtr<SettingsView> view, bool bookmarks, bool success) {
+            if (!view) return;
+            view->export_status_ = !success ? u"Export failed. Choose another destination and try again."
+                                   : bookmarks ? u"Bookmarks exported." : u"Data exported.";
+            view->QueueSelect(kPageAdvanced);
+          }, weak_.GetWeakPtr(), export_bookmarks_));
+      return;
+    }
+    SetDownloadFolder(file.path());
+  }
+  void FileSelectionCanceled() override {
+    folder_dialog_ = nullptr;
+    const bool exporting = export_data_.has_value();
+    export_data_.reset();
+    QueueSelect(exporting ? kPageAdvanced : kPageProfiles);
+  }
+  void ConfigureDocumentURL() {
+    if (!browser_ || !GetWidget() || (document_dialog_ && !document_dialog_->IsClosed())) return;
+    auto delegate = std::make_unique<DocumentURLDelegate>(browser_.get());
+    auto* ptr = delegate.get();
+    auto model = ui::DialogModel::Builder(std::move(delegate)).SetTitle(u"Confluence new page")
+        .SetSubtitle(u"Paste the HTTPS new-page address for your Confluence workspace. It opens in this Profile.")
+        .AddTextfield(kDocumentURLField, u"Creation URL", base::UTF8ToUTF16(ProfilePrefs()->GetString(kConfluenceCreateURL)),
+            ui::DialogModelTextfield::Params().SetAccessibleName(u"Confluence creation URL"))
+        .AddParagraph(ui::DialogModelLabel(u"Enter a valid HTTPS address without a username or password."), u"", kDocumentURLError)
+        .AddOkButton(base::BindRepeating(&DocumentURLDelegate::Accept, base::Unretained(ptr)), ui::DialogModel::Button::Params().SetLabel(u"Save"))
+        .AddCancelButton(base::DoNothing()).Build();
+    model->SetVisible(kDocumentURLError, false);
+    document_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  // The Profile's Spaces as (id, name), in the registry's order.
+  std::vector<std::pair<std::string, std::u16string>> SpaceNames() const {
+    std::vector<std::pair<std::string, std::u16string>> spaces;
+    auto* prefs = ProfilePrefs();
+    const base::ListValue* records = prefs ? prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces") : nullptr;
+    if (!records) return spaces;
+    for (const auto& value : *records) {
+      const auto* record = value.GetIfDict();
+      const std::string* id = record ? record->FindString("id") : nullptr;
+      const std::string* name = record ? record->FindString("name") : nullptr;
+      if (id && name) spaces.emplace_back(*id, base::UTF8ToUTF16(*name));
+    }
+    return spaces;
+  }
+  // Link routing (crescent/link_routing.h): rules that send links from other
+  // apps to a Space, in order. First the rules of links.toml that apply to this
+  // Profile (read-only, each marked "From links.toml"; crescent/link_file_routes.h),
+  // then the Profile's own, each with Remove; then Add Rule…, what is wrong in
+  // links.toml for this Profile, and Open links.toml.
+  void LinkRoutes() {
+    auto* prefs = ProfilePrefs();
+    const auto spaces = SpaceNames();
+    if (!prefs) return;
+    std::vector<config::SpaceName> space_names;
+    for (const auto& [id, name] : spaces) space_names.push_back({id, base::UTF16ToUTF8(name)});
+    auto& file = LinkFileRoutes::Get();
+    if (!link_file_subscription_)
+      link_file_subscription_ = file.Subscribe(base::BindRepeating(&SettingsView::QueueProfilesRefresh, weak_.GetWeakPtr()));
+    const auto links = file.ForProfile(browser_ ? LinkRouteProfileName(browser_->GetProfile()) : std::string(), space_names);
+    const auto page = BuildLinkRoutesPage(file.file_problem(), file.warnings(), file.more_warnings(), links, space_names, prefs->GetList(kLinkRoutesPref),
+                                          WritableSetting(prefs, kLinkRoutesPref, base::Value::Type::LIST));
+    // A Profile without Spaces has nothing to route to and, with no file rule to explain, no card.
+    if (spaces.empty() && page.from_file.empty() && page.warnings.empty()) return;
+    Header(u"Link Routing");
+    auto* card = Card();
+    for (const auto& row : page.from_file) {
+      Label(card, row.text);
+      Label(card, u"From links.toml", true);
+    }
+    for (const auto& row : page.own) {
+      if (row.removable) {
+        Action(card, row.text, u"Remove", base::BindRepeating(&SettingsView::RemoveLinkRoute, weak_.GetWeakPtr(), row.route));
+      } else {
+        Label(card, row.text);
+      }
+    }
+    if (page.empty()) Label(card, u"No rules yet.", true);
+    if (page.can_add)
+      Action(card, u"Send links from other apps to a Space", u"Add Rule…",
+             base::BindRepeating(&SettingsView::AddLinkRoute, weak_.GetWeakPtr()));
+    for (const std::u16string& warning : page.warnings) Label(card, warning, true);
+    auto* open = Action(card, u"Rules for every Profile, written in a file. Settings never changes it.", u"Open links.toml",
+                        base::BindRepeating(&SettingsView::OpenLinksFile, weak_.GetWeakPtr()));
+    if (auto* service = ConfigService::Get()) open->SetEnabled(!service->config_folder().empty());
+    else open->SetEnabled(false);
+    Label(card, u"The rules of links.toml come first, then yours. The first rule that matches wins, even with Little Crescent off. Other links open in Little Crescent.",
+          true);
+  }
+  // Settings > Links > Open links.toml: the file in its editor when it exists, else the config folder in the file manager. Nothing is created here but the empty
+  // folder (the same as Open config folder): a links.toml is written by the person, never by Settings.
+  void OpenLinksFile() {
+    auto* service = ConfigService::Get();
+    if (!service || service->config_folder().empty() || !browser_) return;
+    const config::FileStatus* status = service->status(config::kLinksFileName);
+    if (!status || status->state == config::FileState::kMissing) {
+      OpenConfigFolder();
+      return;
+    }
+    Profile* profile = browser_->GetProfile();
+    const base::FilePath file = service->config_folder().AppendASCII(config::kLinksFileName);
+    platform_util::OpenItem(profile, file, platform_util::OPEN_FILE,
+                            base::BindOnce(
+                                [](base::WeakPtr<SettingsView> view, base::FilePath file, platform_util::OpenOperationResult result) {
+                                  // No editor for .toml files on this computer: show the file instead.
+                                  if (view && view->browser_ && result != platform_util::OPEN_SUCCEEDED)
+                                    platform_util::ShowItemInFolder(view->browser_->GetProfile(), file);
+                                },
+                                weak_.GetWeakPtr(), file));
+  }
+  // Quick Window › a Space for each site: mark the last explicit destination
+  // when the same site opens the picker again.
+  void QuickWindowSites(views::View* card) {
+    auto* prefs = ProfilePrefs();
+    if (!prefs) return;
+    Bool(card, u"Remember the last Space I picked for each site", prefs, kQuickWindowRememberSitePref);
+    const size_t remembered = ReadSiteSpaces(prefs->GetList(kQuickWindowSiteSpacesPref)).size();
+    if (remembered > 0 && WritableSetting(prefs, kQuickWindowSiteSpacesPref, base::Value::Type::LIST)) {
+      Action(card, base::StrCat({base::NumberToString16(remembered), remembered == 1 ? u" site remembered" : u" sites remembered"}),
+             u"Forget All", base::BindRepeating(&SettingsView::ForgetSiteSpaces, weak_.GetWeakPtr()));
+    }
+    Label(card, u"Use the arrow beside “Open in” to pick a Space. The menu marks your last choice for that site.", true);
+  }
+  void ForgetSiteSpaces() {
+    auto* prefs = ProfilePrefs();
+    if (prefs && WritableSetting(prefs, kQuickWindowSiteSpacesPref, base::Value::Type::LIST))
+      prefs->SetList(kQuickWindowSiteSpacesPref, base::ListValue());
+  }
+  void RemoveLinkRoute(const LinkRoute& route) {
+    auto* prefs = ProfilePrefs();
+    if (!prefs || !WritableSetting(prefs, kLinkRoutesPref, base::Value::Type::LIST)) return;
+    // By the rule itself, not its row: the list may have changed since. Only the Profile's own list is changed; a rule of links.toml that reads the same stays.
+    auto without = OwnRoutesWithout(prefs->GetList(kLinkRoutesPref), route);
+    if (!without) return;
+    prefs->SetList(kLinkRoutesPref, std::move(*without));
+  }
+  void AddLinkRoute() {
+    if (!browser_ || !GetWidget() || (route_dialog_ && !route_dialog_->IsClosed())) return;
+    const auto spaces = SpaceNames();
+    if (spaces.empty()) return;
+    std::vector<std::string> ids;
+    std::vector<ui::SimpleComboboxModel::Item> names;
+    for (const auto& [id, name] : spaces) {
+      ids.push_back(id);
+      names.emplace_back(name);
+    }
+    std::vector<ui::SimpleComboboxModel::Item> kinds;
+    kinds.emplace_back(u"Link contains");
+    kinds.emplace_back(u"Site is");
+    auto delegate = std::make_unique<AddLinkRouteDelegate>(browser_.get(), std::move(ids));
+    auto* ptr = delegate.get();
+    auto model = ui::DialogModel::Builder(std::move(delegate)).SetTitle(u"Add Link Routing Rule")
+        .SetSubtitle(u"Links from other apps that match open as a tab in this Space.")
+        .AddCombobox(kRouteMatchField, u"When", std::make_unique<ui::SimpleComboboxModel>(std::move(kinds)),
+            ui::DialogModelCombobox::Params().SetAccessibleName(u"Match"))
+        .AddTextfield(kRoutePatternField, u"Text or site", u"",
+            ui::DialogModelTextfield::Params().SetAccessibleName(u"Text or site"))
+        .AddCombobox(kRouteSpaceField, u"Open in", std::make_unique<ui::SimpleComboboxModel>(std::move(names)),
+            ui::DialogModelCombobox::Params().SetAccessibleName(u"Space"))
+        .AddParagraph(ui::DialogModelLabel(u"Enter some text, or a site such as github.com."), u"", kRouteError)
+        .AddOkButton(base::BindRepeating(&AddLinkRouteDelegate::Accept, base::Unretained(ptr)),
+            ui::DialogModel::Button::Params().SetLabel(u"Add"))
+        .AddCancelButton(base::DoNothing())
+        .SetInitiallyFocusedField(kRoutePatternField)
+        .Build();
+    model->SetVisible(kRouteError, false);
+    route_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void NewDocumentControls(views::View* card) {
+    Choice(card, u"New documents", kNewDocumentProvider,
+        {u"None", u"Confluence Page", u"Google Doc", u"Notion Page", u"Word Doc"}, {0,1,2,3,4});
+    auto* row = Row(card, u"Create in this Profile");
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+          if (browser) CreateDocument(browser.get());
+        }, browser_), u"New Document"));
+    StyleButton(button);
+    button->SetEnabled(CanCreateDocument(browser_.get()));
+    if (ProfilePrefs()->GetInteger(kNewDocumentProvider) == 1)
+      Action(card, u"Confluence workspace", u"Configure…", base::BindRepeating(&SettingsView::ConfigureDocumentURL, weak_.GetWeakPtr()));
+  }
+  void ResetTranslationPrompts() {
+    if (!browser_ || !GetWidget() || (translation_dialog_ && !translation_dialog_->IsClosed())) return;
+    auto model = ui::DialogModel::Builder().SetTitle(u"Reset translated-site prompts?")
+        .AddParagraph(ui::DialogModelLabel(u"Sites marked Never translate can offer translation again. Language choices, browsing history and logins are kept."))
+        .AddOkButton(base::BindOnce([](base::WeakPtr<SettingsView> view) {
+          if (!view || !view->browser_) return;
+          const bool ok = ResetTranslatedSitePrompts(view->ProfilePrefs(), translate::prefs::kPrefNeverPromptSitesWithTime,
+              translate::TranslatePrefs::kPrefNeverPromptSitesDeprecated);
+          view->translation_status_ = ok ? u"Translated-site prompts reset." : u"Translation settings are managed and could not be reset.";
+          view->QueueSelect(kPageAdvanced);
+        }, weak_.GetWeakPtr()), ui::DialogModel::Button::Params().SetLabel(u"Reset"))
+        .AddCancelButton(base::DoNothing()).Build();
+    translation_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void ExportData() { Export(false); }
+  void ExportBookmarks() { Export(true); }
+  // Export Data (a Crescent export) or Export Bookmarks (a bookmarks file
+  // made from it, crescent/crescent_export.h).
+  void Export(bool bookmarks) {
+    if (!browser_ || !GetWidget() || folder_dialog_) return;
+    if (!SettingsSpaceCount(ProfilePrefs())) {
+      export_status_ = u"Saved organization is malformed. No export was written.";
+      QueueSelect(kPageAdvanced);
+      return;
+    }
+    // The Archive is read from Recently Closed, which loads its file when first asked.
+    if (!bookmarks && browser_ && !ArchiveReady(browser_.get())) {
+      export_status_ = u"Closed tabs are still loading. Try Export Data again in a moment.";
+      QueueSelect(kPageAdvanced);
+      return;
+    }
+    base::DictValue data = BuildExportData(browser_.get());
+    export_bookmarks_ = bookmarks;
+    if (bookmarks) export_data_ = ExportBookmarksHtml(data);
+    else export_data_ = base::WriteJsonWithOptions(data, base::JSONWriter::OPTIONS_PRETTY_PRINT);
+    if (!export_data_) return;
+    folder_dialog_ = ui::SelectFileDialog::Create(this, std::make_unique<ChromeSelectFilePolicy>(browser_->GetTabStripModel()->GetActiveWebContents()));
+    auto dialog = folder_dialog_;
+    dialog->SelectFile(ui::SelectFileDialog::SELECT_SAVEAS_FILE, bookmarks ? u"Export Bookmarks" : u"Export Crescent Data",
+        DownloadPrefs::GetDefaultDownloadDirectory().AppendASCII(bookmarks ? "Crescent Bookmarks.html" : "Crescent Data.json"),
+        nullptr, 0, bookmarks ? FILE_PATH_LITERAL("html") : FILE_PATH_LITERAL("json"), GetWidget()->GetNativeWindow(), nullptr);
+  }
+  void DownloadChoice(int choice, const base::FilePath& displayed_path) {
+    if (!browser_ || folder_dialog_ || !DownloadsWritable()) return;
+    if (choice == 0) {
+      SetDownloadFolder(DownloadPrefs::GetDefaultDownloadDirectory());
+    } else if (choice == 3) {
+      SetDownloadFolder(displayed_path);
+    } else if (choice == 2) {
+      SetDownloadAsk(ProfilePrefs(), prefs::kDownloadDefaultDirectory,
+          prefs::kSaveFileDefaultDirectory, prefs::kPromptForDownload);
+      QueueSelect(kPageProfiles);
+    } else if (choice == 1) {
+      auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
+      if (!contents || !GetWidget()) return;
+      folder_dialog_ = ui::SelectFileDialog::Create(this,
+          std::make_unique<ChromeSelectFilePolicy>(contents));
+      auto dialog = folder_dialog_;  // SelectFile may synchronously finish.
+      dialog->SelectFile(ui::SelectFileDialog::SELECT_FOLDER, u"Download location",
+          ProfilePrefs()->GetFilePath(prefs::kDownloadDefaultDirectory), nullptr, 0,
+          base::FilePath::StringType(), GetWidget()->GetNativeWindow(), nullptr);
+    }
+  }
+  void DownloadLocation(views::View* card) {
+    auto* prefs = ProfilePrefs();
+    const auto path = prefs->GetFilePath(prefs::kDownloadDefaultDirectory);
+    const bool custom = path != DownloadPrefs::GetDefaultDownloadDirectory();
+    std::vector<std::u16string> items;
+    items.emplace_back(u"Downloads"); items.emplace_back(u"Other…");
+    items.emplace_back(u"Ask every time");
+    if (custom) items.emplace_back(path.BaseName().LossyDisplayName());
+    auto* box = Popup(Row(card, u"Download location"), u"Download location", std::move(items),
+                      static_cast<size_t>(prefs->GetBoolean(prefs::kPromptForDownload) ? 2 : custom ? 3 : 0),
+                      base::BindRepeating([](base::WeakPtr<SettingsView> view, base::FilePath displayed_path, size_t index) {
+                        if (view) view->DownloadChoice(static_cast<int>(index), displayed_path);
+                      }, weak_.GetWeakPtr(), path));
+    box->SetEnabledLook(DownloadsWritable() && !folder_dialog_);
+    box->SetTooltipText(path.LossyDisplayName());
+  }
+  void RenameProfile() {
+    if (!browser_ || !GetWidget() || (rename_dialog_ && !rename_dialog_->IsClosed())) return;
+    auto delegate = std::make_unique<RenameProfileDelegate>(browser_.get(),
+        base::BindRepeating(&SettingsView::QueueSelect, weak_.GetWeakPtr(), kPageProfiles));
+    auto* ptr = delegate.get();
+    auto model = ui::DialogModel::Builder(std::move(delegate)).SetTitle(u"Rename Profile")
+        .SetSubtitle(u"Use 1–256 characters. The Profile’s tabs, Spaces and browsing data stay together.")
+        .AddTextfield(kProfileNameField, u"Name", LocalProfileDisplayName(browser_->GetProfile()),
+            ui::DialogModelTextfield::Params().SetAccessibleName(u"Profile name"))
+        .AddOkButton(base::BindRepeating(&RenameProfileDelegate::Accept, base::Unretained(ptr)),
+            ui::DialogModel::Button::Params().SetLabel(u"Save"))
+        .AddCancelButton(base::DoNothing()).SetInitiallyFocusedField(kProfileNameField).Build();
+    rename_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void OnTemplateURLServiceChanged() override {
+    QueueProfilesRefresh();
+  }
+  // settings.toml changed state or value: the page that has its rows (Privacy has the browser-wide switches) is drawn again too. The other notifications
+  // (Spaces, the search engine list) do not touch Privacy.
+  void QueueFileSettingsRefresh() {
+    general_refresh_wanted_ = true;
+    QueueProfilesRefresh();
+  }
+  void QueueProfilesRefresh() {
+    // Service notifications may arrive during a combobox callback. Keep its
+    // view alive through dispatch and do not override a later page selection.
+    if (profiles_refresh_pending_) return;
+    profiles_refresh_pending_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce([](base::WeakPtr<SettingsView> view) {
+          if (!view) return;
+          view->profiles_refresh_pending_ = false;
+          const bool general = std::exchange(view->general_refresh_wanted_, false);
+          // A separate native sheet stays open while another same-Profile
+          // window or policy changes this preference. Resolve its child afresh.
+          if (view->previews_dialog_ && !view->previews_dialog_->IsClosed()) {
+            auto* content = view->previews_dialog_->GetContentsView();
+            auto* toggle = content ? static_cast<views::ToggleButton*>(content->GetViewByID(2199)) : nullptr;
+            if (toggle) {
+              toggle->SetIsOn(LocalFeatureEnabled(view->ProfilePrefs(), kFolderPreviews));
+              toggle->SetEnabled(WritableSetting(view->ProfilePrefs(), kFolderPreviews, base::Value::Type::BOOLEAN));
+            }
+          }
+          // The Privacy page has the blocking switches, which settings.toml may set. The pages that show Profile settings, link rules, the theme or the files' own state follow them.
+          if ((general && view->section_ == kPagePrivacy) || view->section_ == kPageTabs || view->section_ == kPageProfiles || view->section_ == kPageLinks ||
+              view->section_ == kPageAppearance || view->section_ == kPageAdvanced)
+            view->Select(view->section_, view->sub_, /*record=*/false);
+        }, weak_.GetWeakPtr()));
+  }
+  void OnTemplateURLServiceShuttingDown() override {
+    search_observation_.Reset();
+  }
+  void SearchEngine(views::View* card) {
+    auto* service = browser_ && search_observation_.IsObserving()
+        ? TemplateURLServiceFactory::GetForProfile(browser_->GetProfile()) : nullptr;
+    if (!service || !service->loaded()) {
+      Label(Row(card, u"Default search engine"), u"Loading…", true);
+      return;
+    }
+    std::vector<std::u16string> items;
+    std::vector<std::string> ids;
+    std::optional<size_t> selected;
+    const auto* current = service->GetDefaultSearchProvider();
+    bool editable = false;
+    for (const auto& entry : service->GetTemplateURLs()) {
+      const auto* engine = entry.get();
+      const bool can_select = service->CanMakeDefault(engine);
+      if (engine != current && !can_select) continue;
+      if (engine == current) selected = ids.size();
+      editable |= can_select;
+      items.emplace_back(engine->short_name());
+      ids.push_back(engine->sync_guid());
+    }
+    if (items.empty()) {
+      Label(Row(card, u"Default search engine"), u"Unavailable", true);
+      return;
+    }
+    auto* box = Popup(Row(card, u"Default search engine"), u"Default search engine", std::move(items), selected,
+        base::BindRepeating(
+            [](base::WeakPtr<SettingsView> view, std::vector<std::string> ids, size_t index) {
+              if (!view || !view->browser_ || !view->search_observation_.IsObserving()) return;
+              if (index >= ids.size()) return;
+              auto* service = TemplateURLServiceFactory::GetForProfile(view->browser_->GetProfile());
+              if (!service || !service->loaded()) return;
+              // Store stable IDs, never engine pointers across asynchronous edits.
+              auto* engine = service->GetTemplateURLForGUID(ids[index]);
+              if (engine && service->CanMakeDefault(engine))
+                service->SetUserSelectedDefaultSearchProvider(engine);
+            }, weak_.GetWeakPtr(), std::move(ids)));
+    box->SetEnabledLook(editable);
+  }
+  // The engine a private window searches with, by keyword; "Same as the default" is none.
+  void PrivateSearchEngine(views::View* card) {
+    auto* service = browser_ && search_observation_.IsObserving()
+        ? TemplateURLServiceFactory::GetForProfile(browser_->GetProfile()) : nullptr;
+    auto* prefs = ProfilePrefs();
+    if (!service || !service->loaded() || !prefs || !prefs->FindPreference(kPrivateEnginePref)) return;
+    std::vector<std::u16string> items{u"Same as the default"};
+    std::vector<std::string> keywords{""};
+    std::optional<size_t> selected = 0;
+    bool selected_is_named = false;
+    const std::string current = prefs->GetString(kPrivateEnginePref);
+    for (const auto& entry : service->GetTemplateURLs()) {
+      const auto* engine = entry.get();
+      if (engine->is_ask_type() || engine->type() == TemplateURL::OMNIBOX_API_EXTENSION ||
+          engine->starter_pack_id() != template_url_starter_pack_data::StarterPackId{} ||
+          !engine->SupportsReplacement(service->search_terms_data()) || engine->keyword().empty()) {
+        continue;
+      }
+      const std::string keyword = base::UTF16ToUTF8(engine->keyword());
+      if (keyword == current) {
+        selected = keywords.size();
+        selected_is_named = true;
+      }
+      items.emplace_back(engine->short_name());
+      keywords.push_back(keyword);
+    }
+    auto* box = Popup(Row(card, u"Search in private windows"), u"Search in private windows", std::move(items), selected,
+        base::BindRepeating(
+            [](base::WeakPtr<SettingsView> view, std::vector<std::string> keywords, size_t index) {
+              if (!view || !view->ProfilePrefs()) return;
+              if (index >= keywords.size()) return;
+              // The file's line when it sets the key, else the Profile's own value.
+              view->ChangeSetting(view->ProfilePrefs(), kPrivateEnginePref, config::PrefValue::String(keywords[index]));
+            }, weak_.GetWeakPtr(), std::move(keywords)));
+    box->SetEnabledLook(WritableSetting(prefs, kPrivateEnginePref, base::Value::Type::STRING));
+    // Set in settings.toml: the file's value for every Profile, and the control changes that one line of it.
+    const FileSettings::RowState file_row = FileSettings::Get().Row(kPrivateEnginePref, prefs);
+    if (file_row.file_controlled) box->SetEnabledLook(file_row.writable && prefs->FindPreference(kPrivateEnginePref)->GetType() == base::Value::Type::STRING);
+    // The file names an engine this Profile does not have: the searches use the default engine, and this says so (the log has it once).
+    unknown_private_engine_.clear();
+    if (file_row.in_file && !current.empty() && !selected_is_named) {
+      unknown_private_engine_ = FileSettings::UnknownPrivateEngineNote(current);
+    }
+    AddFileNote(card, kPrivateEnginePref);
+  }
+  PrefService* ProfilePrefs() const {
+    return browser_ ? browser_->GetProfile()->GetPrefs() : nullptr;
+  }
+  // The preferences a covered setting is kept in: the browser's Local State for a browser-wide one (blocking ads, trackers and cookie banners:
+  // crescent/content_blocking_policy.h), else the Profile's.
+  PrefService* PrefsFor(const char* key) const {
+    const config::SettingSpec* spec = config::FindSettingByPref(key);
+    return spec && spec->scope == config::SettingScope::kLocalState ? g_browser_process->local_state() : ProfilePrefs();
+  }
+  // Text on a page, by where it goes. On the page itself: a section header (bold, above a group) or, muted, a footnote (small, under a group). In a group: a title row, or,
+  // muted and after a row, that row's subtitle (small, under its title). In a row: the row's subtitle. Anywhere else: a plain label.
+  views::Label* Label(views::View* parent, const std::u16string& text, bool muted = false) {
+    if (parent == body_) return PageLabel(text, muted);
+    if (views::AsViewClass<SettingsGroup>(parent)) {
+      if (muted && !parent->children().empty()) {
+        if (auto* last = views::AsViewClass<SettingsRow>(parent->children().back())) {
+          if (auto* subtitle = last->AddSubtitle(text)) return subtitle;
+        }
+      }
+      auto* label = Row(parent, text)->title();
+      if (muted) label->SetEnabledColor(kMuted);
+      return label;
+    }
+    if (auto* row = views::AsViewClass<SettingsRow>(parent)) {
+      if (muted) {
+        if (auto* subtitle = row->AddSubtitle(text)) return subtitle;
+      }
+    }
+    auto* label = parent->AddChildView(std::make_unique<views::Label>(text));
+    StyleLabel(label, muted ? kMuted : kText, 0);
+    return label;
+  }
+  // A status line of its own: a row of muted text, never the subtitle of the row before it (which may be a device).
+  void Note(views::View* card, const std::u16string& text) { Row(card, text)->title()->SetEnabledColor(kMuted); }
+  // A section header above a group, or a footnote under one.
+  views::Label* PageLabel(const std::u16string& text, bool muted) {
+    auto* label = body_->AddChildView(std::make_unique<views::Label>(text));
+    if (muted) {
+      StylePageFootnote(label);
+    } else {
+      StylePageHeader(label, body_->children().size() == 1);
+      last_header_ = label;
+    }
+    return label;
+  }
+  views::Label* Header(const std::u16string& text) { return PageLabel(text, false); }
+  void Gap(int height) { body_->AddChildView(std::make_unique<views::View>())->SetPreferredSize(gfx::Size(1, height)); }
+  // Small buttons right-aligned just under the group before them: {text, accessible name, action}.
+  struct BelowButton {
+    std::u16string text;
+    std::u16string name;
+    base::RepeatingClosure action;
+  };
+  void ButtonsBelow(std::vector<BelowButton> items) {
+    auto* row = body_->AddChildView(std::make_unique<views::View>());
+    auto* layout = row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 0, 0, 0), 8));
+    layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+    for (auto& item : items) {
+      auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(item.action), item.text));
+      StyleButton(button);
+      button->GetViewAccessibility().SetName(item.name.empty() ? item.text : item.name);
+    }
+  }
+  // Snapshots (docs/page-snapshots.md section 6): the space they may take, what they take now, each one with its size (so sizes can be
+  // observed), and Delete All. Kept on this Mac, with no telemetry.
+  void SnapshotsCard() {
+    Header(u"Snapshots");
+    auto* card = Card();
+    Choice(card, u"Space for snapshots", kSnapshotLimitPref, {u"5 GB", u"10 GB", u"20 GB (default)", u"50 GB", u"100 GB", u"No limit"},
+           {5, 10, 20, 50, 100, 0});
+    snapshot_usage_.SetView(Label(card, u"Counting snapshots…", true));
+    auto* list = card->AddChildView(std::make_unique<SettingsGroup>(/*filled=*/false));
+    snapshot_list_.SetView(list);
+    if (confirm_delete_snapshots_) {
+      Action(card, u"Delete every snapshot in this Profile? Their tabs stay, and can still open the live page.", u"Delete All",
+             base::BindRepeating(&SettingsView::DeleteAllSnapshots, weak_.GetWeakPtr()));
+      Action(card, u"", u"Cancel", base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+               if (!view) return;
+               view->confirm_delete_snapshots_ = false;
+               view->QueueSelect(kPageAdvanced);
+             }, weak_.GetWeakPtr()));
+    } else {
+      Action(card, u"Snapshots are kept on this computer", u"Delete All Snapshots…", base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+               if (!view) return;
+               view->confirm_delete_snapshots_ = true;
+               view->QueueSelect(kPageAdvanced);
+             }, weak_.GetWeakPtr()));
+    }
+    // Only the latest listing fills the card: an earlier one still on its way (the card was rebuilt meanwhile) is dropped.
+    // What was listed last is shown at once; the disk is read again only when a page is opened or a snapshot was deleted.
+    if (snapshots_loaded_) FillSnapshotList();
+    if (snapshots_loaded_ && !snapshots_stale_) return;
+    const int listing = ++snapshot_listing_;
+    if (browser_) ListSnapshots(browser_->GetProfile(), base::BindOnce(&SettingsView::SnapshotsListed, weak_.GetWeakPtr(), listing));
+  }
+  void SnapshotsListed(int listing_id, SnapshotListing listing) {
+    if (listing_id != snapshot_listing_) return;
+    snapshots_ = std::move(listing);
+    snapshots_loaded_ = true;
+    snapshots_stale_ = false;
+    FillSnapshotList();
+  }
+  // Every snapshot can be deleted here: 30 at a time, with Show More for the next 30.
+  void FillSnapshotList() {
+    auto* usage = static_cast<views::Label*>(snapshot_usage_.view());
+    views::View* list = snapshot_list_.view();
+    if (!usage || !list) return;
+    const SnapshotListing& listing = snapshots_;
+    list->RemoveAllChildViews();
+    const size_t count = listing.entries.size();
+    std::u16string text = count == 0 ? u"No snapshots yet. Take one with Shift-Command-D."
+                                     : base::UTF8ToUTF16(SnapshotBytesText(listing.used)) + u" in " + base::NumberToString16(count) +
+                                           (count == 1 ? u" snapshot." : u" snapshots.");
+    text += u" Snapshots always leave 5 GB of the disk free.";
+    usage->SetText(text);
+    for (size_t i = 0; i < count && i < snapshots_shown_; ++i) {
+      const SnapshotEntry& e = listing.entries[i];
+      std::u16string line = base::UTF8ToUTF16(e.title.empty() ? e.url : e.title);
+      if (!e.site.empty()) line += u" · " + base::UTF8ToUTF16(e.site);
+      line += u" · " + base::UTF8ToUTF16(SnapshotBytesText(e.bytes));
+      if (e.mode == "reader") line += u" · Reader";
+      Action(list, line, u"Delete", base::BindRepeating(&SettingsView::DeleteSnapshot, weak_.GetWeakPtr(), e.id));
+    }
+    if (count > snapshots_shown_) {
+      Action(list, u"and " + base::NumberToString16(count - snapshots_shown_) + u" more", u"Show More",
+             base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+               if (!view) return;
+               view->snapshots_shown_ += kSnapshotsPage;
+               // After the button's own dispatch returns: the list it is in is rebuilt.
+               base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                   base::BindOnce(&SettingsView::FillSnapshotList, view));
+             }, weak_.GetWeakPtr()));
+    }
+    list->InvalidateLayout();
+    if (body_) body_->InvalidateLayout();
+    InvalidateLayout();
+  }
+  void DeleteSnapshot(std::string id) {
+    if (!browser_) return;
+    snapshots_stale_ = true;
+    DeleteSnapshots(browser_->GetProfile(), {std::move(id)}, false, base::BindOnce([](base::WeakPtr<SettingsView> view) {
+                      if (view && view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+                    }, weak_.GetWeakPtr()));
+  }
+  void DeleteAllSnapshots() {
+    if (!browser_) return;
+    confirm_delete_snapshots_ = false;
+    snapshots_stale_ = true;
+    DeleteSnapshots(browser_->GetProfile(), {}, true, base::BindOnce([](base::WeakPtr<SettingsView> view) {
+                      if (view && view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+                    }, weak_.GetWeakPtr()));
+  }
+  // A group on the page. Two groups with no header between them are a gap apart.
+  views::View* Card() {
+    if (!body_->children().empty() && body_->children().back() != last_header_) Gap(18);
+    return body_->AddChildView(std::make_unique<SettingsGroup>());
+  }
+  SettingsRow* Row(views::View* card, const std::u16string& text) {
+    return card->AddChildView(std::make_unique<SettingsRow>(true, text));
+  }
+  // A row with no title, for controls of its own (a Profile's logo tiles, a field).
+  SettingsRow* Item(views::View* card) {
+    return card->AddChildView(std::make_unique<SettingsRow>(false, std::u16string()));
+  }
+  PopupValue* Popup(views::View* row, const std::u16string& name, std::vector<std::u16string> items, std::optional<size_t> selected,
+                    PopupValue::Chosen chosen) {
+    return row->AddChildView(std::make_unique<PopupValue>(name, std::move(items), selected, std::move(chosen)));
+  }
+  // The row the control `inside` is in gets a chip before its title.
+  void AddRowChip(views::View* inside, const gfx::VectorIcon& icon, SkColor color) {
+    if (auto* row = views::AsViewClass<SettingsRow>(inside->parent())) row->AddChip(MakeChip(icon, color));
+  }
+  views::ToggleButton* Bool(views::View* card, const std::u16string& text, PrefService* prefs,
+            const char* key, bool resettable = false) {
+    auto* row = Row(card, text);
+    const auto* pref = prefs ? prefs->FindPreference(key) : nullptr;
+    if (resettable) AddReset(row, text, key);
+    auto* toggle = row->AddChildView(std::make_unique<SettingsSwitch>());
+    StyleToggle(toggle);
+    toggle->GetViewAccessibility().SetName(text);
+    toggle->SetIsOn(pref && pref->GetValue()->is_bool() && prefs->GetBoolean(key));
+    if (std::string_view(key) == kAutomaticPiP) toggle->SetIsOn(AutomaticPiPEnabled(prefs));
+    if (std::string_view(key) == kSharedQuotes) toggle->SetIsOn(SharedQuotesEnabled(prefs));
+    if (std::string_view(key) == kSoundEffects || std::string_view(key) == kReorderHaptics ||
+        std::string_view(key) == kFolderPreviews ||
+        std::string_view(key) == kSidebarEdgeReveal) toggle->SetIsOn(LocalFeatureEnabled(prefs, key));
+    toggle->SetEnabled(pref && pref->IsUserModifiable() && pref->GetValue()->is_bool());
+    const FileSettings::RowState file_row = FileSettings::Get().Row(key, prefs);
+    if (file_row.file_controlled) toggle->SetEnabled(file_row.writable && pref && pref->GetValue()->is_bool());
+    toggle->SetCallback(base::BindRepeating(
+        [](base::WeakPtr<SettingsView> view, views::ToggleButton* button, const char* name) {
+          if (!view || !view->browser_) return;
+          // Covered by settings.toml: the file's line when it sets the key, else the own value (the Profile's, or the browser's for a browser-wide setting).
+          if (config::FindSettingByPref(name)) {
+            view->ChangeSetting(view->PrefsFor(name), name, config::PrefValue::Bool(button->GetIsOn()));
+            return;
+          }
+          auto* prefs = view->ProfilePrefs();
+#if BUILDFLAG(IS_MAC)
+          if (std::string_view(name) == prefs::kConfirmToQuitEnabled)
+            prefs = g_browser_process->local_state();
+#endif
+          const auto* pref = prefs ? prefs->FindPreference(name) : nullptr;
+          if (pref && pref->IsUserModifiable() && pref->GetValue()->is_bool())
+            prefs->SetBoolean(name, button->GetIsOn());
+        }, weak_.GetWeakPtr(), base::Unretained(toggle), key));
+    AddFileNote(card, key);
+    return toggle;
+  }
+  views::LabelButton* Action(views::View* card, const std::u16string& text,
+                             const std::u16string& button_text, base::RepeatingClosure action, const std::u16string& accessible_name = std::u16string()) {
+    auto* row = Row(card, text);
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(action), button_text));
+    StyleButton(button);
+    button->GetViewAccessibility().SetName(accessible_name.empty() ? button_text : accessible_name);
+    return button;
+  }
+  base::RepeatingClosure Page(std::string page) {
+    return base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser, std::string path) {
+      if (browser) chrome::ShowSettingsSubPage(browser.get(), path);
+    }, browser_, std::move(page));
+  }
+  // "2 Spaces" for a Profile of the list, or nothing while it is read (a Profile that is not loaded has its Spaces read from its file, off the UI thread).
+  std::u16string SpaceCountText(ProfileManager* manager, const base::FilePath& path) {
+    auto text = [](size_t count) { return SpaceCountLabel(count); };
+    if (auto* profile = manager->GetProfileByPath(path); profile && profile_observations_.IsObservingSource(profile)) {
+      if (const auto count = SettingsSpaceCount(profile->GetPrefs())) return text(*count);
+    } else if (const auto it = saved_space_counts_.find(path); it != saved_space_counts_.end()) {
+      if (it->second) return text(*it->second);
+    } else if (pending_space_counts_.insert(path).second) {
+      base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&ReadProfileSpaceCount, path),
+          base::BindOnce([](base::WeakPtr<SettingsView> view, base::FilePath path, std::optional<size_t> count) {
+            if (!view) return;
+            view->pending_space_counts_.erase(path);
+            auto* manager = g_browser_process->profile_manager();
+            if (!manager || !manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path)) return;
+            // A Profile may have loaded while the disk read was running.
+            if (!manager->GetProfileByPath(path)) view->saved_space_counts_[path] = count;
+            view->QueueProfilesRefresh();
+          }, weak_.GetWeakPtr(), path));
+    }
+    return std::u16string();
+  }
+  // Settings > Profiles: a group with a row for each Profile (a dot, its name, how many Spaces, and "›"); a row opens that Profile's own settings. Then making one, and bringing
+  // one in from another browser.
+  void ProfilesPage() {
+    auto* manager = g_browser_process->profile_manager();
+    if (!manager) return;
+    Label(body_, u"Profiles keep history, logins, cookies and extensions separate. Spaces organize tabs within a Profile.", true);
+    Header(u"Profiles");
+    auto* list = Card();
+    for (auto* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributesSortedForDisplay()) {
+      // One an import hasn't published yet (or that is being removed) isn't a Profile to open.
+      if (entry->IsOmitted()) continue;
+      const auto path = entry->GetPath();
+      auto label = entry->GetLocalProfileName();
+      if (label.empty()) label = u"Profile";
+      const bool selected = path == browser_->GetProfile()->GetPath();
+      auto* row = list->AddChildView(std::make_unique<SettingsNavRow>(
+          base::BindRepeating(&SettingsView::OpenProfile, weak_.GetWeakPtr(), path), label, u"Select Profile: " + label, true));
+      auto dot = std::make_unique<views::View>();
+      dot->SetPreferredSize(gfx::Size(12, 12));
+      dot->SetBackground(views::CreateRoundedRectBackground(selected ? kAccent : SkColorSetRGB(88, 87, 87), 6));
+      row->AddLeading(std::move(dot));
+      if (selected) row->SetTooltipText(u"Current Profile");
+      if (const std::u16string count = SpaceCountText(manager, path); !count.empty()) row->SetTrailingText(count);
+    }
+    ButtonsBelow({{u"Create Profile…", u"Add Profile…", Command(IDC_ADD_NEW_PROFILE)},
+                  {u"Manage Profiles…", u"Manage Profiles…", Command(IDC_MANAGE_CHROME_PROFILES)}});
+    if (base::FeatureList::IsEnabled(kBrowserImportPreview)) {
+      Header(u"Import");
+      auto* organization = Card();
+      Action(organization, u"Bring Profiles, folders and saved pages", u"Import from Browser…", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+        if (browser) ShowBrowserImport(browser.get());
+      }, browser_));
+      Action(organization, u"Installed extensions from your source Profile", u"Restore imported extensions…", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+        if (browser) ShowImportedExtensions(browser.get());
+      }, browser_));
+    }
+  }
+  // A row of the list was pressed: this window's own Profile has its page here; another Profile's page is that Profile's Settings window (it reads only its own preferences).
+  void OpenProfile(base::FilePath path) {
+    if (!browser_) return;
+    if (path == browser_->GetProfile()->GetPath()) QueueGoSub(kPageProfiles, 1);
+    else SwitchProfile(path);
+  }
+  // The page of this window's Profile: its theme, search, downloads and documents, extensions, and what to do with the Profile itself.
+  void ProfilePage() {
+    auto* prefs = ProfilePrefs();
+    ProfileThemeSection::Actions theme_actions;
+    theme_actions.choose_mode = base::BindRepeating(&SettingsView::ChooseMode, weak_.GetWeakPtr());
+    theme_actions.add_mode_note = base::BindRepeating([](base::WeakPtr<SettingsView> view, views::View* card) {
+      if (view) view->AddFileNote(card, kAppearanceModePref);
+    }, weak_.GetWeakPtr());
+    theme_actions.resized = base::BindRepeating(&SettingsView::PageResized, weak_.GetWeakPtr());
+    theme_actions.colours_closed = base::BindRepeating(&SettingsView::ThemeColoursClosed, weak_.GetWeakPtr());
+    theme_actions.theme_saved = base::BindRepeating(&SettingsView::ThemeSaved, weak_.GetWeakPtr());
+    theme_actions.save_dialog_closed = base::BindRepeating(&SettingsView::ThemeSaveDialogClosed, weak_.GetWeakPtr());
+    theme_section_ = body_->AddChildView(std::make_unique<ProfileThemeSection>(browser_, &picked_colours_, std::move(theme_actions)));
+    Header(u"Search");
+    auto* card = Card();
+    SearchEngine(card);
+    Action(card, u"Search engines and site search", u"Search Settings…", Page("searchEngines"));
+    Bool(card, u"Include search engine suggestions", prefs, prefs::kSearchSuggestEnabled);
+    // Command bar keyword search (crescent/command_bar_scope.h).
+    Bool(card, u"Show Google's Web results, without AI Overviews", prefs, kHideAiOverviewsPref);
+    Bool(card, u"Also hide AI answers on DuckDuckGo and Brave Search", prefs, kHideAiOtherEnginesPref);
+    Label(card, u"DuckDuckGo opens its no-AI site, which is another address: a network that enforces SafeSearch for "
+                u"duckduckgo.com itself doesn't cover it. Brave Search is asked not to answer with AI. Bing offers no "
+                u"switch in its address.", true);
+    Bool(card, u"Ask search engines to filter explicit results", prefs, kSafeSearchPref);
+    Label(card, u"Adds SafeSearch to Google, Bing and DuckDuckGo searches started from the command bar. Other engines are left as they are.", true);
+    PrivateSearchEngine(card);
+    Label(body_, u"Applies to searches started from the command bar. Type a search engine's keyword and press Tab to "
+                 u"search only it; @tabs, @history, @bookmarks, @spaces and @actions search only those.", true);
+    Header(u"Downloads and documents");
+    auto* files = Card();
+    DownloadLocation(files);
+    NewDocumentControls(files);
+    Header(u"Extensions");
+    Action(Card(), u"Manage extensions in this Profile", u"Extensions…", Command(IDC_MANAGE_EXTENSIONS));
+    Header(u"This Profile");
+    auto* actions = Card();
+    Action(actions, u"Change this Profile’s name", u"Rename Profile…", base::BindRepeating(&SettingsView::RenameProfile, weak_.GetWeakPtr()));
+    Action(actions, u"Pick the picture or colour that stands for it", u"Choose Profile Icon…",
+           base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> w) { if (w) ShowProfileIconPicker(w.get()); }, browser_));
+    auto* manager = g_browser_process->profile_manager();
+    auto* remove = Action(actions, u"Delete this Profile and its data", u"Remove Profile…", base::BindRepeating(&SettingsView::RemoveProfile, weak_.GetWeakPtr()));
+    remove->SetEnabled(manager && profiles::IsMultipleProfilesEnabled() && manager->GetNumberOfProfiles() > 1);
+  }
+  void RemoveProfile() {
+    auto* manager = g_browser_process->profile_manager();
+    if (!browser_ || !GetWidget() || !manager || manager->GetNumberOfProfiles() <= 1 || !profiles::IsMultipleProfilesEnabled()) return;
+    // One dialog for deleting a Profile, from here, from the undo of an import and from Chromium's own Profile picker (crescent/profile_delete_view.cc): the typed name, what goes with it and
+    // what happens to its Spaces. Remove works on this window's own Profile.
+    ShowDeleteProfileDialog(GetWidget()->GetNativeWindow(), browser_->GetProfile()->GetPath());
+  }
+  void SwitchProfile(base::FilePath path) {
+    if (!browser_ || switching_profile_ || path == browser_->GetProfile()->GetPath()) return;
+    switching_profile_ = true;
+    profiles::SwitchToProfile(path, false, base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, BrowserWindowInterface* target) {
+          if (!view || !view->browser_) return;
+          view->switching_profile_ = false;
+          if (!target) {
+            view->Label(view->body_, u"This Profile could not be opened. Please try again.", true);
+            view->InvalidateLayout();
+            return;
+          }
+          // The destination view reads only its own Profile's PrefService.
+          ShowCrescentSettingsAt(target, kPageProfiles, 1, /*navigate=*/true);
+          if (view->GetWidget()) view->GetWidget()->Close();
+        }, weak_.GetWeakPtr()));
+  }
+  void ChooseIcon(int style) {
+#if BUILDFLAG(IS_MAC)
+    if (!browser_ || !IsAppIconStyle(style)) return;
+    auto* prefs = g_browser_process->local_state();
+    const auto* pref = prefs->FindPreference(kAppIconStyle);
+    if (!pref || !pref->IsUserModifiable()) return;
+    prefs->SetInteger(kAppIconStyle, style);
+    UpdateDockIcon(browser_->GetProfile());
+    QueueSelect(kPageAppearance);
+#endif
+  }
+  void PageResized() {
+    InvalidateLayout();
+    if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
+  }
+  // The Profile's theme changed: the section on its page draws itself again, in place. Appearance shows its name, and the app icon follows its colour mode.
+  void ThemeChanged() {
+    if (browser_) picked_colours_.Note(ReadThemeSettings(ProfilePrefs()));
+    if (theme_section_) theme_section_->QueueRebuild();
+    else QueueProfilesRefresh();
+  }
+  // Where keyboard focus goes as the colours on the Profile's page close: back to what opened them; after Save as Theme, to the new theme's card.
+  void ThemeColoursClosed(ThemeFocusTarget opener, bool saving) {
+    if (saving) return;  // the dialog is next
+    QueueThemeFocus(FocusAfterColours(opener), /*unless_elsewhere=*/true);
+  }
+  void ThemeSaved() { theme_saved_ = true; }
+  void ThemeSaveDialogClosed(ThemeFocusTarget opener) {
+    QueueThemeFocus(std::exchange(theme_saved_, false) ? std::vector<ThemeFocusTarget>{ThemeFocusTarget::kSelectedCard}
+                                                       : FocusAfterColours(opener),
+                    /*unless_elsewhere=*/false);
+  }
+  // Once the section has caught up with the Profile.
+  void QueueThemeFocus(std::vector<ThemeFocusTarget> targets, bool unless_elsewhere) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, std::vector<ThemeFocusTarget> targets, bool unless_elsewhere) {
+          if (view && view->theme_section_) view->theme_section_->FocusOn(targets, unless_elsewhere);
+        }, weak_.GetWeakPtr(), std::move(targets), unless_elsewhere));
+  }
+  void ChooseMode(AppearanceMode mode) {
+    // Set in settings.toml: the choice changes that one line of the file. The dock icon and this page follow the reload, like every other window.
+    if (browser_ && FileSettings::Get().Row(kAppearanceModePref, ProfilePrefs()).file_controlled) {
+      ChangeSetting(ProfilePrefs(), kAppearanceModePref, config::PrefValue::String(AppearanceModeName(mode)));
+      return;
+    }
+    if (!browser_ || !WriteAppearanceMode(ProfilePrefs(), mode)) return;
+#if BUILDFLAG(IS_MAC)
+    UpdateDockIcon(browser_->GetProfile());
+#endif
+  }
+  void Icons() {
+    auto* prefs = g_browser_process->local_state();
+    const auto* pref = prefs->FindPreference(kAppIconStyle);
+    bool supported = pref && pref->IsUserModifiable();
+#if !BUILDFLAG(IS_MAC)
+    supported = false;
+#endif
+    int selected = prefs->GetInteger(kAppIconStyle);
+    if (!IsAppIconStyle(selected)) selected = kAppIconMatchMode;
+    const AppearanceMode mode = ReadAppearanceMode(ProfilePrefs());
+    // The theme is a Profile's setting: it is chosen on the Profile's own page.
+    auto* theme_row = Row(Card(), u"Theme");
+    const std::u16string theme_name = ThemeName(ReadTheme(ProfilePrefs()));
+    auto* shown_name = Label(theme_row, theme_name);
+    shown_name->SetEnabledColor(kMuted);
+    shown_name->SetMultiLine(false);
+    auto* change = theme_row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SettingsView::QueueGoSub, weak_.GetWeakPtr(), static_cast<size_t>(kPageProfiles), static_cast<size_t>(1)),
+        u"Change…"));
+    StyleButton(change);
+    change->GetViewAccessibility().SetName(u"Change…");
+    change->GetViewAccessibility().SetDescription(u"Choose the theme of this Profile: " + theme_name);
+    // How the page sits in the window, and its default zoom
+    // (crescent/page_frame.h).
+    Label(body_, u"Page", false);
+    auto* page = Card();
+    Choice(page, u"Page frame", kPageFramePref, {u"Rounded card", u"Square card", u"Edge to edge"},
+           {static_cast<int>(PageFrame::kCard), static_cast<int>(PageFrame::kSquare),
+            static_cast<int>(PageFrame::kEdge)}, /*resettable=*/true);
+    Label(page, u"Edge to edge leaves no margin around the page. Drag the window from the sidebar or the bar above a page.",
+          true);
+    PageZoomChoice(page);
+    // The sidebar's Favorites and unloaded tabs (crescent/tab_appearance.h).
+    Label(body_, u"Sidebar", false);
+    auto* sidebar = Card();
+    // How it all looks now, drawn from the settings below.
+    {
+      auto read = [this](const char* key, int fallback) {
+        const auto* pref = ProfilePrefs() ? ProfilePrefs()->FindPreference(key) : nullptr;
+        return pref && pref->GetValue()->is_int() ? pref->GetValue()->GetInt() : fallback;
+      };
+      AppearancePreview::Choices shown;
+      shown.frame = read(kPageFramePref, static_cast<int>(PageFrame::kCard));
+      shown.scale = read(kTabScalePref, kDefaultTabScale);
+      shown.spacing = read(kTabSpacingPref, kDefaultTabSpacing);
+      shown.favorites = read(kFavoriteColumnsPref, kDefaultFavoriteColumns);
+      // A right-to-left window keeps its sidebar on the right whatever the setting says.
+      shown.on_right = SidebarOnRight(read(kSidebarSidePref, kDefaultSidebarSide)) || base::i18n::IsRTL();
+      const auto* dim = ProfilePrefs() ? ProfilePrefs()->FindPreference(kDimUnloadedPref) : nullptr;
+      shown.dim_unloaded = dim && dim->GetValue()->is_bool() && dim->GetValue()->GetBool();
+      auto* holder = sidebar->AddChildView(std::make_unique<views::View>());
+      holder->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,
+                                                                  gfx::Insets::VH(10, 0)))
+          ->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+      holder->AddChildView(std::make_unique<AppearancePreview>(shown));
+    }
+    if (base::i18n::IsRTL()) {
+      Label(sidebar, u"In a right-to-left language the sidebar stays on the right edge.", true);
+    } else {
+      Choice(sidebar, u"Sidebar on", kSidebarSidePref, {u"Left", u"Right"}, {0, 1}, /*resettable=*/true);
+    }
+    Choice(sidebar, u"Tab size", kTabScalePref, {u"Compact", u"Default", u"Large"}, {0, 1, 2}, /*resettable=*/true);
+    Choice(sidebar, u"Tab spacing", kTabSpacingPref, {u"Tight", u"Default", u"Roomy"}, {0, 1, 2}, /*resettable=*/true);
+    Choice(sidebar, u"Favorites per row", kFavoriteColumnsPref, {u"3", u"4", u"5", u"6"},
+           {kFavoriteColumnChoices[0], kFavoriteColumnChoices[1], kFavoriteColumnChoices[2], kFavoriteColumnChoices[3]},
+           /*resettable=*/true);
+    Bool(sidebar, u"Dim tabs that aren’t loaded", ProfilePrefs(), kDimUnloadedPref, /*resettable=*/true);
+    Label(sidebar, u"A pinned page that hasn’t been opened this session, and a tab put to sleep, are drawn dimmer until you open them.", true);
+    Label(body_, u"With Match Colour Mode, the Dock icon follows the Profile you are using.", true);
+    Label(body_, u"Choose your Crescent icon", false);
+    auto* card = Card();
+    {
+      auto* row = Row(card, std::u16string(kAppIconMatchName));
+      auto* icon = row->AddChildView(std::make_unique<views::ImageView>());
+      icon->SetImage(ui::ImageModel::FromImageSkia(BuildAppIcon(kAppIconMatchMode, 42, mode)));
+      auto* radio = row->AddChildView(std::make_unique<views::RadioButton>(u"Use " + std::u16string(kAppIconMatchName), 1));
+      radio->SetChecked(selected == kAppIconMatchMode);
+      radio->SetEnabled(supported);
+      radio->SetCallback(base::BindRepeating(&SettingsView::ChooseIcon, weak_.GetWeakPtr(), kAppIconMatchMode));
+    }
+    // Every icon of the shared set, in catalogue order, as rows of tiles.
+    constexpr size_t kTilesPerRow = 5;
+    auto* grid = card->AddChildView(std::make_unique<views::View>());
+    grid->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 10), 6));
+    views::View* tiles = nullptr;
+    for (size_t i = 0; i < kAppIcons.size(); ++i) {
+      const AppIconEntry& icon = kAppIcons[i];
+      if (i % kTilesPerRow == 0) {
+        tiles = grid->AddChildView(std::make_unique<views::View>());
+        tiles->SetLayoutManager(std::make_unique<views::BoxLayout>(
+            views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
+      }
+      auto* tile = tiles->AddChildView(std::make_unique<AppIconTile>(
+          base::BindRepeating(&SettingsView::ChooseIcon, weak_.GetWeakPtr(), icon.code),
+          icon.name, icon.meaning, BuildAppIcon(icon.code, AppIconTile::kPicture), icon.code == selected));
+      tile->SetEnabled(supported);
+    }
+    // What the icon in use stands for. Match Colour Mode follows the Profile, so it shows that icon's.
+    if (const AppIconEntry* chosen = FindAppIcon(ResolveAppIconCode(selected, mode))) {
+      Label(card, std::u16string(chosen->name) + u": " + std::u16string(chosen->meaning), true);
+    }
+#if !BUILDFLAG(IS_MAC)
+    Label(body_, u"Icon changes are available on macOS.", true);
+#endif
+    Action(Card(), u"Look, import, privacy and shortcuts", u"Welcome to Crescent Browser…",
+           base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+             if (browser) ShowCrescentWelcome(browser.get());
+           }, browser_));
+    Action(Card(), u"Tabs and folders, the command bar, Split View", u"Getting Started…",
+           base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+             if (browser) ShowCrescentGuide(browser.get());
+           }, browser_));
+  }
+  // The Profile's default page zoom, as Chromium keeps it (a zoom level in
+  // the Profile's zoom prefs); a page's own zoom still overrides it. A
+  // default set elsewhere (chrome://settings) is listed as it is.
+  void PageZoomChoice(views::View* card) {
+    auto* zoom = browser_ ? browser_->GetProfile()->GetOriginalProfile()->GetZoomLevelPrefs() : nullptr;
+    const double current = zoom ? blink::ZoomLevelToZoomFactor(zoom->GetDefaultZoomLevelPref()) : 1.0;
+    std::vector<double> factors = PageZoomChoices(current);
+    std::vector<std::u16string> items;
+    for (size_t i = 0; i < factors.size(); ++i) {
+      const int tenths = PageZoomTenths(factors[i]);
+      items.emplace_back(PageZoomNeedsTenths(factors, i)
+                             ? base::NumberToString16(tenths / 10) + u"." + base::NumberToString16(tenths % 10) + u"%"
+                             : base::NumberToString16(PageZoomPercent(factors[i])) + u"%");
+    }
+    const std::u16string text = u"Default page zoom";
+    auto* box = Popup(Row(card, text), text, std::move(items), PageZoomIndex(factors, current),
+        base::BindRepeating(
+            [](base::WeakPtr<SettingsView> view, std::vector<double> factors, size_t index) {
+              if (!view || !view->browser_) return;
+              auto* prefs = view->browser_->GetProfile()->GetOriginalProfile()->GetZoomLevelPrefs();
+              if (!prefs || index >= factors.size()) return;
+              if (SamePageZoom(blink::ZoomLevelToZoomFactor(prefs->GetDefaultZoomLevelPref()), factors[index])) return;
+              prefs->SetDefaultZoomLevelPref(blink::ZoomFactorToZoomLevel(factors[index]));
+            }, weak_.GetWeakPtr(), factors));
+    box->SetEnabledLook(zoom != nullptr);
+  }
+  // A small "Reset" at the end of a row whose setting isn't its default
+  // (Settings › Appearance): it puts the setting back, and the page redraws.
+  void AddReset(views::View* row, const std::u16string& text, const char* key) {
+    PrefService* prefs = ProfilePrefs();
+    const auto* pref = prefs ? prefs->FindPreference(key) : nullptr;
+    // A value saved as the default (the Profile file names it) is the default.
+    const base::Value* default_value = prefs ? prefs->GetDefaultPrefValue(key) : nullptr;
+    if (!pref || pref->IsDefaultValue() || (default_value && *default_value == *pref->GetValue()) ||
+        !pref->IsUserModifiable())
+      return;
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(
+            [](base::WeakPtr<SettingsView> view, const char* name) {
+              if (!view || !view->ProfilePrefs()) return;
+              // The button was drawn before settings.toml may have started to set the key: then it is the file's value for every Profile, and this would only
+              // clear the Profile's own, out of sight. The page is drawn again from the file's change.
+              const auto* current = view->ProfilePrefs()->FindPreference(name);
+              if (!current || !current->IsUserModifiable() || FileSettings::Get().Row(name).in_file) return;
+              view->ProfilePrefs()->ClearPref(name);
+            },
+            weak_.GetWeakPtr(), key),
+        u"Reset"));
+    StyleButton(button);
+    button->GetViewAccessibility().SetName(u"Reset " + text);
+    button->SetTooltipText(u"Back to the default");
+  }
+  void Choice(views::View* card, const std::u16string& text, const char* key,
+              const std::vector<std::u16string>& labels, const std::vector<int>& values, bool resettable = false) {
+    auto* row = Row(card, text);
+    auto* prefs = ProfilePrefs();
+    const auto* pref = prefs ? prefs->FindPreference(key) : nullptr;
+    bool enabled = pref && pref->IsUserModifiable() && pref->GetValue()->is_int();
+    // A key set in settings.toml is the file's value for every Profile: the control then changes that one line of the file (see FileSettings).
+    const FileSettings::RowState file_row = FileSettings::Get().Row(key, prefs);
+    if (file_row.file_controlled) enabled = file_row.writable && pref && pref->GetValue()->is_int();
+    std::optional<int> current;
+    if (pref && pref->GetValue()->is_int()) current = prefs->GetInteger(key);
+    if (std::string_view(key) == kAutoArchiveHours)
+      current = EffectiveAutoArchiveHours(prefs);
+    std::optional<size_t> selected;
+    if (current) {
+      auto it = std::ranges::find(values, *current);
+      if (it != values.end()) selected = static_cast<size_t>(it - values.begin());
+    }
+    auto* box = Popup(row, text, labels, selected, base::BindRepeating(
+        [](base::WeakPtr<SettingsView> view, const char* key, std::vector<int> values, size_t index) {
+          if (!view || !view->browser_) return;
+          auto* prefs = view->ProfilePrefs();
+          const auto* pref = prefs->FindPreference(key);
+          if (index >= values.size()) return;
+          if (config::FindSettingByPref(key)) {  // covered by settings.toml: the file's line when it sets the key, else the Profile's own value
+            view->ChangeSetting(prefs, key, config::PrefValue::Integer(values[index]));
+            return;
+          }
+          if (pref && pref->IsUserModifiable())
+            prefs->SetInteger(key, values[index]);
+        }, weak_.GetWeakPtr(), key, values));
+    box->SetEnabledLook(enabled);
+    if (resettable) AddReset(row, text, key);
+    AddFileNote(card, key);
+  }
+  // Under the control of a setting that settings.toml sets: whose value it is, or why Crescent can't change it, or why the last change failed.
+  void AddFileNote(views::View* card, const char* key) {
+    const FileSettings::RowState file_row = FileSettings::Get().Row(key, PrefsFor(key));
+    if (!file_row.file_controlled) {
+      file_write_failures_.erase(key);
+      return;
+    }
+    auto failure = file_write_failures_.find(key);
+    if (failure != file_write_failures_.end()) Label(card, failure->second, true);
+    else if (!file_row.note.empty()) Label(card, file_row.note, true);
+    // The engine settings.toml names is not one of this Profile's.
+    if (std::string_view(key) == kPrivateEnginePref && !unknown_private_engine_.empty()) Label(card, unknown_private_engine_, true);
+  }
+  // Changes a covered setting: one line of the user's settings.toml when the file sets it (or the setting is browser-wide), the Profile's own value when not. The control is not changed here:
+  // a file's reload tells every window (and this one) the new value, and the page is drawn again from that. A failure is shown under the control (the page is
+  // drawn again, so the control shows the value that still holds).
+  void ChangeSetting(PrefService* prefs, const char* key, config::PrefValue value) {
+    file_write_failures_.erase(key);
+    FileSettings::Get().Change(prefs, key, std::move(value), base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, std::string key, std::u16string error) {
+          // Only a refused write of the file is shown (a Profile's own value that cannot be changed is disabled in its row, as it always was).
+          if (!view || error.empty() || !FileSettings::Get().Row(key, view->PrefsFor(key.c_str())).file_controlled) return;
+          view->file_write_failures_[key] = u"Couldn't change settings.toml: " + error;
+          view->QueueFileSettingsRefresh();  // the failed row may be on Privacy
+        }, weak_.GetWeakPtr(), std::string(key)));
+  }
+  void RestoreSessionControl(views::View* card) {
+    auto* row = Row(card, u"Restore windows from previous session");
+    auto* toggle = row->AddChildView(std::make_unique<SettingsSwitch>());
+    StyleToggle(toggle);
+    toggle->GetViewAccessibility().SetName(u"Restore windows from previous session");
+    const auto* pref = ProfilePrefs()->FindPreference(prefs::kRestoreOnStartup);
+    const int mode = ProfilePrefs()->GetInteger(prefs::kRestoreOnStartup);
+    toggle->SetIsOn(mode == SessionStartupPref::kPrefValueLast || mode == SessionStartupPref::kPrefValueLastAndURLs);
+    toggle->SetEnabled(pref && pref->IsUserModifiable());
+    toggle->SetCallback(base::BindRepeating([](base::WeakPtr<SettingsView> view, views::ToggleButton* toggle) {
+      if (!view || !view->browser_) return;
+      auto* prefs = view->ProfilePrefs();
+      if (!WritableSetting(prefs, prefs::kRestoreOnStartup, base::Value::Type::INTEGER)) return;
+      const int current = prefs->GetInteger(prefs::kRestoreOnStartup);
+      const bool pages = current == SessionStartupPref::kPrefValueURLs || current == SessionStartupPref::kPrefValueLastAndURLs;
+      prefs->SetInteger(prefs::kRestoreOnStartup, toggle->GetIsOn()
+          ? (pages ? SessionStartupPref::kPrefValueLastAndURLs : SessionStartupPref::kPrefValueLast)
+          : (pages ? SessionStartupPref::kPrefValueURLs : SessionStartupPref::kPrefValueNewTab));
+    }, weak_.GetWeakPtr(), base::Unretained(toggle)));
+  }
+  void ShortcutQueryChanged() {
+    if (!shortcut_search_) return;
+    shortcut_query_ = shortcut_search_->GetText();
+    RenderShortcutRows();
+  }
+  // The command's first key: the one its menu shows.
+  bool ShortcutBinding(int command, ui::Accelerator* accelerator) const {
+    const auto keys = ShortcutKeysOf(ConfigService::Get(), g_browser_process->local_state(), command);
+    if (keys.empty()) return false;
+    *accelerator = keys.front().key;
+    return true;
+  }
+  void RenderShortcutRows() {
+    if (!shortcut_rows_ || !browser_) return;
+    shortcut_rows_->RemoveAllChildViews();
+    size_t shown = 0;
+    for (const auto& entry : kSettingsShortcutCommands) {
+      // Every key the command has now, each with where it comes from. A search looks at one key at a time.
+      std::u16string text;
+      bool matches = ShortcutSearchMatches(shortcut_query_, entry.label, std::u16string_view());
+      for (const auto& key : ShortcutKeysOf(ConfigService::Get(), g_browser_process->local_state(), entry.id)) {
+        const std::u16string name = key.key.GetShortcutText();
+        matches |= ShortcutSearchMatches(shortcut_query_, entry.label, name);
+        text += (text.empty() ? u"" : u",  ") + name + u" · " + std::u16string(ShortcutKeySourceName(key.source));
+      }
+      if (!matches) continue;
+      // A row is the button that edits it: the command at the start, its keys at the end.
+      auto* row = shortcut_rows_->AddChildView(std::make_unique<SettingsNavRow>(
+          base::BindRepeating(&SettingsView::EditShortcut, weak_.GetWeakPtr(), entry.id, std::u16string(entry.label)),
+          std::u16string(entry.label), u"Edit shortcut: " + std::u16string(entry.label), /*chevron=*/false, /*height=*/36));
+      row->SetTrailingText(text.empty() ? u"Unassigned" : text);
+      ++shown;
+    }
+    if (!shown) Row(shortcut_rows_, u"No matching commands.")->title()->SetEnabledColor(kMuted);
+    shortcut_count_->SetText(base::NumberToString16(shown) + (shown == 1 ? u" command shown" : u" commands shown"));
+    InvalidateLayout();
+  }
+  void Shortcuts() {
+    Label(body_, u"Perform common actions faster. Select a command to change its keyboard shortcut. Custom shortcuts apply to browser windows in every Profile on this computer.", true);
+    shortcut_state_ = ShortcutPageState();
+    if (!shortcut_state_.first.empty()) Label(body_, base::UTF8ToUTF16(shortcut_state_.first), true);
+    // A line of the file that does nothing (a key the system keeps, an unknown command).
+    if (const std::u16string warning = ShortcutFileWarning(ConfigService::Get()); !warning.empty()) Label(body_, warning, true);
+    auto* search = body_->AddChildView(std::make_unique<views::Textfield>());
+    search->SetBackgroundColor(kCard);
+    shortcut_search_ = search;
+    search->SetPlaceholderText(u"Search commands or shortcuts");
+    search->GetViewAccessibility().SetName(u"Search commands or shortcuts");
+    search->SetText(shortcut_query_);
+    shortcut_count_ = Label(body_, u"", true);
+    auto* tools = Card();
+    Action(tools, u"Start with the basics", u"Learn Essential Shortcuts",
+        base::BindRepeating(&SettingsView::EssentialShortcuts, weak_.GetWeakPtr()));
+    Action(tools, u"Restore all default bindings and priorities", u"Reset All Shortcuts",
+        base::BindRepeating(&SettingsView::ResetAllShortcuts, weak_.GetWeakPtr()))
+        ->SetEnabled(shortcut_state_.first.empty());  // the line above says why
+    if (!shortcut_status_.empty()) Label(tools, shortcut_status_, true);  // what Reset All did, under its row
+    Row(tools, u"Installed extension shortcuts")->AddChildView(std::make_unique<ShortcutMoreButton>(browser_.get()));
+    Header(u"Browser shortcuts");
+    shortcut_rows_ = Card();
+    shortcut_search_changed_ = search->AddTextChangedCallback(
+        base::BindRepeating(&SettingsView::ShortcutQueryChanged, weak_.GetWeakPtr()));
+    RenderShortcutRows();
+  }
+  // What the Shortcuts page was drawn from: why it can't save, and the file's keys.
+  static std::pair<std::string, config::KeybindingsResolved> ShortcutPageState() {
+    const ConfigService* service = ConfigService::Get();
+    const config::KeybindingsResolved* keys = service ? service->keybindings_resolved() : nullptr;
+    return {KeybindingsCannotSave(service), keys ? *keys : config::KeybindingsResolved()};
+  }
+  // The config service tells of every file: only a change of these draws the page again.
+  void ShortcutFileChanged() {
+    if (section_ == kPageShortcuts && ShortcutPageState() != shortcut_state_) QueueSelect(kPageShortcuts);
+  }
+  void EditShortcut(int command, std::u16string title) {
+    if (!browser_ || !GetWidget() || (shortcut_dialog_ && !shortcut_dialog_->IsClosed())) return;
+    ui::Accelerator key;
+    const auto binding = ShortcutBinding(command, &key)
+        ? std::make_optional(key) : std::nullopt;
+    auto dialog = std::make_unique<views::DialogDelegate>();
+    dialog->set_margins(gfx::Insets());
+    dialog->SetContentsView(std::make_unique<ShortcutEditor>(browser_.get(), command,
+        std::move(title), binding, dialog.get(), GetWidget()));
+    auto* widget = constrained_window::CreateBrowserModalDialogViews(
+        std::move(dialog), GetWidget()->GetNativeWindow());
+    shortcut_dialog_ = widget->GetWeakPtr();
+    widget->Show();
+  }
+  void PreviewsSettings() {
+    if (!browser_ || !GetWidget() || (previews_dialog_ && !previews_dialog_->IsClosed())) return;
+    auto dialog = std::make_unique<views::DialogDelegate>();
+    dialog->SetTitle(u"Previews");
+    dialog->SetModalType(ui::mojom::ModalType::kWindow);
+    dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
+    dialog->SetShowCloseButton(true);
+    dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Done");
+    auto contents = std::make_unique<views::View>();
+    contents->SetPreferredSize(gfx::Size(430, 130));
+    contents->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
+    Bool(contents.get(), u"Folders", ProfilePrefs(), kFolderPreviews)->SetID(2199);
+    Label(contents.get(), u"Hover a folder or use its search button to find and open pinned tabs, including nested folders.", true);
+    dialog->SetContentsView(std::move(contents));
+    auto* widget = constrained_window::CreateBrowserModalDialogViews(std::move(dialog), GetWidget()->GetNativeWindow());
+    previews_dialog_ = widget->GetWeakPtr();
+    widget->Show();
+  }
+  void ResetAllShortcuts() {
+    if (!browser_ || !GetWidget() || (shortcut_dialog_ && !shortcut_dialog_->IsClosed())) return;
+    auto model = ui::DialogModel::Builder().SetTitle(u"Reset all shortcuts?")
+        .AddParagraph(ui::DialogModelLabel(u"Restore the default shortcuts on this computer. Shortcuts under [all] in keybindings.toml stay as written."))
+        .AddOkButton(base::BindOnce([](base::WeakPtr<SettingsView> view) {
+          if (!view || !view->browser_) return;
+          config::KeybindingsChange change;
+          change.kind = config::KeybindingsChange::Kind::kResetAll;
+          SaveKeybindings(ConfigService::Get(), g_browser_process->local_state(), std::move(change), {},
+              base::BindOnce(&SettingsView::ShortcutsWereReset, view));
+        }, weak_.GetWeakPtr()), ui::DialogModel::Button::Params().SetLabel(u"Reset"))
+        .AddCancelButton(base::DoNothing()).Build();
+    shortcut_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void ShortcutsWereReset(config::KeybindingsSaved result) {
+    shortcut_status_ = result.ok ? u"All shortcuts reset." : DescribeKeybindingsResult(result);
+    QueueSelect(kPageShortcuts);
+  }
+  void EssentialShortcuts() {
+    if (!browser_ || !GetWidget() || (essential_dialog_ && !essential_dialog_->IsClosed())) return;
+    ui::DialogModel::Builder model;
+    model.SetTitle(u"Essential shortcuts");
+    for (const auto& [id, explanation] : std::vector<std::pair<int, std::u16string>>{
+        {IDC_WINDOW_PIN_TAB, u"Pin / Unpin Tab — save or unsave this page’s URL in the sidebar."},
+        {IDC_CLOSE_TAB, u"Archive Tab — close an ordinary tab, or retain a saved pin for reopening."},
+        {kToggleSidebarCommand, u"Show / Hide Sidebar — change sidebar visibility without closing tabs."},
+        {kClearTodayCommand, u"Clear Today — close eligible unpinned tabs in the active Space."},
+        {kCopyCleanURLCommand, u"Copy Clean URL — copy the page URL without known tracking parameters."},
+        {kCopyMarkdownLinkCommand, u"Copy URL as Markdown — copy the page title and cleaned URL as a link."},
+        {kCommandBarCommand, u"Open Command Bar — search or enter a URL to open a tab in the current Space."},
+        {kCommandBarCurrentURLCommand, u"Open Command Bar with Current URL — edit and go to the page’s address."}}) {
+      ui::Accelerator accelerator;
+      auto text = explanation;
+      if (ShortcutBinding(id, &accelerator)) text = accelerator.GetShortcutText() + u"  " + text;
+      model.AddParagraph(ui::DialogModelLabel(text));
+    }
+    auto built = model.AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done")).Build();
+    essential_dialog_ = constrained_window::ShowBrowserModal(std::move(built), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  // Shows a page; `record` adds it to the pages Back and Forward walk (not when this is Back or Forward, or a page redrawn where it is).
+  void Select(size_t section, size_t sub = 0, bool record = true) {
+    if (!browser_) return;
+    if (section >= kSections.size()) return;
+    const bool moved = section != section_ || sub != sub_;
+    if (record && (history_.empty() || history_[history_index_].section != section || history_[history_index_].sub != sub)) {
+      if (!history_.empty()) history_.resize(history_index_ + 1);
+      history_.push_back({section, sub});
+      history_index_ = history_.size() - 1;
+    }
+    section_ = section;
+    sub_ = sub;
+    const std::u16string page_title = sub == 1 && section == kPageProfiles ? LocalProfileDisplayName(browser_->GetProfile()) : std::u16string(kSections[section]);
+    title_->SetText(page_title);
+    dialog_->SetTitle(std::u16string(kSections[section]));
+    if (GetWidget()) GetWidget()->UpdateWindowTitle();
+    for (size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->SetSelected(i == section);
+    back_->SetEnabled(history_index_ > 0);
+    forward_->SetEnabled(history_index_ + 1 < history_.size());
+    // A page drawn again where it is keeps its place in the scroll.
+    const int scroll_y = (moved || !scroll_) ? 0 : scroll_->GetVisibleRect().y();
+    if (moved && section == kPageAdvanced) snapshots_stale_ = true;
+    shortcut_search_changed_ = {};
+    shortcut_search_ = nullptr;
+    shortcut_rows_ = nullptr;
+    shortcut_count_ = nullptr;
+    default_title_ = nullptr;
+    default_detail_ = nullptr;
+    default_button_ = nullptr;
+    last_header_ = nullptr;
+    theme_section_ = nullptr;
+    body_->RemoveAllChildViews();
+    switch (section) {
+      case kPageGeneral: GeneralPage(); break;
+      case kPageAccount: AccountPage(); break;
+      case kPageTabs: TabsPage(); break;
+      case kPagePrivacy: PrivacyPage(); break;
+      case kPageProfiles:
+        if (sub == 1) ProfilePage();
+        else ProfilesPage();
+        break;
+      case kPageLinks: LinksPage(); break;
+      case kPageShortcuts: Shortcuts(); break;
+      case kPageAdvanced: AdvancedPage(); break;
+      default: Icons(); break;
+    }
+    InvalidateLayout();
+    if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
+    if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
+  }
+  void GoBack() {
+    if (history_index_ == 0) return;
+    --history_index_;
+    Select(history_[history_index_].section, history_[history_index_].sub, /*record=*/false);
+  }
+  void GoForward() {
+    if (history_index_ + 1 >= history_.size()) return;
+    ++history_index_;
+    Select(history_[history_index_].section, history_[history_index_].sub, /*record=*/false);
+  }
+  void GeneralPage() {
+    DefaultBrowserRow();
+    Header(u"Help");
+    auto* help = Card();
+    Action(help, u"Look, import, privacy and shortcuts", u"Welcome to Crescent Browser…",
+           base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+             if (browser) ShowCrescentWelcome(browser.get());
+           }, browser_));
+    Action(help, u"Tabs and folders, the command bar, Split View", u"Getting Started…",
+           base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+             if (browser) ShowCrescentGuide(browser.get());
+           }, browser_));
+    Header(u"Updates");
+    Action(Card(), u"Crescent updates", u"About Crescent", Page("help"));
+  }
+  // Opt-in theme sync (issue #281; crescent/theme_sync_browser.h): the switch, which is this computer's own, what is not synced and why, and the question before
+  // every synced theme is deleted from the person's other computers.
+  void ThemeSyncCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return;
+    PrefService* local = g_browser_process->local_state();
+    if (!local || !local->FindPreference(kSyncThemesPref)) return;
+    if (!theme_sync_subscription_) {
+      theme_sync_subscription_ = SubscribeThemeSync(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+          },
+          weak_.GetWeakPtr()));
+    }
+    Header(u"Theme sync");
+    auto* card = Card();
+    auto* toggle = Bool(card, kThemeSyncSwitchName, local, kSyncThemesPref);
+    const ThemeSyncHost::View state = ThemeSyncState();
+    if (const std::u16string unavailable = ThemeSyncUnavailableReason(); !unavailable.empty()) {
+      if (!local->GetBoolean(kSyncThemesPref)) toggle->SetEnabled(false);  // it can always be switched off
+      Note(card, unavailable);
+    }
+    if (!state.problem.empty()) Note(card, base::UTF8ToUTF16(state.problem));
+    if (!state.ask_delete.empty()) {
+      Note(card, u"Every synced theme is gone from this computer: " + base::UTF8ToUTF16(base::JoinString(state.ask_delete, ", ")) +
+                     u". Delete them from your other computers too?");
+      Action(card, u"Remove them everywhere. Copies are kept.", u"Delete everywhere", ThemeSyncDeleteEverywhereAnswer());
+      Action(card, u"Put them back on this computer.", u"Bring them back", base::BindRepeating(&ThemeSyncBringBack));
+    }
+    for (const auto& [id, standing] : state.standings) {
+      if (const std::string text = sync::ThemeReasonText(standing.reason, id); !text.empty()) Note(card, base::UTF8ToUTF16(text));
+    }
+    Label(body_,
+          u"With this on, your own themes are the same on your computers, and one you delete is deleted on all of them. Replaced and deleted themes are kept in theme-backups, "
+          u"in your config folder. Linked theme folders stay on this computer.",
+          true);
+  }
+
+  void AccountPage() {
+    CloudAccountCard();
+    vpn_card_mode_ = VpnCardMode::kNone;
+    PhoneSyncCard();
+    VpnCard();
+    ThemeSyncCard();
+    Header(u"Profile");
+    Action(Card(), u"Your browsing Profile", u"Manage Profile…", Page("manageProfile"));
+    Label(body_, u"Browse with local Profiles. Cookies and site storage stay on this device.", true);
+  }
+  void TabsPage() {
+    auto* prefs = ProfilePrefs();
+    Choice(Card(), u"Archive tabs after", kAutoArchiveHours,
+        {u"12 hours (default)", u"24 hours", u"7 days", u"30 days", u"Never"}, {12,24,168,720,0});
+    // Peek (crescent/peek.h): a card over the page; ⌘O makes it a tab.
+    Header(u"Peek");
+    auto* peek = Card();
+    Bool(peek, u"Shift-click a link to open it in Peek", prefs, kPeekShiftClickPref);
+    Bool(peek, u"Open links that leave a pinned tab’s site in Peek", prefs, kPeekLeavingPinsPref);
+    Choice(peek, u"Peek size", kPeekSizePref, {u"Compact", u"Standard", u"Large"},
+           {static_cast<int>(PeekSize::kCompact), static_cast<int>(PeekSize::kStandard), static_cast<int>(PeekSize::kLarge)});
+    Choice(peek, u"Dim the page behind", kPeekDimPref, {u"Off", u"Light", u"Standard", u"Strong"},
+           {static_cast<int>(PeekDim::kNone), static_cast<int>(PeekDim::kLight), static_cast<int>(PeekDim::kStandard),
+            static_cast<int>(PeekDim::kStrong)});
+    Label(body_, PeekSettingsHint(CurrentShortcutText(browser_.get(), IDC_OPEN_FILE), CurrentShortcutText(browser_.get(), IDC_CLOSE_TAB)), true);
+    Header(u"Sidebar and switching");
+    auto* card = Card();
+    Bool(card, u"Show the hidden sidebar from the window edge", prefs, kSidebarEdgeReveal);
+    Label(card, EdgeRevealHint(CurrentShortcutText(browser_.get(), kToggleSidebarCommand)), true);
+    Bool(card, TabSwitcherSettingsLabel(ThisShortcutPlatform()), prefs, kTabSwitcherPref);
+    Label(card, TabSwitcherSettingsHint(ThisShortcutPlatform()), true);
+#if BUILDFLAG(IS_MAC)
+    Bool(card, u"Haptic feedback when reordering tabs", prefs, kReorderHaptics);
+    Label(card, u"Requires compatible haptic hardware.", true);
+    Bool(card, u"Play Crescent sound effects", prefs, kSoundEffects);
+    Label(card, u"Plays a short sound when pinning or unpinning a tab.", true);
+#endif
+    Header(u"Pages");
+    auto* pages = Card();
+    Bool(pages, u"Automatic Picture in Picture", prefs, kAutomaticPiP);
+    Bool(pages, u"Enable Shared Quotes when highlighting text", prefs, kSharedQuotes);
+    Label(pages, u"Shows Copy Quote in the bar above the page while text is selected. The Copy URL as Quote shortcut also works when this is off. Copies text and a highlight link locally.", true);
+    Header(u"Spaces");
+    auto* spaces = Card();
+    Action(spaces, u"Spaces organize tabs inside a Profile", u"Create Space…", Command(kCreateSpaceCommand));
+    Action(spaces, u"Rename a Space without changing its tabs", u"Rename Space…", Command(kRenameSpaceCommand));
+  }
+  void PrivacyPage() {
+    // Blocking ads, trackers and cookie banners (docs/plans/content-blocking-desktop.md D2): Arc's words, both on by default, one setting for every
+    // Profile on this computer. The sites with blocking off are per Profile and are set with the shield in the address bar.
+    // Only where the blocker is loaded and enabled in this Profile: otherwise the switches would promise protection nothing gives, and the card says so.
+    Header(u"Content blocking");
+    auto* blocking = Card();
+    if (SettingsShowsSwitches(BlockerLoaded())) {
+      auto* ads = Bool(blocking, BlockAdsAndTrackersTitle(), g_browser_process->local_state(), kBlockAdsAndTrackersPref);
+      ads->SetID(2230);
+      AddRowChip(ads, vector_icons::kAdIcon, SkColorSetRGB(226, 66, 56));
+      auto* banners = Bool(blocking, BlockCookieBannersTitle(), g_browser_process->local_state(), kBlockCookieBannersPref);
+      banners->SetID(2231);
+      AddRowChip(banners, vector_icons::kCookieIcon, SkColorSetRGB(232, 133, 38));
+      Label(blocking, BlockCookieBannersCaution(), true)->SetID(2232);
+      Label(body_, BlockingSettingsScope(), true)->SetID(2233);
+    } else {
+      Label(blocking, BlockingUnavailableNote(), true)->SetID(2234);
+    }
+    Header(u"Data");
+    auto* data = Card();
+    NavRow(data, u"Clear Browsing Data", u"Clear Browsing Data…", Page("clearBrowserData"));
+    NavRow(data, u"Passwords", u"Passwords →", Command(IDC_VIEW_PASSWORDS));
+    NavRow(data, u"Credit Cards", u"Credit Cards →", Page("payments"));
+    NavRow(data, u"Autofill", u"Autofill →", Page("addresses"));
+    NavRow(data, u"Notifications", u"Notifications →", Page("content/notifications"));
+    NavRow(data, u"Privacy and Security", u"Privacy and Security →", Page("privacy"));
+    NavRow(data, u"Site permissions, media and appearance", u"More Settings…", Page(""));
+  }
+  void NavRow(views::View* card, const std::u16string& title, const std::u16string& name, base::RepeatingClosure action) {
+    card->AddChildView(std::make_unique<SettingsNavRow>(std::move(action), title, name, true));
+  }
+  void LinksPage() {
+    Action(Card(), u"Which sites can open external applications", u"Protocol Handlers…", Page("handlers"));
+    // Quick Window (crescent/quick_window.h): links from other apps.
+    Header(u"Little Crescent");
+    auto* quick = Card();
+    Bool(quick, u"Open links from other apps in Little Crescent", ProfilePrefs(), kQuickWindowPref);
+    Choice(quick, u"Close Little Crescent when left alone", kQuickWindowIdlePref,
+           {u"Never", u"After 10 minutes", u"After 1 hour", u"After 12 hours"}, {0, 10, 60, 720});
+    Label(quick, u"Its page goes to the Archive, in your window’s current Space, so nothing is lost.", true);
+#if BUILDFLAG(IS_MAC)
+    Choice(quick, u"Open Little Crescent from any app with", kQuickWindowHotkeyPref,
+           {u"Off", u"⌃⌥Space", u"⌃⌥⌘Space"}, {0, 1, 2});
+    Label(quick, u"Opens a small window on the Start Page; type to search or enter an address. If another app already uses the keys, nothing happens.", true);
+#endif
+    QuickWindowSites(quick);
+    // A Quick Window takes the platform's keys, not the person's bindings.
+    Label(body_, QuickWindowSettingsHint(CurrentShortcutText(nullptr, IDC_OPEN_FILE), CurrentShortcutText(nullptr, IDC_CLOSE_TAB)), true);
+    LinkRoutes();
+  }
+  void AdvancedPage() {
+    Header(u"Quitting");
+    auto* quitting = Card();
+#if BUILDFLAG(IS_MAC)
+    Bool(quitting, u"Warn before quitting", g_browser_process->local_state(), prefs::kConfirmToQuitEnabled);
+#endif
+    RestoreSessionControl(quitting);
+    Choice(quitting, u"Startup options", prefs::kRestoreOnStartup,
+        {u"Restore windows from previous session", u"Open a new tab", u"Open configured pages", u"Restore session and configured pages"},
+        {SessionStartupPref::kPrefValueLast, SessionStartupPref::kPrefValueNewTab,
+         SessionStartupPref::kPrefValueURLs, SessionStartupPref::kPrefValueLastAndURLs});
+    Header(u"Previews");
+    Action(Card(), u"Folder previews", u"Settings…", base::BindRepeating(&SettingsView::PreviewsSettings, weak_.GetWeakPtr()), u"Previews Settings…");
+    Header(u"Translation");
+    auto* translation = Card();
+    Action(translation, u"Translation languages and site exceptions", u"Translation Settings…", Page("languages"));
+    Action(translation, u"Reset translated-site prompts", u"Reset Prompts…", base::BindRepeating(&SettingsView::ResetTranslationPrompts, weak_.GetWeakPtr()));
+    if (!translation_status_.empty()) Label(translation, translation_status_, true);
+    Header(u"Export");
+    auto* data = Card();
+    Action(data, u"Export Data", u"Export…", base::BindRepeating(&SettingsView::ExportData, weak_.GetWeakPtr()), u"Export Data…");
+    Label(data, u"Exports this Profile’s Spaces with their looks, folders, pinned pages, theme, settings, open tabs and the Archive (the closed tabs, with their titles and addresses) to a local JSON file. Import it again, here or on another computer, from Profiles › Import from Browser…, source Crescent.", true);
+    Action(data, u"Export Bookmarks", u"Export…", base::BindRepeating(&SettingsView::ExportBookmarks, weak_.GetWeakPtr()), u"Export Bookmarks…");
+    Label(data, u"Saves every Space’s pinned pages and folders, and your Favorites, as a bookmarks file any browser can import.", true);
+    if (!export_status_.empty()) Label(data, export_status_, true);
+    SnapshotsCard();
+    Header(u"Performance");
+    Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
+    ConfigFolderCard();
+  }
+  // Settings > Advanced: the config folder (crescent/config_service.h): where Crescent's plain-text settings files live, a button that opens it, what state
+  // they are in, and for each file with a shipped example a row with "Copy example" or "Reset…". The lines and rows follow the files while this page is open:
+  // only their text changes, in place, and only when the text is different.
+  void ConfigFolderCard() {
+    Header(u"Config folder");
+    auto* card = Card();
+    auto* service = crescent::ConfigService::Get();
+    if (!service) {
+      Label(card, u"Config files are not available in this window.", true);
+      return;
+    }
+    if (!config_subscription_) {
+      config_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::RefreshConfigStatus, base::Unretained(this)));
+    }
+    const base::FilePath& folder = service->config_folder();
+    Label(card, folder.empty() ? u"No config folder is available on this computer." : base::UTF8ToUTF16(folder.AsUTF8Unsafe()), true);
+    auto* open = Action(card, u"Plain-text files for your own settings. Updates keep your changes.", u"Open config folder",
+                        base::BindRepeating(&SettingsView::OpenConfigFolder, weak_.GetWeakPtr()));
+    open->SetEnabled(!folder.empty());  // nothing to open when no folder could be chosen; the line below says why
+    for (size_t i = 0; i < config::kExampleFileCount; ++i) {
+      auto* button = Action(card, u"", u"", base::BindRepeating(&SettingsView::ExampleFileAction, weak_.GetWeakPtr(), std::string(config::kExampleFiles[i])));
+      config_file_buttons_[i].SetView(button);
+      config_file_rows_[i].SetView(button->parent());
+    }
+    // The lines under the rows, in one row of their own (a line comes and goes in place, so it is not a subtitle of a row that may be hidden).
+    auto* status = Item(card);
+    auto* lines = status->AddChildView(std::make_unique<views::View>());
+    lines->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
+    status->layout()->SetFlexForView(lines, 1);
+    auto line = [&](const std::u16string& text) {
+      auto* label = lines->AddChildView(std::make_unique<views::Label>(text));
+      StyleLabel(label, kMuted, -2);
+      return label;
+    };
+    // What the last "Copy example" or "Reset…" said, while it is still so.
+    auto* note = line(base::UTF8ToUTF16(config_note_.text()));
+    note->SetVisible(!config_note_.text().empty());
+    config_note_label_.SetView(note);
+    RefreshExampleRows();
+    RefreshExampleNote();
+    // A new version's migration that was skipped or failed at this start.
+    if (const std::string migration = config::MigrationStatusLine(service->migrations()); !migration.empty()) line(base::UTF8ToUTF16(migration));
+    config_status_text_ = ConfigStatusText();
+    config_status_label_.SetView(line(config_status_text_));
+    // A hook that failed or is skipped, in the same style; not shown when there is nothing to say.
+    config_hooks_text_ = ConfigHooksText();
+    auto* hooks = line(config_hooks_text_);
+    hooks->SetVisible(!config_hooks_text_.empty());
+    config_hooks_label_.SetView(hooks);
+  }
+  void RefreshExampleRows() {
+    auto* service = crescent::ConfigService::Get();
+    for (size_t i = 0; i < config::kExampleFileCount; ++i) {
+      auto* row = config_file_rows_[i].view();
+      auto* button = static_cast<views::LabelButton*>(config_file_buttons_[i].view());
+      if (!row || !button) continue;
+      const std::u16string file = base::UTF8ToUTF16(config::kExampleFiles[i]);
+      const config::FileStatus* status = service && !service->config_folder().empty() ? service->status(config::kExampleFiles[i]) : nullptr;
+      row->SetVisible(status != nullptr);  // nothing to say before the first load, or without a folder
+      if (!status) continue;
+      const config::ExampleRow state = config::ExampleRowFor(*status, service->folder_linked());
+      auto* label = views::AsViewClass<SettingsRow>(row)->title();
+      label->SetText(file + u" · " + base::UTF8ToUTF16(config::ExampleRowText(state)));
+      const bool copy = state == config::ExampleRow::kNotCreated;
+      const bool offered = copy || state == config::ExampleRow::kSetInFile;
+      button->SetVisible(offered);
+      if (!offered) continue;
+      button->SetEnabled(!config_request_pending_);
+      button->SetText(copy ? u"Copy example" : u"Reset…");
+      button->GetViewAccessibility().SetName(copy ? u"Copy example of " + file : u"Reset " + file + u"…");
+    }
+    InvalidateLayout();
+  }
+  // The line under the rows: gone once its file is no longer as it was when the line was written.
+  void RefreshExampleNote() {
+    if (auto* service = crescent::ConfigService::Get(); service && !config_note_.file().empty()) {
+      const std::string file = config_note_.file();
+      config_note_.Look(service->status(file), service->folder_linked(), service->merged(file));
+    }
+    auto* label = static_cast<views::Label*>(config_note_label_.view());
+    if (!label) return;
+    const std::u16string text = base::UTF8ToUTF16(config_note_.text());
+    if (label->GetText() == text && label->GetVisible() == !text.empty()) return;
+    label->SetText(text);
+    label->SetVisible(!text.empty());
+    InvalidateLayout();
+  }
+  void ExampleFileAction(const std::string& file) {
+    auto* service = crescent::ConfigService::Get();
+    const config::FileStatus* status = service ? service->status(file) : nullptr;
+    if (!status || config_request_pending_) return;
+    config_note_.Clear();
+    RefreshExampleNote();
+    switch (config::ExampleRowFor(*status, service->folder_linked())) {
+      case config::ExampleRow::kNotCreated:
+        SetExampleRequestPending(true);
+        service->CopyExample(file, base::BindOnce(&SettingsView::ShowExampleResult, weak_.GetWeakPtr(), file));
+        break;
+      case config::ExampleRow::kSetInFile:
+        ConfirmReset(file);
+        break;
+      default:
+        break;
+    }
+  }
+  // While one request is on its way no row's button answers: the dialog a second one opens would take the place of what the first has to show.
+  void SetExampleRequestPending(bool pending) {
+    config_request_pending_ = pending;
+    RefreshExampleRows();
+  }
+  void ResetExampleFile(const std::string& file) {
+    auto* service = crescent::ConfigService::Get();
+    if (!service || config_request_pending_) return;
+    SetExampleRequestPending(true);
+    service->ResetFile(file, base::BindOnce(&SettingsView::ShowExampleResult, weak_.GetWeakPtr(), file));
+  }
+  void ConfirmReset(const std::string& file) {
+    if (!browser_ || !GetWidget() || (config_dialog_ && !config_dialog_->IsClosed())) return;
+    const std::u16string name = base::UTF8ToUTF16(file);
+    auto model = ui::DialogModel::Builder().SetTitle(u"Reset " + name + u"?")
+        .AddParagraph(ui::DialogModelLabel(u"Your current " + name + u" is kept as a backup in the config folder first. Then Crescent’s example takes its place."))
+        .AddOkButton(base::BindOnce(&SettingsView::ResetExampleFile, weak_.GetWeakPtr(), file), ui::DialogModel::Button::Params().SetLabel(u"Reset"))
+        .AddCancelButton(base::DoNothing()).Build();
+    config_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void ShowExampleResult(const std::string& file, crescent::ConfigExampleResult result) {
+    SetExampleRequestPending(false);
+    auto* service = crescent::ConfigService::Get();  // it has read the file again before answering
+    config_note_.Set(file, result.message, service ? service->status(file) : nullptr, service && service->folder_linked(),
+                     service ? service->merged(file) : nullptr);
+    RefreshExampleNote();
+    GetViewAccessibility().AnnouncePolitely(base::UTF8ToUTF16(result.message));
+    if (!result.diff.text.empty()) ShowResetChanges(file, result);
+  }
+  // What a reset changed.
+  void ShowResetChanges(const std::string& file, const crescent::ConfigExampleResult& result) {
+    if (!browser_ || !GetWidget() || (config_dialog_ && !config_dialog_->IsClosed())) return;
+    auto model = ui::DialogModel::Builder().SetTitle(base::UTF8ToUTF16(file) + u" was reset")
+        .AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(config::DiffSummary(result.diff) + ". Your old file is " + result.backup + ", in the config folder.")))
+        .AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(DiffBox(base::UTF8ToUTF16(result.diff.text)),
+                                                                                    views::BubbleDialogModelHost::FieldType::kControl),
+                        kResetChangesField)
+        // The box takes the focus, so it opens at the top of the diff (a selectable line inside it would scroll itself into view).
+        .SetInitiallyFocusedField(kResetChangesField)
+        .AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done"))
+        .Build();
+    config_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  std::u16string ConfigHooksText() const {
+    auto* service = crescent::ConfigService::Get();
+    return service ? base::UTF8ToUTF16(crescent::config::HooksStatusLine(service->hooks_status())) : std::u16string();
+  }
+  // What the status line under the card says now: why there is no folder, what is being done, or how the files are.
+  std::u16string ConfigStatusText() const {
+    auto* service = crescent::ConfigService::Get();
+    if (!service) return u"Config files are not available in this window.";
+    if (!config_folder_status_.empty()) return config_folder_status_;
+    if (service->config_folder().empty()) {
+      return base::UTF8ToUTF16(crescent::config::NoFolderStatusLine(service->folder_error(), service->themes()));
+    }
+    if (!service->loaded()) return u"Reading config files…";
+    return base::UTF8ToUTF16(service->status_line().text);
+  }
+  // The service says something changed (or Open config folder failed): the label is changed in place when its text is different, and nothing else is rebuilt.
+  void RefreshConfigStatus() {
+    if (section_ == kPageAdvanced) {
+      RefreshExampleRows();
+      RefreshExampleNote();
+    }
+    if (auto* hooks = static_cast<views::Label*>(config_hooks_label_.view()); hooks && section_ == kPageAdvanced) {
+      if (std::u16string text = ConfigHooksText(); text != config_hooks_text_) {
+        config_hooks_text_ = std::move(text);
+        hooks->SetText(config_hooks_text_);
+        hooks->SetVisible(!config_hooks_text_.empty());
+        InvalidateLayout();
+      }
+    }
+    auto* label = static_cast<views::Label*>(config_status_label_.view());
+    if (!label || section_ != kPageAdvanced) return;
+    std::u16string text = ConfigStatusText();
+    if (text == config_status_text_) return;
+    config_status_text_ = std::move(text);
+    label->SetText(config_status_text_);
+  }
+  void OpenConfigFolder() {
+    auto* service = crescent::ConfigService::Get();
+    if (!service || service->config_folder().empty() || !browser_) return;
+    service->EnsureFolderExists(base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, base::FilePath folder, bool exists) {
+          if (!view) return;
+          view->config_folder_status_ = exists ? std::u16string() : u"The config folder could not be created.";
+          if (exists && view->browser_) platform_util::OpenItem(view->browser_->GetProfile(), folder, platform_util::OPEN_FOLDER, base::DoNothing());
+          view->RefreshConfigStatus();
+        },
+        weak_.GetWeakPtr(), service->config_folder()));
+  }
+  // Settings > Account: Crescent Cloud sign-in. An account is optional and only
+  // for Crescent Cloud (crescent/cloud_account.h).
+  void CloudAccountCard() {
+    Header(u"Crescent Browser account");
+    auto* card = Card();
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    if (!account) {
+      Label(card, u"Crescent Cloud sign-in isn’t available in private and Guest windows.", true);
+      return;
+    }
+    if (!cloud_subscription_) {
+      cloud_subscription_ = account->Subscribe(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+          },
+          weak_.GetWeakPtr()));
+      account->Refresh();
+    }
+    const cloud::AccountView state = account->View();
+    auto call = [&](void (cloud::CloudAccount::*method)()) {
+      return base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view, void (cloud::CloudAccount::*method)()) {
+            if (!view || !view->browser_) return;
+            if (auto* account = cloud::CloudAccount::ForProfile(view->browser_->GetProfile()))
+              (account->*method)();
+          },
+          weak_.GetWeakPtr(), method);
+    };
+    using Kind = cloud::AccountView::Kind;
+    switch (state.kind) {
+      case Kind::kLoading:
+        Label(card, u"Checking…", true);
+        break;
+      case Kind::kSignedOut:
+#if BUILDFLAG(IS_MAC)
+        if (const auto line = crescent::mac_sync::MacSync::Get()->AccountLineFor(browser_->GetProfile()); line != crescent::mac_sync::ProfileAccountLine::kOwn) {
+          // A Profile that syncs through the account signed in on another Profile of this Mac (one "Add" or "Add Profile…" made): it is not signed in itself, and offering a sign-in here would be a
+          // second account's, which the sync refuses. Both Macs say the same thing about it (a Hub Mac hosts every Profile; a joined Mac keeps the linked ones in step with its Hub).
+          auto* main = SyncAccount();
+          if (main && main != account) {
+            const cloud::AccountView main_view = main->View();
+            if (main_view.kind == Kind::kSignedIn) Label(card, main_view.name.empty() ? main_view.email : main_view.name + u" · " + main_view.email, false);
+          }
+          if (line == crescent::mac_sync::ProfileAccountLine::kNotSynced) {
+            Label(card, u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with your Hub.", true);
+          } else if (main && main->IsOnboardingHost()) {
+            Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your phones and Macs through the account signed in on this Mac. Cookies and site data never sync.", true);
+          } else {
+            Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your Hub through the account signed in on this Mac. Cookies and site data never sync.", true);
+          }
+          break;
+        }
+#endif
+        if (!state.message.empty()) Label(card, state.message, true);  // why this Profile is signed out (the Hub Mac signed it out; a sign-in that failed) stays above the options
+        SignedOutOptions(card, account);
+        break;
+      case Kind::kSignedIn:
+        Label(card, state.name.empty() ? state.email : state.name + u" · " + state.email, false);
+        if (!state.message.empty()) Label(card, state.message, true);
+        // The Mac that hosts the account's Hub cannot sign out: every other device would lose its Hub. It says why, in one line, and promises no way out: a working Hub cannot be given up or moved yet (mac_sync_policy.h: MaySignOut; issue #274).
+        if (const auto blocked = account->SignOutBlockedText(); !blocked.empty()) {
+          Note(card, blocked);
+        } else {
+          Action(card, u"Signed in on this device", u"Sign Out",
+                 call(&cloud::CloudAccount::SignOut));
+        }
+        break;
+      case Kind::kSigningOut:
+        Label(card, u"Signing out…", true);
+        break;
+    }
+  }
+  // Settings > Account when this Profile is signed out: Apple, Google and Microsoft sign-in, as Welcome has them (the same native sign-in, CloudAccount::SocialAuth; the same words,
+  // cloud_account_policy.h), then Sign in with email, which opens Welcome. Only the providers the account service offers are shown. The sign-in is this Profile's: the account is the one of this
+  // window's Profile, the page that asks for the provider's sign-in is opened in that Profile (CloudAccount::SocialAuth refuses a window of another Profile), so a provider session that
+  // another Profile has is never the one used.
+  void SignedOutOptions(views::View* card, cloud::CloudAccount* account) {
+    account->RefreshSocialProviders();  // at most once a minute; a change of the list rebuilds this card
+    const std::vector<std::string> providers = cloud::OrderedSocialProviders(account->SocialProviders());
+    if (!social_provider_.empty()) {
+      // A sign-in is under way: what to do, and the one way out of it.
+      Label(card, social_status_, true);
+      if (!social_cancelling_) {
+        auto* row = Row(card, u"");
+        AddPlainButton(row, base::UTF8ToUTF16(std::string(cloud::kSocialCancelText)), base::BindRepeating(&SettingsView::CancelSocialSignIn, weak_.GetWeakPtr()));
+      }
+      return;
+    }
+    Label(card, u"Connect this Profile to your Crescent Browser account", false);
+    if (!social_status_.empty()) Label(card, social_status_, true);  // how the last sign-in ended
+    if (!providers.empty()) {
+      auto* row = Row(card, u"");
+      for (const std::string& provider : providers) {
+        AddPlainButton(row, base::UTF8ToUTF16(cloud::SocialButtonText(provider)), base::BindRepeating(&SettingsView::StartSocialSignIn, weak_.GetWeakPtr(), provider));
+      }
+    }
+    auto* row = Row(card, u"");
+    AddPlainButton(row, base::UTF8ToUTF16(std::string(cloud::kEmailSignInText)), base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+                     if (browser) ShowCrescentWelcome(browser.get());
+                   }, browser_));
+  }
+  void AddPlainButton(views::View* row, const std::u16string& text, base::RepeatingClosure action) {
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(action), text));
+    StyleButton(button);
+    button->GetViewAccessibility().SetName(text);
+  }
+  void StartSocialSignIn(std::string provider) {
+    if (!browser_ || !social_provider_.empty() || !cloud::IsSocialProvider(provider)) return;
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    if (!account) return;
+    social_provider_ = provider;
+    social_cancelling_ = false;
+    social_status_ = base::UTF8ToUTF16(cloud::SocialWaitingText(provider));
+    // The window this Settings belongs to is the one that starts it, so the account, the page it opens and the window it returns to are all this Profile's.
+    content::WebContents* contents = browser_->GetTabStripModel() ? browser_->GetTabStripModel()->GetActiveWebContents() : nullptr;
+    account->SocialAuth(provider, contents,
+                        base::BindRepeating(&SettingsView::SocialBrowserOpened, weak_.GetWeakPtr(), provider),
+                        base::BindOnce(&SettingsView::SocialSignInEnded, weak_.GetWeakPtr(), provider));
+    QueueSelect(kPageAccount);
+  }
+  void SocialBrowserOpened(std::string provider, cloud::SocialAuthBrowserLaunch launch) {
+    if (social_provider_ != provider || social_cancelling_) return;
+    social_status_ = base::UTF8ToUTF16(cloud::SocialProgressText(provider, launch));
+    QueueSelect(kPageAccount);
+  }
+  void SocialSignInEnded(std::string provider, std::string result) {
+    if (social_provider_ != provider) return;
+    social_provider_.clear();
+    social_cancelling_ = false;
+    social_status_ = base::UTF8ToUTF16(std::string(cloud::SocialResultText(result)));
+    QueueSelect(kPageAccount);
+  }
+  void CancelSocialSignIn() {
+    if (social_provider_.empty() || social_cancelling_ || !browser_) return;
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    if (!account) return;
+    social_cancelling_ = true;
+    account->CancelSocialAuth();  // the answer, "cancelled", ends it (SocialSignInEnded)
+  }
+#if BUILDFLAG(IS_MAC)
+  bool EmptyProfileForJoin() const {
+    if (!browser_) return false;
+    auto* profile = browser_->GetProfile();
+    auto* manager = g_browser_process->profile_manager();
+    if (!profile || !manager) return false;
+    auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath());
+    if (!entry || !phone_sync::ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile),
+            IsProfileDirectoryMarkedForDeletion(profile->GetPath()), entry->IsEphemeral())) return false;
+    auto* prefs = ProfilePrefs();
+    const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);
+    const auto& folders = prefs->GetDict(kSidebarFoldersPref);
+    if (!IsValidWorkspaceRegistry(registry) || !prefs->GetDict(kImportedLibraryPref).empty()) return false;
+    const auto* spaces = registry.FindList("spaces");
+    if (spaces && spaces->size() > 1) return false;
+    const auto* list = folders.FindList("folders");
+    if (!folders.empty() && (!list || !list->empty())) return false;
+    const auto counts = phone_sync::CountProfilePins(browser_->GetProfile());
+    return counts && counts->pins == 0 && counts->favorites == 0;
+  }
+
+  void BindJoinProfile(const std::string& remote) {
+    if (EmptyProfileForJoin()) {
+      DesktopSyncJoin::Get()->BindQaProfile(phone_sync::ProfileSyncIdOf(ProfilePrefs()), remote);
+    }
+  }
+
+  void SubmitHubCode() {
+    auto* field = static_cast<views::Textfield*>(join_code_.view());
+    if (!field) return;
+    std::string code = base::UTF16ToUTF8(field->GetText());
+    field->SetText(u"");
+    DesktopSyncJoin::Get()->Pair(std::move(code));
+  }
+
+  void RememberHubRoute() {
+    auto* field = static_cast<views::Textfield*>(join_route_.view());
+    if (field) join_route_text_ = field->GetText();
+  }
+  void VerifyHubRoute() {
+    auto* field = static_cast<views::Textfield*>(join_route_.view());
+    if (field) join_route_text_ = field->GetText();
+    if (!join_route_text_.empty()) DesktopSyncJoin::Get()->VerifyRoute(base::UTF16ToUTF8(join_route_text_));
+  }
+  void ToggleHubRoute() {
+    join_route_open_ = !join_route_open_;
+    QueueSelect(kPageAccount);
+  }
+
+  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
+  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
+                base::RepeatingCallback<void(mass_removal::Direction, std::string, bool)> answer) {
+    for (const mass_removal::Held& one : held) {
+      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
+      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
+             base::BindRepeating(answer, one.direction, one.profile, true));
+      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
+             base::BindRepeating(answer, one.direction, one.profile, false));
+    }
+  }
+
+  // Moving the Hub to this computer (issue #274; crescent/hub_move.h, docs/design/hub-switch.md section 8): on a joined computer, the row that makes it the Hub, what the move is doing, and what it ended in.
+  void HubMoveSubscribe() {
+    auto* move = crescent::hub_move::HubMove::Get();
+    if (!hub_move_subscription_) {
+      hub_move_subscription_ = move->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    // A move turns the Hub's card into a joined computer's and back: the page is drawn again when the pairing or the Mac's sync changes too, whichever card it was built
+    // as (the old Hub's page was left showing "Phone sync is off" after its demote, until the person opened the page again; found on two real Macs, 2026-12-08).
+    if (!join_subscription_) {
+      join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    if (!mac_sync_subscription_) {
+      mac_sync_subscription_ = crescent::mac_sync::MacSync::Get()->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+  }
+  // What a move ended in, until the person dismisses it: on either card.
+  void HubMoveNotice(views::View* card) {
+    HubMoveSubscribe();
+    const auto view = crescent::hub_move::HubMove::Get()->view();
+    if (!view.notice.empty()) Action(card, view.notice, u"Dismiss", base::BindRepeating([] { crescent::hub_move::HubMove::Get()->DismissNotice(); }));
+  }
+  void HubMoveRows(views::View* card) {
+    HubMoveNotice(card);
+    auto* move = crescent::hub_move::HubMove::Get();
+    const auto view = move->view();
+    if (view.active) {
+      if (view.may_cancel) Action(card, view.text, u"Cancel", base::BindRepeating([] { crescent::hub_move::HubMove::Get()->Cancel(); }));
+      else Note(card, view.text);
+      return;
+    }
+    std::string hub_name;
+    const crescent::hub_move::Blocker blocker = move->BlockerNow(&hub_name);
+    auto* button = Action(card, base::UTF8ToUTF16(crescent::hub_move::RowText(hub_name)), base::UTF8ToUTF16(std::string(crescent::hub_move::kMakeHubButton)),
+                          base::BindRepeating(&SettingsView::MakeThisTheHub, weak_.GetWeakPtr()));
+    button->SetEnabled(blocker == crescent::hub_move::Blocker::kNone && !hub_move_checking_);
+    if (blocker != crescent::hub_move::Blocker::kNone) Note(card, base::UTF8ToUTF16(crescent::hub_move::BlockerText(blocker, hub_name)));
+    if (!view.failure.empty()) Action(card, view.failure, u"Dismiss", base::BindRepeating([] { crescent::hub_move::HubMove::Get()->DismissFailure(); }));
+  }
+  // The Hub computer's side (the Phone sync card of an account's Hub): what it is doing while a device moves it, and the row that says how to move it.
+  // True when the move is under way here, and nothing else of the card is offered meanwhile (a device added or a Recovery Kit made during it would be lost in it).
+  bool HubMoveHubRows(views::View* card, bool account_hub) {
+    HubMoveNotice(card);
+    const auto view = crescent::hub_move::HubMove::Get()->view();
+    if (view.active && view.from) {
+      Note(card, view.text);
+      return true;
+    }
+    if (account_hub) {
+      Label(card, base::UTF8ToUTF16(std::string(crescent::hub_move::kHubRowText)));
+      Note(card, base::UTF8ToUTF16(std::string(crescent::hub_move::kHubNoteText)));
+    }
+    return false;
+  }
+  void MakeThisTheHub() {
+    if (hub_move_checking_ || !browser_ || !GetWidget()) return;
+    hub_move_checking_ = true;
+    crescent::hub_move::HubMove::Get()->DismissFailure();
+    crescent::hub_move::HubMove::Get()->Check(base::BindOnce(&SettingsView::OnHubMovePlan, weak_.GetWeakPtr()));
+    QueueSelect(kPageAccount);
+  }
+  void OnHubMovePlan(crescent::hub_move::Plan plan) {
+    hub_move_checking_ = false;
+    if (!plan.ok || !browser_ || !GetWidget()) {
+      if (plan.ok) crescent::hub_move::HubMove::Get()->Cancel();  // the window went away while it was asked: nothing was confirmed
+      QueueSelect(kPageAccount);
+      return;
+    }
+    ui::DialogModel::Builder builder;
+    builder.SetTitle(base::UTF8ToUTF16(std::string(crescent::hub_move::kConfirmTitle)));
+    const std::string body = crescent::hub_move::ConfirmBody(plan.hub_name, plan.to_add, plan.kept_here, plan.cannot_follow);
+    size_t start = 0;
+    while (start <= body.size()) {
+      const size_t end = body.find('\n', start);
+      const std::string line = body.substr(start, end == std::string::npos ? std::string::npos : end - start);
+      if (!line.empty()) builder.AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(line)));
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    builder.AddOkButton(base::BindOnce([] { crescent::hub_move::HubMove::Get()->Confirm(); }),
+                        ui::DialogModel::Button::Params().SetLabel(base::UTF8ToUTF16(std::string(crescent::hub_move::kConfirmButton))))
+        .AddCancelButton(base::BindOnce([] { crescent::hub_move::HubMove::Get()->Cancel(); }))
+        // Closed any other way (the window's close, the parent going away): the Hub's prepared move is let go at once, not after the confirmation's wait runs out.
+        .SetCloseActionCallback(base::BindOnce([] { crescent::hub_move::HubMove::Get()->Cancel(); }));
+    constrained_window::ShowBrowserModal(builder.Build(), GetWidget()->GetNativeWindow());
+    QueueSelect(kPageAccount);
+  }
+
+  // What this Mac does with its Hub's library once it has joined (crescent/mac_sync.h): one line for where it is, the one choice for a Profile with its own library, and Sync now.
+  void MacSyncRows(views::View* card) {
+    MacSyncStatusRows(card);
+    auto* sync = crescent::mac_sync::MacSync::Get();
+    const auto view = sync->view();
+    using Phase = crescent::mac_sync::View::Phase;
+    if (view.phase == Phase::kOff || view.phase == Phase::kWaiting) return;
+    ShareRows(card);  // this computer's open tabs go to the Hub like the Hub computer's do
+    // What the person is told and keeps until they dismiss it (a Space that went because another device deleted it, a Profile the Hub deleted).
+    for (const auto& notice : view.notices) {
+      Action(card, base::UTF8ToUTF16(notice.text), u"Dismiss",
+             base::BindRepeating([](std::string id) { crescent::mac_sync::MacSync::Get()->DismissNotice(id); }, notice.id));
+    }
+    // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
+    HeldRows(card, view.held, view.hub_name.empty() ? "your Hub" : view.hub_name, view.hub_name.empty() ? "your Hub" : view.hub_name, /*on_hub_mac=*/false,
+             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(direction, profile, remove); }));
+    // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
+    for (const auto& profile : view.addable) {
+      Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on your Hub, not on this Mac"), u"Add",
+             base::BindRepeating([](std::string remote, base::WeakPtr<BrowserWindowInterface> window) { crescent::mac_sync::MacSync::Get()->AddHubProfile(remote, window); },
+                                 profile.id, browser_));
+    }
+    for (const std::string& name : view.waiting_profiles) Note(card, base::UTF8ToUTF16(name + " · opens with your Hub’s library"));
+    // A Profile that syncs but is not getting everything: said here, never "Up to date" (crescent/unplaced_policy.h).
+    for (const auto& unplaced : view.unplaced) {
+      Note(card, base::UTF8ToUTF16(crescent::mac_sync::UnplacedText(unplaced.name, unplaced.count, "your Hub")));
+    }
+    // A Profile whose send was refused rests a few minutes and is tried again; the others sync as usual.
+    for (const std::string& name : view.refused) {
+      Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to your Hub just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
+    }
+  }
+
+  void MacSyncStatusRows(views::View* card) {
+    auto* sync = crescent::mac_sync::MacSync::Get();
+    if (!mac_sync_subscription_) {
+      mac_sync_subscription_ = sync->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    using Phase = crescent::mac_sync::View::Phase;
+    const auto view = sync->view();
+    const std::u16string hub = view.hub_name.empty() ? u"your Hub Mac" : base::UTF8ToUTF16(view.hub_name);
+    auto plural = [](int n, const char16_t* one, const char16_t* many) { return base::NumberToString16(n) + u" " + (n == 1 ? one : many); };
+    auto sync_now = [&] {
+      Action(card, u"Ask your Hub for what is new, and send what changed on this Mac.", u"Sync now",
+             base::BindRepeating([] { crescent::mac_sync::MacSync::Get()->SyncNowAsked(); }));
+    };
+    switch (view.phase) {
+      case Phase::kOff:
+        return;
+      case Phase::kWaiting:
+        Note(card, u"Waiting for your Hub’s first answer.");
+        return;
+      case Phase::kUpdateHub:
+        Note(card, u"Update Crescent Browser on your Hub Mac to sync this Mac.");
+        return;
+      case Phase::kChoose:
+        Label(card, u"This Mac already has Spaces and pins.");
+        Action(card, u"Your " + plural(view.own_spaces, u"Space", u"Spaces") + u" and " + plural(view.own_pins, u"pin", u"pins") +
+                         u" join the ones on your Hub and appear on your other devices. Nothing is removed.",
+               u"Add this Mac’s Spaces to my Hub",
+               base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
+                 crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kMerge, window);
+               }, browser_));
+        Action(card, u"Your Hub’s library opens in a new Profile. This one stays as it is and does not sync.", u"Keep them on this Mac only",
+               base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
+                 crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kKeep, window);
+               }, browser_));
+        return;
+      case Phase::kLinking:
+      case Phase::kSyncing:
+        Label(card, u"Syncing with " + hub + (view.hub_nodes > 0 && view.made_here < view.hub_nodes
+                                                 ? u" · " + base::NumberToString16(view.made_here) + u" of " + base::NumberToString16(view.hub_nodes)
+                                                 : std::u16string()));
+        return;
+      case Phase::kUpToDate:
+        Label(card, u"Syncing with " + hub + u" · " +
+                         (view.unsent > 0 ? plural(view.unsent, u"change", u"changes") + u" to send"
+                          : !view.unplaced.empty() ? std::u16string(u"Not everything fits here yet")
+                                                   : std::u16string(u"Up to date")));
+        sync_now();
+        return;
+      case Phase::kHubSilent:
+        // One short line: while this Mac looks for its Hub on the network (it may have another address now: hub_rediscovery.h) that is the line, else the Hub is simply not answering.
+        // (a Mac the system will not let onto the local network says how to allow it, once: nothing searches again by itself)
+        if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
+        else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
+        else Note(card, u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
+        sync_now();
+        return;
+      case Phase::kNeedsWindow:
+        Note(card, u"Opens with your Hub’s library. Open a window of the linked Profile to bring it in.");
+        return;
+      case Phase::kError:
+        if (view.error == "DEVICE_REVOKED") {
+          // The Hub Mac removed this Mac from its device list: nothing here is removed, and nothing more is sent or brought in.
+          Note(card, base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
+          return;
+        }
+        if (view.error == "PROFILE_MISSING") {
+          Note(card, u"The Profile your Hub Mac syncs from is not on your Hub (it may have been deleted there). Nothing was changed on this Mac.");
+          return;
+        }
+        if (view.error.rfind("EXPORT_FAILED", 0) == 0) {
+          Note(card, u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into your Hub. Free some disk space or open a window of the Profile, then press Sync now.");
+          sync_now();
+          return;
+        }
+        Note(card, u"Sync stopped: " + base::UTF8ToUTF16(view.error));
+        sync_now();
+        return;
+    }
+  }
+
+  // The account that holds this Mac's sync: the signed-in account's own Profile, whichever Profile's window Settings is in (a Profile of this Mac that syncs through its Hub link is not signed in
+  // itself); this window's own Profile when no single account is signed in.
+  cloud::CloudAccount* SyncAccount() const {
+    Profile* account_profile = crescent::mac_sync::MacSync::Get()->AccountProfile();
+    return cloud::CloudAccount::ForProfile(account_profile ? account_profile : browser_->GetProfile());
+  }
+
+  void JoinHubCard(views::View* card) {
+    auto* join = DesktopSyncJoin::Get();
+    if (!join_subscription_) {
+      join_subscription_ = join->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    join->StartIfEnabled();
+    auto state = join->view();
+    const bool qa = DesktopSyncJoin::QaEnabled();
+    // (A Mac the Hub removed says so in words below, never by its code.)
+    // (A Hub that cannot be reached says so in words below, "Your Hub isn’t answering…", never by its code; found on a real Mac while the Hub Mac was quit, 2026-12-06.)
+    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != state.route_error)
+      Note(card, u"Sync error: " + base::UTF8ToUTF16(state.error));
+    auto action = [&](std::u16string description, std::u16string text, void (DesktopSyncJoin::*method)()) {
+      Action(card, description, text, base::BindRepeating(method, base::Unretained(join)));
+    };
+    // A joined Mac stays on its page while a pull or a look runs (it is busy for seconds at a time while the Hub does not answer): the discovery line and Verify route stay, and a typed address waits for the action
+    // under way (DesktopSyncJoin::VerifyRoute). The other pages have nothing to show until what they wait for is done.
+    const bool joined_page = !(state.phase == "hostData" || state.phase == "unavailable" || state.phase == "paused" || state.phase.empty() || state.phase == "idle" || state.phase == "pairing" || state.phase == "revoked");
+    if (state.busy && !joined_page) { Note(card, u"Working…"); return; }
+    if (state.phase == "hostData" || state.phase == "unavailable") {
+      Note(card, u"Open a fresh QA user data directory to join a Hub.");
+      return;
+    }
+    if (state.phase == "paused") {
+      action(u"Connection paused", u"Resume", &DesktopSyncJoin::Resume);
+      return;
+    }
+    if (state.phase.empty() || state.phase == "idle") {
+      if (!qa) { Note(card, u"Waiting for your registered Hub to connect."); return; }
+      auto* field = Item(card)->AddChildView(std::make_unique<views::Textfield>());
+      field->SetTextInputType(ui::TEXT_INPUT_TYPE_PASSWORD);
+      field->SetPlaceholderText(u"Pairing code from the Hub");
+      field->GetViewAccessibility().SetName(u"Hub pairing code");
+      join_code_.SetView(field);
+      Action(card, u"Paste the Hub’s one-time pairing code.", u"Join Hub",
+             base::BindRepeating(&SettingsView::SubmitHubCode, weak_.GetWeakPtr()));
+      if (!state.error.empty() || !state.vault.empty())
+        action(u"Discard an unfinished local enrollment.", u"Abandon attempt", &DesktopSyncJoin::CancelPairing);
+      return;
+    }
+    if (state.phase == "pairing") {
+      if (!qa) { Note(card, u"Waiting for your Hub to approve this Mac."); return; }
+      if (!state.check_number.empty()) Label(card, u"Compare on the Hub: " + base::UTF8ToUTF16(state.check_number));
+      action(u"Approve this Mac on the Hub after the numbers match.", u"Check approval", &DesktopSyncJoin::CheckApproval);
+      action(u"The Hub may still show the original request.", u"Abandon attempt", &DesktopSyncJoin::CancelPairing);
+    } else if (state.phase == "revoked") {
+      // (A signed-in Mac that learns this is signed out at once, and told in the sign-in card: CloudAccount::CheckRemovedByHub. This is the few seconds before that, and the QA enrollment.)
+      Note(card, base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
+    } else {
+      // The Hub's address, folded to one row: the Mac finds its Hub by itself, and typing another route by hand is rarely needed, so the field waits
+      // behind "Change…" (owner, 2026-12-07: Settings pages stay short).
+      const std::u16string address = state.route_verified ? base::UTF8ToUTF16(state.host) + u":" + base::NumberToString16(state.port) : u"not verified yet";
+      if (state.route_verified && join_route_text_ == address) join_route_text_.clear();  // (the typed address is the route now)
+      auto* change = Row(card, u"Hub address: " + address)->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&SettingsView::ToggleHubRoute, weak_.GetWeakPtr()), join_route_open_ ? u"Done" : u"Change…"));
+      StyleButton(change);
+      change->GetViewAccessibility().SetName(join_route_open_ ? u"Hide the Hub address field" : u"Change the Hub address");
+      if (join_route_open_) change->GetViewAccessibility().SetIsExpanded();
+      else change->GetViewAccessibility().SetIsCollapsed();
+      if (join_route_open_) {
+        auto* route = Item(card);
+        auto* field = route->AddChildView(std::make_unique<views::Textfield>());
+        field->SetPlaceholderText(u"Your Hub’s address and port, like 192.168.0.10:59730");
+        field->GetViewAccessibility().SetName(u"Alternate Hub route");
+        // The page is rebuilt whenever the join changes (every pull of an unreachable Hub does): what was typed is kept, so it is still there when Verify route is pressed.
+        field->SetText(join_route_text_);
+        join_route_.SetView(field);
+        join_route_changed_ = field->AddTextChangedCallback(base::BindRepeating(&SettingsView::RememberHubRoute, weak_.GetWeakPtr()));
+        route->SetFlexView(field);
+        auto* verify = route->AddChildView(std::make_unique<views::LabelButton>(
+            base::BindRepeating(&SettingsView::VerifyHubRoute, weak_.GetWeakPtr()), u"Verify route"));
+        StyleButton(verify);
+        verify->GetViewAccessibility().SetName(u"Verify route");
+        // What the check said, in words (never the code): nothing is shown for a Hub that answered, its address is the row above.
+        if (!state.route_error.empty()) {
+          Note(card, state.route_error == "NO_PRIVATE_ROUTE" ? u"That is not an address on your network. Type it like 192.168.0.10:59730."
+                                                             : u"Nothing at that address answered as your Hub. Check the address and the port.");
+        }
+      }
+      if (qa) action(u"Pending commands: " + base::NumberToString16(state.pending), u"Sync now", &DesktopSyncJoin::SyncNow);
+      MacSyncRows(card);  // (the QA enrollment shows the rows too, so that they can be looked at)
+      if (!qa) HubMoveRows(card);  // the row that makes this computer the Hub (issue #274)
+      vpn_card_mode_ = VpnCardMode::kJoined;  // (shown as its own card after this one: VpnCard)
+      if (state.phase == "blocked") Note(card, u"Sync is paused at a journal entry. Check for a compatible browser update.");
+      if (state.phase == "bootstrap") Note(card, u"Waiting for the first Hub snapshot.");
+      if (qa && state.phase == "selectProfile") {
+        if (EmptyProfileForJoin()) {
+          Note(card, u"Choose the Hub Profile to preview in this empty local Profile.");
+          for (const auto& profile : state.profiles) {
+            Action(card, base::UTF8ToUTF16(profile.name + " (" + profile.id + ")"), u"Preview Profile",
+                   base::BindRepeating(&SettingsView::BindJoinProfile, weak_.GetWeakPtr(), profile.id));
+          }
+          if (state.profiles.empty()) Note(card, u"Create a Profile and Space on the Hub, then sync again.");
+          if (state.profiles_truncated) Note(card, u"Showing the first 64 Hub Profiles.");
+        } else {
+          Note(card, u"Choose an empty local Profile to preview the Hub.");
+        }
+      }
+      if (qa && (state.phase == "projectProfile" || state.phase == "ready")) {
+        const auto local = phone_sync::ProfileSyncIdOf(ProfilePrefs());
+        if (local == state.local_profile) {
+          Label(card, u"Hub Profile preview · revision " + base::NumberToString16(state.cursor));
+          for (const auto& node : state.nodes) {
+            Note(card, base::UTF8ToUTF16(node.type + " · " + node.label));
+          }
+          if (state.nodes_truncated) Note(card, u"The preview is limited to 256 entries.");
+          else if (qa && state.cursor >= 0 && state.cursor != state.applied_cursor) {
+            Action(card, u"Use this revision for QA edits.", u"Confirm preview",
+                   base::BindRepeating(&DesktopSyncJoin::ConfirmQaProjection, base::Unretained(join), local, state.cursor));
+          } else if (qa && state.cursor >= 0) {
+            Action(card, u"Add a synthetic pin to this Hub Profile’s Favorites.", u"Queue test Favorite",
+                   base::BindRepeating([](std::string profile) {
+                     DesktopSyncJoin::Get()->CaptureQaPin(profile, base::Uuid::GenerateRandomV4().AsLowercaseString());
+                   }, local));
+          }
+          if (state.capture_state == "noEffect")
+            Note(card, u"The latest test pin is absent from this Profile’s confirmed Favorites.");
+          else if (!state.capture_state.empty())
+            Note(card, u"Test Favorite: " + base::UTF8ToUTF16(state.capture_state));
+        } else {
+          Note(card, u"Open the local Profile bound to this Hub.");
+        }
+      }
+      if (state.phase == "profileMissing") Note(card, u"Restore the selected Profile on the Hub to resume the preview.");
+    }
+    if (qa) action(u"Keep the relationship on this Mac.", u"Pause connection", &DesktopSyncJoin::Disconnect);
+  }
+#endif
+  // Whether the Phone sync card offers Turn Off. Not on a Mac that hosts an account's Hub: the Hub is every device's source of truth, and turning it off stops it for all of them (owner decision
+  // 2026-12-06, mac_sync_policy.h: OffersTurnOff). A Mac with no account's Hub on it (phone sync turned on by hand, nobody signed in) keeps it.
+  bool OffersPhoneSyncTurnOff() const {
+    bool hosts_hub_here = false;
+#if BUILDFLAG(IS_MAC)
+    if (auto* account = SyncAccount()) hosts_hub_here = account->HostsHubHere();
+#else
+    if (auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile())) hosts_hub_here = account->HostsHubHere();
+#endif
+    auto* local_state = g_browser_process->local_state();
+    return crescent::mac_sync::OffersTurnOff(hosts_hub_here, local_state && !local_state->GetString(kHubOwnerPref).empty());
+  }
+  // Settings > Crescent: phone sync (crescent/phone_sync.h). Off until turned on; the Hub then listens for the person's own phone on this network, and a phone is paired by a
+  // code that is shown here and checked by a number both screens show.
+  void PhoneSyncCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) {
+      Label(Card(), u"Phone sync isn’t available in private and Guest windows.", true);
+      return;
+    }
+#if BUILDFLAG(IS_MAC)
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    {
+      crescent::mac_sync::SyncCardFacts facts;
+      facts.qa = DesktopSyncJoin::QaEnabled();
+      // This Mac's sync belongs to the account's own Profile: a window of another Profile of this Mac (an added one) has the same answers.
+      auto* sync_account = SyncAccount();
+      facts.has_account_replica = sync_account && sync_account->HasAccountReplica();
+      facts.profile_linked_here = crescent::mac_sync::MacSync::Get()->IsLinkedProfile(browser_->GetProfile());
+      facts.replica_revoked = sync_account && sync_account->HasRevokedReplica();
+      if (crescent::mac_sync::ShowsJoinedMacCard(facts)) {
+        Header(facts.qa ? u"Join a personal Hub (QA)" : u"Your personal Hub");
+        JoinHubCard(Card());
+        return;
+      }
+    }
+#endif
+    auto* sync = phone_sync::PhoneSync::Get();
+    // Macs that joined this Hub are listed beside the phones, so the card says so.
+    Header(phone_sync::SyncCardTitle(sync->view().phones));
+    auto* card = Card();
+    if (!phone_sync_subscription_) {
+      phone_sync_subscription_ = sync->Subscribe(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+          },
+          weak_.GetWeakPtr()));
+      sync->Refresh();  // what changed while Settings was closed: a phone, the responder's answer
+    }
+    const phone_sync::View state = sync->view();
+    auto call = [&](void (phone_sync::PhoneSync::*method)()) {
+      return base::BindRepeating([](void (phone_sync::PhoneSync::*method)()) { (phone_sync::PhoneSync::Get()->*method)(); }, method);
+    };
+    auto buttons = [&](std::vector<std::pair<std::u16string, base::RepeatingClosure>> items) {
+      auto* row = Row(card, u"");
+      for (auto& [text, action] : items) {
+        auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(action), text));
+        StyleButton(button);
+        button->GetViewAccessibility().SetName(text);
+      }
+    };
+    auto copy = [](std::string text) {
+      return base::BindRepeating([](std::string text) { ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(text)); }, std::move(text));
+    };
+    // What must be told stays until it is dismissed, whatever the card says meanwhile (a delete that went on with phone sync behind).
+    if (!state.notice.empty()) {
+      Action(card, state.notice, u"Dismiss", call(&phone_sync::PhoneSync::DismissNotice));  // one row, as on a joined Mac (a label with a row of buttons under it left an empty line)
+    }
+    using Kind = phone_sync::View::Kind;
+    std::u16string footnote;  // what the card is about, under it
+    switch (state.kind) {
+      case Kind::kOff:
+        footnote = u"Keep your Spaces, folders and pinned pages in step with the Crescent app on your phone. Your devices talk to each other on your own network, end to end encrypted, and nothing runs until you turn this on. A phone signed in to the same Crescent account joins by itself: only its one-time pairing code passes through Crescent's account service.";
+        if (!state.message.empty()) Note(card, state.message);
+#if BUILDFLAG(IS_MAC)
+        if (account && account->View().kind != cloud::AccountView::Kind::kSignedOut) {
+          Action(card, u"Set up sync for your account", u"Open sync setup",
+                 base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+                   if (browser) ShowCrescentWelcome(browser.get());
+                 }, browser_));
+          break;
+        }
+#endif
+        Action(card, u"Off", u"Turn On", call(&phone_sync::PhoneSync::TurnOn));
+        break;
+      case Kind::kStarting:
+        Label(card, u"Starting…", true);
+        break;
+      case Kind::kError:
+        if (state.error == "CLIENT_DIRECTORY") {
+          // This Mac holds a pairing with a Hub on another Mac but is not signed in to that account (it signed out, or the Hub Mac signed it out): it cannot host, and it syncs
+          // again when that account signs in (owner decision 2026-12-06). Never the old "Reopen it in client mode", which no one can act on.
+          Label(card, u"This Mac is connected to a Hub on another Mac, so it doesn’t host phone sync. Sign in with that Hub’s account to sync again.", true);
+          break;
+        }
+        Note(card, phone_sync::ErrorText(state.error));
+        if (!state.message.empty()) Note(card, state.message);
+        if (OffersPhoneSyncTurnOff()) buttons({{u"Try Again", call(&phone_sync::PhoneSync::TurnOn)}, {u"Turn Off", call(&phone_sync::PhoneSync::TurnOff)}});
+        else buttons({{u"Try Again", call(&phone_sync::PhoneSync::TurnOn)}});  // an account's Hub has no Turn Off (mac_sync_policy.h: OffersTurnOff)
+        break;
+      case Kind::kOn:
+        PhoneSyncOn(card, state, buttons, copy, call);
+        break;
+    }
+    if (!footnote.empty()) Label(body_, footnote, true);
+  }
+  template <typename Buttons, typename Copy, typename Call>
+  void PhoneSyncOn(views::View* card, const phone_sync::View& state, Buttons& buttons, Copy& copy, Call& call) {
+    auto* sync = phone_sync::PhoneSync::Get();
+    if (!state.kit.empty()) {
+      // The Recovery Kit is the only way back after losing every device, so nothing else is offered until the person says they have it.
+      auto* kit_header = Row(card, u"Save your Recovery Kit");
+      Label(card, u"This is the only way to get your sync back if you lose every device. It is shown once: copy it somewhere safe, such as a password manager. Anyone who has it can restore your sync, so keep it private.", true);
+      auto* code = Label(card, base::UTF8ToUTF16(state.kit), false);
+      code->SetSelectable(true);
+      code->SetFontList(code->font_list().DeriveWithSizeDelta(1));
+      code->GetViewAccessibility().SetName(u"Recovery Kit");
+      if (!state.message.empty()) Label(card, state.message, true);  // why "I've Saved It" did not take, if it did not
+      auto* download = kit_header->AddChildView(std::make_unique<views::ImageButton>(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> self) {
+            if (!self || !self->browser_ || !self->GetWidget()) return;
+            phone_sync::SaveRecoveryKitFile(self->browser_->GetTabStripModel()->GetActiveWebContents(),
+                self->GetWidget()->GetNativeWindow(),
+                base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount; }, self),
+                base::BindOnce([](phone_sync::KitFileResult result) {
+                  if (result != phone_sync::KitFileResult::kCancelled)
+                    phone_sync::PhoneSync::Get()->Tell(result == phone_sync::KitFileResult::kSaved
+                        ? u"Recovery Kit file saved." : u"Couldn’t save the Recovery Kit file. Try again.");
+                }));
+          }, weak_.GetWeakPtr())));
+      download->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(vector_icons::kDownloadIcon, kText, 18));
+      download->SetPreferredSize(gfx::Size(32, 32));
+      download->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+      download->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+      download->GetViewAccessibility().SetName(u"Download Recovery Kit");
+      download->SetTooltipText(u"Download Recovery Kit");
+      if (OffersPhoneSyncTurnOff()) buttons({{u"Copy Recovery Kit", copy(state.kit)}, {u"I’ve Saved It", call(&phone_sync::PhoneSync::ConfirmKit)}, {u"Turn Off", call(&phone_sync::PhoneSync::TurnOff)}});
+      else buttons({{u"Copy Recovery Kit", copy(state.kit)}, {u"I’ve Saved It", call(&phone_sync::PhoneSync::ConfirmKit)}});
+      return;
+    }
+#if BUILDFLAG(IS_MAC)
+    if (HubMoveHubRows(card, /*account_hub=*/!OffersPhoneSyncTurnOff())) return;  // while a device moves this Hub, nothing else of the card is offered
+#endif
+    Label(card, u"On. Listening for your phone on this network" + std::u16string(state.advertising ? u", visible to the Crescent app over Bonjour." : u"."), false);
+    if (!state.advertising && state.bonjour_error != 0) Label(card, phone_sync::BonjourNote(state.bonjour_error), true);
+    if (!state.message.empty()) Label(card, state.message, true);
+    if (!state.request) {
+      Label(card, u"Your Spaces, folders and pins stay in step with your paired phones. Split views stay on this computer. A Space deleted on another Mac is deleted here too, and its pages go to the Archive.", true);
+    }
+    ShareRows(card);
+    if (state.request) {
+      const phone_sync::Request& request = *state.request;
+      Label(card, base::UTF8ToUTF16(request.name.empty() ? std::string("A phone") : request.name) + u" (" + phone_sync::PlatformName(request.platform) + u") wants to join.", false);
+      Label(card, u"Check that its screen shows this number. If it doesn’t, deny it:", true);
+      auto* number = Label(card, base::UTF8ToUTF16(request.check_number), false);
+      number->SetFontList(number->font_list().DeriveWithSizeDelta(12).DeriveWithWeight(gfx::Font::Weight::BOLD));
+      number->SetSelectable(true);
+      number->GetViewAccessibility().SetName(u"Check number " + base::UTF8ToUTF16(request.check_number));
+      buttons({{u"Approve", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Approve(); })}, {u"Deny", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Deny(); })}});
+    }
+    // Phones pair only through the same Crescent account (owner decision 2026-12-02): there is no code to show here.
+    Note(card, u"To add a phone, sign in to Crescent on it with this account. It connects on the same Wi‑Fi, or over your VPN when you’re away.");
+    // Two devices with the same name are told apart by a number ("iPhone", "iPhone (2)"), never by a piece of an id.
+    const std::vector<std::u16string> device_titles = phone_sync::DeviceTitles(state.phones);
+    for (size_t i = 0; i < state.phones.size(); ++i) {
+      Action(card, device_titles[i], u"Remove",
+             base::BindRepeating([](std::string id) { phone_sync::PhoneSync::Get()->Revoke(id); }, state.phones[i].id));
+    }
+    for (const std::string& line : state.unplaced) Note(card, base::UTF8ToUTF16(line));  // syncing, but not getting everything: never silent
+    HeldRows(card, state.held, "a phone or another Mac", "your Hub", /*on_hub_mac=*/true,
+             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(direction, profile, remove); }));
+    vpn_card_mode_ = VpnCardMode::kHost;  // (shown as its own card after this one: VpnCard)
+    // The Hub of an account has no Turn Off: it is where every Mac and phone of the account syncs (owner decision 2026-12-06). The row is only a status then.
+    if (OffersPhoneSyncTurnOff()) Action(card, u"Phone sync is on", u"Turn Off", call(&phone_sync::PhoneSync::TurnOff));
+    else Note(card, u"Phone sync is on");
+    (void)sync;
+  }
+  // The names of the VPN providers of crescent/hub_routes.h, and the one-line summary of the route (without a title: the card says "Away from home").
+  static std::u16string VpnProviderName(const std::string& id) {
+    if (id == "tailscale") return u"Tailscale";
+    if (id == "zerotier") return u"ZeroTier";
+    if (id == "wireguard") return u"WireGuard";
+    if (id == "warp") return u"Cloudflare WARP";
+    if (id == "netbird") return u"NetBird";
+    if (id == "other") return u"another VPN";
+    return std::u16string();
+  }
+  // Why a check on the Hub Mac found no route, as the end of a summary line (empty for an answer that is not a failure).
+  static std::u16string VpnHostReason(const std::string& detail) {
+    return detail == "hubOff" ? u" · the Hub is not running" : detail == "noAddress" ? u" · this Mac is not on it yet" : detail == "notListening" ? u" · the Hub does not answer there"
+           : detail == "wrongDevice" ? u" · another device answered" : detail == "badAddress" ? u" · that address is not usable" : u"";
+  }
+  // The short name a provider's tile carries.
+  static std::u16string VpnTileName(const std::string& id) {
+    if (id == "tailscale") return u"Tailscale";
+    if (id == "zerotier") return u"ZeroTier";
+    if (id == "netbird") return u"NetBird";
+    if (id == "warp") return u"WARP";
+    if (id == "wireguard") return u"WireGuard";
+    return u"Other";
+  }
+  static std::u16string VpnSummary(const base::DictValue& state, bool host) {
+    const auto* vpn = state.FindDict("vpn");
+    if (!vpn) return host ? u"Not set up" : u"Checking…";
+    const std::string* provider = vpn->FindString("provider");
+    const std::string* address = vpn->FindString("address");
+    const std::string* pill = vpn->FindString("pill");
+    const std::string* detail = vpn->FindString("detail");
+    const std::u16string name = provider ? VpnProviderName(*provider) : std::u16string();
+    if (!host && !vpn->FindBool("saved").value_or(false)) return u"Your Hub Mac has not set up a VPN route yet.";
+    if (host && !vpn->FindBool("saved").value_or(false) && !name.empty() && detail && *detail != "none") return name + VpnHostReason(*detail);
+    if (name.empty()) return u"Not set up";
+    std::u16string text = name;
+    if (address) text += u" · " + base::UTF8ToUTF16(*address);
+    if (pill) text += *pill == "ready" ? u" · Ready" : *pill == "checking" ? u" · Checking…" : *pill == "unreachable" ? u" · Unreachable"
+                                                                                                                 : *pill == "silent" ? (host ? u" · Not running" : u" · Not answering") : u" · Set up";
+    if (!host && detail && *detail == "notOnVpn") text += u" (this Mac is not on it)";
+    else if (!host && detail && *detail == "hubNoAnswer") text += u" (the Hub Mac did not answer)";
+    else if (!host && detail && *detail == "wentQuiet") text += u" (the Hub Mac did not answer just now)";
+    else if (!host && detail && *detail == "wrongDevice") text += u" (not your Hub, not used)";
+    return text;
+  }
+  // The latest answer about the SAVED route (vpn::Describe with no provider): the header and the logo always show it, never a provider that was only checked.
+  void OnVpnState(base::DictValue state) {
+    vpn_state_ = std::move(state);
+    vpn_busy_ = false;
+    // A joined Mac that is already on the VPN its Hub offers checks that route by itself, once per window, instead of waiting for Check connection
+    // (an unchecked route only: an answer already given stays until the button). Never once the person turned the route off, on this computer, in this
+    // window or before (`declined`, hub_routes.h). The Hub Mac's saved route was checked when it was saved.
+    const std::string* role = vpn_state_.FindString("role");
+    const auto* vpn = vpn_state_.FindDict("vpn");
+    const std::string* detail = vpn ? vpn->FindString("detail") : nullptr;
+    const std::string* pill = vpn ? vpn->FindString("pill") : nullptr;
+    // Exactly "none" and "setUp": "checking" with no detail is a probe under way or a route verified earlier, not an unchecked one, and a reply missing either says nothing.
+    if (!vpn_auto_checked_ && role && *role == "client" && vpn && vpn->FindBool("saved").value_or(false) &&
+        !vpn->FindBool("declined").value_or(false) && vpn->FindBool("onVpn").value_or(false) && vpn->FindString("address") &&
+        detail && *detail == "none" && pill && *pill == "setUp") {
+      vpn_auto_checked_ = true;
+      CheckVpn(std::string(), /*turn_on=*/false);
+      return;
+    }
+    QueueSelect(kPageAccount);
+  }
+  // The answer to a check of one provider on the Hub Mac: kept for the detail row of that provider, then the saved route is asked for again, so a switch
+  // that worked shows in the header. The Hub Mac stays busy until that answer comes.
+  void OnVpnChecked(base::DictValue state) {
+    vpn_check_state_ = std::move(state);
+    vpn::Describe("", base::BindOnce(&SettingsView::OnVpnState, weak_.GetWeakPtr()));
+  }
+  void CheckVpn(std::string provider, bool turn_on) {
+    if (vpn_busy_) return;
+    vpn_busy_ = true;
+    std::string typed;
+    if (auto* field = static_cast<views::Textfield*>(vpn_address_.view())) typed = base::UTF16ToUTF8(field->GetText());
+    // (A joined Mac passes no provider: it checks the route its Hub offers, and the answer is the route.)
+    if (provider.empty()) {
+      vpn::Check(provider, typed, turn_on, base::BindOnce(&SettingsView::OnVpnState, weak_.GetWeakPtr()));
+    } else {
+      vpn_check_provider_ = provider;
+      vpn::Check(provider, typed, turn_on, base::BindOnce(&SettingsView::OnVpnChecked, weak_.GetWeakPtr()));
+    }
+    QueueSelect(kPageAccount);
+  }
+  void TurnVpnOff() {
+    if (vpn_busy_) return;
+    vpn_busy_ = true;
+    // Turned off by the person: this window never checks it again by itself (the Hub's offer is still there), and on a joined Mac neither does any later
+    // window or Welcome (vpn::TurnOff records it: `declined`).
+    vpn_auto_checked_ = true;
+    vpn_selected_.clear();
+    vpn_check_state_.clear();
+    vpn::TurnOff(base::BindOnce(&SettingsView::OnVpnState, weak_.GetWeakPtr()));
+  }
+  // A tile only selects: the route changes when the detail row's button is pressed and the Hub answers there.
+  void SelectVpnProvider(std::string provider) {
+    if (vpn_busy_) return;
+    vpn_selected_ = std::move(provider);
+    vpn_check_state_.clear();
+    QueueSelect(kPageAccount);
+  }
+  void ToggleVpnOptions() {
+    vpn_expanded_ = !vpn_expanded_;
+    // Closing the options drops a provider chosen but not switched to, so the ring goes back to the route in use.
+    if (!vpn_expanded_) {
+      vpn_selected_.clear();
+      vpn_check_state_.clear();
+    }
+    QueueSelect(kPageAccount);
+  }
+  // Settings > Account > Away from home: the optional VPN route for reaching the Hub away from home (crescent/hub_routes.h), in its own card under the
+  // phone-sync one. Folded to one line (the provider's logo, what the saved route is now, and a button that opens it); open, the Hub Mac has one tile
+  // per provider, a row for the chosen one (check it, or switch to it) and a button to turn the route off, and a Mac that joined has a button to check
+  // the route and to turn it off. The Welcome screen's Hub and connecting steps have the full guide.
+  void VpnCard() {
+    if (vpn_card_mode_ == VpnCardMode::kNone) return;
+    const bool host = vpn_card_mode_ == VpnCardMode::kHost;
+    vpn_card_mode_ = VpnCardMode::kNone;
+    // The route is asked for again when this computer changed between being the Hub and a joined computer (a move of the Hub, issue #274): the answer of the other role
+    // named the old Hub's address on both computers until the window was closed (found on two real Macs, 2026-12-08).
+    if (vpn_requested_ && vpn_requested_as_host_ != host) {
+      vpn_requested_ = false;
+      vpn_state_ = base::DictValue();
+    }
+    if (!vpn_requested_) {
+      vpn_requested_ = true;
+      vpn_requested_as_host_ = host;
+      vpn::Describe("", base::BindOnce(&SettingsView::OnVpnState, weak_.GetWeakPtr()));
+    }
+    const auto* vpn = vpn_state_.FindDict("vpn");
+    const bool saved = vpn && vpn->FindBool("saved").value_or(false);
+    const bool declined = vpn && vpn->FindBool("declined").value_or(false);
+    const std::string* provider_id = vpn ? vpn->FindString("provider") : nullptr;
+    // The provider of the saved route: what the header shows and what "in use" means.
+    const std::string current = saved && provider_id ? *provider_id : std::string();
+    auto* card = Card();
+    auto style = [](views::LabelButton* button) { StyleButton(button); };
+    // The one folded line: the provider's logo, "Away from home" with the route's summary under it, and the button that opens the options.
+    auto* header = Row(card, u"Away from home");
+    header->AddChip(MakeVpnLogoChip(host ? current : (provider_id ? *provider_id : std::string()), 28, 20));
+    Label(card, vpn_busy_ ? u"Checking…" : VpnSummary(vpn_state_, host), true);
+    auto* toggle = header->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SettingsView::ToggleVpnOptions, weak_.GetWeakPtr()), vpn_expanded_ ? u"Hide options" : u"Show options"));
+    style(toggle);
+    toggle->GetViewAccessibility().SetName(vpn_expanded_ ? u"Hide Away from home options" : u"Show Away from home options");
+    if (vpn_expanded_) toggle->GetViewAccessibility().SetIsExpanded();
+    else toggle->GetViewAccessibility().SetIsCollapsed();
+    if (!vpn_expanded_) return;
+    if (host) {
+      Row(card, u"Choose the VPN your Macs share. Crescent checks that your Hub answers there.")->title()->SetEnabledColor(kMuted);
+      auto* tiles = Item(card);
+      const std::string& chosen = vpn_selected_.empty() ? current : vpn_selected_;
+      for (const char* provider : {"tailscale", "zerotier", "netbird", "warp", "wireguard", "other"}) {
+        const std::string id = provider;
+        auto* tile = tiles->AddChildView(std::make_unique<VpnProviderTile>(
+            base::BindRepeating(&SettingsView::SelectVpnProvider, weak_.GetWeakPtr(), id), id, VpnTileName(id), id == chosen));
+        tile->SetEnabled(!vpn_busy_);
+      }
+      // One row for the chosen tile. It says what is true now, and its button is the only thing that checks the Hub or changes the route.
+      std::u16string note;
+      std::u16string button_text;
+      if (chosen.empty()) {
+        note = u"Choose a VPN above.";
+      } else if (vpn_busy_) {
+        note = u"Checking…";
+      } else if (chosen == current) {
+        // The saved summary without the provider's name: it is the tile's ring and the header already.
+        note = VpnSummary(vpn_state_, true);
+        const std::u16string prefix = VpnProviderName(current) + u" · ";
+        if (note.starts_with(prefix)) note.erase(0, prefix.size());
+        note = u"In use · " + note;
+        button_text = declined ? u"Turn on" : u"Check again";
+      } else {
+        const std::u16string name = VpnTileName(chosen);
+        const auto* failed = vpn_check_provider_ == chosen ? vpn_check_state_.FindDict("vpn") : nullptr;
+        const std::string* failed_detail = failed ? failed->FindString("detail") : nullptr;
+        const std::u16string reason = failed_detail ? VpnHostReason(*failed_detail) : std::u16string();
+        if (!reason.empty()) note = name + reason;
+        else if (saved) note = u"Your Macs keep using " + VpnProviderName(current) + u" until " + name + u" answers.";
+        else note = u"Set up " + name + u" on this Mac, then press Use " + name + u".";
+        button_text = (saved ? u"Switch to " : u"Use ") + name;
+      }
+      // WireGuard and another VPN also need this Mac's address: their sentence gets a line of its own, and the field takes the row's width next to the button.
+      const bool typed = !vpn_busy_ && (chosen == "wireguard" || chosen == "other");
+      if (typed) Row(card, note)->title()->SetEnabledColor(kMuted);
+      auto* detail = Item(card);
+      if (!typed) detail->SetFlexView(Label(detail, note, true));
+      if (typed) {
+        auto* field = detail->AddChildView(std::make_unique<views::Textfield>());
+        detail->SetFlexView(field);
+        field->SetPlaceholderText(chosen == "wireguard" ? u"This Mac’s address on WireGuard" : u"This Mac’s address on your VPN");
+        field->GetViewAccessibility().SetName(u"This Mac’s address on your VPN");
+        vpn_address_.SetView(field);
+      }
+      if (!button_text.empty()) {
+        auto* check = detail->AddChildView(std::make_unique<views::LabelButton>(
+            base::BindRepeating(&SettingsView::CheckVpn, weak_.GetWeakPtr(), chosen, /*turn_on=*/declined || chosen != current), button_text));
+        style(check);
+        check->GetViewAccessibility().SetName(button_text);
+      }
+    } else if (!vpn_busy_) {
+      Action(card, u"Your Hub Mac’s VPN address, contacted from this Mac", declined ? u"Turn on" : u"Check connection",
+             base::BindRepeating(&SettingsView::CheckVpn, weak_.GetWeakPtr(), std::string(), /*turn_on=*/declined));
+    }
+    if (!vpn_busy_ && (saved || (!host && vpn && vpn->FindString("pill") && *vpn->FindString("pill") == "ready")))
+      Action(card, u"Stop using the VPN route", u"Turn off", base::BindRepeating(&SettingsView::TurnVpnOff, weak_.GetWeakPtr()));
+  }
+  // Open tabs (docs/device-open-tabs.md): on unless the person turns it off here. Private windows, Little Crescent and pages that are not on the web are never shared.
+  // One choice and one name for the computer, whichever of a Hub and a joined computer it is (phone_sync::ShareStore, the file Crescent Share/share.json beside the sync data, which a move of the Hub never
+  // touches). It is not on the macOS-only join, so the rows are the same on every platform. Nothing here can be changed before the choice has been read, and a choice that could not be saved says so.
+  void ShareRows(views::View* card) {
+    auto* store = phone_sync::ShareStore::Get();
+    store->EnsureLoaded();
+    if (!share_subscription_) {
+      share_subscription_ = store->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view, phone_sync::ShareStore::Change change) {
+        // (a choice the person just made is already on screen: the page is drawn again when the choice was read, and when a save did not work or worked again)
+        if (view && change != phone_sync::ShareStore::Change::kChosen && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const bool loaded = store->loaded();
+    const phone_sync::ShareSettings share = store->settings();
+    const std::u16string title = u"Share open tabs with your other computers and phones";
+    auto* row = Row(card, title);
+    auto* toggle = row->AddChildView(std::make_unique<SettingsSwitch>());
+    StyleToggle(toggle);
+    toggle->GetViewAccessibility().SetName(title);
+    toggle->SetIsOn(share.open_tabs);
+    toggle->SetEnabled(loaded);
+    toggle->SetCallback(base::BindRepeating([](views::ToggleButton* toggle) { phone_sync::ShareStore::Get()->SetOpenTabs(toggle->GetIsOn()); }, base::Unretained(toggle)));
+    Note(card, u"They list this computer’s open tabs under its name, so you can open one there. Private windows, Little Crescent and pages that are not on the web are never shared. Turning this off takes this computer’s tabs off their lists.");
+    if (store->write_failed()) Note(card, u"This choice could not be saved on this computer. It holds until Crescent quits, and then it goes back to what was saved before.");
+    auto* name_row = Row(card, u"This computer’s name");
+    auto* field = name_row->AddChildView(std::make_unique<views::Textfield>());
+    field->SetDefaultWidthInChars(18);
+    field->SetPlaceholderText(u"Computer");
+    field->SetText(base::UTF8ToUTF16(share.name));
+    field->SetEnabled(loaded);
+    field->GetViewAccessibility().SetName(u"This computer’s name");
+    computer_name_.SetView(field);
+    auto* save = name_row->AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&SettingsView::SaveComputerName, weak_.GetWeakPtr()), u"Save"));
+    StyleButton(save);
+    save->SetEnabled(loaded);
+    save->GetViewAccessibility().SetName(u"Save this computer’s name");
+  }
+  void SaveComputerName() {
+    auto* field = static_cast<views::Textfield*>(computer_name_.view());
+    if (!field) return;
+    phone_sync::ShareStore::Get()->SetName(base::UTF16ToUTF8(field->GetText()));
+  }
+  // Draws the page on show again where it is (a control of it changed something it shows). After the dispatch that asked returns, so a button is not deleted from its own callback;
+  // and only if that page is still the one on show.
+  void QueueSelect(size_t section) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce(&SettingsView::Refresh, weak_.GetWeakPtr(), section));
+  }
+  void Refresh(size_t section) {
+    if (section == section_) Select(section, sub_, /*record=*/false);
+  }
+  // Goes to a page (or the page below it): a sidebar item, or a row that opens one.
+  void QueueGo(size_t section) { QueueGoSub(section, 0); }
+  void QueueGoSub(size_t section, size_t sub) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce(&SettingsView::GoTo, weak_.GetWeakPtr(), section, sub));
+  }
+  void GoTo(size_t section, size_t sub) { Select(section, sub, /*record=*/true); }
+  base::RepeatingClosure Command(int command) {
+    return base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser, int command) {
+      if (browser && chrome::IsCommandEnabled(browser.get(), command)) chrome::ExecuteCommand(browser.get(), command);
+    }, browser_, command);
+  }
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  raw_ptr<views::DialogDelegate> dialog_;
+  raw_ptr<views::View> body_ = nullptr;
+  scoped_refptr<ui::SelectFileDialog> folder_dialog_;
+  base::WeakPtr<views::Widget> rename_dialog_;
+  base::WeakPtr<views::Widget> document_dialog_;
+  base::WeakPtr<views::Widget> route_dialog_;
+  base::WeakPtr<views::Widget> translation_dialog_;
+  base::WeakPtr<views::Widget> essential_dialog_;
+  base::WeakPtr<views::Widget> shortcut_dialog_;
+  base::WeakPtr<views::Widget> previews_dialog_;
+  std::optional<std::string> export_data_;
+  bool export_bookmarks_ = false;  // what export_data_ holds
+  std::u16string export_status_;
+  std::u16string translation_status_;
+  raw_ptr<views::Textfield> shortcut_search_ = nullptr;
+  base::CallbackListSubscription shortcut_search_changed_;
+  raw_ptr<views::View> shortcut_rows_ = nullptr;
+  raw_ptr<views::Label> shortcut_count_ = nullptr;
+  std::u16string shortcut_query_;
+  std::u16string shortcut_status_;
+  bool switching_profile_ = false;
+  base::CallbackListSubscription cloud_subscription_;
+  base::CallbackListSubscription config_subscription_;  // Settings > Advanced > Config folder follows the files
+  std::u16string config_folder_status_;                 // "could not be created", until the next press
+  std::u16string config_status_text_;                    // what the status line shows now
+  views::ViewTracker config_status_label_;               // the status line; gone when the page is rebuilt
+  std::u16string config_hooks_text_;                     // and the hooks line under it
+  views::ViewTracker config_hooks_label_;
+  std::array<views::ViewTracker, config::kExampleFileCount> config_file_rows_;     // one row for each file with a shipped example
+  std::array<views::ViewTracker, config::kExampleFileCount> config_file_buttons_;  // and its button
+  config::ExampleNote config_note_;                                              // what the last Copy example or Reset said
+  bool config_request_pending_ = false;                                          // one of them is on its way
+  views::ViewTracker config_note_label_;
+  base::WeakPtr<views::Widget> config_dialog_;                                    // the reset confirmation, then what it changed
+  base::CallbackListSubscription link_file_subscription_;  // the Links page follows links.toml and the list of Profiles
+  base::CallbackListSubscription file_keys_subscription_;  // the Shortcuts page follows keybindings.toml
+  base::CallbackListSubscription shortcut_file_subscription_;
+  std::pair<std::string, config::KeybindingsResolved> shortcut_state_;
+  base::CallbackListSubscription file_settings_subscription_;  // the page follows settings.toml's state (a link, a mistake) as well as its values
+  std::map<std::string, std::u16string> file_write_failures_;  // a setting's last failed change of settings.toml, shown under its control
+  // Settings > Account, signed out: the provider whose sign-in is under way ("" when none), and what it says (a sign-in that ended says how, until the next press).
+  std::string social_provider_;
+  bool social_cancelling_ = false;
+  std::u16string social_status_;
+  base::CallbackListSubscription phone_sync_subscription_;
+  base::DictValue vpn_state_;  // the last answer of crescent/hub_routes.h, of the SAVED route, shown by VpnCard
+  bool vpn_requested_ = false;
+  bool vpn_requested_as_host_ = false;  // the role the last request was made in (VpnCard asks again when it changed)
+  bool vpn_busy_ = false;
+  // Whether this window already checked the joined Mac's VPN route by itself (OnVpnState).
+  bool vpn_auto_checked_ = false;
+  // Settings > Account > Away from home: whether the card is open (kept across page rebuilds), the tile chosen ("" = the saved route's), the last
+  // check of a provider on the Hub Mac and which provider it was (the saved route is vpn_state_), and which card PhoneSyncCard asked VpnCard to build.
+  bool vpn_expanded_ = false;
+  std::string vpn_selected_;
+  base::DictValue vpn_check_state_;
+  std::string vpn_check_provider_;
+  enum class VpnCardMode { kNone, kHost, kJoined };
+  VpnCardMode vpn_card_mode_ = VpnCardMode::kNone;
+  views::ViewTracker vpn_address_;
+  views::ViewTracker computer_name_;  // the field of "This computer’s name" while the phone sync card shows it
+  base::CallbackListSubscription share_subscription_;  // the choice of sharing open tabs was read, or a save of it ended
+#if BUILDFLAG(IS_MAC)
+  base::CallbackListSubscription join_subscription_;
+  base::CallbackListSubscription mac_sync_subscription_;
+  base::CallbackListSubscription hub_move_subscription_;
+  base::CallbackListSubscription theme_sync_subscription_;
+  bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
+  views::ViewTracker join_code_;
+  views::ViewTracker join_route_;
+  std::u16string join_route_text_;  // what was typed in the Hub address field, kept across page rebuilds
+  base::CallbackListSubscription join_route_changed_;
+  bool join_route_open_ = false;  // the Hub address field is shown (Change…), kept across page rebuilds
+#endif
+  base::CallbackListSubscription default_zoom_changed_;
+  base::CallbackListSubscription user_themes_subscription_;
+  base::CallbackListSubscription blocking_available_;
+  // Settings › Advanced › Snapshots: the second step of Delete All, and the views the listing fills in when it arrives.
+  bool confirm_delete_snapshots_ = false;
+  int snapshot_listing_ = 0;
+  static constexpr size_t kSnapshotsPage = 30;
+  size_t snapshots_shown_ = kSnapshotsPage;  // kept while Settings is open, so a Delete doesn't fold the list back
+  SnapshotListing snapshots_;
+  bool snapshots_loaded_ = false;
+  bool snapshots_stale_ = true;
+  views::ViewTracker snapshot_usage_;
+  views::ViewTracker snapshot_list_;
+  size_t section_ = 0;
+  size_t sub_ = 0;  // 0 the page itself; 1 the page below it (a Profile's own settings)
+  std::vector<raw_ptr<SettingsTabButton>> buttons_;
+  raw_ptr<views::View> content_ = nullptr;
+  raw_ptr<views::ScrollView> scroll_ = nullptr;
+  raw_ptr<views::ImageButton> back_ = nullptr;
+  raw_ptr<views::ImageButton> forward_ = nullptr;
+  raw_ptr<views::Label> title_ = nullptr;
+  // The pages seen in this window, for Back and Forward, and where in them the page on show is.
+  struct PageRef { size_t section; size_t sub; };
+  std::vector<PageRef> history_;
+  size_t history_index_ = 0;
+  raw_ptr<views::View> last_header_ = nullptr;  // the section header last added to the page, so a group right after it needs no gap
+  raw_ptr<ProfileThemeSection> theme_section_ = nullptr;  // the Theme section, while a Profile's page is on show
+  PickedColourMemory picked_colours_;  // as long as the window: the Custom dot stays after a shade is chosen
+  bool theme_saved_ = false;           // Save as Theme gave the Profile a new theme
+  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver> search_observation_{this};
+  bool profiles_refresh_pending_ = false;
+  bool general_refresh_wanted_ = false;
+  std::u16string unknown_private_engine_;  // settings.toml's private_engine when this Profile has no such engine (shown under the control)
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_observation_{this};
+  base::ScopedObservation<ProfileAttributesStorage, ProfileAttributesStorageObserver> attributes_observation_{this};
+  base::ScopedMultiSourceObservation<Profile, ProfileObserver> profile_observations_{this};
+  SettingsPrefObservations profile_pref_changes_;
+  PrefChangeRegistrar local_changes_;
+  std::map<base::FilePath, std::optional<size_t>> saved_space_counts_;
+  std::set<base::FilePath> pending_space_counts_;
+  std::unique_ptr<DefaultBrowserStatus> default_browser_;
+  raw_ptr<views::Label> default_title_ = nullptr;
+  raw_ptr<views::Label> default_detail_ = nullptr;
+  raw_ptr<views::LabelButton> default_button_ = nullptr;
+  // The card has shown an answer since it was built; later changes are
+  // announced.
+  bool default_answer_shown_ = false;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
+  base::WeakPtrFactory<SettingsView> weak_{this};
+};
+BEGIN_METADATA(SettingsView)
+END_METADATA
+#if BUILDFLAG(IS_MAC)
+// The Settings window's native widget: the page runs under a transparent title bar with no title drawn (the title is still set, for accessibility and the Window menu), and the
+// sidebar fills the left column behind the traffic lights.
+class SettingsNativeWidgetMac : public views::NativeWidgetMac {
+ public:
+  explicit SettingsNativeWidgetMac(views::internal::NativeWidgetDelegate* delegate) : views::NativeWidgetMac(delegate) {}
+ protected:
+  void PopulateCreateWindowParams(const views::Widget::InitParams& widget_params, remote_cocoa::mojom::CreateWindowParams* params) override {
+    views::NativeWidgetMac::PopulateCreateWindowParams(widget_params, params);
+    constexpr uint64_t kFullSizeContentView = 1ull << 15;  // NSWindowStyleMaskFullSizeContentView
+    params->style_mask |= kFullSizeContentView;
+    params->titlebar_appears_transparent = true;
+    params->window_title_hidden = true;
+  }
+};
+#endif
+bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate) {
+  if (!browser || browser->GetProfile()->IsOffTheRecord()) return false;
+  auto* owner = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!owner) return false;
+  if (!owner->GetProperty(kSettingsWindow))
+    owner->SetProperty(kSettingsWindow, std::make_unique<CrescentSettingsWindow>());
+  auto* state = owner->GetProperty(kSettingsWindow);
+  if (state->widget && !state->widget->IsClosed()) {
+    // Already open: shown, and taken to the page asked for when the caller named one (another Profile's Settings opens on that Profile's page).
+    if (navigate) {
+      if (auto* view = views::AsViewClass<SettingsView>(state->widget->widget_delegate()->GetContentsView())) view->ShowPage(section, sub);
+    }
+    state->widget->Show();
+    state->widget->Activate();
+    return true;
+  }
+  auto dialog = std::make_unique<views::DialogDelegate>();
+  dialog->SetTitle(std::u16string(kSections[section]));
+  dialog->SetShowCloseButton(true);
+  dialog->set_use_custom_frame(false);
+  dialog->set_margins(gfx::Insets());
+  dialog->SetButtons(0);
+  dialog->SetModalType(ui::mojom::ModalType::kNone);
+  dialog->SetCanResize(true);
+  dialog->SetContentsView(std::make_unique<SettingsView>(browser, dialog.get(), section, sub));
+#if BUILDFLAG(IS_MAC)
+  // As CreateDialogWidget makes it, with the native widget above.
+  auto* widget = new views::Widget;
+  views::Widget::InitParams params = views::DialogDelegate::GetDialogWidgetInitParams(dialog.release(), browser->GetWindow()->GetNativeWindow(), gfx::NativeView(), gfx::Rect());
+  params.native_widget = new SettingsNativeWidgetMac(widget);
+  widget->Init(std::move(params));
+  ConfigureSettingsWindowChrome(widget->GetNativeWindow());
+#else
+  auto* widget = views::DialogDelegate::CreateDialogWidget(std::move(dialog), browser->GetWindow()->GetNativeWindow(), gfx::NativeView());
+#endif
+  state->widget = widget->GetWeakPtr();
+  widget->Show();
+  return true;
+}
+}  // namespace
+bool CanCreateDocument(BrowserWindowInterface* browser) {
+  return browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      !browser->GetProfile()->IsOffTheRecord() && DocumentCreationURL(browser->GetProfile()->GetPrefs()).is_valid();
+}
+void CreateDocument(BrowserWindowInterface* browser) {
+  if (!CanCreateDocument(browser)) return;
+  NavigateParams params(browser, DocumentCreationURL(browser->GetProfile()->GetPrefs()), ui::PAGE_TRANSITION_TYPED);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  Navigate(&params);
+}
+ExportAttempt BuildCrescentExportText(BrowserWindowInterface* browser) {
+  ExportAttempt attempt;
+  if (!browser) return attempt;
+  if (!SettingsSpaceCount(browser->GetProfile()->GetPrefs())) {
+    attempt.why = "SPACES_MALFORMED";
+    return attempt;
+  }
+  if (!ArchiveReady(browser)) {
+    attempt.archive_loading = true;
+    attempt.why = "ARCHIVE_LOADING";
+    return attempt;
+  }
+  attempt.text = base::WriteJsonWithOptions(BuildExportData(browser), base::JSONWriter::OPTIONS_PRETTY_PRINT);
+  if (!attempt.text) attempt.why = "NOT_WRITTEN";
+  return attempt;
+}
+bool ShowCrescentSettings(BrowserWindowInterface* browser) { return ShowCrescentSettingsAt(browser, kPageGeneral, 0, /*navigate=*/false); }
+bool ShowCrescentAccountSettings(BrowserWindowInterface* browser) { return ShowCrescentSettingsAt(browser, kPageAccount, 0, /*navigate=*/true); }
+}  // namespace crescent

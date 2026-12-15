@@ -1,0 +1,31 @@
+{
+  "pass": true,
+  "date": "2026-11-10T22:25:07.661997+00:00",
+  "pid": 57950,
+  "windowId": 26547,
+  "checks": [
+    "Native Cmd+Shift+C writes expected clean URL to clipboard.",
+    "Functional repeated parameters, encoded slash and fragment retained.",
+    "Before/after native address field is identical.",
+    "Signed link query retained in full.",
+    "Native source-view wrapper retained and copied correctly.",
+    "Only synthetic clipboard markers and expected outputs were read or saved."
+  ],
+  "limits": [
+    "Native macOS synthetic Profile only. Cmd+Shift+C used its native menu key equivalent; physical HID and Windows/Linux runtime remain unverified.",
+    "Private-window writes use Chromium off-the-record clipboard protections in compiled code; OS history/cloud exclusion was not inspected at runtime.",
+    "Tracking removal is an explicit parameter list; recognized signed query formats are preserved. Unknown signer formats and website-specific functional tracking keys remain outside this preview policy.",
+    "View-source copying was tested through native View Source. Wrapped credential removal is covered by compiled GURL regressions."
+  ],
+  "receipts": [
+    "qa-copy.json",
+    "qa-before.json",
+    "qa-after.json",
+    "clipboard-clean.json",
+    "qa-copy-signed.json",
+    "clipboard-signed.json",
+    "qa-source.json",
+    "qa-copy-source.json",
+    "clipboard-source.json"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013b2",
+      "diff_counts": {
+        "added": 6,
+        "changed": 3,
+        "removed": 6
+      },
+      "element_count": 48,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000029fd"
+      ],
+      "pid": 30354,
+      "returned_element_count": 48,
+      "screenshot_file_path": "<repo>/research/steps/15/qa-split-moved-home.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000029fc",
+      "since_status": "diff",
+      "snapshot_id": "s000029fe",
+      "timeout_ms": 1000,
+      "total_element_count": 48,
+      "tree_diff": "since s000029fc: 6 added, 3 changed, 6 removed. Use element_tokens s000029fe:N for + and ~ rows and unchanged rows; - ids are from s000029fc.\n+ [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n+ [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n+ [6] AXButton \"Spaces: Home\" [actions=[press]]\n+ [7] AXPopUpButton \"View site information\" [actions=[press]]\n+ [9] AXButton \"Bookmark this tab\" [actions=[press]]\n+ [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n~ [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n~ [35] AXTextArea = \"Ask Google\" [actions=[press]]\n~ [47] AXLink \"Navigated page\" [actions=[press]]\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (19 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\n- [0] AXWindow \"New Tab - Right view - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n- [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n- [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n- [7] AXImage \"Search icon\" [actions=[press]]\n- [9] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n- [24] AXStaticText = \"127.0.0.1:56589\"\nreindexed: [10-23] -> [11-24]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (19 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26992,
+      "window_title": "Companion tab"
+    },
+    "summary": "changed since s000029fc: 6 added, 3 changed, 6 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [74] AXButton \"Delete Group\".",
+      "ok": true,
+      "target": {
+        "element": "[74] AXButton \"Delete Group\"",
+        "window": {
+          "app": null,
+          "pid": 30354,
+          "title": null,
+          "window_id": 26992
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

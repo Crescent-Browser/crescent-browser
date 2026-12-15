@@ -1,0 +1,42 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26818 of pid 1545",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "✅ Performed AXPress on [42] AXMenuItem \"Add Tab to New Group\".",
+      "line": 2,
+      "ms": 1213,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 3,
+      "detail": "Found 3 window(s).",
+      "line": 3,
+      "ms": 17,
+      "ok": true,
+      "op": "list_windows"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 3,
+  "elapsed_ms": 1237,
+  "error": {
+    "call": null,
+    "code": null,
+    "kind": "exception",
+    "line": 5,
+    "message": "Error: Expected one group editor",
+    "op": null
+  },
+  "max_calls": 100,
+  "ok": false
+}

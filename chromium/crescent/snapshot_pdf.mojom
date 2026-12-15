@@ -1,0 +1,30 @@
+// Copyright 2026 Crescent Authors. MIT License.
+module crescent.mojom;
+
+import "mojo/public/mojom/base/big_buffer.mojom";
+import "sandbox/policy/mojom/sandbox.mojom";
+
+// A page the reader drew: the writer's picture `id` ("cover", "p3"), as straight RGBA, `width` * `height` * 4 bytes. Plain bytes rather than a
+// bitmap type, so the browser checks the sizes before anything is allocated or copied for it.
+struct SnapshotPdfImage {
+  string id;
+  uint32 width;
+  uint32 height;
+  mojo_base.mojom.BigBuffer rgba;
+  bool graphic;
+};
+
+struct SnapshotPdfResult {
+  // The writer's input (native/core/snapshot/README.md) as UTF-8, or a refusal: {"v":1,"refused":{"code","message"}}. Bytes, so its size is
+  // checked before it is copied into a string.
+  mojo_base.mojom.BigBuffer json;
+  array<SnapshotPdfImage> images;
+};
+
+// Reads a PDF for a snapshot (docs/page-snapshots.md, section 3.4) with PDFium. The bytes are the ones the PDF viewer opened, untrusted: they are
+// parsed only here, in the sandbox Chromium gives PDFium for printing (no network, no files but the system's fonts, which drawing a page needs).
+[ServiceSandbox=sandbox.mojom.Sandbox.kPrintCompositor]
+interface SnapshotPdfReader {
+  // `url` is the PDF's address, `title` the tab's title, `captured_ms` when it is taken.
+  Read(mojo_base.mojom.BigBuffer pdf, string url, string title, int64 captured_ms) => (SnapshotPdfResult result);
+};

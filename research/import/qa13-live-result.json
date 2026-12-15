@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "qaBundle": "org.crescent.browser.qa.import13",
+  "fullRequestedMilestoneComplete": false,
+  "status": "Selected extension interrupted-receipt recovery passed",
+  "fixture": {
+    "target": "Previously approved disposable Crescent Store QA Profile",
+    "extension": "Google Translate 2.0.18",
+    "id": "aapbdbdomjkkjkaonfhkkikfgjllcleb",
+    "setup": "With the QA browser closed, changed only crescent.imported_library.extensions[id].status from installed to pending to simulate a lost completion receipt. Native security preferences, permissions, source-disabled metadata and installed package remained untouched."
+  },
+  "automated": {
+    "readerConverterCases": 22,
+    "coreRegressionCoverage": [
+      "Absent packages stay pending",
+      "Present pending/installing records reconcile once",
+      "Source-disabled choice is preserved",
+      "Completed records no longer trigger import quarantine",
+      "Malformed, duplicate and invalid extension records are rejected before browser publication"
+    ],
+    "chromeBuild": "passed",
+    "gnHeaderDependencies": "passed",
+    "durableNativeOutput": "research/import/qa13-extension-retry-persistence.json"
+  },
+  "nativeChecks": [
+    {
+      "name": "Restore UI reports 0 installed, 1 already present, 0 failed or canceled",
+      "pass": true
+    },
+    {
+      "name": "Native Extensions page remains Off after reconciliation",
+      "pass": true
+    },
+    {
+      "name": "After normal quit, import status is already_present and native disable reason remains user action",
+      "pass": true
+    },
+    {
+      "name": "Installed package file hashes remain unchanged",
+      "pass": true
+    }
+  ],
+  "screenshots": [
+    "research/import/qa13-extension-reconciled.png",
+    "research/import/qa13-extension-still-disabled.png"
+  ],
+  "limits": [
+    "Receipt-only interruption simulation; actual installer/process crashes at every boundary were not injected.",
+    "No runtime event instrumentation or source-enabled/update/failure certification.",
+    "Source inventory remains synthetic and native testing is macOS arm64 only.",
+    "No delegated implementation review was run."
+  ]
+}

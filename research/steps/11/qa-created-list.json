@@ -1,0 +1,68 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000131f",
+      "diff_counts": {
+        "added": 13,
+        "changed": 1,
+        "removed": 10
+      },
+      "element_count": 49,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028b7"
+      ],
+      "pid": 71826,
+      "returned_element_count": 49,
+      "screenshot_file_path": "<repo>/research/steps/11/qa-created-list.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000028b6",
+      "since_status": "diff",
+      "snapshot_id": "s000028b8",
+      "timeout_ms": 1000,
+      "total_element_count": 49,
+      "tree_diff": "since s000028b6: 13 added, 1 changed, 10 removed. Use element_tokens s000028b8:N for + and ~ rows and unchanged rows; - ids are from s000028b6.\n+ [30] AXHeading \"Create Space\"\n+ [31] AXStaticText = \"Spaces in this Profile: Home, Work QA 😄\"\n+ [32] AXStaticText = \"Name\"\n+ [33] AXTextField \"Space name\" [actions=[press]]\n+ [34] AXButton \"Cancel\" [actions=[press]]\n+ [35] AXButton \"Create\" [actions=[press]]\n+ [38] AXSheet \"Create Space\" [actions=[raise]]\n+ [39] AXHeading \"Create Space\"\n+ [40] AXStaticText = \"Spaces in this Profile: Home, Work QA 😄\"\n+ [41] AXStaticText = \"Name\"\n+ [42] AXTextField \"Space name\" [actions=[press]]\n+ [43] AXButton \"Cancel\" [actions=[press]]\n+ [44] AXButton \"Create\" [actions=[press]]\n~ [48] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (9 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\n- [31] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n- [37] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n- [38] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n- [39] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n- [40] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n- [41] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n- [42] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n- [43] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n- [44] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n- [45] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\nreindexed: [30-30] -> [36-36]\nreindexed: [32-32] -> [37-37]\nreindexed: [33-35] -> [45-47]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (9 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26578,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000028b6: 13 added, 1 changed, 10 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [5] AXButton \"Create Space\".",
+      "ok": true,
+      "target": {
+        "element": "[5] AXButton \"Create Space\"",
+        "window": {
+          "app": null,
+          "pid": 71826,
+          "title": null,
+          "window_id": 26578
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

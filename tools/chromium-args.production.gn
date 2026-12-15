@@ -1,0 +1,35 @@
+# Production performance preset: the shipping build's settings. Not built here.
+# Differs from tools/chromium-args.gn only in what makes a fast, self-contained
+# release; tools/check_args_preset.py fails on any other difference and on any
+# security-relevant setting. tools/build-chromium.py does not read this file;
+# see docs/releases.md (production performance preset) for how and where it is
+# to be built.
+is_debug = false
+# A single non-component app: one framework instead of ~500 loose libraries.
+is_component_build = false
+# Official build: full optimization, no DCHECKs (CHECKs stay), PGO and ThinLTO on.
+is_official_build = true
+is_chrome_branded = false
+# Expose AVC in the media stack and build its matching FFmpeg configuration.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+# Use the pinned Chromium's profile (chrome/build/mac-arm.pgo.txt); it must be
+# fetched first (gclient custom_vars checkout_pgo_profiles = True).
+chrome_pgo_phase = 2
+use_thin_lto = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+use_system_xcode = true
+use_remoteexec = false
+use_siso = false
+mac_min_system_version = "15.4"
+root_extra_deps = [ "//crescent:import_smoke", "//crescent:extension_import_smoke" ]
+
+# Crescent privacy build settings (port plan PR 4), identical to the development file.
+disable_fieldtrial_testing_config = true
+use_official_google_api_keys = false
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+enable_hangout_services_extension = false

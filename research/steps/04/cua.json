@@ -1,0 +1,35 @@
+{
+  "pass": true,
+  "step": 4,
+  "feature": "Persistent custom pin emoji",
+  "date": "2026-11-10T20:01:21.645596+00:00",
+  "method": "Cua Driver native UI actions and screenshots, plus synthetic observer for discarded state",
+  "finalPackage": "research/steps/04/package.json",
+  "checks": [
+    "qa-editor.json",
+    "qa-save.json",
+    "qa-invalid-cancel.json",
+    "qa-clear.json",
+    "qa-unload.json",
+    "qa-background-save.json",
+    "qa-reopen.json",
+    "qa-internal-page.json",
+    "qa-unpin-repin.json",
+    "qa-restart.json"
+  ],
+  "visualChecks": [
+    "Moon and rocket render as colored emoji in vertical pin rows.",
+    "Clearing restores the site globe.",
+    "A pinned internal Settings page keeps its colored moon.",
+    "Native session restore retains rocket, name and saved URL."
+  ],
+  "unloadedProof": [
+    "unloaded-observer-before.json",
+    "unloaded-observer-after.json"
+  ],
+  "limits": [
+    "Synthetic Profiles and mock keychain only; macOS development scope.",
+    "Theme switching, high-DPI rendering, crash-indicator priority and closed/moved editor targets remain unverified at runtime.",
+    "Emoji input is a native text editor; OS emoji input can be used. This is not an emoji catalog."
+  ]
+}

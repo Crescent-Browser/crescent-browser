@@ -1,0 +1,80 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012f6",
+      "diff_counts": {
+        "added": 2,
+        "changed": 2,
+        "removed": 10
+      },
+      "element_count": 33,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002830"
+      ],
+      "pid": 23507,
+      "returned_element_count": 33,
+      "screenshot_file_path": "<repo>/research/steps/06/qa-final-reopen.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s0000282d",
+      "since_status": "diff",
+      "snapshot_id": "s00002831",
+      "timeout_ms": 1000,
+      "total_element_count": 33,
+      "tree_diff": "since s0000282d: 2 added, 2 changed, 10 removed. Use element_tokens s00002831:N for + and ~ rows and unchanged rows; - ids are from s0000282d.\n+ [0] AXWindow \"Companion tab - Pinned - Crescent\" [actions=[raise]]\n+ [13] AXRadioButton \"Deferred QA - Pinned\" [actions=[press]]\n~ [2] AXButton \"Reload\" [help=\"Stop loading this page\" actions=[press]]\n~ [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n- [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n- [9] AXWebArea \"Navigated page\"\n- [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n- [11] AXHeading \"Navigated page\"\n- [13] AXStaticText = \"Fixture extension active\"\n- [14] AXLink \"Navigate away from saved page\" [actions=[press]]\n- [16] AXLink \"Open a new page to pin\" [actions=[press]]\n- [18] AXLink \"Return to original starting page\" [actions=[press]]\n- [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n- [25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" [actions=[press]]\nreindexed: [21-44] -> [9-32]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26402,
+      "window_title": "Companion tab"
+    },
+    "summary": "changed since s0000282d: 2 added, 2 changed, 10 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"Deferred QA - Pinned\" is shown",
+          "observed": "[13] AXRadioButton \"Deferred QA - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 169
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/companion\"",
+          "ok": true,
+          "waited_ms": 109
+        }
+      ],
+      "index": 0,
+      "message": "✅ Performed AXPress on [25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

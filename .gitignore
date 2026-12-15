@@ -1,0 +1,17 @@
+.cache/
+build/
+.data/
+.DS_Store
+node_modules/
+*.log
+
+__pycache__/
+*.pyc
+.env
+.env.*
+*.pem
+*.key
+
+# Local notes for this checkout, not part of the repository
+/AGENTS.md
+/CLAUDE.md

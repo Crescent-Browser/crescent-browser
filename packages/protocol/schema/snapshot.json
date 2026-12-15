@@ -1,0 +1,75 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/snapshot.json",
+ "title": "Encrypted snapshot of the replicated state",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "v",
+  "vault",
+  "device",
+  "upTo",
+  "keyEpoch",
+  "membershipIndex",
+  "minReaderVersion",
+  "deviceSeqs",
+  "nonce",
+  "ciphertext",
+  "signature"
+ ],
+ "properties": {
+  "v": {
+   "const": 2
+  },
+  "vault": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{22}$"
+  },
+  "device": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{22}$"
+  },
+  "upTo": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "keyEpoch": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "membershipIndex": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "deviceSeqs": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   },
+   "maxProperties": 64,
+   "propertyNames": {
+    "pattern": "^[A-Za-z0-9_-]{22}$"
+   }
+  },
+  "nonce": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{16}$"
+  },
+  "ciphertext": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+   "minLength": 24,
+   "maxLength": 33554432
+  },
+  "signature": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{86}==$"
+  },
+  "minReaderVersion": {
+   "type": "integer",
+   "minimum": 2,
+   "description": "The highest minReaderVersion of any command folded into the state. A reader below it must not install the snapshot."
+  }
+ }
+}

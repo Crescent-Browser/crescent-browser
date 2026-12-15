@@ -1,0 +1,55 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 2,
+        "changed": 3,
+        "removed": 2
+      },
+      "element_count": 48,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000029f1"
+      ],
+      "pid": 30354,
+      "returned_element_count": 48,
+      "since": "s000029f0",
+      "since_status": "diff",
+      "snapshot_id": "s000029f2",
+      "timeout_ms": 1000,
+      "total_element_count": 48,
+      "tree_diff": "since s000029f0: 2 added, 3 changed, 2 removed. Use element_tokens s000029f2:N for + and ~ rows and unchanged rows; - ids are from s000029f0.\n+ [0] AXWindow \"New Tab - Right view - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n+ [47] AXLink \"Navigated page\" [actions=[press]]\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (20 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\n~ [8] AXTextField \"Address and search bar\" = \"Ask Google or type a URL\" [actions=[press]]\n~ [35] AXTextArea = \"Learn a new skill\" [actions=[press]]\n~ [46] AXStaticText = \"New saved page\"\n- [0] AXWindow \"New Tab - Right view - Crescent - Your Chromium\" [actions=[raise]]\n- [9] AXButton \"AI Mode button, press Enter to ask AI Mode\" [actions=[press]]\nreindexed: [10-46] -> [9-45]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (20 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26992,
+      "window_title": "New Tab"
+    },
+    "summary": "changed since s000029f0: 2 added, 3 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [83] AXMenuItem \"Add Tabs to New Group\".",
+      "ok": true,
+      "target": {
+        "element": "[83] AXMenuItem \"Add Tabs to New Group\"",
+        "window": {
+          "app": null,
+          "pid": 30354,
+          "title": null,
+          "window_id": 26992
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

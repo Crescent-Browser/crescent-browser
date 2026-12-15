@@ -1,0 +1,90 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012e5",
+      "element_count": 44,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002768"
+      ],
+      "pid": 95739,
+      "returned_element_count": 44,
+      "screenshot_file_path": "<repo>/research/steps/04/qa-moon.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002764",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s00002769",
+      "timeout_ms": 1000,
+      "total_element_count": 44,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXPopUpButton \"View site information\" [actions=[press]]\n    - [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [5] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [6] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [7] AXButton \"You\" [actions=[press]]\n    - [8] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [9] AXWebArea \"Saved starting page\"\n    - [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [11] AXHeading \"Saved starting page\"\n    - [13] AXStaticText = \"Fixture extension active\"\n    - [14] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [16] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [18] AXLink \"Return to original starting page\" [actions=[press]]\n    - [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [21] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [22] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [23] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [24] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [25] AXRadioButton \"Companion tab\" [actions=[press]]\n    - [26] AXButton \"New tab\" [actions=[press]]\n    - [27] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [28] AXButton [actions=[press]]\n  - [29] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [30] AXButton [actions=[press]]\n- [31] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [32] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [33] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [34] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [36] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [37] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [38] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [39] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [40] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [41] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [42] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [43] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26175,
+      "window_title": "Saved starting page"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Set AXValue on [31] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[31] AXTextField \"Pinned tab emoji\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Pinned tab emoji\" is gone",
+          "observed": null,
+          "ok": true,
+          "waited_ms": 183
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+          "ok": true,
+          "waited_ms": 115
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [33] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[33] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

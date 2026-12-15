@@ -1,0 +1,10 @@
+{
+ "samples": 4000,
+ "naiveOutcomes": {
+  "block": 3902,
+  "none": 52,
+  "other": 46
+ },
+ "differences": 0,
+ "examples": []
+}

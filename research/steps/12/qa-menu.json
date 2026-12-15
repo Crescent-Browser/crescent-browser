@@ -1,0 +1,66 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001326",
+      "diff_counts": {
+        "added": 2,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 34,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028cb"
+      ],
+      "pid": 78501,
+      "returned_element_count": 34,
+      "screenshot_file_path": "<repo>/research/steps/12/qa-menu.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000028ca",
+      "since_status": "diff",
+      "snapshot_id": "s000028cc",
+      "timeout_ms": 1000,
+      "total_element_count": 34,
+      "tree_diff": "since s000028ca: 2 added, 0 changed, 0 removed. Use element_tokens s000028cc:N for + and ~ rows and unchanged rows; - ids are from s000028ca.\n+ [16] AXMenuItem \"Create Space…\" [actions=[press]]\n+ [17] AXMenuItem \"Rename Space…\" [actions=[press]]\nreindexed: [16-31] -> [18-33]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26640,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000028ca: 2 added, 0 changed, 0 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [3] AXButton \"Spaces\".",
+      "ok": true,
+      "target": {
+        "element": "[3] AXButton \"Spaces\"",
+        "window": {
+          "app": null,
+          "pid": 78501,
+          "title": null,
+          "window_id": 26640
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

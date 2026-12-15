@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "pass": true,
+  "extensionId": "aapbdbdomjkkjkaonfhkkikfgjllcleb",
+  "version": "2.0.18",
+  "importStatus": "installed",
+  "sourceDisabled": true,
+  "nativeDisableReasons": [
+    1
+  ],
+  "installingObservedBeforePermissionApproval": true,
+  "scope": "Actual Store uninstall/reinstall in previously approved disposable QA Profile; native Off observed and persisted after orderly quit. No first-activation event instrumentation."
+}

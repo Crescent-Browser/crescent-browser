@@ -1,0 +1,233 @@
+[
+ {
+  "rule": "R1-1: Spaces with imported pages never opened may be moved",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an imported page never opened: they may not either (the move would retire its record and the receiving Profile would never have it)"
+ },
+ {
+  "rule": "R1-2: the dialog offers the move whatever imported pages the Profile has",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL nor one that holds an imported page never opened"
+ },
+ {
+  "rule": "R1-3: a page that is a tab now is still counted as never opened",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space's imported pages never opened: a Today page that is not a tab, a pin not made, a Favorite not made; not a page that is open, made, removed, a bookmark or a folder"
+ },
+ {
+  "rule": "R1-4: a bookmark is counted as an imported page never opened",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space's imported pages never opened: a Today page that is not a tab, a pin not made, a Favorite not made; not a page that is open, made, removed, a bookmark or a folder"
+ },
+ {
+  "rule": "R1-5: the count of one Space is the count of the Profile",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space's imported pages never opened: a Today page that is not a tab, a pin not made, a Favorite not made; not a page that is open, made, removed, a bookmark or a folder"
+ },
+ {
+  "rule": "R1-6: a pin that was made is counted as never opened",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space's imported pages never opened: a Today page that is not a tab, a pin not made, a Favorite not made; not a page that is open, made, removed, a bookmark or a folder"
+ },
+ {
+  "rule": "R1-7: a page the person removed is counted",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space's imported pages never opened: a Today page that is not a tab, a pin not made, a Favorite not made; not a page that is open, made, removed, a bookmark or a folder"
+ },
+ {
+  "rule": "R1-8: the sentence does not count the imported pages",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the sentence counts the imported pages never opened when there are some, and only then"
+ },
+ {
+  "rule": "R1-9: the dialog does not say to open or remove the imported pages",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and that they are deleted with the Profile, or opened or removed first"
+ },
+ {
+  "rule": "R1-10: the note names only the saved pages when both are held",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL both are named together when a Profile holds both"
+ },
+ {
+  "rule": "R1-11: the counts do not tell an import that arrived meanwhile",
+  "file": "profile_delete_policy.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an import that arrived while the dialog was open is a change of what it showed: the dialog is asked again"
+ },
+ {
+  "rule": "R2-1: the final check ignores a saved page that arrived",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a saved page's viewer opened in a popup or a Today tab during the send arrived: the delete is called off"
+ },
+ {
+  "rule": "R2-2: the final check ignores an imported page that arrived",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an imported page never opened that arrived (an import during the send) is an arrival"
+ },
+ {
+  "rule": "R2-3: after every move a saved page or an imported page left is not something that stayed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL after every Space moved, a saved page or an imported page never opened that is left is something that stayed (a move leaves none)"
+ },
+ {
+  "rule": "R3-1: a Profile with only the adopted Space re-homes into the adopted Space itself",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL with the adopted Space the only one there is nowhere to keep the person's pins yet"
+ },
+ {
+  "rule": "R4-1: a rollback keeps the tabs the move added (they would be duplicated in Home)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs a move added are closed; a tab with another identity, or none, is the person's and is kept"
+ },
+ {
+  "rule": "R4-2: a rollback keeps the kept pins the move added",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the same for the pins the Profile keeps"
+ },
+ {
+  "rule": "R4-3: a rollback closes the tabs it should keep (a tab with no identity)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs a move added are closed; a tab with another identity, or none, is the person's and is kept"
+ },
+ {
+  "rule": "R5-1: a field that is there and is not text is read as absent",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an `adopted` that is there and is not text is an unreadable entry (not the old id: a repair would take out a Space the receiving Profile had)"
+ },
+ {
+  "rule": "R5-2: an entry of an earlier build (no adopted id) is not read",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an entry of an earlier build has no adopted id: it holds the Space under the one id"
+ },
+ {
+  "rule": "R5-3: an entry that names the same Profile twice, or no Space, is acted on",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and one that names the same Profile twice, a path, or no Space is not an entry to act on"
+ }
+]

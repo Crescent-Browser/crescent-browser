@@ -1,0 +1,12 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The Prism theme as Crescent ships it. This folder is replaced on every update; Crescent reads it and never writes it.
+name = "Prism"
+summary = "Quiet colour wash, dark (Spectrum or Mono)"
+rules = "prism"
+shade_label = "Colour mode"
+scheme = "auto"      # auto | light | dark
+texture = "theme"    # theme | smooth | facets | dots | ripples
+grain = 20           # 0..100
+glow = 35            # 0..100
+
+# Prism has no shades: its colours are the Profile's colour mode (Spectrum or Mono).

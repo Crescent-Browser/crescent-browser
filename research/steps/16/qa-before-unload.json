@@ -1,0 +1,50 @@
+{
+  "time": "2026-11-11T02:30:01.771Z",
+  "tabs": [
+    {
+      "id": 1617962175,
+      "url": "http://127.0.0.1:56589/saved",
+      "title": "Saved starting page",
+      "pinned": true,
+      "active": false,
+      "discarded": false,
+      "splitViewId": -1
+    },
+    {
+      "id": 1617962176,
+      "url": "http://127.0.0.1:56589/repinned",
+      "title": "New saved page",
+      "pinned": true,
+      "active": true,
+      "discarded": false,
+      "splitViewId": -1
+    },
+    {
+      "id": 1617962177,
+      "url": "chrome://newtab/",
+      "title": "New Tab",
+      "pinned": false,
+      "active": false,
+      "discarded": false,
+      "splitViewId": -1
+    },
+    {
+      "id": 1617962179,
+      "url": "http://127.0.0.1:56589/companion",
+      "title": "Companion tab",
+      "pinned": false,
+      "active": true,
+      "discarded": false,
+      "splitViewId": 1539902669
+    },
+    {
+      "id": 1617962180,
+      "url": "chrome://newtab/",
+      "title": "New Tab",
+      "pinned": false,
+      "active": false,
+      "discarded": false,
+      "splitViewId": 1539902669
+    }
+  ]
+}

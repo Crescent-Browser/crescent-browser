@@ -1,0 +1,48 @@
+{
+  "pass": true,
+  "folders": {
+    "folders": [
+      {
+        "id": "c10123a9-06c2-4f95-862a-745a87bbab3c",
+        "name": "Launch Notes",
+        "parent_id": "fbf1318e-4794-45ba-9e5a-f6e9e512e042",
+        "space_id": "af94e374-2dfe-4226-a4b7-cf77b3fd8068"
+      },
+      {
+        "id": "1c033b25-cb6f-4e15-9e81-48d1081aee13",
+        "name": "Home Notes",
+        "parent_id": "",
+        "space_id": "fd1eec3f-35f4-4607-842c-d7bf37721a33"
+      },
+      {
+        "id": "fbf1318e-4794-45ba-9e5a-f6e9e512e042",
+        "name": "Research",
+        "parent_id": "",
+        "space_id": "af94e374-2dfe-4226-a4b7-cf77b3fd8068"
+      },
+      {
+        "id": "91f5a024-83e5-4d31-bb17-2a645909ebc9",
+        "name": "Reference",
+        "parent_id": "c10123a9-06c2-4f95-862a-745a87bbab3c",
+        "space_id": "af94e374-2dfe-4226-a4b7-cf77b3fd8068"
+      }
+    ],
+    "version": 1
+  },
+  "pins": [
+    {
+      "crescent.folder_id.v1": "c10123a9-06c2-4f95-862a-745a87bbab3c",
+      "crescent.pin_emoji.v1": "🚀",
+      "crescent.pin_name.v1": "Voyager QA",
+      "crescent.space_id.v1": "af94e374-2dfe-4226-a4b7-cf77b3fd8068",
+      "url": "http://127.0.0.1:56589/repinned"
+    },
+    {
+      "crescent.folder_id.v1": "",
+      "crescent.pin_emoji.v1": "",
+      "crescent.pin_name.v1": "",
+      "crescent.space_id.v1": "fd1eec3f-35f4-4607-842c-d7bf37721a33",
+      "url": "http://127.0.0.1:56589/away"
+    }
+  ]
+}

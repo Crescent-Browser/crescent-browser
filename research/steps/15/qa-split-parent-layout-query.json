@@ -1,0 +1,31 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013a8",
+  "element_count": 323,
+  "elements_complete": false,
+  "filtered_element_count": 12,
+  "invalidated_snapshot_ids": [
+    "s000029e7"
+  ],
+  "pid": 30354,
+  "returned_element_count": 12,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s000029e8",
+  "timeout_ms": 1000,
+  "total_element_count": 323,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"Companion tab - Crescent - Your Chromium\" [actions=[raise]]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n  - [12] AXWebArea \"Companion tab\"\n    - [23] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [34] AXMenu [actions=[cancel]]\n    - [36] AXMenuItem \"Add Tab to New Split View\" [actions=[cancel,press,pick]]\n      - [37] AXMenu [actions=[cancel]]\n        - [38] AXMenuItem \"Side by Side\" [id=itemSelected: actions=[cancel,press,pick]]",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 26992,
+  "window_title": "Companion tab"
+}

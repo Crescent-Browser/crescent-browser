@@ -1,0 +1,44 @@
+{
+  "pass": true,
+  "date": "2026-11-10T15:58:43.164425+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/pin_state_smoke"
+      ],
+      "exitCode": 0,
+      "output": "PIN_STATE_REPLACEMENT_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tests/build_manifest_test.py"
+      ],
+      "exitCode": 0,
+      "output": "...........\n----------------------------------------------------------------------\nRan 11 tests in 0.645s\n\nOK\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "state": "finished",
+        "phase": "compile",
+        "exitCode": 0,
+        "reason": null,
+        "target": "chrome",
+        "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+        "updatedAt": "2026-11-10T15:57:30Z"
+      }
+    }
+  ],
+  "postReviewFix": {
+    "date": "2026-11-10T16:04:03.444837+00:00",
+    "exitCode": 0,
+    "output": ".............\n----------------------------------------------------------------------\nRan 13 tests in 0.762s\n\nOK\n"
+  }
+}

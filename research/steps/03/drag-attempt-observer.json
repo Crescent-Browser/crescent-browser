@@ -1,0 +1,37 @@
+{
+  "syntheticOnly": true,
+  "observed": {
+    "time": "2026-11-10T19:00:16.651Z",
+    "tabs": [
+      {
+        "id": 1061895332,
+        "url": "http://127.0.0.1:56589/saved",
+        "title": "Saved starting page",
+        "pinned": true,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1061895333,
+        "url": "http://127.0.0.1:56589/companion",
+        "title": "Companion tab",
+        "pinned": true,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1061895334,
+        "url": "http://127.0.0.1:56589/repinned",
+        "title": "New saved page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  },
+  "runtimeReorderVerified": false,
+  "limitation": "Cua background drag delivery produced no tab reordering; foreground control was not used."
+}

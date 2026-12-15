@@ -1,0 +1,61 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013a9",
+      "element_count": 54,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000029ea"
+      ],
+      "pid": 30354,
+      "returned_element_count": 54,
+      "screenshot_file_path": "<repo>/research/steps/15/qa-split-side-by-side.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000029e9",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s000029eb",
+      "timeout_ms": 1000,
+      "total_element_count": 54,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"New Tab - Right view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - [2] AXButton \"Reload\" [help=\"Stop loading this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [7] AXImage \"Search icon\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"Press tab then enter to ask AI Mode. Press up or down arrow for auto completions. Type to autocomplete..\" [actions=[press]]\n    - [9] AXButton \"AI Mode button, press Enter to ask AI Mode\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXStaticText = \"127.0.0.1:56589\"\n  - [26] AXButton \"Close This View\" [actions=[press]]\n    - [27] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [28] AXButton \"Close This View\" [actions=[press]]\n    - [29] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [30] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [31] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [32] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n      - [33] AXButton \"Close\" [actions=[press]]\n    - [34] AXRadioButton \"New Tab - Right view\" [actions=[press]]\n      - [35] AXButton \"Close\" [actions=[press]]\n    - [36] AXButton \"New tab\" [actions=[press]]\n    - [37] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [38] AXButton [actions=[press]]\n  - [39] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [40] AXButton [actions=[press]]",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26992,
+      "window_title": "New Tab"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [38] AXMenuItem \"Side by Side\".",
+      "ok": true,
+      "target": {
+        "element": "[38] AXMenuItem \"Side by Side\" selected",
+        "window": {
+          "app": null,
+          "pid": 30354,
+          "title": null,
+          "window_id": 26992
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

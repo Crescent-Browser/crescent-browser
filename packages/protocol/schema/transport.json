@@ -1,0 +1,486 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/transport.json",
+ "title": "Transport v2 bodies",
+ "$defs": {
+  "hello": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "v",
+    "protocol",
+    "hub",
+    "time"
+   ],
+   "properties": {
+    "v": {
+     "const": 2
+    },
+    "protocol": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "min",
+      "max"
+     ],
+     "properties": {
+      "min": {
+       "type": "integer",
+       "minimum": 2
+      },
+      "max": {
+       "type": "integer",
+       "minimum": 2
+      }
+     }
+    },
+    "hub": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "device",
+      "publicKey",
+      "software"
+     ],
+     "properties": {
+      "device": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{22}$"
+      },
+      "publicKey": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9+/]{87}=$"
+      },
+      "software": {
+       "type": "string",
+       "maxLength": 64
+      }
+     }
+    },
+    "time": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "receipt": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "seq",
+    "duplicate"
+   ],
+   "properties": {
+    "seq": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "0 with duplicate:true means the command is already inside a snapshot"
+    },
+    "duplicate": {
+     "type": "boolean"
+    }
+   }
+  },
+  "error": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "error"
+   ],
+   "properties": {
+    "error": {
+     "enum": [
+      "BAD_REQUEST",
+      "BAD_ENVELOPE",
+      "BAD_MEMBERSHIP",
+      "BAD_HOSTING_TRANSFER",
+      "BAD_SIGNATURE",
+      "UNAUTHORIZED",
+      "DEVICE_REVOKED",
+      "RECOVERY_REQUIRED",
+      "ENTITLEMENT_INACTIVE",
+      "DEVICE_LIMIT",
+      "NOT_FOUND",
+      "COMMAND_REUSED",
+      "DEVICE_SEQ_GAP",
+      "EPOCH_STALE",
+      "STALE_CURSOR",
+      "TOO_LARGE",
+      "VERSION_UNSUPPORTED",
+      "RATE_LIMITED",
+      "UNAVAILABLE",
+      "BAD_SNAPSHOT",
+      "SNAPSHOT_REQUIRED",
+      "BLOB_MISMATCH",
+      "STORAGE_FULL",
+      "HUB_MOVED",
+      "MOVE_IN_PROGRESS",
+      "MOVE_CANCELLED",
+      "NOT_READY",
+      "MOVING",
+      "CHANGED",
+      "NOT_DUE",
+      "NOT_SYNCED"
+     ]
+    },
+    "message": {
+     "type": "string",
+     "maxLength": 256
+    },
+    "expected": {
+     "type": "integer"
+    },
+    "epoch": {
+     "type": "integer"
+    },
+    "compactedThrough": {
+     "type": "integer"
+    },
+    "hub": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "min",
+      "max"
+     ],
+     "properties": {
+      "min": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "max": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    },
+    "client": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "min",
+      "max"
+     ],
+     "properties": {
+      "min": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "max": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    },
+    "hint": {
+     "enum": [
+      "update-app",
+      "update-hub"
+     ]
+    }
+   }
+  },
+  "entry": {
+   "oneOf": [
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "seq",
+      "kind",
+      "envelope"
+     ],
+     "properties": {
+      "seq": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "kind": {
+       "const": "op"
+      },
+      "envelope": {
+       "$ref": "envelope.json"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "seq",
+      "kind",
+      "record"
+     ],
+     "properties": {
+      "seq": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "kind": {
+       "const": "member"
+      },
+      "record": {
+       "$ref": "membership.json"
+      }
+     }
+    }
+   ]
+  },
+  "pull": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "head",
+    "compactedThrough",
+    "entries"
+   ],
+   "properties": {
+    "head": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "compactedThrough": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "entries": {
+     "type": "array",
+     "maxItems": 1000,
+     "items": {
+      "$ref": "#/$defs/entry"
+     }
+    }
+   }
+  },
+  "bootstrap": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "epoch",
+    "head",
+    "compactedThrough",
+    "after",
+    "membership",
+    "wraps",
+    "snapshot"
+   ],
+   "properties": {
+    "epoch": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "head": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "compactedThrough": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "membership": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "membership.json"
+     }
+    },
+    "wraps": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "epoch",
+       "wrap"
+      ],
+      "properties": {
+       "epoch": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "wrap": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9+/]{151}=$"
+       }
+      }
+     }
+    },
+    "snapshot": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "snapshot.json"
+      }
+     ]
+    },
+    "after": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Where the tail starts: snapshot.upTo when a snapshot is returned (the state already contains everything up to it), else compactedThrough"
+    }
+   }
+  },
+  "sweepStatus": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "head",
+    "compactedThrough",
+    "lastSweepHead",
+    "due",
+    "nextDueInMs"
+   ],
+   "description": "GET /v2/sweep on a hosted vault (SPEC 8.8): the head to report at, the lastSweepHead to report as since, how far the journal is compacted, and when the next sweep is due; never due while a move is under way (moving)",
+   "properties": {
+    "head": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "compactedThrough": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "lastSweepHead": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "due": {
+     "type": "boolean"
+    },
+    "nextDueInMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "moving": {
+     "const": true,
+     "description": "Present while a move of the vault is under way (SPEC 8.9): no sweep is due"
+    }
+   }
+  },
+  "sweepReport": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "since",
+    "head",
+    "unnamed"
+   ],
+   "description": "POST /v2/sweep: since = the lastSweepHead read from GET /v2/sweep; unnamed = stored files that no node names at head and that no entry after since up to head named (a stored file not listed counts as named); touchedAll when the reporter cannot account for those entries",
+   "properties": {
+    "since": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "head": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "unnamed": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     }
+    },
+    "touchedAll": {
+     "type": "boolean"
+    }
+   }
+  },
+  "sweepResult": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "stored",
+    "named",
+    "unnamed",
+    "deleted",
+    "head",
+    "allNamed"
+   ],
+   "description": "The answer to POST /v2/sweep: files kept before the sweep, counted named, left unnamed, deleted; allNamed when every file counted as named",
+   "properties": {
+    "stored": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "named": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "unnamed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "deleted": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "head": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "allNamed": {
+     "type": "boolean"
+    }
+   }
+  },
+  "locate": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "v",
+    "hub",
+    "nonce",
+    "time",
+    "endpoints"
+   ],
+   "properties": {
+    "v": {
+     "const": 2
+    },
+    "hub": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "device",
+      "publicKey"
+     ],
+     "properties": {
+      "device": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{22}$"
+      },
+      "publicKey": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9+/]{87}=$"
+      }
+     }
+    },
+    "nonce": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22,64}$",
+     "description": "the asker's own, echoed"
+    },
+    "time": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "endpoints": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 16,
+     "uniqueItems": true,
+     "items": {
+      "type": "string",
+      "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]{1,5}$"
+     },
+     "description": "the IPv4 addresses and port the Hub listens on, sorted"
+    }
+   }
+  }
+ }
+}

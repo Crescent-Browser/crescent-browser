@@ -1,0 +1,40 @@
+name: Repository hygiene
+# One cheap check on the whole tracked tree: no home-directory path (/Users/<login>/..., C:\Users\<login>\...) in any tracked file,
+# receipts included (tools/check-index.py --tracked, SECURITY.md). ci.yml skips changes that touch only research/**, docs/** and
+# similar, so a receipt that carries a path would never be looked at there: this workflow has no path filter and runs for every
+# pull request that is ready for review and for the merge to main. Same triggers as ci.yml (a push to another branch starts
+# nothing; a draft pull request skips the job). It reads the repository and nothing else: no secret, no write permission.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: hygiene-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  home-paths:
+    name: No home-directory path in a tracked file
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check-index.py --tracked
+  # A pinned-key file only grows: a pull request may add keys and retire them, never remove one or mark a retired one active again
+  # (tools/release/key_history.py). A pull request is checked out as its merge, so the base is the merge's first parent. Reads only.
+  pinned-keys:
+    name: Pinned keys only grow
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 tools/release/key_history.py --base HEAD^1

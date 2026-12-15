@@ -1,0 +1,20 @@
+[
+ {
+  "rule": "a moved Space loses its Hub ids",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL the receiving Profile's Space, folder and pins are the Hub's ids of the Profile they came from"
+ },
+ {
+  "rule": "a Profile with no window is covered (its pins read as closed)",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL the Profile with a window is covered, the one without is not"
+ },
+ {
+  "rule": "a start forgets what still exists (no unmark)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL [a deletion called off, the Profile has no window] the Profile comes off the list of deleted ones"
+ }
+]

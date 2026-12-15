@@ -1,0 +1,77 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Arc-style Profile switching in one window (compiled with the browser view).
+#pragma once
+#include <memory>
+#include <string>
+
+#include "base/functional/callback.h"
+
+class BrowserWindowInterface;
+class Profile;
+namespace base { class FilePath; }
+namespace views { class View; }
+
+namespace crescent {
+
+// Chromium ties each window to one Profile. Switching Profile therefore hands
+// the window over: the target Profile's window takes the exact frame of
+// `from`, comes to the front, and `from` is hidden rather than closed, so its
+// pages stay loaded for switching back. A Profile without a window is opened
+// (its startup settings restore its session) and then takes over the frame.
+// `space_id`, when set, is selected in the target window.
+// `done` runs with the window now showing (also when no handoff was needed).
+void HandOffToProfile(
+    BrowserWindowInterface* from,
+    const base::FilePath& profile,
+    const std::string& space_id,
+    base::OnceCallback<void(BrowserWindowInterface*)> done = {});
+// The same, and `settled` runs when the switch is over (the old window hidden) or was dropped before it began: Delete Space on a Profile's last Space waits for it to delete the Space from the Profile the window left.
+void HandOffToProfileSettled(
+    BrowserWindowInterface* from,
+    const base::FilePath& profile,
+    const std::string& space_id,
+    base::OnceCallback<void(BrowserWindowInterface*)> done,
+    base::OnceClosure settled);
+// Work that must not be in the way of a switch's first frame (an imported Space's pins being made, for one): when a switch to
+// `window` is under way and has not presented yet, `task` is kept and posted a moment after it has (or after it is dropped), and
+// this returns true. Otherwise it returns false and nothing is kept: the caller runs the work itself.
+bool RunAfterSwitchPresented(BrowserWindowInterface* window, base::OnceClosure task);
+// A deliberate footer selection carries one incoming slide to the shown window.
+void SelectSpaceFromIcon(BrowserWindowInterface* from, const base::FilePath& profile,
+                         const std::string& space_id);
+void CancelSpaceIconSlide(BrowserWindowInterface* window);
+
+// The same handoff to a known window (for example, a Library Space card).
+void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target);
+// Shows a window a Profile switch hid when no window can hand over to it (the
+// one in front is private, say), and records it as shown, so the next launch
+// doesn't hide it again.
+void ShowHandedOffWindow(BrowserWindowInterface* window);
+
+// Whether a hand-off hid `browser` (it is hidden now, and marked as one that was): it no longer shows what it showed.
+bool IsHiddenByHandOff(BrowserWindowInterface* browser);
+
+// The first pull of a Mac that joined a Hub (first_pull_policy.h): a regular browser window of `profile` that is created and never shown, so that the Profile can be read and filled while the
+// pull screen is the only thing on screen. It carries one new tab page and is marked as a handed-off window, so that a restart restores it hidden. Null when none could be made: the browser is asked first
+// (GetBrowserWindowCreationStatusForProfile), so shutdown, forced private browsing, a policy that forbids browser windows and a Profile being deleted give null, never a crash.
+BrowserWindowInterface* CreateNeverShownWindow(Profile* profile);
+// Whether CreateNeverShownWindow may make a window for `profile` now (false: defer it and say why on the pull screen).
+bool NeverShownWindowAllowed(Profile* profile);
+// At the reveal: `window` is shown (as ShowHandedOffWindow does), or stays hidden and is marked handed off, as after a Space switch.
+void RevealPreparedWindow(BrowserWindowInterface* window);
+void KeepPreparedWindowHidden(BrowserWindowInterface* window);
+
+// One step through every Space of every Profile, in the footer switcher's
+// order. Steps within a Profile switch Space; steps across Profiles hand the
+// window over. Past the last stop it wraps to the first (and back) when there
+// are more than two; otherwise CanStepSpace is false at either end.
+bool CanStepSpace(BrowserWindowInterface* from, int direction);
+void StepSpace(BrowserWindowInterface* from, int direction);
+
+// A layout-ignored, event-transparent child of the sidebar: the Space pager. A
+// horizontal two-finger swipe (or horizontal wheel scroll) over the sidebar
+// moves the Space's content with the fingers and settles on Arc's curve,
+// stepping one Space (space_pager_policy.h).
+std::unique_ptr<views::View> CreateSidebarSwipe(BrowserWindowInterface* browser);
+
+}  // namespace crescent

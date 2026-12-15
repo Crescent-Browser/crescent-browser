@@ -1,0 +1,55 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 2,
+        "changed": 1,
+        "removed": 3
+      },
+      "element_count": 48,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028b0"
+      ],
+      "pid": 71826,
+      "returned_element_count": 48,
+      "since": "s000028af",
+      "since_status": "diff",
+      "snapshot_id": "s000028b1",
+      "timeout_ms": 1000,
+      "total_element_count": 48,
+      "tree_diff": "since s000028af: 2 added, 1 changed, 3 removed. Use element_tokens s000028b1:N for + and ~ rows and unchanged rows; - ids are from s000028af.\n+ [34] AXStaticText = \"Use a name of 1–256 characters without control characters.\"\n+ [44] AXStaticText = \"Use a name of 1–256 characters without control characters.\"\n~ [47] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (12 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\n- [46] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n- [47] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n- [48] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (9 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nreindexed: [34-42] -> [35-43]\nreindexed: [43-44] -> [45-46]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (12 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26578,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000028af: 2 added, 1 changed, 3 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [35] AXButton \"Create\".",
+      "ok": true,
+      "target": {
+        "element": "[35] AXButton \"Create\"",
+        "window": {
+          "app": null,
+          "pid": 71826,
+          "title": null,
+          "window_id": 26578
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

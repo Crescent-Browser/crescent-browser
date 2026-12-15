@@ -1,0 +1,28 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The Lumen theme as Crescent ships it. This folder is replaced on every update; Crescent reads it and never writes it.
+name = "Lumen"
+summary = "Light and calm, like your computer's own apps"
+rules = "lumen"
+shade_label = "Accent"
+scheme = "auto"      # auto | light | dark
+texture = "theme"    # theme | smooth | facets | dots | ripples
+grain = 20           # 0..100
+glow = 35            # 0..100
+
+# Each [shades.<id>] table is an accent colour (primary); the first is the default.
+
+[shades.blue]
+name = "Blue"
+primary = "#0A72E8"
+
+[shades.green]
+name = "Green"
+primary = "#2F9A52"
+
+[shades.purple]
+name = "Purple"
+primary = "#8A4FD6"
+
+[shades.amber]
+name = "Amber"
+primary = "#D58A00"

@@ -1,0 +1,21 @@
+{
+  "pass": true,
+  "before": {
+    "id": 1617961535,
+    "url": "http://127.0.0.1:56589/repinned",
+    "title": "New saved page",
+    "pinned": true,
+    "active": true,
+    "discarded": false,
+    "splitViewId": -1
+  },
+  "after": {
+    "id": 1617961535,
+    "url": "http://127.0.0.1:56589/repinned",
+    "title": "New saved page",
+    "pinned": true,
+    "active": false,
+    "discarded": true,
+    "splitViewId": -1
+  }
+}

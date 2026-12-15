@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A slotted logo</title></head><body>
+<site-bar></site-bar>
+<h1>A page under a component's header</h1>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<script>
+  const bar = document.querySelector('site-bar');
+  bar.attachShadow({ mode: 'open' }).innerHTML = '<header style="position:fixed;top:0;left:0;right:0;height:80px;background:#eee"><slot></slot></header>';
+  addEventListener('load', () => { const i = document.createElement('img'); i.src = '/hang.png'; i.width = 80; i.height = 60; i.alt = 'logo'; bar.appendChild(i); });
+</script>
+</body></html>

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Crescent Marker",
+  "version": "1.0.0",
+  "description": "Test extension: marks pages on 127.0.0.1 so tests can see it ran.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": {"default_title": "Crescent Marker"},
+  "content_scripts": [
+    {"matches": ["http://127.0.0.1/*"], "js": ["marker.js"], "run_at": "document_start"}
+  ]
+}

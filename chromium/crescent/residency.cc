@@ -1,0 +1,105 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/residency.h"
+
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/performance_manager/freezing/freezing_policy.h"
+#include "components/performance_manager/public/graph/frame_node.h"
+#include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
+#include "components/tabs/public/split_tab_data.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
+#include "content/public/browser/web_contents.h"
+#include "crescent/keep_loaded.h"
+#include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
+
+namespace crescent {
+
+ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
+  ResidencyFacts facts;
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) {
+    facts.loaded = false;
+    return facts;
+  }
+  facts.loaded = !contents->WasDiscarded() && !contents->GetController().NeedsReload() &&
+                 !(tab->IsPinned() && IsStashed(contents));
+  facts.visible = tab->IsActivated() ||
+                  contents->GetVisibility() == content::Visibility::VISIBLE;
+  if (const auto split = tab->GetSplit(); split && tab->GetBrowserWindowInterface()) {
+    auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
+    if (auto* data = model->GetSplitData(*split)) {
+      for (auto* pane : data->ListTabs()) facts.visible_split_pane |= pane->IsActivated();
+    }
+  }
+  facts.playing_media = contents->IsCurrentlyAudible();
+  facts.picture_in_picture =
+      contents->HasPictureInPictureVideo() || contents->HasPictureInPictureDocument();
+  if (auto* dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
+    if (auto indicator = dispatcher->GetMediaStreamCaptureIndicator()) {
+      facts.capturing = indicator->IsCapturingUserMedia(contents) ||
+                        indicator->IsBeingMirrored(contents) ||
+                        indicator->IsCapturingWindow(contents) ||
+                        indicator->IsCapturingDisplay(contents);
+    }
+  }
+  if (auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
+          contents)) {
+    facts.edited = page->HadFormInteraction() || page->HadUserEdits();
+  }
+  // A page can only ask before leaving from a frame that has a beforeunload
+  // handler and has had a user gesture since it loaded (Blink blocks the
+  // prompt otherwise). Many sites register a handler that can never ask, and
+  // unload handlers never ask at all.
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (facts.beforeunload || !frame->GetSuddenTerminationDisablerState(
+                                  blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler))
+      return;
+    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
+    // Without the frame's record, assume it could ask.
+    facts.beforeunload = !node || node->HadUserActivation();
+  });
+  facts.kept_loaded = IsKeptLoaded(contents);
+  return facts;
+}
+
+bool IsTabKeptLoaded(tabs::TabInterface* tab) {
+  return tab && IsKeptLoaded(tab->GetContents());
+}
+
+void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
+  if (!tab || !tab->GetContents()) return;
+  SetKeepLoaded(tab->GetContents(), kept);
+  // Freezing reads the flag when it decides; ask it to decide again now, so a
+  // frozen page thaws as soon as the user keeps it loaded.
+  if (!performance_manager::PerformanceManager::IsAvailable()) return;
+  auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
+      tab->GetContents());
+  auto* freezing = performance_manager::PerformanceManager::GetGraph()
+                       ->GetRegisteredObjectAs<performance_manager::FreezingPolicy>();
+  if (page && freezing) freezing->UpdateFrozenStateForPage(page.get());
+}
+
+std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {
+  return ManualUnloadBlock(TabResidencyFacts(tab));
+}
+
+bool UnloadTab(tabs::TabInterface* tab) {
+  // Chromium lets an explicit (EXTERNAL) discard through without checks, so
+  // the protections that hold regardless are checked here first.
+  if (!tab || TabUnloadBlock(tab)) return false;
+  auto* lifecycle =
+      resource_coordinator::TabLifecycleUnitExternal::FromWebContents(tab->GetContents());
+  return lifecycle &&
+         lifecycle->DiscardTab(mojom::LifecycleUnitDiscardReason::EXTERNAL);
+}
+
+}  // namespace crescent

@@ -1,0 +1,27 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000130d",
+  "element_count": 5,
+  "elements_complete": false,
+  "pid": 50395,
+  "returned_element_count": 5,
+  "screenshot_file_path": "<repo>/research/steps/08/qa-confirmation.png",
+  "screenshot_frame_valid": true,
+  "screenshot_height": 218,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 260,
+  "snapshot_id": "s00002890",
+  "timeout_ms": 1000,
+  "total_element_count": 5,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow (alert) [id=_NS:87 actions=[raise]]\n  - AXImage (Crescent alert)\n  - [1] AXStaticText = \"Leave site?\" [id=_NS:74]\n  - [2] AXStaticText = \"Changes you made may not be saved.\" [id=_NS:58]\n  - [3] AXButton \"Cancel\" [id=action-button-2 actions=[press]]\n  - [4] AXButton \"Leave\" [id=action-button-1 actions=[press]]\n",
+  "truncated": false,
+  "window_bounds": {
+    "height": 218.0,
+    "width": 260.0,
+    "x": 830.0,
+    "y": 238.0
+  },
+  "window_id": 26523
+}

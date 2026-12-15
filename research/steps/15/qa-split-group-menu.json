@@ -1,0 +1,31 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013ac",
+  "element_count": 368,
+  "elements_complete": false,
+  "filtered_element_count": 9,
+  "invalidated_snapshot_ids": [
+    "s000029ee"
+  ],
+  "pid": 30354,
+  "returned_element_count": 9,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s000029ef",
+  "timeout_ms": 1000,
+  "total_element_count": 368,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"New Tab - Right view - Crescent - Your Chromium\" [actions=[raise]]\n  - [61] AXButton \"Close This View\" [actions=[press]]\n    - [63] AXPopUpButton \"Tab groups\" [actions=[press]]\n  - [74] AXMenu [actions=[cancel]]\n    - [83] AXMenuItem \"Add Tabs to New Group\" [id=itemSelected: actions=[cancel,press,pick]]",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 26992,
+  "window_title": "New Tab"
+}

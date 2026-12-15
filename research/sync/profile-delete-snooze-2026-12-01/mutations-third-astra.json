@@ -1,0 +1,269 @@
+[
+ {
+  "rule": "H3: the old Profile may lose the Space right after the receiving Registry commit, before the session is written",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL there are six legal sequences of steps: two that stop before the receiving Profile has the Space (before and after the journal's commit), three taken back (before its commit, after it, after its "
+ },
+ {
+  "rule": "H3: the steps of a finished move leave the session write out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a move that finishes, the receiving Profile does not have the id: the receiving Profile never has the Space without its pins, whatever its session timer has written"
+ },
+ {
+  "rule": "H3: a move taken back after the session was written is not undone (the receiving Profile no longer holds the Space)",
+  "file": "profile_delete_policy.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL with the session written the receiving Profile still holds the Space and the old Profile has not lost it"
+ },
+ {
+  "rule": "H4: the pin fingerprint leaves the saved address out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a pin whose saved address was replaced after the copy was made is a change"
+ },
+ {
+  "rule": "H4: the pin fingerprint leaves the place among the pages out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL its place among the Space's pages"
+ },
+ {
+  "rule": "H4: the pin fingerprint leaves the folder out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a pin moved to another folder is a change"
+ },
+ {
+  "rule": "H4: the pin fingerprint leaves the snooze out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a pin snoozed after the copy was made is a change"
+ },
+ {
+  "rule": "H4: the title of an open page counts (an unread count would take a move back)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an open page's title changing by itself (an unread count) is no change"
+ },
+ {
+  "rule": "H4: the split views are not compared",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a page taken out of a split view (or put in one) is a change"
+ },
+ {
+  "rule": "M2: a receiving Profile being deleted still takes the move",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a receiving Profile whose deletion was confirmed while the move was under way takes nothing more: it is taken back, before pages are added and again before the old Profile loses the Space"
+ },
+ {
+  "rule": "M3 (A6): the purge writes the record before the marker",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the marker before the record: no crash point loses the truncation"
+ },
+ {
+  "rule": "M3 (A4): a start does not settle the list",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL phone sync off, the folders not read: the list is settled all the same, the folders are loaded, and what needs them waits"
+ },
+ {
+  "rule": "H1: the absence scan also takes a Profile the record shows dropped",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [a Profile an older build already dropped] a Profile the record shows dropped is not one the scan looks at"
+ },
+ {
+  "rule": "H1: the absence scan also takes a Profile whose entry sits in the Trash",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [a Profile an older build already dropped] nor is one whose entry sits in the Trash"
+ },
+ {
+  "rule": "M1: coming back to the Profile whose id the Space has, the other Profile keeps its binding",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [a Space moved A, B, A] the transfer back reports that it changed the ids"
+ },
+ {
+  "rule": "M1: the transfer looks at the ids as they are and not at the Hub ids resolved when the move began",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [a Space moved A, B, A] the ids file, read back, holds the move"
+ },
+ {
+  "rule": "M1: the pins are left out of the resolved Hub ids",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [the binding in the journal] and with the Hub ids resolved when the move began"
+ },
+ {
+  "rule": "M1: binding what is already bound counts as a change (a replay writes again)",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "phone_sync_delete_smoke: FAIL [a Space moved A, B, A] the transfer to B applied again after it was done changes nothing, and the ids are not kept again",
+  "note": "caught once the forward transfer is applied again in the test (the first run did not exercise it)"
+ },
+ {
+  "rule": "H2: a different file under the same id is overwritten (the guard and the write that follows it)",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a different file under the id is kept, and the carry fails",
+  "note": "the guard alone is covered by the read-back (a different file under the id also fails there), so the mutant removes the guard and the write that follows it; the first run did not build (unused variable)"
+ },
+ {
+  "rule": "H2: the receiving Profile's limit and the disk floor are not looked at",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL over the receiving Profile's limit: the carry fails at the file that does not fit"
+ },
+ {
+  "rule": "H2: a carry that fails leaves the files it made",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and nothing partial is left in the receiving Profile's folder"
+ },
+ {
+  "rule": "H2: an id with no file in the old Profile fails the carry",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL two snapshots carried, one with no file left alone"
+ },
+ {
+  "rule": "H2: an id is carried once per address",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a snapshot pin's address names its file; any other address names none; each id once"
+ },
+ {
+  "rule": "H2: the file is not read back after it is written",
+  "file": "snapshot_carry.h",
+  "caught": false,
+  "expected_caught": false,
+  "by": {
+   "profile_delete_smoke": "passed",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "",
+  "note": "NOT caught, as expected: what the process has just written reads back the same unless the disk loses it after the write (an injected failure); written as a limit"
+ }
+]

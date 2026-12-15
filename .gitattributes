@@ -1,0 +1,15 @@
+# Unified patch context lines contain a single space by design.
+chromium/patches/*.patch -whitespace
+# The conformance vectors are hashed byte for byte (packages/protocol/vectors/manifest.json), so they are checked out with LF on every
+# platform. Without this a Windows checkout turns them into CRLF and the manifest test fails (seen on the main run for PR #95).
+packages/protocol/vectors/** text eol=lf
+# The shared app icons: tools/app-icons.mjs check compares these files with what it generates and hashes them (branding/app-icons/derived.lock.json),
+# so every platform checks them out with LF, as they were written.
+branding/app-icons/*.json text eol=lf
+ios/CrescentMobile/UI/AppIconCatalog.swift text eol=lf
+ios/CrescentMobile/Resources/Assets.xcassets/**/Contents.json text eol=lf
+chromium/crescent/app_icon_catalog.h text eol=lf
+chromium/crescent/app_icons.gni text eol=lf
+chromium/crescent/PROVENANCE.json text eol=lf
+android/**/res/values/crescent_app_icons.xml text eol=lf
+android/**/res/mipmap-anydpi-v26/ic_launcher_*.xml text eol=lf

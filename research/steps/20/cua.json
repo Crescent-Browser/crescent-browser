@@ -1,0 +1,21 @@
+{
+  "pass": true,
+  "date": "2026-11-11T04:21:15.949865+00:00",
+  "librarySha256": "ee11c578b73b6aa7486db3c8f44882838223fd53fbff6d1328b0bc9cae05ff8f",
+  "checks": [
+    "Clear Today closes synthetic unpinned page and preserves pin; Archive restores it once and consumes the entry",
+    "Existing two-web-page split archives as one unit and survives quit/relaunch before recovery",
+    "Recovery restores both web pages in order with native split association and identical default divider geometry",
+    "Re-archived Home split is excluded from Work Archive, remains available in Home, and restores again",
+    "Consumed Home Archive is empty; customized Work pin, folder graph and Space registry remain intact",
+    "All 518 installed component libraries match the final signed source QA bundle; no later native crash report found"
+  ],
+  "limits": [
+    "Synthetic macOS arm64 QA only; Windows/Linux and physical keyboard delivery untested",
+    "Background native split chooser attempts replaced the leading pane; creation through that path remains unverified. Recovery QA used an existing synthetic split.",
+    "Native beforeunload composite survivors, saved-group mutation scenarios, service destruction and stale modal teardown remain live QA gaps; production-policy regressions cover eligibility.",
+    "Archive omits pinned, legacy/missing-identity, whole-window, unsupported-scheme and incomplete/mixed-Space entries. Saved-group fragments and backing snapshots that changed are excluded.",
+    "Partial composite recovery is outside this Archive; native History is separate. Archive supports whole eligible units. Custom divider ratios/layouts and original active-pane restoration were not validated.",
+    "Folder split assignment, drag/drop and multiselection remain unfinished; this is not full Arc parity or a release."
+  ]
+}

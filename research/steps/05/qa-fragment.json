@@ -1,0 +1,99 @@
+{
+  "executed": 3,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 3,
+        "changed": 1,
+        "removed": 3
+      },
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027c7"
+      ],
+      "pid": 5132,
+      "returned_element_count": 46,
+      "since": "s000027c2",
+      "since_status": "diff",
+      "snapshot_id": "s000027c8",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_diff": "since s000027c2: 3 added, 1 changed, 3 removed. Use element_tokens s000027c8:N for + and ~ rows and unchanged rows; - ids are from s000027c2.\n+ [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Saved starting page\"\n+ [12] AXHeading \"Saved starting page\"\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved#section\" [actions=[press]]\n- [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n- [10] AXWebArea \"Navigated page\"\n- [12] AXHeading \"Navigated page\"",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26274,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000027c2: 3 added, 1 changed, 3 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Launch notes - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 163
+        }
+      ],
+      "index": 0,
+      "message": "✅ Performed AXPress on [19] AXLink \"Return to original starting page\".",
+      "ok": true,
+      "target": {
+        "element": "[19] AXLink \"Return to original starting page\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Set AXValue on [5] AXTextField. A net-zero key edit (space, backspace) was sent so the document registers the change and saves it; an accessibility write alone does not.",
+      "ok": true,
+      "target": {
+        "element": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Away from saved URL - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 165
+        }
+      ],
+      "index": 2,
+      "message": "✅ Pressed return on pid 5132.",
+      "ok": true,
+      "target": {
+        "element": "[5] AXTextField \"Address and search bar\" value=\"http://127.0.0.1:56589/saved#section\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "press_key"
+    }
+  ],
+  "total": 3
+}

@@ -1,0 +1,40 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/icon-records.json",
+ "title": "Values of the site icon records of the settings collection (SPEC 6.12)",
+ "$defs": {
+  "hex32": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{32}$"
+  },
+  "image_key": {
+   "type": "string",
+   "pattern": "^icon\\.[0-9a-f]{32}$"
+  },
+  "page_key": {
+   "type": "string",
+   "pattern": "^iconpage\\.[0-9a-f]{32}$"
+  },
+  "image": {
+   "description": "The value of icon.<img>: a 32 x 32 PNG, canonical base64, at most 3051 bytes decoded; the whole value is at most 4096 bytes of canonical JSON, and <img> is the first 32 hex of SHA-256 of the PNG (the schema cannot check either).",
+   "type": "object",
+   "required": ["v", "size", "png"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "size": { "const": 32 },
+    "png": { "type": "string", "pattern": "^[A-Za-z0-9+/]+={0,2}$", "maxLength": 4068 }
+   }
+  },
+  "page": {
+   "description": "The value of iconpage.<page>: the image this page shows.",
+   "type": "object",
+   "required": ["v", "img"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "img": { "$ref": "#/$defs/hex32" }
+   }
+  }
+ }
+}

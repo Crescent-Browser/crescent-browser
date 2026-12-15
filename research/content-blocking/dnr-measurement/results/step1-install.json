@@ -1,0 +1,731 @@
+{
+ "files": {
+  "self.crx": {
+   "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+   "sha256": "a79b07c6eb43489be84042b9ad7e7b4a7d5230b14324d04307eb8ab2d583245c"
+  },
+  "store.crx": {
+   "id": "ddkjiahejlhfcafbddmgiahcphecmpfh",
+   "sha256": "5a6592fe33d59d1ffa2ef2e52ba5b40fdc7369f1b2df73be19aefaaa1ae01508"
+  }
+ },
+ "download-self-insecure": {
+  "name": "download-self-insecure",
+  "url": "http://files.test/self.crx",
+  "prompts": [],
+  "downloadsBefore": [
+   "Today self.crxself.crx From http://files.test Crescent blocked this download because you turned Safe Browsing off and the file can't be verified Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Download insecure file Cancel Open anyway Discard Review Download insecure file"
+  ],
+  "steps": [
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download insecure file"
+    ],
+    "pressed": "Download insecure file"
+   },
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download unverified file"
+    ],
+    "pressed": "Download unverified file"
+   },
+   {
+    "dialogs": [
+     "AXStaticText \"\" value=\"Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.\""
+    ]
+   }
+  ],
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Download History\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.\"",
+     "AXButton \"OK\""
+    ]
+   }
+  ],
+  "downloadsAfter": [
+   "Today self.crxself.crx Deleted From http://files.test Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 3,
+   "ads": 3
+  },
+  "log": [
+   "[INFO:CONSOLE:0] \"The file at 'http://files.test/self.crx' was loaded over an insecure connection. This file should be served over HTTPS.\", source: http://files.test/ (0)",
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'."
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 7
+   }
+  }
+ },
+ "download-self-trustworthy": {
+  "name": "download-self-trustworthy",
+  "url": "http://127.0.0.1:<port>/self.crx",
+  "prompts": [],
+  "downloadsBefore": [
+   "Today self.crxself.crx From http://127.0.0.1:50478 Crescent blocked this download because you turned Safe Browsing off and the file can't be verified Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Download unverified file Cancel Open anyway Discard Review Download unverified file"
+  ],
+  "steps": [
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download unverified file"
+    ],
+    "pressed": "Download unverified file"
+   },
+   {
+    "dialogs": [
+     "AXStaticText \"\" value=\"Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.\""
+    ]
+   }
+  ],
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Download History\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.\"",
+     "AXButton \"OK\""
+    ]
+   }
+  ],
+  "downloadsAfter": [
+   "Today self.crxself.crx Deleted From http://127.0.0.1:50478 Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 3,
+   "ads": 3
+  },
+  "log": [
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'."
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 7
+   }
+  }
+ },
+ "download-store-insecure": {
+  "name": "download-store-insecure",
+  "url": "http://files.test/store.crx",
+  "prompts": [],
+  "downloadsBefore": [
+   "Today store.crxstore.crx From http://files.test Crescent blocked this download because you turned Safe Browsing off and the file can't be verified Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Download insecure file Cancel Open anyway Discard Review Download insecure file"
+  ],
+  "steps": [
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download insecure file"
+    ],
+    "pressed": "Download insecure file"
+   },
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download unverified file"
+    ],
+    "pressed": "Download unverified file"
+   },
+   {
+    "dialogs": [
+     "AXStaticText \"\" value=\"Extensions and apps cannot be added from this website\""
+    ]
+   }
+  ],
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Download History\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Extensions and apps cannot be added from this website\"",
+     "AXButton \"OK\"",
+     "AXLink \"Learn more\""
+    ]
+   }
+  ],
+  "downloadsAfter": [
+   "Today store.crxstore.crx From http://files.test Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 3,
+   "ads": 3
+  },
+  "log": [
+   "[INFO:CONSOLE:0] \"The file at 'http://files.test/store.crx' was loaded over an insecure connection. This file should be served over HTTPS.\", source: http://files.test/ (0)",
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Extensions and apps cannot be added from this website"
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 7
+   }
+  }
+ },
+ "download-store-trustworthy": {
+  "name": "download-store-trustworthy",
+  "url": "http://127.0.0.1:<port>/store.crx",
+  "prompts": [],
+  "downloadsBefore": [
+   "Today store.crxstore.crx From http://127.0.0.1:50478 Crescent blocked this download because you turned Safe Browsing off and the file can't be verified Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Download unverified file Cancel Open anyway Discard Review Download unverified file"
+  ],
+  "steps": [
+   {
+    "menu": [
+     "icon: Search download history",
+     "clearAll: Clear all",
+     "copy-download-link: Copy download link",
+     "quick-remove: Delete from history",
+     "discard-dangerous: Delete from history",
+     "save-dangerous: Download unverified file"
+    ],
+    "pressed": "Download unverified file"
+   },
+   {
+    "dialogs": [
+     "AXStaticText \"\" value=\"Extensions and apps cannot be added from this website\""
+    ]
+   }
+  ],
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Download History\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Extensions and apps cannot be added from this website\"",
+     "AXButton \"OK\"",
+     "AXLink \"Learn more\""
+    ]
+   }
+  ],
+  "downloadsAfter": [
+   "Today store.crxstore.crx From http://127.0.0.1:50478 Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 3,
+   "ads": 3
+  },
+  "log": [
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Extensions and apps cannot be added from this website"
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 7
+   }
+  }
+ },
+ "drag-self": {
+  "name": "drag-self",
+  "developerMode": true,
+  "drop": "entered=1 updated=1 updated=1 updated=1 updated=1 updated=1 dropped=1",
+  "prompts": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXGroup \"Add \"uBlock Origin Lite\"?\"",
+     "AXHeading \"Add \"uBlock Origin Lite\"?\"",
+     "AXStaticText \"\" value=\"It can:\"",
+     "AXStaticText \"\" value=\"Read and change all your data on all websites\"",
+     "AXButton \"Add extension\""
+    ]
+   },
+   {
+    "head": "NativeWidgetMacNSWindow \"\" visible=1",
+    "rows": [
+     "AXGroup \"Add \"uBlock Origin Lite\"?\"",
+     "AXHeading \"Add \"uBlock Origin Lite\"?\"",
+     "AXStaticText \"\" value=\"It can:\"",
+     "AXStaticText \"\" value=\"Read and change all your data on all websites\"",
+     "AXButton \"Cancel\"",
+     "AXButton \"Add extension\""
+    ]
+   }
+  ],
+  "pressed": "pressed \"Add extension\" #0: 1 (AXButton)",
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXGroup \"uBlock Origin Lite has been added to Crescent\"",
+     "AXHeading \"uBlock Origin Lite has been added to Crescent\""
+    ]
+   },
+   {
+    "head": "NativeWidgetMacNSWindow \"uBlock Origin Lite has been added to Crescent\" visible=1",
+    "rows": [
+     "AXGroup \"uBlock Origin Lite has been added to Crescent\"",
+     "AXHeading \"uBlock Origin Lite has been added to Crescent\"",
+     "AXButton \"Close\"",
+     "AXStaticText \"\" value=\"Manage your extensions by clicking Extensions in the Window menu.\""
+    ]
+   }
+  ],
+  "extensions": [
+   {
+    "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+    "name": "uBlock Origin Lite",
+    "version": "2026.1127.1828",
+    "location": "UNKNOWN",
+    "state": "ENABLED",
+    "disableReasons": {
+     "blockedByPolicy": false,
+     "corruptInstall": false,
+     "custodianApprovalRequired": false,
+     "disabledByAnotherExtension": false,
+     "parentDisabledPermissions": false,
+     "publishedInStoreRequired": false,
+     "reloading": false,
+     "suspiciousInstall": false,
+     "unsupportedDeveloperExtension": false,
+     "unsupportedManifestVersion": false,
+     "updateRequired": false
+    },
+    "installWarnings": [],
+    "runtimeWarnings": [],
+    "errors": [],
+    "manifestErrors": []
+   }
+  ],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 0,
+   "ads": 3
+  },
+  "afterRestart": {
+   "extensions": [
+    {
+     "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+     "name": "uBlock Origin Lite",
+     "version": "2026.1127.1828",
+     "location": "UNKNOWN",
+     "state": "ENABLED",
+     "disableReasons": {
+      "blockedByPolicy": false,
+      "corruptInstall": false,
+      "custodianApprovalRequired": false,
+      "disabledByAnotherExtension": false,
+      "parentDisabledPermissions": false,
+      "publishedInStoreRequired": false,
+      "reloading": false,
+      "suspiciousInstall": false,
+      "unsupportedDeveloperExtension": false,
+      "unsupportedManifestVersion": false,
+      "updateRequired": false
+     },
+     "installWarnings": [],
+     "runtimeWarnings": [],
+     "errors": [],
+     "manifestErrors": []
+    }
+   ],
+   "blocking": {
+    "controlReached": true,
+    "adsReached": 0,
+    "ads": 3
+   }
+  },
+  "log": [],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 3
+   }
+  }
+ },
+ "drag-store": {
+  "name": "drag-store",
+  "developerMode": true,
+  "drop": "entered=1 updated=1 updated=1 updated=1 updated=1 updated=1 dropped=1",
+  "prompts": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXGroup \"Add \"uBlock Origin Lite\"?\"",
+     "AXHeading \"Add \"uBlock Origin Lite\"?\"",
+     "AXStaticText \"\" value=\"It can:\"",
+     "AXStaticText \"\" value=\"Read and change all your data on all websites\"",
+     "AXButton \"Add extension\""
+    ]
+   },
+   {
+    "head": "NativeWidgetMacNSWindow \"\" visible=1",
+    "rows": [
+     "AXGroup \"Add \"uBlock Origin Lite\"?\"",
+     "AXHeading \"Add \"uBlock Origin Lite\"?\"",
+     "AXStaticText \"\" value=\"It can:\"",
+     "AXStaticText \"\" value=\"Read and change all your data on all websites\"",
+     "AXButton \"Cancel\"",
+     "AXButton \"Add extension\""
+    ]
+   }
+  ],
+  "pressed": "pressed \"Add extension\" #0: 1 (AXButton)",
+  "after": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXGroup \"uBlock Origin Lite has been added to Crescent\"",
+     "AXHeading \"uBlock Origin Lite has been added to Crescent\""
+    ]
+   },
+   {
+    "head": "NativeWidgetMacNSWindow \"uBlock Origin Lite has been added to Crescent\" visible=1",
+    "rows": [
+     "AXGroup \"uBlock Origin Lite has been added to Crescent\"",
+     "AXHeading \"uBlock Origin Lite has been added to Crescent\"",
+     "AXButton \"Close\"",
+     "AXStaticText \"\" value=\"Manage your extensions by clicking Extensions in the Window menu.\""
+    ]
+   }
+  ],
+  "extensions": [
+   {
+    "id": "ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "name": "uBlock Origin Lite",
+    "version": "2026.1124.1811",
+    "location": "FROM_STORE",
+    "state": "ENABLED",
+    "disableReasons": {
+     "blockedByPolicy": false,
+     "corruptInstall": false,
+     "custodianApprovalRequired": false,
+     "disabledByAnotherExtension": false,
+     "parentDisabledPermissions": false,
+     "publishedInStoreRequired": false,
+     "reloading": false,
+     "suspiciousInstall": false,
+     "unsupportedDeveloperExtension": false,
+     "unsupportedManifestVersion": false,
+     "updateRequired": false
+    },
+    "installWarnings": [],
+    "runtimeWarnings": [],
+    "errors": [],
+    "manifestErrors": []
+   }
+  ],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 0,
+   "ads": 3
+  },
+  "afterRestart": {
+   "extensions": [
+    {
+     "id": "ddkjiahejlhfcafbddmgiahcphecmpfh",
+     "name": "uBlock Origin Lite",
+     "version": "2026.1124.1811",
+     "location": "FROM_STORE",
+     "state": "ENABLED",
+     "disableReasons": {
+      "blockedByPolicy": false,
+      "corruptInstall": false,
+      "custodianApprovalRequired": false,
+      "disabledByAnotherExtension": false,
+      "parentDisabledPermissions": false,
+      "publishedInStoreRequired": false,
+      "reloading": false,
+      "suspiciousInstall": false,
+      "unsupportedDeveloperExtension": false,
+      "unsupportedManifestVersion": false,
+      "updateRequired": false
+     },
+     "installWarnings": [],
+     "runtimeWarnings": [],
+     "errors": [],
+     "manifestErrors": []
+    }
+   ],
+   "blocking": {
+    "controlReached": true,
+    "adsReached": 0,
+    "ads": 3
+   }
+  },
+  "log": [],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 3
+   }
+  }
+ },
+ "drag-self-devmode-off": {
+  "name": "drag-self-devmode-off",
+  "developerMode": false,
+  "drop": "entered=1 updated=1 updated=1 updated=1 updated=1 updated=1 dropped=1",
+  "prompts": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.\"",
+     "AXButton \"OK\""
+    ]
+   }
+  ],
+  "downloads": [
+   "Today self.crxself.crx Deleted Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "log": [
+   "sandbox_extension_consume failed: 1 (Operation not permitted)",
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'."
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 5
+   }
+  }
+ },
+ "drag-store-devmode-off": {
+  "name": "drag-store-devmode-off",
+  "developerMode": false,
+  "drop": "entered=1 updated=1 updated=1 updated=1 updated=1 updated=1 dropped=1",
+  "prompts": [
+   {
+    "head": "BrowserNativeWidgetWindow \"Extensions\" visible=1",
+    "rows": [
+     "AXStaticText \"\" value=\"Extensions and apps cannot be added from this website\"",
+     "AXButton \"OK\"",
+     "AXLink \"Learn more\""
+    ]
+   }
+  ],
+  "downloads": [
+   "Today store.crxstore.crx Scanning for malware\u2026 Show in Finder Delete from history Delete from history Retry Scan for malware Cancel Open anyway Discard Review"
+  ],
+  "extensions": [],
+  "log": [
+   "sandbox_extension_consume failed: 1 (Operation not permitted)",
+   "[WARNING:extensions/browser/load_error_reporter.cc:73] Extension error: Extensions and apps cannot be added from this website"
+  ],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 5
+   }
+  }
+ },
+ "drag-unpacked": {
+  "name": "drag-unpacked",
+  "developerMode": true,
+  "drop": "entered=1 updated=1 updated=1 updated=1 updated=1 updated=1 dropped=1",
+  "extensions": [
+   {
+    "id": "bmpncnliklonmdoiibnkelamgdjgipck",
+    "name": "uBlock Origin Lite",
+    "version": "2026.1127.1828",
+    "location": "UNPACKED",
+    "state": "ENABLED",
+    "disableReasons": {
+     "blockedByPolicy": false,
+     "corruptInstall": false,
+     "custodianApprovalRequired": false,
+     "disabledByAnotherExtension": false,
+     "parentDisabledPermissions": false,
+     "publishedInStoreRequired": false,
+     "reloading": false,
+     "suspiciousInstall": false,
+     "unsupportedDeveloperExtension": false,
+     "unsupportedManifestVersion": false,
+     "updateRequired": false
+    },
+    "installWarnings": [],
+    "runtimeWarnings": [],
+    "errors": [],
+    "manifestErrors": []
+   }
+  ],
+  "prompts": [],
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 0,
+   "ads": 3
+  },
+  "afterRestart": {
+   "extensions": [
+    {
+     "id": "bmpncnliklonmdoiibnkelamgdjgipck",
+     "name": "uBlock Origin Lite",
+     "version": "2026.1127.1828",
+     "location": "UNPACKED",
+     "state": "ENABLED",
+     "disableReasons": {
+      "blockedByPolicy": false,
+      "corruptInstall": false,
+      "custodianApprovalRequired": false,
+      "disabledByAnotherExtension": false,
+      "parentDisabledPermissions": false,
+      "publishedInStoreRequired": false,
+      "reloading": false,
+      "suspiciousInstall": false,
+      "unsupportedDeveloperExtension": false,
+      "unsupportedManifestVersion": false,
+      "updateRequired": false
+     },
+     "installWarnings": [],
+     "runtimeWarnings": [],
+     "errors": [],
+     "manifestErrors": []
+    }
+   ],
+   "blocking": {
+    "controlReached": true,
+    "adsReached": 0,
+    "ads": 3
+   }
+  },
+  "log": [],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 5
+   }
+  }
+ },
+ "external": {
+  "name": "external",
+  "beforeEnable": {
+   "extensions": [
+    {
+     "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+     "name": "uBlock Origin Lite",
+     "version": "2026.1127.1828",
+     "location": "UNKNOWN",
+     "state": "DISABLED",
+     "disableReasons": {
+      "blockedByPolicy": false,
+      "corruptInstall": false,
+      "custodianApprovalRequired": false,
+      "disabledByAnotherExtension": false,
+      "parentDisabledPermissions": false,
+      "publishedInStoreRequired": false,
+      "reloading": false,
+      "suspiciousInstall": false,
+      "unsupportedDeveloperExtension": false,
+      "unsupportedManifestVersion": false,
+      "updateRequired": false
+     },
+     "installWarnings": [],
+     "runtimeWarnings": [],
+     "errors": [],
+     "manifestErrors": []
+    }
+   ],
+   "prompts": [],
+   "blocking": {
+    "controlReached": true,
+    "adsReached": 3,
+    "ads": 3
+   }
+  },
+  "enable": "ok",
+  "prompts": [],
+  "extensions": [
+   {
+    "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+    "name": "uBlock Origin Lite",
+    "version": "2026.1127.1828",
+    "location": "UNKNOWN",
+    "state": "ENABLED",
+    "disableReasons": {
+     "blockedByPolicy": false,
+     "corruptInstall": false,
+     "custodianApprovalRequired": false,
+     "disabledByAnotherExtension": false,
+     "parentDisabledPermissions": false,
+     "publishedInStoreRequired": false,
+     "reloading": false,
+     "suspiciousInstall": false,
+     "unsupportedDeveloperExtension": false,
+     "unsupportedManifestVersion": false,
+     "updateRequired": false
+    },
+    "installWarnings": [],
+    "runtimeWarnings": [],
+    "errors": [],
+    "manifestErrors": []
+   }
+  ],
+  "dnr": {
+   "enabled": [
+    "ublock-filters",
+    "easylist",
+    "easyprivacy",
+    "pgl",
+    "ublock-badware",
+    "urlhaus-full"
+   ],
+   "available": 310911
+  },
+  "blocking": {
+   "controlReached": true,
+   "adsReached": 0,
+   "ads": 3
+  },
+  "afterRestart": {
+   "extensions": [
+    {
+     "id": "piehnmpagajiamhemdkfdnibdmghlkdp",
+     "name": "uBlock Origin Lite",
+     "version": "2026.1127.1828",
+     "location": "UNKNOWN",
+     "state": "ENABLED",
+     "disableReasons": {
+      "blockedByPolicy": false,
+      "corruptInstall": false,
+      "custodianApprovalRequired": false,
+      "disabledByAnotherExtension": false,
+      "parentDisabledPermissions": false,
+      "publishedInStoreRequired": false,
+      "reloading": false,
+      "suspiciousInstall": false,
+      "unsupportedDeveloperExtension": false,
+      "unsupportedManifestVersion": false,
+      "updateRequired": false
+     },
+     "installWarnings": [],
+     "runtimeWarnings": [],
+     "errors": [],
+     "manifestErrors": []
+    }
+   ],
+   "blocking": {
+    "controlReached": true,
+    "adsReached": 0,
+    "ads": 3
+   }
+  },
+  "log": [],
+  "netlog": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 5
+   }
+  }
+ }
+}

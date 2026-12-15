@@ -1,0 +1,14 @@
+{
+ "build": "chrome built from the clean branch at 66d64cd (the fixes of the second Astra review), packaged .dev copy, mock Keychain, scratch directories, synthetic Profiles, the fake phone",
+ "L11_replay_at_start": [
+  "ids not moved: after the start the destination has PHONE-SPACE-ID, the source binding gone, the entry cleared; a second start unchanged",
+  "ids already moved, entry present: the destination keeps PHONE-SPACE-ID, the entry cleared"
+ ],
+ "L12_sync_off": [
+  "(a) the list had Work, which still exists: after the start the list is empty",
+  "(b) Work's folder gone, known by the record and by profiles.json: after the start the list has Work and the record marks it deleted"
+ ],
+ "L13_temporary_profile": "ephemeral_mode in the Profile's Preferences, its window open: no published event, no published.json",
+ "L14_list_not_saved": "the host's folder read-only: 'The Profile was not deleted' shown, the Profile folder still there, no list file, Chromium's nuke list without it",
+ "regression": "L6 (published 3, forgot; Spaces under Work with their Hub ids), L8 (file: pin carried), L9 (unwritable destination: nothing lost), L2 (repair with collision) as before"
+}

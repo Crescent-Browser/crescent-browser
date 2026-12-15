@@ -1,0 +1,1266 @@
+{
+  "date": "2026-11-12",
+  "session": "crescent-review-regression",
+  "bundle": "org.crescent.browser.qa.settingsnext32",
+  "method": "Native Cua Driver with synthetic localhost fixtures and isolated Profiles",
+  "cases": [
+    {
+      "id": "nativequote-script-file",
+      "result": {
+        "calls": [
+          {
+            "call": 1,
+            "detail": "window 2988 of pid 87107",
+            "line": 5,
+            "ms": 6,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 2,
+            "detail": "window 2988 of pid 87107",
+            "line": 6,
+            "ms": 2,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 3,
+            "detail": "window_id=2988 pid=87107 elements=48 snapshot_id=s00000310",
+            "line": null,
+            "ms": 65,
+            "ok": true,
+            "op": "get_window_state"
+          },
+          {
+            "call": 4,
+            "detail": "{\"observed\":\"[8] AXButton \\\"Copy Quote\\\"\",\"ok\":true,\"waited_ms\":172}",
+            "line": 9,
+            "ms": 172,
+            "ok": true,
+            "op": "wait_for"
+          },
+          {
+            "call": 5,
+            "detail": "Pressed cmd+t on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "line": 11,
+            "ms": 339,
+            "ok": true,
+            "op": "hotkey"
+          },
+          {
+            "call": 6,
+            "detail": "{\"observed\":null,\"ok\":true,\"waited_ms\":160}",
+            "line": 13,
+            "ms": 160,
+            "ok": true,
+            "op": "wait_for"
+          },
+          {
+            "call": 7,
+            "detail": "Pressed cmd+1 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "line": 14,
+            "ms": 324,
+            "ok": true,
+            "op": "hotkey"
+          },
+          {
+            "call": 8,
+            "detail": "{\"observed\":\"[8] AXButton \\\"Copy Quote\\\"\",\"ok\":true,\"waited_ms\":201}",
+            "line": 16,
+            "ms": 201,
+            "ok": true,
+            "op": "wait_for"
+          },
+          {
+            "call": 9,
+            "detail": "Pressed cmd+t on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "line": 11,
+            "ms": 355,
+            "ok": true,
+            "op": "hotkey"
+          },
+          {
+            "call": 10,
+            "detail": "{\"observed\":null,\"ok\":true,\"waited_ms\":177}",
+            "line": 13,
+            "ms": 177,
+            "ok": true,
+            "op": "wait_for"
+          },
+          {
+            "call": 11,
+            "detail": "Pressed cmd+1 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "line": 14,
+            "ms": 349,
+            "ok": true,
+            "op": "hotkey"
+          },
+          {
+            "call": 12,
+            "detail": "{\"observed\":\"[8] AXButton \\\"Copy Quote\\\"\",\"ok\":true,\"waited_ms\":201}",
+            "line": 16,
+            "ms": 201,
+            "ok": true,
+            "op": "wait_for"
+          }
+        ],
+        "console": [],
+        "console_truncated": false,
+        "driver_calls": 12,
+        "elapsed_ms": 2368,
+        "max_calls": 20,
+        "ok": true,
+        "value": {
+          "check": "QUOTE_SELECTION_RETURNS_AFTER_TWO_TAB_SWITCHES_PASS",
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "nativequote-copy",
+      "result": {
+        "executed": 4,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "capture_id": "capture_066c603a4aa34c90a56eb2232aefa4e2_000000000000007b",
+            "element_count": 292,
+            "elements_complete": false,
+            "filtered_element_count": 2,
+            "invalidated_snapshot_ids": [
+              "s000002ef"
+            ],
+            "pid": 87107,
+            "returned_element_count": 2,
+            "screenshot_frame_valid": true,
+            "screenshot_height": 1006,
+            "screenshot_mime_type": "image/png",
+            "screenshot_scale": 1,
+            "screenshot_width": 1200,
+            "since": "latest",
+            "since_status": "no_baseline",
+            "snapshot_id": "s000002f0",
+            "timeout_ms": 1000,
+            "total_element_count": 292,
+            "tree_format": "markdown",
+            "tree_markdown": "http://127.0.0.1:54731/#quote-review:~:text=Crescent%20keeps%20the%20selected%20quotation%20on%20this%20device.%20The%20moon%20rises%20over%20the%20quiet%20harbor.\" [actions=[press]]\n  - [12] AXWebArea \"Crescent Shared Quotes QA\"\n    - [32] AXStaticText = \"QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS\"\n",
+            "truncated": false,
+            "window_bounds": {
+              "height": 1006,
+              "width": 1200,
+              "x": 22,
+              "y": 52
+            },
+            "window_id": 2988,
+            "window_title": "Crescent Shared Quotes QA"
+          },
+          "summary": "full read (no usable earlier read of this window to diff against)",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 167
+              },
+              {
+                "check": "textfield \"Address and search bar\" is shown, value contains \"#quote-review\"",
+                "observed": "[9] AXTextField \"Address and search bar\" value=\"127.0.0.1:54731/#quote-review\"",
+                "ok": true,
+                "waited_ms": 110
+              }
+            ],
+            "index": 0,
+            "message": "✅ Performed AXPress on [21] AXButton \"Change page fragment\".",
+            "ok": true,
+            "target": {
+              "element": "[21] AXButton \"Change page fragment\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 1,
+            "message": "Pressed ctrl+shift+cmd+c on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 2,
+            "message": "Pressed cmd+v on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "element with text \"QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS\" is shown",
+                "observed": "- [32] AXStaticText = \"QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS\"",
+                "ok": true,
+                "waited_ms": 174
+              }
+            ],
+            "index": 3,
+            "message": "✅ Performed AXPress on [31] AXButton \"Verify pasted quote\".",
+            "ok": true,
+            "target": {
+              "element": "[31] AXButton \"Verify pasted quote\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "id": "nativequote-background",
+      "result": {
+        "executed": 4,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "diff_counts": {
+              "added": 4,
+              "changed": 1,
+              "removed": 4
+            },
+            "element_count": 292,
+            "elements_complete": false,
+            "filtered_element_count": 27,
+            "invalidated_snapshot_ids": [
+              "s000002f4"
+            ],
+            "pid": 87107,
+            "returned_element_count": 27,
+            "since": "s000002e6",
+            "since_status": "diff",
+            "snapshot_id": "s000002f5",
+            "timeout_ms": 1000,
+            "total_element_count": 292,
+            "tree_diff": "since s000002e6: 4 added, 1 changed, 4 removed. Use element_tokens s000002f5:N for + and ~ rows and unchanged rows; - ids are from s000002e6.\n+ [8] AXTextField \"Address and search bar\" = \"127.0.0.1:54731/#quote-review\" [actions=[press]]\n+ [12] AXWebArea \"Crescent Shared Quotes QA\"\n+ AXMenuItem \"Copy URL as Quote\"\n+ [220] AXMenuItem \"Crescent Shared Quotes QA\" [id=openHistoryMenuItem: actions=[cancel,press,pick]]\n~ [24] AXTextField \"Editable text\" = \"Synthetic editable text must not become a quote\" [actions=[press]]\nhttp://127.0.0.1:54731/#quote-review:~:text=Crescent%20keeps%20the%20selected%20quotation%20on%20this%20device.%20The%20moon%20rises%20over%20the%20quiet%20harbor.\" [actions=[press]]\n- [6] AXButton \"Copy Quote\" [actions=[press]]\n- [30] AXTextArea \"Paste result\" = \"Paste the copied quote here\" [actions=[press]]\n- [32] AXStaticText = \"Page quote selected\"\n- [163] AXMenuItem \"Copy URL as Quote\" [id=commandDispatch: actions=[cancel,press,pick]]\nreindexed: [45-45] -> [47-47]\nreindexed: [158-159] -> [151-152]\nreindexed: [198-236] -> [179-217]\nreindexed: [238-238] -> [221-221]\nreindexed: [244-250] -> [228-234]\nreindexed: [260-260] -> [247-247]\nreindexed: [261-298] -> [250-287]",
+            "tree_format": "markdown",
+            "truncated": false,
+            "window_id": 2988,
+            "window_title": "Crescent Shared Quotes QA"
+          },
+          "summary": "changed since s000002e6: 4 added, 1 changed, 4 removed",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "index": 0,
+            "message": "✅ Performed AXPress on [22] AXButton \"Clear selection when tab is hidden\".",
+            "ok": true,
+            "target": {
+              "element": "[22] AXButton \"Clear selection when tab is hidden\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 179
+              }
+            ],
+            "index": 1,
+            "message": "✅ Posted click at screen-point (415,425) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 2,
+            "message": "Pressed cmd+2 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "element with text \"Selection cleared in the background\" is shown",
+                "observed": "- [32] AXStaticText = \"Selection cleared in the background\"",
+                "ok": true,
+                "waited_ms": 184
+              },
+              {
+                "check": "button \"Copy Quote\" is gone",
+                "observed": null,
+                "ok": true,
+                "waited_ms": 116
+              }
+            ],
+            "index": 3,
+            "message": "Pressed cmd+1 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "id": "nativequote-editable",
+      "result": {
+        "executed": 7,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "element_count": 309,
+            "elements_complete": false,
+            "filtered_element_count": 4,
+            "invalidated_snapshot_ids": [
+              "s000002f8"
+            ],
+            "pid": 87107,
+            "returned_element_count": 4,
+            "since": "latest",
+            "since_status": "no_baseline",
+            "snapshot_id": "s000002f9",
+            "timeout_ms": 1000,
+            "total_element_count": 309,
+            "tree_format": "markdown",
+            "tree_markdown": "- [0] AXWindow \"Crescent Shared Quotes QA - Crescent\" [actions=[raise]]\n  - [12] AXWebArea \"Crescent Shared Quotes QA\"\n    - [29] AXStaticText = \"Paste result\"\n    - [30] AXTextArea \"Paste result\" = \"CRESCENT_REVIEW_SENTINEL\" [actions=[press]]\n",
+            "truncated": false,
+            "window_id": 2988,
+            "window_title": "Crescent Shared Quotes QA"
+          },
+          "summary": "full read (no usable earlier read of this window to diff against)",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "index": 0,
+            "message": "📨 Sent (unverified) AXValue on [30] AXTextArea. A net-zero key edit (space, backspace) was sent so the document registers the change and saves it; an accessibility write alone does not. AXValue read-back is not trusted for web content; verify the renderer via screenshot or use the browser page tools...",
+            "ok": true,
+            "target": {
+              "element": "[30] AXTextArea \"Paste result\" value=\"“Crescent keeps the selected quotation on this device. The m…\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "set_value"
+          },
+          {
+            "index": 1,
+            "message": "Pressed cmd+a on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 2,
+            "message": "Pressed cmd+c on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 3,
+            "message": "✅ Posted click at screen-point (761,624) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 4,
+            "message": "Pressed ctrl+shift+cmd+c on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 5,
+            "message": "Pressed cmd+a on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "textarea \"Paste result\" is shown, value \"CRESCENT_REVIEW_SENTINEL\"",
+                "observed": "[30] AXTextArea \"Paste result\" value=\"CRESCENT_REVIEW_SENTINEL\"",
+                "ok": true,
+                "waited_ms": 169
+              },
+              {
+                "check": "button \"Copy Quote\" is gone",
+                "observed": null,
+                "ok": true,
+                "waited_ms": 118
+              }
+            ],
+            "index": 6,
+            "message": "Pressed cmd+v on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          }
+        ],
+        "total": 7
+      }
+    },
+    {
+      "id": "nativequote-guards",
+      "result": {
+        "executed": 9,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "capture_id": "capture_066c603a4aa34c90a56eb2232aefa4e2_000000000000007c",
+            "diff_counts": {
+              "added": 0,
+              "changed": 0,
+              "removed": 0
+            },
+            "element_count": 309,
+            "elements_complete": false,
+            "filtered_element_count": 4,
+            "focused_element": "[30] AXTextArea \"Paste result\"",
+            "invalidated_snapshot_ids": [
+              "s00000300"
+            ],
+            "pid": 87107,
+            "returned_element_count": 4,
+            "screenshot_frame_valid": true,
+            "screenshot_height": 1006,
+            "screenshot_mime_type": "image/png",
+            "screenshot_scale": 1,
+            "screenshot_width": 1200,
+            "since": "s000002f9",
+            "since_status": "no_change",
+            "snapshot_id": "s00000301",
+            "timeout_ms": 1000,
+            "total_element_count": 309,
+            "tree_diff": "no change since s000002f9; focused element is [30] AXTextArea \"Paste result\". Rows and indices are as before; use snapshot_id s00000301 in element_tokens (s00000301:N).",
+            "tree_format": "markdown",
+            "truncated": false,
+            "window_bounds": {
+              "height": 1006,
+              "width": 1200,
+              "x": 22,
+              "y": 52
+            },
+            "window_id": 2988,
+            "window_title": "Crescent Shared Quotes QA"
+          },
+          "summary": "no change since s000002f9",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "expect": [
+              {
+                "check": "element with text \"password selected\" is shown",
+                "observed": "- [32] AXStaticText = \"password selected\"",
+                "ok": true,
+                "waited_ms": 176
+              }
+            ],
+            "index": 0,
+            "message": "✅ Posted click at screen-point (726,703) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 1,
+            "message": "Pressed ctrl+shift+cmd+c on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 2,
+            "message": "Pressed cmd+a on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "textarea \"Paste result\" is shown, value \"CRESCENT_REVIEW_SENTINEL\"",
+                "observed": "[30] AXTextArea \"Paste result\" value=\"CRESCENT_REVIEW_SENTINEL\"",
+                "ok": true,
+                "waited_ms": 169
+              },
+              {
+                "check": "button \"Copy Quote\" is gone",
+                "observed": null,
+                "ok": true,
+                "waited_ms": 120
+              }
+            ],
+            "index": 3,
+            "message": "Pressed cmd+v on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 178
+              }
+            ],
+            "index": 4,
+            "message": "✅ Posted click at screen-point (415,425) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "expect": [
+              {
+                "check": "element with text \"Selected words changed asynchronously\" is shown",
+                "observed": "- [33] AXStaticText = \"Selected words changed asynchronously\"",
+                "ok": true,
+                "waited_ms": 178
+              }
+            ],
+            "index": 5,
+            "message": "✅ Performed AXPress on [21] AXButton \"Change selected words asynchronously\".",
+            "ok": true,
+            "target": {
+              "element": "[21] AXButton \"Change selected words asynchronously\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 6,
+            "message": "Pressed ctrl+shift+cmd+c on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 7,
+            "message": "Pressed cmd+a on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "textarea \"Paste result\" is shown, value \"CRESCENT_REVIEW_SENTINEL\"",
+                "observed": "[30] AXTextArea \"Paste result\" value=\"CRESCENT_REVIEW_SENTINEL\"",
+                "ok": true,
+                "waited_ms": 172
+              }
+            ],
+            "index": 8,
+            "message": "Pressed cmd+v on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          }
+        ],
+        "total": 9
+      }
+    },
+    {
+      "id": "nativequote-button",
+      "result": {
+        "executed": 7,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "capture_id": "capture_066c603a4aa34c90a56eb2232aefa4e2_000000000000007d",
+            "diff_counts": {
+              "added": 0,
+              "changed": 0,
+              "removed": 0
+            },
+            "element_count": 292,
+            "elements_complete": false,
+            "filtered_element_count": 2,
+            "focused_element": "[31] AXButton \"Verify pasted quote\"",
+            "invalidated_snapshot_ids": [
+              "s00000306"
+            ],
+            "pid": 87107,
+            "returned_element_count": 2,
+            "screenshot_frame_valid": true,
+            "screenshot_height": 1006,
+            "screenshot_mime_type": "image/png",
+            "screenshot_scale": 1,
+            "screenshot_width": 1200,
+            "since": "s000002f0",
+            "since_status": "no_change",
+            "snapshot_id": "s00000307",
+            "timeout_ms": 1000,
+            "total_element_count": 292,
+            "tree_diff": "no change since s000002f0; focused element is [31] AXButton \"Verify pasted quote\". Rows and indices are as before; use snapshot_id s00000307 in element_tokens (s00000307:N).",
+            "tree_format": "markdown",
+            "truncated": false,
+            "window_bounds": {
+              "height": 1006,
+              "width": 1200,
+              "x": 22,
+              "y": 52
+            },
+            "window_id": 2988,
+            "window_title": "Crescent Shared Quotes QA"
+          },
+          "summary": "no change since s000002f0",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 174
+              }
+            ],
+            "index": 0,
+            "message": "✅ Posted click at screen-point (415,425) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 1,
+            "message": "Pressed cmd+2 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 174
+              }
+            ],
+            "index": 2,
+            "message": "Pressed cmd+1 on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 3,
+            "message": "✅ Performed AXPress on [7] AXButton \"Copy Quote\".",
+            "ok": true,
+            "target": {
+              "element": "[7] AXButton \"Copy Quote\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "index": 4,
+            "message": "Pressed cmd+a on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "index": 5,
+            "message": "Pressed cmd+v on pid 87107 (delivery_mode:foreground). Read the window before sending it again.",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "hotkey"
+          },
+          {
+            "expect": [
+              {
+                "check": "element with text \"QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS\" is shown",
+                "observed": "- [32] AXStaticText = \"QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS\"",
+                "ok": true,
+                "waited_ms": 176
+              }
+            ],
+            "index": 6,
+            "message": "✅ Performed AXPress on [31] AXButton \"Verify pasted quote\".",
+            "ok": true,
+            "target": {
+              "element": "[31] AXButton \"Verify pasted quote\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          }
+        ],
+        "total": 7
+      }
+    },
+    {
+      "id": "nativequote-navigation",
+      "result": {
+        "executed": 2,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "element_count": 275,
+            "elements_complete": false,
+            "filtered_element_count": 0,
+            "invalidated_snapshot_ids": [
+              "s0000030c"
+            ],
+            "pid": 87107,
+            "returned_element_count": 0,
+            "since": "latest",
+            "since_status": "no_baseline",
+            "snapshot_id": "s0000030d",
+            "timeout_ms": 1000,
+            "total_element_count": 275,
+            "tree_format": "markdown",
+            "tree_markdown": "",
+            "truncated": false,
+            "window_id": 2988,
+            "window_title": "Other QA document"
+          },
+          "summary": "full read (no usable earlier read of this window to diff against)",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "expect": [
+              {
+                "check": "button \"Copy Quote\" is shown",
+                "observed": "[7] AXButton \"Copy Quote\"",
+                "ok": true,
+                "waited_ms": 176
+              }
+            ],
+            "index": 0,
+            "message": "✅ Posted click at screen-point (415,425) for pid 87107 (foreground: exact window activated, hardware pointer moved to the target, HID event tap; not driver-verified — confirm via screenshot).",
+            "ok": true,
+            "target": {
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          },
+          {
+            "expect": [
+              {
+                "check": "element with text \"Other document\" is shown",
+                "observed": "- [13] AXHeading \"Other document\"",
+                "ok": true,
+                "waited_ms": 188
+              },
+              {
+                "check": "button \"Copy Quote\" is gone",
+                "observed": null,
+                "ok": true,
+                "waited_ms": 114
+              }
+            ],
+            "index": 1,
+            "message": "✅ Performed AXPress on [20] AXButton \"Navigate to another document\".",
+            "ok": true,
+            "target": {
+              "element": "[20] AXButton \"Navigate to another document\"",
+              "window": {
+                "app": null,
+                "pid": 87107,
+                "title": null,
+                "window_id": 2988
+              }
+            },
+            "tool": "click"
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "id": "nativefolder-search",
+      "result": {
+        "calls": [
+          {
+            "call": 1,
+            "detail": "window 3100 of pid 91150",
+            "line": 1,
+            "ms": 4,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 2,
+            "detail": "on [28] AXButton \"Preview folder: Preview Lab\"",
+            "line": 2,
+            "ms": 1204,
+            "ok": true,
+            "op": "click"
+          },
+          {
+            "call": 3,
+            "detail": "Found 2 window(s).",
+            "line": 3,
+            "ms": 10,
+            "ok": true,
+            "op": "list_windows"
+          },
+          {
+            "call": 4,
+            "detail": "window 3147 of pid 91150",
+            "line": 6,
+            "ms": 1,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 5,
+            "detail": "on [3] AXTextField \"Search this folder\"",
+            "line": 7,
+            "ms": 1116,
+            "ok": true,
+            "op": "set_value"
+          },
+          {
+            "call": 6,
+            "detail": "window 3147 of pid 91150",
+            "line": 8,
+            "ms": 5,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 7,
+            "detail": "window_id=3147 pid=91150 elements=18 snapshot_id=s0000031f",
+            "line": null,
+            "ms": 53,
+            "ok": true,
+            "op": "get_window_state"
+          }
+        ],
+        "console": [],
+        "console_truncated": false,
+        "driver_calls": 7,
+        "elapsed_ms": 2399,
+        "max_calls": 16,
+        "ok": true,
+        "value": {
+          "app_name": "Crescent Browser",
+          "element_count": 18,
+          "elements_complete": false,
+          "invalidated_snapshot_ids": [
+            "s0000031e"
+          ],
+          "pid": 91150,
+          "returned_element_count": 18,
+          "snapshot_id": "s0000031f",
+          "text": "window_id=3147 pid=91150 elements=18 snapshot_id=s0000031f\nelement_token for row [N] = s0000031f:N (row [1] is \"s0000031f:1\")\n\n- [0] AXWindow \"Preview Lab\" [actions=[raise]]\n  - [1] AXHeading \"Preview Lab\"\n  - [2] AXButton \"Close\" [actions=[press]]\n  - [3] AXTextField \"Search this folder\" = \"STRASSE\" [actions=[press]]\n  - [4] AXButton \"Preview pin: Straße Notes\" [actions=[press]]\n- [5] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [6] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [7] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [8] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [9] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [10] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [11] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [12] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [13] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [14] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [15] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [16] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [17] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n\nInvalidated snapshots s0000031e: their element_tokens are stale.",
+          "timeout_ms": 1000,
+          "total_element_count": 18,
+          "tree_format": "markdown",
+          "tree_markdown": "- [0] AXWindow \"Preview Lab\" [actions=[raise]]\n  - [1] AXHeading \"Preview Lab\"\n  - [2] AXButton \"Close\" [actions=[press]]\n  - [3] AXTextField \"Search this folder\" = \"STRASSE\" [actions=[press]]\n  - [4] AXButton \"Preview pin: Straße Notes\" [actions=[press]]\n- [5] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [6] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [7] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [8] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [9] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [10] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [11] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [12] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [13] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [14] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [15] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [16] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [17] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+          "truncated": false,
+          "window_id": 3147,
+          "window_title": "Preview Lab"
+        }
+      }
+    },
+    {
+      "id": "nativefolder-open",
+      "result": {
+        "executed": 1,
+        "failed_step": null,
+        "observation": {
+          "ok": true,
+          "state": {
+            "app_name": "Crescent Browser",
+            "capture_id": "capture_066c603a4aa34c90a56eb2232aefa4e2_0000000000000082",
+            "diff_counts": {
+              "added": 0,
+              "changed": 0,
+              "removed": 0
+            },
+            "element_count": 33,
+            "elements_complete": false,
+            "focused_element": "[11] AXWebArea \"Straße Notes\"",
+            "invalidated_snapshot_ids": [
+              "s00000323"
+            ],
+            "pid": 91150,
+            "returned_element_count": 33,
+            "screenshot_frame_valid": true,
+            "screenshot_height": 1006,
+            "screenshot_mime_type": "image/png",
+            "screenshot_scale": 1,
+            "screenshot_width": 1200,
+            "since": "s00000322",
+            "since_status": "no_change",
+            "snapshot_id": "s00000324",
+            "timeout_ms": 1000,
+            "total_element_count": 33,
+            "tree_diff": "no change since s00000322; focused element is [11] AXWebArea \"Straße Notes\". Rows and indices are as before; use snapshot_id s00000324 in element_tokens (s00000324:N).",
+            "tree_format": "markdown",
+            "truncated": true,
+            "truncation_hint": "Tree truncated at max_elements=80 (10 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+            "truncation_reason": "node_budget",
+            "window_bounds": {
+              "height": 1006,
+              "width": 1200,
+              "x": 44,
+              "y": 74
+            },
+            "window_id": 3100,
+            "window_title": "Straße Notes"
+          },
+          "summary": "no change since s00000322",
+          "tool": "get_window_state"
+        },
+        "ok": true,
+        "steps": [
+          {
+            "expect": [
+              {
+                "check": "textfield \"Address and search bar\" is shown, value contains \"/notes\"",
+                "observed": "[7] AXTextField \"Address and search bar\" value=\"127.0.0.1:57282/notes\"",
+                "ok": true,
+                "waited_ms": 474
+              }
+            ],
+            "index": 0,
+            "message": "✅ Performed AXPress on [4] AXButton \"Preview pin: Straße Notes\".",
+            "ok": true,
+            "target": {
+              "element": "[4] AXButton \"Preview pin: Straße Notes\"",
+              "window": {
+                "app": null,
+                "pid": 91150,
+                "title": null,
+                "window_id": 3147
+              }
+            },
+            "tool": "click"
+          }
+        ],
+        "total": 1
+      }
+    },
+    {
+      "id": "nativefolder-quit",
+      "result": {
+        "calls": [
+          {
+            "call": 1,
+            "detail": "window 3100 of pid 91150",
+            "line": 1,
+            "ms": 16,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 2,
+            "detail": "on [28] AXButton \"Preview folder: Preview Lab\"",
+            "line": 2,
+            "ms": 1163,
+            "ok": true,
+            "op": "click"
+          },
+          {
+            "call": 3,
+            "detail": "Found 2 window(s).",
+            "line": 3,
+            "ms": 1,
+            "ok": true,
+            "op": "list_windows"
+          },
+          {
+            "call": 4,
+            "detail": "window 3156 of pid 91150",
+            "line": 5,
+            "ms": 1,
+            "ok": true,
+            "op": "get_app"
+          },
+          {
+            "call": 5,
+            "detail": "{\"observed\":\"[4] AXButton \\\"Preview pin: Custom Alpha Card\\\"\",\"ok\":true,\"waited_ms\":159}",
+            "line": 6,
+            "ms": 159,
+            "ok": true,
+            "op": "wait_for"
+          },
+          {
+            "call": 6,
+            "detail": "Pressed cmd+q on pid 91150 (delivery_mode:foreground). Read the window before sending it again.",
+            "line": 7,
+            "ms": 319,
+            "ok": true,
+            "op": "hotkey"
+          },
+          {
+            "call": 7,
+            "detail": "Found 0 window(s).",
+            "line": 9,
+            "ms": 3,
+            "ok": true,
+            "op": "list_windows"
+          }
+        ],
+        "console": [],
+        "console_truncated": false,
+        "driver_calls": 7,
+        "elapsed_ms": 2373,
+        "max_calls": 12,
+        "ok": true,
+        "value": {
+          "check": "QUIT_WITH_LIVE_FOLDER_POPUP_PASS",
+          "pass": true
+        }
+      }
+    }
+  ],
+  "cleanup": {
+    "windowsRemaining": 0,
+    "quoteProfileExit": "Normal",
+    "folderProfileExit": "Normal",
+    "folderPeerProfileExit": "Normal"
+  },
+  "limits": [
+    "macOS arm64 only",
+    "Live-popup Space mutation and large-registry timing are not measured in this pass"
+  ]
+}

@@ -1,0 +1,291 @@
+name: Release the desktop browser
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Release {0} (build {1})', inputs.tag, inputs.build) || format('Tag {0}', github.ref_name) }}
+# One run builds every desktop platform and makes the draft release once (docs/releases.md):
+#
+#   source        checks the tag, the platforms and the build number before anything is built
+#   macos, windows, linux
+#                 build on GitHub-hosted runners (release-<platform>.yml, release-chromium.yml), then sign and stage
+#                 each platform's installer as an artifact of this run
+#   installers    puts the staged installers together into the one release-installers artifact, and refuses unless
+#                 every requested platform succeeded: a release is never made with only the platforms that were ready
+#   signatures    checks each installer's signature on its own platform (tools/release/verify.py)
+#   draft         creates the draft GitHub Release from release-installers, once; the owner reviews and publishes it
+#
+# Dispatch it from the tag ("Use workflow from: desktop-vX.Y.Z"), so every job builds the tag's commit, which must be on
+# main. Pushing a desktop-v* tag starts nothing: the release is only ever dispatched. New releases are made under desktop-v*
+# only; the first release was made under the old name browser-v0.1.0, which stays published and still counts as the last
+# release when the build number and the one-draft rule are checked (tools/release/tags.py).
+#
+# To retry after a failure, use "Re-run failed jobs" on this run: it reruns only what failed (and what depends on
+# it), reuses the platforms that already built, and builds the same commit by construction. A new dispatch rebuilds
+# every platform from the start.
+#
+# The platform workflows can also be run on their own: that makes an unsigned test build of a branch, never a release.
+# ios-v* tags start release-ios.yml (the iPhone app, to TestFlight), not this workflow. android-v* and hub-v* tags belong to
+# other products that are not built yet; pushing one runs a job that only says nothing is built here.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The stable desktop tag, desktop-vMAJOR.MINOR.PATCH. Choose the same tag under "Use workflow from".
+        required: true
+        type: string
+      build:
+        description: The build number for the update manifests, higher than the last release's
+        required: true
+        type: string
+      platforms:
+        description: Platforms to build, comma-separated. The draft is made only when every one of them succeeds.
+        default: macos,windows,linux
+        type: string
+      draft:
+        description: Create the draft GitHub Release (off builds, signs and verifies only)
+        default: true
+        type: boolean
+      first_release:
+        description: The first macOS release. There is no published update manifest for the build number to be higher than.
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'android-v*'
+      - 'hub-v*'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('desktop-release-{0}', inputs.tag) || format('release-tag-{0}', github.ref) }}
+  cancel-in-progress: false
+jobs:
+  source:
+    name: Check the tag and inputs
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+      build: ${{ steps.source.outputs.build }}
+      platforms: ${{ steps.source.outputs.platforms }}
+      macos: ${{ steps.source.outputs.macos }}
+      windows: ${{ steps.source.outputs.windows }}
+      linux: ${{ steps.source.outputs.linux }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: source
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PLATFORMS: ${{ inputs.platforms }}
+          BUILD_NUMBER: ${{ inputs.build }}
+        run: python3 tools/release/source.py
+
+  macos:
+    name: macOS
+    needs: source
+    if: needs.source.outputs.macos == 'true'
+    uses: ./.github/workflows/release-macos.yml
+    # Without this the called workflow's signing job (environment browser-release) receives no secret; no other
+    # job of it reads one.
+    secrets: inherit
+    with:
+      tag: ${{ inputs.tag }}
+      commit: ${{ needs.source.outputs.commit }}
+      version: ${{ needs.source.outputs.version }}
+      build: ${{ needs.source.outputs.build }}
+      first_release: ${{ inputs.first_release }}
+
+  windows:
+    name: Windows
+    needs: source
+    if: needs.source.outputs.windows == 'true'
+    uses: ./.github/workflows/release-windows.yml
+    # Without this the called workflow's signing job (environment browser-release) receives no secret; no other
+    # job of it reads one.
+    secrets: inherit
+    with:
+      tag: ${{ inputs.tag }}
+      commit: ${{ needs.source.outputs.commit }}
+      version: ${{ needs.source.outputs.version }}
+      build: ${{ needs.source.outputs.build }}
+
+  linux:
+    name: Linux
+    needs: source
+    if: needs.source.outputs.linux == 'true'
+    uses: ./.github/workflows/release-linux.yml
+    # Without this the called workflow's signing job (environment browser-release) receives no secret; no other
+    # job of it reads one.
+    secrets: inherit
+    with:
+      tag: ${{ inputs.tag }}
+      commit: ${{ needs.source.outputs.commit }}
+      version: ${{ needs.source.outputs.version }}
+      build: ${{ needs.source.outputs.build }}
+
+  installers:
+    name: Put the release together
+    needs: [source, macos, windows, linux]
+    # Runs even when a platform failed, to say which one; it then fails, and nothing after it runs.
+    if: ${{ !cancelled() && needs.source.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every requested platform succeeded
+        env:
+          WANT_MACOS: ${{ needs.source.outputs.macos }}
+          WANT_WINDOWS: ${{ needs.source.outputs.windows }}
+          WANT_LINUX: ${{ needs.source.outputs.linux }}
+          MACOS: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          LINUX: ${{ needs.linux.result }}
+        run: |
+          failed=0
+          for platform in MACOS WINDOWS LINUX; do
+            want="WANT_$platform"
+            if [[ "${!want}" == true && "${!platform}" != success ]]; then
+              echo "::error::$platform did not succeed (${!platform}); no release is made without it."
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: installer-*
+          path: release-input
+          merge-multiple: true
+      - env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          python3 tools/release/assemble.py merge --dir release-input --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" \
+            --platforms "$PLATFORMS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-installers
+          path: release-input
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
+
+  signatures:
+    name: Verify (${{ matrix.platform }})
+    needs: [source, installers]
+    # A platform that was not requested is a skipped job, and GitHub skips every job below a skipped one, however far down,
+    # unless the job's condition calls a status function (here `!cancelled()`), which replaces the implicit `success()`; a
+    # plain condition such as `inputs.draft` does not. So this job and the draft say outright what they wait for.
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.installers.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.source.outputs.platforms) }}
+    runs-on: ${{ matrix.platform == 'macos' && 'macos-latest' || matrix.platform == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-installers
+          path: release-input
+      # macOS installers ship with a signed update manifest (<installer>.update.json). verify.py --platform macos checks
+      # its Ed25519 signature against release/update-signing-keys.json; this fails early without an Ed25519 backend.
+      - if: matrix.platform == 'macos'
+        name: Check the Ed25519 backend for update manifests
+        run: python3 tools/release/update_manifest.py backend
+      # The build number must be above the last published release's (an expired manifest still counts).
+      - if: matrix.platform == 'macos'
+        name: Fetch the last release's update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
+          BUILD_NUMBER: ${{ needs.source.outputs.build }}
+        run: |
+          flags=()
+          if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
+          python3 tools/release/previous_manifest.py --target macos-arm64 --build "$BUILD_NUMBER" \
+            --output "$RUNNER_TEMP/previous.update.json" "${flags[@]}"
+      - env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$TARGET_PLATFORM" == macos ]]; then
+            flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json")
+            if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
+          fi
+          python tools/release/verify.py release-input --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" \
+            --platform "$TARGET_PLATFORM" "${flags[@]}"
+
+  draft:
+    name: Create the draft release
+    needs: [source, signatures]
+    if: ${{ !cancelled() && inputs.draft && needs.source.result == 'success' && needs.signatures.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: browser-release
+    # One draft at a time across runs and tags: publish.py checks the build number against the drafts that exist, so
+    # that check and the creation of a draft must not interleave with another run's (docs/releases.md). A run that
+    # finds one waiting ahead of it replaces the older waiter; a cancelled job is re-run with "Re-run failed jobs".
+    concurrency:
+      group: browser-release-draft
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-installers
+          path: release-input
+      # publish.py checks the update manifests again and uploads them with the installers.
+      - name: Check the Ed25519 backend for update manifests
+        run: python3 tools/release/update_manifest.py backend
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+        run: python3 tools/release/publish.py
+
+  # Reserved tag families (ios-v* has its own workflow, release-ios.yml). Each job only says that nothing is built or released here.
+  android:
+    name: android-v* tag (not built here)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Not built here
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "Tag $TAG is in the android-v* family (Crescent Mobile for Android, a Chromium build)."
+          echo "Nothing is built or released from this workflow. A tag in this family does not change the desktop download."
+  hub:
+    name: hub-v* tag (not built here)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/hub-v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Not built here
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "Tag $TAG is in the hub-v* family (the personal Hub, planned)."
+          echo "Nothing is built or released from this workflow yet. A tag in this family does not change the desktop download."

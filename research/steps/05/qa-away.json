@@ -1,0 +1,89 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012eb",
+      "diff_counts": {
+        "added": 4,
+        "changed": 2,
+        "removed": 4
+      },
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027c0"
+      ],
+      "pid": 5132,
+      "returned_element_count": 46,
+      "screenshot_file_path": "<repo>/research/steps/05/qa-away.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027bd",
+      "since_status": "diff",
+      "snapshot_id": "s000027c1",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_diff": "since s000027bd: 4 added, 2 changed, 4 removed. Use element_tokens s000027c1:N for + and ~ rows and unchanged rows; - ids are from s000027bd.\n+ [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Navigated page\"\n+ [12] AXHeading \"Navigated page\"\n+ [25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" [actions=[press]]\n~ [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/away\" [actions=[press]]\n- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n- [9] AXWebArea \"Saved starting page\"\n- [11] AXHeading \"Saved starting page\"\n- [24] AXRadioButton \"Launch notes - Pinned\" [actions=[press]]\nreindexed: [2-44] -> [3-45]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26274,
+      "window_title": "Navigated page"
+    },
+    "summary": "changed since s000027bd: 4 added, 2 changed, 4 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [24] AXRadioButton \"Launch notes - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Launch notes - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Away from saved URL - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 161
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [14] AXLink \"Navigate away from saved page\".",
+      "ok": true,
+      "target": {
+        "element": "[14] AXLink \"Navigate away from saved page\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

@@ -1,0 +1,23 @@
+{
+  "time": "2026-11-10T15:33:07.324Z",
+  "tabs": [
+    {
+      "id": 1939674758,
+      "url": "http://127.0.0.1:56845/saved",
+      "title": "Saved starting page",
+      "pinned": true,
+      "active": false,
+      "discarded": true,
+      "splitViewId": -1
+    },
+    {
+      "id": 1939674764,
+      "url": "chrome://newtab/",
+      "title": "New Tab",
+      "pinned": false,
+      "active": true,
+      "discarded": false,
+      "splitViewId": -1
+    }
+  ]
+}

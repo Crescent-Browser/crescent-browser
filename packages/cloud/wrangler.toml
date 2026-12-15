@@ -1,0 +1,51 @@
+name = "crescent-sync"
+account_id = "5975a9db83099549c9d31ca7b4acf474"
+main = "worker/index.mjs"
+compatibility_date = "2026-07-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+SYNC_ORIGIN = "https://sync.crescentbrowser.com"
+
+[[routes]]
+pattern = "sync.crescentbrowser.com"
+custom_domain = true
+
+[[durable_objects.bindings]]
+name = "VAULTS"
+class_name = "HostedVault"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HostedVault"]
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "crescent-sync"
+
+[env.dev]
+name = "crescent-sync-dev"
+account_id = "5975a9db83099549c9d31ca7b4acf474"
+workers_dev = false
+preview_urls = false
+
+[env.dev.vars]
+SYNC_ORIGIN = "https://sync-dev.crescentbrowser.com"
+
+[[env.dev.routes]]
+pattern = "sync-dev.crescentbrowser.com"
+custom_domain = true
+
+[[env.dev.durable_objects.bindings]]
+name = "VAULTS"
+class_name = "HostedVault"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["HostedVault"]
+
+[[env.dev.r2_buckets]]
+binding = "FILES"
+bucket_name = "crescent-sync-dev"

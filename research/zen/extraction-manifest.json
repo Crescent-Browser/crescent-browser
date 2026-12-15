@@ -1,0 +1,68 @@
+{
+  "date": "2026-11-10",
+  "release": "1.24.1b",
+  "platform": "linux-aarch64",
+  "archive_sha256": "442fac5b5f27ecff454a50966e9780d735240190a68036cdb4624bc1e7773784",
+  "members": [
+    {
+      "path": "modules/zen/ZenSessionManager.sys.mjs",
+      "sha256": "440ba5d7d488cbf451394b776f710532eafbea5a2cbfbe20786ae457eec7469d",
+      "bytes": 37871
+    },
+    {
+      "path": "modules/zen/ZenSpace.mjs",
+      "sha256": "6c0e1ee1199174885f4747034bc32d425fb00a1b608a42ed48abf1bd083d5e30",
+      "bytes": 23466
+    },
+    {
+      "path": "modules/zen/ZenSpaceManager.mjs",
+      "sha256": "ec78afe95f081d3a357b75e2949b5991fc1ccf556dd93f3d028e13c4469d0a75",
+      "bytes": 119124
+    },
+    {
+      "path": "modules/zen/ZenSpacesSync.sys.mjs",
+      "sha256": "578eefeb166b616d84d238507d88cc0b1e5781ba5b1f4eec7a074c5c2cf3e20a",
+      "bytes": 4878
+    },
+    {
+      "path": "modules/zen/ZenSpacesSyncApplier.sys.mjs",
+      "sha256": "d6ee034baf01ed23114daefa263ec75d82033b5e72be7f423f87056cf14f2cc9",
+      "bytes": 30599
+    },
+    {
+      "path": "modules/zen/ZenSpacesSyncModel.sys.mjs",
+      "sha256": "955061ae2ddb97fe7b7989a4f6447ead1d9858468562cfd92d725728cd1d4769",
+      "bytes": 25453
+    },
+    {
+      "path": "modules/zen/ZenProfileMigrators.sys.mjs",
+      "sha256": "493f2b46f4dc00567c4d448ea74a516b6108fb82c7d70ae988a91929539fb456",
+      "bytes": 6326
+    },
+    {
+      "path": "modules/zen/ZenMigrationUtils.sys.mjs",
+      "sha256": "dc241912f56add0babbede45083938e2cd108cb0d0e8da1f87f91a44a0f28b7d",
+      "bytes": 21908
+    },
+    {
+      "path": "chrome/browser/content/browser/zen-components/ZenPinnedTabManager.mjs",
+      "sha256": "a7c370c01bd9e620f4038a54363c732fa94dbaf8f4065c24c2285e5f276840ec",
+      "bytes": 38597
+    },
+    {
+      "path": "chrome/browser/content/browser/zen-components/ZenSessionStore.mjs",
+      "sha256": "b6c66f7c30aa106f352d0ece1aed9bab73e96550e7d01dd7c340f8185c1c1d38",
+      "bytes": 1696
+    },
+    {
+      "path": "chrome/browser/content/browser/zen-components/ZenSpaceBookmarksStorage.js",
+      "sha256": "9aa4951df6ef7382864f5e0e3be08f70fd7365d624c6536858768f80c47b95ed",
+      "bytes": 8229
+    },
+    {
+      "path": "chrome/browser/content/browser/zen-components/ZenViewSplitter.mjs",
+      "sha256": "497e2f2aca4ab779fbb8a6c5d2cbcf1cd2d952d8a27ac4bc01aae4a87b3d9f69",
+      "bytes": 82328
+    }
+  ]
+}

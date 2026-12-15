@@ -1,0 +1,24 @@
+{
+  "pass": true,
+  "checks": [
+    "MV3 service worker",
+    "native two-pane split",
+    "content scripts in both panes",
+    "scripting API",
+    "extension storage",
+    "tab navigation in split"
+  ],
+  "app": "<repo>/.cache/chrome-for-testing/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "dataDirectory": "<repo>/.cache/chromium-runtime-zfNTzx",
+  "date": "2026-11-10T13:11:01.910Z",
+  "role": "Upstream reference control; not Crescent or the locally compiled browser",
+  "version": "157.0.8103.50",
+  "archiveURL": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/mac-arm64/chrome-mac-arm64.zip",
+  "archiveSHA256": "aceb0578a1cc3631358b164dbbef04bf8936f96c690fb78c3ac25b7655e795e8",
+  "limitations": [
+    "One patch behind pinned Chromium 157.0.8103.51",
+    "Selected MV3/two-pane APIs only; no Store installation or four-pane proof",
+    "Mock keychain; no production OS credential-storage test",
+    "Upstream test artifact has linker/ad-hoc signatures without a sealed resource bundle; not a distribution signing test"
+  ]
+}

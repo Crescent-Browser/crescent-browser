@@ -1,0 +1,222 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Command-bar ranking for Crescent rows; synthetic data only, no browser UI.
+#include <iostream>
+
+#include "crescent/command_bar_scope.h"
+#include <vector>
+
+#include "base/at_exit.h"
+#include "base/check.h"
+#include "base/check_op.h"
+#include "base/i18n/icu_util.h"
+#include "crescent/command_bar_rank.h"
+#include "url/gurl.h"
+
+int main() {
+  base::AtExitManager at_exit;
+  CHECK(base::i18n::InitializeICU());
+  using namespace crescent;
+
+  // Query folding: case-insensitive and trimmed.
+  CHECK(CommandBarFold(u"  GitHub ") == u"github");
+  CHECK(CommandBarURLText(GURL("https://www.example.com/")) == u"example.com");
+  CHECK(CommandBarURLText(GURL("https://Docs.Example.com/a/B")) == u"docs.example.com/a/b");
+
+  // Name start > word start > substring; single characters never substring.
+  CHECK_EQ(CommandBarLabelScore(u"git", u"GitHub Issues", 3, 2, 1), 3);
+  CHECK_EQ(CommandBarLabelScore(u"iss", u"GitHub Issues", 3, 2, 1), 2);
+  CHECK_EQ(CommandBarLabelScore(u"hub", u"GitHub Issues", 3, 2, 1), 1);
+  CHECK_EQ(CommandBarLabelScore(u"h", u"GitHub Issues", 3, 2, 1), 0);
+  CHECK_EQ(CommandBarLabelScore(u"i", u"GitHub Issues", 3, 2, 1), 2);
+  CHECK_EQ(CommandBarLabelScore(u"", u"GitHub", 3, 2, 1), 0);
+  CHECK_EQ(CommandBarLabelScore(u"zz", u"GitHub", 3, 2, 1), 0);
+
+  // Pins match the visible name and the saved URL (stashed pins have no
+  // committed URL); the best of the two wins.
+  const GURL saved("https://www.example.com/inbox");
+  CHECK_EQ(CommandBarPageScore(u"mail", u"Mail", saved), kCommandBarNameStartScore);
+  CHECK_EQ(CommandBarPageScore(u"exam", u"Mail", saved), kCommandBarHostStartScore);
+  CHECK_EQ(CommandBarPageScore(u"inbox", u"Mail", saved), kCommandBarURLSubstringScore);
+  CHECK_EQ(CommandBarPageScore(u"in", u"Mail", saved), 0);
+  CHECK_EQ(CommandBarPageScore(u"www", u"Mail", saved), 0);  // www. is ignored.
+  CHECK_EQ(CommandBarPageScore(u"mail", u"Mail", GURL()), kCommandBarNameStartScore);
+
+  // Actions only match typed text at a word start or through an alias.
+  CHECK_EQ(CommandBarActionScore(u"", u"Add Right Split", {u"split right"}), 0);
+  CHECK_EQ(CommandBarActionScore(u"add", u"Add Right Split", {u"split right"}),
+           kCommandBarActionPrefixScore);
+  CHECK_EQ(CommandBarActionScore(u"add right split", u"Add Right Split", {u"split right"}),
+           kCommandBarNameStartScore);
+  CHECK_LT(CommandBarActionScore(u"clea", u"Clear Today", {}), 1300);
+  CHECK_EQ(CommandBarActionScore(u"split", u"Add Right Split", {u"split right"}),
+           kCommandBarActionWordScore);
+  CHECK_EQ(CommandBarActionScore(u"split r", u"Add Right Split", {u"split right"}),
+           kCommandBarAliasScore);
+  CHECK_EQ(CommandBarActionScore(u"settings", u"Settings", {u"preferences"}),
+           kCommandBarNameStartScore);
+  CHECK_EQ(CommandBarActionScore(u"pref", u"Settings", {u"preferences"}),
+           kCommandBarAliasScore);
+  CHECK_EQ(CommandBarActionScore(u"x", u"Settings", {u"preferences"}), 0);
+  // Empty aliases never match (regression: "".starts_with matched anything).
+  CHECK_EQ(CommandBarActionScore(u"zzz", u"Settings", {u"", u""}), 0);
+
+  // Merge order: higher first, stable on ties, limited.
+  const std::vector<int> scores = {1300, 1400, 1300, 900, 1400};
+  CHECK((CommandBarMergeOrder(scores, 8) == std::vector<size_t>{1, 4, 0, 2, 3}));
+  CHECK((CommandBarMergeOrder(scores, 2) == std::vector<size_t>{1, 4}));
+  CHECK(CommandBarMergeOrder({}, 8).empty());
+
+  // Where an opened page goes (Navigate and the entries of commands.jsonc share it): only the default destination uses the bar's target tab.
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kDefault, false, true) == CommandBarOpenPlace::kNewForegroundTab);  // Cmd+T
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kDefault, true, true) == CommandBarOpenPlace::kTargetTab);          // blank window, Cmd+L
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kDefault, true, false) == CommandBarOpenPlace::kNewForegroundTab);   // the target is gone
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kBackgroundTab, true, true) == CommandBarOpenPlace::kBackgroundTab);
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kNewTab, true, true) == CommandBarOpenPlace::kNewForegroundTab);
+  CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kSplitView, true, true) == CommandBarOpenPlace::kSplitView);
+
+  std::cout << "COMMAND_BAR_RANKING_PASS\n";
+
+  // Catalog commands also match by the initials of their name.
+  CHECK(CommandBarInitials(u"Show / Hide Sidebar") == u"shs");
+  CHECK(CommandBarInitials(u"Switch to Split Pane 2") == u"stsp2");
+  CHECK(CommandBarInitials(u"Copy URL as Markdown") == u"cuam");
+  CHECK_EQ(CommandBarActionScore(u"shs", u"Show / Hide Sidebar", {}), kCommandBarActionWordScore);
+  CHECK_EQ(CommandBarActionScore(u"cua", u"Copy URL as Markdown", {}), kCommandBarActionWordScore);
+  CHECK_EQ(CommandBarActionScore(u"s", u"Show / Hide Sidebar", {}), kCommandBarActionPrefixScore);
+  CHECK_EQ(CommandBarActionScore(u"h", u"Show / Hide Sidebar", {}), kCommandBarActionWordScore);
+  CHECK_EQ(CommandBarActionScore(u"xq", u"Show / Hide Sidebar", {}), 0);
+  CHECK_LT(CommandBarActionScore(u"fip", u"Find in Page", {}), 1300);
+  // Spaces and folders: matched by name, always below the verbatim search.
+  CHECK_EQ(CommandBarPlaceScore(u"work", u"Work"), kCommandBarActionPrefixScore);
+  CHECK_EQ(CommandBarPlaceScore(u"proj", u"Side Projects"), kCommandBarActionWordScore);
+  CHECK_EQ(CommandBarPlaceScore(u"oje", u"Side Projects"), kCommandBarURLSubstringScore);
+  CHECK_EQ(CommandBarPlaceScore(u"oj", u"Side Projects"), 0);
+  CHECK_EQ(CommandBarPlaceScore(u"", u"Work"), 0);
+  CHECK_LT(CommandBarPlaceScore(u"work", u"Work"), 1300);
+  // A matching command keeps a row even when suggestions outscore it.
+  {
+    const std::vector<int> mixed = {1300, 1290, 1280, 1270, 1150, 1240};
+    CHECK((CommandBarMergeOrderKeeping(mixed, 3, {4}) == std::vector<size_t>{0, 1, 4}));
+    CHECK((CommandBarMergeOrderKeeping(mixed, 3, {4, 5}) == std::vector<size_t>{0, 5, 4}));
+    CHECK((CommandBarMergeOrderKeeping(mixed, 8, {4}) == CommandBarMergeOrder(mixed, 8)));
+    CHECK((CommandBarMergeOrderKeeping(mixed, 3, {}) == CommandBarMergeOrder(mixed, 3)));
+    CHECK((CommandBarMergeOrderKeeping(mixed, 3, {99}) == CommandBarMergeOrder(mixed, 3)));
+  }
+  std::cout << "COMMAND_BAR_CATALOG_MATCH_PASS\n";
+
+  using D = CommandBarDestination;
+  CHECK(CommandBarDestinationFor(false, false, false) == D::kDefault);
+  CHECK(CommandBarDestinationFor(true, false, false) == D::kBackgroundTab);
+  CHECK(CommandBarDestinationFor(true, true, false) == D::kNewTab);
+  CHECK(CommandBarDestinationFor(false, true, false) == D::kSplitView);
+  // Option (or Control on macOS) promises nothing: no Quick Window.
+  CHECK(CommandBarDestinationFor(false, false, true) == D::kDefault);
+  CHECK(CommandBarDestinationFor(true, true, true) == D::kDefault);
+  CHECK(CommandBarDestinationHint(D::kDefault).empty());
+  CHECK(CommandBarDestinationHint(D::kSplitView) == u"Open in Split View");
+  std::cout << "COMMAND_BAR_DESTINATION_PASS\n";
+
+  // Keyword search (command_bar_scope.h).
+  {
+    using crescent::SplitKeywordText;
+    const auto yt = SplitKeywordText(u"yt cats and dogs");
+    CHECK(yt.word == u"yt" && yt.rest == u"cats and dogs" && yt.spaced);
+    const auto bare = SplitKeywordText(u"@tabs");
+    CHECK(bare.word == u"@tabs" && bare.rest.empty() && !bare.spaced);
+    CHECK(SplitKeywordText(u" yt").word.empty() && SplitKeywordText(u"").word.empty());
+    CHECK(SplitKeywordText(u"yt ").spaced && SplitKeywordText(u"yt ").rest.empty());
+    // The ideographic space ends a keyword too (full-width input).
+    const auto wide = SplitKeywordText(u"yt\u3000cats");
+    CHECK(wide.word == u"yt" && wide.spaced && wide.rest == u"cats");
+    CHECK(SplitKeywordText(u"\u3000yt").word.empty());
+    CHECK(crescent::IsKeywordSpace(u' ') && crescent::IsKeywordSpace(u'\u3000') &&
+          !crescent::IsKeywordSpace(u'\t') && !crescent::IsKeywordSpace(u'\u00a0'));
+    CHECK(crescent::BarScopeLabel(crescent::BarScope::kEngine, u"YouTube") == u"Search YouTube");
+    CHECK(crescent::BarScopeLabel(crescent::BarScope::kSpaces, u"") == u"Spaces");
+    using crescent::WithoutAiOverviews;
+    using crescent::WithSafeSearch;
+    auto spec = [](const char* url) { return WithoutAiOverviews(GURL(url)).spec(); };
+    CHECK(spec("https://www.google.com/search?q=cats") == "https://www.google.com/search?q=cats&udm=14");
+    CHECK(spec("https://www.google.co.uk/search?q=a&hl=en") == "https://www.google.co.uk/search?q=a&hl=en&udm=14");
+    CHECK(spec("https://google.de/search?q=a") == "https://google.de/search?q=a&udm=14");
+    CHECK(spec("https://www.google.com.au/search?q=a") == "https://www.google.com.au/search?q=a&udm=14");
+    // Left alone: a kind already chosen, no query, not a search, not Google.
+    CHECK(spec("https://www.google.com/search?q=cats&udm=2") == "https://www.google.com/search?q=cats&udm=2");
+    CHECK(spec("https://www.google.com/search?tbm=isch") == "https://www.google.com/search?tbm=isch");
+    CHECK(spec("https://www.google.com/search?q=cats&tbm=isch") == "https://www.google.com/search?q=cats&tbm=isch");
+    CHECK(spec("https://www.google.com/maps?q=cats") == "https://www.google.com/maps?q=cats");
+    CHECK(spec("https://google.example.com/search?q=a") == "https://google.example.com/search?q=a");
+    CHECK(spec("https://notgoogle.com/search?q=a") == "https://notgoogle.com/search?q=a");
+    CHECK(spec("https://www.google.evil.co.uk/search?q=a") == "https://www.google.evil.co.uk/search?q=a");
+    using crescent::WithoutOtherEnginesAi;
+    auto others = [](const char* url) { return WithoutOtherEnginesAi(GURL(url)).spec(); };
+    // DuckDuckGo: its no-AI site, the same search with every AI feature off.
+    CHECK(others("https://duckduckgo.com/?q=cats") == "https://noai.duckduckgo.com/?q=cats");
+    CHECK(others("https://www.duckduckgo.com/?q=cats&t=h_&ia=web") == "https://noai.duckduckgo.com/?q=cats&t=h_&ia=web");
+    CHECK(others("https://DuckDuckGo.com/?q=a%20b&kp=1") == "https://noai.duckduckgo.com/?q=a%20b&kp=1");
+    // Left alone there: already the no-AI site, the AI chat, no query, another page of the site, look-alikes.
+    CHECK(others("https://noai.duckduckgo.com/?q=cats") == "https://noai.duckduckgo.com/?q=cats");
+    CHECK(others("https://duckduckgo.com/?q=cats&ia=chat") == "https://duckduckgo.com/?q=cats&ia=chat");
+    CHECK(others("https://duckduckgo.com/?q=cats&duckai=1") == "https://duckduckgo.com/?q=cats&duckai=1");
+    CHECK(others("https://duckduckgo.com/") == "https://duckduckgo.com/");
+    CHECK(others("https://duckduckgo.com/html?q=cats") == "https://duckduckgo.com/html?q=cats");
+    CHECK(others("https://html.duckduckgo.com/html?q=cats") == "https://html.duckduckgo.com/html?q=cats");
+    CHECK(others("https://notduckduckgo.com/?q=cats") == "https://notduckduckgo.com/?q=cats");
+    CHECK(others("https://duckduckgo.com.evil.example/?q=cats") == "https://duckduckgo.com.evil.example/?q=cats");
+    CHECK(others("https://evil.example/duckduckgo.com/?q=cats") == "https://evil.example/duckduckgo.com/?q=cats");
+    CHECK(others("ftp://duckduckgo.com/?q=cats") == "ftp://duckduckgo.com/?q=cats");
+    // Brave Search: summary=0, unless the page already says.
+    CHECK(others("https://search.brave.com/search?q=cats") == "https://search.brave.com/search?q=cats&summary=0");
+    CHECK(others("https://search.brave.com/search?q=cats&source=web") == "https://search.brave.com/search?q=cats&source=web&summary=0");
+    CHECK(others("https://search.brave.com/search?q=cats&summary=1") == "https://search.brave.com/search?q=cats&summary=1");
+    CHECK(others("https://search.brave.com/images?q=cats") == "https://search.brave.com/images?q=cats");
+    CHECK(others("https://search.brave.com/search") == "https://search.brave.com/search");
+    CHECK(others("https://brave.com/search?q=cats") == "https://brave.com/search?q=cats");
+    CHECK(others("https://search.brave.com.evil.example/search?q=cats") == "https://search.brave.com.evil.example/search?q=cats");
+    // Bing has no switch in its address that Crescent can use; its pages are left as they are.
+    CHECK(others("https://www.bing.com/search?q=cats") == "https://www.bing.com/search?q=cats");
+    // An encoded selector counts the same: the engine reads "ia=%63hat" as chat.
+    CHECK(others("https://duckduckgo.com/?q=cats&ia=%63hat") == "https://duckduckgo.com/?q=cats&ia=%63hat");
+    CHECK(others("https://duckduckgo.com/?q=cats&ia=CHAT") == "https://duckduckgo.com/?q=cats&ia=CHAT");
+    CHECK(others("https://duckduckgo.com/?q=cats&%64uckai=1") == "https://duckduckgo.com/?q=cats&%64uckai=1");
+    CHECK(others("https://duckduckgo.com/?%71=cats") == "https://noai.duckduckgo.com/?%71=cats");  // "%71" is "q"
+    CHECK(others("https://duckduckgo.com/?q=cats&ia=web%63hat") == "https://noai.duckduckgo.com/?q=cats&ia=web%63hat");
+    // The Google rule leaves these engines alone, and this one leaves Google alone.
+    CHECK(spec("https://duckduckgo.com/?q=cats") == "https://duckduckgo.com/?q=cats");
+    CHECK(spec("https://search.brave.com/search?q=cats") == "https://search.brave.com/search?q=cats");
+    CHECK(others("https://www.google.com/search?q=cats") == "https://www.google.com/search?q=cats");
+    CHECK(crescent::QueryValue("a=1&ia=chat&b", "ia") == "chat" && crescent::QueryValue("ia", "ia").empty() &&
+          crescent::QueryValue("a=1", "ia").empty() && crescent::QueryValue("xia=chat", "ia").empty());
+    // SafeSearch still reaches DuckDuckGo's no-AI site (the order is no-AI first, then SafeSearch).
+    CHECK(WithSafeSearch(WithoutOtherEnginesAi(GURL("https://duckduckgo.com/?q=cats"))).spec() ==
+          "https://noai.duckduckgo.com/?q=cats&kp=1");
+    // SafeSearch: Google, Bing and DuckDuckGo get their parameter once; others and look-alikes are left alone.
+    auto safe = [](const char* url) { return WithSafeSearch(GURL(url)).spec(); };
+    CHECK(safe("https://www.google.com/search?q=cats") == "https://www.google.com/search?q=cats&safe=active");
+    CHECK(safe("https://www.google.co.uk/search?q=a&udm=14") == "https://www.google.co.uk/search?q=a&udm=14&safe=active");
+    CHECK(safe("https://www.bing.com/search?q=cats") == "https://www.bing.com/search?q=cats&adlt=strict");
+    CHECK(safe("https://bing.com/search?q=a&form=x") == "https://bing.com/search?q=a&form=x&adlt=strict");
+    CHECK(safe("https://duckduckgo.com/?q=cats") == "https://duckduckgo.com/?q=cats&kp=1");
+    CHECK(safe("https://www.duckduckgo.com/?q=cats&ia=web") == "https://www.duckduckgo.com/?q=cats&ia=web&kp=1");
+    // The page already says: the person's choice stands.
+    CHECK(safe("https://www.google.com/search?q=cats&safe=off") == "https://www.google.com/search?q=cats&safe=off");
+    CHECK(safe("https://www.bing.com/search?q=cats&adlt=off") == "https://www.bing.com/search?q=cats&adlt=off");
+    CHECK(safe("https://duckduckgo.com/?q=cats&kp=-2") == "https://duckduckgo.com/?q=cats&kp=-2");
+    // Not a results page, no query, another engine, or a look-alike host.
+    CHECK(safe("https://www.google.com/maps?q=cats") == "https://www.google.com/maps?q=cats");
+    CHECK(safe("https://www.google.com/search?hl=en") == "https://www.google.com/search?hl=en");
+    CHECK(safe("https://www.bing.com/images?q=cats") == "https://www.bing.com/images?q=cats");
+    CHECK(safe("https://duckduckgo.com/html?q=cats") == "https://duckduckgo.com/html?q=cats");
+    CHECK(safe("https://search.brave.com/search?q=cats") == "https://search.brave.com/search?q=cats");
+    CHECK(safe("https://bing.com.evil.example/search?q=a") == "https://bing.com.evil.example/search?q=a");
+    CHECK(safe("https://notduckduckgo.com/?q=a") == "https://notduckduckgo.com/?q=a");
+    CHECK(safe("https://www.google.evil.co.uk/search?q=a") == "https://www.google.evil.co.uk/search?q=a");
+    CHECK(safe("ftp://www.bing.com/search?q=a") == "ftp://www.bing.com/search?q=a");
+    // A parameter whose name merely contains ours doesn't count as ours.
+    CHECK(safe("https://www.google.com/search?q=a&unsafe=1") == "https://www.google.com/search?q=a&unsafe=1&safe=active");
+    CHECK(crescent::QueryHasKey("a=1&safe=off", "safe") && !crescent::QueryHasKey("a=safe&b", "safe") &&
+          !crescent::QueryHasKey("", "safe") && crescent::QueryHasKey("safe", "safe"));
+    std::cout << "COMMAND_BAR_SCOPE_PASS\n";
+  }
+  return 0;
+}

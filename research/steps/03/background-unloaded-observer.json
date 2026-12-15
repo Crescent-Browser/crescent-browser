@@ -1,0 +1,27 @@
+{
+  "pass": true,
+  "syntheticOnly": true,
+  "observation": {
+    "time": "2026-11-10T18:54:20.649Z",
+    "tabs": [
+      {
+        "id": 1061895332,
+        "url": "http://127.0.0.1:56589/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": false,
+        "discarded": true,
+        "splitViewId": -1
+      },
+      {
+        "id": 1061895333,
+        "url": "http://127.0.0.1:56589/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  }
+}

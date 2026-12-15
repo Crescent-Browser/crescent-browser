@@ -1,0 +1,118 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27138 of pid 55922",
+      "line": 1,
+      "ms": 6,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27138 of pid 55922",
+      "line": 2,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=341 snapshot_id=s00002a7d",
+      "line": null,
+      "ms": 255,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [30] AXRadioButton \"Voyager QA - Pinned\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2199,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 27138 of pid 55922",
+      "line": 4,
+      "ms": 33,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=351 snapshot_id=s00002a7f",
+      "line": null,
+      "ms": 279,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [54] AXMenuItem \"Move to Folder…\".",
+      "line": 7,
+      "ms": 1363,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 27138 of pid 55922",
+      "line": 8,
+      "ms": 259,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=46 snapshot_id=s00002a80",
+      "line": null,
+      "ms": 165,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 4565,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013eb",
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002a7f"
+      ],
+      "pid": 55922,
+      "returned_element_count": 46,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s00002a80",
+      "text": "window_id=27138 pid=55922 size=1200x1006 elements=46 snapshot_id=s00002a80\nelement_token for row [N] = s00002a80:N (row [1] is \"s00002a80:1\"); this read stops at row [44], so rows past it from a larger read are not in s00002a80\n\n- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"New saved page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"New saved page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [25] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [27] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [28] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [29] AXStaticText = \"📁 Launch Notes\"\n    - [30] AXRadioButton \"Voyager QA - Pinned\" [actions=[press]]\n    - [31] AXRadioButton \"New Tab\" [actions=[press]]\n    - [32] AXButton \"New tab\" [actions=[press]]\n    - [33] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [34] AXHeading \"Move to Folder\"\n  - [35] AXStaticText = \"Organize this saved pin.\"\n  - [36] AXStaticText = \"Folder\"\n  - [37] AXPopUpButton \"Destination Folder\" = \"Launch Notes\" [actions=[press]]\n  - [38] AXButton \"Cancel\" [actions=[press]]\n  - [39] AXButton \"Move\" [actions=[press]]\n  - [40] AXButton [actions=[press]]\n  - [41] AXButton [actions=[press]]\n  - [42] AXSheet \"Move to Folder\" [actions=[raise]]\n    - [43] AXHeading \"Move to Folder\"\n    - [44] AXStaticText = \"Organize this saved pin.\"\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (5 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nInvalidated snapshots s00002a7f: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"New saved page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"New saved page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [25] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [27] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [28] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [29] AXStaticText = \"📁 Launch Notes\"\n    - [30] AXRadioButton \"Voyager QA - Pinned\" [actions=[press]]\n    - [31] AXRadioButton \"New Tab\" [actions=[press]]\n    - [32] AXButton \"New tab\" [actions=[press]]\n    - [33] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [34] AXHeading \"Move to Folder\"\n  - [35] AXStaticText = \"Organize this saved pin.\"\n  - [36] AXStaticText = \"Folder\"\n  - [37] AXPopUpButton \"Destination Folder\" = \"Launch Notes\" [actions=[press]]\n  - [38] AXButton \"Cancel\" [actions=[press]]\n  - [39] AXButton \"Move\" [actions=[press]]\n  - [40] AXButton [actions=[press]]\n  - [41] AXButton [actions=[press]]\n  - [42] AXSheet \"Move to Folder\" [actions=[raise]]\n    - [43] AXHeading \"Move to Folder\"\n    - [44] AXStaticText = \"Organize this saved pin.\"\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (5 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (5 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 27138,
+      "window_title": "New saved page"
+    }
+  }
+}

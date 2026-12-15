@@ -1,0 +1,91 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27698 of pid 1652",
+      "line": 1,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27698 of pid 1652",
+      "line": 2,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27698 pid=1652 size=1200x1006 elements=335 snapshot_id=s00002b5d",
+      "line": null,
+      "ms": 235,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [30] AXButton \"Folder options: Launch Notes\"",
+      "line": 3,
+      "ms": 1813,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "Found 3 window(s).",
+      "line": 4,
+      "ms": 3,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 6,
+      "detail": "window 27838 of pid 1652",
+      "line": 6,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 7,
+      "detail": "window 27838 of pid 1652",
+      "line": 7,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 8,
+      "detail": "window_id=27838 pid=1652 size=126x52 elements=297 snapshot_id=s00002b61",
+      "line": null,
+      "ms": 288,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 9,
+      "detail": "Background input refused (element_outside_target_window): the addressed element could not be proven to belong to window 27838; take a fresh get_window_state snapshot and re-address it",
+      "line": 11,
+      "ms": 1059,
+      "ok": false,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 3412,
+  "error": {
+    "call": 9,
+    "code": "element_outside_target_window",
+    "kind": "exception",
+    "line": 11,
+    "message": "click failed: Background input refused (element_outside_target_window): the addressed element could not be proven to belong to window 27838; take a fresh get_window_state snapshot and re-address it",
+    "op": "click"
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

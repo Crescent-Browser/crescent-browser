@@ -1,0 +1,943 @@
+diff --git a/components/services/quarantine/quarantine_impl.cc b/components/services/quarantine/quarantine_impl.cc
+index 002a9dd2af..5ea2a6945e 100644
+--- a/components/services/quarantine/quarantine_impl.cc
++++ b/components/services/quarantine/quarantine_impl.cc
+@@ -26,10 +26,26 @@ void ReplyToCallback(scoped_refptr<base::TaskRunner> task_runner,
+ QuarantineImpl::QuarantineImpl() = default;
+ 
+ QuarantineImpl::QuarantineImpl(
+-    mojo::PendingReceiver<mojom::Quarantine> receiver)
+-    : receiver_(this, std::move(receiver)) {}
++    mojo::PendingReceiver<mojom::Quarantine> receiver,
++    scoped_refptr<base::TaskRunner> reply_runner)
++    : reply_runner_(std::move(reply_runner)), receiver_(this, std::move(receiver)) {}
+ 
+-QuarantineImpl::~QuarantineImpl() = default;
++QuarantineImpl::~QuarantineImpl() {
++  weak_factory_.InvalidateWeakPtrs();
++  // A self-owned receiver closes its binding before deleting this impl. For
++  // directly owned instances, close our binding before dropping responders.
++  receiver_.reset();
++  pending_callbacks_.clear();
++}
++
++void QuarantineImpl::CompleteQuarantineFile(uint64_t request_id,
++                                          QuarantineFileResult result) {
++  auto it = pending_callbacks_.find(request_id);
++  if (it == pending_callbacks_.end()) return;
++  auto callback = std::move(it->second);
++  pending_callbacks_.erase(it);
++  std::move(callback).Run(result);
++}
+ 
+ void QuarantineImpl::QuarantineFile(
+     const base::FilePath& full_path,
+@@ -48,14 +64,20 @@ void QuarantineImpl::QuarantineFile(
+   scoped_refptr<base::TaskRunner> task_runner =
+       base::SingleThreadTaskRunner::GetCurrentDefault();
+ #endif  // BUILDFLAG(IS_MAC)
+-  task_runner->PostTask(
++  const uint64_t request_id = next_request_id_++;
++  pending_callbacks_.emplace(request_id, std::move(callback));
++  if (!task_runner->PostTask(
+       FROM_HERE,
+       base::BindOnce(
+           &quarantine::QuarantineFile, full_path, source_url, referrer_url,
+           request_initiator, client_guid,
+           base::BindOnce(&ReplyToCallback,
+-                         base::SingleThreadTaskRunner::GetCurrentDefault(),
+-                         std::move(callback))));
++                         reply_runner_ ? reply_runner_ : base::SingleThreadTaskRunner::GetCurrentDefault(),
++                         base::BindOnce(&QuarantineImpl::CompleteQuarantineFile,
++                                        weak_factory_.GetWeakPtr(), request_id))))) {
++    // No annotation work was accepted. Report failure rather than success.
++    CompleteQuarantineFile(request_id, QuarantineFileResult::ANNOTATION_FAILED);
++  }
+ }
+ 
+ }  // namespace quarantine
+diff --git a/components/services/quarantine/quarantine_impl.h b/components/services/quarantine/quarantine_impl.h
+index b44a2112d5..7fd9a92389 100644
+--- a/components/services/quarantine/quarantine_impl.h
++++ b/components/services/quarantine/quarantine_impl.h
+@@ -6,8 +6,12 @@
+ #define COMPONENTS_SERVICES_QUARANTINE_QUARANTINE_IMPL_H_
+ 
+ #include <memory>
++#include <map>
++#include <cstdint>
++#include "base/memory/weak_ptr.h"
+ 
+ #include "build/build_config.h"
++#include "base/task/task_runner.h"
+ #include "components/services/quarantine/public/mojom/quarantine.mojom.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+ #include "mojo/public/cpp/bindings/receiver.h"
+@@ -21,7 +25,8 @@ namespace quarantine {
+ class QuarantineImpl : public mojom::Quarantine {
+  public:
+   QuarantineImpl();
+-  explicit QuarantineImpl(mojo::PendingReceiver<mojom::Quarantine> receiver);
++  explicit QuarantineImpl(mojo::PendingReceiver<mojom::Quarantine> receiver,
++                          scoped_refptr<base::TaskRunner> reply_runner = nullptr);
+ 
+   QuarantineImpl(const QuarantineImpl&) = delete;
+   QuarantineImpl& operator=(const QuarantineImpl&) = delete;
+@@ -38,12 +43,21 @@ class QuarantineImpl : public mojom::Quarantine {
+       mojom::Quarantine::QuarantineFileCallback callback) override;
+ 
+  private:
++  void CompleteQuarantineFile(uint64_t request_id, mojom::QuarantineFileResult result);
++
++  // The Mojo responder belongs to the receiver sequence, not to worker/reply
++  // tasks which may be discarded during shutdown while the pipe is still open.
++  std::map<uint64_t, mojom::Quarantine::QuarantineFileCallback> pending_callbacks_;
++  uint64_t next_request_id_ = 0;
++  // Optional injection lets tests discard/reject a queued reply deterministically.
++  scoped_refptr<base::TaskRunner> reply_runner_;
+   mojo::Receiver<mojom::Quarantine> receiver_{this};
+ 
+ #if BUILDFLAG(IS_WIN)
+   base::win::ScopedCOMInitializer com_initializer_{
+       base::win::ScopedCOMInitializer::Uninitialization::kBlockPremature};
+ #endif  // BUILDFLAG(IS_WIN)
++  base::WeakPtrFactory<QuarantineImpl> weak_factory_{this};
+ };
+ 
+ }  // namespace quarantine
+diff --git a/content/browser/media/session/media_session_browsertest.cc b/content/browser/media/session/media_session_browsertest.cc
+index 6966319c03..917e723e48 100644
+--- a/content/browser/media/session/media_session_browsertest.cc
++++ b/content/browser/media/session/media_session_browsertest.cc
+@@ -305,19 +305,28 @@ IN_PROC_BROWSER_TEST_F(MediaSessionBrowserTest, MAYBE_WebContents_Muted) {
+   MediaSession* media_session = MediaSession::Get(shell()->web_contents());
+   ASSERT_NE(nullptr, media_session);
+ 
++  // Crescent: a player that starts in a muted tab joins, so it can be paused,
++  // but the session isn't the active one.
+   StartPlaybackAndWait(shell(), "long-video");
+-  EXPECT_FALSE(media_session::test::GetMediaSessionInfoSync(media_session)
+-                   ->is_controllable);
++  EXPECT_TRUE(media_session::test::GetMediaSessionInfoSync(media_session)
++                  ->is_controllable);
++  EXPECT_TRUE(media_session::test::GetMediaSessionInfoSync(media_session)
++                  ->ignore_for_active_session);
+ 
+-  // Unmute the web contents and the player should be created.
++  // Unmuted, it is.
+   shell()->web_contents()->SetAudioMuted(false);
+   EXPECT_TRUE(media_session::test::GetMediaSessionInfoSync(media_session)
+                   ->is_controllable);
++  EXPECT_FALSE(media_session::test::GetMediaSessionInfoSync(media_session)
++                   ->ignore_for_active_session);
+ 
+-  // Now mute it again and the player should be removed.
++  // Muted again while it plays, the player stays, and the session stops being
++  // the active one.
+   shell()->web_contents()->SetAudioMuted(true);
+-  EXPECT_FALSE(media_session::test::GetMediaSessionInfoSync(media_session)
+-                   ->is_controllable);
++  EXPECT_TRUE(media_session::test::GetMediaSessionInfoSync(media_session)
++                  ->is_controllable);
++  EXPECT_TRUE(media_session::test::GetMediaSessionInfoSync(media_session)
++                  ->ignore_for_active_session);
+ }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+diff --git a/content/browser/media/session/media_session_controller.cc b/content/browser/media/session/media_session_controller.cc
+index adbbc03b96..353afc489f 100644
+--- a/content/browser/media/session/media_session_controller.cc
++++ b/content/browser/media/session/media_session_controller.cc
+@@ -288,9 +288,10 @@ bool MediaSessionController::IsMediaSessionNeeded() const {
+     return true;
+   }
+ 
+-  // We want to make sure we do not request audio focus on a muted tab as it
+-  // would break user expectations by pausing/ducking other playbacks.
+-  return has_audio_ && !web_contents_->IsAudioMuted();
++  // Crescent: a muted tab keeps its players, so the sidebar can still pause
++  // it; upstream leaves them out (see
++  // MediaSessionImpl::OnWebContentsMutedStateChanged).
++  return has_audio_;
+ }
+ 
+ bool MediaSessionController::AddOrRemovePlayer() {
+diff --git a/content/browser/media/session/media_session_controller_unittest.cc b/content/browser/media/session/media_session_controller_unittest.cc
+index 4fa25e2336..eecaf4e3c3 100644
+--- a/content/browser/media/session/media_session_controller_unittest.cc
++++ b/content/browser/media/session/media_session_controller_unittest.cc
+@@ -596,13 +596,20 @@ TEST_F(MediaSessionControllerTest, AddPlayerWhenUnmuted) {
+       /* has_audio = */ true, /* has_video = */ false,
+       media::MediaContentType::kPersistent);
+   ASSERT_TRUE(controller_->OnPlaybackStarted());
+-  ASSERT_FALSE(media_session()->IsActive());
++  // Crescent: the muted tab's player joins, but not as the active session.
++  ASSERT_TRUE(media_session()->IsActive());
++  ASSERT_TRUE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ 
+   contents()->SetAudioMuted(false);
+   controller_->WebContentsMutedStateChanged(false);
+   EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_FALSE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ }
+ 
++// Crescent: a tab muted while it plays keeps its player, so it can still be
++// paused, but stops being the active session.
+ TEST_F(MediaSessionControllerTest, RemovePlayerWhenMuted) {
+   controller_->SetMetadata(
+       /* has_audio = */ true, /* has_video = */ false,
+@@ -612,7 +619,29 @@ TEST_F(MediaSessionControllerTest, RemovePlayerWhenMuted) {
+ 
+   contents()->SetAudioMuted(true);
+   controller_->WebContentsMutedStateChanged(true);
+-  EXPECT_FALSE(media_session()->IsActive());
++  EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_TRUE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
++
++  contents()->SetAudioMuted(false);
++  controller_->WebContentsMutedStateChanged(false);
++  EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_FALSE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
++}
++
++// Crescent: a player that starts in a tab muted before it played joins, so it
++// can be paused, but doesn't take the media keys.
++TEST_F(MediaSessionControllerTest, PlayerStartingMutedJoins) {
++  contents()->SetAudioMuted(true);
++  controller_->SetMetadata(
++      /* has_audio = */ true, /* has_video = */ false,
++      media::MediaContentType::kPersistent);
++  ASSERT_TRUE(controller_->OnPlaybackStarted());
++  EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_TRUE(media_session()->GetMediaSessionInfoSync()->is_controllable);
++  EXPECT_TRUE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ }
+ 
+ TEST_F(MediaSessionControllerTest, EnterLeavePictureInPictureMuted) {
+@@ -622,17 +651,24 @@ TEST_F(MediaSessionControllerTest, EnterLeavePictureInPictureMuted) {
+       /* has_audio = */ true, /* has_video = */ false,
+       media::MediaContentType::kPersistent);
+   ASSERT_TRUE(controller_->OnPlaybackStarted());
+-  ASSERT_FALSE(media_session()->IsActive());
++  // Crescent: the muted tab's player joins, but not as the active session.
++  ASSERT_TRUE(media_session()->IsActive());
++  ASSERT_TRUE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ 
+   // Entering PictureInPicture means the user expects to control the media, so
+-  // this should activate the session.
++  // this should make it the active session.
+   contents()->SetHasPictureInPictureVideo(true);
+   controller_->PictureInPictureStateChanged(true);
+   EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_FALSE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ 
+   contents()->SetHasPictureInPictureVideo(false);
+   controller_->PictureInPictureStateChanged(false);
+-  EXPECT_FALSE(media_session()->IsActive());
++  EXPECT_TRUE(media_session()->IsActive());
++  EXPECT_TRUE(
++      media_session()->GetMediaSessionInfoSync()->ignore_for_active_session);
+ }
+ 
+ TEST_F(MediaSessionControllerTest, MuteWithPictureInPicture) {
+@@ -656,7 +692,8 @@ TEST_F(MediaSessionControllerTest, LeavePictureInPictureUnmuted) {
+       /* has_audio = */ true, /* has_video = */ false,
+       media::MediaContentType::kPersistent);
+   ASSERT_TRUE(controller_->OnPlaybackStarted());
+-  ASSERT_FALSE(media_session()->IsActive());
++  // Crescent: the muted tab's player joins.
++  ASSERT_TRUE(media_session()->IsActive());
+ 
+   contents()->SetAudioMuted(false);
+   controller_->WebContentsMutedStateChanged(false);
+diff --git a/content/browser/media/session/media_session_controllers_manager.cc b/content/browser/media/session/media_session_controllers_manager.cc
+index 81c76683b2..5914303401 100644
+--- a/content/browser/media/session/media_session_controllers_manager.cc
++++ b/content/browser/media/session/media_session_controllers_manager.cc
+@@ -7,6 +7,7 @@
+ #include <map>
+ 
+ #include "content/browser/media/session/media_session_controller.h"
++#include "content/browser/media/session/media_session_impl.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
+ #include "media/base/media_switches.h"
+ #include "services/media_session/public/cpp/features.h"
+@@ -111,6 +112,14 @@ void MediaSessionControllersManager::WebContentsMutedStateChanged(bool muted) {
+   if (!IsMediaSessionEnabled())
+     return;
+ 
++  // Crescent: republish the session's info (see
++  // MediaSessionImpl::OnWebContentsMutedStateChanged). A tab without a
++  // session has nothing to republish; don't make one.
++  if (MediaSessionImpl* session =
++          MediaSessionImpl::FromWebContents(web_contents_)) {
++    session->OnWebContentsMutedStateChanged(muted);
++  }
++
+   for (auto& entry : controllers_map_)
+     entry.second->WebContentsMutedStateChanged(muted);
+ }
+diff --git a/content/browser/media/session/media_session_impl.cc b/content/browser/media/session/media_session_impl.cc
+index a7fe21b5ff..e2106eb1bd 100644
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -926,6 +926,16 @@ bool MediaSessionImpl::IsActive() const {
+   return audio_focus_state_ == State::ACTIVE;
+ }
+ 
++void MediaSessionImpl::OnWebContentsMutedStateChanged(bool muted) {
++  // ignore_for_active_session follows the mute.
++  RebuildAndNotifyMediaSessionInfoChanged();
++  // Unmuted while playing: take the media keys back from a tab that started
++  // meanwhile, as upstream's re-adding of the players would.
++  if (!muted && IsActive()) {
++    RequestSystemAudioFocus(desired_audio_focus_type_);
++  }
++}
++
+ bool MediaSessionImpl::IsSuspended() const {
+   return audio_focus_state_ == State::SUSPENDED;
+ }
+@@ -1166,6 +1176,17 @@ MediaSessionImpl::GetMediaSessionInfoSync() {
+     info->ignore_for_active_session = true;
+   }
+ 
++  // Crescent: a muted tab's players don't take the media keys or the system's
++  // Now Playing from a tab you can hear. Picture-in-picture and remote
++  // playback keep them, as upstream does for a muted tab.
++  if (web_contents()->IsAudioMuted() &&
++      !web_contents()->HasPictureInPictureVideo() &&
++      !web_contents()->HasPictureInPictureDocument() &&
++      !(remote_playback_metadata_ &&
++        remote_playback_metadata_->remote_playback_started)) {
++    info->ignore_for_active_session = true;
++  }
++
+   // The playback state should use `IsActive()` to determine whether we are
+   // playing or not. However, if there is a `routed_service_` which is playing
+   // then we should force the playback state to be playing. We don't generally
+diff --git a/content/browser/media/session/media_session_impl.h b/content/browser/media/session/media_session_impl.h
+index 19df8f3d34..a252259385 100644
+--- a/content/browser/media/session/media_session_impl.h
++++ b/content/browser/media/session/media_session_impl.h
+@@ -113,6 +113,19 @@ class MediaSessionImpl : public MediaSession,
+   // Returns if the session is currently suspended.
+   CONTENT_EXPORT bool IsSuspended() const;
+ 
++  // Crescent: called when the tab is muted or unmuted, before its players are
++  // looked at again. Upstream drops a muted tab's players, so a muted page
++  // can't be paused from outside it. Here a muted tab keeps them, and players
++  // that start while it is muted join, so the sidebar's Now Playing card can
++  // still pause or skip it. A muted tab's session doesn't become the active
++  // one (media keys, the system's Now Playing; see GetMediaSessionInfoSync).
++  // Its players still ask for audio focus, which macOS, Windows and Linux
++  // don't enforce, so they don't pause or duck other playback. ChromeOS and
++  // Android enforce it (kAudioFocusEnforcement), and Crescent doesn't build
++  // for them; this would need to change there. Chromium's Global Media
++  // Controls also list a muted tab's controllable session.
++  CONTENT_EXPORT void OnWebContentsMutedStateChanged(bool muted);
++
+   // WebContentsObserver implementation
+   void WebContentsDestroyed() override;
+   void RenderFrameDeleted(RenderFrameHost* rfh) override;
+diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
+index a698762d21..a7fd838506 100644
+--- a/content/child/runtime_features.cc
++++ b/content/child/runtime_features.cc
+@@ -620,6 +620,40 @@ void SetRuntimeFeaturesDefaultsAndUpdateFromArgs(
+     WebRuntimeFeatures::EnableFeatureFromString(feature, false);
+   }
+ 
++  // Crescent: no AI is offered to web pages, whatever a command line asks for:
++  // not Prompt, Summarizer, Writer, Rewriter, Proofreader, Embeddings,
++  // Translator, Language Detector, nor the on-device speech install
++  // (docs/implementation-status.md, "Components").
++  for (const char* feature : {
++      "AIPromptAPI",
++      "AIPromptAPIForWorkers",
++      "AIPromptAPIMultimodalInput",
++      "AIPromptAPILegacyIdentifiers",
++      "AIPromptAPILegacyParams",
++      "AIPromptAPIParams",
++      "AIPromptAPIStructuredOutput",
++      "AIPromptAPIThinkingMode",
++      "AIPromptAPIToolUse",
++      "AISummarizationAPI",
++      "AISummarizationAPIForWorkers",
++      "AIWriterAPI",
++      "AIWriterAPIForWorkers",
++      "AIRewriterAPI",
++      "AIRewriterAPIForWorkers",
++      "AIProofreadingAPI",
++      "AIProofreaderAPI",
++      "AIEmbeddingsAPI",
++      "AIEmbeddingsAPIForWorkers",
++      "TranslationAPI",
++      "TranslationAPIForWorkers",
++      "LanguageDetectionAPI",
++      "LanguageDetectionAPIForWorkers",
++      "InstallOnDeviceSpeechRecognition",
++      "OnDeviceWebSpeechAvailable",
++       }) {
++    WebRuntimeFeatures::EnableFeatureFromString(feature, false);
++  }
++
+   if (command_line.HasSwitch(blink::switches::kXSLTEnabledPolicy)) {
+     std::string value =
+         command_line.GetSwitchValueASCII(blink::switches::kXSLTEnabledPolicy);
+diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
+index 962eaf0d21..89a6eb3d69 100644
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -4474,6 +4474,16 @@ void RenderFrameImpl::AbortClientNavigationImpl(bool for_new_navigation) {
+ 
+ void RenderFrameImpl::DidChangeSelection(bool is_empty_selection,
+                                          blink::SyncCondition force_sync) {
++  // A cleared DOM selection has null offsets, so SyncSelectionIfRequired()
++  // returns without notifying browser observers. Clear the cached selection
++  // explicitly, including script-driven removeAllRanges() outside input.
++  // No surrounding text is sent on this path.
++  if (is_empty_selection && !selection_text_.empty()) {
++    selection_text_.clear();
++    selection_text_offset_ = 0;
++    selection_range_ = gfx::Range(0);
++    SetSelectedText(std::u16string(), 0, selection_range_);
++  }
+   if (!GetLocalRootWebFrameWidget()->HandlingInputEvent() &&
+       !GetLocalRootWebFrameWidget()->HandlingSelectRange()) {
+     // `EditContext::updateSelection` can be invoked from async event handlers
+diff --git a/services/media_session/audio_focus_request.cc b/services/media_session/audio_focus_request.cc
+index b26224d156..2fcbc6a8c3 100644
+--- a/services/media_session/audio_focus_request.cc
++++ b/services/media_session/audio_focus_request.cc
+@@ -183,10 +183,14 @@ void AudioFocusRequest::SetSessionInfo(
+     mojom::MediaSessionInfoPtr session_info) {
+   bool is_controllable_changed =
+       session_info_->is_controllable != session_info->is_controllable;
++  // Crescent: a muted tab's session leaves the active session, and takes it
++  // back when unmuted (MediaSessionImpl::OnWebContentsMutedStateChanged).
++  const bool ignore_changed = session_info_->ignore_for_active_session !=
++                              session_info->ignore_for_active_session;
+ 
+   session_info_ = std::move(session_info);
+ 
+-  if (is_controllable_changed) {
++  if (is_controllable_changed || ignore_changed) {
+     owner_->MaybeUpdateActiveSession();
+   }
+ }
+diff --git a/services/network/BUILD.gn b/services/network/BUILD.gn
+index 5d7e00e4c8..2d3440da63 100644
+--- a/services/network/BUILD.gn
++++ b/services/network/BUILD.gn
+@@ -368,6 +368,7 @@ component("network_service") {
+     "//base",
+     "//base:build_time",
+     "//build:chromecast_buildflags",
++    "//crescent:request_policy",
+     "//components/content_settings/core/common",
+     "//components/cookie_config",
+     "//components/domain_reliability",
+diff --git a/services/network/network_service_network_delegate.cc b/services/network/network_service_network_delegate.cc
+index b04c0f8dff..7cbcd82110 100644
+--- a/services/network/network_service_network_delegate.cc
++++ b/services/network/network_service_network_delegate.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "services/network/network_service_network_delegate.h"
+ 
++#include "crescent/request_policy.h"
+ #include <algorithm>
+ #include <optional>
+ #include <string>
+@@ -102,6 +103,20 @@ int NetworkServiceNetworkDelegate::OnBeforeURLRequest(
+ 
+   MaybeTruncateReferrer(request, *effective_url);
+ 
++  // Crescent: the browser's own requests to Google fail closed unless their
++  // traffic annotation is reviewed (crescent/request_policy.h). Redirects pass
++  // through here again with their new URL.
++  const bool from_renderer =
++      loader && loader->GetProcessId() != mojom::kBrowserProcessId;
++  if (crescent::ApplyRequestPolicy(
++          request->traffic_annotation().unique_id_hash_code, *effective_url,
++          from_renderer) == crescent::RequestDecision::kBlock) {
++    VLOG(1) << "Crescent request policy blocked annotation "
++            << request->traffic_annotation().unique_id_hash_code << " to "
++            << effective_url->host();
++    return net::ERR_BLOCKED_BY_CLIENT;
++  }
++
+   NetworkService* network_service = network_context_->network_service();
+   if (network_service) {
+     network_service->NotifyNetworkRequestWithAnnotation(
+diff --git a/third_party/blink/common/context_menu_data/context_menu_mojom_traits.cc b/third_party/blink/common/context_menu_data/context_menu_mojom_traits.cc
+index a053ea6143..e3dc7deac9 100644
+--- a/third_party/blink/common/context_menu_data/context_menu_mojom_traits.cc
++++ b/third_party/blink/common/context_menu_data/context_menu_mojom_traits.cc
+@@ -30,6 +30,7 @@ bool StructTraits<blink::mojom::UntrustworthyContextMenuParamsDataView,
+       !data.ReadDictionarySuggestions(&out->dictionary_suggestions) ||
+       !data.ReadFrameCharset(&out->frame_charset) ||
+       !data.ReadReferrerPolicy(&out->referrer_policy) ||
++      !data.ReadLinkReferrerPolicy(&out->link_referrer_policy) ||
+       !data.ReadLinkFollowed(&out->link_followed) ||
+       !data.ReadCustomItems(&out->custom_items) ||
+       !data.ReadSourceType(&out->source_type) ||
+diff --git a/third_party/blink/common/context_menu_data/context_menu_params_builder.cc b/third_party/blink/common/context_menu_data/context_menu_params_builder.cc
+index 9cf5d247f9..30c5e19f3e 100644
+--- a/third_party/blink/common/context_menu_data/context_menu_params_builder.cc
++++ b/third_party/blink/common/context_menu_data/context_menu_params_builder.cc
+@@ -72,6 +72,7 @@ UntrustworthyContextMenuParams ContextMenuParamsBuilder::Build(
+   params.edit_flags = data.edit_flags;
+   params.frame_charset = data.frame_encoding;
+   params.referrer_policy = data.referrer_policy;
++  params.link_referrer_policy = data.link_referrer_policy;
+   params.suggested_filename = base::UTF8ToUTF16(data.suggested_filename);
+   params.annotation_type = data.annotation_type;
+   params.opened_from_interest_for = data.opened_from_interest_for;
+diff --git a/third_party/blink/common/context_menu_data/untrustworthy_context_menu_params.cc b/third_party/blink/common/context_menu_data/untrustworthy_context_menu_params.cc
+index 05e0236f76..04699c0eeb 100644
+--- a/third_party/blink/common/context_menu_data/untrustworthy_context_menu_params.cc
++++ b/third_party/blink/common/context_menu_data/untrustworthy_context_menu_params.cc
+@@ -27,6 +27,7 @@ UntrustworthyContextMenuParams::UntrustworthyContextMenuParams()
+           blink::ContextMenuData::kCheckableMenuItemEnabled),
+       edit_flags(0),
+       referrer_policy(network::mojom::ReferrerPolicy::kDefault),
++      link_referrer_policy(network::mojom::ReferrerPolicy::kDefault),
+       source_type(ui::mojom::MenuSourceType::kNone),
+       selection_start_offset(0) {}
+ 
+@@ -71,6 +72,7 @@ void UntrustworthyContextMenuParams::Assign(
+   edit_flags = other.edit_flags;
+   frame_charset = other.frame_charset;
+   referrer_policy = other.referrer_policy;
++  link_referrer_policy = other.link_referrer_policy;
+   link_followed = other.link_followed;
+   for (auto& item : other.custom_items)
+     custom_items.push_back(item.Clone());
+diff --git a/third_party/blink/public/common/context_menu_data/context_menu_data.h b/third_party/blink/public/common/context_menu_data/context_menu_data.h
+index 9936db6d62..0aded4dff7 100644
+--- a/third_party/blink/public/common/context_menu_data/context_menu_data.h
++++ b/third_party/blink/public/common/context_menu_data/context_menu_data.h
+@@ -152,6 +152,14 @@ struct ContextMenuData {
+   // The referrer policy applicable to this context.
+   network::mojom::ReferrerPolicy referrer_policy;
+ 
++  // Crescent: the referrer policy for a command that acts on the link under
++  // the pointer (Open Link in ..., Save Link As): the anchor's own
++  // rel="noreferrer" or referrerpolicy="..." if it has one, else the page's.
++  // Image and media commands keep `referrer_policy`, so a link's policy never
++  // decides what an image host is told.
++  network::mojom::ReferrerPolicy link_referrer_policy =
++      network::mojom::ReferrerPolicy::kDefault;
++
+   // Custom context menu items provided by the WebCore internals.
+   std::vector<MenuItemInfo> custom_items;
+ 
+diff --git a/third_party/blink/public/common/context_menu_data/context_menu_mojom_traits.h b/third_party/blink/public/common/context_menu_data/context_menu_mojom_traits.h
+index 5429535024..f7b6699bf0 100644
+--- a/third_party/blink/public/common/context_menu_data/context_menu_mojom_traits.h
++++ b/third_party/blink/public/common/context_menu_data/context_menu_mojom_traits.h
+@@ -144,6 +144,11 @@ struct BLINK_COMMON_EXPORT
+     return r.referrer_policy;
+   }
+ 
++  static network::mojom::ReferrerPolicy link_referrer_policy(
++      const blink::UntrustworthyContextMenuParams& r) {
++    return r.link_referrer_policy;
++  }
++
+   static const GURL& link_followed(
+       const blink::UntrustworthyContextMenuParams& r) {
+     return r.link_followed;
+diff --git a/third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h b/third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h
+index bce648cdce..9807632c33 100644
+--- a/third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h
++++ b/third_party/blink/public/common/context_menu_data/untrustworthy_context_menu_params.h
+@@ -131,6 +131,10 @@ struct BLINK_COMMON_EXPORT UntrustworthyContextMenuParams {
+   // The referrer policy of the frame on which the menu is invoked.
+   network::mojom::ReferrerPolicy referrer_policy;
+ 
++  // Crescent: the referrer policy for commands that act on the link (the
++  // anchor's own, else the frame's). See ContextMenuData::link_referrer_policy.
++  network::mojom::ReferrerPolicy link_referrer_policy;
++
+   GURL link_followed;
+   std::vector<blink::mojom::CustomContextMenuItemPtr> custom_items;
+ 
+diff --git a/third_party/blink/public/mojom/context_menu/context_menu.mojom b/third_party/blink/public/mojom/context_menu/context_menu.mojom
+index a64a2e7451..0453d0d0ed 100644
+--- a/third_party/blink/public/mojom/context_menu/context_menu.mojom
++++ b/third_party/blink/public/mojom/context_menu/context_menu.mojom
+@@ -174,6 +174,11 @@ struct UntrustworthyContextMenuParams {
+   // The referrer policy of the frame on which the menu is invoked.
+   network.mojom.ReferrerPolicy referrer_policy;
+ 
++  // Crescent: the referrer policy for commands that act on the link under the
++  // pointer: the anchor's own (rel="noreferrer" or referrerpolicy="..."), else
++  // the frame's. Image and media commands use `referrer_policy`.
++  network.mojom.ReferrerPolicy link_referrer_policy;
++
+   // If the context menu was created for a link, and we navigated to that url,
+   // this will contain the url that was navigated. This field may not be set
+   // if, for example, we are transitioning to an incognito window, since we
+diff --git a/third_party/blink/public/mojom/link_to_text/link_to_text.mojom b/third_party/blink/public/mojom/link_to_text/link_to_text.mojom
+index 27e9e86396..c051da6b30 100644
+--- a/third_party/blink/public/mojom/link_to_text/link_to_text.mojom
++++ b/third_party/blink/public/mojom/link_to_text/link_to_text.mojom
+@@ -78,6 +78,12 @@ interface TextFragmentReceiver {
+                                     LinkGenerationError error,
+                                     LinkGenerationReadyStatus ready_status);
+ 
++  // Crescent local quote copy: validate the expected selected text in the
++  // renderer both before generation and before returning its highlight link.
++  RequestQuoteForSelection(string expected_text) => (string selector,
++                                                    LinkGenerationError error,
++                                                    LinkGenerationReadyStatus ready_status);
++
+   // Request the bounding rectangle, relative to the viewport, of the first
+   // found match. Returns an empty rectangle if no matches are found.
+   ExtractFirstFragmentRect() => (gfx.mojom.Rect bounds);
+diff --git a/third_party/blink/public/web/web_element.h b/third_party/blink/public/web/web_element.h
+index aa7afba997..4ee49240f7 100644
+--- a/third_party/blink/public/web/web_element.h
++++ b/third_party/blink/public/web/web_element.h
+@@ -210,6 +210,15 @@ class BLINK_EXPORT WebElement : public WebNode {
+   // document cannot be rendered.
+   SkBitmap ImageContents();
+ 
++  // Crescent: ImageContents() that refuses, before it makes the bitmap, an
++  // image whose raster would be more than `max_side` pixels on a side or
++  // `max_pixels` in all, and returns a null SkBitmap for it. The raster is the
++  // size the bitmap is made at: an SVG with a viewBox and one size (or none)
++  // is resolved first, so a small box that stretches it, or a wide box that
++  // only fits it, counts as what it rasterises to. A standalone SVG document
++  // is held to the clipboard's bitmap size.
++  SkBitmap ImageContentsWithLimits(int32_t max_side, int64_t max_pixels);
++
+   // Returns true if this element is a <canvas> element whose content is
+   // origin-clean.
+   bool IsCanvasOriginClean() const;
+diff --git a/third_party/blink/renderer/core/clipboard/data_transfer.cc b/third_party/blink/renderer/core/clipboard/data_transfer.cc
+index a48bf58087..d7ea1d616a 100644
+--- a/third_party/blink/renderer/core/clipboard/data_transfer.cc
++++ b/third_party/blink/renderer/core/clipboard/data_transfer.cc
+@@ -25,6 +25,7 @@
+ 
+ #include "third_party/blink/renderer/core/clipboard/data_transfer.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <memory>
+ #include <optional>
+@@ -113,6 +114,16 @@ class NodeImageBuilder {
+     }
+   }
+ 
++  // Crescent: tightens the clipboard bitmap's limits for one caller (Capture
++  // Image…), never loosens them. The check is the one Chromium makes on the
++  // bitmap's final size, so it runs before the bitmap is made.
++  void LimitClipboardImage(int32_t max_side, int64_t max_pixels) {
++    max_clipboard_dimension_ =
++        std::min(max_clipboard_dimension_, static_cast<double>(max_side));
++    max_clipboard_pixels_ =
++        std::min(max_clipboard_pixels_, static_cast<double>(max_pixels));
++  }
++
+   bool CanCreateImage() { return PrepareImage().has_value(); }
+ 
+   std::unique_ptr<DragImage> CreateImage() {
+@@ -236,8 +247,10 @@ class NodeImageBuilder {
+       // require up to 128 MiB of RGBA storage before PNG encoding. Keep a
+       // separate dimension limit for very long, narrow images. These limits
+       // bound synchronous clipboard work without cropping the copied image.
+-      constexpr double kMaxClipboardPixels = 32 * 1024 * 1024;
+-      constexpr double kMaxClipboardDimension = 32768;
++      // Crescent: both are Chromium's own unless LimitClipboardImage() lowered
++      // them.
++      const double kMaxClipboardPixels = max_clipboard_pixels_;
++      const double kMaxClipboardDimension = max_clipboard_dimension_;
+       const gfx::SizeF size = ClipboardSize(bounding_box);
+       const double width = std::round(size.width());
+       const double height = std::round(size.height());
+@@ -254,6 +267,9 @@ class NodeImageBuilder {
+   LocalFrame* const local_frame_;
+   Node* const node_;
+   const NodeImagePurpose purpose_;
++  // Crescent: the clipboard bitmap's limits, Chromium's unless lowered.
++  double max_clipboard_dimension_ = 32768;
++  double max_clipboard_pixels_ = 32 * 1024 * 1024;
+ #if DCHECK_IS_ON()
+   const uint64_t dom_tree_version_;
+ #endif
+@@ -613,6 +629,17 @@ std::unique_ptr<DragImage> DataTransfer::NodeImageForClipboard(
+   return image_node.CreateImage();
+ }
+ 
++// static
++std::unique_ptr<DragImage> DataTransfer::NodeImageForClipboardWithLimits(
++    LocalFrame& frame,
++    Node& node,
++    int32_t max_side,
++    int64_t max_pixels) {
++  NodeImageBuilder image_node(frame, node, NodeImagePurpose::kClipboard);
++  image_node.LimitClipboardImage(max_side, max_pixels);
++  return image_node.CreateImage();
++}
++
+ std::unique_ptr<DragImage> DataTransfer::CreateDragImage(
+     gfx::Point& loc,
+     float device_scale_factor,
+diff --git a/third_party/blink/renderer/core/clipboard/data_transfer.h b/third_party/blink/renderer/core/clipboard/data_transfer.h
+index 572eb27757..55b014ba0b 100644
+--- a/third_party/blink/renderer/core/clipboard/data_transfer.h
++++ b/third_party/blink/renderer/core/clipboard/data_transfer.h
+@@ -162,6 +162,15 @@ class CORE_EXPORT DataTransfer final : public ScriptWrappable,
+   static std::unique_ptr<DragImage> NodeImage(LocalFrame&, Node&);
+   static bool CanCreateNodeImageForClipboard(LocalFrame&, Node&);
+   static std::unique_ptr<DragImage> NodeImageForClipboard(LocalFrame&, Node&);
++  // Changed by Crescent, 2026-12-09: NodeImageForClipboard() for a caller with
++  // limits of its own (Capture Image…): no side over `max_side` pixels and the
++  // bitmap no more than `max_pixels` in all, on top of the limits above. Over
++  // either, it returns null before any bitmap is made, as for the limits above.
++  static std::unique_ptr<DragImage> NodeImageForClipboardWithLimits(
++      LocalFrame&,
++      Node&,
++      int32_t max_side,
++      int64_t max_pixels);
+ 
+   void Trace(Visitor*) const override;
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_element.cc b/third_party/blink/renderer/core/exported/web_element.cc
+index 51a380e95c..bd4214cf4e 100644
+--- a/third_party/blink/renderer/core/exported/web_element.cc
++++ b/third_party/blink/renderer/core/exported/web_element.cc
+@@ -31,6 +31,7 @@
+ #include "third_party/blink/public/web/web_element.h"
+ 
+ #include <algorithm>
++#include <limits>
+ #include <memory>
+ #include <optional>
+ 
+@@ -103,6 +104,7 @@
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/rect_f.h"
+ #include "ui/gfx/geometry/size.h"
++#include "ui/gfx/geometry/size_conversions.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+ 
+ namespace blink {
+@@ -564,7 +566,26 @@ std::vector<gfx::Rect> WebElement::ClientRectsInWidget() {
+   return result;
+ }
+ 
++namespace {
++
++// Crescent: whether a raster of this size is over the limits of
++// WebElement::ImageContentsWithLimits().
++bool RasterExceedsLimits(const gfx::Size& size,
++                         int32_t max_side,
++                         int64_t max_pixels) {
++  return size.width() > max_side || size.height() > max_side ||
++         static_cast<int64_t>(size.width()) * size.height() > max_pixels;
++}
++
++}  // namespace
++
+ SkBitmap WebElement::ImageContents() {
++  return ImageContentsWithLimits(std::numeric_limits<int32_t>::max(),
++                                 std::numeric_limits<int64_t>::max());
++}
++
++SkBitmap WebElement::ImageContentsWithLimits(int32_t max_side,
++                                             int64_t max_pixels) {
+   Element* element = Unwrap<Element>();
+   if (!element) {
+     return {};
+@@ -575,8 +596,10 @@ SkBitmap WebElement::ImageContents() {
+       element == element->GetDocument().documentElement()) {
+     LocalFrame* frame = element->GetDocument().GetFrame();
+     if (frame) {
++      // Crescent: the clipboard's own bitmap size, held to the limits too.
+       if (std::unique_ptr<DragImage> image =
+-              DataTransfer::NodeImageForClipboard(*frame, *element)) {
++              DataTransfer::NodeImageForClipboardWithLimits(
++                  *frame, *element, max_side, max_pixels)) {
+         return image->Bitmap();
+       }
+     }
+@@ -589,6 +612,10 @@ SkBitmap WebElement::ImageContents() {
+     if (!canvas->OriginClean()) {
+       return {};
+     }
++    // Crescent: the snapshot is the canvas's own size.
++    if (RasterExceedsLimits(canvas->Size(), max_side, max_pixels)) {
++      return {};
++    }
+     scoped_refptr<StaticBitmapImage> image = canvas->Snapshot(kBackBuffer);
+     if (!image) {
+       return {};
+@@ -612,6 +639,15 @@ SkBitmap WebElement::ImageContents() {
+       const gfx::SizeF image_size = SVGImageForContainer::ConcreteObjectSize(
+           *svg_image, view_info, gfx::SizeF(GetClientSize()));
+       if (!image_size.IsEmpty()) {
++        // Crescent: the raster of the container is its resolved size, rounded
++        // (SVGImage::PopulatePaintRecordForCurrentFrameForContainer). This is
++        // after ConcreteObjectSize() has taken the missing side from the
++        // viewBox's aspect ratio, so it is what will be allocated, not the
++        // displayed box.
++        if (RasterExceedsLimits(gfx::ToRoundedSize(image_size), max_side,
++                                max_pixels)) {
++          return {};
++        }
+         svg_image_for_container = SVGImageForContainer::Create(
+             *svg_image, image_size, 1, view_info, preferred_color_scheme);
+       }
+@@ -619,6 +655,12 @@ SkBitmap WebElement::ImageContents() {
+   }
+   if (svg_image_for_container) {
+     image = svg_image_for_container.get();
++  } else if (RasterExceedsLimits(image->Size(), max_side, max_pixels) ||
++             RasterExceedsLimits(image->DensityCorrectedSize(), max_side,
++                                 max_pixels)) {
++    // Crescent: a decoded image is rasterised at its own size, or at its
++    // density corrected size.
++    return {};
+   }
+   return image->AsSkBitmapForCurrentFrame(kRespectImageOrientation);
+ }
+diff --git a/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.cc b/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.cc
+index d3b7c2b98c..806bbee85b 100644
+--- a/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.cc
++++ b/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.cc
+@@ -163,6 +163,33 @@ void TextFragmentHandler::RequestSelectorForSelection(
+                WrapWeakPersistent(this)));
+ }
+ 
++void TextFragmentHandler::RequestQuoteForSelection(
++    const String& expected_text, RequestQuoteForSelectionCallback callback) {
++  auto selection = GetFrame()->Selection().ComputeVisibleSelectionInFlatTree();
++  if (expected_text.empty() || expected_text.length() > 8192 ||
++      selection.IsContentEditable() ||
++      GetFrame()->Selection().SelectedText() != expected_text) {
++    std::move(callback).Run(g_empty_string,
++        shared_highlighting::LinkGenerationError::kNoRange,
++        shared_highlighting::LinkGenerationReadyStatus::kRequestedBeforeReady);
++    return;
++  }
++  RequestSelectorForSelection(blink::BindOnce(
++      [](TextFragmentHandler* handler, String expected,
++         RequestQuoteForSelectionCallback response, const String& selector,
++         shared_highlighting::LinkGenerationError error,
++         shared_highlighting::LinkGenerationReadyStatus ready) {
++        auto current = handler->GetFrame()->Selection().ComputeVisibleSelectionInFlatTree();
++        if (current.IsContentEditable() ||
++            handler->GetFrame()->Selection().SelectedText() != expected) {
++          std::move(response).Run(g_empty_string,
++              shared_highlighting::LinkGenerationError::kNoRange, ready);
++          return;
++        }
++        std::move(response).Run(selector, error, ready);
++      }, WrapWeakPersistent(this), expected_text, std::move(callback)));
++}
++
+ void TextFragmentHandler::RequestSelectorForViewportCenter(
+     RequestSelectorForViewportCenterCallback callback) {
+   if (response_callback_) {
+diff --git a/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.h b/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.h
+index 0362bf67e2..89804b4457 100644
+--- a/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.h
++++ b/third_party/blink/renderer/core/fragment_directive/text_fragment_handler.h
+@@ -52,6 +52,8 @@ class CORE_EXPORT TextFragmentHandler final
+       RequestSelectorForViewportCenterCallback callback) override;
+   void RequestSelectorForSelection(
+       RequestSelectorForSelectionCallback callback) override;
++  void RequestQuoteForSelection(const String& expected_text,
++                                RequestQuoteForSelectionCallback callback) override;
+   void GetExistingSelectors(GetExistingSelectorsCallback callback) override;
+   void RemoveFragments() override;
+   void ExtractTextFragmentsMatches(
+diff --git a/third_party/blink/renderer/core/page/context_menu_controller.cc b/third_party/blink/renderer/core/page/context_menu_controller.cc
+index 5ef4a29318..950092420c 100644
+--- a/third_party/blink/renderer/core/page/context_menu_controller.cc
++++ b/third_party/blink/renderer/core/page/context_menu_controller.cc
+@@ -101,6 +101,7 @@
+ #include "third_party/blink/renderer/platform/bindings/script_regexp.h"
+ #include "third_party/blink/renderer/platform/exported/wrapped_resource_response.h"
+ #include "third_party/blink/renderer/platform/graphics/dom_node_id.h"
++#include "third_party/blink/renderer/platform/weborigin/security_policy.h"
+ #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_view.h"
+ #include "ui/base/mojom/menu_source_type.mojom-blink.h"
+@@ -182,6 +183,7 @@ uint32_t EnumToBitmask(enumType outcome) {
+ template <typename AnchorType>
+ void PopulateAnchorContextMenuData(AnchorType* anchor,
+                                    const QualifiedName& download_attr,
++                                   const QualifiedName& referrer_policy_attr,
+                                    LocalFrame* selected_frame,
+                                    ContextMenuData& data) {
+   // Extract suggested filename for same-origin URLs for saving file.
+@@ -196,6 +198,22 @@ void PopulateAnchorContextMenuData(AnchorType* anchor,
+   if (AnchorElementUtils::HasRel(anchor->GetLinkRelations(),
+                                  kRelationNoReferrer)) {
+     data.referrer_policy = network::mojom::ReferrerPolicy::kNever;
++    data.link_referrer_policy = network::mojom::ReferrerPolicy::kNever;
++  } else {
++    // Crescent: the anchor's own referrerpolicy="..." attribute wins over the
++    // page's policy for a command that acts on the link, as it does for a
++    // click on it (AnchorElementUtils::HandleReferrerPolicyAttribute). It goes
++    // in its own field, never `referrer_policy`: that one also decides what
++    // Open Image in New Tab and Save Image As send, and a link's policy must
++    // not tell an image host more than the page's own policy allows.
++    const AtomicString& policy_attribute =
++        anchor->FastGetAttribute(referrer_policy_attr);
++    network::mojom::ReferrerPolicy policy;
++    if (!policy_attribute.empty() &&
++        SecurityPolicy::ReferrerPolicyFromString(
++            policy_attribute, kSupportReferrerPolicyLegacyKeywords, &policy)) {
++      data.link_referrer_policy = policy;
++    }
+   }
+   data.link_text = anchor->innerText().Utf8();
+ }
+@@ -867,22 +885,30 @@ bool ContextMenuController::ShowContextMenu(
+                                           doc->IsPluginDocument();
+   }
+   data.referrer_policy = selected_frame->DomWindow()->GetReferrerPolicy();
++  // Crescent: a link command starts from the page's policy; the anchor
++  // (below) may suppress or replace it.
++  data.link_referrer_policy = data.referrer_policy;
+ 
+   if (menu_provider_) {
+     // Filter out custom menu elements and add them into the data.
+     data.custom_items = menu_provider_->PopulateContextMenu();
+   }
+ 
+-  // TODO(crbug.com/369219144): Should this be DynamicTo<HTMLAnchorElementBase>?
+-  if (auto* anchor = DynamicTo<HTMLAnchorElement>(result.URLElement())) {
++  // Crescent: HTMLAnchorElementBase, the base of <a> and <area> (an image-map
++  // hotspot is what a click on a map's link hits), so an <area> with
++  // rel="noreferrer" or a referrerpolicy attribute is honoured too.
++  if (auto* anchor = DynamicTo<HTMLAnchorElementBase>(result.URLElement())) {
+     PopulateAnchorContextMenuData(anchor, html_names::kDownloadAttr,
++                                  html_names::kReferrerpolicyAttr,
+                                   selected_frame, data);
+   } else if (auto* svg_anchor = DynamicTo<SVGAElement>(result.URLElement())) {
+     PopulateAnchorContextMenuData(svg_anchor, svg_names::kDownloadAttr,
++                                  svg_names::kReferrerpolicyAttr,
+                                   selected_frame, data);
+   } else if (auto* mathml_anchor =
+                  DynamicTo<MathMLAnchorElement>(result.URLElement())) {
+     PopulateAnchorContextMenuData(mathml_anchor, html_names::kDownloadAttr,
++                                  html_names::kReferrerpolicyAttr,
+                                   selected_frame, data);
+   }
+   if (data.node_bounds.IsEmpty()) {

@@ -1,0 +1,222 @@
+{
+ "mode": "real",
+ "allowedHosts": [
+  "update.googleapis.com",
+  "edgedl.me.gvt1.com"
+ ],
+ "seconds": 40,
+ "manualCheck": true,
+ "switches": [],
+ "atStart": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - New Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - New Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - New Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - New Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - New Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - New Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - New Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - New Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Downloading Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - New Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - New Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - New Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - New Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - New Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - New Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - New Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - New Check for update"
+ ],
+ "clicked": "Check for update",
+ "atEnd": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - New Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - New Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - New Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - New Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - New Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - New Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - New Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - New Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 1.20261112.1 Status - Updated Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - New Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - New Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - New Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - New Check for update",
+  "Subresource Filter Rules - Version: 9.74.0 Status - Updated Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - New Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - New Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - New Check for update"
+ ],
+ "timeline": [
+  {
+   "afterSeconds": 13,
+   "files": {
+    "Subresource Filter/Indexed Rules/38/9.74.0/Ruleset Data": 252224,
+    "Subresource Filter/Unindexed Rules/9.74.0/Filtering Rules": 158532,
+    "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt": 24623,
+    "Subresource Filter/Unindexed Rules/9.74.0/_metadata/verified_contents.json": 1529,
+    "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": 114
+   }
+  }
+ ],
+ "files": {
+  "Subresource Filter/Indexed Rules/38/9.74.0/Ruleset Data": 252224,
+  "Subresource Filter/Unindexed Rules/9.74.0/Filtering Rules": 158532,
+  "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt": 24623,
+  "Subresource Filter/Unindexed Rules/9.74.0/_metadata/verified_contents.json": 1529,
+  "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": 114
+ },
+ "manifests": {
+  "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": {
+   "manifest_version": 2,
+   "name": "Subresource Filtering Rules",
+   "ruleset_format": 1,
+   "version": "9.74.0"
+  }
+ },
+ "hashes": {
+  "Subresource Filter/Indexed Rules/38/9.74.0/Ruleset Data": "426bc207b1e720bc6da3b245fd4e37175f76424af95295346e60445efbd61733",
+  "Subresource Filter/Unindexed Rules/9.74.0/Filtering Rules": "1f15c54066072486e72c1968e7535c6a647cdfc2784fbe4b9b600e624f83bca7",
+  "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt": "1d4ff95ce9c6e21fe4a4ff3b41e7a0df88638dd449d909a7b46974d3dfab7311",
+  "Subresource Filter/Unindexed Rules/9.74.0/_metadata/verified_contents.json": "202523db816ad0ae2bae8b907c6bdb2b4f5baf08e188794229d392c99f8c18cb",
+  "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": "117bae838c4346480bb1cefd639670f66694a8c7fea1edd904dcf76f9b9e3b2f"
+ },
+ "licenceHead": "EasyList Repository Licences\r\n\r\n   Unless otherwise noted, the contents of the EasyList repository\r\n   (https://github.com/easylist) is dual licensed under the GNU General\r\n   Public License version 3 of the License, or (at your option) any later\r\n   version, and Creative Commons Attribution-ShareAlike 3.0 Unported, or\r\n   (at your option) any later version. You may use and/or modify the files\r\n   as permitted by either licence; if required, \"The EasyList authors\r\n   (https://easylist.to/)\" should be attributed as the source of the\r\n   material. All relevant licence files are included in the r",
+ "localState": {
+  "subresource_filter": {
+   "ruleset_version": {
+    "checksum": 719757511,
+    "content": "9.74.0",
+    "format": 38
+   }
+  },
+  "component": {
+   "fp": "",
+   "max_pv": "0.0.0.0",
+   "pv": "9.74.0"
+  }
+ },
+ "componentFolders": [
+  "ActorSafetyLists",
+  "AmountExtractionHeuristicRegexes",
+  "CaptchaProviders",
+  "CertificateRevocation",
+  "ChromeFeatureState",
+  "Crowd Deny",
+  "Default",
+  "DevToolsActivePort",
+  "FileTypePolicies",
+  "First Run",
+  "GPUPersistentCache",
+  "GraphiteDawnCache",
+  "Last Version",
+  "Local State",
+  "MEIPreload",
+  "NativeMessagingHosts",
+  "OnDeviceHeadSuggestModel",
+  "OptGuidePredictionModels",
+  "OptimizationGuideModelsManifest",
+  "OptimizationHints",
+  "OriginTrials",
+  "PKIMetadata",
+  "RunningChromeVersion",
+  "SSLErrorAssistant",
+  "SafetyTips",
+  "SingletonCookie",
+  "SingletonLock",
+  "SingletonSocket",
+  "Subresource Filter",
+  "TrustTokenKeyCommitments",
+  "Variations",
+  "WasmTtsEngine",
+  "ZxcvbnData",
+  "component_crx_cache",
+  "extensions_crx_cache",
+  "segmentation_platform"
+ ],
+ "netlog": {
+  "hosts": {
+   "accounts.google.com": {
+    "requests": 5,
+    "answered": 0,
+    "errors": {
+     "-20": 5
+    },
+    "paths": [
+     "/ListAccounts"
+    ]
+   },
+   "update.googleapis.com": {
+    "requests": 2,
+    "answered": 2,
+    "errors": {},
+    "paths": [
+     "/service/update2/json"
+    ]
+   },
+   "edgedl.me.gvt1.com": {
+    "requests": 2,
+    "answered": 2,
+    "errors": {},
+    "paths": [
+     "/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja",
+     "/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii"
+    ]
+   }
+  },
+  "resolvedOutside": [
+   "edgedl.me.gvt1.com",
+   "update.googleapis.com"
+  ],
+  "outsideAddresses": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 9
+   },
+   "address 2 of edgedl.me.gvt1.com": {
+    "TCP_CONNECT": 2,
+    "TCP_CONNECT_ATTEMPT": 1,
+    "resolvedFor": [
+     "edgedl.me.gvt1.com"
+    ]
+   },
+   "address 3 of update.googleapis.com": {
+    "TCP_CONNECT": 2,
+    "TCP_CONNECT_ATTEMPT": 1,
+    "UDP_CONNECT": 1,
+    "udpBytesSent": 4060,
+    "resolvedFor": [
+     "update.googleapis.com"
+    ]
+   }
+  }
+ },
+ "downloads": [
+  {
+   "url": "https://update.googleapis.com/service/update2/json?cup2key=<>&cup2hreq=<>",
+   "method": "POST",
+   "status": "HTTP/1.1 200",
+   "length": 617
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "length": 14364
+  },
+  {
+   "url": "https://update.googleapis.com/service/update2/json?cup2key=<>&cup2hreq=<>",
+   "method": "POST",
+   "status": "HTTP/1.1 200",
+   "length": 604
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "length": 58540
+  }
+ ]
+}

@@ -1,0 +1,77 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000271a"
+      ],
+      "pid": 81166,
+      "returned_element_count": 45,
+      "since": "s00002716",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s0000271b",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXPopUpButton \"View site information\" [actions=[press]]\n    - [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [5] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [6] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [7] AXButton \"You\" [actions=[press]]\n    - [8] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [9] AXWebArea \"Companion tab\"\n    - [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [11] AXHeading \"Companion tab\"\n    - [13] AXStaticText = \"Fixture extension active\"\n    - [14] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [16] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [18] AXLink \"Return to original starting page\" [actions=[press]]\n    - [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [21] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [22] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [23] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [24] AXRadioButton \"后台笔记 🌙 - Pinned\" [actions=[press]]\n    - [25] AXRadioButton \"Companion tab\" [actions=[press]]\n      - [26] AXButton \"Close\" [actions=[press]]\n    - [27] AXButton \"New tab\" [actions=[press]]\n    - [28] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [29] AXButton [actions=[press]]\n  - [30] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [31] AXButton [actions=[press]]\n- [32] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [33] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [34] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [36] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [37] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [38] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [39] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [40] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [41] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [42] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [43] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [44] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+      "truncated": false,
+      "window_id": 26058,
+      "window_title": "Companion tab"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Set AXValue on [32] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[32] AXTextField \"Pinned tab name\" value=\"工作 🌙\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"后台笔记 🌙 - Pinned\" is shown",
+          "observed": "[24] AXRadioButton \"后台笔记 🌙 - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 185
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/companion\"",
+          "ok": true,
+          "waited_ms": 110
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [34] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[34] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

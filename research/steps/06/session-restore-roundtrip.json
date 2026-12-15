@@ -1,0 +1,84 @@
+{
+  "pass": true,
+  "headless": true,
+  "mockKeychain": true,
+  "checks": [
+    {
+      "check": "restored pin remains discarded",
+      "pass": true,
+      "observer": {
+        "time": "2026-11-10T20:43:33.857Z",
+        "tabs": [
+          {
+            "id": 2144847788,
+            "url": "http://127.0.0.1:56589/away",
+            "title": "127.0.0.1:56589/away",
+            "pinned": true,
+            "active": true,
+            "discarded": false,
+            "splitViewId": -1
+          },
+          {
+            "id": 2144847789,
+            "url": "http://127.0.0.1:56589/companion",
+            "title": "Companion tab",
+            "pinned": true,
+            "active": false,
+            "discarded": true,
+            "splitViewId": -1
+          },
+          {
+            "id": 2144847790,
+            "url": "chrome://settings/onStartup",
+            "title": "chrome://settings/onStartup",
+            "pinned": false,
+            "active": false,
+            "discarded": false,
+            "splitViewId": -1
+          }
+        ]
+      }
+    },
+    {
+      "check": "activation loads saved fixture document and clears discarded state",
+      "pass": true,
+      "observer": {
+        "time": "2026-11-10T20:43:33.969Z",
+        "tabs": [
+          {
+            "id": 2144847788,
+            "url": "http://127.0.0.1:56589/away",
+            "title": "Navigated page",
+            "pinned": true,
+            "active": false,
+            "discarded": false,
+            "splitViewId": -1
+          },
+          {
+            "id": 2144847789,
+            "url": "http://127.0.0.1:56589/companion",
+            "title": "Companion tab",
+            "pinned": true,
+            "active": true,
+            "discarded": false,
+            "splitViewId": -1
+          },
+          {
+            "id": 2144847790,
+            "url": "chrome://settings/onStartup",
+            "title": "chrome://settings/onStartup",
+            "pinned": false,
+            "active": false,
+            "discarded": false,
+            "splitViewId": -1
+          }
+        ]
+      },
+      "document": {
+        "url": "http://127.0.0.1:56589/companion",
+        "ready": "complete",
+        "marker": "Fixture extension active"
+      }
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+[
+  {
+    "rule": "reserve seven rows",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 14,
+    "first": "FAIL show five suggestion rows at a time"
+  },
+  {
+    "rule": "reserve four rows",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 14,
+    "first": "FAIL show five suggestion rows at a time"
+  },
+  {
+    "rule": "reserve eight visible rows",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 14,
+    "first": "FAIL show five suggestion rows at a time"
+  },
+  {
+    "rule": "truncate the result budget to five",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL retain up to eight results"
+  },
+  {
+    "rule": "omit the suggestion list padding",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 12,
+    "first": "FAIL reserve five rows with four gaps, divider and padding"
+  },
+  {
+    "rule": "omit the divider",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 12,
+    "first": "FAIL reserve five rows with four gaps, divider and padding"
+  },
+  {
+    "rule": "leave an extra gap after the last row",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 13,
+    "first": "FAIL clip the suggestion viewport to five rows and four gaps"
+  },
+  {
+    "rule": "centre horizontally on the window instead of the split pane",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 3,
+    "first": "FAIL centre the panel on the whole window"
+  },
+  {
+    "rule": "move the panel a quarter of the available distance down the window",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 4,
+    "first": "FAIL centre the panel on the whole window"
+  },
+  {
+    "rule": "omit the top margin of a short window",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL a short window aligns to its own top margin"
+  },
+  {
+    "rule": "offset a window exactly as tall as the panel",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL equal heights centre without a margin offset"
+  },
+  {
+    "rule": "ignore the upper work-area inset",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL clamp below the menu bar on a display above and to the left"
+  },
+  {
+    "rule": "ignore the lower work-area inset",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL clamp above the dock"
+  },
+  {
+    "rule": "round a half point towards the bottom",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 3,
+    "first": "FAIL centre the panel on the whole window"
+  },
+  {
+    "rule": "ignore the display origin on a screen too small for both margins",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 3,
+    "first": "FAIL a panel taller than the screen starts at its top margin"
+  },
+  {
+    "rule": "place an oversized panel flush against the screen edge",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL a panel taller than the screen starts at its top margin"
+  },
+  {
+    "rule": "clip a fitting panel when less than one margin is available",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL use the available margin when the panel only just fits"
+  },
+  {
+    "rule": "push the panel down when only one margin fits",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 1,
+    "first": "FAIL keep the full panel visible if only one margin fits"
+  },
+  {
+    "rule": "shrink the panel by one point",
+    "file": "command_bar_placement.h",
+    "caught": true,
+    "exit": 1,
+    "failed_checks": 11,
+    "first": "FAIL centre the panel on the whole window"
+  },
+  {
+    "rule": "(restored)",
+    "restored_hashes_equal": true,
+    "final_run": "15 checks, 0 failures"
+  }
+]

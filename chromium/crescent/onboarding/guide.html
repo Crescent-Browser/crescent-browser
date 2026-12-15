@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Welcome to Crescent Browser</title>
+<link rel="icon" href="favicon.png" sizes="16x16">
+<link rel="icon" href="favicon-32.png" sizes="32x32">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="cover" id="cover" tabindex="-1">
+    <div class="cover-copy">
+      <p class="imprint"><img src="favicon-32.png" width="27" height="27" alt=""> Crescent Browser Field Guide</p>
+      <h1>Find your<br> <em>way around.</em></h1>
+      <p>Give a project a home, keep a page close, then take your library to another device.</p>
+      <a class="button" href="#film">Watch the 16-second tour <span aria-hidden="true">↓</span></a>
+    </div>
+  </header>
+
+  <nav class="contents" aria-label="Guide contents">
+    <a href="#film">Tour</a>
+    <a href="#spaces">Spaces</a>
+    <a href="#pin">Pins</a>
+    <a href="#keys">Shortcuts</a>
+    <a href="#sync">Sync</a>
+    <a href="#practice-room">Practice</a>
+  </nav>
+
+  <section class="chapter film" id="film" aria-labelledby="film-title" tabindex="-1">
+    <header class="chapter-intro">
+      <h2 id="film-title">A Space and <em>a pin.</em></h2>
+      <p>Watch a new Space take shape, pin a project page, and switch away and back.</p>
+    </header>
+    <video class="artwork" controls playsinline preload="metadata" width="768" height="432"
+      aria-label="Captioned Crescent Browser walkthrough" poster="tour-poster.jpg"
+      src="welcome-tour.mp4">
+      <p>Read the transcript below.</p>
+    </video>
+    <details>
+      <summary>Read the transcript</summary>
+      <p>Create a Design Space. Press Command-D to pin Project notes. Switch to Personal, then return to Design to find your pin.</p>
+    </details>
+  </section>
+
+  <section class="chapter" id="spaces" aria-labelledby="spaces-title" tabindex="-1">
+    <header class="chapter-intro">
+      <h2 id="spaces-title">Give a project <em>its own Space.</em></h2>
+      <p>Use the Space switcher at the bottom of the sidebar to keep a project’s tabs and pins together.</p>
+    </header>
+    <div class="artwork space-art">
+      <div class="folder folder-back" aria-hidden="true"></div>
+      <div class="folder folder-middle" aria-hidden="true"></div>
+      <div class="folder folder-front" id="space-sample" role="status">
+        <span class="space-icon" id="sample-icon" aria-hidden="true">◌</span>
+        <span id="sample-space">Personal</span>
+        <span class="sample-divider" aria-hidden="true"></span>
+        <span id="sample-page">Weekend reading</span>
+      </div>
+    </div>
+    <button type="button" id="switch-space" hidden>Switch the sample to Design</button>
+  </section>
+
+  <section class="chapter" id="pin" aria-labelledby="pin-title" tabindex="-1">
+    <header class="chapter-intro">
+      <h2 id="pin-title">Keep a page <em>for tomorrow.</em></h2>
+      <p>Pin the current page with <kbd data-key="pin">⌘ D</kbd> or its tab menu. Use the same action to unpin. Drag related pins into a folder.</p>
+    </header>
+    <div class="artwork pin-art" id="pin-sample">
+      <div class="pin-sheet">
+        <div class="bookmark" aria-hidden="true"></div>
+        <span class="pin-state" id="pin-state" role="status">Today</span>
+        <span class="note-title">Project notes</span>
+        <div class="note-lines" aria-hidden="true"></div>
+      </div>
+    </div>
+    <button type="button" id="sample-pin" hidden>Pin the sample page</button>
+  </section>
+
+  <section class="chapter" id="keys" aria-labelledby="keys-title" tabindex="-1">
+    <header class="chapter-intro">
+      <h2 id="keys-title">A few keys <em>go a long way.</em></h2>
+    </header>
+    <ul class="artwork key-list">
+      <li><kbd data-key="commandBar">⌘ T</kbd><span>Open the command bar</span></li>
+      <li><kbd data-key="pin">⌘ D</kbd><span>Pin or unpin the current page</span></li>
+      <li><kbd data-key="closeTab">⌘ W</kbd><span>Close the active tab</span></li>
+    </ul>
+  </section>
+
+  <section class="chapter" id="sync" aria-labelledby="sync-title" tabindex="-1">
+    <header class="chapter-intro">
+      <h2 id="sync-title">Pick up <em>on another screen.</em></h2>
+    </header>
+    <div class="artwork sync-card">
+      <div class="sync-illustration" aria-hidden="true">
+        <span class="computer"></span><span class="signal"></span><span class="phone"></span>
+      </div>
+      <div>
+        <p id="hub-status"></p>
+        <p>On the other device, sign in to the same Crescent Browser account. Connect on the same Wi-Fi or your own tailnet and keep Crescent Browser open on the computer that hosts your Hub.</p>
+        <details>
+          <summary>What comes with me?</summary>
+          <p>Spaces, folders, pins and Today tabs can sync. Cookies and site storage stay on each device. Keep your Recovery Kit somewhere private so you can recover access if you lose every paired device.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <footer id="practice-room" tabindex="-1">
+    <a class="button" href="practice">Open the practice room <span aria-hidden="true">→</span></a>
+    <a href="#cover">Back to the top <span aria-hidden="true">↑</span></a>
+  </footer>
+</main>
+</body>
+</html>

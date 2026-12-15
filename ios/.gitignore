@@ -1,0 +1,9 @@
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+Config/Local.xcconfig
+*.xcresult
+build/

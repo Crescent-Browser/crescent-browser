@@ -1,0 +1,5 @@
+{
+  "checkedAt": "2026-11-11T04:21:15.949865+00:00",
+  "latestCrescentReport": "Crescent Browser-2026-11-11-112946.ips",
+  "assessment": "Latest report matches restricted-shell headless startup described in headless-host-access-report.json. No later report appeared during the signed native Archive QA."
+}

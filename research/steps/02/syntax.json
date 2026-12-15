@@ -1,0 +1,26 @@
+{
+  "syntaxOnly": true,
+  "runtimeTests": "pending build; insufficient disk space",
+  "checks": [
+    {
+      "target": "../../crescent/pin_state_smoke.cc",
+      "exitCode": 0,
+      "output": ""
+    },
+    {
+      "target": "../../chrome/browser/ui/tabs/crescent_stash.cc",
+      "exitCode": 0,
+      "output": ""
+    },
+    {
+      "target": "../../chrome/browser/ui/tabs/tab_menu_model.cc",
+      "exitCode": 0,
+      "output": ""
+    },
+    {
+      "target": "../../chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc",
+      "exitCode": 0,
+      "output": ""
+    }
+  ]
+}

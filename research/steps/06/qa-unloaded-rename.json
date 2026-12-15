@@ -1,0 +1,125 @@
+{
+  "executed": 4,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012f1",
+      "diff_counts": {
+        "added": 1,
+        "changed": 0,
+        "removed": 1
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027fc"
+      ],
+      "pid": 10561,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/06/qa-renamed.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027f6",
+      "since_status": "diff",
+      "snapshot_id": "s000027fd",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s000027f6: 1 added, 0 changed, 1 removed. Use element_tokens s000027fd:N for + and ~ rows and unchanged rows; - ids are from s000027f6.\n+ [24] AXRadioButton \"Sleeping notes - Unloaded pin - Pinned\" [actions=[press]]\n- [24] AXRadioButton \"Launch notes - Unloaded pin - Pinned\" [actions=[press]]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26321,
+      "window_title": "Companion tab"
+    },
+    "summary": "changed since s000027f6: 1 added, 0 changed, 1 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [24] AXRadioButton \"Launch notes - Unloaded pin - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Launch notes - Unloaded pin - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [43] AXMenuItem \"Rename Pinned Tab…\".",
+      "ok": true,
+      "target": {
+        "element": "[43] AXMenuItem \"Rename Pinned Tab…\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Set AXValue on [32] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[32] AXTextField \"Pinned tab name\" value=\"Launch notes\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Sleeping notes - Unloaded pin - Pinned\" is shown",
+          "observed": "[24] AXRadioButton \"Sleeping notes - Unloaded pin - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 203
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/companion\"",
+          "ok": true,
+          "waited_ms": 122
+        }
+      ],
+      "index": 3,
+      "message": "✅ Performed AXPress on [34] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[34] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 4
+}

@@ -1,0 +1,23 @@
+{
+  "pass": true,
+  "files": [
+    {
+      "profile": "A",
+      "fileName": "Profile A Notes (1).txt",
+      "bytesMatch": true,
+      "quarantineAttributePresent": true
+    },
+    {
+      "profile": "B",
+      "fileName": "Profile B Notes (1).txt",
+      "bytesMatch": true,
+      "quarantineAttributePresent": true
+    },
+    {
+      "profile": "C",
+      "fileName": "Profile C Notes.txt",
+      "bytesMatch": true,
+      "quarantineAttributePresent": true
+    }
+  ]
+}

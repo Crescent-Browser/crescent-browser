@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "review": "Read-only defect review followed by owner-authorized fixes",
+  "model": "gpt-6-astra",
+  "scope": {
+    "baseInclusive": "40a7268",
+    "through": "da31ecf",
+    "comparison": "40a7268^..da31ecf"
+  },
+  "findings": [
+    {
+      "priority": "P1",
+      "title": "Rearm quarantine before every extension reinstall",
+      "file": "chromium/crescent/imported_extensions_view.cc",
+      "line": 88,
+      "scenario": "Restoring an absent source-disabled extension whose receipt was installed/already_present bypassed the pending/installing registrar guard and could activate it.",
+      "fix": "Every Store attempt now sets installing before BeginInstall; source-disabled intent is preserved.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P1",
+      "title": "Verify durable preferences before publishing imports",
+      "file": "chromium/crescent/browser_import_view.cc",
+      "line": 66,
+      "scenario": "CommitPendingWrite callbacks do not signal write success. Failed journal, library or Local State writes could still yield Import saved.",
+      "fix": "Read back exact expected preferences after each commit barrier. Keep target hidden until journal, bookmarks and organization are durable; roll publication back on Local State failure and report success only after verification.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P1",
+      "title": "Validate parser diagnostics before dereferencing them",
+      "file": "chromium/crescent/browser_import.cc",
+      "line": 450,
+      "scenario": "The browser accepted arbitrary issues list entries from the isolated utility and then called GetDict on each, allowing a malformed result to terminate the browser.",
+      "fix": "Validate diagnostic container, count and required dictionary fields before preview.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P2",
+      "title": "Reject source special files without blocking capture",
+      "file": "chromium/crescent/browser_import_files.cc",
+      "line": 33,
+      "scenario": "A FIFO at an allowlisted source path blocked open(O_RDONLY) before the parser timeout began.",
+      "fix": "Use nonblocking descriptor opens and require regular input files on POSIX.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P2",
+      "title": "Reject linked inputs instead of silently dropping them",
+      "file": "chromium/crescent/browser_import_files.cc",
+      "line": 91,
+      "scenario": "Dangling input symlinks and linked Sessions directories were treated as absent, allowing incomplete imports without an issue.",
+      "fix": "Detect links before existence checks and reject linked session directories and optional data roots.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P2",
+      "title": "Unpin removed items in every window of the same Profile",
+      "file": "chromium/crescent/imported_pages_view.cc",
+      "line": 181,
+      "scenario": "Removal tombstoned the Profile-wide saved node but only unpinned the initiating window; another pinned occurrence could resurrect it through later metadata edits.",
+      "fix": "Gather weak tab identities across exact-Profile windows and unpin each before tombstoning.",
+      "status": "fixed"
+    },
+    {
+      "priority": "P2",
+      "title": "Restore focus when reopening an existing imported split",
+      "file": "chromium/crescent/imported_pages_view.cc",
+      "line": 108,
+      "scenario": "Opening split children activates the last child, then the existing-split early return skipped restoration of saved left-pane focus.",
+      "fix": "Skip only duplicate split creation; still activate the saved focused child when the existing split matches.",
+      "status": "fixed"
+    }
+  ],
+  "delegated": false,
+  "fullImportParityClaimed": false,
+  "verification": {
+    "automatedReaderConverterCases": 26,
+    "chromeBuild": "passed",
+    "headerDependencies": "passed",
+    "nativeEvidence": "research/import/qa15-live-result.json",
+    "diffWhitespace": "passed"
+  },
+  "limits": [
+    "Native testing is macOS arm64 with disposable Profiles and mock keychain.",
+    "No first-activation extension event instrumentation or exhaustive installer/process crash injection.",
+    "Full import parity remains unfinished, including Dia native organization, Gecko bookmarks/containers and larger splits."
+  ]
+}

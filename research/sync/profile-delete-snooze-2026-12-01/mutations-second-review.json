@@ -1,0 +1,136 @@
+[
+ {
+  "rule": "write order: the old Profile loses the Space before the receiving Profile is committed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a move that finishes, the receiving Profile does not have the id: the Space is never in neither registry"
+ },
+ {
+  "rule": "write order: the journal is not committed before the receiving Profile is written",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a move that finishes, the receiving Profile does not have the id: nor in both, once the start has put it right"
+ },
+ {
+  "rule": "write order: the journal is cleared before the old Profile is committed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a move that finishes, the receiving Profile does not have the id: nor in both, once the start has put it right"
+ },
+ {
+  "rule": "the journal id: the Space taken out of the receiving Profile is the old Space id",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a move that finishes, the receiving Profile already has a Space with that id (the moved one is given another): nor in both, once the start has put it right"
+ },
+ {
+  "rule": "the journal id: a repair looks for the old id in the receiving Profile",
+  "file": "profile_delete_policy.cc",
+  "caught": null,
+  "note": "equivalent mutant: asking for an id the receiving Profile never has only makes the repair erase an id that is not there; replaced by the next one"
+ },
+ {
+  "rule": "a move may skip the commit that makes the journal safe",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL there are five legal sequences of steps: two that stop before the receiving Profile has the Space (before and after the journal's commit), two taken back (before and after its commit) and one that finishes"
+ },
+ {
+  "rule": "a Favorite makes the Spaces worth asking about",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke",
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL [a Profile with a Favorite and no other pin] an empty Home and a Favorite: the Spaces are not asked about, 'Move' is not the default"
+ },
+ {
+  "rule": "a Space may move into a Profile being deleted",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a Profile being deleted takes no Spaces; another does"
+ },
+ {
+  "rule": "two deletions at once: a Profile being deleted still counts",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL the second dialog finds one Profile left that counts, and is refused"
+ },
+ {
+  "rule": "an import in progress counts as a Profile to stay with",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL with one visible Profile and an import in progress, the visible one is not deleted"
+ },
+ {
+  "rule": "what arrived since the person confirmed ignores pins",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke",
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL [a Profile with a Favorite and no other pin] and a regular pin left after every Space moved is something that arrived"
+ },
+ {
+  "rule": "an apply round is made with no window open",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [an apply round with no window open] so no round may run"
+ },
+ {
+  "rule": "an action in a Profile the round did not read is run",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [an apply round with no window open] an action planned into Work is refused by a round that read Personal alone"
+ },
+ {
+  "rule": "Favorites are counted as pins",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a Profile with a Favorite and no other pin] the Favorite is counted as a Favorite and not as a pin: 1 pins, 0 Favorites"
+ },
+ {
+  "rule": "a repair never takes the receiving Profile's copy out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a move that finishes, the receiving Profile does not have the id: the crash points are walked"
+ }
+]

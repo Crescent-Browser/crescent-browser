@@ -1,0 +1,125 @@
+{
+  "executed": 4,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012e9",
+      "diff_counts": {
+        "added": 13,
+        "changed": 1,
+        "removed": 2
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027af"
+      ],
+      "pid": 99111,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/04/qa-restart.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027a9",
+      "since_status": "diff",
+      "snapshot_id": "s000027b0",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s000027a9: 13 added, 1 changed, 2 removed. Use element_tokens s000027b0:N for + and ~ rows and unchanged rows; - ids are from s000027a9.\n+ [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n+ [1] AXToolbar\n+ AXButton \"Back\"\n+ AXButton \"Forward\"\n+ [2] AXButton \"Reload\" [help=\"Reload this page\"]\n+ [9] AXWebArea \"Saved starting page\"\n+ [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n+ [11] AXHeading \"Saved starting page\"\n+ [13] AXStaticText = \"Fixture extension active\"\n+ [14] AXLink \"Navigate away from saved page\"\n+ [16] AXLink \"Open a new page to pin\"\n+ [18] AXLink \"Return to original starting page\"\n+ [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n~ [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n- [0] AXWindow \"Companion tab - Crescent\" [actions=[raise]]\n- [13] AXButton \"Close\" [actions=[press]]\nreindexed: [1-6] -> [3-8]\nreindexed: [7-12] -> [21-26]\nreindexed: [14-31] -> [27-44]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26257,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000027a9: 13 added, 1 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [10] AXRadioButton \"Launch notes - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[10] AXRadioButton \"Launch notes - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 99111,
+          "title": null,
+          "window_id": 26257
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "Right-clicked [10] AXRadioButton \"Launch notes - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[10] AXRadioButton \"Launch notes - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 99111,
+          "title": null,
+          "window_id": 26257
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Pinned tab emoji\" is shown, value \"🚀\"",
+          "observed": "[32] AXTextField \"Pinned tab emoji\" value=\"🚀\"",
+          "ok": true,
+          "waited_ms": 534
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+          "ok": true,
+          "waited_ms": 114
+        }
+      ],
+      "index": 2,
+      "message": "✅ Performed AXPress on [31] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[31] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 99111,
+          "title": null,
+          "window_id": 26257
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 3,
+      "message": "✅ Performed AXPress on [33] AXButton \"Cancel\".",
+      "ok": true,
+      "target": {
+        "element": "[33] AXButton \"Cancel\"",
+        "window": {
+          "app": null,
+          "pid": 99111,
+          "title": null,
+          "window_id": 26257
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 4
+}

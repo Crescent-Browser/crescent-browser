@@ -1,0 +1,532 @@
+{
+  "app": ".cache/chromium/src/out/Crescent/Crescent Browser.app/Contents/MacOS/Crescent Browser",
+  "checks": [
+    {
+      "name": "first run opens chrome://crescent-welcome",
+      "pass": true,
+      "detail": [
+        "chrome://crescent-welcome/"
+      ]
+    },
+    {
+      "name": "first run does not open Chromium intro or sign-in",
+      "pass": true
+    },
+    {
+      "name": "page ready",
+      "pass": true
+    },
+    {
+      "name": "initial state: Spectrum, sidebar, import available",
+      "pass": true,
+      "detail": {
+        "completed": false,
+        "defaultBrowserSettable": true,
+        "importAvailable": true,
+        "layout": "sidebar",
+        "layoutAvailable": true,
+        "mode": "spectrum",
+        "modeWritable": true,
+        "notifications": {
+          "default": "ask",
+          "optedIn": false,
+          "system": false
+        },
+        "shortcuts": [
+          {
+            "keys": "⌘T",
+            "label": "Command bar"
+          },
+          {
+            "keys": "⌘D",
+            "label": "Pin or unpin (stash)"
+          },
+          {
+            "keys": "⇧⌘E",
+            "label": "Split right"
+          },
+          {
+            "keys": "⇧⌘C",
+            "label": "Copy URL"
+          },
+          {
+            "keys": "⌘S",
+            "label": "Show or hide the sidebar"
+          }
+        ],
+        "theme": "prism",
+        "themeOptions": {
+          "afterglow": {
+            "glow": 60,
+            "grain": 55,
+            "scheme": "auto"
+          },
+          "eclipse": {
+            "glow": 60,
+            "grain": 55,
+            "scheme": "auto"
+          },
+          "lumen": {
+            "glow": 60,
+            "grain": 55,
+            "scheme": "auto"
+          },
+          "meridian": {
+            "glow": 60,
+            "grain": 55,
+            "scheme": "auto"
+          },
+          "prism": {
+            "glow": 60,
+            "grain": 55,
+            "scheme": "auto"
+          }
+        },
+        "themeWritable": true,
+        "thirdPartyCookiesBlocked": false
+      }
+    },
+    {
+      "name": "page has no Chromium branding",
+      "pass": true
+    },
+    {
+      "name": "title and favicon",
+      "pass": true
+    },
+    {
+      "name": "Prism favicon served as a 64 px PNG (32 @2x)",
+      "pass": true,
+      "detail": 64
+    },
+    {
+      "name": "network fetches blocked by CSP",
+      "pass": true
+    },
+    {
+      "name": "fonts bundled and loaded",
+      "pass": true
+    },
+    {
+      "name": "step 1 shown and labelled",
+      "pass": true
+    },
+    {
+      "name": "live mark and facet field drawn",
+      "pass": true
+    },
+    {
+      "name": "Enter advances to step 2",
+      "pass": true
+    },
+    {
+      "name": "sources rendered",
+      "pass": true
+    },
+    {
+      "name": "found on this Mac only for detected Arc and Chrome",
+      "pass": true,
+      "detail": [
+        {
+          "id": "arc",
+          "checked": true,
+          "badge": true,
+          "label": "Arc, found on this Mac"
+        },
+        {
+          "id": "chrome",
+          "checked": true,
+          "badge": true,
+          "label": "Chrome, found on this Mac"
+        },
+        {
+          "id": "dia",
+          "checked": false,
+          "badge": false,
+          "label": "Dia"
+        },
+        {
+          "id": "zen",
+          "checked": false,
+          "badge": false,
+          "label": "Zen"
+        },
+        {
+          "id": "firefox",
+          "checked": false,
+          "badge": false,
+          "label": "Firefox"
+        }
+      ]
+    },
+    {
+      "name": "detected sources preselected",
+      "pass": true
+    },
+    {
+      "name": "selection keeps list order after re-selecting",
+      "pass": true
+    },
+    {
+      "name": "Enter advances to step 3",
+      "pass": true
+    },
+    {
+      "name": "previews parsed",
+      "pass": true
+    },
+    {
+      "name": "review lists the synthetic Arc and Chrome Profiles",
+      "pass": true,
+      "detail": [
+        "Import QA Personal",
+        "Import QA Empty",
+        "Import QA Personal",
+        "Import QA Empty"
+      ]
+    },
+    {
+      "name": "review button counts Profiles",
+      "pass": true
+    },
+    {
+      "name": "Esc goes back to step 2",
+      "pass": true
+    },
+    {
+      "name": "import starts and shows progress (step 4)",
+      "pass": true
+    },
+    {
+      "name": "progress reflects the importer journal (pending until confirmed in the sheet)",
+      "pass": true
+    },
+    {
+      "name": "native import sheet opened (not unavailable)",
+      "pass": true
+    },
+    {
+      "name": "step 5 shown",
+      "pass": true
+    },
+    {
+      "name": "five themes offered",
+      "pass": true
+    },
+    {
+      "name": "importing from Arc preselects Afterglow (written to crescent.theme.id)",
+      "pass": true
+    },
+    {
+      "name": "preselection is explained",
+      "pass": true
+    },
+    {
+      "name": "Afterglow shows Space colours, light/dark, grain and glow",
+      "pass": true
+    },
+    {
+      "name": "Space colour preset saved",
+      "pass": true
+    },
+    {
+      "name": "Afterglow dark saved",
+      "pass": true
+    },
+    {
+      "name": "grain slider saved (throttled)",
+      "pass": true
+    },
+    {
+      "name": "custom colour saved and clears the preset selection",
+      "pass": true
+    },
+    {
+      "name": "Meridian chosen: tint label, light/dark, no grain",
+      "pass": true
+    },
+    {
+      "name": "Lumen chosen: accent, light only",
+      "pass": true
+    },
+    {
+      "name": "switching back keeps Afterglow customizations",
+      "pass": true
+    },
+    {
+      "name": "Prism chosen shows Spectrum/Mono",
+      "pass": true
+    },
+    {
+      "name": "Mono applied to page",
+      "pass": true
+    },
+    {
+      "name": "Mono written to crescent.appearance.mode",
+      "pass": true
+    },
+    {
+      "name": "Tabs on top writes vertical_tabs.enabled=false",
+      "pass": true
+    },
+    {
+      "name": "Sidebar restores vertical tabs",
+      "pass": true
+    },
+    {
+      "name": "Enter on a focused option continues (step 5 to 6)",
+      "pass": true
+    },
+    {
+      "name": "step 6 shown",
+      "pass": true
+    },
+    {
+      "name": "no fake ad-blocker or crash-report options",
+      "pass": true,
+      "detail": "YOUR RULES\nQuiet by default\nBlock third-party cookies\nSites can’t follow you around the web with cookies. Some sign-ins may need an exception.\nLet websites send notifications\nSites will ask first. macOS notifications are off in this session, so macOS will ask later.\nMake Crescent your default browser\nmacOS asks you to confirm.\nBack\nNext\n↵"
+    },
+    {
+      "name": "third-party cookie blocking on",
+      "pass": true
+    },
+    {
+      "name": "notifications opt-in recorded",
+      "pass": true
+    },
+    {
+      "name": "notification default is ask; macOS prompt not triggered with SystemNotifications disabled",
+      "pass": true,
+      "detail": {
+        "default": "ask",
+        "optedIn": true,
+        "system": false
+      }
+    },
+    {
+      "name": "default-browser state read via shell integration (not changed)",
+      "pass": true,
+      "detail": "not-default"
+    },
+    {
+      "name": "step 7 shown",
+      "pass": true
+    },
+    {
+      "name": "shortcut rows are named list items (no names on generic divs)",
+      "pass": true
+    },
+    {
+      "name": "shortcut primer lists the command bar binding",
+      "pass": true,
+      "detail": [
+        "Command bar: ⌘T",
+        "Pin or unpin (stash): ⌘D",
+        "Split right: ⇧⌘E",
+        "Copy URL: ⇧⌘C",
+        "Show or hide the sidebar: ⌘S"
+      ]
+    },
+    {
+      "name": "Open Crescent replaces the welcome page with a new tab",
+      "pass": true
+    },
+    {
+      "name": "pref crescent.appearance.mode = mono",
+      "pass": true
+    },
+    {
+      "name": "pref crescent.theme.id = prism (last choice)",
+      "pass": true,
+      "detail": "prism"
+    },
+    {
+      "name": "Afterglow customizations persisted",
+      "pass": true,
+      "detail": {
+        "custom1": "#336699",
+        "custom2": "#e9c3d8",
+        "glow": 60,
+        "grain": 20,
+        "preset": "dusk",
+        "scheme": "dark"
+      }
+    },
+    {
+      "name": "pref crescent.onboarding.completed = true",
+      "pass": true
+    },
+    {
+      "name": "pref crescent.onboarding.notifications = true",
+      "pass": true
+    },
+    {
+      "name": "pref profile.cookie_controls_mode = 1 (block third-party)",
+      "pass": true
+    },
+    {
+      "name": "pref vertical_tabs.enabled restored (true or default)",
+      "pass": true
+    },
+    {
+      "name": "notification default persisted as ask",
+      "pass": true
+    },
+    {
+      "name": "Chromium first run marked finished",
+      "pass": true
+    },
+    {
+      "name": "second launch does not reopen onboarding",
+      "pass": true,
+      "detail": [
+        "chrome://newtab/"
+      ]
+    },
+    {
+      "name": "browser survives page key events for Cmd+T, Shift+Cmd+C and Cmd+, (headless; not proof the native views ran)",
+      "pass": true
+    },
+    {
+      "name": "chrome://crescent-welcome/#look opens the Look step",
+      "pass": true,
+      "detail": 5
+    },
+    {
+      "name": "a completed Profile keeps its theme (no import preselection)",
+      "pass": true,
+      "detail": "prism"
+    },
+    {
+      "name": "import-off build also opens onboarding on first run",
+      "pass": true
+    },
+    {
+      "name": "import off: step 2 shows the unavailable note and no sources",
+      "pass": true
+    },
+    {
+      "name": "import off: Continue goes straight to step 5",
+      "pass": true
+    }
+  ],
+  "screenshots": [
+    "research/design/prism-apply/onboarding/step-1-welcome-spectrum.png",
+    "research/design/prism-apply/onboarding/step-2-import-sources-spectrum.png",
+    "research/design/prism-apply/onboarding/step-3-import-review-spectrum.png",
+    "research/design/prism-apply/onboarding/step-4-import-progress-spectrum.png",
+    "research/design/prism-apply/onboarding/step-5-look-afterglow.png",
+    "research/design/prism-apply/onboarding/step-5-look-afterglow-custom.png",
+    "research/design/prism-apply/onboarding/step-5-look-spectrum.png",
+    "research/design/prism-apply/onboarding/step-5-look-mono.png",
+    "research/design/prism-apply/onboarding/step-6-rules-mono.png",
+    "research/design/prism-apply/onboarding/step-7-shortcuts-mono.png",
+    "research/design/prism-apply/onboarding/step-1-welcome-mono.png",
+    "research/design/prism-apply/onboarding/step-2-import-sources-mono.png",
+    "research/design/prism-apply/onboarding/step-3-import-review-mono.png",
+    "research/design/prism-apply/onboarding/step-4-import-progress-mono.png",
+    "research/design/prism-apply/onboarding/step-6-rules-spectrum.png",
+    "research/design/prism-apply/onboarding/step-7-shortcuts-spectrum.png"
+  ],
+  "firstRunTargets": [
+    "chrome://crescent-welcome/"
+  ],
+  "sources": [
+    {
+      "id": "arc",
+      "checked": true,
+      "badge": true,
+      "label": "Arc, found on this Mac"
+    },
+    {
+      "id": "chrome",
+      "checked": true,
+      "badge": true,
+      "label": "Chrome, found on this Mac"
+    },
+    {
+      "id": "dia",
+      "checked": false,
+      "badge": false,
+      "label": "Dia"
+    },
+    {
+      "id": "zen",
+      "checked": false,
+      "badge": false,
+      "label": "Zen"
+    },
+    {
+      "id": "firefox",
+      "checked": false,
+      "badge": false,
+      "label": "Firefox"
+    }
+  ],
+  "previews": [
+    {
+      "id": "arc",
+      "profiles": [
+        {
+          "name": "Import QA Personal",
+          "items": 6,
+          "spaces": 1,
+          "extensions": 0
+        },
+        {
+          "name": "Import QA Empty",
+          "items": 0,
+          "spaces": 1,
+          "extensions": 0
+        }
+      ]
+    },
+    {
+      "id": "chrome",
+      "profiles": [
+        {
+          "name": "Import QA Personal",
+          "items": 4,
+          "spaces": 1,
+          "extensions": 0
+        },
+        {
+          "name": "Import QA Empty",
+          "items": 0,
+          "spaces": 1,
+          "extensions": 0
+        }
+      ]
+    }
+  ],
+  "shortcuts": [
+    "Command bar: ⌘T",
+    "Pin or unpin (stash): ⌘D",
+    "Split right: ⇧⌘E",
+    "Copy URL: ⇧⌘C",
+    "Show or hide the sidebar: ⌘S"
+  ],
+  "prefs": {
+    "crescent.appearance.mode": "mono",
+    "crescent.theme.id": "prism",
+    "crescent.theme.options.afterglow": {
+      "custom1": "#336699",
+      "custom2": "#e9c3d8",
+      "glow": 60,
+      "grain": 20,
+      "preset": "dusk",
+      "scheme": "dark"
+    },
+    "crescent.onboarding.completed": true,
+    "crescent.onboarding.notifications": true,
+    "profile.cookie_controls_mode": 1,
+    "vertical_tabs.enabled": true,
+    "browser.first_run_finished (Local State)": true
+  },
+  "secondRunTargets": [
+    "chrome://newtab/"
+  ],
+  "pass": true,
+  "passed": 68,
+  "total": 68
+}

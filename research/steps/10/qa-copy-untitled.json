@@ -1,0 +1,65 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000131b",
+      "diff_counts": {
+        "added": 11,
+        "changed": 0,
+        "removed": 2
+      },
+      "element_count": 39,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028a9"
+      ],
+      "pid": 65265,
+      "returned_element_count": 39,
+      "screenshot_file_path": "<repo>/research/steps/10/qa-untitled.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000028a8",
+      "since_status": "diff",
+      "snapshot_id": "s000028aa",
+      "timeout_ms": 1000,
+      "total_element_count": 39,
+      "tree_diff": "since s000028a8: 11 added, 0 changed, 2 removed. Use element_tokens s000028aa:N for + and ~ rows and unchanged rows; - ids are from s000028a8.\n+ [0] AXWindow \"127.0.0.1:64179/untitled?utm_source=qa&id=2#part - Crescent\" [actions=[raise]]\n+ [1] AXToolbar\n+ AXButton \"Back\"\n+ AXButton \"Forward\"\n+ [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n+ [6] AXTextField \"Address and search bar\" = \"127.0.0.1:64179/untitled?utm_source=qa&id=2#part\" [actions=[press]]\n+ [10] AXWebArea\n+ [11] AXHeading \"Markdown clipboard QA\"\n+ [13] AXStaticText = \"Synthetic title with brackets, emphasis, an ampersand and emoji.\"\n+ [14] AXTextArea \"Markdown test field\" [actions=[press]]\n+ [19] AXRadioButton \"127.0.0.1:64179/untitled?utm_source=qa&id=2#part\" [actions=[press]]\n- [0] AXWindow \"[Docs] *literal* & things 😄 - Crescent\" [actions=[raise]]\n- [4] AXTextField \"Address and search bar\" = \"127.0.0.1:64179/docs?utm_source=qa&id=a%2Fb&value=%26copy%3B#part\" [actions=[press]]\nreindexed: [1-7] -> [3-9]\nreindexed: [8-11] -> [15-18]\nreindexed: [12-30] -> [20-38]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26565,
+      "window_title": "127.0.0.1:64179/untitled?utm_source=qa&id=2#part"
+    },
+    "summary": "changed since s000028a8: 11 added, 0 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "cmd+shift+alt+c is the key equivalent of Edit > Copy Clean Link as Markdown. Key events do not reach a background app's menus, so no keys were sent. Invoked Edit > Copy Clean Link as Markdown through accessibility with the app in the background (not activated); verify the command's semantic effect f...",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 65265,
+          "title": null,
+          "window_id": 26565
+        }
+      },
+      "tool": "hotkey"
+    }
+  ],
+  "total": 1
+}

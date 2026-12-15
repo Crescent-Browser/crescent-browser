@@ -1,0 +1,43 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 9,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=28410 pid=79386 size=910x1006 elements=352",
+      "line": null,
+      "ms": 266,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 3,
+  "elapsed_ms": 280,
+  "error": {
+    "call": null,
+    "code": null,
+    "kind": "exception",
+    "line": 1,
+    "message": "Error: Split layout menu closed",
+    "op": null
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

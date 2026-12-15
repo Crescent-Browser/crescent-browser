@@ -1,0 +1,102 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27141 of pid 55922",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27141 of pid 55922",
+      "line": 2,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27141 pid=55922 size=1200x1006 elements=374 snapshot_id=s00002a47",
+      "line": null,
+      "ms": 270,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [73] AXTextField \"Folder name\"",
+      "line": 3,
+      "ms": 1259,
+      "ok": true,
+      "op": "set_value"
+    },
+    {
+      "call": 5,
+      "detail": "on [75] AXButton \"Create\"",
+      "line": 4,
+      "ms": 1734,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 6,
+      "detail": "window 27141 of pid 55922",
+      "line": 5,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 7,
+      "detail": "window_id=27141 pid=55922 size=1200x1006 elements=56 snapshot_id=s00002a4a",
+      "line": null,
+      "ms": 166,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 7,
+  "elapsed_ms": 3439,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013d1",
+      "element_count": 56,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002a49"
+      ],
+      "pid": 55922,
+      "returned_element_count": 56,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s00002a4a",
+      "text": "window_id=27141 pid=55922 size=1200x1006 elements=56 snapshot_id=s00002a4a\nelement_token for row [N] = s00002a4a:N (row [1] is \"s00002a4a:1\"); this read stops at row [55], so rows past it from a larger read are not in s00002a4a\n\n- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"New Tab\"\n    - [28] AXWebArea\n      - [29] AXLink \"Gmail\" [actions=[press]]\n      - [31] AXLink \"Search for Images\" [actions=[press]]\n      - [33] AXButton \"Google apps\" [actions=[press]]\n    - [34] AXButton \"Enhance your search with tabs, files, or an AI tool\" [help=\"Enhance your search with tabs, files, or an AI tool\" actions=[press]]\n    - [35] AXTextArea = \"Learn a new skill\" [actions=[press]]\n    - [36] AXButton \"Search by voice\" [actions=[press]]\n    - [37] AXButton \"Search by image\" [actions=[press]]\n    - [38] AXButton \"Ask AI Mode in Google Search\" [help=\"Ask AI Mode in Google Search\" actions=[press]]\n    - [39] AXButton \"Do more with AI Mode\" [help=\"Do more with AI Mode Create, summarize, plan\" actions=[press]]\n    - [40] AXButton \"Create images\" [help=\"Create images Reimagine, illustrate, edit\" actions=[press]]\n    - [41] AXLink \"Saved starting page\" [actions=[press]]\n    - [42] AXButton \"More actions for Saved starting page shortcut\" [actions=[press]]\n    - [43] AXStaticText = \"Saved starting page\"\n    - [44] AXLink \"New saved page\" [actions=[press]]\n    - [45] AXButton \"More actions for New saved page shortcut\" [actions=[press]]\n    - [46] AXStaticText = \"New saved page\"\n    - [47] AXLink \"Navigated page\" [actions=[press]]\n    - [48] AXButton \"More actions for Navigated page shortcut\" [actions=[press]]\n    - [49] AXStaticText = \"Navigated page\"\n    - [50] AXLink \"Companion tab\" [actions=[press]]\n    - [51] AXButton \"More actions for Companion tab shortcut\" [actions=[press]]\n    - [52] AXStaticText = \"Companion tab\"\n    - [53] AXLink \"Web Store\" [actions=[press]]\n    - [54] AXButton \"More actions for Web Store shortcut\" [actions=[press]]\n    - [55] AXStaticText = \"Web Store\"\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 135 node(s) (15 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nInvalidated snapshots s00002a49: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 56,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"New Tab\"\n    - [28] AXWebArea\n      - [29] AXLink \"Gmail\" [actions=[press]]\n      - [31] AXLink \"Search for Images\" [actions=[press]]\n      - [33] AXButton \"Google apps\" [actions=[press]]\n    - [34] AXButton \"Enhance your search with tabs, files, or an AI tool\" [help=\"Enhance your search with tabs, files, or an AI tool\" actions=[press]]\n    - [35] AXTextArea = \"Learn a new skill\" [actions=[press]]\n    - [36] AXButton \"Search by voice\" [actions=[press]]\n    - [37] AXButton \"Search by image\" [actions=[press]]\n    - [38] AXButton \"Ask AI Mode in Google Search\" [help=\"Ask AI Mode in Google Search\" actions=[press]]\n    - [39] AXButton \"Do more with AI Mode\" [help=\"Do more with AI Mode Create, summarize, plan\" actions=[press]]\n    - [40] AXButton \"Create images\" [help=\"Create images Reimagine, illustrate, edit\" actions=[press]]\n    - [41] AXLink \"Saved starting page\" [actions=[press]]\n    - [42] AXButton \"More actions for Saved starting page shortcut\" [actions=[press]]\n    - [43] AXStaticText = \"Saved starting page\"\n    - [44] AXLink \"New saved page\" [actions=[press]]\n    - [45] AXButton \"More actions for New saved page shortcut\" [actions=[press]]\n    - [46] AXStaticText = \"New saved page\"\n    - [47] AXLink \"Navigated page\" [actions=[press]]\n    - [48] AXButton \"More actions for Navigated page shortcut\" [actions=[press]]\n    - [49] AXStaticText = \"Navigated page\"\n    - [50] AXLink \"Companion tab\" [actions=[press]]\n    - [51] AXButton \"More actions for Companion tab shortcut\" [actions=[press]]\n    - [52] AXStaticText = \"Companion tab\"\n    - [53] AXLink \"Web Store\" [actions=[press]]\n    - [54] AXButton \"More actions for Web Store shortcut\" [actions=[press]]\n    - [55] AXStaticText = \"Web Store\"\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 135 node(s) (15 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=135 (15 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 27141,
+      "window_title": "Companion tab"
+    }
+  }
+}

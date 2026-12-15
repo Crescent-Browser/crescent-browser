@@ -1,0 +1,75 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27463 of pid 87792",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27463 of pid 87792",
+      "line": 2,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27463 pid=87792 size=1200x1006 elements=318 snapshot_id=s00002ad8",
+      "line": null,
+      "ms": 279,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [15] AXButton \"Folder options: Launch Notes\"",
+      "line": 3,
+      "ms": 1994,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "window 27463 of pid 87792",
+      "line": 4,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=27463 pid=87792 size=1200x1006 elements=319 snapshot_id=s00002ada",
+      "line": null,
+      "ms": 332,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "Background input refused (element_outside_target_window): the addressed element could not be proven to belong to window 27463; take a fresh get_window_state snapshot and re-address it",
+      "line": 7,
+      "ms": 7,
+      "ok": false,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 7,
+  "elapsed_ms": 2624,
+  "error": {
+    "call": 7,
+    "code": "element_outside_target_window",
+    "kind": "exception",
+    "line": 7,
+    "message": "click failed: Background input refused (element_outside_target_window): the addressed element could not be proven to belong to window 27463; take a fresh get_window_state snapshot and re-address it",
+    "op": "click"
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

@@ -1,0 +1,210 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The device core (SPEC 7, 9, 11): what one device (desktop or phone) keeps and does: its key, the vault chain and keys, the replicated state with
+// its pending commands, the outbox of sealed envelopes, pairing on both sides, revocation, the Recovery Kit and restore. Everything it keeps is in the
+// host's store; each call that changes anything commits in ONE store transaction or changes nothing. Every answer is {"ok":true,...} or
+// {"ok":false,"error":CODE,...}; only crypto and storage failures are exceptions (ProtocolError "CRYPTO" / "STORAGE").
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "native/core/sync/bytes.h"
+#include "native/core/sync/client.h"
+#include "native/core/sync/crypto.h"
+#include "native/core/sync/hub_move.h"
+#include "native/core/sync/json.h"
+#include "native/core/sync/kit.h"
+#include "native/core/sync/membership.h"
+#include "native/core/sync/replica.h"
+#include "native/core/sync/store.h"
+
+namespace crescent::sync {
+
+constexpr int64_t kPairingKeepMs = 24LL * 60 * 60 * 1000;  // how long a finished pairing's answer is kept for a phone that has not read it
+
+// The spaces of a device's store that hold secrets, which a host keeps in storage the platform protects: the vault keys (core.keys), the Recovery Kit until it is
+// confirmed saved (core.meta), and the key of each saved page's file (SPEC 6.9), which is part of the replicated tree (core.state) and of the commands waiting to be
+// delivered (core.pending). The other spaces hold ids, public records and sealed bytes.
+constexpr const char* kSecretSpaces[] = {"core.keys", "core.meta", "core.state", "core.pending"};
+
+class DeviceCore {
+ public:
+  // Loads what an earlier run stored (an empty store is a new device). The tables must outlive the object.
+  DeviceCore(const crescent_crypto* crypto, const crescent_store* store);
+  ~DeviceCore();
+  DeviceCore(const DeviceCore&) = delete;
+  DeviceCore& operator=(const DeviceCore&) = delete;
+
+  // Which key handle is this device's key. The public key must match the one stored (KEY_MISMATCH otherwise).
+  Json SetDeviceKey(uint64_t handle, const Bytes& public_key);
+  Json Status() const;
+
+  // ---- vault, Recovery Kit, revocation (desktop) ----
+  Json CreateVault();
+  Json CreateRecoveryKit();
+  Json RevokeDevice(const std::string& device);
+  // A membership record this device made (a Kit, a revocation, an approval) that the journal has not delivered yet, and a Recovery Kit the person has
+  // not confirmed saving. After a crash these are how the work is resumed: resubmit `record` to the Hub, or cancel it; the Kit code stays available until
+  // ConfirmKitSaved().
+  // `record` is the one to resubmit (type "vault.create": createVault; otherwise appendMember), `pairingId` is the approval waiting on it, `kit` the code not yet confirmed.
+  Json PendingMembership() const;
+  Json ConfirmKitSaved();
+  Json CancelMembership();
+
+  // ---- moving the Hub (SPEC 8.9) ----
+  // A device that follows a Hub: the records and the whole chain the Hub it asked offers (GET /v2/handover). The chain must extend the one this device knows
+  // (LearnMembership); then VerifyHubMoves against the Hub key this device pinned; then, in ONE store transaction, the pin, the index and hash of the last record, and
+  // `rebaseAfterMove` when that record's `upTo` is below this device's cursor. {"ok":true,"index":n,"to":device,"rebase":bool}; an error changes nothing.
+  Json AcceptHubMoves(const std::vector<Json>& moves, const std::vector<Json>& membership);
+  // The Hub being left, which this device is: the signed record that hands the Hub to `to_public_key` (a member of the chain), on top of the whole chain it knows.
+  // {"ok":true,"record":{...}}. Nothing is stored (the Hub keeps the record).
+  Json SignHubMove(const std::string& move_id, const Bytes& to_public_key, int64_t up_to, int64_t index, const std::string& prev);
+  int64_t hub_move_index() const { return hub_move_index_; }
+  const std::string& hub_move_hash() const { return hub_move_hash_; }
+  bool rebase_after_move() const { return rebase_after_move_; }
+
+  // ---- commands and delivery (SPEC 7) ----
+  // {"id"?,"actor","cause"?,"at"?,"ops"} -> {"ok":true,"commandId","deviceSeq","existing"?}
+  Json Command(const Json& command);
+  Json OutboxNext(int max) const;
+  Json OutboxResult(const std::string& command_id, const Json& receipt);
+  Json ApplyJournal(const Json& entries);
+  // The chain of membership records as the Hub holds it, learned ahead of the content: for a replica stopped at an entry it cannot read, who has access and under which key
+  // does not wait for that entry (it may have been sent by the very device to be removed). The records must be a chain that extends the one this device knows; the keys
+  // they wrap to this device are installed, a change this device made that they hold is no longer waiting, and queued commands are sealed under the newest epoch. The
+  // cursor, the replicated state and what each journal entry is checked against are untouched: the replay meets these records in their turn and accepts only them.
+  // {"ok":true,"learned":n}
+  Json LearnMembership(const std::vector<Json>& membership);
+  Json Bootstrap(const Json& answer);
+  Json Snapshot();
+  Json ExportBackup() const;
+  // What a journal entry's envelope, or a snapshot of this vault, holds, opened with the key of its epoch: {"ok":true,"command":…} or {"ok":true,"state":…,"upTo":n}, or
+  // {"ok":false,"error":CODE}. For reading again what ApplyJournal or Bootstrap has taken (they make the checks of who wrote it): nothing is changed.
+  Json OpenEntry(const Json& envelope) const;
+  Json OpenCheckpoint(const Json& snapshot) const;
+  Json ViewJson() const;
+  Json ConfirmedViewJson() const;
+  Json NodeJson(const std::string& id) const;
+  // Who last placed each node (made it, moved it, put it in the Trash): {"ok":true,"by":{"<node id>":"<device id>"}}. A node this device does not have, or whose placement this device did not see
+  // written, is left out. Not part of the replicated state: for telling the person which device did something.
+  Json PlacedByJson(const std::vector<std::string>& ids) const;
+  Json ChildrenJson(const std::string& parent) const;
+  Json StateHash(bool view) const;
+  Json ReindexCommands(const std::string& parent) const;
+
+  // ---- pairing, desktop side (this device is the Hub) ----
+  Json PairingBegin(const Json& options);                       // {"routes":[…],"ttlMs"?,"now"}
+  Json PairingRequest(const Json& request, int64_t now_ms);
+  Json PairingStatus(const std::string& pairing_id) const;      // the current answer for the phone's poll
+  // `now_ms`: an approval after the code's deadline is refused (the code is the only thing that vouches for the phone).
+  Json PairingDecide(const std::string& pairing_id, bool approve, int64_t now_ms);
+  // Ends the code that is showing: a phone that scanned or copied it is refused from now on, and a request of it that nobody has decided is dropped. Without a code it does nothing.
+  Json PairingCancel();
+  // The approval is served to the phone only once its record is journaled: call this after the Hub accepted it.
+  Json PairingPublish(const std::string& pairing_id);
+  // After a restart: publishes every staged approval whose record the journal has delivered. Returns {"published":[pairing ids]}.
+  Json PairingPublishJournaled();
+
+  // ---- pairing, phone side ----
+  Json PairingMakeRequest(const std::string& qr_text, const std::string& device_name, const std::string& platform);
+  Json PairingAccept(const Json& response);
+  // ---- restore ----
+  Json RestoreWithKit(const std::string& kit, const Json& backup);
+
+  // The pairing this phone is in the middle of (an id the desktop gave it), or empty.
+  std::string PairingIdInProgress() const;
+  const std::string& device_id() const { return device_id_; }
+  const std::string& vault() const { return vault_; }
+  const Crypto& crypto() const { return crypto_; }
+  const Bytes& public_key() const { return key_.public_key; }
+  uint64_t key_handle() const { return key_.handle; }
+  const std::vector<Json>& chain_records() const { return records_; }
+  // The Hub's public key this device pinned when it paired (a phone); empty on a desktop, which is the Hub itself.
+  const Bytes& hub_public_key() const { return hub_public_; }
+  int64_t cursor() const { return replica_ ? replica_->cursor() : 0; }
+  // The replicated state and the commands waiting over it, to read a part of either without serialising the whole view. Null before there is a state.
+  const Replica* replica() const { return replica_.get(); }
+
+ private:
+  friend class DesktopReplica;
+  // The joining desktop uses this to commit its capture receipt together
+  // with the outbox row. Both records must be in this same device store.
+  struct CaptureReceipt { const char* space; std::string key; Json value; };
+  Json CommandWithReceipt(const Json& command, const CaptureReceipt* receipt);
+  struct PendingEntry { Json command; int64_t base_seq = 0; Json envelope; bool delivered = false; };
+  struct PairSession { Bytes secret; int64_t expires = 0; int attempts = 0; std::string bound_device; std::string pairing_id; };
+  struct Joiner { std::string device, name, platform; Bytes public_key; std::string state; Json response; Json staged; int64_t at = 0; };
+
+  void Load();
+  void Save(const CaptureReceipt* receipt = nullptr);                       // the whole device state, one transaction
+  void Reload();                     // drop memory, read the store again (after a failed save)
+  void BuildReplica(const Json& state, int64_t cursor, int64_t floor);
+  Json Fail(const std::string& code, const std::string& message) const;
+  void RequireKey() const;
+  void RequireMember() const;
+  bool StoredJoiner(const std::string& id) const;
+  // The founding record while the journal has not delivered it back (a crash between creating the vault and journaling it resumes from here).
+  std::optional<Json> FoundingRecord() const;
+  void SetLastSnapshot(const Json& snapshot) { last_snapshot_ = snapshot; snapshot_dirty_ = true; }
+  Chain KnownChain() const;          // the whole known chain
+  int64_t KnownEpoch() const;
+  const Bytes& VaultKey(int64_t epoch) const;
+  void Reseal();
+  // Vault keys the known chain wraps to this device and the core does not hold yet (throws when a wrap does not open: nothing is changed).
+  std::map<int64_t, Bytes> LearnFrom(const std::vector<Json>& records) const;
+  void Learn();
+  Json SealEntry(const PendingEntry& e, int64_t device_seq, int64_t epoch) const;
+  std::string NewId() const;
+  Json BoundedConflicts(size_t after_seq) const;
+
+  Crypto crypto_;
+  Store store_;
+  KeyPair key_;
+  bool has_key_ = false;
+  std::string device_id_, vault_, role_ = "none";
+  Bytes stored_public_;
+  Bytes hub_public_;
+  int64_t hub_move_index_ = 0;               // the last hub.move this device accepted, or made the Hub of (SPEC 8.9)
+  std::string hub_move_hash_;
+  bool rebase_after_move_ = false;           // a move placed the Hub below this device's cursor: bootstrap from the Hub and send this device's state as a union
+  std::vector<Json> records_;                // the known chain
+  size_t k_ = 0;                             // membership entries consumed from the journal stream
+  std::optional<Chain> state_;               // the chain after k_ records
+  std::map<int64_t, Bytes> keys_;            // epoch -> vault key (the host protects this store space)
+  std::unique_ptr<Replica> replica_;
+  std::map<int64_t, PendingEntry> pending_;  // deviceSeq -> entry
+  std::map<std::string, int64_t> ids_;       // command id -> deviceSeq, for commands made on this device
+  std::map<std::string, int64_t> counters_;  // last deviceSeq consumed per device
+  int64_t next_device_seq_ = 1;
+  int64_t reader_floor_ = 2;
+  int64_t anchor_index_ = 0;
+  std::string anchor_hash_;
+  std::optional<Json> last_snapshot_;
+  std::optional<Json> blocked_;              // {seq, code} of the replica
+  std::optional<Json> member_in_flight_;     // a membership record this device made that the journal has not delivered yet
+  std::optional<Json> pending_kit_;          // {code, file}: a Recovery Kit made but not yet confirmed as saved
+  std::optional<Json> phone_pairing_;        // phone side: {secret, hub, vault, device name…}
+  std::optional<PairSession> session_;       // desktop side
+  std::map<std::string, Joiner> joiners_;
+  size_t saved_records_ = 0;
+  std::set<int64_t> saved_keys_;
+  std::set<int64_t> saved_pending_;
+  std::set<std::string> saved_ids_;
+  std::set<int64_t> dirty_pending_;          // pending rows to rewrite on the next save
+  bool state_dirty_ = true;                  // the confirmed state changed since it was stored
+  bool needs_bootstrap_ = false;             // paired (enrolled by the desktop) but the first bootstrap has not completed
+  bool snapshot_dirty_ = false;              // last_snapshot_ changed since it was stored (it has its own row: it can be megabytes)
+  bool joiners_dirty_ = false;               // a finished or staged pairing changed since it was stored
+  std::set<std::string> saved_joiners_;
+  bool mutated_ = false;
+};
+
+// Parses a Recovery Kit given as the code ("CRKIT2-…") or the file JSON.
+Kit ParseKitText(const Crypto& crypto, const std::string& text);
+
+}  // namespace crescent::sync

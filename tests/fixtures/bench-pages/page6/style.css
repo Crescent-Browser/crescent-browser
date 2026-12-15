@@ -1,0 +1,48 @@
+:root { --accent: hsl(216 60% 40%); --paper: hsl(216 30% 97%); }
+body { margin: 0; font: 16px/1.5 -apple-system, system-ui, sans-serif; background: var(--paper); color: #222; }
+header { padding: 24px 32px; background: var(--accent); color: white; }
+main { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; padding: 24px 32px; max-width: 1100px; }
+article p { margin: 0 0 12px; }
+aside { border-left: 4px solid var(--accent); padding-left: 16px; }
+figure { margin: 0 0 16px; } figure img { width: 100%; image-rendering: pixelated; }
+.ready article { opacity: 1; } article { opacity: .98; }
+.c6-0 { color: hsl(216 40% 30%); padding: 0px; }
+.c6-1 { color: hsl(225 40% 30%); padding: 1px; }
+.c6-2 { color: hsl(234 40% 30%); padding: 2px; }
+.c6-3 { color: hsl(243 40% 30%); padding: 3px; }
+.c6-4 { color: hsl(252 40% 30%); padding: 4px; }
+.c6-5 { color: hsl(261 40% 30%); padding: 5px; }
+.c6-6 { color: hsl(270 40% 30%); padding: 6px; }
+.c6-7 { color: hsl(279 40% 30%); padding: 0px; }
+.c6-8 { color: hsl(288 40% 30%); padding: 1px; }
+.c6-9 { color: hsl(297 40% 30%); padding: 2px; }
+.c6-10 { color: hsl(306 40% 30%); padding: 3px; }
+.c6-11 { color: hsl(315 40% 30%); padding: 4px; }
+.c6-12 { color: hsl(324 40% 30%); padding: 5px; }
+.c6-13 { color: hsl(333 40% 30%); padding: 6px; }
+.c6-14 { color: hsl(342 40% 30%); padding: 0px; }
+.c6-15 { color: hsl(351 40% 30%); padding: 1px; }
+.c6-16 { color: hsl(0 40% 30%); padding: 2px; }
+.c6-17 { color: hsl(9 40% 30%); padding: 3px; }
+.c6-18 { color: hsl(18 40% 30%); padding: 4px; }
+.c6-19 { color: hsl(27 40% 30%); padding: 5px; }
+.c6-20 { color: hsl(36 40% 30%); padding: 6px; }
+.c6-21 { color: hsl(45 40% 30%); padding: 0px; }
+.c6-22 { color: hsl(54 40% 30%); padding: 1px; }
+.c6-23 { color: hsl(63 40% 30%); padding: 2px; }
+.c6-24 { color: hsl(72 40% 30%); padding: 3px; }
+.c6-25 { color: hsl(81 40% 30%); padding: 4px; }
+.c6-26 { color: hsl(90 40% 30%); padding: 5px; }
+.c6-27 { color: hsl(99 40% 30%); padding: 6px; }
+.c6-28 { color: hsl(108 40% 30%); padding: 0px; }
+.c6-29 { color: hsl(117 40% 30%); padding: 1px; }
+.c6-30 { color: hsl(126 40% 30%); padding: 2px; }
+.c6-31 { color: hsl(135 40% 30%); padding: 3px; }
+.c6-32 { color: hsl(144 40% 30%); padding: 4px; }
+.c6-33 { color: hsl(153 40% 30%); padding: 5px; }
+.c6-34 { color: hsl(162 40% 30%); padding: 6px; }
+.c6-35 { color: hsl(171 40% 30%); padding: 0px; }
+.c6-36 { color: hsl(180 40% 30%); padding: 1px; }
+.c6-37 { color: hsl(189 40% 30%); padding: 2px; }
+.c6-38 { color: hsl(198 40% 30%); padding: 3px; }
+.c6-39 { color: hsl(207 40% 30%); padding: 4px; }

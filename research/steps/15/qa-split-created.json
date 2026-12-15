@@ -1,0 +1,67 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013a6",
+      "diff_counts": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 65,
+      "elements_complete": false,
+      "focused_element": "[12] AXWebArea \"Companion tab\"",
+      "invalidated_snapshot_ids": [
+        "s000029e5"
+      ],
+      "pid": 30354,
+      "returned_element_count": 65,
+      "screenshot_file_path": "<repo>/research/steps/15/qa-split-created.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000029e4",
+      "since_status": "no_change",
+      "snapshot_id": "s000029e6",
+      "timeout_ms": 1000,
+      "total_element_count": 65,
+      "tree_diff": "no change since s000029e4; focused element is [12] AXWebArea \"Companion tab\". Rows and indices are as before; use snapshot_id s000029e6 in element_tokens (s000029e6:N).",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26992,
+      "window_title": "Companion tab"
+    },
+    "summary": "no change since s000029e4",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [36] AXMenuItem \"Add Tab to New Split View\".",
+      "ok": true,
+      "target": {
+        "element": "[36] AXMenuItem \"Add Tab to New Split View\"",
+        "window": {
+          "app": null,
+          "pid": 30354,
+          "title": null,
+          "window_id": 26992
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

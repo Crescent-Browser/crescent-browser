@@ -1,0 +1,2253 @@
+{
+ "rulesInEach": {
+  "builtin30": {
+   "ads": 14000,
+   "trackers": 13000,
+   "cookies": 3000
+  },
+  "builtin150": {
+   "ads": 70000,
+   "trackers": 70000,
+   "cookies": 10000
+  },
+  "builtin150split": {
+   "part1": 10000,
+   "part2": 10000,
+   "part3": 10000,
+   "part4": 10000,
+   "part5": 10000,
+   "part6": 10000,
+   "part7": 10000,
+   "part8": 10000,
+   "part9": 10000,
+   "part10": 10000,
+   "part11": 10000,
+   "part12": 10000,
+   "part13": 10000,
+   "part14": 10000,
+   "part15": 10000
+  },
+  "heavy": {
+   "list1": 10000,
+   "list2": 10000,
+   "list3": 10000,
+   "list4": 10000,
+   "list5": 10000,
+   "list6": 10000,
+   "list7": 10000,
+   "list8": 10000,
+   "list9": 10000,
+   "list10": 10000,
+   "list11": 10000,
+   "list12": 10000,
+   "list13": 10000,
+   "list14": 10000,
+   "list15": 10000,
+   "list16": 10000,
+   "list17": 10000,
+   "list18": 10000,
+   "list19": 10000,
+   "list20": 10000,
+   "list21": 10000,
+   "list22": 10000,
+   "list23": 10000,
+   "list24": 10000,
+   "list25": 10000,
+   "list26": 10000,
+   "list27": 10000,
+   "list28": 10000,
+   "list29": 10000,
+   "list30": 10000,
+   "list31": 10000,
+   "list32": 10000,
+   "list33": 10000,
+   "list34": 10000
+  },
+  "ubol": {
+   "ublock-filters": 5634,
+   "easylist": 3759,
+   "easyprivacy": 9262,
+   "pgl": 1,
+   "ublock-badware": 432,
+   "urlhaus-full": 1,
+   "adguard-mobile": 564,
+   "block-lan": 12,
+   "adguard-spyware-url": 2184,
+   "annoyances-ai": 12,
+   "annoyances-cookies": 1842,
+   "annoyances-overlays": 332,
+   "annoyances-social": 597,
+   "annoyances-widgets": 73,
+   "annoyances-others": 436,
+   "annoyances-notifications": 291,
+   "ublock-experimental": 0,
+   "ubol-tests": 10,
+   "alb-0": 29,
+   "ara-0": 891,
+   "bgr-0": 698,
+   "chn-0": 5892,
+   "cze-0": 144,
+   "deu-0": 1835,
+   "est-0": 73,
+   "fin-0": 184,
+   "fra-0": 4056,
+   "grc-0": 449,
+   "hrv-0": 81,
+   "hun-0": 236,
+   "idn-0": 3287,
+   "ind-0": 5411,
+   "irn-0": 699,
+   "isl-0": 11,
+   "isr-0": 291,
+   "ita-0": 1054,
+   "jpn-1": 1566,
+   "kor-1": 990,
+   "ltu-0": 521,
+   "lva-0": 156,
+   "mkd-0": 162,
+   "nld-0": 497,
+   "nor-0": 697,
+   "pol-0": 810,
+   "pol-3": 1,
+   "rou-1": 447,
+   "rus-0": 6023,
+   "rus-1": 1089,
+   "spa-0": 579,
+   "spa-1": 939,
+   "svn-0": 82,
+   "swe-1": 1463,
+   "tha-0": 766,
+   "tur-0": 1372,
+   "ukr-0": 1465,
+   "vie-1": 308
+  },
+  "limits": {
+   "big1": 100000,
+   "big2": 100000,
+   "big3": 100000,
+   "base": 30000,
+   "one": 1,
+   "small": 100
+  },
+  "oversize": {
+   "first": 200000,
+   "second": 200000,
+   "third": 20000
+  },
+  "oneset": {
+   "only": 330001
+  },
+  "update1.0": {
+   "ads": 70000,
+   "trackers": 70000,
+   "cookies": 10000
+  },
+  "update2.0": {
+   "ads": 80000,
+   "trackers": 70000,
+   "cookies": 10000
+  },
+  "update3.0": {
+   "ads": 60000,
+   "trackers": 70000,
+   "cookies": 10000
+  },
+  "update4.0": {
+   "ads": 70000,
+   "trackers": 70000,
+   "cookies": 10000
+  }
+ },
+ "scenarios": {
+  "limits": {
+   "constants": {
+    "GETMATCHEDRULES_QUOTA_INTERVAL": 10,
+    "GUARANTEED_MINIMUM_STATIC_RULES": 30000,
+    "MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL": 20,
+    "MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES": 5000,
+    "MAX_NUMBER_OF_DYNAMIC_RULES": 30000,
+    "MAX_NUMBER_OF_ENABLED_STATIC_RULESETS": 50,
+    "MAX_NUMBER_OF_REGEX_RULES": 1000,
+    "MAX_NUMBER_OF_SESSION_RULES": 5000,
+    "MAX_NUMBER_OF_STATIC_RULESETS": 100,
+    "MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES": 5000,
+    "MAX_NUMBER_OF_UNSAFE_SESSION_RULES": 5000
+   },
+   "static": [
+    {
+     "enable": "big1",
+     "answer": "ok"
+    },
+    {
+     "enable": "big2",
+     "answer": "ok"
+    },
+    {
+     "enable": "big3",
+     "answer": "ok"
+    },
+    {
+     "enable": "one (rule 330,001)",
+     "answer": "The set of enabled rulesets exceeds the rule count limit."
+    },
+    {
+     "enable": "small swapped for big3",
+     "answer": "ok"
+    },
+    {
+     "enable": "big3 back",
+     "answer": "The set of enabled rulesets exceeds the rule count limit."
+    }
+   ],
+   "dynamic": [
+    {
+     "count": 30000,
+     "kind": "safe",
+     "ok": true,
+     "ms": 160
+    },
+    {
+     "count": 30001,
+     "kind": "safe",
+     "ok": false,
+     "error": "Dynamic rule count exceeded.",
+     "ms": 115
+    },
+    {
+     "count": 5000,
+     "kind": "unsafe",
+     "ok": true,
+     "ms": 65
+    },
+    {
+     "count": 5001,
+     "kind": "unsafe",
+     "ok": false,
+     "error": "Dynamic unsafe rule count exceeded.",
+     "ms": 33
+    },
+    {
+     "count": 1000,
+     "kind": "regex",
+     "ok": true,
+     "ms": 30
+    },
+    {
+     "count": 1001,
+     "kind": "regex",
+     "ok": false,
+     "error": "Dynamic rule count for regex rules exceeded.",
+     "ms": 9
+    },
+    {
+     "count": 14889,
+     "kind": "safe",
+     "ok": true,
+     "ms": 72
+    },
+    {
+     "count": 30000,
+     "kind": "safe, kept for the restart",
+     "ok": true,
+     "ms": 173
+    }
+   ],
+   "session": [
+    {
+     "count": 5000,
+     "kind": "safe",
+     "ok": true,
+     "ms": 16
+    },
+    {
+     "count": 5001,
+     "kind": "safe",
+     "ok": false,
+     "error": "Session rule count exceeded.",
+     "ms": 17
+    },
+    {
+     "count": 5000,
+     "kind": "unsafe",
+     "ok": true,
+     "ms": 29
+    },
+    {
+     "count": 5001,
+     "kind": "unsafe",
+     "ok": false,
+     "error": "Session rule count exceeded.",
+     "ms": 19
+    }
+   ],
+   "afterRestartDynamic": 30000,
+   "steps": [
+    {
+     "step": "installed with 30,000 enabled",
+     "extensions": {
+      "limits": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 1,
+       "enabledRules": 30000,
+       "enabled": "base",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "30,000 + 3 x 100,000 = 330,000",
+     "extensions": {
+      "limits": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 4,
+       "enabledRules": 330000,
+       "enabled": "base,big1,big2,big3",
+       "blocking": {
+        "rulesetsBlocking": 4,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after the refusals",
+     "extensions": {
+      "limits": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 99900,
+       "enabledRulesets": 4,
+       "enabledRules": 230100,
+       "enabled": "base,big1,big2,small",
+       "blocking": {
+        "rulesetsBlocking": 4,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "limits": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 99900,
+       "enabledRulesets": 4,
+       "enabledRules": 230100,
+       "enabled": "big1,big2,base,small",
+       "blocking": {
+        "rulesetsBlocking": 4,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "with 30,000 dynamic rules",
+     "extensions": {
+      "limits": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 99900,
+       "enabledRulesets": 4,
+       "enabledRules": 230100,
+       "enabled": "big1,big2,base,small",
+       "blocking": {
+        "rulesetsBlocking": 4,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "oversize-manifest": {
+   "steps": [
+    {
+     "step": "420,000 enabled in the manifest",
+     "extensions": {
+      "oversize": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 110000,
+       "enabledRulesets": 2,
+       "enabledRules": 220000,
+       "enabled": "first,third",
+       "blocking": {
+        "rulesetsBlocking": 2,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "oversize-one-ruleset": {
+   "steps": [
+    {
+     "step": "one ruleset of 330,001",
+     "extensions": {
+      "oneset": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 330000,
+       "enabledRulesets": 0,
+       "enabledRules": 0,
+       "enabled": "",
+       "blocking": {
+        "rulesetsBlocking": 0,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "builtin30-then-ubol": {
+   "steps": [
+    {
+     "step": "built-in installed",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "uBOL installed (defaults)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 310911,
+       "enabledRulesets": 6,
+       "enabledRules": 19089,
+       "enabled": "ublock-filters,easylist,easyprivacy,pgl,ublock-badware,urlhaus-full"
+      }
+     }
+    },
+    {
+     "step": "uBOL: turn on its other rulesets, largest first, until refused",
+     "answer": {
+      "enabled": 44,
+      "rules": 51561,
+      "refused": "block-lan",
+      "refusedRules": 12,
+      "error": "The number of enabled static rulesets exceeds the enabled ruleset count limit."
+     }
+    },
+    {
+     "step": "uBOL with all it can enable",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 259350,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 259350,
+       "enabledRulesets": 50,
+       "enabledRules": 70650,
+       "enabled": "ublock-filters,easylist,easyprivacy,\u2026,est-0,alb-0 (50)"
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 259350,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 259350,
+       "enabledRulesets": 50,
+       "enabledRules": 70650,
+       "enabled": "ublock-filters,easylist,easyprivacy,\u2026,ukr-0,vie-1 (50)"
+      }
+     }
+    }
+   ]
+  },
+  "builtin30-then-heavy": {
+   "steps": [
+    {
+     "step": "built-in, then heavy blocker (80,000 on at install)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 250000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 250000,
+       "enabledRulesets": 8,
+       "enabledRules": 80000,
+       "enabled": "list1,list2,list3,list4,list5,list6,list7,list8",
+       "blocking": {
+        "rulesetsBlocking": 8,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists until refused",
+     "answer": {
+      "enabled": 25,
+      "rules": 250000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy at its ceiling",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned off on chrome://extensions",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      }
+     }
+    },
+    {
+     "step": "heavy turned on again",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in turned off on chrome://extensions",
+     "extensions": {
+      "builtin": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists while the built-in is off",
+     "answer": {
+      "enabled": 33,
+      "rules": 330000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy took what the built-in freed",
+     "extensions": {
+      "builtin": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in turned on again",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "builtin150-then-ubol": {
+   "steps": [
+    {
+     "step": "built-in installed",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 180000,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "uBOL installed (defaults)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 180000,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 190911,
+       "enabledRulesets": 6,
+       "enabledRules": 19089,
+       "enabled": "ublock-filters,easylist,easyprivacy,pgl,ublock-badware,urlhaus-full"
+      }
+     }
+    },
+    {
+     "step": "uBOL: turn on its other rulesets, largest first, until refused",
+     "answer": {
+      "enabled": 44,
+      "rules": 51561,
+      "refused": "block-lan",
+      "refusedRules": 12,
+      "error": "The number of enabled static rulesets exceeds the enabled ruleset count limit."
+     }
+    },
+    {
+     "step": "uBOL with all it can enable",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 139350,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 139350,
+       "enabledRulesets": 50,
+       "enabledRules": 70650,
+       "enabled": "ublock-filters,easylist,easyprivacy,\u2026,est-0,alb-0 (50)"
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 139350,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "ubol": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 139350,
+       "enabledRulesets": 50,
+       "enabledRules": 70650,
+       "enabled": "ublock-filters,easylist,easyprivacy,\u2026,ukr-0,vie-1 (50)"
+      }
+     }
+    }
+   ]
+  },
+  "builtin150-then-heavy": {
+   "steps": [
+    {
+     "step": "built-in, then heavy blocker (80,000 on at install)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 130000,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 130000,
+       "enabledRulesets": 8,
+       "enabledRules": 80000,
+       "enabled": "list1,list2,list3,list4,list5,list6,list7,list8",
+       "blocking": {
+        "rulesetsBlocking": 8,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists until refused",
+     "answer": {
+      "enabled": 13,
+      "rules": 130000,
+      "refused": "list22",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy at its ceiling",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned off on chrome://extensions",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 180000,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      }
+     }
+    },
+    {
+     "step": "heavy turned on again",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in turned off on chrome://extensions",
+     "extensions": {
+      "builtin": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 120000,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists while the built-in is off",
+     "answer": {
+      "enabled": 33,
+      "rules": 330000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy took what the built-in freed",
+     "extensions": {
+      "builtin": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in turned on again",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "heavy-then-builtin30": {
+   "steps": [
+    {
+     "step": "heavy alone: turn on lists until refused",
+     "answer": {
+      "enabled": 25,
+      "rules": 250000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy alone at its ceiling",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in installed after the heavy blocker",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after a restart with heavy off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned on again",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "heavy-then-builtin150": {
+   "steps": [
+    {
+     "step": "heavy alone: turn on lists until refused",
+     "answer": {
+      "enabled": 25,
+      "rules": 250000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy alone at its ceiling",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in installed after the heavy blocker",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 320000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after a restart with heavy off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 180000,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned on again",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "heavy-then-builtin150split": {
+   "steps": [
+    {
+     "step": "heavy alone: turn on lists until refused",
+     "answer": {
+      "enabled": 25,
+      "rules": 250000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy alone at its ceiling",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in installed after the heavy blocker",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "part1,part2,part3",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "part1,part2,part3",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 300000,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "part1,part2,part3",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after a restart with heavy off",
+     "extensions": {
+      "heavy": {
+       "state": "DISABLED",
+       "warnings": []
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 180000,
+       "enabledRulesets": 15,
+       "enabledRules": 150000,
+       "enabled": "part1,part2,part3,\u2026,part14,part15 (15)",
+       "blocking": {
+        "rulesetsBlocking": 15,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy turned on again",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 15,
+       "enabledRules": 150000,
+       "enabled": "part1,part2,part3,\u2026,part14,part15 (15)",
+       "blocking": {
+        "rulesetsBlocking": 15,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      },
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 15,
+       "enabledRules": 150000,
+       "enabled": "part1,part2,part3,\u2026,part14,part15 (15)",
+       "blocking": {
+        "rulesetsBlocking": 15,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "switch-off-on-builtin30": {
+   "steps": [
+    {
+     "step": "heavy at its ceiling",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "switch off: built-in disables its three rulesets",
+     "answer": "ok"
+    },
+    {
+     "step": "switches off",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 30000,
+       "enabledRulesets": 0,
+       "enabledRules": 0,
+       "enabled": "",
+       "blocking": {
+        "rulesetsBlocking": 0,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists",
+     "answer": {
+      "enabled": 33,
+      "rules": 330000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy took the room",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 30000,
+       "enabledRulesets": 0,
+       "enabledRules": 0,
+       "enabled": "",
+       "blocking": {
+        "rulesetsBlocking": 0,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "switch on again: ads",
+     "answer": "ok"
+    },
+    {
+     "step": "switch on again: trackers",
+     "answer": "ok"
+    },
+    {
+     "step": "switch on again: cookies",
+     "answer": "ok"
+    },
+    {
+     "step": "after switching back on",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 30000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "switch-off-on-builtin150": {
+   "steps": [
+    {
+     "step": "heavy at its ceiling",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "switch off: built-in disables its three rulesets",
+     "answer": "ok"
+    },
+    {
+     "step": "switches off",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 150000,
+       "enabledRulesets": 0,
+       "enabledRules": 0,
+       "enabled": "",
+       "blocking": {
+        "rulesetsBlocking": 0,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 120000,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "heavy: turn on more lists",
+     "answer": {
+      "enabled": 33,
+      "rules": 330000,
+      "refused": "list34",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "heavy took the room",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 30000,
+       "enabledRulesets": 0,
+       "enabledRules": 0,
+       "enabled": "",
+       "blocking": {
+        "rulesetsBlocking": 0,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "switch on again: ads",
+     "answer": "The set of enabled rulesets exceeds the rule count limit."
+    },
+    {
+     "step": "switch on again: trackers",
+     "answer": "The set of enabled rulesets exceeds the rule count limit."
+    },
+    {
+     "step": "switch on again: cookies",
+     "answer": "ok"
+    },
+    {
+     "step": "after switching back on",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 20000,
+       "enabledRulesets": 1,
+       "enabledRules": 10000,
+       "enabled": "cookies",
+       "blocking": {
+        "rulesetsBlocking": 1,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 33,
+       "enabledRules": 330000,
+       "enabled": "list1,list2,list3,\u2026,list32,list33 (33)",
+       "blocking": {
+        "rulesetsBlocking": 33,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  },
+  "update-builtin-grows": {
+   "steps": [
+    {
+     "step": "heavy: turn on lists until refused",
+     "answer": {
+      "enabled": 13,
+      "rules": 130000,
+      "refused": "list22",
+      "refusedRules": 10000,
+      "error": "The set of enabled rulesets exceeds the rule count limit."
+     }
+    },
+    {
+     "step": "built-in 1.0 (150,000) and heavy at its ceiling",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in updated to 2.0 (160,000)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [
+        "The extension failed to load properly. It might not be able to intercept network requests."
+       ],
+       "available": 0,
+       "enabledRulesets": 2,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers",
+       "blocking": {
+        "rulesetsBlocking": 2,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in updated to 3.0 (140,000)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 10000,
+       "enabledRulesets": 3,
+       "enabledRules": 140000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "built-in updated to 4.0 (150,000 again)",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    },
+    {
+     "step": "after restart",
+     "extensions": {
+      "builtin": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 3,
+       "enabledRules": 150000,
+       "enabled": "ads,trackers,cookies",
+       "blocking": {
+        "rulesetsBlocking": 3,
+        "agreesWithEnabledList": true
+       }
+      },
+      "heavy": {
+       "state": "ENABLED",
+       "warnings": [],
+       "available": 0,
+       "enabledRulesets": 21,
+       "enabledRules": 210000,
+       "enabled": "list1,list2,list3,\u2026,list20,list21 (21)",
+       "blocking": {
+        "rulesetsBlocking": 21,
+        "agreesWithEnabledList": true
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

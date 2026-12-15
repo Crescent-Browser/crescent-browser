@@ -1,0 +1,83 @@
+{
+ "build": "chrome built from the sources at c3853ec (the core's last round included), packaged .dev copy, mock Keychain, scratch user-data directories, synthetic Profiles",
+ "L1_apply_round_with_no_window": [
+  "events at start: ['started', 'purge', 'published']",
+  "pairing url: crescent-pair://v2?d=eyJleHAiOjE3OTYxMTg…",
+  "phone said: ['pending', 'paired', 'synced']",
+  "close 165911 [New Tab] key=1",
+  "windows now: ''",
+  "owed in the record: ['04a48427-a511-5e66-b8cd-ab7940f6ce93', '25173b36-f9dd-5bfe-a608-f11c6813bec9']",
+  "apply-skipped seen with no window: True",
+  "events while no window was open: [{'event': 'changed'}, {'event': 'apply-skipped', 'reason': 'no-window'}]",
+  "owed still in the record: ['04a48427-a511-5e66-b8cd-ab7940f6ce93', '25173b36-f9dd-5bfe-a608-f11c6813bec9']",
+  "windows: ''",
+  "invoked \"File/New Window\"",
+  "events after the window opened: [{'actions': 2, 'error': '', 'event': 'applied', 'made': 2, 'reached': 1, 'recordChanged': True, 'refused': 0, 'skipped': 0}, {'error': '', 'event': 'published', 'ops': 0, 'skipped': 0}]",
+  "owed in the record now: ['25173b36-f9dd-5bfe-a608-f11c6813bec9']",
+  "windows: 165921 BrowserNativeWidgetWindow \"New Tab\" {22,52 1200x1006} level=0 key=1 alpha=1.00 parent=0"
+ ],
+ "L2_interrupted_move_repaired_at_start_id_collision": [
+  "before: Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home'), ('fe2ccd0d', 'Own Space'), ('1854eefe', 'Reading')]",
+  "journal before: [{'source': 'Default', 'target': 'Profile 1', 'space': 'fe2ccd0d-95be-5437-ae90-a218b50d2a13', 'adopted': '1854eefe-6300-52de-a54c-ecde1ebf8443'}]",
+  "after 4s, browser still running (disk): Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home'), ('fe2ccd0d', 'Own Space')] | journal []",
+  "after 8s, browser still running (disk): Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home'), ('fe2ccd0d', 'Own Space')] | journal []",
+  "after quit: Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home'), ('fe2ccd0d', 'Own Space')] | journal []",
+  "after a second start: Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home'), ('fe2ccd0d', 'Own Space')] | journal []"
+ ],
+ "L6_delete_moving_the_Spaces_with_a_phone_watching": [
+  "before: Personal [('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Work [('69526ad1', 'Work Home')]",
+  "+3s disk: Work [('69526ad1', 'Work Home'), ('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Personal folder present: False | journal: [] | deleted list: True",
+  "+6s disk: Work [('69526ad1', 'Work Home'), ('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Personal folder present: False | journal: [] | deleted list: True",
+  "+10s disk: Work [('69526ad1', 'Work Home'), ('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Personal folder present: False | journal: [] | deleted list: True",
+  "+15s disk: Work [('69526ad1', 'Work Home'), ('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')] | Personal folder present: False | journal: [] | deleted list: True",
+  "events during the delete: [('published', 2, ''), ('published', 0, ''), ('forgot', None, '')]",
+  "windows: 165894 BrowserNativeWidgetWindow \"phone.example\" {22,52 1200x1006} level=0 key=1 alpha=1.00 parent=0",
+  "phone steps done: ['pending', 'paired', 'synced', 'step-checked']",
+  "Work registry on disk after quit: [('69526ad1', 'Work Home'), ('3208de0f', 'Home'), ('fe2ccd0d', 'Reading')]",
+  "deleted-profiles.json: {\"profiles\":[{\"folder\":\"Default\",\"id\":\"04a48427-a511-5e66-b8cd-ab7940f6ce93\"}],\"v\":1}"
+ ],
+ "L6_phone_view_after": [
+  {
+   "type": "profile",
+   "name": "Personal",
+   "parent": "trash",
+   "id": "04a48427-a511"
+  },
+  {
+   "type": "space",
+   "name": "Home",
+   "parent": "Work",
+   "id": "04a48427-a511"
+  },
+  {
+   "type": "space",
+   "name": "Reading",
+   "parent": "Work",
+   "id": "04a48427-a511"
+  },
+  {
+   "type": "profile",
+   "name": "Work",
+   "parent": "root",
+   "id": "25173b36-f9dd"
+  },
+  {
+   "type": "space",
+   "name": "Work Home",
+   "parent": "Work",
+   "id": "25173b36-f9dd"
+  },
+  {
+   "type": "pin",
+   "name": "phone.example",
+   "parent": "Reading",
+   "id": "DAF1F40A-FFE9"
+  }
+ ],
+ "L7_delete_moving_the_Spaces_phone_sync_off": "Personal folder gone, both Spaces in Work, one window (Work), no crash (the first run of this check, on 8af8e26's parent, crashed: see live-checks.md, third round)",
+ "L4_two_dialogs_on_the_last_two_Profiles": [
+  "both dialogs open on the picker window; Personal confirmed first (its Spaces move to Work), Personal folder gone, Work present",
+  "Work's dialog is shown again: \"3 Spaces, 0 pins, 3 open tabs\" (what it holds after the move in)",
+  "confirmed again: note \"This is the only Profile, so it cannot be deleted. Make another Profile first.\" on a window that is showing; Work stays"
+ ]
+}

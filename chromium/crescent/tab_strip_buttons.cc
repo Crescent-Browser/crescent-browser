@@ -1,0 +1,238 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Tabs on top, with page bars: the end of the tab strip holds what the hidden
+// toolbar held for the whole window: downloads (the sidebar footer's hover
+// list), Spaces, Clear Today and Chromium's menu.
+#include "crescent/tab_strip_buttons.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "components/vector_icons/vector_icons.h"
+#include "crescent/command_bar.h"
+#include "crescent/pinned_divider_policy.h"
+#include "crescent/page_bar.h"
+#include "crescent/page_bar_view.h"
+#include "crescent/shortcut_tooltip.h"
+#include "crescent/sidebar_commands.h"
+#include "crescent/workspace_commands.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRect.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/color/color_variant.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/events/event.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/controls/button/image_button.h"
+#include "ui/views/controls/button/image_button_factory.h"
+#include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/separator.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/view.h"
+#include "ui/views/view_class_properties.h"
+#include "ui/views/view_utils.h"
+
+namespace crescent {
+namespace {
+
+class TabStripButtons : public views::View {
+  METADATA_HEADER(TabStripButtons, views::View)
+
+ public:
+  explicit TabStripButtons(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {
+    SetProperty(views::kCrossAxisAlignmentKey, views::LayoutAlignment::kCenter);
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(0, 2, 0, 6), 2));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    AddChildView(CreateDownloadsButton(browser));
+    AddChildView(CreateSpacesButton(browser));
+    clear_ = AddChildView(Button(vector_icons::kCloseIcon, u"Clear Today",
+                                 base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
+                                   if (window) chrome::ExecuteCommand(window.get(), kClearTodayCommand);
+                                 }, browser_)));
+    menu_ = AddChildView(Button(kMoreVertIcon, u"Menu",
+                                base::BindRepeating(&TabStripButtons::ShowMenu, base::Unretained(this))));
+    // The browser's commands enable it by this id as tabs change
+    // (BrowserCommandController), as they did the toolbar's button.
+    clear_->SetID(kClearTodayCommand);
+    clear_->SetEnabled(chrome::IsCommandEnabled(browser, kClearTodayCommand));
+    SetShortcutTooltip(clear_, browser, u"Clear Today", kClearTodayCommand);
+  }
+
+ private:
+  static std::unique_ptr<views::ImageButton> Button(const gfx::VectorIcon& icon, const std::u16string& name,
+                                                    views::Button::PressedCallback callback) {
+    auto button = views::CreateVectorImageButtonWithNativeTheme(
+        std::move(callback), icon, 16, kColorToolbarButtonIcon, kColorToolbarButtonIconInactive,
+        kColorToolbarButtonIconHovered);
+    button->SetTooltipText(name);
+    button->GetViewAccessibility().SetName(name);
+    button->SetPreferredSize(gfx::Size(kPageBarButton, kPageBarButton));
+    button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+    button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+    return button;
+  }
+  void ShowMenu(const ui::Event& event) {
+    if (!browser_) return;
+    if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_.get()))
+      ShowAppMenuAt(view, menu_, event.IsKeyEvent());
+  }
+
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  raw_ptr<views::ImageButton> clear_ = nullptr;
+  raw_ptr<views::ImageButton> menu_ = nullptr;
+};
+BEGIN_METADATA(TabStripButtons)
+END_METADATA
+
+// The line between the pinned tabs and Today, as a band over it: while the pointer is on the band, "↓ Clear" shows at
+// the right end and the line stops short of it. Clicking runs Clear Today, the command itself (its Archive and its
+// undo are that command's).
+class TodayClearLine : public views::View, public TabStripModelObserver {
+  METADATA_HEADER(TodayClearLine, views::View)
+
+ public:
+  explicit TodayClearLine(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {
+    SetID(kTodayClearLineViewId);
+    // Today's tabs coming and going while the pointer rests on the line.
+    browser->GetTabStripModel()->AddObserver(this);
+    // The pointer moving from the band onto the button is still on the band.
+    SetNotifyEnterExitOnChild(true);
+    clear_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&TodayClearLine::Pressed, base::Unretained(this)), u"\u2193 Clear"));
+    clear_->SetTextSubpixelRenderingEnabled(false);
+    clear_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    clear_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 6)));
+    clear_->SetEnabledTextColors(ui::ColorVariant(kColorTabForegroundInactiveFrameActive));
+    clear_->GetViewAccessibility().SetName(u"Clear Today");
+    // As the tab strip's Clear Today button: its name and key in the bubble.
+    SetShortcutTooltip(clear_, browser, u"Clear Today", kClearTodayCommand);
+    clear_->SetVisible(false);
+  }
+
+  void OnMouseEntered(const ui::MouseEvent& event) override {
+    views::View::OnMouseEntered(event);
+    Update(true);
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    views::View::OnMouseExited(event);
+    Update(false);
+  }
+  void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&, const TabStripSelectionChange&) override {
+    Refresh();
+  }
+  void OnTabPinnedStateChanged(tabs::TabHandle) override { Refresh(); }
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    views::View::OnBoundsChanged(previous_bounds);
+    // The room for the button comes and goes with the width (TodayClearShown).
+    if (hovered_) {
+      Update(true);
+    } else {
+      PlaceButton();
+    }
+  }
+
+ private:
+  // After the change has settled: whether Clear Today has anything to clear is the command's to say.
+  void Refresh() {
+    if (!hovered_ || refresh_queued_) return;
+    refresh_queued_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<TodayClearLine> line) {
+                         if (!line) return;
+                         line->refresh_queued_ = false;
+                         line->Update(line->hovered_);
+                       },
+                       weak_.GetWeakPtr()));
+  }
+  // Whether Clear Today has rows to clear: the command is enabled, and a Space's empty state (its hidden Start Page,
+  // which shows no row) is not the only unpinned tab.
+  bool HasTodayTabs() const {
+    if (!browser_ || !chrome::IsCommandEnabled(browser_.get(), kClearTodayCommand)) return false;
+    for (tabs::TabInterface* tab : *browser_->GetTabStripModel())
+      if (!tab->IsPinned() && IsTabInActiveSpace(browser_.get(), tab) && !IsSpaceFiller(tab)) return true;
+    return false;
+  }
+  void Pressed(const ui::Event&) {
+    if (browser_) chrome::ExecuteCommand(browser_.get(), kClearTodayCommand);
+    // Today may be empty now, and the button with it.
+    Update(hovered_);
+  }
+  void Update(bool hovered) {
+    hovered_ = hovered;
+    const bool shown = TodayClearShown(hovered_, HasTodayTabs(), width());
+    if (clear_->GetVisible() != shown) clear_->SetVisible(shown);
+    PlaceButton();
+  }
+  // The button at the band's right end, vertically centred; the line is cut short of it while it shows.
+  void PlaceButton() {
+    const gfx::Size size = clear_->GetPreferredSize();
+    const int w = std::min(size.width(), std::max(0, width() - 8));
+    const int h = std::min(size.height(), height());
+    clear_->SetBounds(std::max(0, width() - w - 4), (height() - h) / 2, w, h);
+    if (clear_->GetVisible()) {
+      CutLine(clear_->x() - 6);
+    } else {
+      StopCutting();
+    }
+  }
+  // The line's own view is this band's sibling in the strip: it ends at `end` (in the band's coordinates, the same as
+  // the line's) while the button shows.
+  views::Separator* Line() const {
+    if (!parent()) return nullptr;
+    for (views::View* sibling : parent()->children())
+      if (auto* line = views::AsViewClass<views::Separator>(sibling)) return line;
+    return nullptr;
+  }
+  void CutLine(int end) {
+    if (views::Separator* line = Line()) {
+      line->SetClipPath(SkPath::Rect(SkRect::MakeLTRB(0, 0, std::max(0, end), line->height())));
+      line->SchedulePaint();
+      cutting_ = true;
+    }
+  }
+  void StopCutting() {
+    if (!cutting_) return;
+    cutting_ = false;
+    if (views::Separator* line = Line()) {
+      line->SetClipPath(SkPath());
+      line->SchedulePaint();
+    }
+  }
+
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  raw_ptr<views::LabelButton> clear_ = nullptr;
+  bool hovered_ = false;
+  bool cutting_ = false;
+  bool refresh_queued_ = false;
+  base::WeakPtrFactory<TodayClearLine> weak_{this};
+};
+BEGIN_METADATA(TodayClearLine)
+END_METADATA
+
+}  // namespace
+
+std::unique_ptr<views::View> CreateTodayClearLine(BrowserWindowInterface* browser) {
+  return std::make_unique<TodayClearLine>(browser);
+}
+
+std::unique_ptr<views::View> CreateTabStripButtons(BrowserWindowInterface* browser) {
+  return std::make_unique<TabStripButtons>(browser);
+}
+
+}  // namespace crescent

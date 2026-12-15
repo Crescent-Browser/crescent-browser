@@ -1,0 +1,404 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#pragma once
+#include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
+#include "crescent/archive_export.h"
+#include "crescent/bulk_tabs.h"
+#include "crescent/last_tab_policy.h"
+#include "crescent/sidebar_drop_resolver.h"
+#include <map>
+#include "base/memory/weak_ptr.h"
+#include "base/functional/callback_forward.h"
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <utility>
+namespace base { class Uuid; }
+namespace sessions::tab_restore { struct Tab; }
+namespace tab_groups { class SavedTabGroup; class TabGroupId; }
+namespace gfx { class Point; }
+namespace ui::mojom { enum class MenuSourceType; }
+class BrowserView;
+class Profile;
+class BrowserWindowInterface;
+class TabCollectionNode;
+class RootTabCollectionNode;
+class TabStripModel;
+namespace tabs { class TabInterface; }
+namespace content { class WebContents; }
+namespace split_tabs { class SplitTabVisualData; }
+namespace views { class View; }
+namespace download { class DownloadItem; }
+class GURL;
+namespace crescent {
+enum class RowJoin;
+struct SidebarFolderBlock;
+bool ShowCrescentSettings(BrowserWindowInterface* browser);
+// Settings > Account (the sync status button, prism_views.cc).
+bool ShowCrescentAccountSettings(BrowserWindowInterface* browser);
+void ShowBrowserImport(BrowserWindowInterface* browser);
+void ApplyImportedBookmarks(Profile* profile,base::OnceCallback<void(bool)> done);
+// Only the bookmark nodes whose ids are in `only` (what a re-import added),
+// into the folders they belong to; a folder the person has removed since keeps
+// what is new in it out.
+void ApplyImportedBookmarks(Profile* profile,std::set<std::string> only,base::OnceCallback<void(bool)> done);
+// Importing into the default Profile in place (import_default_policy.h) can be undone: of `ids` (import node ids), the bookmarks that are still there as the import made them, and the removal of those.
+// One the person made themselves, or one they edited into another node, is never touched.
+std::set<std::string> PresentImportedBookmarks(Profile* profile,const std::set<std::string>& ids);
+// Removes the bookmarks an import made (and moves out what the person put in them), WAITING for the Profile's bookmark model to load, and reports true only when the bookmarks file holds the removal
+// (FlushLocalForImport). False: the model never loaded or the flush failed: the caller keeps its receipt and tries again.
+void RemoveImportedBookmarks(Profile* profile,std::set<std::string> ids,base::OnceCallback<void(bool)> done);
+// Calls `done(true)` once the Profile's bookmark model is loaded (at once when it is); false when it never loads (30 s) or goes away.
+void WhenBookmarksLoaded(Profile* profile,base::OnceCallback<void(bool)> done);
+void ShowImportedExtensions(BrowserWindowInterface* browser);
+void AppendImportedPages(views::View* parent, BrowserWindowInterface* browser,
+                         base::RepeatingClosure menu_opened,
+                         base::RepeatingClosure menu_closed);
+// Opens an imported split view (a Today split, a saved one the list shows as a row) as its row in the Imported pages list does: its first two openable pages as one split view, any other page
+// as a tab beside it (the Cmd+T bar's result for a split view never opened).
+void OpenImportedSplitView(base::WeakPtr<BrowserWindowInterface> window, std::string id);
+std::set<std::string> PresentedImportedIDs(BrowserWindowInterface* browser);
+bool CanCreateDocument(BrowserWindowInterface* browser);
+void CreateDocument(BrowserWindowInterface* browser);
+void EnsureSettingsServices(BrowserWindowInterface* browser);
+void EnsureSharedQuotes(BrowserWindowInterface* browser);
+bool CanCopyQuote(BrowserWindowInterface* browser);
+void CopyQuote(BrowserWindowInterface* browser);
+void PlayInteractionFeedback(Profile* profile, bool reorder);
+void PlayMacInteractionFeedback(bool sound, bool haptic);
+bool CanUseArchive(BrowserWindowInterface* browser);
+// Archived tabs are kept for 60 days (crescent/archive_expiry_policy.h): removes from the Profile's Archive (the closed-tab
+// history behind it, which Recently Closed in the History menu shares, and the pages an import brought) what closed longer
+// ago than that, and saves the closed-tab history without it. Returns how many entries and pages went. Does nothing until the
+// closed-tab history has been read. Never touches a pin, a Favorite, an open tab, or the browser's History of visited pages.
+size_t ExpireArchive(Profile* profile);
+// Starts, once for the Profile, the keeping of its Archive: ExpireArchive and the cleanup of snapshot files nothing uses
+// (crescent/snapshot_cleanup_policy.h) once the session has restored, and each day the browser runs.
+void StartArchiveKeeping(Profile* profile);
+// Session restore has opened windows of `profile`: marks the closed windows Recently Closed holds that are back by
+// their pages (crescent/archive_policy.h ClosedWindowIsBack), so that Reopen Closed Tab passes them over whatever
+// becomes of those pages.
+void NoteRestoredWindows(Profile* profile);
+// The saved tab group `group` of `profile` has opened, by whatever route: marks the closed pages it holds, which are
+// back with it, so that neither the Archive nor Reopen Closed Tab brings them back a second time
+// (crescent/archive_policy.h PagesBackWithGroup).
+void NoteSavedGroupOpened(Profile* profile, const base::Uuid& group);
+// For the closed-tab history: the id, in its saved tab group, of the tab at `index` (crescent/archive_keys.h
+// kSavedTabKey).
+void PopulateSavedTab(TabStripModel* model, int index, std::map<std::string, std::string>* data);
+// Whether restoring a closed tab group's record adds its tab `tab` to the saved group `group` (crescent/archive_policy.h
+// ComesBackIntoSavedGroup).
+bool GroupRestoreAdds(const tab_groups::SavedTabGroup& group, const sessions::tab_restore::Tab& tab);
+// A saved tab group's close from `window` (the group "Close group" keeps) begins: notes which saved tab each of its
+// tabs is. If the close stops, as when a page asks to stay, KeepStoppedGroup puts the group back as the saved one,
+// open, holding the tabs left in it, and returns true; false, doing nothing, for any other group.
+void NoteSavedGroupClosing(BrowserWindowInterface* window, const tab_groups::TabGroupId& group);
+bool KeepStoppedGroup(BrowserWindowInterface* window, const tab_groups::TabGroupId& group);
+// The group closed for good, or left its window: nothing is kept of its close (tab_strip_model.cc NotifyTabGroupClosed, NotifyTabGroupDetached).
+void ForgetSavedGroupClosing(const tab_groups::TabGroupId& group);
+// Records the pages an import brought, never opened, among `ids` as Archive pages of Space `space`: those of a folder
+// about to be deleted. Returns the ids of the pages the Archive now holds: the import's record of any other page (an
+// address the Archive cannot hold, a Profile whose Archive is managed) must stay, or the page is lost from both.
+std::set<std::string> ArchiveImportedPages(Profile* profile, const std::set<std::string>& ids,
+                                           const std::string& space);
+// Marks `view` as a tab row of the sidebar, or one drawn as such (crescent/sidebar_keys.h).
+void MarkSidebarTabRow(views::View* view);
+// Up or Down in the focused sidebar `sidebar`: moves the focus on past the tab rows and returns true; false, doing
+// nothing, from a tab row or from outside it.
+bool StepPastSidebarTabRows(views::View* sidebar, bool up);
+// What "Close Other Tabs" (`others`) or "Close Tabs Below" (to the Right) of the tab `context` says where it
+// archives (crescent/split_row.h CloseOthersArchives); null where it only closes, for Chromium's own words.
+const char16_t* ArchiveOthersTitle(BrowserWindowInterface* window, tabs::TabInterface* context, bool others,
+                                   bool vertical_tabs);
+// Reopen Closed Tab in a window with an Archive (crescent/archive_policy.h): brings back the newest item archived from
+// the Space it shows, or what the Archive does not hold, in time order. False, doing nothing, for a window without an
+// Archive or while Recently Closed is still being read: Chromium's own reopen then.
+bool ReopenClosedHere(BrowserWindowInterface* browser);
+// The Archive's pages as records (crescent/archive_export.h): the archived
+// tabs Recently Closed still holds that Restore would reopen, and the pages
+// an import brought that haven't been restored; newest first. Empty when the
+// Profile has no Archive.
+std::vector<ArchiveRecord> ArchiveRecords(BrowserWindowInterface* browser);
+// False while Recently Closed is still reading its file (it starts reading); an export waits for it.
+bool ArchiveReady(BrowserWindowInterface* browser);
+void ShowArchive(BrowserWindowInterface* browser);
+void ShowLibrary(BrowserWindowInterface* browser, bool downloads = false);
+enum class LibraryPage { kMedia, kDownloads, kEasels, kSpaces, kBoosts, kArchive, kSnoozed };
+void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
+void RefreshLibrarySpaces(BrowserWindowInterface* browser);
+// Whether `view` is the Library's panel or inside it: a sideways scroll there
+// belongs to the page (the Spaces board), never to the Space swipe.
+bool IsInLibraryPanel(const views::View* view);
+// The footer's row of Space icons (scrolls sideways when it overflows; a
+// sideways swipe over it scrolls it instead of switching Space).
+inline constexpr int kSpaceSwitcherViewID = 2187;
+inline constexpr int kSpaceRowScrollViewID = 2188;  // The row's scroll area.
+// Library, the row and "+". Not 2189: the Spaces menu button has it
+// (kSpacesMenuButtonViewId), and what updates that button must not find this.
+inline constexpr int kSidebarFooterViewID = 2186;
+std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
+void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
+void ShowSpaceIconPicker(BrowserWindowInterface* browser, std::string id);
+void ShowProfileIconPicker(BrowserWindowInterface* browser);
+void CloseLibrary(BrowserWindowInterface* browser);
+std::unique_ptr<views::View> CreateArchivePanel(BrowserWindowInterface* browser);
+// All Snoozed (crescent/all_snoozed_policy.h): the Library's page that lists every pin asleep now, in every Space of every Profile with a window. ShowAllSnoozed opens it as the Archive opens
+// (the sidebar's Snoozed header, the Space menu and the command all call it); RefreshAllSnoozed builds its rows again after the sidebar's Snoozed section changed, when it is open in `browser`'s window.
+std::unique_ptr<views::View> CreateAllSnoozedPanel(BrowserWindowInterface* browser);
+void ShowAllSnoozed(BrowserWindowInterface* browser);
+void RefreshAllSnoozed(BrowserWindowInterface* browser);
+// ... which looks for the open panel under `root` (the sidebar's region, library_views.cc RefreshAllSnoozed).
+void RefreshAllSnoozedPanel(views::View* root);
+// The tab strip's Snoozed entry (tabs on top, crescent/snoozed_tab_policy.h): the same list as the panel, in a card that opens from the entry. The card's body is the panel's own list (rows, row
+// menu, actions); `hooks` tell the card what happened in it.
+struct SnoozedCardHooks {
+  base::RepeatingClosure acted;            // a row was pressed, or an action of its menu chosen: the card closes
+  base::RepeatingCallback<void(bool)> menu;  // a row's menu opened (true) or closed (false): the card stays while it is open
+  base::RepeatingClosure resized;          // the rows were made again, and the card may need another size
+};
+std::unique_ptr<views::View> CreateAllSnoozedCard(BrowserWindowInterface* browser, SnoozedCardHooks hooks);
+void RefreshAllSnoozedCard(views::View* card);
+// What the entry shows for `window` (which has its tabs on top): how many rows the list has (0: the entry is absent), and a signature that changes when the list does.
+struct SnoozedSummary {
+  size_t count = 0;
+  std::u16string soonest;  // when the first wakes, in the rows' words ("57m", "2h", "1d")
+  std::string signature;
+};
+SnoozedSummary SummarizeSnoozed(BrowserWindowInterface* window);
+// Whether `window` may have the entry at all (a normal window with Spaces, not a private one): where it may not, none is made, observed or looked into, and an entry whose window stops qualifying
+// (its Spaces registry is no longer writable) is shut down at its next look.
+bool CanHaveSnoozedTab(BrowserWindowInterface* window);
+// The tab strip's entry of `browser`'s window (null where it has none): created once the strip is there; `ShowSnoozedTabCard` opens its card, kept until dismissed, and returns false where the window has
+// no entry (vertical tabs, a private window), so the caller opens the sidebar's panel; `RefreshSnoozedTabs` looks again in every window after the sidebar's Snoozed section changed.
+std::unique_ptr<views::View> CreateSnoozedTabEntry(BrowserWindowInterface* browser);
+bool ShowSnoozedTabCard(BrowserWindowInterface* browser);
+void RefreshSnoozedTabs();
+// The sidebar footer's button: the Library (in a private window, which keeps
+// none, a downloads button). Its hover list shows the recent downloads, and its
+// badge counts the ones running (crescent/download_indicator_policy.h).
+std::unique_ptr<views::View> CreateLibraryButton(BrowserWindowInterface* browser);
+// Tabs on top: a downloads button with the same hover list and count; a click
+// opens the Downloads page.
+std::unique_ptr<views::View> CreateDownloadsButton(BrowserWindowInterface* browser);
+// Whichever of the two is on screen in `view` (the sidebar's one in its card,
+// too); null when neither is.
+views::View* ShownDownloadButton(BrowserView* view);
+// The hidden sidebar's corner (crescent/download_indicator.h): the download
+// count, with the same hover list; a click opens the Downloads page.
+std::unique_ptr<views::View> CreateDownloadCornerButton(BrowserWindowInterface* browser);
+// Whether `button`'s recent downloads list is open; false for any other view.
+bool IsDownloadListOpen(const views::View* button);
+// Whether the Library's Downloads page is on screen in `view` and lists `item`.
+bool LibraryListsDownload(BrowserView* view, download::DownloadItem* item);
+void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
+std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
+// "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
+// Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).
+std::unique_ptr<views::View> CreateOtherComputersSection(BrowserWindowInterface* browser);
+void RefreshOtherComputers(BrowserWindowInterface* browser);
+std::unique_ptr<views::View> CreateSpacesButton(BrowserWindowInterface* browser);
+std::unique_ptr<views::View> CreateFoldersPanel(BrowserWindowInterface* browser);
+// For one of those folder views, what a row dragged past it needs
+// (crescent/sidebar_row_drop.h SidebarFolderBlock; its `rect` is the caller's):
+// whether it holds its place before the pin under it, and its header's height.
+// nullopt for any other view.
+std::optional<SidebarFolderBlock> FolderBlockOf(const views::View& view);
+// The Space's pinned section interleaves folders with loose pins
+// (sidebar_outline.h). The folders panel keeps one view per top-level folder
+// beside itself in the pinned container. `rows` are the loose pinned rows'
+// pin identities in their order; the result has rows.size() + 1 lists: the
+// folder views before each row, then those after the last row.
+std::vector<std::vector<views::View*>> PlaceFolderBlocks(views::View* panel,
+                                                         const std::vector<std::string>& rows);
+// Imported pages not yet in the sidebar, shown after the pinned rows; null
+// when there are none.
+views::View* ImportedPagesBlock(views::View* panel);
+// Arc's "Drag to add Favorites" card, shown above the Space while it has no
+// Favorites; its close button sets kFavoritesHintDismissedPref.
+std::unique_ptr<views::View> CreateFavoritesHint(BrowserWindowInterface* browser);
+bool IsFavoritesHintDismissed(BrowserWindowInterface* browser);
+// Settings › Appearance (tab_appearance.h): the Favorites per row the window's
+// Profile wants (as stored; the grid fits it to the sidebar), and the opacity
+// to draw `tab` at (255, or dimmer for a tab that isn't loaded when the
+// Profile asks for that).
+int FavoriteColumnsWanted(BrowserWindowInterface* browser);
+uint8_t TabOpacity(tabs::TabInterface* tab);
+// The New Folder dialog for a given Space (the Space menu).
+void ShowCreateFolderInSpace(BrowserWindowInterface* browser, const std::string& space_id);
+void RefreshFoldersPanel(BrowserWindowInterface* browser);
+std::set<std::string> PresentedFolderIDs(BrowserWindowInterface* browser);
+std::vector<std::pair<std::string, std::u16string>> PinFolderChoices(tabs::TabInterface* tab);
+bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
+// Rows dragged onto rows (crescent/sidebar_row_drop.h). Whether a drag of
+// `dragged` in `browser` is a single page's row, which can join rows.
+bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& dragged);
+// What a drop of the dragged row onto the middle of `target`'s row would do.
+RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target);
+// The dragged page joins `target`'s row as its last page, in a split view: it
+// becomes pinned or unpinned and takes the folder as that row is, and comes to
+// the front. A pin that joins a row in Today keeps its saved address with its
+// tab. False when the page was not joined. Unless RowJoinFor says kYes nothing
+// is touched; if a model observer closes, moves or adds a page while they are
+// being joined, it stops there and the steps already taken stay (the page may
+// have changed section or folder, or the row's split view be dissolved).
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target);
+// Before a pin's row leaves its place to join another row: the folders of its
+// list keep their places without it.
+void LeaveFolderPlaces(tabs::TabInterface* pin);
+// A pinned split view dragged onto a folder files into it as one row, last.
+void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder);
+// Tabs dragged in the sidebar can drop on a folder (they join it, pinned), on
+// a page's row (a single page joins it in a split view) or on another Space's
+// icon in the footer (they move to that Space), as in Arc;
+// sidebar_drop_resolver.h picks the zone. `region` is the vertical tab strip
+// region of the window under the pointer; the zone under `point_in_screen`
+// is highlighted until EndSidebarDrop(). `favorites`: the drag holds a
+// Favorite, which belongs to every Space, so no Space icon takes it.
+struct SidebarDropTarget {
+  std::string folder;
+  std::string space;
+  std::string join;  // A tab's handle: the drop joins the dragged page to its row.
+  bool full = false;  // Over a split view of four, which takes nothing: the drop does nothing.
+  // The drag is one row (a single page that can join rows, or a pinned split
+  // view): while it moves, it is reordered by the pointer (RowSlotAt);
+  // `joins`: a page, which stays off each row's middle.
+  bool by_pointer = false;
+  bool joins = false;
+  gfx::Rect zone;  // Screen coordinates; the drop must land inside it.
+};
+// `dragged`: the tabs being dragged; `dragging`: whether a view is one of them
+// (never a target).
+SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point_in_screen, bool favorites,
+                                    const std::vector<tabs::TabInterface*>& dragged,
+                                    base::FunctionRef<bool(const views::View&)> dragging);
+// A drag across the sidebar's pinned and Today sections (`pinned`: to the pins, else to Today; nullopt: no change):
+// shows the line, or the Favorites' outline (`favorite`), where the drop lands: after the pins, or at the top of
+// Today. Nothing for a split view, which this drag leaves where it is.
+void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favorite,
+                     const std::vector<tabs::TabInterface*>& dragged);
+void EndSidebarDrop();
+// The footer's icons for `browser`'s other Spaces of its own Profile.
+std::vector<SidebarDropZone> SpaceDropZones(views::View* root, BrowserWindowInterface* browser);
+bool CanMoveTabToSpace(tabs::TabInterface* tab);
+std::vector<std::pair<std::string, std::u16string>> SpaceMoveChoices(tabs::TabInterface* tab);
+bool MoveTabToSpace(tabs::TabInterface* tab, std::string_view id);
+// Several tabs selected in one window (crescent/bulk_tabs.h). Each move is
+// all or nothing: the choices are empty, and the move refused, unless every
+// tab can go. Moving to a Space takes split panes along and opens that Space
+// on the active tab, or else the first moved one.
+BulkTabFacts BulkFactsForTab(tabs::TabInterface* tab);
+std::vector<std::pair<std::string, std::u16string>> BulkFolderChoices(const std::vector<tabs::TabInterface*>& tabs);
+bool MovePinsToFolder(const std::vector<tabs::TabInterface*>& tabs, std::string_view id);
+// Selecting tabs in the sidebar (crescent/bulk_tabs.h): ⇧-click on a row selects the rows from the
+// anchor to it as the sidebar draws them (Favorites, pins, the pins of open folders, Today), not in the
+// tab strip's own order; `add` keeps the selection already made. False when the anchor or the row isn't
+// drawn, and the caller uses Chromium's range. ⌘-click on a folder selects the pins it holds, or takes
+// them out when they all are selected; false for a folder with none.
+std::vector<tabs::TabInterface*> VisibleSidebarTabs(BrowserWindowInterface* browser);
+bool ExtendSelectionInSidebar(BrowserWindowInterface* browser, tabs::TabInterface* target, bool add);
+bool ToggleFolderSelection(BrowserWindowInterface* browser, const std::string& folder);
+// ⇧ / ⌘ / ⇧⌘-click on a pin's row.
+void SelectPinRow(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool range, bool toggle);
+std::vector<std::pair<std::string, std::u16string>> BulkSpaceMoveChoices(const std::vector<tabs::TabInterface*>& tabs);
+bool MoveTabsToSpace(const std::vector<tabs::TabInterface*>& tabs, std::string_view id);
+// "Move to" (crescent/move_to_policy.h, move_to_panel.cc): tabs go to a
+// Space and a place in it. `folder` "" is the top level of the Space's pins;
+// `pin` false keeps unpinned tabs unpinned ("Keep in Today"). Pinned tabs go
+// last in their list. All or nothing, for tabs of one window that are in its
+// Space, not Favorites, split panes or grouped. A move to another Space opens
+// it on the tab in front (or the first moved one), as Move to Space does.
+struct MoveTarget {
+  std::string space;
+  std::string folder;
+  bool pin = true;
+  // Snooze the tabs there (crescent/snooze_policy.h): until this time, 0 for none. They are
+  // pinned, and a move to another Space does not open it.
+  int64_t snooze_until_ms = 0;
+};
+bool CanMoveTabsTo(const std::vector<tabs::TabInterface*>& tabs);
+bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& target);
+// Tabs follow the Space just made by "New Space…" (they were in the window's
+// Space until it was created): into it as they are, pins loose at its top.
+bool MoveTabsToCreatedSpace(const std::vector<tabs::TabInterface*>& tabs, std::string_view space);
+// Snooze (crescent/snooze_policy.h): a pin that is not a Favorite or a split
+// pane can sleep until a time, then it comes back with a "Due" label.
+bool CanSnoozeTab(tabs::TabInterface* tab);
+// Sleeps `tab` until `until_ms` (in the future): another tab of the window's
+// Space takes its place in front, and its page unloads when it can.
+bool SnoozeTab(tabs::TabInterface* tab, int64_t until_ms);
+// Wake Now and Dismiss: the pin is awake and carries no label.
+void WakeTab(tabs::TabInterface* tab);
+// "Custom…": asks how long (a number and minutes, hours, days or weeks) and calls
+// `chosen` with the wake time, in milliseconds since the Unix epoch. Nothing
+// happens on Cancel.
+void ShowSnoozeCustom(BrowserWindowInterface* browser, base::OnceCallback<void(int64_t)> chosen);
+// A pin that sleeps (here, or because another window snoozed its copy) leaves the front of its window and unloads.
+void SettleSnoozedTab(tabs::TabInterface* tab);
+bool IsTabAsleep(tabs::TabInterface* tab);
+bool IsTabDue(tabs::TabInterface* tab);
+int64_t NowMs();
+// The sidebar's Snoozed section, which the pinned container lays out after the pins.
+views::View* SnoozedPinsBlock(views::View* panel);
+// The panel itself: the Spaces on the left, a Space's folders on the right.
+void ShowMoveToPanel(const std::vector<tabs::TabInterface*>& tabs);
+// Splits of up to four pages (crescent/split_layout.h): `tab` joins the split
+// in front as its last page, when it has room and the tab matches it (same
+// pinned state and group, in the window's Space, not a Favorite or already
+// split).
+bool CanAddTabToActiveSplit(tabs::TabInterface* tab);
+bool AddTabToActiveSplit(tabs::TabInterface* tab);
+// A page of a split of more than two closed: the others stay a split (the
+// tab strip dissolves the whole split first). `remaining` are its other tabs.
+void KeepSplitAfterClose(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& remaining,
+                         split_tabs::SplitTabVisualData visual_data);
+// A Space of `window`'s Profile being deleted, its tabs `tabs` in every window: closes those that go to the Archive of
+// Space `into` (each page once, a pin at its saved address and no longer a pin, a split view as one), and returns the
+// others, for the caller to close without a record: blank and browser pages, and other windows' copies of a pin. In a
+// window without an Archive every tab is returned.
+std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
+    BrowserWindowInterface* window, const std::vector<base::WeakPtr<content::WebContents>>& tabs,
+    const std::string& into);
+// Whether `window` can put pages in the Archive now: its Profile has one and the restore service behind it is there (CloseTabsIntoArchive closes every tab without a record when it is not).
+bool ArchiveIsUsable(BrowserWindowInterface* window);
+// How many of `tabs` the Archive cannot list and that show something (data: documents, extension pages, internal pages that are not pins): CloseTabsIntoArchive closes those without a record.
+size_t TabsNotArchivable(const std::vector<base::WeakPtr<content::WebContents>>& tabs);
+// What the Archive holds of Space `from`, and the pages an import left it that were never opened, go to Space `into`. Returns the ids of the import's pages the Archive did not take (an
+// address of an older build over its limit, a managed Archive): the import keeps those (imported_state.h RetireImportedSpaceNodes) rather than lose the page from both.
+// `take_unopened` false: only the Archive's own entries and records move (Export into Folder keeps the unopened pages as imported pages of `into`).
+std::set<std::string> MoveArchiveOfSpace(Profile* profile, const std::string& from, const std::string& into, bool take_unopened = true);
+// What a closed tab keeps of the split view it is in at `index` (crescent/split_rejoin.h); nothing for a tab in none.
+void PopulateSplitPages(TabStripModel* model, int index, std::map<std::string, std::string>* data);
+void PopulateSpaceWindowData(BrowserWindowInterface* browser, std::map<std::string, std::string>* data);
+bool RestoreSelectedSpace(BrowserWindowInterface* browser, const std::map<std::string, std::string>& data);
+// A window a Profile switch hid (it keeps its pages) is recorded in the
+// session and hidden again when the session is restored, as long as another
+// window is shown.
+bool IsHiddenByHandOff(BrowserWindowInterface* browser);
+void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std::string, std::string>& data);
+void QueueSelectedSpaceRestore(BrowserWindowInterface* browser, const std::map<std::string, std::string>& data);
+void ApplyQueuedSpaceRestore(BrowserWindowInterface* browser);
+void ForgetSpaceView(BrowserView* view);
+bool WillKeepWindowOnTabClose(BrowserWindowInterface* browser,
+                              const std::vector<tabs::TabInterface*>& closing,
+                              TabCloseKind kind);
+void EnsureSpaceSurvivor(BrowserWindowInterface* browser,
+                         const std::vector<tabs::TabInterface*>& closing,
+                         TabCloseKind kind = TabCloseKind::kProgrammatic);
+bool CanUseSpaces(BrowserWindowInterface* browser);
+std::string ActiveSpace(BrowserWindowInterface* browser);
+std::string SpaceForTab(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
+bool IsTabInActiveSpace(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
+bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id);
+void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active = true);
+// Skip RefreshSpaces while paused (bulk tab insertion); calls nest. Call
+// RefreshSpaces once after unpausing.
+void PauseSpaceRefresh(bool paused);
+void SetSpaceViewRoot(BrowserView* view, RootTabCollectionNode* root);
+bool IsSpaceViewHidden(const views::View* view);
+// A tab of `browser` changed (its page, title, loading): refreshes the sidebar when the tab stops or starts
+// being a Space's empty state (crescent/command_bar.h, IsSpaceFiller), which shows no row.
+void OnSpaceTabChanged(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+}  // namespace crescent

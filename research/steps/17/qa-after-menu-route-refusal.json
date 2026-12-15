@@ -1,0 +1,31 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001417",
+  "element_count": 333,
+  "elements_complete": false,
+  "filtered_element_count": 0,
+  "invalidated_snapshot_ids": [
+    "s00002ada"
+  ],
+  "pid": 87792,
+  "returned_element_count": 0,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s00002aec",
+  "timeout_ms": 1000,
+  "total_element_count": 333,
+  "tree_format": "markdown",
+  "tree_markdown": "",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 27463,
+  "window_title": "New saved page"
+}

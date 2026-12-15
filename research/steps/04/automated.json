@@ -1,0 +1,76 @@
+{
+  "pass": true,
+  "date": "2026-11-10T19:54:59.442310+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/pin_state_smoke"
+      ],
+      "exitCode": 0,
+      "output": "PIN_STATE_REPLACEMENT_PASS\nPIN_STATE_RESET_PASS\nPIN_STATE_NAME_PASS\nPIN_STATE_EMOJI_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tests/build_manifest_test.py"
+      ],
+      "exitCode": 0,
+      "tests": 13
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "state": "finished",
+        "phase": "compile",
+        "exitCode": 0,
+        "reason": null,
+        "target": "chrome",
+        "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+        "updatedAt": "2026-11-10T19:54:41Z"
+      }
+    },
+    {
+      "command": [
+        "node",
+        "tools/chromium-pin-startup-smoke.mjs",
+        "<closed synthetic QA Profile>",
+        "<verified QA executable>"
+      ],
+      "exitCode": 0,
+      "evidence": "research/steps/04/startup-roundtrip.json",
+      "result": {
+        "pass": true,
+        "headless": true,
+        "mockKeychain": true,
+        "checks": [
+          {
+            "pass": true,
+            "cleanExit": true,
+            "unpinnedSentinelNotRestored": true,
+            "pin": {
+              "crescent.pin_emoji.v1": "🚀",
+              "crescent.pin_name.v1": "Launch notes",
+              "url": "http://127.0.0.1:56589/saved"
+            }
+          },
+          {
+            "pass": true,
+            "cleanExit": true,
+            "unpinnedSentinelNotRestored": true,
+            "pin": {
+              "crescent.pin_emoji.v1": "🚀",
+              "crescent.pin_name.v1": "Launch notes",
+              "url": "http://127.0.0.1:56589/saved"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

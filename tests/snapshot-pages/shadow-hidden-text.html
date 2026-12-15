@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A game with hidden text</title></head><body>
+<canvas style="position:fixed;inset:0;width:100vw;height:100vh"></canvas>
+<x-notes></x-notes>
+<script>document.querySelector('x-notes').attachShadow({ mode: 'open' }).innerHTML = '<div style="display:none">' + 'hidden words '.repeat(40) + '</div>';</script>
+</body></html>

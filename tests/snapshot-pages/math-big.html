@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A huge formula</title></head><body>
+<h1>A huge formula</h1>
+<p>Before the formula.</p>
+<div id="here"></div>
+<p>After the formula.</p>
+<script>
+  const math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
+  const text = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mtext');
+  text.textContent = ' '.repeat(250000) + 'x'.repeat(300000);
+  math.appendChild(text);
+  document.getElementById('here').appendChild(math);
+</script>
+</body></html>

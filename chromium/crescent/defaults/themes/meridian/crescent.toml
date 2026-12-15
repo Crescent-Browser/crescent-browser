@@ -1,0 +1,32 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The Meridian theme as Crescent ships it. This folder is replaced on every update; Crescent reads it and never writes it.
+name = "Meridian"
+summary = "Tinted glass sidebar, slim title bar, content in a card"
+rules = "meridian"
+shade_label = "Tint"
+scheme = "auto"      # auto | light | dark
+texture = "theme"    # theme | smooth | facets | dots | ripples
+grain = 20           # 0..100
+glow = 35            # 0..100
+
+# Each [shades.<id>] table is a sidebar tint (primary) with its accent; the first is the default.
+
+[shades.slate]
+name = "Slate"
+primary = "#5F7894"
+accent = "#5B8FD6"
+
+[shades.fog]
+name = "Fog"
+primary = "#8C8F96"
+accent = "#6B7380"
+
+[shades.moss]
+name = "Moss"
+primary = "#6F8A6A"
+accent = "#5D9A5A"
+
+[shades.plum]
+name = "Plum"
+primary = "#85698F"
+accent = "#9A6BC0"

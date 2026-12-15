@@ -1,0 +1,172 @@
+{
+  "browser": "Dia",
+  "profiles": [
+    {
+      "key": "Default",
+      "name": "Import QA Personal",
+      "bookmarks": {
+        "roots": {
+          "bookmark_bar": {
+            "type": "folder",
+            "name": "Bookmarks bar",
+            "children": [
+              {
+                "type": "folder",
+                "name": "Research",
+                "children": [
+                  {
+                    "type": "url",
+                    "name": "Nested page",
+                    "url": "https://example.com"
+                  }
+                ]
+              },
+              {
+                "type": "url",
+                "name": "Inert script",
+                "url": "javascript:alert(1)"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "key": "Profile 1",
+      "name": "Import QA Empty"
+    }
+  ],
+  "arc": {
+    "version": 1,
+    "sidebar": {
+      "containers": [
+        {
+          "global": {}
+        },
+        {
+          "spaces": [
+            "space",
+            {
+              "id": "space",
+              "title": "Work",
+              "profile": {
+                "default": true
+              },
+              "containerIDs": [
+                "pinned",
+                "pins",
+                "unpinned",
+                "today"
+              ]
+            }
+          ],
+          "items": [
+            "pins",
+            {
+              "id": "pins",
+              "childrenIds": [
+                "folder",
+                "split"
+              ],
+              "title": "",
+              "data": {
+                "itemContainer": {}
+              }
+            },
+            "today",
+            {
+              "id": "today",
+              "childrenIds": [
+                "today-tab"
+              ],
+              "title": "",
+              "data": {
+                "itemContainer": {}
+              }
+            },
+            "folder",
+            {
+              "id": "folder",
+              "childrenIds": [
+                "folder-tab"
+              ],
+              "title": "Research",
+              "data": {
+                "list": {}
+              }
+            },
+            "folder-tab",
+            {
+              "id": "folder-tab",
+              "childrenIds": [],
+              "title": "",
+              "data": {
+                "tab": {
+                  "savedURL": "https://example.com",
+                  "savedTitle": "Example"
+                }
+              }
+            },
+            "split",
+            {
+              "id": "split",
+              "childrenIds": [
+                "left",
+                "right"
+              ],
+              "title": "Compare",
+              "data": {
+                "splitView": {
+                  "layoutOrientation": "horizontal",
+                  "itemWidthFactors": [
+                    "left",
+                    0.3,
+                    "right",
+                    0.7
+                  ],
+                  "focusItemID": "right"
+                }
+              }
+            },
+            "left",
+            {
+              "id": "left",
+              "childrenIds": [],
+              "title": "",
+              "data": {
+                "tab": {
+                  "savedURL": "https://example.org",
+                  "savedTitle": "Left"
+                }
+              }
+            },
+            "right",
+            {
+              "id": "right",
+              "childrenIds": [],
+              "title": "",
+              "data": {
+                "tab": {
+                  "savedURL": "https://example.net",
+                  "savedTitle": "Right"
+                }
+              }
+            },
+            "today-tab",
+            {
+              "id": "today-tab",
+              "childrenIds": [],
+              "title": "",
+              "data": {
+                "tab": {
+                  "savedURL": "https://example.edu",
+                  "savedTitle": "Today"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

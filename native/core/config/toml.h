@@ -1,0 +1,157 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// A portable TOML 1.0.0 library for Crescent's config files (issues #279, #281, #282): a parser, a value model, a serializer, an overlay merge, and a
+// comment-preserving editor (text in, text out). C++20, standard library only, no Chromium, no exceptions, no file I/O, no locale-dependent calls.
+//
+// Everything here works on bytes in memory. Reading and writing files (symlink and read-only checks, backups, atomic writes) is the loader's job, not this library's.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace crescent::config {
+
+using Path = std::vector<std::string>;  // a key path; a vector because a key may itself contain dots
+
+enum class Type { kString, kInteger, kFloat, kBool, kDateTime, kArray, kTable };
+enum class DateTimeKind { kOffsetDateTime, kLocalDateTime, kLocalDate, kLocalTime };
+
+// One TOML value. Tables keep their keys in insertion order. Plain value semantics (copy = deep copy).
+class Value {
+ public:
+  Value() = default;  // an empty table
+  static Value MakeString(std::string s);
+  static Value MakeInteger(int64_t v);
+  static Value MakeFloat(double v);
+  static Value MakeBool(bool v);
+  static Value MakeArray();
+  static Value MakeTable();
+  // A JSON `null` that sits where a list item is (jsonc.h). TOML has none. It is a table with no entries that says it is null, so code that only looks for tables never
+  // sees it; code that reads a list of entries asks IsNull() first and refuses that one item.
+  static Value MakeNull();
+  // A date or time such as 1979-05-27T07:32:00Z, 1979-05-27, 07:32:00. The text is validated and kept as written. Returns false (and leaves *out alone) if invalid.
+  static bool MakeDateTime(std::string_view text, Value* out);
+
+  Type type() const { return type_; }
+  bool IsString() const { return type_ == Type::kString; }
+  bool IsInteger() const { return type_ == Type::kInteger; }
+  bool IsFloat() const { return type_ == Type::kFloat; }
+  bool IsBool() const { return type_ == Type::kBool; }
+  bool IsDateTime() const { return type_ == Type::kDateTime; }
+  bool IsArray() const { return type_ == Type::kArray; }
+  bool IsTable() const { return type_ == Type::kTable && !null_; }
+  bool IsNull() const { return null_; }
+
+  // Typed accessors: only valid when the type matches.
+  const std::string& string_value() const { return str_; }
+  int64_t integer_value() const { return int_; }
+  double float_value() const { return dbl_; }
+  bool bool_value() const { return bool_; }
+  DateTimeKind datetime_kind() const { return dt_kind_; }
+  const std::string& datetime_text() const { return str_; }
+
+  // Arrays and tables: the number of elements or entries.
+  size_t size() const { return items_.size(); }
+  // Array element i, or table value i (in insertion order).
+  const Value& item(size_t i) const { return items_[i]; }
+  Value& item(size_t i) { return items_[i]; }
+  void Append(Value v) { items_.push_back(std::move(v)); }  // arrays
+
+  // Tables.
+  const std::string& key(size_t i) const { return keys_[i]; }
+  const Value* Find(std::string_view key) const;
+  Value* Find(std::string_view key);
+  // Inserts at the end, or replaces in place (keeping the key's position). Returns the stored value, valid until the next change.
+  Value& Set(std::string_view key, Value v);
+  bool Erase(std::string_view key);
+
+  // Path lookup through tables only (an array on the way ends the lookup). Null when absent.
+  const Value* Get(const Path& path) const;
+  std::optional<std::string> GetString(const Path& path) const;
+  std::optional<int64_t> GetInteger(const Path& path) const;
+  std::optional<double> GetDouble(const Path& path) const;  // a float, or an integer converted
+  std::optional<bool> GetBool(const Path& path) const;
+
+ private:
+  Type type_ = Type::kTable;
+  bool bool_ = false;
+  bool null_ = false;
+  DateTimeKind dt_kind_ = DateTimeKind::kLocalDate;
+  int64_t int_ = 0;
+  double dbl_ = 0;
+  std::string str_;                // string value, or the date-time text
+  std::vector<Value> items_;       // array elements, or table values (parallel to keys_)
+  std::vector<std::string> keys_;  // table keys
+  std::map<std::string, size_t, std::less<>> index_;
+};
+
+// Structural equality. Tables compare without regard to key order; NaN equals NaN of the same sign; -0.0 differs from 0.0.
+bool Equivalent(const Value& a, const Value& b);
+
+struct Error {
+  size_t line = 0;    // 1-based
+  size_t column = 0;  // 1-based, in characters
+  size_t offset = 0;  // byte offset
+  std::string message;
+};
+
+struct ParseOptions {
+  size_t max_bytes = 1u << 20;  // input size cap
+  int max_depth = 64;           // nesting cap for arrays, inline tables, tables and dotted keys
+  size_t max_values = 100000;   // how many values (every string, number, list, table and section) the file may hold; more is a parse error, so a small file of
+                                // millions of tiny items cannot take the memory of the browser
+};
+
+struct ParseResult {
+  bool ok = false;
+  Value value;  // the root table when ok
+  Error error;  // when !ok
+};
+
+ParseResult Parse(std::string_view text, const ParseOptions& options = ParseOptions());
+
+// Serializes one value in its one-line form (a table as an inline table). Returns false, with a reason in *error, for a string that is not valid UTF-8, a
+// date-time whose text is not valid, or nesting deeper than 64.
+bool Serialize(const Value& value, std::string* out, std::string* error = nullptr);
+// A table as a document: plain keys first, then [tables] and [[arrays of tables]]. Output re-parses to an equivalent value.
+bool SerializeDocument(const Value& root, std::string* out, std::string* error = nullptr);
+// A key as it is written in TOML: bare when legal, else a quoted basic string.
+std::string FormatKey(std::string_view key);
+
+// Overlay merge. Tables merge key by key, recursively; any other user value (an array too) replaces the default; keys only in `user` are added. Keys keep the
+// defaults' order, then the user's new ones. If either side is not a table the result is `user`. Pure.
+Value Merge(const Value& defaults, const Value& user);
+
+// ---- Comment-preserving editor ----
+
+enum class EditStatus {
+  kOk,
+  kParseError,      // the input text is not valid TOML (nothing is edited)
+  kInvalidArgument, // empty path, or a value that cannot be written
+  kUnsupported,     // an edit the editor refuses to guess (arrays of tables, key/table conflicts, ...)
+  kSelfCheckFailed, // the edit would not have produced the requested document; nothing is returned
+};
+
+struct EditResult {
+  EditStatus status = EditStatus::kOk;
+  bool changed = false;  // false when the text is returned as it came in
+  std::string text;      // the new text (the input, when !changed); empty unless status == kOk
+  std::string message;   // why, when status != kOk
+  Error parse_error;     // for kParseError
+};
+
+// Sets `path` to `value`. See README.md for the exact rules.
+EditResult SetValue(std::string_view text, const Path& path, const Value& value);
+// Removes the key at `path`. A key that is not there is not an error (changed = false). With `keep_comment`, a comment after the value stays, on a line of its own.
+EditResult RemoveValue(std::string_view text, const Path& path, bool keep_comment = false);
+// Gives the key at `from` the name `to`. Within one section only the key's own bytes change; a move to another table takes the value and the line's trailing
+// comment with it (into an inline table: the comment follows that table on its line). A key that is not there is not an error (changed = false); a `to` that is
+// already used, or under something that is not a table, is refused.
+EditResult RenameValue(std::string_view text, const Path& from, const Path& to);
+
+}  // namespace crescent::config

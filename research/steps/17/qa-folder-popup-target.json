@@ -1,0 +1,203 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27698 of pid 1652",
+      "line": 1,
+      "ms": 7,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27698 of pid 1652",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27698 pid=1652 size=1200x1006 elements=335 snapshot_id=s00002b75",
+      "line": null,
+      "ms": 345,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [30] AXButton \"Folder options: Launch Notes\"",
+      "line": 1,
+      "ms": 947,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "Found 3 window(s).",
+      "line": 2,
+      "ms": 2,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 6,
+      "detail": "window 27896 of pid 1652",
+      "line": 2,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 7,
+      "detail": "window 27896 of pid 1652",
+      "line": 2,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 8,
+      "detail": "window_id=27896 pid=1652 size=126x52 elements=297 snapshot_id=s00002b77",
+      "line": null,
+      "ms": 295,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 8,
+  "elapsed_ms": 1609,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "popup": {
+      "app_name": "Crescent Browser",
+      "bounds": {
+        "height": 52,
+        "width": 126,
+        "x": 128,
+        "y": 152
+      },
+      "current_space_id": 1,
+      "is_on_screen": true,
+      "layer": 101,
+      "on_current_space": true,
+      "pid": 1652,
+      "space_ids": [
+        1
+      ],
+      "title": "",
+      "window_id": 27896,
+      "z_index": 89
+    },
+    "state": {
+      "_note": "Prefer `elements` — `tree_markdown` will continue to work but new fields will only be added to the structured side. Issue #22865: use `max_elements` / `max_depth` to bound the AX walk on apps with very large trees.",
+      "app_name": "Crescent Browser",
+      "background_input": {
+        "exact_window": {
+          "pid": 1652,
+          "status": "matched",
+          "window_id": 27896
+        },
+        "observation": {
+          "frame_freshness": "unknown",
+          "one_shot_capture": "available"
+        },
+        "routes": [
+          {
+            "route": "accessibility",
+            "status": "available"
+          },
+          {
+            "route": "window_pointer",
+            "status": "available"
+          },
+          {
+            "reason": "same_pid_keyboard_ambiguity",
+            "route": "pid_keyboard",
+            "status": "refused"
+          }
+        ]
+      },
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001487",
+      "element_count": 297,
+      "elements": [
+        {
+          "actions": [
+            "AXRaise"
+          ],
+          "depth": 0,
+          "element_index": 0,
+          "element_token": "s00002b77:0",
+          "frame": {
+            "h": 52,
+            "w": 126,
+            "x": 128,
+            "y": 152
+          },
+          "role": "AXWindow",
+          "screenshot_frame": {
+            "h": 52,
+            "w": 126,
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "actions": [
+            "AXPress"
+          ],
+          "depth": 2,
+          "element_index": 1,
+          "element_token": "s00002b77:1",
+          "enabled": true,
+          "frame": {
+            "h": 28,
+            "w": 126,
+            "x": 128,
+            "y": 164
+          },
+          "label": "Move Folder…",
+          "parent_index": 0,
+          "role": "AXMenuItem",
+          "screenshot_frame": {
+            "h": 28,
+            "w": 126,
+            "x": 0,
+            "y": 12
+          },
+          "selected": false
+        }
+      ],
+      "elements_complete": false,
+      "filtered_element_count": 2,
+      "nodes_pending": 0,
+      "nodes_visited": 415,
+      "pid": 1652,
+      "returned_element_count": 2,
+      "screenshot_file_path": "<repo>/research/steps/17/qa-folder-popup.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 52,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 126,
+      "snapshot_id": "s00002b77",
+      "text": "window_id=27896 pid=1652 size=126x52 elements=297 snapshot_id=s00002b77\n\n(tree is in structuredContent.elements; pass tree_format \"markdown\" for the compact text rendering)",
+      "timeout_ms": 1000,
+      "total_element_count": 297,
+      "tree_format": "elements",
+      "truncated": false,
+      "walk_elapsed_ms": 170,
+      "window_bounds": {
+        "height": 52,
+        "width": 126,
+        "x": 128,
+        "y": 152
+      },
+      "window_id": 27896
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "delivery": {
+    "mode": "background"
+  },
+  "effect": "unverifiable",
+  "route": "accessibility",
+  "summary": "Invoked Tab > Group Tab through accessibility with the app in the background (not activated); verify the command's semantic effect from fresh state."
+}

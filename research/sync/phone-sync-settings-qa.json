@@ -1,0 +1,104 @@
+{
+  "title": "Phone sync in Settings: a real browser build with a fake phone",
+  "date": "2026-11-24",
+  "what": "A build of the browser with the Phone sync card (Settings > Account), driven through the macOS accessibility tree, and crescent_fake_phone as the phone (the same transport the iOS app uses). Synthetic profile, mock keychain, loopback; the QA events file (--crescent-phone-sync-qa) records the pairing code and the events.",
+  "app": "out/Crescent/Crescent Browser.app (a DCHECK build), launched with --user-data-dir, --use-mock-keychain and --crescent-phone-sync-qa",
+  "checks": [
+    {
+      "step": "Settings > Account shows a Phone sync card, off, with what it does and a Turn On button",
+      "result": "pass"
+    },
+    {
+      "step": "Turn On founds the vault; the card asks the person to save the Recovery Kit (code, Copy, I've Saved It) before anything else",
+      "result": "pass"
+    },
+    {
+      "step": "The data directory is owner-only (0700), the files 0600; the device key and vault keys are sealed",
+      "result": "pass"
+    },
+    {
+      "step": "After I've Saved It: 'On. Listening for your phone on this network.', Add a phone / Show Pairing Code, Turn Off",
+      "result": "pass"
+    },
+    {
+      "step": "Show Pairing Code shows a QR image (named for accessibility), Copy Code and Cancel",
+      "result": "pass"
+    },
+    {
+      "step": "A phone that joins with the code appears on the card as '<its name> (iPhone or iPad) wants to join', with a check number equal to the one the phone printed (038 304 / 671 130 in the two runs)",
+      "result": "pass"
+    },
+    {
+      "step": "Approve pairs it: the phone is paired, syncs, pins a page; the browser records the change",
+      "result": "pass"
+    },
+    {
+      "step": "A second phone, paired the same way, receives the first phone's pin through the browser's Hub",
+      "result": "pass"
+    },
+    {
+      "step": "Both phones are listed; Remove takes one off the list ('It can no longer sync.')",
+      "result": "pass"
+    },
+    {
+      "step": "Turn Off closes the listener, removes the start-at-launch marker and keeps the data; a relaunch stays off",
+      "result": "pass"
+    },
+    {
+      "step": "Turn On again reopens the same vault: the kept phone is still listed and the Recovery Kit is not asked for again",
+      "result": "pass"
+    },
+    {
+      "step": "Quit while on, relaunch: the Hub starts by itself and shows the Recovery Kit again if it was not confirmed",
+      "result": "pass"
+    },
+    {
+      "step": "Deny on a phone's request: the request and the QR code both go, the card says the phone was turned away, and the phone's pairing ends",
+      "result": "pass"
+    },
+    {
+      "step": "Cancel on a showing code: the card returns to 'Add a phone', and a phone that has the cancelled code is refused ('no pairing code is showing') without a new prompt on the desktop",
+      "result": "pass"
+    },
+    {
+      "step": "The Bonjour refusal is explained on the card (macOS has not allowed the local network, where to allow it, pairing with the code works either way)",
+      "result": "pass"
+    },
+    {
+      "step": "On a fresh profile, Turn Off on the Recovery Kit step (before confirming the Kit): the card goes off, the start-at-launch marker is removed, the data is kept",
+      "result": "pass"
+    },
+    {
+      "step": "On a fresh profile, Turn On, I've Saved It, Show Pairing Code, then leave the code alone for the Hub's full ten minutes: about eleven minutes after it was shown the card dropped the QR code by itself and said \"That pairing code ran out. Make a new one.\", with Show Pairing Code back (the check that found the expiry timer ran only once)",
+      "result": "pass"
+    },
+    {
+      "step": "On a fresh profile, Turn On: the Hub listened on port 53301 and wrote it to Crescent Sync/port. Quit and relaunch on the same profile: it started by itself on 53301 again, so a phone that was given this Mac's address still reaches it",
+      "result": "pass"
+    },
+    {
+      "step": "Quit, hold port 53301 with another program, relaunch: the Hub did not fail, it listened on a free port (53529) and the port file now says 53529",
+      "result": "pass"
+    },
+    {
+      "step": "Last build (after the review rounds): Turn On, Recovery Kit, Show Pairing Code, crescent_fake_phone joined with it (check number 875 037 on both sides), Approve: the card said it was paired, the phone synced and pinned a page, exit 0",
+      "result": "pass"
+    }
+  ],
+  "found_and_fixed_during_qa": [
+    "The Bonjour key was added as a second NSBonjourServices entry in the app's Info.plist; the plist already had one (Google Cast) and the first won, so the new service was not declared. It is now added to the existing array.",
+    "The QA events file was never written (AppendToFile needs an existing file).",
+    "A views::View needs METADATA_HEADER.",
+    "The expiry check was a one-shot timer, so a code that was never cancelled stayed on screen after its deadline; it is a repeating timer now (found in review, confirmed in the build by waiting out a real code).",
+    "Every restart chose a new random port, so a phone paired by address (a tailnet) could not find the Hub again; the last port is kept and tried first (found in review, checked in the build with a restart and with the port held)."
+  ],
+  "not_verified": [
+    "Bonjour advertisement from the app: the responder refused it with kDNSServiceErr_NoAuth (-65555), which is macOS Local Network permission for the app. Triggering the system prompt needs a person to answer it, so it was not triggered. The card says so and that pairing with the code works either way. Whether the prompt appears for the app, and whether an incoming connection from a phone needs the same permission, has to be checked by running the app from Finder.",
+    "Approve failing for a moment (the journal busy): covered by the controller's retry rule and the model's tests, not reproduced in the app.",
+    "A real phone and the iOS app.",
+    "Screenshots: window captures came back blank in this session; everything above was read from the accessibility tree, the events file and the fake phone's output.",
+    "What arrives from a phone is not yet applied to the tabs and pins (the sync bridge), and nothing the person does in the browser is sent to the phone yet.",
+    "A pairing that fails for good at Approve (the Hub drops the code): the card now ends the code, but a failure that does that could not be made to happen in the app; it follows the same path as a Cancel, which was run.",
+    "A phone's request racing with Cancel (the late event is dropped when no code is on screen): the race cannot be made to happen on demand; the dropped-event path is a plain early return, and the normal request path was run."
+  ]
+}

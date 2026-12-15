@@ -1,0 +1,16 @@
+{
+  "app_name": "Crescent Browser",
+  "element_count": 166,
+  "elements_complete": false,
+  "filtered_element_count": 4,
+  "pid": 85368,
+  "returned_element_count": 4,
+  "snapshot_id": "s0000273b",
+  "timeout_ms": 1000,
+  "total_element_count": 166,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"New Tab - Crescent\" [actions=[raise]]\n    - [9] AXRadioButton \"后台笔记 🌙 - Pinned\" [actions=[press]]\n    - [10] AXRadioButton \"Companion tab - Pinned\" [actions=[press]]\n    - [11] AXRadioButton \"New saved page - Pinned\" [actions=[press]]\n",
+  "truncated": false,
+  "window_id": 26115,
+  "window_title": "New Tab"
+}

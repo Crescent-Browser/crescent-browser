@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "build": "build/qa-prism-18 (commit 09319f9); fixes retested on build/qa-prism-19 and build/qa-prism-20 (working tree after 09319f9), installed as ~/Applications/Crescent QA (org.crescent.browser.qa)",
+  "date": "2026-11-13",
+  "method": "Owner-approved foreground CUA session after the owner approved Prism v0.2. Synthetic temporary Profiles (/private/tmp/crescent-qa18-profile, -qa19-, -qa20-) and synthetic Arc/Chrome sources built from fixtures/import (--crescent-import-source-root); default browser left unchanged; owner-authorized Downloads access prompt accepted. macOS 'quit unexpectedly' dialogs from the crashes below were dismissed with Ignore (no report sent).",
+  "passed": [
+    "First run opens the Prism onboarding (chrome://crescent-welcome) instead of Chromium's intro; live 3D Prism mark, facet field, faceted sidebar wash and crescent favicon",
+    "Import sources: synthetic Arc and Chrome detected and preselected; 'found on this Mac' badge sits under the name (QA20)",
+    "Review lists each Profile with counts; native import sheet opens pre-filled; 'Import saved. 2 new Profiles'; progress shows Arc 'Imported' per Profile and offers the Chrome sheet",
+    "Enter continues from a focused option card (radio or checkbox) and from headings; Esc goes back; Skip importing goes to Look (QA19)",
+    "Look: Mono applies live to the page, progress bar, hairline and sidebar wash",
+    "Rules: cookies, notifications and default browser all off by default; cookie switch toggles; default browser not changed",
+    "Shortcuts step renders with accessibility on and exposes a named list (QA19); Open Crescent finishes and opens a new tab",
+    "Command bar in Spectrum and Mono: chamfered opaque panel, spectral/titanium hairline, facet-split selection; typed URL opens a new tab",
+    "Shift+Cmd+C in Spectrum and Mono: 'Copied Current URL' Prism toast with accent diamond, Share keycap and close; browser stays up (QA20)",
+    "Settings > Appearance: colour mode (Spectrum/Mono) and Crescent icon (Match Colour Mode/Spectrum/Mono) with Prism previews; Mono switches the previews and the sidebar wash",
+    "Quit via menu after the toast and Settings: no crash dumps (QA20); headless onboarding QA 52/52 and first-run branding check pass on the same build"
+  ],
+  "findings": [
+    {"id": "QA18-1", "severity": "critical", "summary": "Shift+Cmd+C crashed the browser process: CHECK(!bg_color_id_override_) in MdTextButton. The Prism toast set raw button colours on top of upstream's colour-id overrides, so every Prism toast with an action button crashed (release builds too).", "fix": "Crescent toasts set raw colours only; upstream colour-id overrides apply only without the Prism style.", "status": "fixed, verified on QA20"},
+    {"id": "QA18-2", "severity": "high", "summary": "Once QA18-1 was fixed, the Prism toast hit a second browser DCHECK (QA19): its labels painted subpixel text onto the transparent cut-corner toast window (label.cc fills_bounds_opaquely). Every Prism toast crashed DCHECK builds.", "fix": "Subpixel text off for the toast body and action button (macOS does not use it).", "status": "fixed, verified on QA20"},
+    {"id": "QA18-3", "severity": "high", "summary": "Onboarding step 7 (Shortcuts) killed the renderer ('Aw, Snap!' code 6) with accessibility on: shortcut rows put aria-label on a generic div, which Blink DCHECKs in WebUI. Affects VoiceOver users of DCHECK builds; release builds log a console error.", "fix": "Shortcut list uses role=list/listitem; onboarding QA forces renderer accessibility so these DCHECKs fail the run.", "status": "fixed, verified on QA19"},
+    {"id": "QA18-4", "severity": "medium", "summary": "After clicking an option (e.g. Mono), Enter did nothing although the button shows the Enter hint: the handler ignored Enter on any focused control.", "fix": "Enter on a focused radio or checkbox card continues, as in a form; buttons, switches and links keep their own action.", "status": "fixed, verified on QA19"},
+    {"id": "QA18-5", "severity": "low", "summary": "Command bar and toast panels were 94% opaque without a backdrop blur, so page text showed through rows.", "fix": "Opaque prism::kPanel for native floating panels.", "status": "fixed, verified on QA19"},
+    {"id": "QA18-6", "severity": "low", "summary": "'found on this Mac' badge ran into the selection diamond in narrow import-source cards.", "fix": "Badge stacks under the source name.", "status": "fixed, verified on QA19"},
+    {"id": "QA18-7", "severity": "low", "summary": "Re-selecting a source moved it to the end, so the review read 'Chrome · Arc'.", "fix": "Chosen sources follow the list order; onboarding QA checks it.", "status": "fixed (headless QA)"},
+    {"id": "QA18-8", "severity": "low", "summary": "'Tabs on top' subtitle ('Spaces and folders stay in the sidebar layout') was unclear.", "fix": "Now 'A classic tab strip; Spaces and folders need the sidebar'.", "status": "fixed, verified on QA19"},
+    {"id": "QA18-9", "severity": "low", "summary": "Settings > Appearance: preview icons and radio buttons are right-aligned per row, so they do not form columns.", "fix": "Align previews and radios in fixed columns.", "status": "open"},
+    {"id": "QA18-10", "severity": "low", "summary": "The top-right toast overlaps the right end of the toolbar (bookmark/profile/menu buttons) for its few seconds.", "fix": "Consider anchoring just below the toolbar.", "status": "open"},
+    {"id": "QA18-11", "severity": "info", "summary": "Finishing onboarding lands on Chromium's stock Google New Tab Page, which breaks the Prism look right after onboarding.", "fix": "Crescent start page or open the command bar on a blank page.", "status": "open"},
+    {"id": "QA18-12", "severity": "info", "summary": "The native 'Import into Crescent' sheet is not Prism-styled yet.", "fix": "Later design pass.", "status": "open"},
+    {"id": "QA18-13", "severity": "info", "summary": "Onboarding runs in a normal tab with the toolbar and sidebar visible rather than a dedicated chromeless window.", "fix": "Later; needs a dedicated onboarding window.", "status": "open"},
+    {"id": "QA18-14", "severity": "info", "summary": "Test gap: the headless onboarding QA 'crash smoke' for Cmd+T / Shift+Cmd+C passed although the real Shift+Cmd+C path crashed, because CDP key events need not reach macOS accelerators in headless mode.", "fix": "Check relabelled as not proving the native views ran; native toast/bar are verified in foreground QA builds.", "status": "fixed"},
+    {"id": "QA18-15", "severity": "info", "summary": "Harness note: the macOS 'quit unexpectedly' dialog from a crash stays above the browser and swallows clicks, while window-only captures do not show it; two clicks on the cookie switch went to that dialog before it was found.", "fix": "Check for system dialogs (desktop capture) after any crash before continuing a CUA pass.", "status": "noted"}
+  ],
+  "notVerified": [
+    "Dock icon swap with Match Colour Mode (Dock hidden during the pass)",
+    "macOS notification permission prompt itself and setting the default browser (left untouched)",
+    "A native automated test for the Prism toast; the fix is verified by foreground QA only"
+  ]
+}

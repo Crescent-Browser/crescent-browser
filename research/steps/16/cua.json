@@ -1,0 +1,25 @@
+{
+  "pass": true,
+  "date": "2026-11-11T02:41:07.866007+00:00",
+  "librarySha256": "c0182c3542366e89151eac2d8e867c6d4ad5e95208da8140be7f613219091859",
+  "checks": [
+    "Native folders created in independent Home/Work Spaces; only owning Space displays each folder",
+    "Customized pin moves into folder, retains native context menu, selected/active AX state and visible active background",
+    "Navigation updates custom and unnamed folder rows and / marker automatically; Reset to Saved URL works",
+    "Close retains a Saved folder row and reopening loads the saved URL; horizontal/vertical changes retain membership",
+    "Native grouping unpins; repinning remains outside old folder; explicit Space move also clears old assignment",
+    "Native quit/restart retains folder records, assigned pin and selected row",
+    "First folder initializes Home for an empty Profile; native folder creation works with 1024 Spaces",
+    "Malformed folder preferences remain untouched, disable folder editing and expose the native pin while retaining its assignment"
+  ],
+  "runtimeFix": "Initial QA launch failed Label subpixel-opacity DCHECK on translucent sidebar; grayscale rendering fix passed all subsequent launches. Crash receipt retained.",
+  "limits": [
+    "Synthetic macOS arm64 QA only; Windows/Linux and physical HID not tested",
+    "Flat single-pin folders only in this step; split assignment, native drag/drop and multiselection gestures in folder rows remain unfinished",
+    "Folder records are Profile/Space scoped; displayed tab membership remains local to each native window",
+    "Nesting, rename and persistent collapse are Parts17\u201319; these checks do not establish full Arc parity"
+  ],
+  "routeNotes": [
+    "The initial disabled-control assertion expected an indexed AX element. Disabled controls are unindexed; full native AX tree and screenshot verified the disabled New Folder control."
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "before": [
+    1061895332,
+    1061895333,
+    1061895334
+  ],
+  "after": [
+    1061895332,
+    1061895333,
+    1061895334
+  ],
+  "observationOnly": true,
+  "limitation": "Order stayed unchanged, but Cua drag delivery produced no observable reordering in the longer attempt."
+}

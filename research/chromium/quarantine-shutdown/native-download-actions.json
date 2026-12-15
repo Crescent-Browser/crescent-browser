@@ -1,0 +1,65 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 7759 of pid 48431",
+      "line": 1,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "on [7] AXLink \"Download A notes\"",
+      "line": 1,
+      "ms": 1059,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 3,
+      "detail": "window 7768 of pid 48431",
+      "line": 1,
+      "ms": 15,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 4,
+      "detail": "on [7] AXLink \"Download B notes\"",
+      "line": 1,
+      "ms": 1058,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "window 7771 of pid 48431",
+      "line": 1,
+      "ms": 8,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "on [7] AXLink \"Download C notes\"",
+      "line": 1,
+      "ms": 941,
+      "ok": true,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 6,
+  "elapsed_ms": 3088,
+  "max_calls": 100,
+  "ok": true,
+  "value": {
+    "nativeDownloadsStarted": [
+      "A",
+      "B",
+      "C"
+    ]
+  }
+}

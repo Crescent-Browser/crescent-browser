@@ -1,0 +1,1867 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/cloud_account.h"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+#include "base/base64url.h"
+#include "base/command_line.h"
+#include "base/rand_util.h"
+#include "base/uuid.h"
+#include "components/prefs/pref_service.h"
+#include "crescent/desktop_sync_join.h"
+#include "crescent/mac_sync_policy.h"
+#include "crescent/replica_slots_prefs.h"
+#include "crescent/workspace_prefs.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/no_destructor.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "components/os_crypt/async/browser/os_crypt_async.h"
+#include "crescent/phone_sync.h"
+#include "components/os_crypt/async/common/encryptor.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "net/http/http_request_headers.h"
+#include "net/http/http_response_headers.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "url/origin.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "crescent/cloud_social_auth_mac.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "crypto/hash.h"
+#endif
+
+namespace crescent::cloud {
+namespace {
+
+const char kUserDataKey[] = "crescent.cloud_account";
+
+// Every CloudAccount alive (one per loaded Profile), for SignedInCount.
+std::set<CloudAccount*>& LiveAccounts() {
+  static base::NoDestructor<std::set<CloudAccount*>> accounts;
+  return *accounts;
+}
+
+// Keep in sync with cloud_endpoints.h (kAccountsAnnotationId), which the
+// network policy pins to the accounts hosts.
+constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
+    net::DefineNetworkTrafficAnnotation("crescent_cloud_accounts", R"(
+      semantics {
+        sender: "Crescent Cloud account"
+        description:
+          "Authenticates a browser Profile with the Crescent accounts service "
+          "and coordinates discovery of the account's personal Hub."
+        trigger:
+          "The user opens the sign-in page, signs in, creates an account, requests a password-reset "
+          "email or signs out. A signed-in Profile checks its session and "
+          "looks for enrolled devices when personal Hub sync is enabled."
+        data:
+          "Email, password for account creation or sign-in, display name for "
+          "account creation, a social provider and short-lived authorization "
+          "proof when using social sign-in, and the account session token on authenticated "
+          "requests. Personal Hub linking also exchanges its public identity, "
+          "private network addresses and a short-lived enrollment invitation."
+        destination: OTHER
+        destination_other:
+          "The Crescent Cloud accounts service (accounts.crescentbrowser.com)."
+        internal {
+          contacts {
+            owners: "//crescent/cloud_account.cc"
+          }
+        }
+        user_data {
+          type: ACCESS_TOKEN
+          type: CREDENTIALS
+          type: EMAIL
+        }
+        last_reviewed: "2026-12-04"
+      }
+      policy {
+        cookies_allowed: NO
+        setting:
+          "Shared sync is optional. Account setup and password reset are user-initiated."
+        policy_exception_justification: "Not implemented."
+      })");
+
+constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
+// Opening the Account page checks the session at most this often.
+constexpr base::TimeDelta kCheckInterval = base::Minutes(1);
+
+GURL ConfiguredOrigin() {
+  const auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (!command_line->HasSwitch(kAccountsOriginSwitch)) return AccountsOrigin(std::nullopt);
+  return AccountsOrigin(command_line->GetSwitchValueASCII(kAccountsOriginSwitch));
+}
+
+#if BUILDFLAG(IS_MAC)
+std::string Base64Url(base::span<const uint8_t> bytes) {
+  std::string encoded;
+  base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING, &encoded);
+  return encoded;
+}
+#endif
+
+const char* SocialFailure(int status) {
+  if (status == 0) return "offline";
+  if (status == 429) return "rateLimited";
+  return "failed";
+}
+
+}  // namespace
+
+class CloudAccount::SocialAttempt final : public content::WebContentsObserver {
+ public:
+  SocialAttempt(content::WebContents* contents,
+                base::RepeatingCallback<void(SocialAuthBrowserLaunch)> browser_opened,
+                SetupReply reply,
+                base::WeakPtr<CloudAccount> account)
+      : WebContentsObserver(contents),
+        browser_opened(std::move(browser_opened)),
+        reply(std::move(reply)),
+        account_(account) {}
+
+  void WebContentsDestroyed() override {
+    if (account_) account_->CancelSocialAuth();
+  }
+
+  base::RepeatingCallback<void(SocialAuthBrowserLaunch)> browser_opened;
+  SetupReply reply;
+  std::string state;
+  std::string verifier;
+  base::OneShotTimer expiry;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<SocialAuthLoopback> loopback;
+#endif
+
+ private:
+  base::WeakPtr<CloudAccount> account_;
+};
+
+// static
+CloudAccount* CloudAccount::ForProfile(Profile* profile) {
+  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession()) return nullptr;
+  auto* account = static_cast<CloudAccount*>(profile->GetUserData(kUserDataKey));
+  if (!account) {
+    auto owned = std::make_unique<CloudAccount>(profile);
+    account = owned.get();
+    profile->SetUserData(kUserDataKey, std::move(owned));
+  }
+  return account;
+}
+
+CloudAccount::CloudAccount(Profile* profile)
+    : profile_(profile),
+      origin_(ConfiguredOrigin()),
+      file_(SessionFilePath(profile->GetPath())),
+      file_runner_(base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {
+  LiveAccounts().insert(this);
+}
+
+CloudAccount::~CloudAccount() {
+  LiveAccounts().erase(this);
+  EndOwnLinkCode();
+  // This Profile may have been the one that links phones: the Profiles that stay look again.
+  if (link_enabled_) UpdateAllLinking();
+  // The Profiles that stay may now be the only ones signed in to this account (their Settings say whether Sign Out is held).
+  if (!announced_account_.empty()) NotifyOtherProfiles();
+}
+
+// static
+int CloudAccount::SignedInCount() {
+  return static_cast<int>(SignedInPaths().size());
+}
+
+// static
+std::vector<base::FilePath> CloudAccount::SignedInPaths(bool include_signing_out) {
+  std::vector<base::FilePath> paths;
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->session_ && (account->phase_ == Phase::kSignedIn || (include_signing_out && account->phase_ == Phase::kSigningOut))) {
+      paths.push_back(account->profile_->GetPath());
+    }
+  }
+  return paths;
+}
+
+// static
+bool CloudAccount::SignedInProfilesShareOneAccount() {
+  std::vector<std::string> ids;
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (!account->session_ || (account->phase_ != Phase::kSignedIn && account->phase_ != Phase::kSigningOut)) continue;
+    ids.push_back(account->session_->account_id);
+  }
+  // None signed in: no. One signed in: yes, whether or not its session has an account id (an older session has none; it is the only Profile, so there is nothing to tell it from).
+  if (ids.size() <= 1) return !ids.empty();
+  // Several: a session with no account id cannot be told from another account's, so only ids that are all there and all equal are one account.
+  return !ids.front().empty() && std::all_of(ids.begin(), ids.end(), [&](const std::string& id) { return id == ids.front(); });
+}
+
+std::vector<base::FilePath> CloudAccount::SameAccountPaths() const {
+  std::vector<base::FilePath> paths;
+  if (!session_ || session_->account_id.empty()) return paths;
+  for (const CloudAccount* account : LiveAccounts()) {
+    // A Profile whose sign-out failed is stuck, not a Profile that can keep the Hub (LinksPhonesHere leaves it out too): it is not "the other Profile" that lets this one sign out.
+    if (account->session_ && KeepsTheAccount(account->phase_ == Phase::kSignedIn, account->sign_out_failed_, account->session_->account_id == session_->account_id)) {
+      paths.push_back(account->profile_->GetPath());
+    }
+  }
+  return paths;
+}
+
+bool CloudAccount::AnotherProfileUsesThisAccount() const {
+  if (!session_ || session_->account_id.empty()) return false;
+  for (const CloudAccount* account : LiveAccounts()) {
+    // (A Profile whose sign-out failed still holds the account's session and pairing, so it counts here.)
+    if (account != this && account->phase_ == Phase::kSignedIn && account->session_ && account->session_->account_id == session_->account_id) return true;
+  }
+  return false;
+}
+
+void CloudAccount::NotifyOtherProfiles() {
+  // A copy: an observer may open or close a window while the list is walked. Only the observers are told (not Notify(), which would ask every Profile to look at linking again).
+  const std::vector<CloudAccount*> accounts(LiveAccounts().begin(), LiveAccounts().end());
+  for (CloudAccount* account : accounts) {
+    if (account != this && LiveAccounts().contains(account) && account->phase_ == Phase::kSignedIn) account->observers_.Notify();
+  }
+}
+
+void CloudAccount::RecordAccount() const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local || !session_ || session_->account_id.empty()) return;
+  const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  const std::string* known = local->GetDict(kProfileAccountsPref).FindString(folder);
+  if (known && *known == session_->account_id) return;
+  base::DictValue dict = local->GetDict(kProfileAccountsPref).Clone();
+  dict.Set(folder, session_->account_id);
+  local->SetDict(kProfileAccountsPref, std::move(dict));
+}
+
+void CloudAccount::ForgetRecordedAccount() const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return;
+  const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  if (!local->GetDict(kProfileAccountsPref).FindString(folder)) return;
+  base::DictValue dict = local->GetDict(kProfileAccountsPref).Clone();
+  dict.Remove(folder);
+  local->SetDict(kProfileAccountsPref, std::move(dict));
+}
+
+int CloudAccount::ProfilesSignedInToThisAccount() const {
+  return static_cast<int>(SameAccountPaths().size());
+}
+
+bool CloudAccount::LinksPhonesHere() const {
+  if (!session_ || phase_ != Phase::kSignedIn || session_->account_id.empty()) return false;
+  // Only a Profile that can link at all is a candidate: one with a window (StartLinking), signed in to this account, and not stuck in a sign-out that failed.
+  std::vector<LinkProfile> candidates;
+  int own = -1;
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (!account->link_enabled_ || account->phase_ != Phase::kSignedIn || !account->session_ || account->sign_out_failed_ ||
+        account->session_->account_id != session_->account_id) {
+      continue;
+    }
+    if (account == this) own = static_cast<int>(candidates.size());
+    candidates.push_back({account->profile_->GetPath().BaseName().AsUTF8Unsafe(), account->IsOnboardingHost()});
+  }
+  return own >= 0 && ProfileThatLinksPhones(candidates) == own;
+}
+
+// static
+void CloudAccount::UpdateAllLinking() {
+  // A copy: a look can start a read of a session, never remove an account, but the list is not walked while it could change.
+  const std::vector<CloudAccount*> accounts(LiveAccounts().begin(), LiveAccounts().end());
+  for (CloudAccount* account : accounts) {
+    if (LiveAccounts().contains(account) && account->link_enabled_) account->UpdateLinking();
+  }
+}
+
+AccountView CloudAccount::View() const {
+  AccountView view;
+  view.message = message_;
+  switch (phase_) {
+    case Phase::kNotLoaded:
+    case Phase::kLoading:
+      view.kind = AccountView::Kind::kLoading;
+      break;
+    case Phase::kSignedOut:
+      view.kind = AccountView::Kind::kSignedOut;
+      // The Hub Mac signed this Profile out: said in plain words in Settings and in Welcome's sign-in step until it signs in again. Never over a message of its own (a sign-in that
+      // failed says why), and never on another Profile.
+      if (view.message.empty() && profile_->GetPrefs()->GetBoolean(kSignedOutByHubPref))
+        view.message = base::UTF8ToUTF16(std::string(crescent::mac_sync::kSignedOutByHubText));
+      break;
+    case Phase::kSigningOut:
+      view.kind = AccountView::Kind::kSigningOut;
+      break;
+    case Phase::kSignedIn:
+      view.kind = AccountView::Kind::kSignedIn;
+      if (session_) {
+        view.name = base::UTF8ToUTF16(session_->name);
+        view.email = base::UTF8ToUTF16(session_->email);
+      }
+      break;
+
+  }
+  return view;
+}
+
+base::CallbackListSubscription CloudAccount::Subscribe(base::RepeatingClosure changed) {
+  return observers_.Add(std::move(changed));
+}
+
+void CloudAccount::Notify() {
+  if (phase_ != Phase::kSignedIn) {
+    setup_client_ = setup_owner_ = setup_unclaimed_ = setup_local_ = false;
+    host_relationship_.clear();
+    releasable_relationship_.clear();
+    registered_relationship_.clear();
+    reused_old_hub_ = false;
+    setup_ready_ = setup_initialized_ = false;
+    confirmed_setup_relationship_.clear();
+    last_replica_pull_ = base::TimeTicks();
+    setup_timer_.Stop();
+    setup_request_.clear();
+  }
+  observers_.Notify();
+  // Who links phones may change with this Profile's state (signed in, signing out, signed out): every Profile that links looks again, this one included.
+  UpdateAllLinking();
+  // The other Profiles' Settings show whether their Sign Out is held (it is, for the last Profile signed in to the Hub's account): when this Profile signed in or out, they are told.
+  const std::string account = phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ ? session_->account_id : std::string();
+  if (account != announced_account_) {
+    announced_account_ = account;
+    NotifyOtherProfiles();
+  }
+}
+
+void CloudAccount::WithEncryptor(
+    base::OnceCallback<void(const os_crypt_async::Encryptor&)> task) {
+  if (encryptor_) {
+    std::move(task).Run(*encryptor_);
+    return;
+  }
+  waiting_for_encryptor_.push_back(base::BindOnce(
+      [](base::WeakPtr<CloudAccount> account,
+         base::OnceCallback<void(const os_crypt_async::Encryptor&)> task) {
+        if (account && account->encryptor_) std::move(task).Run(*account->encryptor_);
+      },
+      weak_.GetWeakPtr(), std::move(task)));
+  if (encryptor_requested_) return;
+  encryptor_requested_ = true;
+  g_browser_process->os_crypt_async()->GetInstance(
+      base::BindOnce(&CloudAccount::OnEncryptor, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+  encryptor_ = std::move(encryptor);
+  auto waiting = std::move(waiting_for_encryptor_);
+  for (auto& task : waiting) std::move(task).Run();
+}
+
+void CloudAccount::Refresh() {
+  if (phase_ == Phase::kNotLoaded) {
+    phase_ = Phase::kLoading;
+    // A fresh profile has no ciphertext to decrypt. Let it browse or start
+    // sign-in without waiting for macOS to unlock a keychain.
+    file_runner_->PostTaskAndReplyWithResult(
+        FROM_HERE, base::BindOnce(&ReadSessionFile, file_),
+        base::BindOnce(&CloudAccount::OnSessionFileRead, weak_.GetWeakPtr()));
+    Notify();
+    return;
+  }
+  if (phase_ == Phase::kSignedIn &&
+      (last_check_.is_null() || base::TimeTicks::Now() - last_check_ >= kCheckInterval)) {
+    CheckSession();
+  }
+}
+
+void CloudAccount::OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed) {
+  if (!sealed) {
+    OnLoaded(std::nullopt);
+    return;
+  }
+  WithEncryptor(base::BindOnce(
+      [](base::WeakPtr<CloudAccount> account, std::vector<uint8_t> bytes,
+         const os_crypt_async::Encryptor& encryptor) {
+        if (account) account->OnLoaded(OpenSession(encryptor, bytes));
+      }, weak_.GetWeakPtr(), std::move(*sealed)));
+}
+
+void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
+  if (phase_ != Phase::kLoading) return;
+  session_ = std::move(saved);
+  phase_ = session_ ? Phase::kSignedIn : Phase::kSignedOut;
+  if (session_) {
+    RecordAccount();
+    ResumeFromLegacyStop();
+    WatchJoinForRemoval();
+  }
+  Notify();
+  if (session_) CheckSession();
+}
+
+void CloudAccount::CheckSession() {
+  if (!session_) return;
+  last_check_ = base::TimeTicks::Now();
+  Send("GET", "get-session", std::nullopt, /*with_token=*/true,
+       base::BindOnce(&CloudAccount::OnSession, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::OnSession(int status, std::string body) {
+  if (phase_ != Phase::kSignedIn || !session_) return;
+  // After a sign-out that didn't work: only the session ending matters. It is not
+  // saved again, and the line saying why stays.
+  if (sign_out_failed_ && ParseSession(status, body, nullptr) != SessionCheck::kSignedOut) return;
+  AccountInfo info;
+  switch (ParseSession(status, body, &info)) {
+    case SessionCheck::kSignedIn:
+#if BUILDFLAG(IS_MAC)
+      if (!setup_timer_.IsRunning())
+        setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
+#endif
+      message_.clear();
+      if (info.name != session_->name || info.email != session_->email ||
+          (!info.id.empty() && info.id != session_->account_id)) {
+        session_->name = info.name;
+        session_->email = info.email;
+        if (!info.id.empty()) session_->account_id = info.id;
+        Store();
+      }
+      RecordAccount();
+      break;
+    case SessionCheck::kSignedOut:
+      // The token expired or was revoked elsewhere.
+      Forget();
+      message_ = u"Your Crescent Cloud session ended. Sign in again to reconnect.";
+      break;
+    case SessionCheck::kUnknown:
+#if BUILDFLAG(IS_MAC)
+      // The account service did not answer as it should (a 5xx, a busy moment): a Mac that holds this account's pairing goes on syncing with its Hub, which does not need the
+      // account service, and the check is made again in a minute. (Found on a real joined Mac, 2026-12-07: one failed check right after a restart left it not syncing, with the
+      // Hub Mac's "Phone sync" card shown in place of its own, until Settings was opened again.)
+      if ((!session_->relationship.empty() || ReplicaJoined() || SavedReplicaOwner() == ReplicaOwner::kThisAccount) && !setup_timer_.IsRunning())
+        setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) {
+            if (self && self->phase_ == Phase::kSignedIn && self->session_) self->CheckSession();
+          }, weak_.GetWeakPtr()), kCheckInterval);
+#endif
+      message_ = status == 0 ? u"Can’t reach Crescent Cloud right now."
+                             : u"Crescent Cloud couldn’t check your account right now.";
+      break;
+  }
+  Notify();
+}
+
+void CloudAccount::EmailAuth(const std::string& mode, const std::string& email,
+                             const std::string& password, const std::string& name,
+                             SetupReply done) {
+  if (phase_ != Phase::kSignedOut || loader_ || social_attempt_) {
+    std::move(done).Run("busy");
+    return;
+  }
+  const bool signup = mode == "signup";
+  const bool reset = mode == "reset";
+  if ((!signup && !reset && mode != "signin") || email.empty() || email.size() > 320 ||
+      email.find('@') == std::string::npos || password.size() > 2048 ||
+      (!reset && password.empty()) || (signup && (name.empty() || name.size() > 512))) {
+    std::move(done).Run("invalidInput");
+    return;
+  }
+  base::DictValue request;
+  request.Set("email", email);
+  if (reset) {
+    request.Set("redirectTo", origin_.Resolve("/reset-password").spec());
+  } else {
+    request.Set("password", password);
+    if (signup) request.Set("name", name);
+  }
+  const char* path = reset ? "request-password-reset" : signup ? "sign-up/email" : "sign-in/email";
+  Send("POST", path, base::WriteJson(request), false,
+       base::BindOnce(&CloudAccount::OnEmailAuth, weak_.GetWeakPtr(), mode, std::move(done)));
+}
+
+void CloudAccount::OnEmailAuth(std::string mode, SetupReply done, int status, std::string body) {
+  if (phase_ != Phase::kSignedOut) {
+    std::move(done).Run("busy");
+    return;
+  }
+  if (status < 200 || status >= 300) {
+    const auto response = ParseObject(body);
+    const auto* code = response ? response->FindString("code") : nullptr;
+    const char* result = "failed";
+    if (status == 0) result = "offline";
+    else if (status == 429) result = "rateLimited";
+    else if (code && *code == "EMAIL_NOT_VERIFIED") result = "unverified";
+    else if (mode == "signin" && (status == 401 || (code && *code == "INVALID_EMAIL_OR_PASSWORD"))) result = "invalid";
+    else if (status == 400 || status == 422) result = "invalidInput";
+    std::move(done).Run(result);
+    return;
+  }
+  if (mode != "signin") {
+    std::move(done).Run(mode == "signup" ? "verifyEmail" : "resetSent");
+    return;
+  }
+  auto saved = ParseEmailSession(body);
+  if (!saved) {
+    std::move(done).Run("failed");
+    return;
+  }
+  SetSignedIn(std::move(*saved));
+  CheckSession();
+  Notify();
+  std::move(done).Run("signedIn");
+}
+
+void CloudAccount::RefreshSocialProviders() {
+#if BUILDFLAG(IS_MAC)
+  const auto now = base::TimeTicks::Now();
+  if (provider_loader_ || (!providers_checked_.is_null() &&
+                           now - providers_checked_ < kCheckInterval)) {
+    return;
+  }
+  SendTo(origin_.Resolve("/api/config"), "GET", std::nullopt, false,
+         &provider_loader_,
+         base::BindOnce(&CloudAccount::OnSocialProviders, weak_.GetWeakPtr()));
+#endif
+}
+
+const std::vector<std::string>& CloudAccount::SocialProviders() const {
+  return social_providers_;
+}
+
+void CloudAccount::OnSocialProviders(int status, std::string body) {
+  if (status != 200) return;
+  providers_checked_ = base::TimeTicks::Now();
+  auto providers = ParseNativeSocialProviders(body);
+  if (providers != social_providers_) {
+    social_providers_ = std::move(providers);
+    Notify();
+  }
+}
+
+void CloudAccount::SocialAuth(std::string_view provider,
+                              content::WebContents* initiating_contents,
+                              base::RepeatingCallback<void(SocialAuthBrowserLaunch)> browser_opened,
+                              SetupReply done) {
+#if BUILDFLAG(IS_MAC)
+  if (!std::ranges::contains(social_providers_, provider) || !initiating_contents ||
+      initiating_contents->GetBrowserContext() != profile_.get() ||
+      !initiating_contents->GetTopLevelNativeWindow()) {
+    std::move(done).Run("unavailable");
+    return;
+  }
+  if (phase_ != Phase::kSignedOut || loader_ || social_attempt_) {
+    std::move(done).Run("busy");
+    return;
+  }
+
+  social_attempt_ = std::make_unique<SocialAttempt>(
+      initiating_contents, std::move(browser_opened), std::move(done), weak_.GetWeakPtr());
+  social_attempt_->state = Base64Url(base::RandBytesAsVector(32));
+  social_attempt_->verifier = Base64Url(base::RandBytesAsVector(32));
+  social_attempt_->expiry.Start(
+      FROM_HERE, base::Minutes(15),
+      base::BindOnce(&CloudAccount::FinishSocialAuth, social_weak_.GetWeakPtr(), "expired"));
+  social_attempt_->loopback = SocialAuthLoopback::Listen(
+      social_attempt_->state,
+      base::BindOnce(&CloudAccount::OnSocialListenerReady, social_weak_.GetWeakPtr(),
+                     std::string(provider)),
+      base::BindOnce(&CloudAccount::OnSocialCallback, social_weak_.GetWeakPtr()));
+#else
+  std::move(done).Run("unavailable");
+#endif
+}
+
+void CloudAccount::OnSocialListenerReady(std::string provider, int port) {
+#if BUILDFLAG(IS_MAC)
+  if (!social_attempt_) return;
+  if (port == 0) {
+    FinishSocialAuth("failed");
+    return;
+  }
+
+  base::DictValue request;
+  request.Set("provider", provider);
+  request.Set("client_id", kDesktopClientId);
+  request.Set("state", social_attempt_->state);
+  request.Set("code_challenge", Base64Url(crypto::hash::Sha256(social_attempt_->verifier)));
+  request.Set("code_challenge_method", "S256");
+  request.Set("loopback_port", port);
+  Send("POST", "native/start", base::WriteJson(request), false,
+       base::BindOnce(&CloudAccount::OnSocialStart, social_weak_.GetWeakPtr()));
+#endif
+}
+
+void CloudAccount::OnSocialStart(int status, std::string body) {
+#if BUILDFLAG(IS_MAC)
+  if (!social_attempt_) return;
+  if (status != 200) {
+    FinishSocialAuth(ErrorCode(body) == "provider_unavailable" ? "unavailable"
+                                                              : SocialFailure(status));
+    return;
+  }
+  const GURL start_url = ParseNativeAuthorizationURL(body, origin_);
+  if (!start_url.is_valid()) {
+    FinishSocialAuth("failed");
+    return;
+  }
+  social_attempt_->loopback->OpenBrowser(profile_, start_url,
+      base::BindRepeating(&CloudAccount::OnSocialBrowserOpened, social_weak_.GetWeakPtr()));
+#endif
+}
+
+void CloudAccount::OnSocialBrowserOpened(SocialAuthBrowserLaunch launch) {
+  if (!social_attempt_) return;
+  if (launch == SocialAuthBrowserLaunch::kFailed) {
+    FinishSocialAuth("browserOpenFailed");
+    return;
+  }
+  social_attempt_->browser_opened.Run(launch);
+}
+
+void CloudAccount::OnSocialCallback(NativeAuthorizationCallback callback) {
+  if (!social_attempt_) return;
+  // An error received from the provider ends the attempt with its mapped status.
+  if (!callback.error.empty()) {
+    FinishSocialAuth(std::move(callback.error));
+    return;
+  }
+
+  base::DictValue request;
+  request.Set("client_id", kDesktopClientId);
+  request.Set("code", std::move(callback.code));
+  request.Set("code_verifier", std::move(social_attempt_->verifier));
+  Send("POST", "native/token", base::WriteJson(request), false,
+       base::BindOnce(&CloudAccount::OnSocialToken, social_weak_.GetWeakPtr()));
+}
+
+void CloudAccount::OnSocialToken(int status, std::string body) {
+  if (!social_attempt_) return;
+  const auto token = status == 200 ? ParseAccessToken(body) : std::nullopt;
+  if (!token || !IsValidSessionToken(*token)) {
+    FinishSocialAuth(SocialFailure(status));
+    return;
+  }
+  SendTo(AccountsEndpoint(origin_, "get-session"), "GET", std::nullopt, false,
+         &loader_, base::BindOnce(&CloudAccount::OnSocialSession, social_weak_.GetWeakPtr(), *token),
+         *token);
+}
+
+void CloudAccount::OnSocialSession(std::string token, int status, std::string body) {
+  if (!social_attempt_) return;
+  auto session = status == 200 ? ParseNativeSession(std::move(token), body) : std::nullopt;
+  if (phase_ != Phase::kSignedOut || !session) {
+    FinishSocialAuth(SocialFailure(status));
+    return;
+  }
+  SetupReply done = std::move(social_attempt_->reply);
+#if BUILDFLAG(IS_MAC)
+  const auto window = social_attempt_->web_contents()->GetTopLevelNativeWindow();
+#endif
+  social_weak_.InvalidateWeakPtrs();
+  social_attempt_.reset();
+  last_check_ = base::TimeTicks::Now();
+  SetSignedIn(std::move(*session));
+#if BUILDFLAG(IS_MAC)
+  if (!setup_timer_.IsRunning())
+    setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
+  SocialAuthLoopback::ReturnToWindow(window);
+#endif
+  Notify();
+  std::move(done).Run("signedIn");
+}
+
+void CloudAccount::CancelSocialAuth() {
+  FinishSocialAuth("cancelled");
+}
+
+void CloudAccount::FinishSocialAuth(std::string result) {
+  if (!social_attempt_) return;
+  social_weak_.InvalidateWeakPtrs();
+  loader_.reset();
+  SetupReply done = std::move(social_attempt_->reply);
+  social_attempt_.reset();
+  std::move(done).Run(std::move(result));
+}
+
+void CloudAccount::SetSignedIn(StoredSession session) {
+  session_ = std::move(session);
+  phase_ = Phase::kSignedIn;
+  message_.clear();
+  profile_->GetPrefs()->ClearPref(kSignedOutByHubPref);  // signed in again: the notice has done its work here
+  // Another account signing in ends the notice of the account the Hub Mac signed out; the same account signing in again is the rejoin (RemovedByHubTold).
+  if (auto* local = g_browser_process->local_state(); local && !session_->account_id.empty()) {
+    const std::string told = local->GetString(kRemovedByHubPref);
+    if (!told.empty() && told != session_->account_id) local->ClearPref(kRemovedByHubPref);
+  }
+  RecordAccount();
+  WatchJoinForRemoval();
+  Store();
+}
+
+std::u16string CloudAccount::SignOutBlockedText() const {
+  return crescent::mac_sync::MaySignOut(HostsHubHere(), ProfilesSignedInToThisAccount()) ? std::u16string() : base::UTF8ToUTF16(std::string(crescent::mac_sync::kHubMacSignOutBlockedText));
+}
+
+bool CloudAccount::HostsHubHere() const {
+  if (IsOnboardingHost()) return true;
+  if (phase_ != Phase::kSignedIn || !session_ || session_->account_id.empty() || !g_browser_process || !g_browser_process->local_state()) return false;
+  return g_browser_process->local_state()->GetString(kHubOwnerPref) == session_->account_id;
+}
+
+void CloudAccount::SignOut() {
+  if (phase_ != Phase::kSignedIn || !session_) return;
+  // A computer in the middle of a move of the Hub is neither a Hub nor a joined computer yet: it signs out when the move has ended (issue #274).
+  if (HubMoveUnderWay()) {
+    message_ = u"Your Hub is moving. Sign out when it has finished.";
+    Notify();
+    return;
+  }
+  // The Mac that hosts the account's Hub does not sign out (every other device would lose its Hub): it says why, in one line, and nothing changes.
+  if (!crescent::mac_sync::MaySignOut(HostsHubHere(), ProfilesSignedInToThisAccount())) {
+    message_ = SignOutBlockedText();
+    Notify();
+    return;
+  }
+  phase_ = Phase::kSigningOut;
+  sign_out_failed_ = false;
+  message_.clear();
+  // The saved session goes first, so that the sign-out holds if the browser quits
+  // while the server is asked, or if it can't be reached.
+  file_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&EndSessionFile, file_),
+      base::BindOnce(&CloudAccount::OnSessionRemoved, weak_.GetWeakPtr()));
+  Notify();
+}
+
+void CloudAccount::OnSessionRemoved(bool removed) {
+  if (phase_ != Phase::kSigningOut) return;
+  Send("POST", "sign-out", std::string("{}"), /*with_token=*/true,
+       base::BindOnce(&CloudAccount::OnSignedOut, weak_.GetWeakPtr(), removed));
+}
+
+void CloudAccount::OnSignedOut(bool removed, int status, std::string body) {
+  if (phase_ != Phase::kSigningOut) return;
+  const bool revoked = status == 200;
+  // The local token goes if it can; a session that couldn't be revoked expires on
+  // its own. One that is neither revoked nor removed would be back at the next
+  // start: the Profile stays signed in, says so, and links no phone with it.
+  const bool removed_by_hub = signing_out_removed_;
+  signing_out_removed_ = false;
+  const std::string account_id = session_ ? session_->account_id : std::string();
+  if (SignOutDone(revoked, removed)) {
+    Forget();
+    if (removed_by_hub && !account_id.empty()) {
+      // Signed out because the Hub Mac removed this Mac: only now is it recorded (a sign-out that failed records nothing, so a later start never takes it for a rejoin). Signing in again to
+      // this account joins the Hub again; this Profile says why it was signed out until then.
+      auto* local = g_browser_process->local_state();
+      local->SetString(kRemovedByHubPref, account_id);
+      local->CommitPendingWrite();
+      profile_->GetPrefs()->SetBoolean(kSignedOutByHubPref, true);
+      message_ = base::UTF8ToUTF16(std::string(crescent::mac_sync::kSignedOutByHubText));
+      Notify();
+      return;
+    }
+  } else {
+    phase_ = Phase::kSignedIn;
+    sign_out_failed_ = true;
+  }
+  message_ = std::u16string(SignOutMessage(revoked, removed));
+  Notify();
+}
+
+void CloudAccount::Store() {
+  if (!session_) return;
+  WithEncryptor(base::BindOnce(
+      [](base::WeakPtr<CloudAccount> account, const std::string& token,
+         const os_crypt_async::Encryptor& encryptor) {
+        // Sign-out removes the saved session even while the keychain is busy.
+        if (!account || account->phase_ != Phase::kSignedIn || account->sign_out_failed_ || !account->session_ ||
+            account->session_->token != token) return;
+        std::optional<std::vector<uint8_t>> sealed =
+            SealSession(encryptor, *account->session_);
+        if (!sealed) {
+          // No OS-protected storage: keep the session in memory only.
+          account->message_ =
+              u"Secure storage isn’t available, so you’ll need to sign in again next time.";
+          account->Notify();
+          return;
+        }
+        account->file_runner_->PostTask(
+            FROM_HERE, base::BindOnce(
+                           [](const base::FilePath& path, std::vector<uint8_t> bytes) {
+                             WriteSessionFile(path, bytes);
+                           },
+                           account->file_, std::move(*sealed)));
+      },
+      weak_.GetWeakPtr(), session_->token));
+}
+
+void CloudAccount::Forget() {
+  profile_->GetPrefs()->ClearPref(kJoinPausedPref);
+  join_subscription_ = {};
+#if BUILDFLAG(IS_MAC)
+  // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
+  // Not while another Profile of this computer is still signed in to the same account: that Profile still uses the pairing.
+  if (session_ && !AnotherProfileUsesThisAccount()) DesktopSyncJoin::Get()->ReleaseAccount(session_->account_id);
+#endif
+  ForgetRecordedAccount();
+  host_relationship_.clear();
+  releasable_relationship_.clear();
+  registered_relationship_.clear();
+  reused_old_hub_ = false;
+  session_.reset();
+  confirmed_setup_relationship_.clear();
+  setup_timer_.Stop();
+  setup_request_.clear();
+  last_replica_pull_ = base::TimeTicks();
+  setup_client_ = setup_owner_ = setup_unclaimed_ = setup_local_ = false;
+  setup_ready_ = setup_initialized_ = false;
+  sign_out_failed_ = false;
+  phase_ = Phase::kSignedOut;
+  file_runner_->PostTask(FROM_HERE,
+                         base::BindOnce(base::IgnoreResult(&EndSessionFile), file_));
+}
+
+void CloudAccount::Send(const char* method,
+                        std::string_view path,
+                        std::optional<std::string> body,
+                        bool with_token,
+                        ResponseCallback callback) {
+  SendTo(AccountsEndpoint(origin_, path), method, std::move(body), with_token, &loader_, std::move(callback));
+}
+
+void CloudAccount::SendTo(const GURL& url,
+                          const char* method,
+                          std::optional<std::string> body,
+                          bool with_token,
+                          std::unique_ptr<network::SimpleURLLoader>* slot,
+                          ResponseCallback callback,
+                          std::optional<std::string_view> token_override) {
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = url;
+  request->method = method;
+  // The native client talks only to its configured accounts origin. Better
+  // Auth checks Origin on email form submissions, even without cookies.
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  if (std::string_view(method) == "POST" && url.path().starts_with("/api/auth/")) {
+    request->headers.SetHeader(net::HttpRequestHeaders::kOrigin, url::Origin::Create(origin_).Serialize());
+  }
+  request->headers.SetHeader(net::HttpRequestHeaders::kAccept, "application/json");
+  if (with_token && session_ && (url.path() == "/api/hub-setup" || url.path().starts_with("/api/link"))) {
+    auto* prefs = g_browser_process->local_state();
+    std::string key = prefs->GetString(kHubInstallationPref);
+    if (!key.empty()) request->headers.SetHeader("Crescent-Installation", key);
+  }
+  if (token_override) {
+    request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
+                               "Bearer " + std::string(*token_override));
+  } else if (with_token && session_) {
+    request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
+                               "Bearer " + session_->token);
+  }
+  std::unique_ptr<network::SimpleURLLoader>& loader = *slot;
+  loader = network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+  if (body) loader->AttachStringForUpload(*body, "application/json");
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(kRequestTimeout);
+  loader->DownloadToString(
+      profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess().get(),
+      base::BindOnce(&CloudAccount::OnResponse, weak_.GetWeakPtr(), slot, std::move(callback)),
+      kMaxResponseBytes);
+}
+
+void CloudAccount::OnResponse(std::unique_ptr<network::SimpleURLLoader>* slot,
+                              ResponseCallback callback,
+                              std::optional<std::string> body) {
+  std::unique_ptr<network::SimpleURLLoader> loader = std::move(*slot);
+  int status = 0;
+  if (loader && loader->ResponseInfo() && loader->ResponseInfo()->headers) {
+    status = loader->ResponseInfo()->headers->response_code();
+  }
+  std::move(callback).Run(status, body.value_or(std::string()));
+}
+
+bool CloudAccount::HubMoveUnderWay() {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  return local && !local->GetDict(kHubMovePref).empty();
+}
+
+std::string CloudAccount::InstallationHash() {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string key = local ? local->GetString(kHubInstallationPref) : std::string();
+  return key.empty() ? std::string() : base::ToLowerASCII(base::HexEncode(crypto::hash::Sha256(key)));
+}
+
+void CloudAccount::HubMoveCall(std::string body, base::OnceCallback<void(int, std::string)> done) {
+  if (!session_ || phase_ != Phase::kSignedIn) {
+    std::move(done).Run(0, std::string());
+    return;
+  }
+  if (move_loader_) {  // one request at a time: the caller asks again
+    std::move(done).Run(0, std::string());
+    return;
+  }
+  SendTo(origin_.Resolve("/api/hub-setup"), "POST", std::move(body), true, &move_loader_, std::move(done));
+}
+
+void CloudAccount::ContinueSetup() {
+  if (phase_ != Phase::kSignedIn) return;
+  OnboardingSetup("lookup", base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string state) {
+    if (!self || self->phase_ != Phase::kSignedIn) return;
+    const bool finishing = state == "host" && !self->setup_initialized_ &&
+        self->profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref);
+    if (finishing || state == "connecting" || state == "waiting" || state == "waitingForKit" || state == "busy" ||
+        state == "starting" || state == "unavailable" || state == "choose" ||
+        state == "connected" || state == "hubOffline" || state == "recoveryKit") {
+      const auto delay = state == "choose" || state == "unavailable" || state == "connected" ||
+                                 state == "recoveryKit" ? base::Minutes(1) : base::Seconds(5);
+      self->setup_timer_.Start(FROM_HERE, delay, self.get(), &CloudAccount::ContinueSetup);
+    }
+  }, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::ScheduleOnboardingCompletion() {
+  if (IsOnboardingHost() && !setup_initialized_)
+    setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
+}
+
+bool CloudAccount::MayImportHere() const {
+  if (IsOnboardingClient()) return false;
+  return phase_ == Phase::kSignedOut ||
+         IsOnboardingHost() ||
+         (phase_ == Phase::kSignedIn && setup_unclaimed_ && setup_local_ && !sign_out_failed_);  // an account with no Hub yet may be used on its own
+}
+
+bool CloudAccount::RemovedByHubTold() const {
+  const std::string told = g_browser_process->local_state()->GetString(kRemovedByHubPref);
+  return !told.empty() && !AccountId().empty() && told == AccountId();
+}
+
+void CloudAccount::ClearRemovedByHub() {
+  g_browser_process->local_state()->ClearPref(kRemovedByHubPref);
+}
+
+// A build before 2026-12-06 could leave this Mac "stopped" (kJoinPausedPref). That choice no longer exists: the mark is cleared and the Mac connects to its Hub like any signed-in Mac. The
+// session check that follows OnLoaded starts the join loop, which opens this account's kept pairing (a Mac that had joined resumes with its links; one that had not is back on the
+// connecting step). A Mac that finished Welcome without the Hub has Welcome offered again on its next start.
+void CloudAccount::ResumeFromLegacyStop() {
+#if BUILDFLAG(IS_MAC)
+  auto* prefs = profile_->GetPrefs();
+  if (!prefs->GetBoolean(kJoinPausedPref)) return;
+  const bool known = session_ && !session_->account_id.empty();
+  const auto step = crescent::mac_sync::TreatLegacyStop(/*mark_set=*/true, phase_ == Phase::kSignedIn, known, known && ReplicaJoined(),
+                                                        prefs->GetBoolean(kOnboardingCompletedPref));
+  prefs->ClearPref(kJoinPausedPref);
+  if (step == crescent::mac_sync::LegacyStop::kResumeAndReopenWelcome) prefs->ClearPref(kOnboardingCompletedPref);
+  prefs->CommitPendingWrite();
+#endif
+}
+
+// The join's view changes when a pull learns the Hub removed this Mac. The look is made from a fresh task (the join may be mid-notification, and the rejoin closes the pairing).
+void CloudAccount::WatchJoinForRemoval() {
+#if BUILDFLAG(IS_MAC)
+  if (join_subscription_) return;
+  join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(
+      [](base::WeakPtr<CloudAccount> self) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) { if (self) self->CheckRemovedByHub(); }, self));
+      },
+      weak_.GetWeakPtr()));
+#endif
+}
+
+void CloudAccount::RetryRemovedByHubCheck() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) { if (self) self->CheckRemovedByHub(); }, weak_.GetWeakPtr()), base::Seconds(5));
+}
+
+void CloudAccount::CheckRemovedByHub() {
+#if BUILDFLAG(IS_MAC)
+  if (DesktopSyncJoin::QaEnabled() || phase_ != Phase::kSignedIn || !session_ || sign_out_failed_) return;
+  switch (crescent::mac_sync::StepForRemovedMac(/*signed_in=*/true, HasRevokedReplica(), RemovedByHubTold())) {
+    case crescent::mac_sync::RemovedMacStep::kNothing:
+      return;
+    case crescent::mac_sync::RemovedMacStep::kSignOutAndTell: {
+      // The Hub Mac is the source of truth and removed this Mac: it is signed out of the account, which leaves everything on the Mac as it is, local only. The notice is kept in Local State so
+      // that Settings and Welcome say why after the sign-out, and so that signing in again to this account is the rejoin.
+      if (HostsHubHere()) return;
+      if (parking_host_ || setup_loader_) {
+        RetryRemovedByHubCheck();  // the join's view may not change again: looked at again shortly
+        return;
+      }
+      signing_out_removed_ = true;
+      SignOut();
+      if (phase_ != Phase::kSigningOut) signing_out_removed_ = false;  // (SignOut did not start)
+      return;
+    }
+    case crescent::mac_sync::RemovedMacStep::kRejoin:
+      if (parking_host_ || setup_loader_ || DesktopSyncJoin::Get()->forgetting()) {
+        RetryRemovedByHubCheck();
+        return;
+      }
+      OnboardingSetup("rejoin", base::DoNothing());
+      return;
+  }
+#endif
+}
+
+bool CloudAccount::MayInitializeLocally() const {
+  return MayImportHere() &&
+         (!IsOnboardingHost() ||
+          (!setup_initialized_ && phone_sync::PhoneSync::Get()->view().recovery_kit_saved));
+}
+
+bool CloudAccount::IsOnboardingHost() const {
+  return phase_ == Phase::kSignedIn && setup_owner_ && !sign_out_failed_;
+}
+
+bool CloudAccount::IsFinishedHost() const {
+  return IsOnboardingHost() && (setup_ready_ || setup_initialized_);
+}
+
+bool CloudAccount::CanReleasePendingHost(bool starting_ok) const {
+  if (!IsOnboardingHost() || releasable_relationship_.empty() || SignedInCount() != 1) return false;
+  // Whatever this Mac can see of its Hub (a Hub that is not running shows no saved kit), a setup the account service calls finished is never undone from here.
+  if (setup_ready_ || setup_initialized_) return false;
+  const auto host = phone_sync::PhoneSync::Get()->view();
+  // A start's view is empty until it ends, so the server must also say setup never finished; the parking itself checks the Hub's files again.
+  const bool unfinished_start = starting_ok && host.kind == phone_sync::View::Kind::kStarting &&
+                                !setup_ready_ && !setup_initialized_;
+  return !host.recovery_kit_saved && host.phones.empty() &&
+         (host.kind == phone_sync::View::Kind::kOff || host.kind == phone_sync::View::Kind::kError ||
+          (host.kind == phone_sync::View::Kind::kOn && !host.kit.empty()) || unfinished_start);
+}
+
+bool CloudAccount::IsOnboardingClient() const {
+#if BUILDFLAG(IS_MAC)
+  // A connection that another account saved on this Mac does not make this account a joining Mac (it is kept, untouched, for that account).
+  return setup_client_ || DesktopSyncJoin::QaEnabled() || ReplicaMakesThisAccountAClient(SavedReplicaOwner());
+#else
+  return false;
+#endif
+}
+
+std::string CloudAccount::AccountId() const {
+  return session_ ? session_->account_id : std::string();
+}
+
+SlotRef CloudAccount::OwnSlot() const {
+  return AccountSlot(g_browser_process->local_state(), AccountId(), session_ ? std::string_view(session_->relationship) : std::string_view(), registered_relationship_);
+}
+
+std::string CloudAccount::SavedRelationship() const {
+  const SlotRef ref = OwnSlot();
+  return IsMine(ref.kind) ? ref.slot.relationship : std::string();
+}
+
+bool CloudAccount::ReplicaJoined() const {
+  const SlotRef ref = OwnSlot();
+  return IsMine(ref.kind) && SlotJoined(ref.slot);
+}
+
+ReplicaOwner CloudAccount::SavedReplicaOwner() const {
+  return OwnerOfSlot(OwnSlot().kind);
+}
+
+bool CloudAccount::OtherPairingHere() const {
+  const auto* local = g_browser_process->local_state();
+  return crescent::cloud::OtherPairingHere(local->GetDict(kAccountReplicasPref), ReadLegacy(local), AccountId(),
+                                           session_ ? std::string_view(session_->relationship) : std::string_view(), registered_relationship_);
+}
+
+bool CloudAccount::HubIsAnotherAccounts() const {
+  return HubOwnerIsAnotherAccount(g_browser_process->local_state()->GetString(kHubOwnerPref), AccountId());
+}
+
+std::string CloudAccount::SetupConflictReason() const {
+  ConflictFacts facts;
+  facts.signed_in_count = SignedInCount();
+  facts.replica_saved = !SavedRelationship().empty();
+  facts.other_pairing_here = OtherPairingHere();
+  facts.hub_of_another_account = old_hub_on_disk_ && HubIsAnotherAccounts();
+  facts.leftover_client_data = leftover_client_data_;
+  std::string phase;
+#if BUILDFLAG(IS_MAC)
+  phase = DesktopSyncJoin::Get()->view().phase;
+#endif
+  facts.join_phase = phase;
+  return std::string(SetupConflictName(ClassifySetupConflict(facts)));
+}
+
+bool CloudAccount::HasRevokedReplica() const {
+#if BUILDFLAG(IS_MAC)
+  return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ && SignedInCount() == 1 && !session_->account_id.empty() &&
+         DesktopSyncJoin::Get()->IsRevokedFor(session_->account_id);
+#else
+  return false;
+#endif
+}
+
+bool CloudAccount::HasAccountReplica() const {
+#if BUILDFLAG(IS_MAC)
+  return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ &&
+         setup_client_ && SignedInCount() == 1 &&
+         MatchesReplicaBinding(confirmed_setup_relationship_,
+                               DesktopSyncJoin::Get()->account_relationship(),
+                               SavedRelationship());
+#else
+  return false;
+#endif
+}
+
+void CloudAccount::RetryOnboardingRoute(std::string endpoint, SetupReply done) {
+#if BUILDFLAG(IS_MAC)
+  if (!HasAccountReplica()) {
+    std::move(done).Run("unavailable");
+    return;
+  }
+  auto* client = DesktopSyncJoin::Get();
+  const auto replica = client->view();
+  if (!endpoint.empty()) {
+    if (replica.vault.empty() || replica.phase == "pairing" || replica.phase == "revoked" ||
+        replica.phase == "paused") {
+      std::move(done).Run("waiting");
+      return;
+    }
+    client->VerifyRoute(std::move(endpoint));
+    std::move(done).Run(client->view().busy ? "connecting" : "hubOffline");
+    return;
+  }
+  last_replica_pull_ = base::TimeTicks();
+  if (!replica.vault.empty() && replica.phase != "pairing" && replica.phase != "revoked" &&
+      replica.phase != "paused") {
+    last_replica_pull_ = base::TimeTicks::Now();
+    client->SyncNow();
+    std::move(done).Run("connecting");
+    return;
+  }
+  OnboardingSetup(replica.error == "INVITATION_ENDED" ? "retryEnrollment" : "lookup",
+                  std::move(done));
+#else
+  std::move(done).Run("unavailable");
+#endif
+}
+
+void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
+  using Kind = AccountView::Kind;
+  const auto view = View();
+  if (view.kind != Kind::kSignedIn || !session_ || sign_out_failed_) {
+    std::move(done).Run(view.kind == Kind::kSignedOut ? "guest" : "loading");
+    return;
+  }
+  if (parking_host_ || setup_loader_
+#if BUILDFLAG(IS_MAC)
+      || DesktopSyncJoin::Get()->forgetting()
+#endif
+      ) {
+    std::move(done).Run("busy");
+    return;
+  }
+  // "Sign out of this account" (the refusals that waiting cannot change: another account's pairing or Hub is on this Mac): this Profile's account is signed out, and the person signs in
+  // as the other account. Each account keeps its own pairing on disk (replica_slots.h), so nothing is lost, and the pairing that was open is closed. Never for the Mac that hosts
+  // the account's Hub (its Hub keeps running for its phones; it cannot sign out at all while it hosts, mac_sync_policy.h: MaySignOut, and moving the Hub is issue #274). The page then polls until the sign-in form is back.
+  // The Hub Mac does not sign out while it hosts the Hub (mac_sync_policy.h: MaySignOut): Welcome says why in the line below the button.
+  if (action == "signOut") {
+    if (!crescent::mac_sync::MaySignOut(HostsHubHere(), ProfilesSignedInToThisAccount())) { std::move(done).Run("signOutBlocked"); return; }
+    if (parking_host_ || sign_out_failed_) { std::move(done).Run("unavailable"); return; }
+    SignOut();
+    std::move(done).Run("loading");
+    return;
+  }
+  // Joining again, on a Mac the Hub removed that the person signed in again (CheckRemovedByHub; no button asks for it): its revoked pairing is set aside whole (never deleted; no Profile is
+  // touched), the links it held (local Profile -> Hub Profile id) are kept for the new pairing (DesktopSyncJoin::RetireRevokedAccountReplica), and the join starts from a lookup like any new Mac's,
+  // so that the Hub lists it as a new device. Right after that pairing the kept links are made again by ID (MacSync); only the Profiles that cannot be get the usual choice (Welcome step 11).
+  if (action == "rejoin") {
+#if BUILDFLAG(IS_MAC)
+    if (!HasRevokedReplica()) { std::move(done).Run("conflict"); return; }
+    setup_timer_.Stop();
+    setup_request_.clear();
+    last_replica_pull_ = base::TimeTicks();
+    confirmed_setup_relationship_.clear();
+    setup_client_ = false;
+    DesktopSyncJoin::Get()->RetireRevokedAccountReplica(session_->account_id, base::BindOnce(
+        [](base::WeakPtr<CloudAccount> self, std::string token, SetupReply done, bool retired) {
+          if (!self) return;
+          if (!retired) {
+            // Said in Settings and Welcome, and tried again by the setup loop (the old pairing is looked at again, and set aside once it can be).
+            self->message_ = u"Crescent Browser couldn’t set this Mac’s old connection aside, so it isn’t syncing yet. Check that this Mac’s disk isn’t full or locked; it tries again by itself.";
+            self->Notify();
+            if (self->phase_ == Phase::kSignedIn && !self->setup_timer_.IsRunning())
+              self->setup_timer_.Start(FROM_HERE, base::Seconds(30), self.get(), &CloudAccount::ContinueSetup);
+            std::move(done).Run("rejoinFailed");
+            return;
+          }
+          if (!self->session_ || self->phase_ != Phase::kSignedIn || self->session_->token != token) {
+            std::move(done).Run("changed");
+            return;
+          }
+          self->ClearRemovedByHub();  // the join has begun: the notice has done its work
+          self->message_.clear();
+          // The join goes on by itself from here (Settings has no page to poll it).
+          self->setup_timer_.Start(FROM_HERE, base::Seconds(5), self.get(), &CloudAccount::ContinueSetup);
+          self->OnboardingSetup("lookup", std::move(done));
+        }, weak_.GetWeakPtr(), session_->token, std::move(done)));
+#else
+    std::move(done).Run("unavailable");
+#endif
+    return;
+  }
+  // The loader's "Use without multi-device sync" while this Mac's Hub never finished starting: the start is let go, then the same release as Undo Hub setup.
+  if (action == "releaseStart") {
+    if (!CanReleasePendingHost(/*starting_ok=*/true)) { std::move(done).Run("conflict"); return; }
+    phone_sync::PhoneSync::Get()->CancelStart();
+    action = "release";
+  }
+  // The loader's "Try again": a start that hangs or failed is let go, then the Hub starts the way "Start my Personal Hub" does (a lookup of the reservation this Mac already holds, never a claim).
+  const bool restart = action == "retryStart";
+  if (restart) {
+    if (!IsOnboardingHost()) { std::move(done).Run("conflict"); return; }
+    action = "resumeHost";
+  }
+  if (action == "release") {
+    if (!CanReleasePendingHost()) { std::move(done).Run("conflict"); return; }
+    const auto relationship = releasable_relationship_;
+    parking_host_ = true;
+    auto* prefs = profile_->GetPrefs();
+    prefs->SetString(kPendingHubReleasePref, relationship);
+    prefs->CommitPendingWrite(base::BindOnce(
+        [](base::WeakPtr<CloudAccount> self, std::string token, std::string id, SetupReply done) {
+          if (!self) return;
+          if (!self->session_ || self->session_->token != token || !self->CanReleasePendingHost() ||
+              self->releasable_relationship_ != id) {
+            self->parking_host_ = false;
+            self->profile_->GetPrefs()->ClearPref(kPendingHubReleasePref);
+            std::move(done).Run("changed");
+            return;
+          }
+          phone_sync::PhoneSync::Get()->ParkUnfinishedHost(id, base::BindOnce(
+              [](base::WeakPtr<CloudAccount> self, std::string token, SetupReply done, bool parked) {
+                if (!self) return;
+                self->parking_host_ = false;
+                if (!parked) {
+                  self->profile_->GetPrefs()->ClearPref(kPendingHubReleasePref);
+                  std::move(done).Run("releaseFailed");
+                  return;
+                }
+                g_browser_process->local_state()->ClearPref(kHubOwnerPref);
+                self->SendSetup(std::move(token), "release", std::move(done), false);
+              }, self, std::move(token), std::move(done)));
+        }, weak_.GetWeakPtr(), session_->token, relationship, std::move(done)));
+    return;
+  }
+  // "Retire the old Hub and connect" (Welcome): this Mac hosted a Hub before and the account's Hub is on another Mac now. The person has chosen to give the old one up, so it is
+  // stopped and moved aside whole (never deleted: its vault, keys, phones and Recovery Kit state stay in the "Crescent Retired Hub" folder), and the join goes on from a lookup.
+  if (action == "retireOldHub") {
+#if BUILDFLAG(IS_MAC)
+    if (IsOnboardingHost() || SignedInCount() != 1 || !old_hub_on_disk_ || HubIsAnotherAccounts() ||
+        !SavedRelationship().empty()) {
+      std::move(done).Run("conflict");
+      return;
+    }
+    parking_host_ = true;
+    phone_sync::PhoneSync::Get()->RetireHub(base::BindOnce(
+        [](base::WeakPtr<CloudAccount> self, std::string token, SetupReply done, bool retired) {
+          if (!self) return;
+          self->parking_host_ = false;
+          if (!retired) {
+            std::move(done).Run("retireFailed");
+            return;
+          }
+          self->old_hub_on_disk_ = false;
+          // The VPN address recorded for the old Hub went with it, and so did its owner.
+          g_browser_process->local_state()->ClearPref(kHubVpnPref);
+          g_browser_process->local_state()->ClearPref(kHubOwnerPref);
+          if (!self->session_ || self->phase_ != Phase::kSignedIn || self->session_->token != token) {
+            std::move(done).Run("changed");
+            return;
+          }
+          self->OnboardingSetup("lookup", std::move(done));
+        }, weak_.GetWeakPtr(), session_->token, std::move(done)));
+#else
+    std::move(done).Run("unavailable");
+#endif
+    return;
+  }
+  if (!releasable_relationship_.empty() &&
+      profile_->GetPrefs()->GetString(kPendingHubReleasePref) == releasable_relationship_ && action != "lookup") {
+    std::move(done).Run("releasePending");
+    return;
+  }
+  if (action == "local") {
+    setup_local_ = setup_unclaimed_ && !IsOnboardingClient();
+    std::move(done).Run(setup_local_ ? "local" : "unavailable");
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (action == "retryEnrollment" && HasAccountReplica()) {
+    auto* client = DesktopSyncJoin::Get();
+    if (client->view().phase == "pairing" && client->view().error == "INVITATION_ENDED") {
+      setup_request_.clear();
+      client->CancelPairing();  // Rechecks for approval before removing any tentative state.
+      std::move(done).Run("connecting");
+      return;
+    }
+  }
+#endif
+  if (action != "lookup" && action != "claim" && action != "initialized" &&
+      action != "resumeHost") {
+    std::move(done).Run("unavailable");
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (action == "claim" && DesktopSyncJoin::QaEnabled()) {
+    std::move(done).Run("clientOnly");
+    return;
+  }
+#endif
+  // A Mac is either a Hub or a joining Mac: this account cannot host while ANY account holds a pairing here (its own, or another account's), nor take over a Hub that is
+  // another account's.
+  if (action == "claim" && (SignedInCount() != 1 || !SavedRelationship().empty() || OtherPairingHere() ||
+                            (old_hub_on_disk_ && HubIsAnotherAccounts()))) {
+    std::move(done).Run("conflict");
+    return;
+  }
+  const auto host = phone_sync::PhoneSync::Get()->view();
+  if (action == "initialized" &&
+      (!IsOnboardingHost() || host.kind != phone_sync::View::Kind::kOn ||
+       !host.recovery_kit_saved)) {
+    std::move(done).Run("unavailable");
+    return;
+  }
+  if (action == "lookup" && IsOnboardingHost() && host.kind == phone_sync::View::Kind::kOn &&
+      host.recovery_kit_saved) {
+    if (!setup_ready_) action = "ready";
+    else if (!setup_initialized_ && profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref))
+      action = "initialized";
+  }
+  if (restart) phone_sync::PhoneSync::Get()->CancelStart();
+  auto* local = g_browser_process->local_state();
+  if (local->GetString(kHubInstallationPref).empty())
+    local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
+#if BUILDFLAG(IS_MAC)
+  if (action == "claim") {
+    // Persist the installation proof before creating the remote row. An old
+    // detached client directory must never reserve a host it cannot start.
+    local->CommitPendingWrite(base::BindOnce([](base::WeakPtr<CloudAccount> self,
+                                                std::string token, SetupReply done) {
+      if (!self) return;
+      self->file_runner_->PostTaskAndReplyWithResult(
+          FROM_HERE, base::BindOnce(&DesktopSyncJoin::BlocksHosting),
+          base::BindOnce(&CloudAccount::SendSetup, self, std::move(token), "claim", std::move(done)));
+    }, weak_.GetWeakPtr(), session_->token, std::move(done)));
+    return;
+  }
+#endif
+  SendSetup(session_->token, std::move(action), std::move(done), false);
+}
+
+void CloudAccount::SendSetup(std::string token, std::string action, SetupReply done, bool blocked) {
+  // A computer half way between Hub and joined computer takes no step of the setup: only the move decides what it is (issue #274).
+  if (HubMoveUnderWay()) {
+    std::move(done).Run("moving");
+    return;
+  }
+  leftover_client_data_ = blocked;
+  if (blocked || !session_ || phase_ != Phase::kSignedIn || session_->token != token ||
+      (action == "claim" && SignedInCount() != 1)) {
+    std::move(done).Run("conflict");
+    return;
+  }
+  if (setup_loader_) { std::move(done).Run("busy"); return; }
+  base::DictValue body;
+  body.Set("action", action == "resumeHost" ? "lookup" : action);
+  if ((action == "ready" || action == "initialized") && !host_relationship_.empty())
+    body.Set("relationship", host_relationship_);
+  if (action == "release") body.Set("relationship", profile_->GetPrefs()->GetString(kPendingHubReleasePref));
+  const auto payload = base::WriteJson(body);
+  SendTo(origin_.Resolve("/api/hub-setup"), "POST", payload, true, &setup_loader_,
+         base::BindOnce(&CloudAccount::OnSetupResponse, weak_.GetWeakPtr(),
+                        session_->token, action, std::move(done)));
+}
+
+void CloudAccount::OnSetupResponse(std::string session, std::string action, SetupReply done,
+                                   int status, std::string body) {
+  if (!session_ || phase_ != Phase::kSignedIn || session_->token != session) {
+    std::move(done).Run("changed");
+    return;
+  }
+  // The answer of a lookup that was sent before the move began, and any that comes now: the rules below host (TurnOn), retire an old Hub, or forget a pairing the account service
+  // "no longer matches". While the Hub is moving the account row changes under them, and a pairing or Hub on this computer is exactly what the move is changing: they stand aside.
+  if (HubMoveUnderWay()) {
+    std::move(done).Run("moving");
+    return;
+  }
+  confirmed_setup_relationship_.clear();
+  auto row = ParseObject(body);
+  const auto* role = row ? row->FindString("role") : nullptr;
+  if (status != 200 || !role || !row->FindBool("initialized").has_value() ||
+      !row->FindBool("ready").has_value()) {
+    if (action == "release" && status != 401) {
+      // A lost response may follow a successful delete. Reconcile against the
+      // next authoritative lookup; never recreate a parked vault on retry.
+      std::move(done).Run("releasePending");
+      return;
+    }
+    if (status != 0 && status < 500) setup_owner_ = setup_unclaimed_ = setup_local_ = false;
+#if BUILDFLAG(IS_MAC)
+    if ((status == 0 || status >= 500) && action == "lookup" && SignedInCount() == 1 &&
+        !session_->relationship.empty()) {
+      DriveReplica(session_->relationship, false, std::move(done));
+      return;
+    }
+#endif
+    if (status == 401) { Forget(); Notify(); }
+    std::move(done).Run(status == 409 ? "conflict" : "unavailable");
+    return;
+  }
+  // Before the answer is judged, what this Mac holds of its own is looked at (a Hub it hosted earlier), on the file runner.
+#if BUILDFLAG(IS_MAC)
+  file_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&DesktopSyncJoin::HasHostDataOnDisk),
+      base::BindOnce(&CloudAccount::OnSetupAnswerChecked, weak_.GetWeakPtr(), std::move(session), std::move(action),
+                     std::move(done), status, std::move(body)));
+#else
+  OnSetupAnswerChecked(std::move(session), std::move(action), std::move(done), status, std::move(body), false);
+#endif
+}
+
+void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action, SetupReply done,
+                                        int status, std::string body, bool old_hub_on_disk) {
+  if (!session_ || phase_ != Phase::kSignedIn || session_->token != session) {
+    std::move(done).Run("changed");
+    return;
+  }
+  if (HubMoveUnderWay()) {  // the move began while this disk look was under way
+    std::move(done).Run("moving");
+    return;
+  }
+  old_hub_on_disk_ = old_hub_on_disk;
+  confirmed_setup_relationship_.clear();
+  auto row = ParseObject(body);
+  const auto* role = row ? row->FindString("role") : nullptr;
+  if (!role) {
+    std::move(done).Run("unavailable");
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // This is the account service's own answer. When it no longer matches the pairing THIS ACCOUNT saved on this Mac (the Hub was undone, or another one is registered), that pairing
+  // can never sync again and would keep this Mac from hosting or from joining the new Hub (a claim is refused while it exists). Remove it, then judge the same answer again with
+  // nothing stale left. A pairing of the registered Hub is never touched, and nothing is judged without an answer, while several Profiles are signed in, or without a saved
+  // pairing. Each account has its own pairing (replica_slots.h): one another account saved (or one whose owner cannot be shown) is never judged by this account's answer, it stays
+  // on disk untouched, so that signing back in to that account resumes it without pairing again.
+  {
+    const auto* registered_now = row->FindString("relationship");
+    const std::string registered_text = registered_now ? *registered_now : std::string();
+    registered_relationship_ = registered_text;
+    auto* local = g_browser_process->local_state();
+    SlotRef ref = OwnSlot();
+    // A pairing saved before slots that this account's own answers show to be theirs moves into their slot (a record, not a folder move).
+    if (ref.kind == SlotKind::kLegacyOwn || ref.kind == SlotKind::kLegacyAdoptable) {
+      AdoptLegacy(local, ref.slot);
+      ref = OwnSlot();
+    }
+    // The service names this Mac as this account's host: the Hub here is theirs.
+    if (*role == "host" && !session_->account_id.empty() && local->GetString(kHubOwnerPref) != session_->account_id) {
+      local->SetString(kHubOwnerPref, session_->account_id);
+    }
+    if (ReplicaIsStale(*role, registered_text, IsMine(ref.kind) ? ref.slot.relationship : std::string(), SignedInCount(), OwnerOfSlot(ref.kind))) {
+      DesktopSyncJoin::Get()->ForgetAccountReplica(session_->account_id, base::BindOnce(
+          [](base::WeakPtr<CloudAccount> self, std::string session, std::string action, SetupReply done,
+             int status, std::string body, bool forgotten) {
+            if (!self) return;
+            if (!forgotten) {
+              std::move(done).Run("unavailable");
+              return;
+            }
+            self->setup_request_.clear();  // A link request made for the dead relationship.
+            self->last_replica_pull_ = base::TimeTicks();
+            self->OnSetupAnswerChecked(std::move(session), std::move(action), std::move(done), status, std::move(body),
+                                       self->old_hub_on_disk_);
+          },
+          weak_.GetWeakPtr(), session, action, std::move(done), status, body));
+      return;
+    }
+  }
+#endif
+  setup_client_ = *role == "client";
+  setup_unclaimed_ = *role == "none";
+  if (!setup_unclaimed_) setup_local_ = false;
+  const auto* registered = row->FindString("relationship");
+  const bool pending_owner = *role == "host" && registered &&
+      base::Uuid::ParseLowercase(*registered).is_valid() && row->FindBool("canRelease").value_or(false);
+  auto* prefs = profile_->GetPrefs();
+  const auto pending = prefs->GetString(kPendingHubReleasePref);
+  // A lookup for a different signed-in account must not cancel the old
+  // account's release intent. An unmatched UUID never blocks a new claim.
+  if (!pending.empty() && (action == "release" ||
+      (host_relationship_ == pending && (!pending_owner || pending != *registered)))) {
+    prefs->ClearPref(kPendingHubReleasePref);
+  }
+  host_relationship_ = *role == "host" && registered ? *registered : "";
+  releasable_relationship_ = pending_owner ? *registered : "";
+  if (!session_->relationship.empty() && (!registered || *registered != session_->relationship ||
+      *role != "client" || !row->FindString("hosting") || *row->FindString("hosting") != "personal")) {
+    session_->relationship.clear();
+    Store();
+  }
+  const auto* hosting = row->FindString("hosting");
+  if (*role != "none" && (!hosting || *hosting != "personal")) {
+    setup_owner_ = false;
+    std::move(done).Run(hosting && *hosting == "cloud" ? "managed" : "unavailable");
+    return;
+  }
+  setup_owner_ = *role == "host";
+  setup_initialized_ = *row->FindBool("initialized");
+  setup_ready_ = *row->FindBool("ready");
+  if (*role == "none") {
+    setup_request_.clear();
+    last_replica_pull_ = {};
+    std::move(done).Run("choose");
+    return;
+  }
+  if (setup_owner_) {
+    if (!pending.empty() && pending == releasable_relationship_) {
+      std::move(done).Run("releasePending");
+      return;
+    }
+    auto* hub = phone_sync::PhoneSync::Get();
+    // "Use this Mac as my Hub" while this Mac still holds the Hub it hosted before: that same Hub is brought back for the account (its vault, phones and Recovery Kit are as they
+    // were), not a new one, and the page says so.
+    if (action == "claim") reused_old_hub_ = old_hub_on_disk_;
+    if (action == "claim" || action == "resumeHost") hub->TurnOn();
+    // A finished Hub on this Mac that is not running (Crescent was reopened during onboarding, where no browser window starts it) starts by itself.
+    else if (ShouldResumeFinishedHub(hub->view().kind == phone_sync::View::Kind::kOff, setup_ready_, setup_initialized_,
+                                     profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref)))
+      hub->TurnOn();
+    StartLinking();
+    const auto state = hub->view();
+    std::move(done).Run(state.kind == phone_sync::View::Kind::kError ? "hostError"
+                        : state.kind == phone_sync::View::Kind::kOff ? "resumeHost"
+                        : state.kind == phone_sync::View::Kind::kStarting ? "starting"
+                        : !state.kit.empty() ? "recoveryKit"
+                        : !state.recovery_kit_saved ? "hostError"
+                        : !setup_ready_ ? "starting"
+                        : setup_initialized_ ? "initialized" : "host");
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  const auto* relationship = row->FindString("relationship");
+  if (*role == "client" && relationship && SignedInCount() == 1) {
+    if (!setup_ready_ && session_->relationship.empty() && SavedRelationship().empty()) {
+      // Waiting for another Mac to confirm its kit creates no client role.
+      setup_request_.clear();
+      std::move(done).Run("waitingForKit");
+      return;
+    }
+    // This Mac hosts ANOTHER account's Hub: this account cannot join beside it, and is never offered to retire it (it is not theirs).
+    if (old_hub_on_disk_ && HubIsAnotherAccounts()) {
+      setup_request_.clear();
+      std::move(done).Run("conflict");
+      return;
+    }
+    // This Mac has a Hub of its own from before and the account's Hub is elsewhere: joining needs the person's explicit choice to retire the old one first.
+    if (MustRetireOldHubToJoin(old_hub_on_disk_, !SavedRelationship().empty(), false, HubIsAnotherAccounts())) {
+      setup_request_.clear();
+      std::move(done).Run("oldHub");
+      return;
+    }
+    DriveReplica(*relationship, true, std::move(done));
+    return;
+  }
+#endif
+  std::move(done).Run("conflict");
+}
+
+void CloudAccount::DriveReplica(const std::string& relationship, bool registry_online, SetupReply done) {
+#if BUILDFLAG(IS_MAC)
+  auto* client = DesktopSyncJoin::Get();
+  if (!client->UseAccountRelationship(relationship, AccountId())) {
+    std::move(done).Run("conflict");
+    return;
+  }
+  setup_client_ = true;
+  const auto replica = client->view();
+  if (replica.busy) { std::move(done).Run("connecting"); return; }
+  if (replica.phase == "hostData") {
+    // A Hub of another account on this Mac is not this account's to retire.
+    std::move(done).Run(HubIsAnotherAccounts() ? "conflict" : "oldHub");
+    return;
+  }
+  if (replica.phase == "revoked") {
+    // The Hub Mac removed this Mac. A Mac told so and signed in again joins again; one that has just learned it is signed out (CheckRemovedByHub says which, and nothing is asked of the person).
+    switch (crescent::mac_sync::StepForRemovedMac(true, HasRevokedReplica(), RemovedByHubTold())) {
+      case crescent::mac_sync::RemovedMacStep::kRejoin:
+        OnboardingSetup("rejoin", std::move(done));
+        return;
+      case crescent::mac_sync::RemovedMacStep::kSignOutAndTell:
+        CheckRemovedByHub();
+        std::move(done).Run("loading");
+        return;
+      case crescent::mac_sync::RemovedMacStep::kNothing:
+        break;
+    }
+  }
+  if (replica.phase == "relationshipMismatch" ||
+      replica.phase == "paused" || replica.phase == "revoked" || replica.phase == "blocked" ||
+      replica.phase == "unavailable") {
+    std::move(done).Run("conflict");
+    return;
+  }
+  confirmed_setup_relationship_ = relationship;
+  if (!registry_online && replica.vault.empty()) { std::move(done).Run("waiting"); return; }
+  if (replica.phase == "pairing") {
+    if (replica.error == "INVITATION_ENDED") { std::move(done).Run("invitationEnded"); return; }
+    client->CheckApproval();
+    if (replica.error == "PAIRING_STATUS_UNAVAILABLE") {
+      std::move(done).Run("hubOffline");
+      return;
+    }
+  } else if (replica.phase == "bootstrap") {
+    client->SyncNow();
+    if (!replica.error.empty()) {
+      std::move(done).Run("hubOffline");
+      return;
+    }
+  } else if (replica.phase == "idle" && setup_ready_) {
+    if (replica.error == "PAIRING_REQUEST_FAILED" || replica.error == "NO_PRIVATE_ROUTE") {
+      RequestDesktopLink(session_->token, base::BindOnce(
+          [](SetupReply done, std::string state) {
+            std::move(done).Run(state == "connecting" ? "hubOffline" : std::move(state));
+          }, std::move(done)));
+      return;
+    }
+    RequestDesktopLink(session_->token, std::move(done));
+    return;
+  } else if (!replica.vault.empty() && replica.cursor >= 0) {
+    if (registry_online && replica.last_pull_succeeded && session_->relationship != relationship) {
+      session_->relationship = relationship;
+      Store();
+    }
+    const auto now = base::TimeTicks::Now();
+    if (last_replica_pull_.is_null() || now - last_replica_pull_ >= base::Minutes(1)) {
+      last_replica_pull_ = now;
+      client->SyncNow();
+      std::move(done).Run("connecting");
+      return;
+    }
+    std::move(done).Run(replica.last_pull_succeeded ? "connected" : "hubOffline");
+    return;
+  }
+  std::move(done).Run(setup_ready_ ? "connecting" : "waiting");
+  return;
+#else
+  std::move(done).Run("unavailable");
+#endif
+}
+
+void CloudAccount::RequestDesktopLink(std::string session, SetupReply done) {
+#if BUILDFLAG(IS_MAC)
+  const bool create = setup_request_.empty();
+  const GURL url = create ? LinkEndpoint(origin_) : origin_.Resolve("/api/link/" + setup_request_);
+  std::optional<std::string> body;
+  if (create) body = R"({"name":"Crescent Browser on Mac","platform":"macos"})";
+  SendTo(url, create ? "POST" : "GET", std::move(body), true, &setup_loader_,
+         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string session, bool create,
+                           SetupReply done, int status, std::string raw) {
+           if (!self || !self->session_ || self->phase_ != Phase::kSignedIn ||
+               self->session_->token != session) { std::move(done).Run("changed"); return; }
+           if (!self->HasAccountReplica()) { std::move(done).Run("conflict"); return; }
+           auto answer = ParseObject(raw);
+           if (create && status == 201 && answer) {
+             const auto* id = answer->FindString("id");
+             if (id && IsLinkId(*id)) { self->setup_request_ = *id; std::move(done).Run("connecting"); return; }
+           } else if (!create && status == 200 && answer) {
+             const auto* code = answer->FindString("code");
+             if (code && LinkCodeBody(*code)) DesktopSyncJoin::Get()->Pair(*code);
+             std::move(done).Run("connecting");
+             return;
+           }
+           if (status == 404) self->setup_request_.clear();
+           std::move(done).Run(status == 404 ? "waiting" : "unavailable");
+         }, weak_.GetWeakPtr(), std::move(session), create, std::move(done)));
+#else
+  std::move(done).Run("unavailable");
+#endif
+}
+
+// ---- Linking a phone through the account (cloud_account_policy.h) ----
+
+void CloudAccount::StartLinking() {
+  if (link_enabled_) return;
+  link_enabled_ = true;
+#if BUILDFLAG(IS_MAC)
+  // Any pairing saved here (whichever account's): its account's session is read, so that its setup carries on.
+  {
+    const auto* local = g_browser_process->local_state();
+    if (!local->GetDict(kAccountReplicasPref).empty() || !local->GetString(kAccountReplicaPref).empty()) Refresh();
+  }
+#endif
+  phone_sync_subscription_ = phone_sync::PhoneSync::Get()->Subscribe(
+      base::BindRepeating(&CloudAccount::UpdateLinking, base::Unretained(this)));
+  // A new window of a Profile can change who links phones (the one that looks is picked among the Profiles that have a window), so every Profile looks again, not only this one.
+  UpdateAllLinking();
+}
+
+void CloudAccount::UpdateLinking() {
+  const bool sync_on = phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOn;
+  // Phone sync is on: the stored session is read (once) to know whether this Profile is signed in.
+  if (sync_on && phase_ == Phase::kNotLoaded) {
+    Refresh();
+    return;
+  }
+  // A phone of this account is never linked to the Hub of another account that is on this Mac.
+  // With several Profiles signed in to this account, one of them (LinksPhonesHere) looks for phones; the others stay quiet.
+  const bool want = sync_on && phase_ == Phase::kSignedIn && session_.has_value() && !sign_out_failed_ && !HubIsAnotherAccounts() && LinksPhonesHere();
+  if (want == linking_) return;
+  linking_ = want;
+  if (want) {
+    link_started_ = base::TimeTicks::Now();
+    ScheduleLinkPoll(base::Seconds(2));
+  } else {
+    link_timer_.Stop();
+    link_loader_.reset();  // its callback never runs now: a code already handed out is ended below, not in OnLinkAnswered
+    link_busy_ = false;
+    EndOwnLinkCode();
+  }
+}
+
+void CloudAccount::EndOwnLinkCode() {
+  if (link_attempt_ == 0) return;
+  phone_sync::PhoneSync::Get()->EndLinkCode(link_attempt_);
+  link_attempt_ = 0;
+}
+
+void CloudAccount::ScheduleLinkPoll(base::TimeDelta delay) {
+  link_timer_.Start(FROM_HERE, delay, base::BindOnce(&CloudAccount::LinkPoll, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::LinkPoll() {
+  if (!linking_ || link_busy_ || !session_) return;
+  link_busy_ = true;
+  SendTo(LinkEndpoint(origin_), "GET", std::nullopt, /*with_token=*/true, &link_loader_,
+         base::BindOnce(&CloudAccount::OnLinkRequests, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::OnLinkRequests(int status, std::string body) {
+  if (!linking_) return;
+  if (status == 401) {
+    // The session ended: the check signs this Profile out, which stops linking.
+    link_busy_ = false;
+    CheckSession();
+    LinkDone();
+    return;
+  }
+  const std::vector<LinkRequest> requests = ParseLinkRequests(status, body);
+  if (requests.empty()) {
+    LinkDone();
+    return;
+  }
+  // One at a time: the Hub has one pairing code at a time. The rest are answered on the next looks.
+  std::vector<base::FilePath> profiles;
+  if (ProfileManager* manager = g_browser_process->profile_manager()) {
+    for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+      profiles.push_back(entry->GetPath());
+    }
+  }
+  file_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](std::vector<base::FilePath> profiles, std::vector<base::FilePath> in_memory) {
+            // A Profile counts as signed in when its session file exists, or when it is loaded and signed in (its file may not be written yet).
+            std::set<base::FilePath> signed_in(in_memory.begin(), in_memory.end());
+            for (const base::FilePath& path : profiles) {
+              if (HasSavedSession(SessionFilePath(path))) signed_in.insert(path);
+            }
+            return std::vector<base::FilePath>(signed_in.begin(), signed_in.end());
+          },
+          std::move(profiles), SignedInPaths(/*include_signing_out=*/false)),
+      base::BindOnce(
+          [](base::WeakPtr<CloudAccount> account, LinkRequest request, std::vector<base::FilePath> signed_in) {
+            if (account) account->OnSignedInProfiles(std::move(request), std::move(signed_in));
+          },
+          weak_.GetWeakPtr(), requests.front()));
+}
+
+void CloudAccount::OnSignedInProfiles(LinkRequest request, std::vector<base::FilePath> signed_in) {
+  if (!linking_ || !session_) return;
+  // Profiles signed in to this account that are loaded here are known; any other Profile with a session is not (another account's, or not read yet).
+  // A Profile that is closed (unloaded) is known too, by the account id recorded for its folder (kProfileAccountsPref): reading its session would need loading and decrypting it.
+  std::vector<std::string> folders, same_folders;
+  for (const base::FilePath& path : signed_in) folders.push_back(path.BaseName().AsUTF8Unsafe());
+  for (const base::FilePath& path : SameAccountPaths()) same_folders.push_back(path.BaseName().AsUTF8Unsafe());
+  base::DictValue recorded;
+  if (auto* local = g_browser_process ? g_browser_process->local_state() : nullptr) recorded = local->GetDict(kProfileAccountsPref).Clone();
+  const int known = CountSameAccountSessions(folders, same_folders, recorded, session_->account_id);
+  if (!MayMintLinkCode(static_cast<int>(signed_in.size()), known, LinksPhonesHere())) {
+    // Another Profile of this account took over linking while the Profiles were looked at: nothing to say, it answers. (Every Profile looks again at who links, so this one ends any code it made
+    // and the one that now links answers the request on its next look.)
+    if (static_cast<int>(signed_in.size()) <= known) {
+      UpdateAllLinking();
+      LinkDone();
+      return;
+    }
+    const std::u16string why =
+        u"A phone signed in to your Crescent account can’t join yet: another Profile here is signed in to Crescent Cloud, and Crescent can’t tell it is the same account. "
+        u"Open that Profile, or sign out of Crescent Cloud in it (nothing is deleted), then try again on the phone.";
+    if (message_ != why) {
+      message_ = why;
+      Notify();
+    }
+    LinkDone();
+    return;
+  }
+  // Linking works: a refusal this Profile said earlier is over.
+  if (!message_.empty() && message_.starts_with(u"A phone signed in to your Crescent account can’t join")) {
+    message_.clear();
+    Notify();
+    if (!linking_ || !session_) return;
+  }
+  phone_sync::PhoneSync::Get()->MintLinkCode(
+      request.name, base::BindOnce(&CloudAccount::OnLinkCode, weak_.GetWeakPtr(), request.id));
+}
+
+void CloudAccount::OnLinkCode(std::string id, uint64_t attempt, std::optional<std::string> pairing_url) {
+  std::optional<std::string> body = pairing_url ? LinkCodeBody(*pairing_url) : std::nullopt;
+  if (pairing_url) link_attempt_ = attempt;
+  if (!linking_ || !session_ || !body) {
+    EndOwnLinkCode();
+    LinkDone();
+    return;
+  }
+  SendTo(LinkEndpoint(origin_, id), "PUT", std::move(*body), /*with_token=*/true, &link_loader_,
+         base::BindOnce(&CloudAccount::OnLinkAnswered, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::OnLinkAnswered(int status, std::string body) {
+  // Answered: the phone pairs within seconds, on the code that is now waiting for it. Otherwise (the request ended, or another of this
+  // person's computers answered first) the code goes, so it never stands in the way of a code the person shows.
+  if (status != 200) EndOwnLinkCode();
+  LinkDone();
+}
+
+void CloudAccount::LinkDone() {
+  link_busy_ = false;
+  if (linking_) ScheduleLinkPoll(LinkPollDelay(base::TimeTicks::Now() - link_started_));
+}
+
+}  // namespace crescent::cloud

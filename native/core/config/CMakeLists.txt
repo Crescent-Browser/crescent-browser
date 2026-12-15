@@ -1,0 +1,80 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The config core (issues #279, #281, #282): a portable TOML 1.0.0 parser, serializer, overlay merge and comment-preserving editor. C++20, standard library
+# only; no Chromium, no file I/O. Built and tested from the repository root with the other cores. Compiled without exceptions on GCC and Clang, like Chromium.
+# The library itself is in library.cmake, which the sync core's own build includes too (theme sync reads themes with it). It sets the compile options used below.
+include(${CMAKE_CURRENT_SOURCE_DIR}/library.cmake)
+
+add_executable(crescent_config_test ${CMAKE_CURRENT_SOURCE_DIR}/test/config_test.cc)
+target_link_libraries(crescent_config_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config COMMAND crescent_config_test)
+
+# The loader's portable half (folder rules, layering, status document, write preparation).
+add_executable(crescent_config_loader_test ${CMAKE_CURRENT_SOURCE_DIR}/test/loader_test.cc)
+target_link_libraries(crescent_config_loader_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_loader_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_loader COMMAND crescent_config_loader_test)
+
+# The settings map (issue #279, PR 3): which settings.toml key is which browser preference, in words. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_settings_test ${CMAKE_CURRENT_SOURCE_DIR}/test/settings_map_test.cc)
+target_link_libraries(crescent_config_settings_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_settings_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_settings COMMAND crescent_config_settings_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/settings.toml)
+
+# links.toml (issue #279, PR 5a): entries, the cap, name matching and how a file's rules apply to one Profile. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_links_test ${CMAKE_CURRENT_SOURCE_DIR}/test/links_map_test.cc)
+target_link_libraries(crescent_config_links_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_links_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_links COMMAND crescent_config_links_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/links.toml)
+
+# JSON with comments (issue #279, PR 5b): the parser for commands.jsonc.
+add_executable(crescent_config_jsonc_test ${CMAKE_CURRENT_SOURCE_DIR}/test/jsonc_test.cc)
+target_link_libraries(crescent_config_jsonc_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_jsonc_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_jsonc COMMAND crescent_config_jsonc_test)
+
+# commands.jsonc (issue #279, PR 5b): the overlay rule, entries, limits and URL templates. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_commands_test ${CMAKE_CURRENT_SOURCE_DIR}/test/commands_map_test.cc)
+target_link_libraries(crescent_config_commands_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_commands_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_commands COMMAND crescent_config_commands_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/commands.jsonc)
+
+# Hooks (issue #279, PR 6): events and arguments, which files run and why one does not, the order, debounce and queue rules, status text.
+add_executable(crescent_config_hooks_test ${CMAKE_CURRENT_SOURCE_DIR}/test/hooks_test.cc)
+target_link_libraries(crescent_config_hooks_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_hooks_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_hooks COMMAND crescent_config_hooks_test)
+
+# Copy example, Reset and migrations (issue #279, PR 7): the file table, backup names, the diff, reading and planning migrations. The arguments are the shipped
+# migrations folder and the BUILD.gn that has to list what is in it.
+add_executable(crescent_config_migrations_test ${CMAKE_CURRENT_SOURCE_DIR}/test/migrations_test.cc)
+target_link_libraries(crescent_config_migrations_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_migrations_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_migrations COMMAND crescent_config_migrations_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/migrations ${PROJECT_SOURCE_DIR}/chromium/crescent/BUILD.gn)
+
+# Theme folders (issue #281): crescent.toml and colors.toml. The arguments are the shipped themes folder, every file of which has to read without a warning,
+# themes.h, whose ThemeTokens fields the token names have to match, the BUILD.gn that has to ship the folder, and the manual page that lists the tokens.
+add_executable(crescent_config_themes_test ${CMAKE_CURRENT_SOURCE_DIR}/test/theme_files_test.cc)
+target_link_libraries(crescent_config_themes_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_themes_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_themes COMMAND crescent_config_themes_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themes ${PROJECT_SOURCE_DIR}/chromium/crescent/themes.h ${PROJECT_SOURCE_DIR}/chromium/crescent/BUILD.gn ${PROJECT_SOURCE_DIR}/docs/manual/themes.md)
+
+# The command registry (issue #282): ids, groups and chords follow the rules. The arguments are the shipped keybindings.reference.toml, which has to be the one it
+# writes (tools/keybindings_reference.py), the list of released ids, and the two browser sources whose commands all need an id.
+add_executable(crescent_config_command_registry_test ${CMAKE_CURRENT_SOURCE_DIR}/test/command_registry_test.cc)
+target_link_libraries(crescent_config_command_registry_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_command_registry_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_command_registry COMMAND crescent_config_command_registry_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/keybindings.reference.toml ${CMAKE_CURRENT_SOURCE_DIR}/command_ids.lock ${PROJECT_SOURCE_DIR}/chromium/crescent/sidebar_commands.h ${PROJECT_SOURCE_DIR}/chromium/crescent/command_bar.cc)
+
+# keybindings.toml (issue #282): chords, the keys each system keeps, presets, group switches, layers and one warning for each bad line. The argument is a file
+# of known conflicts, every one of which has to be caught on its line; then the files whose example people copy, which may not take a shipped key.
+add_executable(crescent_config_keybindings_test ${CMAKE_CURRENT_SOURCE_DIR}/test/keybindings_map_test.cc)
+target_link_libraries(crescent_config_keybindings_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_keybindings_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_keybindings COMMAND crescent_config_keybindings_test ${CMAKE_CURRENT_SOURCE_DIR}/test/keybindings_conflicts.toml ${PROJECT_SOURCE_DIR}/docs/manual/keybindings.md ${PROJECT_SOURCE_DIR}/docs/manual/config-folder.md ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/keybindings.reference.toml)
+
+# Settings > Shortcuts' edits of keybindings.toml (issue #282, PR 4): record, priority, Reset, the clash check and the move of the choices Settings saved before.
+add_executable(crescent_config_keybindings_edit_test ${CMAKE_CURRENT_SOURCE_DIR}/test/keybindings_edit_test.cc)
+target_link_libraries(crescent_config_keybindings_edit_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_keybindings_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_keybindings_edit COMMAND crescent_config_keybindings_edit_test)

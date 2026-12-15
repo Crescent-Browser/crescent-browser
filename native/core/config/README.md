@@ -1,0 +1,472 @@
+# Config core (portable half)
+
+Issues #279, #281 and #282 move everything a person would want to change without rebuilding Crescent into plain-text files in `~/.config/crescent/`
+(`settings.toml`, `keybindings.toml`, theme folders with `colors.toml` and `crescent.toml`). The shipped defaults are read-only, updates keep the
+user's changes, a change made in the Settings window is written as one key into the user's file with their comments and layout kept, and a broken file never
+breaks the browser. What this means for a person is in the user manual, [The config folder](../../../docs/manual/config-folder.md). This directory is the library those features sit on: **TOML (and JSON with comments) in memory, and the loader's rules that need no file system.** It reads no file, watches nothing, and knows no
+Chromium (the browser's `config_service` does the reading, watching and writing). C++20, standard library only, built without exceptions on GCC and Clang (as Chromium is).
+
+| File | What it is |
+| --- | --- |
+| `toml.h` | The whole public API: `Value`, `Parse`, `Serialize`, `SerializeDocument`, `FormatKey`, `Merge`, `SetValue`, `RemoveValue`, `RenameValue`. |
+| `parser.cc` | A TOML 1.0.0 parser written from the specification. Optionally records where every table header and key/value line sits (for the editor). |
+| `numeric.cc` | UTF-8 checking, the date-time grammar, and locale-free conversion between decimal text and `double` (correctly rounded in both directions, shortest round-trip text out). No `strtod`, `snprintf` or stream is used, so the process locale can never change what a file means. |
+| `value.cc` | The value model, `Equivalent`, `Merge`. |
+| `serialize.cc` | `Value` to TOML text. |
+| `editor.cc` | The comment-preserving editor. |
+| `internal.h` | What the .cc files share. Not API. |
+| `loader.h` | The loader's portable half (see "The config folder and the loader" below): `ResolveConfigFolder`, `LoadLayer`, `BuildStatusJson`, `SummarizeStatus`, `PrepareWrite`. |
+| `folder.cc`, `layers.cc`, `status.cc`, `write.cc` | The implementation of `loader.h`. |
+| `settings_map.h`, `settings_map.cc` | The settings map (see "The settings map" below): which `settings.toml` key is which browser preference, in words, and whether it is a Profile's or the browser's. |
+| `links_map.h`, `links_map.cc` | `links.toml`'s entries and the name rules (see "links.toml" below). |
+| `jsonc.h`, `jsonc.cc` | A JSON parser that also accepts `//` and `/* */` comments and trailing commas, into the same `Value` (see "commands.jsonc" below). |
+| `commands_map.h`, `commands_map.cc` | `commands.jsonc`'s overlay rule, entries, limits and URL templates (see "commands.jsonc" below). |
+| `reset.h`, `reset.cc` | Copy example and Reset (see "Copy example, Reset and migrations" below): the files that have a shipped example, backup names, the line diff. |
+| `migrations.h`, `migrations.cc` | Migrations (same section): reading one, the order and the new-install rule, what one does to a file, the report; SHA-256 for stock versions. |
+| `command_registry_table.h`, `command_registry.h`, `command_registry.cc` | The command registry (issue #282): every command's stable string id, group, default keys and priority, and the text of `keybindings.reference.toml`. The table's header comment has the naming rule. The browser reads the same table for the command numbers (`chromium/crescent/command_registry.h`). |
+| `command_ids.lock` | Every released command id with what it runs. Append only: the registry's test fails when one is removed, renamed or given something else to run. |
+| `hooks.h`, `hooks.cc` | The rules of hooks (see "Hooks" below): events and arguments, which files run and why one does not, the order, debounce, queue, status text. |
+| `test/config_test.cc`, `test/loader_test.cc`, `test/settings_map_test.cc`, `test/links_map_test.cc`, `test/jsonc_test.cc`, `test/commands_map_test.cc`, `test/hooks_test.cc`, `test/migrations_test.cc`, `test/command_registry_test.cc` | The tests (see below). |
+
+## What is supported
+
+All of [TOML 1.0.0](https://toml.io/en/v1.0.0): comments; bare, quoted and dotted keys; basic, literal and both multi-line string kinds with every escape
+(`\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`, surrogates and values past U+10FFFF refused, line-ending backslash); integers (decimal, `0x`, `0o`, `0b`, underscores,
+checked against the int64 range); floats (fractions, exponents, underscores, `inf`, `nan`, signed zero); booleans; offset date-times, local date-times, local
+dates and local times (validated, including leap years and leap seconds, and kept as a typed value with its original text); arrays (mixed types, trailing
+comma, newlines and comments inside); inline tables (immutable once written); `[tables]`; `[[arrays of tables]]`; and the specification's redefinition rules
+(a header cannot redefine a table, a dotted key cannot extend a table made by a header, an inline table or an array cannot be extended, a table made by dotted
+keys cannot get its own header but may get sub-tables, and so on). Input must be valid UTF-8, with LF or CRLF line ends; a bare CR, a NUL or another control
+character where the specification forbids one is an error. One leading byte order mark is accepted.
+
+Errors carry a 1-based line and column (columns count characters) and a short message. The parser returns errors; it never throws and never crashes on
+hostile input. **Limits:** 1 MiB of input and 64 levels of nesting (arrays, inline tables, tables and the parts of a dotted key all count), both settable in
+`ParseOptions`. A float that does not fit a `double` is an error; one that underflows is zero or a subnormal. In multi-line strings CRLF is read as LF (the
+specification lets a parser normalize).
+
+Not supported, because it is not in 1.0.0: the TOML 1.1 additions (`\xHH`, `\e`, newlines and trailing commas in inline tables, optional seconds).
+
+## The value model
+
+`Value` is one of string, int64, double, bool, date-time (kind plus its original text), array or table. A table keeps its keys in insertion order. It copies
+deeply and has no pointers into other values. `Get(path)` looks a value up by a `std::vector<std::string>` (a key may contain dots, so a path is not a dotted
+string); `GetString`, `GetInteger`, `GetDouble` and `GetBool` return `std::optional`. `Equivalent` compares two values ignoring table key order.
+
+## Overlay merge
+
+`Merge(defaults, user)` is a pure function: tables merge key by key, recursively; any other user value, an array included, replaces the default; keys only in
+`user` are added after the defaults' keys. Kill switches such as an empty binding that means "unbind" are the business of the file-specific code that
+reads the merged result, not of this function.
+
+## The editor
+
+`SetValue(text, path, value)` and `RemoveValue(text, path)` take the file's text and return new text; the caller writes it. The text must parse; if it does not
+the result is `kParseError` with the position. Everything the editor does is one of:
+
+- **Set an existing key:** only the bytes of its value change. The key's spelling (bare, quoted, dotted, odd spacing) and the trailing comment stay. A value
+  that is already equal (`0x10` and 16) is left as written and the result is `changed = false`. A multi-line value becomes a one-line value.
+- **Set a new key:** one line `key = value` is added after the last key/value line of its `[section]` (below any comment or blank lines after it, which belong to
+  what follows), with the indentation of that last line. A key whose section is missing creates `[section]` at the end of the file, after a blank line. A new
+  top-level key goes after the last top-level key, or above the first section (and the comment block written directly over its header) when there is none. A
+  table that exists only as dotted keys (`a.x = 1`) gets another dotted line next to them. Keys are written bare when legal and as quoted strings with
+  escapes otherwise. A table value is written as an inline table.
+- **Remove:** exactly that key's line(s) are deleted (a multi-line value is one key), nothing else, comments and the section header included.
+  A key that is not there is not an error (`changed = false`).
+- **Inside an inline table** (`bind = { command = "x", priority = "both" }`): the whole inline table value is rewritten in the library's one-line form.
+- **Line endings and the byte order mark:** a file's line-ending style (the first line end decides: LF or CRLF) and a leading BOM are kept; new lines use
+  the file's style.
+- **Refused (`kUnsupported`, with a message), never guessed:** any key inside `[[arrays of tables]]` or any other array; setting a name that is a table
+  (a `[section]`, an implied table, an array of tables) to a value; removing a whole table; a path that runs into a value that is not a table.
+  `kInvalidArgument`: an empty path, text that is not UTF-8, a value nested deeper than 64 levels.
+- **Rename** (`RenameValue(text, from, to)`, for migrations): within one section only the key's own bytes change, so the line stays where it is with its
+  comment; a move to another table removes the line and adds one there, with the value and the trailing comment. Moved into an inline table, the comment follows
+  that table on its line (before any comment already there). Comment lines above the key stay where they were. A `to` that is already used, or under something
+  that is not a table, is refused.
+- **Self-check:** after every edit the output is parsed again and compared with the original document plus exactly the requested change (when removing, empty
+  tables are ignored because dotted keys vanish with their last key). If it does not match, the result is `kSelfCheckFailed` and no text is returned.
+
+Limits of the editor: it never reorders, re-indents or reflows existing lines; it does not preserve the formatting *inside* an inline table or array that it
+has to rewrite; a changed value is written as a basic (double-quoted) string whatever quote style the old one had; comment lines are never edited (a commented
+out `# key = value` is just a comment).
+
+## Why we wrote our own
+
+Chromium ships no TOML parser, and no library we could vendor keeps comments and layout when it writes a file back (they parse to a value tree and serialize
+the tree), which is the one thing the Settings window needs: change one key, keep the person's file as they wrote it. Writing a parser also let us hold it to
+the limits that matter for files that may come from a git clone (a size cap, a nesting cap, no recursion on hostile input, no exceptions, no locale), and
+to the exact subset of behaviour the editor needs (byte spans for every value).
+
+## The config folder and the loader
+
+`loader.h` is everything about config files that needs no file system, so it is tested on every OS by plain ctest. The browser half (`chromium/crescent/config_service.*`)
+reads and writes the files and calls it.
+
+**Where the folder is** (`ResolveConfigFolder`, from plain inputs; the caller reads the environment and the command line):
+
+| Order | Source | Folder |
+| --- | --- | --- |
+| 1 | `--crescent-config-dir=<path>` | the path |
+| 2 | `CRESCENT_CONFIG_DIR` | the path |
+| 3 | macOS and Linux: `$XDG_CONFIG_HOME`, when set and absolute | `$XDG_CONFIG_HOME/crescent` |
+| 4 | macOS and Linux | `$HOME/.config/crescent` |
+| 3 | Windows | `%APPDATA%\Crescent\config` |
+
+An empty `$XDG_CONFIG_HOME`, `$HOME` or `%APPDATA%` is "not set", and a relative `$XDG_CONFIG_HOME` is ignored, as the XDG specification says. **A switch or environment value that is
+present but empty, not absolute, the root of the file system (`/`, `C:\`) or exactly `$HOME` is refused, not skipped:** the result is "no folder" with the reason, never the next row.
+(The folder is watched recursively, so the root or the whole home folder would be a harmful watch.) A test copy that asked for its own folder must not fall back to the person's real one; the browser then runs
+on the shipped defaults alone and says why in Settings and in `config-status.json`. The folder is outside the Chromium user data directory, so wiping a Profile or using
+`--user-data-dir` never touches it. A path is used as given (trailing separators trimmed).
+
+**Two owners, never mixed.** The shipped defaults (macOS: `Crescent Browser.app/Contents/Resources/defaults/`) are read-only and replaced with every update. The user's files in the
+config folder are written only by `WriteValue`/`RemoveValue` (a change the person made), `CopyExample`/`ResetFile` (a button the person pressed) and the migrations of a new version
+(below). Nothing else creates, changes or deletes anything there, not the loader, not the watcher, not the installation of an update. (The "Open config folder" button may create the empty folder.) The status file `config-status.json` lives in the user data directory.
+
+**Known files:** `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc` (`kKnownFiles`). `settings.toml` is read for the settings in the map below, `links.toml` for the link rules in "links.toml" below and `commands.jsonc` for the command-bar entries in "commands.jsonc" below; nothing reads `keybindings.toml` yet. A file that is not in the list is never read or written. The format comes from the name (`FormatOfFile`): a name ending in `.jsonc` is JSON with comments (`ParseJsonc`), any other is TOML. `ParseFile` and `MergeFile` (the shipped default overlaid by the user's file: `Merge` for TOML, `OverlayCommandsChecked` for `commands.jsonc`) are what `LoadLayer` uses, so the fail-soft rule, the status line, `config-status.json` and the warnings are the same for both. Only TOML files can be written (`IsWritableFormat`): `PrepareWrite` and the service's `WriteValue`/`RemoveValue` refuse a `.jsonc` file ("Crescent reads this file but never changes it"), because Crescent has no editor for JSONC.
+
+**One file, two layers** (`LoadLayer`): the effective value is `Merge(shipped default, user file)`. The user file is read as at most 1 MiB (`kMaxUserFileBytes`); a symbolic link is
+read like a file (dotfile managers use them) and marked `symlink` so that writes are refused. The fail-soft rule: when the user file does not parse, is unreadable or is too large,
+**the last good user layer stays** (none on the first load) and the failure is the file's state; the defaults keep working. A deleted file drops its layer.
+
+| State | Meaning | Layer after it |
+| --- | --- | --- |
+| `ok` | read and parsed | the new parse |
+| `missing` | no user file | none |
+| `error` | does not parse (line, column, message) | the last good one |
+| `symlink` | read and parsed, and it is a link | the new parse |
+| `unreadable` | exists, cannot be read: no permission, an unreadable folder, a link to nowhere, a config folder that is a dangling link, or not a regular file (a pipe, a socket, a device, a folder) | the last good one |
+| `too_large` | over 1 MiB, not read | the last good one |
+
+`missing` is only for a file that is plainly absent (from a folder that is there, or a folder that is not made yet); everything that cannot be told from "the volume is not mounted"
+is `unreadable` and keeps the last good values. The shipped default is read the same way: one that exists and cannot be read (not a regular file, too large) is recorded as
+`defaults_error` ("cannot be read", as a default that does not parse is), the file then has no defaults, and `SummarizeStatus` says "Crescent's own defaults could not be read
+(settings.toml)" instead of "All config files loaded" (a person's own problem is shown first).
+
+A file's status also carries `read_only` (the user file exists and the browser has no permission to change it; set by the browser's half) and `warnings` (what the file-specific code found wrong with a file that parsed; for `settings.toml` the settings map's lines below). Both are part of the status, so a change in either is news to observers.
+
+`FileStatus` compares equal when nothing worth telling changed, so an error that stays the same through many reloads is recorded once (the browser logs only when a status changes).
+
+**`config-status.json`** (`BuildStatusJson`, `version` 1): `folder` (or null), `folderExists`, `folderError` (only when no folder could be chosen) and `files`, one entry per known
+file with `name`, `state`, `symlink`, `readOnly`, for an `error` its `error: {line, column, message}`, and `warnings`, a list of plain sentences (empty when there are none). Strings are escaped, and bytes that are not valid UTF-8 become U+FFFD. A person or an agent
+editing files can read it to see the result without the CLI. `SummarizeStatus` is the one line Settings shows: "No config files yet", "All config files loaded", the first problem
+("settings.toml, line 3: expected a value"), or, after every problem, the first warning of a file that loaded ("settings.toml: appearance.tab_size can't be \"huge\"; use compact, default or large", with "(and 2 more)" when there are others).
+
+**A write** (`PrepareWrite`, text in, text out; the browser does the file system around it): refuses a file over 1 MiB and a file that does not parse (with its line), starts a new file with
+a short comment header, applies `SetValue` or `RemoveValue`, and says `unchanged` when nothing would change. The browser refuses a symbolic link, a read-only file and a file that is not a regular file before this. It then writes the new text and one rolling copy of the old as `<file>.bak` to
+temporary files (the slow, flushed part), and looks at the user file again right before the backup and again right before the replacement, comparing link-ness, size, modification time,
+change time and inode with what it looked like when it was read. If anything differs (an editor saved, or a link took the file's place) the write stops with `kFileChanged` ("the file
+changed while saving, so nothing was written; try again") and the file and the backup are as they were; otherwise each is put in place with one atomic rename, and the file is read back
+and checked.
+
+## The settings map (`settings_map.h`)
+
+Every setting in `settings.toml` is a Chromium preference, and the file speaks in words, not in the numbers the browser stores. `AllSettings()` is the one table: the section and key a person
+writes, the preference it is, its kind, its allowed values and its scope (`kProfile`: one value per Profile; `kLocalState`: one value for the whole browser on this computer). `SettingsOfScope` lists one scope. `FileToPref` and `PrefToFile` convert one value each way (pure, tested on every OS); `ResolveSettings(merged)` reads the merged
+file (the shipped default overlaid by the user's file) and returns every key that has a good value and a list of warnings.
+
+| Key in `settings.toml` | Allowed | Preference | Scope | Stored as |
+| --- | --- | --- | --- | --- |
+| `[appearance] mode` | `"spectrum"`, `"mono"` | `crescent.appearance.mode` | Profile | the same word |
+| `[appearance] page_frame` | `"rounded"`, `"square"`, `"edge"` | `crescent.appearance.page_frame` | Profile | 0, 1, 2 |
+| `[appearance] favorite_columns` | `3`, `4`, `5`, `6` | `crescent.appearance.favorite_columns` | Profile | the number |
+| `[appearance] dim_unloaded` | `true`, `false` | `crescent.appearance.dim_unloaded` | Profile | bool |
+| `[appearance] tab_size` | `"compact"`, `"default"`, `"large"` | `crescent.appearance.tab_scale` | Profile | 0, 1, 2 |
+| `[appearance] tab_spacing` | `"tight"`, `"default"`, `"roomy"` | `crescent.appearance.tab_spacing` | Profile | 0, 1, 2 |
+| `[sidebar] side` | `"left"`, `"right"` | `crescent.appearance.sidebar_side` | Profile | 0, 1 |
+| `[sidebar] edge_reveal` | `true`, `false` | `crescent.sidebar_edge_reveal` | Profile | bool |
+| `[peek] shift_click` | `true`, `false` | `crescent.peek.shift_click` | Profile | bool |
+| `[peek] leaving_pins` | `true`, `false` | `crescent.peek.leaving_pins` | Profile | bool |
+| `[peek] size` | `"compact"`, `"standard"`, `"large"` | `crescent.peek.size` | Profile | 0, 1, 2 |
+| `[peek] dim` | `"off"`, `"light"`, `"standard"`, `"strong"` | `crescent.peek.dim` | Profile | 0, 1, 2, 3 |
+| `[little_crescent] open_links` | `true`, `false` | `crescent.quick_window` | Profile | bool |
+| `[little_crescent] idle_minutes` | `0` (never), `10`, `60`, `720` | `crescent.quick_window_idle_minutes` | Profile | the number |
+| `[little_crescent] hotkey` | `"off"`, `"control_option_space"`, `"control_option_command_space"` (macOS only) | `crescent.quick_window_hotkey` | Profile | 0, 1, 2 |
+| `[little_crescent] remember_site_space` | `true`, `false` | `crescent.quick_window_remember_site` | Profile | bool |
+| `[search] suggestions` | `true`, `false` | `search.suggest_enabled` (Chromium's own) | Profile | bool |
+| `[search] hide_ai_overviews` | `true`, `false` | `crescent.search.hide_ai_overviews` | Profile | bool |
+| `[search] hide_ai_other_engines` | `true`, `false` | `crescent.search.hide_ai_other_engines` | Profile | bool |
+| `[search] safe_search` | `true`, `false` | `crescent.search.safe_search` | Profile | bool |
+| `[search] private_engine` | a keyword of at most 64 bytes without spaces or control characters, in quotes; `""` is the default engine | `crescent.search.private_engine` | Profile | the same text |
+| `[content_blocking] ads_and_trackers` | `true`, `false` | `crescent.content_blocking.ads_and_trackers` | Local State | bool |
+| `[content_blocking] cookie_banners` | `true`, `false` | `crescent.content_blocking.cookie_banners` | Local State | bool |
+
+Not covered, on purpose: anything that is data (Spaces, pins, folders, the lists of sites a setting remembers, the sites with blocking off, link routes), the search engine list and the default engine (they live in the Profile's search database, not in a preference), and the new tab page (it is never a setting, owner decision 2026-12-06).
+
+The words are what Settings shows, lowercase and without spaces (Rounded card, Square card and Edge to edge are `rounded`, `square` and `edge`). Words are matched exactly: `"Mono"` is not `"mono"`.
+
+**Wrong values.** An unknown section or key, a value of the wrong type (`dim_unloaded = "yes"`), a word that is not in the list, or a number that is not one of the choices is ignored **for that key only**
+(every other key still applies) and becomes a warning, written for a person: `appearance.tab_size can't be "huge"; use compact, default or large`, `appearance.colour isn't a Crescent setting`.
+A long string is cut at 40 characters, control characters are shown as `?`, and a file cannot make a long list (at most 20 warnings listed; the rest are only counted, `FileStatus::more_warnings`, and the status line says "(and N more)" with the real count). The warnings are `FileStatus::warnings`, so they
+are in `config-status.json` (`warnings` per file, real warnings only, and `moreWarnings` when some were left out) and in the Settings › Advanced status line.
+
+**The rule for a Profile.** The Profile-scope preferences above are stored per Profile, but the config folder belongs to the person. So a key that is set in the merged `settings.toml` applies to **every** Profile and
+wins over that Profile's own value; take the key out and each Profile's own value is back (nothing was ever written to a Profile for this). A key the file does not set stays the Profile's own, written by
+Settings exactly as before, and no file is created for it. In the browser this is a layer above the Profile's preferences (`chromium/crescent/file_settings.h`); in Settings, a row whose key is set says
+"Set in settings.toml for every Profile", its control writes only that one key (`ConfigService::WriteValue`, words not numbers), and when the file cannot be written (a link, read-only, a mistake in it, over 1 MiB, no
+folder) the control is disabled and the note says why. Per-Profile values are never copied into the file on upgrade, because two Profiles may differ.
+
+**Browser-wide settings (Local State).** The two content-blocking switches are one setting for the whole browser on this computer. They are still read from Local State's pref service (the shield and the blocker read the pref), but the file is where they live: a layer in the command-line slot of Local State's pref service
+(`FileSettings::WrapLocalStateCommandLineStore`, the store `ChromeFeatureListCreator` swaps in once the switches are final: one small hunk in patch 0008) feeds the value of a key the file sets. A browser-wide key has no value of its own to fall back on, so, unlike a Profile's setting, **every change** made in Settings or Welcome is written to the file through `ConfigService::WriteValue`, whether or not the file sets the key yet (the file and its folder are created on the first change; people who never change one never get a file). Take the line out and the result is Crescent's default: Local State no longer holds a hidden value. The row's note is "Set in settings.toml for the whole browser"; when the file cannot be written (a link, read-only, a mistake in it, over 1 MiB, no folder) the control is disabled and the note says why. A setting that policy, a custodian or an extension controls stays locked, for Profile and browser-wide settings alike: the file's line does not make its control writable. Startup logs an error when a browser-wide key is set in the file and Local State has no layer to carry it (a lost patch hunk).
+
+**The one-time upgrade** (`FileSettings::StartLocalStateUpgrade`, issue #279 "Upgrading existing users"). Each browser-wide setting that Local State holds with a value different from its default (and that the file does not already set) is **moved** into the user's `settings.toml`: written one key at a time through `ConfigService::WriteValue` (the same write as Settings: comments and layout kept, a backup `settings.toml.bak`, atomic, the file created when missing), then, once the file's reload holds it (the value in force never flickers), cleared from Local State. It is started by the service's first look at `settings.toml` (`OnConfigFileChanged` → `MaybeRunUpgrade`) and runs only for the person's real browser: when the config folder was named on purpose (`--crescent-config-dir`, `CRESCENT_CONFIG_DIR`) or there is no `--user-data-dir` switch. A run with its own data directory and the default folder never touches that folder. Order and rules:
+(1) Nothing is done when a marker `settings-toml-upgrade.done` exists, in the user data directory or in the config folder. (2) Nothing is written, and the marker is set, when the file is a link or read-only, or when the config folder itself is a link (a dotfile manager's, such as a folded GNU Stow folder). (3) Nothing is written, and **no** marker is set, when the file has a mistake in it, can't be read or is too large: the next launch tries again. (4) Before the first write the moved keys and the values Local State held are saved in `settings-toml-upgrade-moved.json` (user data directory), and an existing `settings.toml` is copied to `settings.toml.before-upgrade` (config folder; an older copy is kept). If that fails nothing is written and the next launch tries again. (5) The keys are written. (6) The marker is made **last**: in the user data directory, and also in the config folder when that folder exists and is not a link, so a second data directory that shares the folder adds no key. A write that fails half way, or a quit in the middle, leaves no marker; the retry skips keys the file already sets, and clears a key whose line the file holds with the same value. The outcome is logged once. A new install (no changed value) writes nothing, makes no file, and gets the marker. Per-Profile values are never written (two Profiles may differ).
+
+The shipped `defaults/settings.toml` documents every key as a commented-out line with today's default and its allowed values, and sets nothing.
+
+## links.toml (`links_map.h`)
+
+Link-routing rules a person writes in a file (issue #279, PR 5a): an ordered list of `[[route]]` tables.
+
+```toml
+[[route]]
+site = "github.com"        # or: contains = "jira"   (exactly one of the two)
+space = "Work"             # a Space's name, as the sidebar shows it
+profile = "Personal"       # optional: only this Profile (its name as Profiles shows it)
+```
+
+`ResolveLinks(merged, normalizer)` checks every entry on its own. An entry with both `site` and `contains`, with neither, with an empty `site` or `contains`, a `contains` of more than 200 bytes, a `site` the normalizer does not accept (a pasted address is kept as its host, as in Settings; its length is bounded by the 1 MiB file, then by the host's 200 bytes), a key that is not one of the four, a value that is not text, an empty `space` or `profile`, or a `space` or `profile` of more than 768 bytes (`kMaxFileNameBytes`: the sidebar's 256 UTF-16 units)
+is ignored and gives one warning (`route 3: needs site or contains`; the status line and Settings put `links.toml: ` in front, as the file name goes in front of every file's warnings). Every other entry still applies. Routes that read cleanly are capped at `kMaxFileRoutes` (50,
+the same as a Profile's own list, `kMaxLinkRoutes`), with one warning for the rest; warnings are capped at 20 and the rest counted. The patterns are normalized by a function the caller gives (the browser gives GURL's, the same as Settings' "Site is" and "Link contains"; without one the
+core only trims and lowercases). **Names:** `FoldName` trims (ASCII white space and no-break spaces) and folds these capitals to small letters: `A`-`Z`, U+00C0-U+00DE (not U+00D7), the pairs of Latin Extended-A in U+0100-U+017E (not U+0130 or U+0138; U+0178 folds to U+00FF), Greek U+0391-U+03A9 (not U+03A2; the final sigma U+03C2 folds to U+03C3) and Cyrillic U+0400-U+042F. Nothing else folds (accented Greek capitals, Armenian, Georgian, ...), and no Unicode normalization form is applied: a letter with a combining accent is not the precomposed letter. `SameName`
+needs two equal, non-empty folded names. `ApplyToProfile(routes, profile name, Spaces, all Profile names)` gives the rules that apply to one Profile in file order (no `profile`, or the Profile's name), each with the id of the Profile's first Space of that name (two Spaces of one name give the warning `route 2: this Profile has 2 Spaces named "Work"; the first is used`); a rule whose
+Space the Profile lacks, or whose `profile` names no Profile, is skipped with a warning, and a rule for another Profile is skipped without a word. `UnmatchedProfileWarnings` is the Profile-independent part (a `profile` that names no Profile at all): only that goes to
+`config-status.json`; the Space warnings depend on the Profile and are shown in Settings only. The service resolves the file once, on its file sequence, and hands the result over with the file's value; it also checks the rules against the Profile names (`SetProfileNames`) there, so the status file is written with the right warnings. A file that does not parse keeps its last good rules, and Settings › Links says which line and that the last rules are still used.
+
+The browser half (`chromium/crescent/link_file_routes.*`) puts the file's rules in front of each Profile's own (`kLinkRoutesPref`, Settings › Links); the Spaces are looked up by name when a link is routed, so a Space renamed, added or removed is followed at once, and an edit of the file
+is followed by the watcher. Settings never writes `links.toml` and never copies a Profile's rules into it. The shipped `defaults/links.toml` is a commented example that sets nothing.
+
+## commands.jsonc (`jsonc.h`, `commands_map.h`)
+
+Command-bar entries a person writes in a file (issue #279, PR 5b). The file is JSON with `//` and `/* */` comments and a comma after the last item, one `{ }` object with one list:
+
+```jsonc
+{
+  "commands": [
+    // Opens a page.
+    { "id": "user.jira", "title": "Jira Board", "url": "https://jira.example.com/board", "aliases": ["board"] },
+    // A template: what you type after the alias fills {query}.
+    { "id": "user.github_search", "title": "Search GitHub", "url": "https://github.com/search?q={query}", "aliases": ["gh"] },
+    // Uses the current page; offered only on these sites.
+    { "id": "user.archive", "title": "Open in the Web Archive", "url": "https://web.archive.org/web/{url}", "sites": ["example.com"] }
+  ]
+}
+```
+
+**The parser** (`ParseJsonc`, `jsonc.cc`) is ours, not `native/core/sync/json`: that one has no comments, no trailing commas and no line and column in its errors, it keeps numbers as text and has its own value type, and the whole point here is to produce `config::Value`, so that merge, warnings, the status line and `config-status.json` serve both formats unchanged. It accepts RFC 8259 JSON, comments wherever white space may be, one trailing comma in a list or object, a UTF-8 byte order mark at the start, and an empty or comments-only file (an empty object). It refuses with the line and column (1-based, in characters; a line ends at LF, CRLF or a lone CR; a BOM is not counted): input over `max_bytes` (1 MiB), text that is not valid UTF-8, a comment or a string that is never closed (the error points at its start; an object or list that is never closed points at its opening bracket), a raw control character or line break in a string, an unknown escape, a bad `\u`, a lone or misplaced surrogate (a pair is one character), a number with a leading zero, a point or exponent with no digits or a float too large for a double, a key written twice in one object, nesting deeper than `max_depth` (64; recursion is bounded at 256 whatever a caller asks), text after the closing brace, a top level that is not an object, and more than `max_values` (100,000) values, which keeps a small file of millions of tiny items from taking the browser's memory (TOML has the same cap, counting its sections). Numbers go through the same locale-free conversion as TOML's: a number with no fraction or exponent that fits 64 bits is an integer, any other is a float. `null` has no type: an object member whose value is `null` is left out as if it were not written (so `"title": null` is "needs a title"), and a `null` list item stays in the list as `Value::MakeNull()` so that the code reading the list refuses that one item (`entry 3: is null`) and not the whole file. `//` and `/*` inside a string are text.
+
+**Entries** (`ResolveCommands(merged, site_normalizer, origins)`): `id` (required, `[a-z0-9_]+(\.[a-z0-9_]+)+`, at most 64 bytes, unique among the entries that read cleanly; the first part is checked per file by the overlay, below), `title` (required, trimmed of ASCII and Unicode spaces (no-break space, U+2000 to U+200A, U+3000 and the like), 1 to 200 bytes, no control character: C0, C1, line and paragraph separators and bidirectional controls are refused), `url` (required, trimmed, at most 2048 bytes, no space or control character, starts with `http://` or `https://`, a literal site with no login) and the optional `aliases` (a list of at most 3 one-word texts, each up to 40 bytes, folded like link-routing names, no repeats, none starting with `@`, which the command bar keeps for its scopes) and `sites` (a non-empty list of at most 10 sites, normalized by the function the caller gives: the browser gives link routing's "Site is" rule, without one the core trims and lowercases). Placeholders in the URL are `{query}`, `{url}` and `{host}`; anything else in braces, a stray brace, or a placeholder in the part between `//` and the first `/`, `?` or `#` (so an entry always opens the site it names) refuses the entry, and so does `{query}` with no alias (it could never be typed). An entry that is wrong in any way, an unknown key or a value of the wrong type included, is ignored and gives one warning (`entry 3: needs a title`; `shipped entry 2: ...` for the file Crescent ships, numbered by the place in the file the entry was written in, not in the merged list); every other entry still applies. At most `kMaxCommandEntries` (200) entries that read cleanly, with one warning for the rest; at most 20 warnings, the rest counted. `FillCommandUrl(template, query, page_url, host)` replaces the three placeholders with texts the caller has escaped; the browser checks the result is a valid http(s) address when the entry runs.
+
+**The overlay** (`OverlayCommandsChecked`, which `LoadLayer` uses for this file; `OverlayCommands` is its merged value alone): the id rules are checked on each file before they meet. The shipped file may only use `crescent.` ids; the person's file adds entries with `user.` ids, and may use a `crescent.` id only to change an entry the shipped file defines; any other `crescent.` id and every other first part is refused with a warning ("start yours with `user.`"). The shipped entries come first; a user entry with a shipped entry's id replaces that entry field by field (it keeps the keys the user entry does not name; a list such as `aliases` is replaced whole); any other user entry is added after them. A second user entry with the same id is a duplicate and is reported. `LayerOutput::command_origins` says, for each item of the merged list, which file it was written in and its place there (and the refusal of an entry the id rules turned away), which is what the warnings' numbers are. The shipped default (`chromium/crescent/defaults/commands.jsonc`) sets `"commands": []` and shows the three examples above in comments.
+
+The browser half (`chromium/crescent/command_file_entries.*`, `command_bar.cc`) is described in `docs/implementation-status.md`. Settings never writes `commands.jsonc`.
+
+## Hooks (`hooks.h`)
+
+A person's own scripts, run when something happens in the browser (issue #279, PR 6). In the config folder:
+
+```
+hooks/<event>      one executable file
+hooks/<event>.d/*  every executable file in the folder, one after another in byte order of their names, after hooks/<event>
+```
+
+| Event | Arguments | Runs when |
+| --- | --- | --- |
+| `space-switched` | `<space name> <space id>` | the front normal window shows another Space: a switch inside it, or another window brought forward |
+| `theme-changed` | `<theme name> <colour mode>` | the front normal window shows another theme or colour mode (`prism`, `afterglow`, `lumen`, `eclipse`, `meridian`; `spectrum` or `mono`), a Space with its own look included |
+| `download-finished` | `<full path of the finished file>` | a download that was under way completes; every one of them |
+| `profile-switched` | `<profile name>` | the front normal window belongs to another Profile |
+| `post-update` | `<previous version> <new version>` | the first start of a greater version; never on a first install or a downgrade |
+
+Nothing runs until the person makes a hook: Crescent ships none (`defaults/hooks/README` is a note and is never run). Arguments never hold page content, addresses or titles, but they are text the person does not control (a download's name comes from a website). Private and guest windows never fire (`HookMayFire`).
+
+**The front window.** The three state events (`IsStateHookEvent`) describe one thing: the front normal window, the visible normal window used last that is neither private nor guest. There is one "last reported" value for each (`HookFrontTracker`), so applying the same theme again on focus, or reapplying `settings.toml` to a Profile in the background, fires nothing, and bringing forward a window that shows something else fires. The first value is only remembered. What is seen while a session is restored and in the first 3 s after the first window is only remembered too, and what the front window shows when those 3 s end is where things start from: the first event after a start is the first change.
+
+**Debounce and order** (`HookDebouncer`, `HookQueue`). A state event fired again within 500 ms replaces the one that waits, but runs at the latest 2 s after the first of the burst. A state event has one firing (its `<event>` and `<event>.d` files) under way at a time and one that waits, which holds only the latest; it is never dropped. `download-finished` is not debounced. At most 4 hooks run at once, and at most 32 runs of downloads (and `post-update`) wait; beyond that the newest are dropped with a warning.
+
+**What may run** (`HookSkipReason`, from facts the caller gathers): a regular file, owned by the user the browser runs as (through a symbolic link, also by root), executable and readable by them, not writable by group or others, whose name does not start with `.` or end in `~`, `.bak`, `.swp` or `.disabled`, and that starts with `#!` or is a compiled program. Every folder from the hook's folder up to `/`, and above a link's target, must belong to the user or to root and not be writable by group or others (`HookFolderSkipReason`; a root-owned folder with the sticky bit, like `/tmp`, is allowed). The folders are looked at both as the path names them and as they really are. On macOS a hook or folder whose access list allows anyone but its owner to write, add a file or a folder, delete, delete a child, rewrite the permissions or change the owner counts as writable by others. `.DS_Store` is passed over without a word. At most 64 files of one `.d` folder are looked at. These checks guard against other users and other accounts of the computer, not against programs already running as the person, which can edit hooks anyway.
+
+**How it runs** (the browser half, `hook_process.*`): directly, with the hook's full path (a linked hook: the file it points to) and the arguments as their own bytes, no shell and no `PATH` lookup; in the config folder; stdin `/dev/null` and no other descriptor; every signal at its default and none blocked; in a process group of its own. Its environment is `HOME`, `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` (those the browser has; on Linux also `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `HYPRLAND_INSTANCE_SIGNATURE`), `CRESCENT_CONFIG_DIR` and `CRESCENT_EVENT`; `PATH` is passed as it is. macOS starts it with `posix_spawn` (never `posix_spawnp`, which hands a file with no valid header to `/bin/sh`), responsible for itself, so it gets none of Crescent's privacy permissions and macOS asks about the script's own program for protected folders, and with no exception ports of the browser's. Linux uses `base::LaunchProcess` and checks in the new process, just before exec, that the file starts with `#!` or is ELF. stdout and stderr come through two pipes, the last 64 KiB of each kept; the pipes are closed when the hook ends, so what a hook leaves running gets SIGPIPE and nothing grows. The last lines are logged only with verbose logging (`--v=1`). `TERM` after 30 s and `KILL` 5 s later. A hook that fails only warns. Quitting the browser sends `TERM` to the hooks still running, drops the ones that wait and waits for none.
+
+**Status:** `config-status.json` has a `hooks` section: `folderExists` and, for each of the five events, its `hooks` (`path` under `hooks/`, `skipped` with the reason, `lastRun` with `time`, `exit` (the code, or words such as `"timed out"`) and `stderr`, its last line). Last runs are those of this run of the browser. Settings > Advanced shows one more line only when a hook failed or is skipped (`HooksStatusLine`: "hooks: download-finished/notify.sh exited with 1 (and 1 more)"). On Windows hooks are not run and the section says "hooks run on macOS and Linux for now".
+
+`post-update` compares Crescent's own version with `base::Version`: on macOS the app's `CFBundleShortVersionString`, on Linux the `crescent-version` file a release build puts next to the program (`tools/release/ci_build.py`; a build without it runs no `post-update`). The record, `crescent-last-version`, is in each browser data folder, so a second data folder that shares the config folder runs the hook once too.
+
+The browser half is `chromium/crescent/hook_files.*` (the facts), `hook_process.*` (one process; `HookProcess::Start` is the one function a Windows runner would add), `hook_runner.*` (debounce, queue), `hook_events.*` (what may fire), `hooks_browser.*` (where the events happen) and `config_service.*` (watching, status).
+
+## Copy example, Reset and migrations (`reset.h`, `migrations.h`)
+
+Issue #279, PR 7. The portable half decides; `config_service` reads, writes, backs up and keeps markers.
+
+**Which files:** `kExampleFiles` is `settings.toml`, `links.toml` and `commands.jsonc`, the person's files that have a shipped example. Themes (#281) and `keybindings.toml` (#282) add rows. `hooks/`
+is not in it: Crescent never copies or resets a person's programs.
+
+**A linked folder** is a config folder that is a symbolic link, or has one between the home folder and it (a dotfile manager's `~/.config`). Links above the home folder (macOS `/var`, a linked
+`/home`) do not count.
+
+**The person's copy** (`UserExample`). A shipped file begins with a header that is only true of Crescent's own file ("belongs to Crescent Browser… Do not edit it"): the leading comment block up to its
+first blank line, one line of which is "Crescent's shipped defaults for <file>.". The copy has a header of its own in its place ("Your own <file>… updates keep your changes", and how to reset it); the rest
+is as shipped, so keep anything the person should read below that blank line. Text with no such header is used as it is. Copy example, Reset, the "already the shipped example" check and a migration's
+`stock` replacement all use this version. The ctest checks every shipped file.
+
+**Settings > Advanced** shows one row per file (`ExampleRowFor`): "Not created" with "Copy example"; "Set in file" with "Reset…"; "Linked (managed elsewhere)" (a linked file, a file with a hard link, that
+is a link count over 1, or a file in a linked folder), "Read-only" and "Can't be read" (unreadable, not a regular file, over 1 MiB) with no button. The line under the rows (`ExampleNote`) says what the last
+action did; it goes when the person acts on a row, or when its file's row, status or contents as read change (a change of comments alone is none of these). While a request is on its way the rows' buttons are off.
+
+**Copy example** (`CopyExample`) puts the person's copy in the config folder, mode 0600, making the folder (0700) if needed. It is written whole to a temporary file and then given its name with `link`, which
+never replaces anything (a volume without hard links gets an exclusive create). A file that is there, a link to nowhere included, is left alone and the answer says so. A missing file can be copied into a linked folder.
+
+**Reset** (`ResetFile`), after Settings has asked: refused for a link, a hard link, a linked folder, a read-only, unreadable or too large file. A file that already is the example is left alone ("already the shipped example"; no backup).
+Otherwise the old bytes go to `<file>.bak.<unix seconds>` (0600; `-1`, `-2`, … rather than replacing an older backup), the example takes the file's place atomically with the file's permissions, the file is read back,
+and the answer carries the backup's name and a unified diff (`DiffLines`: three lines of context, at most 400 lines, then "… N more lines"). If the file changed between the read and the replacement (an editor saved),
+nothing is written and the backup is removed; so too if the folder has become a link. An editor of the same person that saves between that last look and the rename is still overwritten (no call replaces a
+file only if it is unchanged). The new file does not carry the old one's extended attributes, access lists or tags, for Reset and for migrations; the backup holds every byte of the contents. The service reads
+the file again before it answers, as after a write. Settings shows the diff in a scrolling box.
+
+**Migrations** are data in `<defaults>/migrations/<UTC yyyymmddHHMMSS>-<name>.toml`, run in that order; Crescent ships none yet (the folder holds a README). The format:
+
+```toml
+file = "settings.toml"                 # one of kExampleFiles
+stock = ["<sha256 of the bytes>"]      # optional: a file that is still exactly a version of the person's copy (UserExample) is replaced with the current one, with no backup
+[[rename]]                             # otherwise these edits (TOML files only), each a no-op when its key is absent
+from = "appearance.mode"
+to = "appearance.colour_mode"
+[[remove]]
+key = "sidebar.old_switch"
+[[revalue]]                            # a value renamed
+key = "appearance.mode"
+from = "spectrum"
+to = "prism"
+```
+
+* **Stock hashes are of the person's copy** (`UserExample` of a shipped file as it was released), never of the shipped file's own bytes.
+* **Order inside one migration:** renames, then revalues, then removes. A revalue may name a renamed key by its old or new name.
+* **Refused migrations** (`ParseMigration`): over 64 KiB or 256 edits, a file with no example, an unknown key, a bad hash, an edit of `commands.jsonc` (there is no JSONC editor: stock replacement only), an edit of the `[[route]]`
+  entries of `links.toml`, a remove of a key (or of a table around it, or of a key inside it) that a rename moves from or to, and edits that feed one another (a chain of renames or values). The last two are what make a second
+  run give the same bytes, and keep a remove from taking a renamed value. The ctest reads every shipped migration and checks that `BUILD.gn` lists it.
+* **The rules** (`PlanMigration`): no file: done. A link, a hard link or a linked folder: skipped, done. Read-only: skipped, done. A stock version: replaced. A file that does not parse, cannot be read or is too large: failed.
+  Otherwise: back up as Reset does, apply, write atomically, read back; no change, no backup.
+* **Left alone:** an edit that the file's shape does not allow is not made, the migration is done, and its `detail` in the status says which and why. That is a key that is not a plain key and value (a table, an array of tables,
+  a key inside a list), a new name that is already used (the person's value is not overwritten), and a new name under something that is not a table. The other edits still apply.
+* **A failure** (`RunScheduledMigrations`): an unreadable or refused shipped migration, a user file as above, or a write that did not happen. It is not recorded, and the later migrations **of the same file** wait (they are neither
+  run nor recorded); other files' still run. When a refused or unreadable migration does not say which of the three files it is for, every later one waits. The next start tries again.
+* **Cost:** migrations run on the UI thread at startup. The editor works on text and needs the places in it as the edit before left them, so every edit that changes something parses the file again (twice or more with its
+  self-check); one whose key is absent does not. The limits of 64 KiB and 256 edits bound it; a real migration has a few.
+* **Markers:** `config-migrations/<id>.done` in the user data directory. On a **new install** (no marker folder yet and none of the files in the config folder) every shipped migration is recorded without running. The folder is made at the
+  first start even when there is nothing to run. Several data directories may share one config folder: each runs a migration once, and every migration gives the same bytes the second time.
+* **When:** in `StartBrowserService`, on the calling thread, before the startup read of `settings.toml` and `links.toml` and so before anything is published; only for the default data directory or a config folder named
+  with `--crescent-config-dir` or `CRESCENT_CONFIG_DIR` (the gate of the `settings.toml` upgrade), so a test data directory never edits the person's files.
+* **Status:** `config-status.json` lists this start's results under `migrations` (`id`, `file`, `result`: `done`, `skipped` or `failed`, `detail`, `backup`). Settings > Advanced shows one line when one was skipped or failed.
+
+**Not covered yet.**
+* **Windows:** its fingerprint has no link or inode, so it cannot tell a symbolic link, a hard link or a swapped file. Windows needs its own check before Reset or migrations run there.
+* **A first start with the config folder's volume not mounted:** a folder named directly on that volume looks empty, so the data directory counts as a new install and records every migration without running it (a folder reached
+  through a symbolic link to such a volume reads as unreadable instead, and does not).
+
+## Theme folders (`theme_files.h`)
+
+A theme is a folder: `themes/<id>/` with an optional `crescent.toml` (Crescent's data) and an optional `colors.toml` (Omarchy's palette). `chromium/crescent/theme_files.cc` reads, once at startup, the five built-in themes from the
+shipped defaults (`defaults/themes/{prism,afterglow,lumen,eclipse,meridian}/crescent.toml`) and then the person's own from the config folder (`themes/<id>/`, with a `crescent.toml`, a `colors.toml` or both).
+
+**`crescent.toml`** (at most 64 KiB):
+
+| Key | Value |
+| --- | --- |
+| `name`, `shade_label` | text, up to 40 bytes |
+| `summary` | text, up to 120 bytes |
+| `rules` | the rule set that turns the data into colours: `prism`, `afterglow`, `lumen`, `eclipse`, `meridian` or `palette`. A built-in theme's must be its own |
+| `scheme` | `auto`, `light` or `dark` (the default) |
+| `texture` | `theme`, `smooth`, `facets`, `dots` or `ripples` (the default) |
+| `grain`, `glow` | whole numbers 0 to 100 (the defaults); others are held to the range, with a warning |
+| `[shades.<id>]` | `name`, `primary`, `secondary`, `tertiary`, `accent`; at most 32, in file order |
+| `default_shade` | the id of the default shade; without it (and without a base's), the first |
+| `base` | a theme to start from, by folder name (a person's themes only) |
+| `[tokens]`, `[tokens.dark]`, `[tokens.light]` | `ThemeTokens` fields by name: a colour, a number, `true`/`false` or a word. Not `theme`, `dark`, `increase_contrast`, nor the fields a Space's own controls set (`sidebar_fill`, `texture`, `glow`, `grain_alpha`) |
+
+* Folder and shade ids are `[a-z0-9][a-z0-9-]{0,31}`. Colours are `#rrggbb` or `#rrggbbaa`. Text may not hold control characters (C0, C1), line separators, bidirectional marks and controls, or characters that show nothing (U+00AD, U+200B to U+200F, U+2060 to U+2064, U+FEFF, U+E0000 to U+E007F).
+* A shade's colours are opaque: `#rrggbb`, or `#rrggbbaa` ending in `ff`. Any other value of one leaves the shade out. `[tokens]` colours may be see-through.
+* A shade lacking a colour its rules need is left out: Afterglow needs `primary`, `secondary` and `accent`; Meridian `primary` and `accent`; Lumen and Eclipse `primary`. Only Afterglow reads `tertiary`, the optional middle of its sidebar. Prism has no shades (it has the colour mode), and a palette theme's come from its `colors.toml`.
+* Anything wrong inside a file that parses is a warning (at most 20 are listed) and is ignored; so is an unknown key. A file that does not parse or is too large is not loaded at all.
+* A **shipped** theme file with any warning is not loaded either (`ok: false`, with the reason and the warnings): leaving a part out would drop the shades people have chosen. The theme draws in its rules' fallback colours and every stored shade is kept. A person's own themes warn and go on. A shipped file may not use `base`.
+
+**A person's themes** (`SelectThemeFolders`, `ResolveUserThemes`). The folder name is the id; a hidden folder is passed over, and a name that is no id or is a built-in theme's is skipped with a status that says why (16 of them, then one status for the
+rest). The browser looks at no more than 1,024 entries of `themes/`, with a note when there are more. The first 64 in byte order are read (one status counts the rest), each file's TOML parsed once, with the shipped files' limits; only regular files are read, a linked file or folder among them, and reading writes nothing there. A theme **fails** when its file cannot be read or parsed, it has no `name` (palette themes need none), its `rules` are none of those
+or neither it, its base nor a `colors.toml` gives any, or its base is missing, is past the 64, fails, goes round in a circle or leads through more than 4 bases. From a base it inherits `rules`, `shade_label`, `default_shade` (dropped without a word when no shade has that id), `scheme`, `texture`, `grain`, `glow`, the shades and the three token tables, its own winning
+key by key; the base's shades come first, a shade of the same id replaces one in place, and the merged list holds at most 32. `name` and `summary` are never inherited. An inherited shipped shade says whose it is (`ThemeShade::shipped`).
+
+**Live reload** (`LoadThemes`, `chromium/crescent/theme_files.cc`; the watching is `config_service.cc`'s). The config folder's watcher already covers `themes/`; linked themes folders, theme folders and theme files are watched at their targets, and a link to nowhere is looked at again after 5 seconds, then half as often each time down to every 5 minutes, and from 5 seconds again after any change. After the same debounce as the config files the person's themes are read again (the built-in ones only at startup). A read that equals the last installs nothing. A theme that loaded and now fails keeps its last good version, `ThemeStatus::kept` (`showingLastGood` in `config-status.json`, and `KeptThemeLine` for the pickers); a folder that is gone makes the theme missing; a themes folder that cannot be listed keeps them all. Nothing is kept across a restart. The browser keeps the installed theme list and the three before it (`kKeptUserThemeLists`); what is held longer than a call is copied.
+
+**Stored looks** (`ThemeSettings`, `chromium/crescent/themes.h`). A Profile's theme options and a Space's look hold `grain`, `glow`, `scheme` and `texture` only where the person set one that differs from the theme's own then; without the key, the theme's current value is drawn, so a file edit shows. `crescent.theme.defaults_version` 2 dropped the values earlier builds saved that were the theme's own (after version 1's 55/60 step); a theme that is not on this computer is left as it is.
+
+**Follow Omarchy** is a theme with the reserved id `omarchy`, made from `current/theme/colors.toml` (and `light.mode`) in `ResolveOmarchyFolder`'s folder, by the palette rules. It exists only while that folder does, and only once its `colors.toml` has been there to read. `current/` is watched (on Linux also before Omarchy is installed; elsewhere only once its folder has been seen), never the state folder itself, which Omarchy writes in all the time. A read is thrown away when `current/theme.generation` or the theme folder changed under it, and a missing `colors.toml` is waited for a second, so Omarchy's staged swap is never read half way. Nothing there is written or run.
+
+**Palette themes** (`theme_palette.h`). A folder with a `colors.toml` whose `crescent.toml` is absent, or names neither `rules` nor `base`, has the rules `palette`. Its shades are the palette's hues (`kPaletteHues` order, equal colours once; the default is the hue equal to `accent`, else a first shade `accent` in that colour), the picker is called "Accent", the summary is "Colours from colors.toml", and a missing name is made from the folder's. `[shades]`, `default_shade` and `shade_label` are warned about and ignored. The nearest `colors.toml` in a base chain is the one drawn. It fails without a background and a foreground. `kPaletteMapping` is the one table from palette colours to tokens (the manual lists it); `PaletteTokens` applies the readability minimums (text 7:1, dim 4.5:1, selected text 4.6:1, selected tab 1.15:1 against the sidebar), moving the text before a surface and never the accent; `PaletteInMode` turns a palette light or dark.
+
+**Save as theme** (`theme_save.h`). The portable half makes the folder id from the name (`ThemeIdFromName`, then `-2`, `-3`) and the text of `crescent.toml` and, for a palette theme, `colors.toml`. `chromium/crescent/theme_save.h` decides what goes in (a base plus one shade where that draws the same window; rules and everything written out where not), and `ConfigService::SaveTheme` writes it off the UI thread into a folder that did not exist (0700, files 0600), refuses a linked config or themes folder, a run that may not change the person's files, a name a theme already has (on the UI thread against the listed themes, and again against the folders on disk) and a themes folder with 64 theme folders, reads the person's themes again and installs the new list with `SetUserThemes`. Earlier lists stay allocated for the life of the process, so a reference taken from one stays valid.
+
+**Drawing** (`chromium/crescent/themes.h`). The `Theme` enum names the rule set; `ThemeRef` (id, rules, name) names a theme. `ResolveTheme` works the tokens out by the rules and then applies `[tokens]` and `[tokens.dark]` or `[tokens.light]` (`ApplyThemeTokens`),
+keeping the rules' own contrast pairs where a token changed one side (listed in `docs/manual/themes.md`); colour tokens are not applied to a look with colours the person picked (`custom1`). Increase contrast and reduce transparency apply after that. Eclipse's Pixel surfaces come with the shipped file's `pixel` shade, inherited as it is or not. A stored choice of a theme of one's own holds its
+`rules` and `name` beside the settings; where the theme is missing it is drawn as the built-in theme of those rules (Prism without them, for `palette` and for rules this build does not know, whose name is kept) in its default shade, and the stored dict is left as it is except for what the person changes.
+
+**`colors.toml`.** The keys read, from Omarchy at commit 8351a14 (`bin/omarchy-theme-color`), are `accent`, `selection`, `muted`, `background`, `dark_background`, `darker_background`, `lighter_background`, `foreground`, `dark_foreground`,
+`light_foreground`, `bright_foreground`, `red`, `yellow`, `orange`, `green`, `cyan`, `blue`, `magenta`, `brown`, `bright_red`, `bright_yellow`, `bright_green`, `bright_cyan`, `bright_blue`, `bright_magenta`; the terminal names `cursor`,
+`selection_background`, `selection_foreground`, `color0` to `color15`; the older short names `bg`, `dark_bg`, `darker_bg`, `lighter_bg`, `fg`, `dark_fg`, `light_fg`, `bright_fg`, `purple`, `bright_purple`; and `mode` (older: `theme_type`).
+Every other key is ignored without a warning, as Omarchy themes hold keys for other apps.
+
+**Filling in**, in Omarchy's order: the short names; `background` from `color0` and `foreground` from `color7` (and then back); the hues from `color1` to `color6` and `color9` to `color14`; `magenta` from `purple`; `light_foreground` and
+`bright_foreground` from `color7`/`color15` or `foreground`; `cursor` is always `bright_foreground`; `lighter_background` from the background; `dark_foreground`, `muted` and `selection` from `color8` and its fallbacks; `orange` from
+`yellow`; `brown` is orange 50% toward black; `dark_background` and `darker_background` are the background 25% and 50% toward black; each missing bright hue is the hue 20% toward white; `color0` to `color15` from the names; `accent` from
+`color4`. `mode` decides light or dark; without it a `light.mode` file means light, else a background whose three channels sum to more than 382.
+
+**Where this differs from Omarchy**, which reads the file line by line:
+
+* The file has to be TOML. An unquoted value makes the whole palette fail, and keys under a `[section]` are not read.
+* A `mode` other than `light` or `dark` warns and light or dark is detected.
+* An 8-digit background is used for that detection (Omarchy takes 6 digits only).
+* A written `cursor` is kept when there is no bright foreground.
+* A colour with nothing to come from stays absent (Omarchy mixes it from black).
+
+**Status.** `config-status.json` lists the themes under `themes` (`id`, `source` `shipped`, `user` or `omarchy`, `ok`, `error`, `warnings`, `base`, the chain nearest first, and `showingLastGood`). The Settings line names a shipped theme only when it did not load; after the person's own files it names
+the first of their themes that did not load, else the first warning, with a count of the rest.
+
+## Tests
+
+`test/theme_files_test.cc`: palette themes and the saved files, ids and colours, every key of `crescent.toml` and its limits, unsafe text, unknown keys, shades, token names (checked against `ThemeTokens` in `themes.h`) and kinds, `colors.toml` keys, mixing, light and dark, the status list and line,
+base inheritance and its failures, folder selection, the status list and line, the manual's token lists, and every shipped theme file (no warnings; `BUILD.gn` ships each). The browser half is tested by `theme_files_smoke` (every token of every combination, and stored theme options and Space looks read and written back, equal what the C++ tables gave),
+`user_themes_smoke` (a config folder's themes through the browser's startup, each settable token, the contrast rules, a missing theme and the pickers' order),
+`theme_save_smoke` (three colours, palette themes including every folder under `--omarchy-themes=`, and Save as theme and its refusals)
+and `theme_live_smoke` (reload, the last good version, linked folders, Follow Omarchy over a made-up state folder, and the quiet hook).
+
+`test/config_test.cc` (written for this repository; no third-party suite): valid and invalid documents for every part of the specification (several hundred
+cases), error positions, the size and depth limits, floats against the C library, the value model, the serializer and the merge, three real-world file shapes
+(an Omarchy-style `colors.toml`, a `crescent.toml` shaped like #281's example, a `keybindings.toml` shaped like #282's), the editor (byte-for-byte checks of
+every untouched byte, CRLF, BOM, new keys, new sections, removals, inline tables, refused edits, idempotence) and a deterministic fuzz loop (fixed seed) that
+mutates the fixtures and checks that every input gives a value or an error and that no edit ever returns text that does not hold what was asked.
+
+`test/loader_test.cc`: the folder rules for macOS, Linux and Windows (precedence, XDG, relative and empty values, refused overrides, UNC and drive paths), the layers and the fail-soft
+rule (first load, last good layer, recovery, deletion, symlink, unreadable, too large, a bad shipped default), `config-status.json` (exact text, every state, escaping of hostile input),
+the status line (including a broken shipped default), and what a write does to a file's text (comments and layout kept, new file header, CRLF and BOM, every refusal).
+
+`test/settings_map_test.cc`: the map itself (every path, preference, scope and word; words are lowercase letters and underscores; the map's numbers are the ones the browser stores), each key in words to the preference's value and back,
+every wrong value (type, word, number, a list, a table, a date) refused on its own, warnings word for word (cut strings, escapes, characters not cut in the middle, the 20-warning limit, unknown sections and keys,
+a section that is not a table), and the shipped default file (given as the test's argument): it parses, sets nothing, documents every key and word, and every documented line is valid and equals today's default when un-commented.
+
+`test/links_map_test.cc`: each entry kind (good, both, neither, empty, too long, unknown key, wrong type, not a site) with the others still applying and warnings word for word, the shapes of a wrong file, a normalizer that refuses, the cap of 50 and of 20 warnings, name folding
+(ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic, other scripts, bytes that are not UTF-8), how a file's rules apply to one Profile (order, `profile`, a missing Space, an unknown Profile, the first Space of a name), and the shipped default file (given as the test's argument).
+The browser half is tested by `links_file_smoke` (see `docs/implementation-status.md`).
+
+`test/jsonc_test.cc`: plain JSON, comments in every position (and `//`, `/*` inside strings), trailing commas and the commas that are still errors, every escape and surrogate pair, raw UTF-8, numbers (integers, 64-bit edges, floats, underflow, every malformed shape), the literals and `null`, documents that are not one object, unterminated comments and strings and lists, depth limits (including a hostile 100,000-bracket input), a BOM, invalid UTF-8 in strings, comments and keys, line and column of every refusal (LF, CRLF, lone CR, multi-byte characters, a BOM) and the size limit.
+
+`test/commands_map_test.cc`: ids (good, bad, reserved, duplicate, too long), titles, URLs (schemes, sizes, spaces, logins, placeholders in every place), aliases, sites (with and without a normalizer), the shapes of a wrong file, the cap of 200 and of 20 warnings, `FillCommandUrl`, the overlay rule (additions, field-by-field replacement, order, duplicates, non-lists), the loader's part (merge, a parse error keeping the last good layer with its line and column, missing, too large, a link, refused writes, the status line and `config-status.json`), and the shipped default file (given as the test's argument): it parses, sets nothing and its commented examples are three good entries.
+The browser half is tested by `commands_file_smoke` (see `docs/implementation-status.md`).
+
+`test/hooks_test.cc`: the events and their arguments, the post-update rule (a downgrade too), who may fire, what of the front window changed, every skip reason, the folder chain and the link target rules, the order, the environment, the debounce (no debounce for downloads, the longest wait), the state events' order and waiting place, a full queue, the output tail, and the status line and JSON.
+The browser half is tested by `hooks_smoke` (see `docs/implementation-status.md`).
+
+`test/migrations_test.cc`: the file table, the person's copy of each shipped file, backup names and collisions, the diff (empty, identical, insertions, deletions, hunks, line endings only, the cap), SHA-256 vectors, migration names and parsing (every refusal), the order and
+new-install marking, the decision for every state of a file, each edit with comments kept and a second run changing nothing, what is left alone, `RenameValue`, what a failure holds back, the line under the rows, the report, the Settings rows, and every shipped migration (the arguments: the migrations folder and `BUILD.gn`).
+The browser half is tested by `config_reset_smoke` and the update test in `config_service_smoke`.
+
+```
+cmake -S . -B build/config-ci -DCRESCENT_CORE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/config-ci
+ctest --test-dir build/config-ci -C Release --output-on-failure -R crescent_config
+```

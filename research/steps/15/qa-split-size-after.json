@@ -1,0 +1,105 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013b3",
+  "element_count": 346,
+  "elements": [
+    {
+      "actions": [
+        "AXRaise"
+      ],
+      "depth": 0,
+      "element_index": 0,
+      "element_token": "s000029ff:0",
+      "frame": {
+        "h": 1006.0,
+        "w": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "label": "Companion tab - Left view - Crescent - Your Chromium",
+      "role": "AXWindow",
+      "screenshot_frame": {
+        "h": 1006,
+        "w": 1200,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "actions": [
+        "AXPress"
+      ],
+      "depth": 1,
+      "element_index": 25,
+      "element_token": "s000029ff:25",
+      "enabled": true,
+      "frame": {
+        "h": 22.0,
+        "w": 22.0,
+        "x": 714.0,
+        "y": 1027.0
+      },
+      "label": "Close This View",
+      "parent_index": 0,
+      "role": "AXButton",
+      "screenshot_frame": {
+        "h": 22,
+        "w": 22,
+        "x": 692,
+        "y": 975
+      },
+      "selected": false
+    },
+    {
+      "actions": [
+        "AXDecrement",
+        "AXIncrement"
+      ],
+      "depth": 2,
+      "element_index": 26,
+      "element_token": "s000029ff:26",
+      "enabled": true,
+      "frame": {
+        "h": 24.0,
+        "w": 4.0,
+        "x": 740.0,
+        "y": 562.0
+      },
+      "label": "Split View Resize Handle (draggable)",
+      "parent_index": 0,
+      "role": "AXSlider",
+      "screenshot_frame": {
+        "h": 24,
+        "w": 4,
+        "x": 718,
+        "y": 510
+      },
+      "selected": false
+    }
+  ],
+  "elements_complete": false,
+  "filtered_element_count": 3,
+  "invalidated_snapshot_ids": [
+    "s000029fe"
+  ],
+  "pid": 30354,
+  "returned_element_count": 3,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s000029ff",
+  "timeout_ms": 1000,
+  "total_element_count": 346,
+  "tree_format": "elements",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 26992,
+  "window_title": "Companion tab"
+}

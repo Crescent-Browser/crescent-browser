@@ -1,0 +1,30 @@
+{
+  "flag": "--host-resolver-rules=MAP mapped-probe.test 127.0.0.1, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+  "loopbackPort": 49793,
+  "pageResults": [
+    "http://mapped-probe.test:49793/mapped reached",
+    "http://escape-probe-one.example/escape failed",
+    "http://escape-probe-two.example:8080/escape failed"
+  ],
+  "loopbackServerLog": [
+    {
+      "host": "mapped-probe.test:49793",
+      "path": "/"
+    },
+    {
+      "host": "mapped-probe.test:49793",
+      "path": "/mapped"
+    },
+    {
+      "host": "mapped-probe.test:49793",
+      "path": "/favicon.ico"
+    }
+  ],
+  "resolverEventsForEscapeNames": [],
+  "resolverEventsForTheSentinelAsAHostName": [],
+  "resolverEventsInAll": 4,
+  "resolverHostsInAll": [
+    "",
+    "http://127.0.0.1:49793"
+  ]
+}

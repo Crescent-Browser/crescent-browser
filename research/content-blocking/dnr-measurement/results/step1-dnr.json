@@ -1,0 +1,1563 @@
+{
+ "build": {
+  "protocolVersion": "1.3",
+  "product": "Chrome/160.0.8171.0",
+  "revision": "@96c4a2734b92dc38701c139d3e5a720c44528e91",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.0.0 Safari/537.36",
+  "jsVersion": "16.0.85"
+ },
+ "fixture": {
+  "control": {
+   "name": "control",
+   "extensions": [],
+   "fixture": {
+    "script-ads": {
+     "url": "http://ads.test/ad.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "image-ads": {
+     "url": "http://ads.test/banner.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "frame-ads": {
+     "url": "http://ads.test/frame.html",
+     "kind": "frame",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "fetch-tracker": {
+     "url": "http://tracker.test/collect",
+     "kind": "fetch",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "beacon-tracker": {
+     "url": "http://tracker.test/beacon",
+     "kind": "beacon",
+     "page": "sent",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "css-ads": {
+     "url": "http://ads.test/style.css",
+     "kind": "css",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "allow-exception": {
+     "url": "http://ads.test/allowed/ok.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "first-party": {
+     "url": "http://page.test/third-only.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "third-party": {
+     "url": "http://cdn.test/third-only.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "initiator-yes": {
+     "url": "http://cdn.test/from-page.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "dynamic": {
+     "url": "http://cdn.test/dynamic.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "session": {
+     "url": "http://cdn.test/session.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "regex": {
+     "url": "http://cdn.test/re-12345.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-script": {
+     "url": "http://cdn.test/lib.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-image": {
+     "url": "http://cdn.test/logo.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    }
+   },
+   "real": {
+    "real-1": {
+     "url": "http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-2": {
+     "url": "http://securepubads.g.doubleclick.net/tag/js/gpt.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-3": {
+     "url": "http://googleads.g.doubleclick.net/pagead/viewthroughconversion/1/?x=1",
+     "kind": "image",
+     "page": "error",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-4": {
+     "url": "http://www.google-analytics.com/analytics.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_SSL_PROTOCOL_ERROR",
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-5": {
+     "url": "http://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-6": {
+     "url": "http://connect.facebook.net/en_US/fbevents.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_SSL_PROTOCOL_ERROR",
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-7": {
+     "url": "http://sb.scorecardresearch.com/beacon.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-8": {
+     "url": "http://cdn.taboola.com/libtrc/test/loader.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-9": {
+     "url": "http://widgets.outbrain.com/outbrain.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-10": {
+     "url": "http://static.criteo.net/js/ld/ld.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-11": {
+     "url": "http://pixel.quantserve.com/pixel/p-test.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-12": {
+     "url": "http://c.amazon-adsystem.com/aax2/apstag.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-13": {
+     "url": "http://cdn.adnxs.com/ast/ast.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-14": {
+     "url": "http://bat.bing.com/action/0?ti=1",
+     "kind": "fetch",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_SSL_PROTOCOL_ERROR",
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-15": {
+     "url": "http://ads.pubmatic.com/AdServer/js/showad.js",
+     "kind": "frame",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "real-16": {
+     "url": "http://static.hotjar.com/c/hotjar-1.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-script": {
+     "url": "http://cdn.example.test/lib.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-image": {
+     "url": "http://img.example.test/photo.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-fetch": {
+     "url": "http://api.example.test/data",
+     "kind": "fetch",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-own-script": {
+     "url": "http://page.test/app.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    }
+   },
+   "netlog": {
+    "hosts": {
+     "accounts.google.com": {
+      "requests": 3,
+      "answered": 0,
+      "errors": {
+       "-20": 3
+      },
+      "paths": [
+       "/ListAccounts"
+      ]
+     },
+     "page.test": {
+      "requests": 6,
+      "answered": 6,
+      "errors": {},
+      "paths": [
+       "/test-fixture.html",
+       "/third-only.js",
+       "/favicon.ico",
+       "/test-real.html",
+       "/app.js"
+      ]
+     },
+     "ads.test": {
+      "requests": 5,
+      "answered": 5,
+      "errors": {},
+      "paths": [
+       "/ad.js",
+       "/style.css",
+       "/frame.html",
+       "/allowed/ok.js",
+       "/banner.gif"
+      ]
+     },
+     "tracker.test": {
+      "requests": 2,
+      "answered": 2,
+      "errors": {},
+      "paths": [
+       "/collect",
+       "/beacon"
+      ]
+     },
+     "cdn.test": {
+      "requests": 7,
+      "answered": 7,
+      "errors": {},
+      "paths": [
+       "/third-only.js",
+       "/from-page.js",
+       "/dynamic.js",
+       "/session.js",
+       "/re-12345.js",
+       "/lib.js",
+       "/logo.gif"
+      ]
+     },
+     "pagead2.googlesyndication.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/pagead/js/adsbygoogle.js"
+      ]
+     },
+     "securepubads.g.doubleclick.net": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/tag/js/gpt.js"
+      ]
+     },
+     "www.google-analytics.com": {
+      "requests": 1,
+      "answered": 0,
+      "errors": {
+       "-107": 1
+      },
+      "paths": [
+       "/analytics.js"
+      ]
+     },
+     "www.googletagmanager.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/gtm.js"
+      ]
+     },
+     "connect.facebook.net": {
+      "requests": 1,
+      "answered": 0,
+      "errors": {
+       "-107": 1
+      },
+      "paths": [
+       "/en_US/fbevents.js"
+      ]
+     },
+     "sb.scorecardresearch.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/beacon.js"
+      ]
+     },
+     "cdn.taboola.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/libtrc/test/loader.js"
+      ]
+     },
+     "widgets.outbrain.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/outbrain.js"
+      ]
+     },
+     "static.criteo.net": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/js/ld/ld.js"
+      ]
+     },
+     "c.amazon-adsystem.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/aax2/apstag.js"
+      ]
+     },
+     "cdn.adnxs.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/ast/ast.js"
+      ]
+     },
+     "bat.bing.com": {
+      "requests": 1,
+      "answered": 0,
+      "errors": {
+       "-107": 1
+      },
+      "paths": [
+       "/action/0"
+      ]
+     },
+     "static.hotjar.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/c/hotjar-1.js"
+      ]
+     },
+     "cdn.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/lib.js"
+      ]
+     },
+     "api.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/data"
+      ]
+     },
+     "googleads.g.doubleclick.net": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/pagead/viewthroughconversion/1"
+      ]
+     },
+     "pixel.quantserve.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/pixel/p-test.gif"
+      ]
+     },
+     "img.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/photo.gif"
+      ]
+     },
+     "ads.pubmatic.com": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/AdServer/js/showad.js"
+      ]
+     }
+    },
+    "resolvedOutside": [],
+    "outsideAddresses": {
+     "[2001:4860:4860::8888]:443": {
+      "UDP_CONNECT": 4
+     }
+    }
+   }
+  },
+  "loaded": {
+   "name": "fixture",
+   "extensions": [
+    {
+     "id": "ddeibieghmpadhnlhaiabkfpbimojenl",
+     "loadMs": 162,
+     "how": "CDP Extensions.loadUnpacked",
+     "state": {
+      "enabled": [
+       "fixture"
+      ],
+      "available": 329994
+     },
+     "dynamicRules": 0,
+     "sessionRules": 0,
+     "testMatch": [
+      {
+       "ruleId": 1,
+       "rulesetId": "fixture"
+      }
+     ]
+    }
+   ],
+   "fixture": {
+    "script-ads": {
+     "url": "http://ads.test/ad.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "image-ads": {
+     "url": "http://ads.test/banner.gif",
+     "kind": "image",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "frame-ads": {
+     "url": "http://ads.test/frame.html",
+     "kind": "frame",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "fetch-tracker": {
+     "url": "http://tracker.test/collect",
+     "kind": "fetch",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "beacon-tracker": {
+     "url": "http://tracker.test/beacon",
+     "kind": "beacon",
+     "page": "sent",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "css-ads": {
+     "url": "http://ads.test/style.css",
+     "kind": "css",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "allow-exception": {
+     "url": "http://ads.test/allowed/ok.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "first-party": {
+     "url": "http://page.test/third-only.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "third-party": {
+     "url": "http://cdn.test/third-only.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "initiator-yes": {
+     "url": "http://cdn.test/from-page.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "dynamic": {
+     "url": "http://cdn.test/dynamic.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "session": {
+     "url": "http://cdn.test/session.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "regex": {
+     "url": "http://cdn.test/re-12345.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "control-script": {
+     "url": "http://cdn.test/lib.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-image": {
+     "url": "http://cdn.test/logo.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    }
+   },
+   "netlog": {
+    "hosts": {
+     "accounts.google.com": {
+      "requests": 3,
+      "answered": 0,
+      "errors": {
+       "-20": 3
+      },
+      "paths": [
+       "/ListAccounts"
+      ]
+     },
+     "page.test": {
+      "requests": 3,
+      "answered": 3,
+      "errors": {},
+      "paths": [
+       "/test-fixture.html",
+       "/third-only.js",
+       "/favicon.ico"
+      ]
+     },
+     "ads.test": {
+      "requests": 2,
+      "answered": 2,
+      "errors": {},
+      "paths": [
+       "/style.css",
+       "/allowed/ok.js"
+      ]
+     },
+     "cdn.test": {
+      "requests": 2,
+      "answered": 2,
+      "errors": {},
+      "paths": [
+       "/lib.js",
+       "/logo.gif"
+      ]
+     }
+    },
+    "resolvedOutside": [],
+    "outsideAddresses": {
+     "[2001:4860:4860::8888]:443": {
+      "UDP_CONNECT": 3
+     }
+    }
+   }
+  }
+ },
+ "ubol": {
+  "unpackedCdp": {
+   "name": "ubol",
+   "extensions": [
+    {
+     "id": "bmpncnliklonmdoiibnkelamgdjgipck",
+     "loadMs": 534,
+     "how": "CDP Extensions.loadUnpacked",
+     "state": {
+      "enabled": [
+       "ublock-filters",
+       "easylist",
+       "easyprivacy",
+       "pgl",
+       "ublock-badware",
+       "urlhaus-full"
+      ],
+      "available": 310911
+     },
+     "dynamicRules": 182,
+     "sessionRules": 767
+    }
+   ],
+   "real": {
+    "real-1": {
+     "url": "http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/googlesyndication_adsbygoogle.js"
+    },
+    "real-2": {
+     "url": "http://securepubads.g.doubleclick.net/tag/js/gpt.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/googletagservices_gpt.js"
+    },
+    "real-3": {
+     "url": "http://googleads.g.doubleclick.net/pagead/viewthroughconversion/1/?x=1",
+     "kind": "image",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-4": {
+     "url": "http://www.google-analytics.com/analytics.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js"
+    },
+    "real-5": {
+     "url": "http://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js"
+    },
+    "real-6": {
+     "url": "http://connect.facebook.net/en_US/fbevents.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-7": {
+     "url": "http://sb.scorecardresearch.com/beacon.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/scorecardresearch_beacon.js"
+    },
+    "real-8": {
+     "url": "http://cdn.taboola.com/libtrc/test/loader.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-9": {
+     "url": "http://widgets.outbrain.com/outbrain.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/outbrain-widget.js"
+    },
+    "real-10": {
+     "url": "http://static.criteo.net/js/ld/ld.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-11": {
+     "url": "http://pixel.quantserve.com/pixel/p-test.gif",
+     "kind": "image",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-12": {
+     "url": "http://c.amazon-adsystem.com/aax2/apstag.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/amazon_apstag.js"
+    },
+    "real-13": {
+     "url": "http://cdn.adnxs.com/ast/ast.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-14": {
+     "url": "http://bat.bing.com/action/0?ti=1",
+     "kind": "fetch",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-15": {
+     "url": "http://ads.pubmatic.com/AdServer/js/showad.js",
+     "kind": "frame",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-16": {
+     "url": "http://static.hotjar.com/c/hotjar-1.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "control-script": {
+     "url": "http://cdn.example.test/lib.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-image": {
+     "url": "http://img.example.test/photo.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-fetch": {
+     "url": "http://api.example.test/data",
+     "kind": "fetch",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-own-script": {
+     "url": "http://page.test/app.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    }
+   },
+   "netlog": {
+    "hosts": {
+     "accounts.google.com": {
+      "requests": 3,
+      "answered": 0,
+      "errors": {
+       "-20": 3
+      },
+      "paths": [
+       "/ListAccounts"
+      ]
+     },
+     "page.test": {
+      "requests": 3,
+      "answered": 3,
+      "errors": {},
+      "paths": [
+       "/test-real.html",
+       "/app.js",
+       "/favicon.ico"
+      ]
+     },
+     "cdn.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/lib.js"
+      ]
+     },
+     "api.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/data"
+      ]
+     },
+     "img.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/photo.gif"
+      ]
+     }
+    },
+    "resolvedOutside": [],
+    "outsideAddresses": {
+     "[2001:4860:4860::8888]:443": {
+      "UDP_CONNECT": 5
+     }
+    }
+   }
+  },
+  "commandLine": {
+   "name": "ubol-switch",
+   "extensions": [],
+   "switchTargetSeen": true,
+   "real": {
+    "real-1": {
+     "url": "http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/googlesyndication_adsbygoogle.js"
+    },
+    "real-2": {
+     "url": "http://securepubads.g.doubleclick.net/tag/js/gpt.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/googletagservices_gpt.js"
+    },
+    "real-3": {
+     "url": "http://googleads.g.doubleclick.net/pagead/viewthroughconversion/1/?x=1",
+     "kind": "image",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-4": {
+     "url": "http://www.google-analytics.com/analytics.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js"
+    },
+    "real-5": {
+     "url": "http://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js"
+    },
+    "real-6": {
+     "url": "http://connect.facebook.net/en_US/fbevents.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-7": {
+     "url": "http://sb.scorecardresearch.com/beacon.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/scorecardresearch_beacon.js"
+    },
+    "real-8": {
+     "url": "http://cdn.taboola.com/libtrc/test/loader.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-9": {
+     "url": "http://widgets.outbrain.com/outbrain.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/outbrain-widget.js"
+    },
+    "real-10": {
+     "url": "http://static.criteo.net/js/ld/ld.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-11": {
+     "url": "http://pixel.quantserve.com/pixel/p-test.gif",
+     "kind": "image",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-12": {
+     "url": "http://c.amazon-adsystem.com/aax2/apstag.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": "chrome-extension://<session id>/web_accessible_resources/amazon_apstag.js"
+    },
+    "real-13": {
+     "url": "http://cdn.adnxs.com/ast/ast.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-14": {
+     "url": "http://bat.bing.com/action/0?ti=1",
+     "kind": "fetch",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-15": {
+     "url": "http://ads.pubmatic.com/AdServer/js/showad.js",
+     "kind": "frame",
+     "page": "loaded",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "real-16": {
+     "url": "http://static.hotjar.com/c/hotjar-1.js",
+     "kind": "script",
+     "page": "error",
+     "serverReached": false,
+     "networkError": "net::ERR_BLOCKED_BY_CLIENT",
+     "blockedByClient": true,
+     "redirectedToExtension": null
+    },
+    "control-script": {
+     "url": "http://cdn.example.test/lib.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-image": {
+     "url": "http://img.example.test/photo.gif",
+     "kind": "image",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-fetch": {
+     "url": "http://api.example.test/data",
+     "kind": "fetch",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    },
+    "control-own-script": {
+     "url": "http://page.test/app.js",
+     "kind": "script",
+     "page": "loaded",
+     "serverReached": true,
+     "networkError": null,
+     "blockedByClient": false,
+     "redirectedToExtension": null
+    }
+   },
+   "netlog": {
+    "hosts": {
+     "accounts.google.com": {
+      "requests": 2,
+      "answered": 0,
+      "errors": {
+       "-20": 2
+      },
+      "paths": [
+       "/ListAccounts"
+      ]
+     },
+     "page.test": {
+      "requests": 3,
+      "answered": 3,
+      "errors": {},
+      "paths": [
+       "/test-real.html",
+       "/app.js",
+       "/favicon.ico"
+      ]
+     },
+     "cdn.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/lib.js"
+      ]
+     },
+     "api.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/data"
+      ]
+     },
+     "img.example.test": {
+      "requests": 1,
+      "answered": 1,
+      "errors": {},
+      "paths": [
+       "/photo.gif"
+      ]
+     }
+    },
+    "resolvedOutside": [],
+    "outsideAddresses": {
+     "[2001:4860:4860::8888]:443": {
+      "UDP_CONNECT": 2
+     }
+    }
+   }
+  }
+ },
+ "verdict": {
+  "fixture": [
+   {
+    "id": "script-ads",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "image-ads",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "frame-ads",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "fetch-tracker",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "beacon-tracker",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "css-ads",
+    "expected": "allowed",
+    "observed": "allowed",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "allow-exception",
+    "expected": "allowed",
+    "observed": "allowed",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "first-party",
+    "expected": "allowed",
+    "observed": "allowed",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "third-party",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "initiator-yes",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "dynamic",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "session",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "regex",
+    "expected": "blocked",
+    "observed": "blocked",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "control-script",
+    "expected": "allowed",
+    "observed": "allowed",
+    "pass": true,
+    "reachedWithoutExtension": true
+   },
+   {
+    "id": "control-image",
+    "expected": "allowed",
+    "observed": "allowed",
+    "pass": true,
+    "reachedWithoutExtension": true
+   }
+  ],
+  "ubol_unpackedCdp": {
+   "adsAndTrackers": {
+    "total": 16,
+    "blocked": 9,
+    "redirectedToStub": 7,
+    "reachedWithBlocker": 0,
+    "reachedWithoutBlocker": 13,
+    "stubs": [
+     {
+      "url": "http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/googlesyndication_adsbygoogle.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://securepubads.g.doubleclick.net/tag/js/gpt.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/googletagservices_gpt.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://www.google-analytics.com/analytics.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+      "to": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://sb.scorecardresearch.com/beacon.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/scorecardresearch_beacon.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://widgets.outbrain.com/outbrain.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/outbrain-widget.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://c.amazon-adsystem.com/aax2/apstag.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/amazon_apstag.js",
+      "page": "loaded"
+     }
+    ],
+    "notStopped": [],
+    "controlOnly": [
+     {
+      "url": "http://www.google-analytics.com/analytics.js",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     },
+     {
+      "url": "http://connect.facebook.net/en_US/fbevents.js",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     },
+     {
+      "url": "http://bat.bing.com/action/0?ti=1",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     }
+    ]
+   },
+   "controls": {
+    "total": 4,
+    "blocked": 0,
+    "redirectedToStub": 0,
+    "reachedWithBlocker": 4,
+    "reachedWithoutBlocker": 4,
+    "stubs": [],
+    "notStopped": [
+     {
+      "url": "http://cdn.example.test/lib.js",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://img.example.test/photo.gif",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://api.example.test/data",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://page.test/app.js",
+      "error": null,
+      "reached": true
+     }
+    ],
+    "controlOnly": []
+   }
+  },
+  "ubol_commandLine": {
+   "adsAndTrackers": {
+    "total": 16,
+    "blocked": 9,
+    "redirectedToStub": 7,
+    "reachedWithBlocker": 0,
+    "reachedWithoutBlocker": 13,
+    "stubs": [
+     {
+      "url": "http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/googlesyndication_adsbygoogle.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://securepubads.g.doubleclick.net/tag/js/gpt.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/googletagservices_gpt.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://www.google-analytics.com/analytics.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+      "to": "chrome-extension://<session id>/web_accessible_resources/google-analytics_analytics.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://sb.scorecardresearch.com/beacon.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/scorecardresearch_beacon.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://widgets.outbrain.com/outbrain.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/outbrain-widget.js",
+      "page": "loaded"
+     },
+     {
+      "url": "http://c.amazon-adsystem.com/aax2/apstag.js",
+      "to": "chrome-extension://<session id>/web_accessible_resources/amazon_apstag.js",
+      "page": "loaded"
+     }
+    ],
+    "notStopped": [],
+    "controlOnly": [
+     {
+      "url": "http://www.google-analytics.com/analytics.js",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     },
+     {
+      "url": "http://connect.facebook.net/en_US/fbevents.js",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     },
+     {
+      "url": "http://bat.bing.com/action/0?ti=1",
+      "error": "net::ERR_SSL_PROTOCOL_ERROR"
+     }
+    ]
+   },
+   "controls": {
+    "total": 4,
+    "blocked": 0,
+    "redirectedToStub": 0,
+    "reachedWithBlocker": 4,
+    "reachedWithoutBlocker": 4,
+    "stubs": [],
+    "notStopped": [
+     {
+      "url": "http://cdn.example.test/lib.js",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://img.example.test/photo.gif",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://api.example.test/data",
+      "error": null,
+      "reached": true
+     },
+     {
+      "url": "http://page.test/app.js",
+      "error": null,
+      "reached": true
+     }
+    ],
+    "controlOnly": []
+   }
+  }
+ }
+}

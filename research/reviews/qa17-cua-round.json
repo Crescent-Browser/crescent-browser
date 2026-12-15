@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "build": "build/qa-parity-17 (commit 301b7da), installed as ~/Applications/Crescent QA (org.crescent.browser.qa)",
+  "date": "2026-11-12",
+  "method": "Owner-approved foreground CUA session on a synthetic temporary Profile (/private/tmp/crescent-qa17-cua); default browser kept as the owner's existing choice; owner-authorized Downloads access prompt accepted.",
+  "passed": [
+    "First run (welcome variant): 'Set Crescent as your default browser', 'Start Crescent'; menu tooltip 'Search with Crescent'; NTP 'Customize Crescent'",
+    "No macOS notification prompt at launch; the notification service started only when a site-granted notification was displayed (CrescentMacNotificationsUsed set at that moment)",
+    "Cmd+T centred command bar; typed URL + Enter opens a new foreground tab",
+    "Cmd+L prefilled and selected; Enter navigates the current tab in place",
+    "Shift+Cmd+C copies the clean URL; top-right 'Copied Current URL' toast; Share opens the sharing bubble",
+    "Shift+Cmd+E and Ctrl+Shift+= open a blank right pane with the bar over it; Enter loads in that pane; Esc removes the untouched pane",
+    "Ctrl+Shift+[ / Ctrl+Shift+2 move pane focus; Ctrl+Shift+- closes only the focused pane and dissolves the split",
+    "Cmd+D pin then unpin",
+    "Ctrl+1 / Ctrl+2 and Opt+Cmd+Left/Right switch Spaces; Opt+Cmd+Up/Down switch tabs in a Space",
+    "Cmd+E opens Extensions; Shift+Cmd+2 captures a screenshot to the clipboard",
+    "Ctrl+Cmd+N opens a new window with the bar; Shift+Cmd+W closes it",
+    "Cmd+S hides/shows the sidebar; Shift+Cmd+K clears Today",
+    "Settings > Shortcuts lists 68 commands including the new bar, Space and split commands",
+    "Command bar 'Switch to Tab' row labels another Space and switches Space + tab on Enter",
+    "Shift+Cmd+E on a pinned tab opens the plain bar without splitting the pin",
+    "Quit via menu: Profile exit_type Normal"
+  ],
+  "findings": [
+    {"id": "QA17-1", "severity": "high", "summary": "Google Lens/Image Search 'Ask' chip appears in the toolbar on pages; opening it says page title, URL and content are sent to the server. AI/visual-search entry point outside owner scope and a privacy concern.", "fix": "Disable Lens overlay features and the page-action chip for Crescent."},
+    {"id": "QA17-2", "severity": "medium", "summary": "Empty command bar shows Google trending searches fetched from the network (remote zero-suggest) instead of local tabs/pins; also sends a request on every open.", "fix": "Drop remote ZeroSuggest from the bar (keep local history zero-suggest)."},
+    {"id": "QA17-3", "severity": "medium", "summary": "Chromium first-run welcome page and logo still shown (Chromium logo, 'The browser that gets more done'); default-browser toggle is on by default and triggers the macOS default-browser dialog on Start.", "fix": "Replace with Crescent onboarding (in progress); default-browser choice must be explicit."},
+    {"id": "QA17-4", "severity": "medium", "summary": "macOS asks for Downloads folder access at first launch before any download.", "fix": "Avoid touching ~/Downloads until a download is saved; ad-hoc signing also re-prompts per build."},
+    {"id": "QA17-5", "severity": "low", "summary": "'Google API keys are missing. Some functionality of Crescent will be disabled.' infobar on first window.", "fix": "Suppress the missing-keys infobar for Crescent."},
+    {"id": "QA17-6", "severity": "low", "summary": "'Continue where you left off' session-restore promo infobar persists across tabs.", "fix": "Suppress or move into onboarding/settings."},
+    {"id": "QA17-7", "severity": "low", "summary": "Empty bar suggests 'Switch to Tab' for blank New Tab tabs.", "fix": "Exclude untouched new-tab pages from switch suggestions."},
+    {"id": "QA17-8", "severity": "info", "summary": "Shift+Cmd+2 captures the visible page rather than an Arc-style region selection; Share uses Chromium's sharing bubble rather than the macOS share sheet.", "fix": "Later parity work."},
+    {"id": "QA17-9", "severity": "info", "summary": "Dev-build DCHECK crash reports from automated CDP runs (Profile::CreateProfile blocking call after last window closed) surfaced macOS crash dialogs during QA; upstream issue, DCHECK-only.", "fix": "Avoid that CDP path in tests or guard the blocking call."}
+  ],
+  "notVerified": [
+    "One-time macOS notification authorization prompt itself (this bundle identity already had a stored decision from earlier QA)",
+    "Command bar keyboard focus when typing through per-window foreground input (desktop-level input was used, matching real keyboards)"
+  ]
+}

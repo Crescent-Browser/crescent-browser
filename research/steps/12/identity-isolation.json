@@ -1,0 +1,7 @@
+{
+  "pass": true,
+  "stableIds": true,
+  "otherProfileUnchanged": true,
+  "cancelLeftHomeUnchanged": true,
+  "cancellationReceipt": "qa-cancel.json"
+}

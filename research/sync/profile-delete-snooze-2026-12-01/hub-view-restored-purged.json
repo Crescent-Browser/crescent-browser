@@ -1,0 +1,61 @@
+{
+ "what": "The Hub after the phone purged Personal and the Profile folder was restored with its old id: the browser gave it a new id and created it again",
+ "nodes": [
+  [
+   "space",
+   "Home",
+   "under",
+   "222222222222",
+   "id",
+   "11111111\u202600000001"
+  ],
+  [
+   "space",
+   "Reading",
+   "under",
+   "222222222222",
+   "id",
+   "11111111\u202600000002"
+  ],
+  [
+   "profile",
+   "Work",
+   "under",
+   "root",
+   "id",
+   "22222222\u202622222222"
+  ],
+  [
+   "space",
+   "Home",
+   "under",
+   "222222222222",
+   "id",
+   "22222222\u202600000001"
+  ],
+  [
+   "profile",
+   "Personal",
+   "under",
+   "root",
+   "id",
+   "ee400c14\u20264dc6c388"
+  ],
+  [
+   "space",
+   "Home again",
+   "under",
+   "dd184dc6c388",
+   "id",
+   "ee400c14\u202600000001"
+  ],
+  [
+   "space",
+   "Second",
+   "under",
+   "dd184dc6c388",
+   "id",
+   "ee400c14\u202600000002"
+  ]
+ ]
+}

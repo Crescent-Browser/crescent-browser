@@ -1,0 +1,23 @@
+{
+  "pass": true,
+  "app": "<repo>/build/qa/Crescent Browser.app/Contents/MacOS/Crescent Browser",
+  "dataDirectory": "<repo>/.cache/chromium-profiles-4PJHKv",
+  "results": [
+    {
+      "case": "first-default",
+      "pass": true,
+      "profile": "Default"
+    },
+    {
+      "case": "second-profile",
+      "pass": true,
+      "profile": "Profile 1"
+    },
+    {
+      "case": "reopened-default",
+      "pass": true,
+      "profile": "Default"
+    }
+  ],
+  "date": "2026-11-10T15:31:06.785Z"
+}

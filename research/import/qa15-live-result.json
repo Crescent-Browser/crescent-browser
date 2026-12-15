@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "qaBundle": "org.crescent.browser.qa.import15",
+  "fullRequestedMilestoneComplete": false,
+  "reviewedCommits": [
+    "40a7268",
+    "58fc608",
+    "7cbbeb4",
+    "a8fde13",
+    "da31ecf"
+  ],
+  "review": "research/reviews/import-40a7268-review.json",
+  "automated": {
+    "readerConverterCases": 26,
+    "chromeBuild": "passed",
+    "gnHeaderDependencies": "passed",
+    "signing": "local ad-hoc, strict verification passed; not notarized"
+  },
+  "nativeChecks": [
+    {
+      "name": "Origin Preferences write failure reports Saving import data failed and does not publish destination",
+      "pass": true,
+      "build": "QA14",
+      "method": "Replaced only the disposable origin Preferences file with an empty directory for the attempted write, then restored it."
+    },
+    {
+      "name": "Normal import saves two isolated Profiles with verified journal, library, bookmarks and Local State",
+      "pass": true,
+      "build": "QA15"
+    },
+    {
+      "name": "Reopening an existing two-pane split restores saved left focus (example.org)",
+      "pass": true
+    },
+    {
+      "name": "Removing Research folder unpins its open child in both windows of the exact same Profile",
+      "pass": true
+    },
+    {
+      "name": "After orderly shutdown removed nodes remain tombstoned; split has exactly two original native pin identities",
+      "pass": true,
+      "evidence": "research/import/qa15-startup-persistence.json"
+    },
+    {
+      "name": "Synthetic source hashes remain unchanged",
+      "pass": true
+    },
+    {
+      "name": "Native Google Translate uninstall/reinstall rearms installing before permission approval, finishes installed and stays Off",
+      "pass": true,
+      "evidence": "research/import/qa15-extension-reinstall-persistence.json"
+    },
+    {
+      "name": "Reinstalled Google Translate remains Off after normal quit/restart",
+      "pass": true
+    }
+  ],
+  "screenshots": [
+    "research/import/qa14-save-failure.png",
+    "research/import/qa15-import-saved.png",
+    "research/import/qa15-existing-split-left-focus.png",
+    "research/import/qa15-first-window-unpinned.png",
+    "research/import/qa15-second-window-unpinned.png",
+    "research/import/qa15-extension-reinstalled.png",
+    "research/import/qa15-reinstall-restart-disabled.png"
+  ],
+  "testCorrections": [
+    "Initial QA14 launch omitted the existing test mock-keychain flag and timed out at bookmark loading; subsequent QA used the standard mock-keychain setup.",
+    "QA14 caught a DCHECK in the new visibility/permanence ordering. Corrected to satisfy Chromium invariants; QA15 native publication and shutdown passed."
+  ],
+  "limits": [
+    "Native testing is macOS arm64 with disposable Profiles and mock keychain.",
+    "No first-activation extension event instrumentation or exhaustive installer/process crash injection.",
+    "Full import parity remains unfinished, including Dia native organization, Gecko bookmarks/containers and larger splits."
+  ],
+  "source": "Authored synthetic Arc fixture; previously approved disposable Store QA Profile. No personal browser Profile imported or modified."
+}

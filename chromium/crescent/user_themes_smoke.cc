@@ -1,0 +1,721 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// A person's own themes (issue #281, PR 2a), all with temporary folders:
+//   * the browser's startup reads <config folder>/themes after the shipped themes, and the catalog, the resolved tokens, config-status.json and the Settings
+//     line say what each folder gave;
+//   * [tokens] apply over the rules, never over a Space's texture, grain and glow, and never past a contrast rule;
+//   * a Profile or Space naming a theme this computer does not have draws the stored rules' theme and keeps what is stored, through the theme editor's saves
+//     and Undo;
+//   * the pickers list the five, then the person's own by name.
+// The built-in themes' own oracles are theme_files_smoke's.
+#include <iostream>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/at_exit.h"
+#include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/run_loop.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/test/task_environment.h"
+#include "base/test/test_timeouts.h"
+#include "base/values.h"
+#include "build/build_config.h"
+#include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/testing_pref_service.h"
+#include "crescent/config_service.h"
+#include "crescent/crescent_export.h"
+#include "crescent/look_history.h"
+#include "crescent/onboarding_spaces.h"
+#include "crescent/theme_files.h"
+#include "crescent/theme_mixer.h"
+#include "crescent/theme_test_support.h"
+#include "crescent/themes.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include <sys/stat.h>
+#endif
+
+namespace {
+
+using crescent::PrismColor;
+using crescent::PrismRGB;
+using crescent::Theme;
+using crescent::ThemeRef;
+using crescent::ThemeSettings;
+using crescent::ThemeTokens;
+namespace themecolor = crescent::themecolor;
+
+int checks = 0;
+int failures = 0;
+void Require(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    std::cerr << "FAIL " << what << "\n";
+  }
+}
+
+std::string Json(const base::DictValue& dict) {
+  std::string out;
+  base::JSONWriter::Write(dict, &out);
+  return out;
+}
+
+// A temporary config folder.
+struct Folder {
+  Folder() { Require(dir.CreateUniqueTempDir(), "temp dir"); }
+  base::FilePath Config() const { return dir.GetPath().AppendASCII("config"); }
+  base::FilePath Theme(const std::string& id) const { return Config().AppendASCII("themes").AppendASCII(id); }
+  void Write(const std::string& id, const std::string& text, const char* file = "crescent.toml") const {
+    base::CreateDirectory(Theme(id));
+    Require(base::WriteFile(Theme(id).AppendASCII(file), text), "write " + id);
+  }
+  base::ScopedTempDir dir;
+};
+
+// The themes of the main test: each of the cases a person can run into.
+void WriteThemes(const Folder& folder) {
+  // The manual's example: Afterglow with one new shade.
+  folder.Write("harbor",
+               "name = \"Harbor\"\nbase = \"afterglow\"\n\n[shades.storm]\nname = \"Storm\"\nprimary = \"#5F7894\"\nsecondary = \"#2B3A4C\"\n"
+               "accent = \"#5B8FD6\"\n");
+  folder.Write("night",
+               "name = \"night shift\"\nsummary = \"Meridian after dark\"\nrules = \"meridian\"\nshade_label = \"Lamp\"\n"
+               "[shades.lamp]\nname = \"Lamp\"\nprimary = \"#5F7894\"\naccent = \"#FFB547\"\n"
+               "[tokens]\ncontent_radius = 6\n[tokens.dark]\naccent = \"#112233\"\nframe = \"#101822\"\n");
+  // A chain: harbor-two → harbor → afterglow.
+  folder.Write("harbor-two", "name = \"Harbor Two\"\nbase = \"harbor\"\ndefault_shade = \"storm\"\ngrain = 10\n");
+  folder.Write("broken", "name = \"Broken\"\nrules = \"lumen\"\n[shades.a\n");
+  folder.Write("afterglow", "name = \"Mine\"\nrules = \"lumen\"\n[shades.a]\nprimary = \"#102030\"\n");
+  folder.Write("Bad Name", "name = \"x\"\nrules = \"lumen\"\n");
+  // Eclipse rules with a shade called pixel: Pixel's surfaces belong to the shipped file alone.
+  folder.Write("dots", "name = \"Dots\"\nrules = \"eclipse\"\n[shades.pixel]\nname = \"Pixel\"\nprimary = \"#44F28A\"\n");
+  // A mistake that leaves the theme usable.
+  folder.Write("smudge",
+               "name = \"Smudge\"\nrules = \"lumen\"\n[shades.good]\nprimary = \"#0A72E8\"\n[shades.bad]\nprimary = \"blue\"\n"
+               "[tokens]\nsidebar_fill = \"facets\"\nnonsense = 1\n");
+  folder.Write("palette-only", "accent = \"#102030\"\n", "colors.toml");
+}
+
+const crescent::config::ThemeStatus* StatusOf(const std::vector<crescent::config::ThemeStatus>& statuses, const std::string& id, bool user) {
+  for (const auto& status : statuses)
+    if (status.id == id && status.user == user) return &status;
+  return nullptr;
+}
+
+ThemeRef Ref(const std::string& id) {
+  const crescent::UserTheme* own = crescent::FindUserTheme(id);
+  Require(own != nullptr, id + " is loaded");
+  return own ? own->Ref() : ThemeRef(Theme::kPrism);
+}
+
+ThemeTokens Resolve(const ThemeRef& theme, bool dark, const std::string& preset = std::string()) {
+  ThemeSettings s = crescent::DefaultThemeSettings(theme);
+  s.preset = preset;
+  s.chosen_scheme = dark ? crescent::ThemeScheme::kDark : crescent::ThemeScheme::kLight;
+  return crescent::ResolveTheme(s, dark);
+}
+
+std::vector<std::string> ShadeIds(const ThemeRef& theme) {
+  std::vector<std::string> ids;
+  for (const auto& preset : crescent::ThemePresets(theme)) ids.push_back(preset.id);
+  return ids;
+}
+
+void Catalog() {
+  std::vector<std::string> loaded;
+  for (const auto& theme : crescent::UserThemes()) loaded.push_back(theme.id);
+  Require(loaded == std::vector<std::string>{"dots", "harbor", "harbor-two", "night", "smudge"}, "the themes that loaded, and no others");
+
+  const ThemeRef harbor = Ref("harbor");
+  Require(harbor.rules == Theme::kAfterglow && !harbor.built_in() && harbor.name == "Harbor", "Harbor runs on Afterglow's rules");
+  Require(crescent::ThemeName(harbor) == u"Harbor" && crescent::ThemeSummary(harbor).empty(), "its own name; a summary is not inherited");
+  Require(crescent::ThemePresetLabel(harbor) == u"Space colour", "the base's picker label");
+  Require(ShadeIds(harbor) == std::vector<std::string>{"sage", "dusk", "tide", "rose", "graphite", "aurora", "storm"}, "the base's shades, then its own");
+  Require(crescent::DefaultThemePreset(harbor).id == "sage", "the first shade is the default");
+  const ThemeTokens storm = Resolve(harbor, true, "storm");
+  Require(storm.theme == Theme::kAfterglow && storm.toolbar_style == crescent::ToolbarStyle::kHidden && storm.accent != Resolve(Theme::kAfterglow, true, "sage").accent,
+          "Storm is drawn by Afterglow's rules");
+  for (const char* shade : {"sage", "dusk", "tide"}) {
+    for (bool dark : {false, true}) {
+      const ThemeTokens own = Resolve(harbor, dark, shade), built_in = Resolve(Theme::kAfterglow, dark, shade);
+      Require(own.sidebar_top == built_in.sidebar_top && own.accent == built_in.accent && own.text == built_in.text && own.panel == built_in.panel,
+              std::string("an inherited shade looks as the base's: ") + shade);
+    }
+  }
+
+  const ThemeRef two = Ref("harbor-two");
+  Require(two.rules == Theme::kAfterglow && ShadeIds(two) == ShadeIds(harbor), "a chain of two inherits both");
+  Require(crescent::DefaultThemePreset(two).id == "storm" && crescent::DefaultThemeSettings(two).grain() == 10 && crescent::DefaultThemeSettings(two).glow() == 35,
+          "its own default shade and grain, the shipped glow");
+  Require(Resolve(two, true).accent == Resolve(harbor, true, "storm").accent, "nothing chosen draws the default shade");
+  Require(Resolve(two, true, "gone").accent == Resolve(two, true).accent, "so does a shade that is not there");
+
+  const ThemeRef night = Ref("night");
+  const ThemeTokens dark = Resolve(night, true), light = Resolve(night, false);
+  Require(dark.accent == 0xFF112233u && dark.frame == 0xFF101822u, "[tokens.dark] sets the dark window's colours");
+  Require(light.accent != 0xFF112233u, "and leaves the light window alone");
+  Require(light.frame != 0xFF101822u, "no dark frame in the light window");
+  Require(dark.content_radius == 6 && light.content_radius == 6, "[tokens] applies to both");
+  Require(crescent::ThemePresetLabel(night) == u"Lamp" && crescent::ThemeSummary(night) == u"Meridian after dark", "its label and summary");
+
+  const ThemeRef dots = Ref("dots");
+  const ThemeTokens own_pixel = Resolve(dots, true, "pixel"), shipped_pixel = Resolve(Theme::kEclipse, true, "pixel");
+  Require(shipped_pixel.sidebar_top == 0xFF141621u, "the shipped Pixel shade has its surfaces");
+  Require(own_pixel.sidebar_top == 0xFF000000u && own_pixel.frame == 0xFF000000u && own_pixel.accent == shipped_pixel.accent,
+          "a theme of one's own with a pixel shade is plain Eclipse in that colour");
+
+  const ThemeRef smudge = Ref("smudge");
+  Require(ShadeIds(smudge) == std::vector<std::string>{"good"}, "the bad shade is left out");
+  Require(Resolve(smudge, true).sidebar_fill == Resolve(Theme::kLumen, true, "blue").sidebar_fill, "a refused token changes nothing");
+
+  Require(crescent::ThemePresets(Theme::kAfterglow).size() == 6 && crescent::ThemeName(Theme::kAfterglow) == u"Afterglow",
+          "a folder with a built-in name changes nothing");
+}
+
+void Statuses(const std::vector<crescent::config::ThemeStatus>& statuses) {
+  auto error = [&](const std::string& id) {
+    const auto* status = StatusOf(statuses, id, true);
+    Require(status != nullptr, id + " has a status");
+    return status ? status->error : std::string();
+  };
+  for (const char* id : {"harbor", "harbor-two", "night", "dots", "smudge"}) Require(error(id).empty(), std::string(id) + " loaded: " + error(id));
+  Require(error("broken").rfind("line 3: ", 0) == 0, "a file that does not parse, with its line: " + error("broken"));
+  Require(error("afterglow").find("copy the folder under a new name") != std::string::npos, "a reserved name: " + error("afterglow"));
+  Require(!error("Bad Name").empty(), "a name that is no id");
+  Require(error("palette-only") == "its colors.toml has no background colour", "colours without a background: " + error("palette-only"));
+  const auto* two = StatusOf(statuses, "harbor-two", true);
+  Require(two && two->base == std::vector<std::string>{"harbor", "afterglow"}, "the base chain, nearest first");
+  const auto* smudge = StatusOf(statuses, "smudge", true);
+  Require(smudge && smudge->warnings.size() >= 3, "the shade and both tokens are warned about");
+  const auto* harbor = StatusOf(statuses, "harbor", true);
+  Require(harbor && harbor->warnings.empty() && harbor->base == std::vector<std::string>{"afterglow"}, "Harbor is clean");
+}
+
+void Pickers() {
+  std::vector<std::string> ids;
+  for (const ThemeRef& theme : crescent::ThemesInPickerOrder()) ids.push_back(theme.id);
+  Require(ids == std::vector<std::string>{"prism", "afterglow", "lumen", "eclipse", "meridian", "dots", "harbor", "harbor-two", "night", "smudge"},
+          "the five, then the person's own by name, ignoring case");
+  std::vector<std::u16string> names;
+  size_t built_in = 0, own = 0;
+  for (const auto& swatch : crescent::ThemeSwatches()) {
+    if (swatch.theme.built_in()) {
+      Require(own == 0, "built-in tiles come first");
+      ++built_in;
+    } else {
+      ++own;
+      names.push_back(swatch.name);
+    }
+  }
+  Require(built_in == 1 + 6 + 4 + 5 + 4, "one tile for Prism and one for each built-in shade");
+  Require(own == 1 + 7 + 7 + 1 + 1, "one for each shade of the person's themes");
+  Require(!names.empty() && names.front() == u"Dots · Pixel", "named theme and shade");
+}
+
+// A theme of one's own as the Profile's theme and a Space's look: stored, read back, painted, shuffled, exported.
+void Chosen() {
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterStringPref(crescent::kThemePref, "prism");
+  prefs.registry()->RegisterDictionaryPref(crescent::kThemeOptionsPref);
+  prefs.registry()->RegisterStringPref(crescent::kAppearanceModePref, "spectrum");
+  ThemeSettings s = crescent::DefaultThemeSettings(Ref("harbor"));
+  s.preset = "storm";
+  Require(crescent::WriteThemeSettings(&prefs, s), "written");
+  Require(prefs.GetString(crescent::kThemePref) == "harbor", "the pref holds the folder name");
+  const auto* stored = prefs.GetDict(crescent::kThemeOptionsPref).FindDict("harbor");
+  Require(stored && stored->FindString("rules") && *stored->FindString("rules") == "afterglow" && stored->FindString("name") &&
+              *stored->FindString("name") == "Harbor",
+          "with its rules and name");
+  // What the theme-changed hook is given (theme_apply.cc ThemeShownForHooks).
+  Require(crescent::ReadThemeSettings(&prefs).theme.id == "harbor", "the id the hook gets");
+
+  base::DictValue space;
+  space.Set("look", crescent::SpaceLookDict(s));
+  const auto look = crescent::SpaceLookSettings(space, crescent::AppearanceMode::kSpectrum);
+  Require(look && look->theme.id == "harbor" && look->preset == "storm" && look->theme.rules == Theme::kAfterglow, "a Space's look round-trips");
+
+  // Two themes with the same colours still get their own seeds, so switching between them repaints.
+  const ThemeSettings harbor = crescent::DefaultThemeSettings(Ref("harbor"));
+  const ThemeSettings afterglow = crescent::DefaultThemeSettings(Theme::kAfterglow);
+  const uint32_t one = crescent::RegisterThemeSeed(afterglow), two = crescent::RegisterThemeSeed(harbor);
+  Require(one != two, "different seeds");
+  Require(crescent::ThemeSettingsForSeed(two) && crescent::ThemeSettingsForSeed(two)->theme.id == "harbor", "the seed gives the theme back");
+
+  // Shuffle stays on a theme of one's own unless its rules are Prism's.
+  for (uint64_t seed = 1; seed <= 20; ++seed) {
+    const ThemeSettings next = crescent::ShuffledLook(harbor, seed);
+    if (next.theme.id != "harbor") {
+      Require(false, "Shuffle keeps the theme");
+      break;
+    }
+  }
+
+  Require(!crescent::SpaceLookChoices(Ref("harbor")).empty(), "setup offers its shades");
+
+  const base::DictValue exported = crescent::ExportAppearance(&prefs);
+  Require(exported.FindString("theme") && *exported.FindString("theme") == "harbor" && exported.FindDict("options")->FindDict("harbor"), "exported");
+  TestingPrefServiceSimple other;
+  other.registry()->RegisterStringPref(crescent::kThemePref, "prism");
+  other.registry()->RegisterDictionaryPref(crescent::kThemeOptionsPref);
+  other.registry()->RegisterStringPref(crescent::kAppearanceModePref, "spectrum");
+  // On a computer without it.
+  const std::vector<crescent::UserTheme> kept(crescent::UserThemes().begin(), crescent::UserThemes().end());
+  crescent::SetUserThemes({});
+  Require(crescent::ImportAppearance(&other, exported), "imported where the theme is missing");
+  Require(other.GetString(crescent::kThemePref) == "harbor" && crescent::ReadTheme(&other).rules == Theme::kAfterglow &&
+              crescent::ReadThemeSettings(&other).preset == "storm",
+          "and remembered");
+  crescent::SetUserThemes(kept);
+}
+
+// A Profile and a Space naming themes this computer does not have.
+void Missing() {
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterStringPref(crescent::kThemePref, "lighthouse");
+  base::DictValue lighthouse;
+  lighthouse.Set("rules", "meridian");
+  lighthouse.Set("name", "Lighthouse");
+  lighthouse.Set("preset", "beam");
+  lighthouse.Set("grain", 40);
+  lighthouse.Set("later", "kept");
+  base::DictValue options;
+  options.Set("lighthouse", lighthouse.Clone());
+  prefs.registry()->RegisterDictionaryPref(crescent::kThemeOptionsPref, std::move(options));
+  prefs.registry()->RegisterStringPref(crescent::kAppearanceModePref, "spectrum");
+
+  const ThemeRef theme = crescent::ReadTheme(&prefs);
+  Require(theme.id == "lighthouse" && theme.rules == Theme::kMeridian && crescent::ThemeMissing(theme), "read as itself, on its rules");
+  Require(crescent::ThemeName(theme) == u"Lighthouse", "called by its stored name");
+  ThemeSettings s = crescent::ReadThemeSettings(&prefs);
+  Require(s.preset == "beam" && s.grain() == 40, "its options are read");
+  for (bool dark : {false, true}) {
+    ThemeSettings shown = s;
+    shown.chosen_scheme = dark ? crescent::ThemeScheme::kDark : crescent::ThemeScheme::kLight;
+    ThemeSettings built_in = crescent::DefaultThemeSettings(Theme::kMeridian);
+    built_in.chosen_scheme = shown.scheme();
+    built_in.chosen_grain = 40;
+    const ThemeTokens a = crescent::ResolveTheme(shown, dark), b = crescent::ResolveTheme(built_in, dark);
+    Require(a.sidebar_top == b.sidebar_top && a.accent == b.accent && a.frame == b.frame, "drawn as Meridian in its default shade");
+  }
+  Require(crescent::WriteThemeSettings(&prefs, s), "writing it again");
+  const auto* now = prefs.GetDict(crescent::kThemeOptionsPref).FindDict("lighthouse");
+  Require(now && *now == lighthouse && prefs.GetString(crescent::kThemePref) == "lighthouse", "leaves what was stored as it was: " + (now ? Json(*now) : ""));
+  s.chosen_grain = 30;
+  Require(crescent::WriteThemeSettings(&prefs, s), "a change");
+  base::DictValue changed = lighthouse.Clone();
+  changed.Set("grain", 30);
+  now = prefs.GetDict(crescent::kThemeOptionsPref).FindDict("lighthouse");
+  Require(now && *now == changed, "writes only what changed: " + (now ? Json(*now) : ""));
+
+  base::DictValue look = lighthouse.Clone();
+  look.Set("theme", "lighthouse");
+  base::DictValue space;
+  space.Set("look", look.Clone());
+  const auto space_look = crescent::SpaceLookSettings(space, crescent::AppearanceMode::kSpectrum);
+  Require(space_look && space_look->theme.id == "lighthouse" && space_look->theme.rules == Theme::kMeridian, "a Space keeps its look");
+  if (space_look) {
+    const base::DictValue again = crescent::SpaceLookDict(*space_look, &look);
+    Require(again == look, "and writes it back unchanged: " + Json(again));
+  }
+  Require(crescent::SpaceLookChoices(theme).empty(), "setup offers no shades of a missing theme");
+
+  // No rules stored: Prism. A bare unknown name is no look at all.
+  base::DictValue nameless;
+  nameless.Set("theme", "lighthouse");
+  nameless.Set("name", "Lighthouse");
+  space.Set("look", std::move(nameless));
+  const auto prism = crescent::SpaceLookSettings(space, crescent::AppearanceMode::kSpectrum);
+  Require(prism && prism->theme.rules == Theme::kPrism, "without rules it is drawn as Prism");
+  base::DictValue bare;
+  bare.Set("theme", "lighthouse");
+  space.Set("look", std::move(bare));
+  Require(!crescent::SpaceLookSettings(space, crescent::AppearanceMode::kSpectrum), "a bare unknown name follows the Profile");
+  prefs.SetString(crescent::kThemePref, "elsewhere");
+  Require(crescent::ReadTheme(&prefs).rules == Theme::kPrism && crescent::ReadTheme(&prefs).id == "elsewhere", "and a Profile's is drawn as Prism, kept");
+  prefs.SetString(crescent::kThemePref, "Not An Id");
+  Require(crescent::ReadTheme(&prefs).built_in() && crescent::ReadTheme(&prefs).rules == Theme::kPrism, "a name no folder can have is Prism");
+}
+
+// ---- [tokens] ----
+
+// One theme of the person's own with `body` after its name and rules, installed alone.
+ThemeRef Install(const std::string& rules, const std::string& body) {
+  Folder folder;
+  folder.Write("t", "name = \"T\"\nrules = \"" + rules + "\"\n" + body);
+  crescent::ShippedThemes shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting());
+  crescent::UserThemeFiles own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  Require(own.statuses.size() == 1 && own.statuses[0].error.empty(), "loads: " + rules + " " + body);
+  crescent::SetUserThemes(std::move(own.themes));
+  return Ref("t");
+}
+
+// Every token that may be set changes the field of its name, and no other.
+void EveryToken() {
+  using Specs = std::vector<crescent::config::TokenSpec>;
+  const Specs& specs = crescent::config::ThemeTokenSpecs();
+  // The field's value as a number, by token name.
+  const std::map<std::string, uint32_t (*)(const ThemeTokens&), std::less<>> field = {
+#define FIELD(name) {#name, [](const ThemeTokens& t) { return static_cast<uint32_t>(t.name); }}
+      FIELD(sidebar_top),     FIELD(sidebar_bottom),      FIELD(sidebar_middle), FIELD(frame),         FIELD(toolbar_style),  FIELD(toolbar),
+      FIELD(omnibox),
+      FIELD(omnibox_hover),   FIELD(text),                FIELD(text_dim),       FIELD(icon),          FIELD(separator),      FIELD(page_bar),
+      FIELD(page_bar_text),   FIELD(page_bar_dim),        FIELD(page_bar_hover), FIELD(page_bar_danger), FIELD(page_bar_line), FIELD(tab_selected),
+      FIELD(tab_selected_text), FIELD(tab_hover),         FIELD(tab_text),       FIELD(accent),        FIELD(accent_ink),     FIELD(panel),
+      FIELD(panel_line),      FIELD(panel_text),          FIELD(panel_dim),      FIELD(panel_selected), FIELD(panel_selected_text), FIELD(panel_button),
+      FIELD(panel_chamfer),   FIELD(panel_radius),        FIELD(panel_hairline), FIELD(content_inset), FIELD(content_radius), FIELD(seed),
+      FIELD(seed_variant),
+#undef FIELD
+  };
+  size_t settable = 0;
+  const ThemeTokens plain = Resolve(Theme::kEclipse, true, "ice");
+  for (const auto& spec : specs) {
+    if (spec.space_owned) continue;
+    ++settable;
+    const std::string name(spec.name);
+    const auto it = field.find(name);
+    Require(it != field.end(), "a field is known for " + name);
+    if (it == field.end()) continue;
+    std::string value;
+    uint32_t want = 0;
+    // Eclipse has only the page bar's rules; a page bar value must itself read.
+    switch (spec.kind) {
+      case crescent::config::TokenKind::kColor:
+        want = name == "page_bar" ? 0xFF050607u : name.starts_with("page_bar_") && name != "page_bar_hover" && name != "page_bar_line" ? 0xFFFEFDFCu : 0xFF123456u;
+        value = "\"" + themecolor::ToHex(want) + "\"";
+        break;
+      case crescent::config::TokenKind::kNumber:
+        want = 17;
+        value = "17";
+        break;
+      case crescent::config::TokenKind::kBool:
+        want = !it->second(plain);
+        value = want ? "true" : "false";
+        break;
+      case crescent::config::TokenKind::kWord:
+        value = name == "toolbar_style" ? "\"hidden\"" : "\"tonal_spot\"";
+        want = name == "toolbar_style" ? static_cast<uint32_t>(crescent::ToolbarStyle::kHidden) : static_cast<uint32_t>(crescent::SeedVariant::kTonalSpot);
+        break;
+    }
+    const ThemeRef theme = Install("eclipse", "[shades.ice]\nprimary = \"#7FD4FF\"\n[tokens]\n" + name + " = " + value + "\n");
+    const ThemeTokens got = Resolve(theme, true, "ice");
+    Require(it->second(got) == want, name + " is set");
+    for (const auto& [other, read] : field) {
+      // A page bar colour may take the others of its rule with it.
+      if (other == name || (name.starts_with("page_bar") && other.starts_with("page_bar"))) continue;
+      Require(read(got) == read(plain), name + " leaves " + other + " alone");
+    }
+  }
+  Require(settable == field.size(), "every settable token was tried: " + std::to_string(settable));
+}
+
+// A token never takes the Space's texture, grain or glow, and never breaks a contrast rule.
+void TokenLimits() {
+  const ThemeRef owned = Install("afterglow",
+                                 "[shades.a]\nprimary = \"#D6E5C6\"\nsecondary = \"#D9C8EC\"\naccent = \"#6F8F4E\"\n"
+                                 "[tokens]\nsidebar_fill = \"facets\"\ntexture = \"dots\"\nglow = 0\ngrain_alpha = 200\n");
+  ThemeSettings s = crescent::DefaultThemeSettings(owned);
+  s.chosen_texture = crescent::SidebarTexture::kRipples;
+  s.chosen_grain = 40;
+  s.space_look = true;
+  ThemeSettings built_in = s;
+  built_in.theme = Theme::kAfterglow;
+  built_in.preset = "sage";
+  const ThemeTokens a = crescent::ResolveTheme(s, false), b = crescent::ResolveTheme(built_in, false);
+  Require(a.texture == b.texture && a.sidebar_fill == b.sidebar_fill && a.glow == b.glow && a.grain_alpha == b.grain_alpha,
+          "the Space's controls win over [tokens]");
+
+  // Unreadable on purpose: everything the rules protect, in one grey.
+  const char* kShade = "[shades.a]\nname = \"A\"\nprimary = \"#808080\"\nsecondary = \"#808080\"\naccent = \"#808080\"\n";
+  const char* kGrey =
+      "[tokens]\ntext = \"#777777\"\nsidebar_top = \"#808080\"\nsidebar_bottom = \"#7a7a7a\"\ntab_selected = \"#797979\"\ntab_selected_text = \"#7c7c7c\"\n"
+      "panel_selected = \"#797979\"\npanel_selected_text = \"#7c7c7c\"\npage_bar = \"#808080\"\npage_bar_text = \"#818181\"\npage_bar_dim = \"#818181\"\n"
+      "page_bar_danger = \"#818181\"\n";
+  for (const char* rules : {"prism", "afterglow", "lumen", "eclipse", "meridian"}) {
+    const ThemeRef theme = Install(rules, std::string(std::string_view(rules) == "prism" ? "" : kShade) + kGrey);
+    for (bool dark : {false, true}) {
+      const ThemeTokens t = Resolve(theme, dark);
+      const std::string label = std::string(rules) + (t.dark ? " dark: " : " light: ");
+      const PrismColor ink = t.dark ? 0xFFFFFFFFu : 0xFF000000u;
+      Require(themecolor::Contrast(ink, t.page_bar) >= 7.5, label + "page bar");
+      Require(themecolor::Contrast(t.page_bar_text, t.page_bar) >= 7.0, label + "page bar text");
+      Require(themecolor::Contrast(t.page_bar_dim, t.page_bar) >= 4.5 && themecolor::Contrast(t.page_bar_danger, t.page_bar) >= 4.5, label + "page bar dim and danger");
+      if (theme.rules == Theme::kAfterglow || theme.rules == Theme::kMeridian) {
+        const double minimum = theme.rules == Theme::kMeridian ? 8.0 : t.dark ? 9.0 : 7.0;
+        Require(themecolor::Contrast(t.text, t.sidebar_top) >= minimum && themecolor::Contrast(t.text, t.sidebar_bottom) >= minimum, label + "sidebar text");
+        Require(themecolor::Contrast(t.tab_text, t.sidebar_top) >= minimum && themecolor::Contrast(t.tab_text, t.sidebar_bottom) >= minimum, label + "tab titles");
+      }
+      if (theme.rules == Theme::kAfterglow || theme.rules == Theme::kLumen)
+        Require(themecolor::Contrast(t.panel_selected_text, t.panel_selected) >= 4.6, label + "selected panel row");
+      if (theme.rules == Theme::kLumen) Require(themecolor::Contrast(t.tab_selected_text, t.tab_selected) >= 4.6, label + "selected tab");
+      if (theme.rules == Theme::kMeridian && t.dark)
+        Require(themecolor::Contrast(t.tab_selected, themecolor::Mix(t.sidebar_top, t.sidebar_bottom, 0.5)) >= 1.15, label + "selected tab stands out");
+      // Accessibility is applied after the tokens.
+      const ThemeTokens contrast = crescent::AdjustThemeForAccessibility(t, /*reduce_transparency=*/false, /*increase_contrast=*/true);
+      Require(contrast.increase_contrast && contrast.text_dim == contrast.text && contrast.tab_text == contrast.text && contrast.page_bar_dim == contrast.page_bar_text &&
+                  contrast.tab_selected_text == themecolor::InkOn(contrast.tab_selected | 0xFF000000u),
+              label + "Increase contrast applies after the tokens");
+    }
+  }
+  // tab_text alone is held to the sidebar-text pair; and a window turned the other way round by its tokens takes the tab titles with it.
+  for (const char* rules : {"afterglow", "meridian"}) {
+    for (bool dark : {false, true}) {
+      const double minimum = std::string_view(rules) == "meridian" ? 8.0 : dark ? 9.0 : 7.0;
+      auto reads = [&](const ThemeTokens& t, PrismColor text) {
+        return themecolor::Contrast(text, t.sidebar_top) >= minimum && themecolor::Contrast(text, t.sidebar_bottom) >= minimum;
+      };
+      const ThemeTokens grey = Resolve(Install(rules, std::string(kShade) + "[tokens]\ntab_text = \"#808080\"\n"), dark);
+      Require(reads(grey, grey.tab_text) && reads(grey, grey.text), std::string(rules) + " an unreadable tab_text alone");
+      const char* flipped = dark ? "[tokens]\nsidebar_top = \"#ffffff\"\nsidebar_bottom = \"#ffffff\"\ntext = \"#000000\"\n"
+                                 : "[tokens]\nsidebar_top = \"#000000\"\nsidebar_bottom = \"#000000\"\ntext = \"#ffffff\"\n";
+      const ThemeTokens turned = Resolve(Install(rules, std::string(kShade) + flipped), dark);
+      Require(turned.sidebar_top == (dark ? 0xFFFFFFFFu : 0xFF000000u) && turned.tab_text == turned.text && reads(turned, turned.tab_text),
+              std::string(rules) + " the tab titles follow the text onto a turned sidebar");
+    }
+  }
+  // A readable choice is kept as written.
+  const ThemeRef kept = Install("lumen", std::string(kShade) + "[tokens]\ntab_selected = \"#102030\"\ntab_selected_text = \"#F0F0F0\"\n");
+  const ThemeTokens t = Resolve(kept, false);
+  Require(t.tab_selected == 0xFF102030u && t.tab_selected_text == 0xFFF0F0F0u, "a readable pair is not touched");
+}
+
+// A colour the person picked for a Space wins over the theme's colour tokens; the theme's other tokens still apply.
+void PickedColours() {
+  const ThemeRef theme = Install("afterglow",
+                                 "[shades.a]\nprimary = \"#D6E5C6\"\nsecondary = \"#D9C8EC\"\naccent = \"#6F8F4E\"\n"
+                                 "[tokens]\ncontent_radius = 6\npanel_hairline = true\ntoolbar_style = \"title\"\n[tokens.dark]\nsidebar_top = \"#101822\"\n");
+  auto painted = [](const ThemeSettings& s) {
+    base::DictValue space;
+    space.Set("look", crescent::SpaceLookDict(s));
+    const auto look = crescent::SpaceLookSettings(space, crescent::AppearanceMode::kSpectrum);
+    Require(look.has_value(), "the Space's look");
+    return look ? crescent::ResolveTheme(*look, /*system_dark=*/true) : ThemeTokens();
+  };
+  ThemeSettings s = crescent::DefaultThemeSettings(theme);
+  s.chosen_scheme = crescent::ThemeScheme::kDark;
+  const ThemeTokens plain = painted(s);
+  Require(plain.sidebar_top == 0xFF101822u, "without picked colours the token applies");
+  s.custom1 = PrismRGB(0xC2, 0x3A, 0x6B);
+  ThemeSettings built_in = s;
+  built_in.theme = Theme::kAfterglow;
+  built_in.preset = "sage";
+  const ThemeTokens picked = painted(s), without = painted(built_in);
+  Require(picked.sidebar_top == without.sidebar_top && picked.sidebar_bottom == without.sidebar_bottom && picked.accent == without.accent &&
+              picked.sidebar_top != 0xFF101822u,
+          "a picked colour is kept");
+  Require(picked.content_radius == 6 && picked.panel_hairline && picked.toolbar_style == crescent::ToolbarStyle::kTitle, "number, bool and word tokens still apply");
+}
+
+// Eclipse's Pixel surfaces come with the shipped Pixel shade, also where a theme inherits it as it is, and never with one a person wrote.
+void InheritedPixel() {
+  Folder folder;
+  folder.Write("heir", "name = \"Heir\"\nbase = \"eclipse\"\n");
+  folder.Write("heir-two", "name = \"Heir Two\"\nbase = \"heir\"\n");
+  const std::string own_pixel = "[shades.pixel]\nname = \"Pixel\"\nprimary = \"#44F28A\"\n";
+  folder.Write("over", "name = \"Over\"\nbase = \"eclipse\"\n" + own_pixel);
+  folder.Write("over-heir", "name = \"Over Heir\"\nbase = \"over\"\n");
+  const crescent::ShippedThemes shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting());
+  crescent::UserThemeFiles own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  crescent::SetUserThemes(std::move(own.themes));
+  const ThemeTokens built_in = Resolve(Theme::kEclipse, true, "pixel");
+  Require(built_in.sidebar_top == 0xFF141621u, "the shipped shade");
+  for (const char* id : {"heir", "heir-two"}) {
+    const ThemeTokens t = Resolve(Ref(id), true, "pixel");
+    Require(t == built_in, std::string(id) + " inherits the surfaces, exactly as the built-in has them");
+    Require(Resolve(Ref(id), true, "ice").sidebar_top == 0xFF000000u, std::string(id) + " has them for that shade alone");
+  }
+  for (const char* id : {"over", "over-heir"}) {
+    const ThemeTokens t = Resolve(Ref(id), true, "pixel");
+    Require(t.sidebar_top == 0xFF000000u && t.frame == 0xFF000000u && t.accent == built_in.accent, std::string(id) + " wrote its own pixel shade: plain Eclipse");
+  }
+}
+
+// What the theme editor saves (SaveLook, through SpaceLookToSave) and what its Undo puts back, for a look whose theme is not on this computer.
+void EditorSaves() {
+  base::DictValue registry;
+  const auto added = crescent::AddOnboardingSpaces(registry, {{u"Calm", u"", ""}}, ThemeSettings());
+  Require(added.error == crescent::AddSpacesError::kNone && !added.ids.empty(), "a Space");
+  if (added.ids.empty()) return;
+  const std::string id = added.ids.back();
+  base::DictValue stored;
+  stored.Set("theme", "lighthouse");
+  stored.Set("rules", "meridian");
+  stored.Set("name", "Lighthouse");
+  stored.Set("preset", "beam");
+  stored.Set("later", "kept");
+  Require(crescent::SetSpaceLook(registry, id, stored), "stored");
+  auto now = [&] { return crescent::FindSpaceRecord(registry, id)->FindDict("look")->Clone(); };
+  auto save = [&](const ThemeSettings& s, const base::DictValue* restoring = nullptr) {
+    Require(crescent::SetSpaceLook(registry, id, crescent::SpaceLookToSave(registry, id, s, restoring)), "saved");
+  };
+  const ThemeSettings missing = *crescent::SpaceLookSettings(*crescent::FindSpaceRecord(registry, id), crescent::AppearanceMode::kSpectrum);
+  const base::DictValue before = crescent::SpaceLookStep(registry, id, missing);
+  Require(before == stored, "an Undo step keeps the stored look as it is: " + Json(before));
+
+  ThemeSettings changed = missing;
+  changed.chosen_grain = 30;
+  base::DictValue expected = stored.Clone();
+  expected.Set("grain", 30);
+  Require(crescent::SpaceLookStep(registry, id, changed) == expected, "a step taken while that change waits to be saved");
+  save(changed);
+  Require(now() == expected, "a save writes over what the record has: " + Json(now()));
+  Require(crescent::SpaceLookStep(registry, id, changed) == expected, "and the step after it");
+
+  save(missing, &stored);
+  Require(now() == stored, "back");
+  const base::DictValue step = crescent::SpaceLookStep(registry, id, missing);
+  save(crescent::DefaultThemeSettings(Ref("harbor")));
+  Require(*now().FindString("theme") == "harbor" && !now().FindString("later"), "left for another theme");
+  // The step as the editor holds it, in JSON.
+  crescent::LookStep recorded{missing, true, {}};
+  recorded.stored = Json(step);
+  crescent::LookHistory history;
+  history.Record(recorded, crescent::LookSource::kOther, base::TimeTicks::Now());
+  const auto undone = history.Undo();
+  Require(undone.has_value(), "undone");
+  if (!undone) return;
+  const auto restoring = base::JSONReader::ReadDict(undone->stored, base::JSON_PARSE_RFC);
+  Require(restoring.has_value(), "its look reads back");
+  if (!restoring) return;
+  save(undone->look, &*restoring);
+  Require(now() == stored, "Undo puts the stored look back exactly: " + Json(now()));
+  Require(crescent::SpaceLookToSave(registry, id, std::nullopt).empty(), "following the Profile stores none");
+}
+
+// Many folders, and many entries: the statuses are capped, and the themes folder is not read for ever.
+void CrowdedFolders() {
+  const crescent::ShippedThemes shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting());
+  Folder folder;
+  for (int i = 0; i < 20; ++i) base::CreateDirectory(folder.Theme("Bad " + std::to_string(100 + i)));
+  crescent::UserThemeFiles own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  Require(own.statuses.size() == 17 && own.statuses.back().more_folders == 3, "sixteen skipped folders and one status for the rest");
+  for (int i = 0; i < 1100; ++i) Require(base::WriteFile(folder.Config().AppendASCII("themes").AppendASCII("f" + std::to_string(i)), ""), "a file");
+  own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  Require(!own.statuses.empty() && own.statuses.front().id.empty() && own.statuses.front().warnings.size() == 1, "and a note that not all entries were looked at");
+}
+
+// The folders that are not plain ones.
+void OddFolders() {
+  Folder folder;
+  const crescent::ShippedThemes shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting());
+  Require(crescent::ReadUserThemes(folder.Config(), shipped.files).statuses.empty(), "no themes folder");
+  Require(crescent::ReadUserThemes(base::FilePath(), shipped.files).statuses.empty(), "no config folder");
+  const std::string good = "name = \"Linked\"\nbase = \"lumen\"\n";
+  const base::FilePath elsewhere = folder.dir.GetPath().AppendASCII("elsewhere");
+  base::CreateDirectory(elsewhere);
+  Require(base::WriteFile(elsewhere.AppendASCII("crescent.toml"), good), "write");
+  base::CreateDirectory(folder.Config().AppendASCII("themes"));
+  folder.Write("big", "name = \"Big\"\nrules = \"lumen\"\n#" + std::string(70 * 1024, 'x') + "\n");
+  folder.Write("hollow", "x", "notes.txt");
+#if BUILDFLAG(IS_POSIX)
+  Require(base::CreateSymbolicLink(elsewhere, folder.Theme("linked-folder")), "link a folder");
+  base::CreateDirectory(folder.Theme("linked-file"));
+  Require(base::CreateSymbolicLink(elsewhere.AppendASCII("crescent.toml"), folder.Theme("linked-file").AppendASCII("crescent.toml")), "link a file");
+  base::CreateDirectory(folder.Theme("pipe"));
+  Require(mkfifo(folder.Theme("pipe").AppendASCII("crescent.toml").value().c_str(), 0600) == 0, "a pipe");
+#endif
+  const crescent::UserThemeFiles own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  auto error = [&](const char* id) {
+    const auto* status = StatusOf(own.statuses, id, true);
+    Require(status != nullptr, std::string(id) + " has a status");
+    return status ? status->error : std::string();
+  };
+  Require(error("big") == "its file is larger than 64 KiB", "too large: " + error("big"));
+  Require(error("hollow") == "its file is missing", "no theme file: " + error("hollow"));
+#if BUILDFLAG(IS_POSIX)
+  Require(error("linked-folder").empty() && error("linked-file").empty() && own.themes.size() == 2, "links are read");
+  Require(error("pipe") == "its file cannot be read", "a pipe is never waited on: " + error("pipe"));
+#endif
+}
+
+// The browser's startup, as it is.
+void Startup() {
+  Folder folder;
+  WriteThemes(folder);
+  const base::FilePath user_data = folder.dir.GetPath().AppendASCII("user-data");
+  base::CommandLine::ForCurrentProcess()->AppendSwitchPath(crescent::kConfigDirSwitch, folder.Config());
+  crescent::ConfigService::SetDefaultsFolderForTesting(crescent::ShippedDefaultsForTesting());
+  crescent::SetThemeCatalog(crescent::UnreadThemeCatalog());
+  crescent::SetUserThemes({});
+  crescent::ConfigService::StartBrowserService(user_data);
+  Require(crescent::UserThemes().size() == 5, "the person's themes are read when StartBrowserService returns");
+  auto* service = crescent::ConfigService::Get();
+  base::RunLoop loop;
+  auto subscription = service->Subscribe(loop.QuitClosure());
+  if (!service->loaded()) loop.Run();
+  std::string status;
+  Require(base::ReadFileToString(user_data.AppendASCII(crescent::kConfigStatusFileName), &status), "config-status.json is written");
+  Require(status.find("{\"id\": \"afterglow\", \"source\": \"shipped\", \"ok\": true, \"warnings\": []}") != std::string::npos, "the shipped entry");
+  Require(status.find("{\"id\": \"afterglow\", \"source\": \"user\", \"ok\": false, \"error\": ") != std::string::npos, "and the skipped folder of its name");
+  Require(status.find("{\"id\": \"harbor\", \"source\": \"user\", \"ok\": true, \"warnings\": [], \"base\": [\"afterglow\"]}") != std::string::npos, "a good one");
+  Require(status.find("{\"id\": \"harbor-two\", \"source\": \"user\", \"ok\": true, \"warnings\": [], \"base\": [\"harbor\", \"afterglow\"]}") != std::string::npos,
+          "its chain");
+  Require(status.find("{\"id\": \"broken\", \"source\": \"user\", \"ok\": false, \"error\": \"line 3: ") != std::string::npos, "a broken one");
+  const auto line = service->status_line();
+  Require(line.kind == crescent::config::StatusLine::Kind::kProblem && line.text.rfind("Your theme folder themes/Bad Name is skipped: ", 0) == 0 &&
+              line.text.find(" more)") != std::string::npos,
+          "the Settings line names a folder that did not load, and how many more: " + line.text);
+  std::cout << "Settings line: " << line.text << "\n";
+
+  Catalog();
+  std::vector<crescent::config::ThemeStatus> statuses =
+      crescent::ReadUserThemes(folder.Config(), crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting()).files).statuses;
+  Statuses(statuses);
+  Pickers();
+  Chosen();
+  Missing();
+  EditorSaves();
+  subscription = {};
+  crescent::ConfigService::StopBrowserService();
+  base::RunLoop().RunUntilIdle();
+
+  // Only a warning: the line says so.
+  Folder warned;
+  warned.Write("smudge", "name = \"Smudge\"\nrules = \"lumen\"\n[shades.good]\nprimary = \"#0A72E8\"\n[tokens]\nnonsense = 1\n");
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(crescent::kConfigDirSwitch);
+  base::CommandLine::ForCurrentProcess()->AppendSwitchPath(crescent::kConfigDirSwitch, warned.Config());
+  crescent::ConfigService::StartBrowserService(user_data);
+  service = crescent::ConfigService::Get();
+  base::RunLoop second;
+  auto next = service->Subscribe(second.QuitClosure());
+  if (!service->loaded()) second.Run();
+  Require(service->status_line().text.rfind("The Smudge theme: ", 0) == 0, "a warning: " + service->status_line().text);
+  Require(!base::PathExists(warned.Config().AppendASCII("themes").AppendASCII("smudge").AppendASCII("colors.toml")), "nothing is written in themes/");
+  next = {};
+  crescent::ConfigService::StopBrowserService();
+  base::RunLoop().RunUntilIdle();
+  crescent::ConfigService::SetDefaultsFolderForTesting(base::FilePath());
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(crescent::kConfigDirSwitch);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  base::AtExitManager exit_manager;
+  base::CommandLine::Init(argc, argv);
+  // Never the person's own Omarchy folder (config_service.h).
+  base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(crescent::kOmarchyStateDirSwitch, "/nonexistent/omarchy");
+  TestTimeouts::Initialize();
+  base::test::TaskEnvironment task_environment;
+
+  Startup();
+  crescent::LoadShippedThemesForTesting();
+  EveryToken();
+  TokenLimits();
+  PickedColours();
+  InheritedPixel();
+  OddFolders();
+  CrowdedFolders();
+
+  if (failures) {
+    std::cerr << failures << " of " << checks << " checks failed\n";
+    return 1;
+  }
+  std::cout << "USER_THEMES_PASS " << checks << " checks\n";
+  return 0;
+}

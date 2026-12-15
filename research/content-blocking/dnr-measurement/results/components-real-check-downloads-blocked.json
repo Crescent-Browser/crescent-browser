@@ -1,0 +1,211 @@
+{
+ "mode": "real",
+ "allowedHosts": [
+  "update.googleapis.com"
+ ],
+ "seconds": 100,
+ "manualCheck": true,
+ "switches": [],
+ "atStart": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - New Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - New Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - New Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - New Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - New Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - New Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - New Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - New Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - New Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - New Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - New Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - New Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - New Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - New Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - New Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - New Check for update"
+ ],
+ "clicked": "Check for update",
+ "atEnd": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - Update error Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - Update error Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - Update error Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - Update error Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - Update error Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - Update error Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - Update error Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - Update error Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - Update error Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - Up-to-date Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - Update error Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - Update error Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - Update error Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - Update error Check for update",
+  "WASM TTS Engine - Version: 20261110.1 Status - Updated Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - Update error Check for update"
+ ],
+ "timeline": [
+  {
+   "afterSeconds": 13,
+   "files": {}
+  }
+ ],
+ "files": {},
+ "manifests": {},
+ "hashes": {},
+ "localState": {
+  "subresource_filter": {
+   "ruleset_version": {
+    "checksum": 0,
+    "content": "",
+    "format": 0
+   }
+  },
+  "component": {}
+ },
+ "componentFolders": [
+  "ActorSafetyLists",
+  "AmountExtractionHeuristicRegexes",
+  "BrowserMetrics-spare.pma",
+  "CaptchaProviders",
+  "CertificateRevocation",
+  "ChromeFeatureState",
+  "Crowd Deny",
+  "Default",
+  "DevToolsActivePort",
+  "FileTypePolicies",
+  "First Run",
+  "GPUPersistentCache",
+  "GraphiteDawnCache",
+  "Last Version",
+  "Local State",
+  "MEIPreload",
+  "NativeMessagingHosts",
+  "OnDeviceHeadSuggestModel",
+  "OptGuidePredictionModels",
+  "OptimizationGuideModelsManifest",
+  "OptimizationHints",
+  "OriginTrials",
+  "PKIMetadata",
+  "RunningChromeVersion",
+  "SSLErrorAssistant",
+  "SafetyTips",
+  "SingletonCookie",
+  "SingletonLock",
+  "SingletonSocket",
+  "Subresource Filter",
+  "TrustTokenKeyCommitments",
+  "Variations",
+  "WasmTtsEngine",
+  "ZxcvbnData",
+  "component_crx_cache",
+  "extensions_crx_cache",
+  "segmentation_platform"
+ ],
+ "netlog": {
+  "hosts": {
+   "accounts.google.com": {
+    "requests": 5,
+    "answered": 0,
+    "errors": {
+     "-20": 5
+    },
+    "paths": [
+     "/ListAccounts"
+    ]
+   },
+   "update.googleapis.com": {
+    "requests": 3,
+    "answered": 3,
+    "errors": {},
+    "paths": [
+     "/service/update2/json"
+    ]
+   },
+   "edgedl.me.gvt1.com": {
+    "requests": 58,
+    "answered": 0,
+    "errors": {
+     "-105": 58
+    },
+    "paths": [
+     "/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja",
+     "/edgedl/release2/chrome_component",
+     "/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii",
+     "/edgedl/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc",
+     "/edgedl/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe",
+     "/edgedl/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj",
+     "/edgedl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn",
+     "/edgedl/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl",
+     "/edgedl/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd"
+    ]
+   },
+   "dl.google.com": {
+    "requests": 58,
+    "answered": 0,
+    "errors": {
+     "-105": 58
+    },
+    "paths": [
+     "/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+     "/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1",
+     "/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+     "/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0",
+     "/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620",
+     "/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4",
+     "/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14",
+     "/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a",
+     "/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0",
+     "/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3",
+     "/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786",
+     "/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3"
+    ]
+   },
+   "www.google.com": {
+    "requests": 44,
+    "answered": 0,
+    "errors": {
+     "-105": 44
+    },
+    "paths": [
+     "/dl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja",
+     "/dl/release2/chrome_component",
+     "/dl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn"
+    ]
+   },
+   "redirector.gvt1.com": {
+    "requests": 2,
+    "answered": 0,
+    "errors": {
+     "-105": 2
+    },
+    "paths": [
+     "/edgedl/release2/chrome_component"
+    ]
+   }
+  },
+  "resolvedOutside": [
+   "update.googleapis.com"
+  ],
+  "outsideAddresses": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 14
+   },
+   "address 2 of update.googleapis.com": {
+    "TCP_CONNECT": 2,
+    "TCP_CONNECT_ATTEMPT": 1,
+    "UDP_CONNECT": 2,
+    "udpBytesSent": 12540,
+    "resolvedFor": [
+     "update.googleapis.com"
+    ]
+   }
+  }
+ },
+ "netlogFile": null
+}

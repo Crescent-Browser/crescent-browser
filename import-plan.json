@@ -1,0 +1,682 @@
+{
+  "schema": "crescent-import-plan/v1",
+  "version": "1.7-preview",
+  "date": "2026-11-12",
+  "title": "Bring your browser to Crescent",
+  "status": "Implementation in progress. Experimental native preview is disabled by default; the complete requested import milestone is not achieved.",
+  "baseline": "76b1857",
+  "summary": "An integrated, local import flow for Arc, Chrome, Zen and Dia: discover every selected Profile, preserve saved-page organization, and install compatible extensions into the correct Crescent Profile. Firefox shares the Gecko adapter track. Every record must be imported, preserved for later recovery, explicitly skipped, or reported as failed; nothing disappears silently.",
+  "review": {
+    "requestedModel": "Claude Fable 5.2",
+    "executedModel": "claude-fable-5-2",
+    "status": "Completed; 18 findings considered and the plan revised. Parent rejected the API-key-required subclaim after checking the conditional source. No second review or implementation validation claimed.",
+    "evidence": "research/import/review-disposition.json",
+    "rawReview": "research/import/fable-5.2-plan-review.json"
+  },
+  "principles": [
+    "One primary Import button after a readable summary; expand only to change browser, Profiles, categories or extension choices. OS access, source-close, credential and extension approvals can add steps. Do not market an unconditional single physical click.",
+    "All ordinary local Profiles selected by default, including empty or unused Profiles; guest/private sessions excluded. Separate browser identity, UI workspace identity and underlying data-store identity.",
+    "Source files are read-only. Import adds new Crescent Profiles by default and never overwrites existing ones. The one exception is first setup in Welcome (decided 2026-12-09, docs/plans/onboarding-first-pull.md): the first eligible source Profile is imported in place into the untouched default Profile, which keeps its sign-in, Hub id, import journal and Welcome prefs, so no empty \"Your Crescent\" Profile is left beside the imported ones; it can be undone, and the remaining source Profiles become new Profiles as always. Explicit merge is a later advanced option with separate acceptance gates.",
+    "Stashed/saved pages mean URLs, titles, folders and split organization—not downloaded copies of websites. Imported tabs start unloaded; no mass page fetch or extension execution during analysis.",
+    "The user sees per-Profile counts and an exception report. Unknown schemas, broken links, unavailable extensions and target-model limits stay visible. Required unresolved organization blocks a full-fidelity success claim; a deliberately narrower preview is labeled as such.",
+    "Local import requires no Crescent Cloud, Hub, source account login or telemetry. Cookies, site storage and arbitrary extension storage never sync. Extension download requests are separate and explicit.",
+    "Do not install built-in AI, revive unsupported Manifest V2, recreate Arc branding, or add an offline webpage library. No standalone Rescue app or exporter CLI."
+  ],
+  "sources": [
+    {
+      "id": "SRC-CODE",
+      "kind": "observed source",
+      "title": "Crescent baseline and detached Arc parser",
+      "href": "native/core/arc_import_impl.h",
+      "detail": "Reviewed at 76b1857; adapter only. The production Chromium browser has no connected end-to-end import entry point."
+    },
+    {
+      "id": "SRC-EXT",
+      "kind": "observed source",
+      "title": "Extension inventory planner",
+      "href": "chromium/crescent/extension_import_plan.cc",
+      "detail": "Arc Chromium 156 only; no installer. Plans MV3 store reinstall, review or unavailable; skips internal components."
+    },
+    {
+      "id": "SRC-UPSTREAM",
+      "kind": "observed source",
+      "title": "Chromium 157 importer interfaces",
+      "href": "https://chromium.googlesource.com/chromium/src/+/653674df293788cf4932c40d914e9e15b41a2d31/components/user_data_importer/common/importer_data_types.h",
+      "detail": "Pinned Chromium 653674df293788cf4932c40d914e9e15b41a2d31. Stock ImportItem covers limited categories; cookies explicitly unsupported; no Spaces, sessions or extensions category."
+    },
+    {
+      "id": "SRC-INSTALLER",
+      "kind": "observed source",
+      "title": "Chromium WebstoreStandaloneInstaller",
+      "href": "https://chromium.googlesource.com/chromium/src/+/653674df293788cf4932c40d914e9e15b41a2d31/chrome/browser/extensions/webstore_standalone_installer.h",
+      "detail": "Candidate integration point with requestor/Profile lifecycle, approval and result hooks. Stock code availability does not prove Crescent store access or silent installation works."
+    },
+    {
+      "id": "SRC-REA",
+      "kind": "static REA evidence",
+      "title": "Arc and Dia importer declarations",
+      "href": "not distributed",
+      "detail": "Arc 1.170.0 (89123), Dia 1.56.2 (90792). Complete evidence is held outside the public repository; its IDs and hashes are recorded. No decompiled method bodies, source-profile access or runtime migration."
+    },
+    {
+      "id": "SRC-ZEN",
+      "kind": "prior static shipped-code evidence",
+      "title": "Zen 1.24.1b REA study",
+      "href": "research/zen/findings.json",
+      "detail": "Packaged ZenProfileMigrators and ZenMigrationUtils: Arc profile filtering, container mapping, nested pin traversal; inspected conversion flattens splits and skips Today. REA ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7. Not newly runtime-tested."
+    },
+    {
+      "id": "SRC-DIA",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Move from Arc to Dia",
+      "href": "https://resources.arc.net/hc/en-us/articles/44413129117591-Move-from-Arc-to-Dia",
+      "detail": "Arc Spaces become Dia Profiles; same-Arc-Profile Spaces share a data store, and nested folders flatten into groups. Describes extension selection and locked-cookie handling. Excludes Easels, Boosts, payment methods and autofill."
+    },
+    {
+      "id": "SRC-DIA-FAQ",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Dia import FAQ",
+      "href": "https://www.diabrowser.com/download/thanks",
+      "detail": "Documents import across one or multiple Profiles and an import entry point after onboarding."
+    },
+    {
+      "id": "SRC-ARC",
+      "kind": "historical vendor documentation",
+      "title": "Arc Windows import release notes",
+      "href": "https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes",
+      "detail": "February 2024 notes describe Chrome/Firefox/other sources, per-target-Profile bookmarks and cookies. Historical feature claims are not proof of current format or implementation."
+    },
+    {
+      "id": "SRC-CHROME",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Chrome import and export",
+      "href": "https://support.google.com/chrome/answer/96816?hl=en",
+      "detail": "Bookmark HTML is an explicit fallback; supported categories vary. HTML alone does not preserve Profiles, sessions or extension installations."
+    },
+    {
+      "id": "SRC-EXT-POLICY",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Chrome external extension installation",
+      "href": "https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions",
+      "detail": "Chrome macOS/Windows external installs use Store update URLs and user enablement; Linux differs. This is a compatibility constraint to verify for Crescent, not a guarantee or a reason to alter managed policies."
+    },
+    {
+      "id": "SRC-MV2",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Manifest V2 support timeline",
+      "href": "https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline",
+      "detail": "Chromium 157 cannot be assumed to run old MV2 extensions. Preserve inventory and offer a verified alternative only with user choice."
+    },
+    {
+      "id": "SRC-GECKO",
+      "kind": "vendor documentation, accessed 2026-11-12",
+      "title": "Firefox cross-engine extension migration",
+      "href": "https://support.mozilla.org/en-US/kb/import-bookmarks-google-chrome",
+      "detail": "Firefox matches compatible equivalents rather than copying Chrome packages. Crescent needs an explicitly verified reverse mapping for Zen/Firefox add-ons; names alone are insufficient."
+    },
+    {
+      "id": "native-import-qa-20261112",
+      "title": "Crescent native import checkpoints and startup regression",
+      "kind": "native UI plus durable synthetic output",
+      "href": "research/import/implementation-preview.json",
+      "detail": "Selected Arc, Chrome, Dia and Zen native import results, regressions, fixes and remaining acceptance gates. Not a complete source-fidelity or extension certification."
+    },
+    {
+      "id": "dia-first-run-20261112",
+      "title": "Dia onboarding observations and Crescent proposals",
+      "kind": "native CUA observation",
+      "href": "not distributed",
+      "detail": "Ten captured reference states with explicit capture gaps; test account secrets and identifying form screens excluded."
+    }
+  ],
+  "sections": [
+    {
+      "id": "implementation-review",
+      "title": "Implementation review and fixes",
+      "paragraphs": [
+        "Seven defects found in commits 40a7268 through da31ecf are fixed. The 26 automated reader/converter cases and full Chromium build pass. Native QA15 verifies normal Profile publication, same-Profile cross-window removal, existing split focus and source-disabled Store uninstall/reinstall/restart. A write-failure injection also withheld publication.",
+        "These are selected macOS arm64 regression checks, not complete import fidelity or release certification. Review findings and limitations: research/reviews/import-40a7268-review.json. Native evidence: research/import/qa15-live-result.json."
+      ]
+    },
+    {
+      "id": "implementation",
+      "title": "Implementation checkpoint · 2026-11-12",
+      "paragraphs": [
+        "Native preview now brokers bounded read-only source bytes into a dedicated utility service with the kUtility sandbox. JSON, Mozilla compression and Chromium SNSS replay run there; normalized output is revalidated before writing target Profiles. Browser-side timeouts/disconnects stop the preview before publication. This replaced an observed worker-sequence crash in the Chrome live test.",
+        "The local imported store has lazy pages, revisions/tombstones, folder rename/removal UI, two-pane opening with source geometry/focus, native pin mutation bindings, source snapshot digests and guarded whole-Profile removal UI. Ordinary bookmarks are written through BookmarkModel, with a storage acknowledgment before publication. Three/four-pane and nested layouts remain preserved records rather than fully rendered capabilities.",
+        "Native CUA tests published synthetic Arc populated/empty Profiles, a disposable Chrome source, two Dia-created test Profiles with temporary sign-in Profiles excluded, and a disposable Zen session. The Dia-created bookmark folder and its exact child URL were opened in the native Crescent bookmark manager. Selected Arc rename, physical Cmd+D unpin/close and retry checks pass. Source hashes checked during these tests remain unchanged.",
+        "Live testing found and fixed a wrong policy-pref store crash, split-parent loss during restoration, an overflowing multi-Profile review list and missing logical identity in Chromium’s separate pinned-tab startup codec. QA10 reopens the source split after restart with one native occurrence per pane. An automated integration check reads the actual protected startup preference store, passes the original two identities and rejects the old four-pin output.",
+        "A real Chrome Web Store install in QA10 restored Google Translate 2.0.18 into the isolated target Profile after the user approved its native all-websites permission prompt. The synthetic inventory marked it source-disabled: native Extensions shows Off before and after a normal quit/restart, and protected preferences retain the user-action disable reason. This is one Store success with synthetic source inventory, not a complete installed-source migration or first-activation/update/failure certification.",
+        "QA11/QA12 replace the 500-row visibility cutoff with 50-item Previous/Next pagination. A compiled projection test reaches every identity in a 604-item tree, and native CUA navigates all pages of a 603-item library and opens item 600. Empty-Profile removal/cancel and missing-Profile retry pass. Live testing exposed stale result buttons after deletion; QA12 observes Profile removal, retires matching receipts/controls and validates target ownership before opening. Search, larger-scale performance and edited/open-Profile removal cases remain open.",
+        "QA13 recovers a lost extension-completion receipt by recognizing the package already registered in the target Profile. It updates the receipt without reinstalling or changing the current native enabled state. Native CUA confirms Google Translate remains Off, and an after-shutdown checker confirms the package hashes and disable reason are unchanged. Browser-side revalidation now also rejects malformed or duplicate extension inventory. This receipt-only interruption test does not cover every installer/process crash boundary.",
+        "Automated reader/converter checks pass 22 cases plus the additional native startup-output check. These bounded results do not pass every G01–G17 acceptance gate. Additional Web Store lifecycle checks and complete permission portability, full source/category fidelity, source journal-loss/crash recovery, rich issue accounting, Gecko bookmarks/containers, heavy-library search/performance and the complete required split capabilities remain open.",
+        "Dia onboarding was captured after the user completed email OTP/account creation. The review gallery separates observed Dia screens from Crescent proposals and records missing welcome/OTP captures. Dia’s opaque native tabs.db is reported as unverified coverage with an unknown total. A read-only public automation route is a candidate based on the shipped scripting dictionary, not a tested recovery capability.",
+        "Use --enable-features=CrescentBrowserImportPreview with disposable QA Profiles. The UI stays disabled by default. Cookies, passwords, source keys, site storage and extension private settings are not imported. Imported URL organization is local and unsynced. The complete requested import milestone remains unfinished; the planning review is not a code-review receipt."
+      ],
+      "references": []
+    },
+    {
+      "id": "current",
+      "title": "Baseline before native import implementation",
+      "paragraphs": [
+        "Current code parses an already-selected Arc sidebar JSON into a detached legacy Model. It handles global Spaces, a subset of Profile markers, nested folders, pinned/Today trees and split order/ratios/focus. It does not create native Chromium Profiles or apply the result through the current workspace, folder and pin services. The old CEF import UI is an excluded experiment.",
+        "The parser currently generates fresh IDs, derives Profiles only from Spaces, assigns current URL from savedURL, accepts only limited URL schemes, and warns that Favorites/themes/shortcuts/history/extensions are omitted. A retry is not idempotent today. Existing synthetic smoke tests are useful parser seeds, not proof of complete import.",
+        "PlanArcExtensions is an inventory classifier for Chromium 156. It neither reads source directories nor installs packages or settings. Generalize through versioned source adapters rather than relaxing its guard and copying protected preferences.",
+        "Crescent currently caps a Profile at 1,024 Spaces, 2,048 folders and folder depth 32, while the Arc parser allows depth 64. Preflight against destination capacity; increasing these limits requires scalable storage/UI work and measured tests. Never truncate an active user’s collection to fit.",
+        "Critical prerequisite: native pins currently live on WebContents and persist through session extra-data and pinned_tabs preferences; there is no Profile-level saved-item store. The sidebar enumerates a window’s TabStripModel. A discarded tab still incurs tab/session overhead. Hidden Profiles cannot receive this organization through a nonexistent pin-writer service.",
+        "Native splits currently support two panes and one ratio. Folder rendering skips splits; split pins cannot remain unloaded and custom pin-name/emoji APIs exclude splits. There is no Profile-wide Favorites area. Current restoration eagerly loads Today/split tabs, and the non-session pinned-tab path omits the stashed flag. These are destination prerequisites, not source-parser tasks.",
+        "The stock Chromium profile-import service is unsandboxed, its Firefox host can acquire a source-directory lock, and its importer enum contains no Chrome-profile reader. Reuse selected destination services; do not run the stock import host against a user’s source data.",
+        "Fable F03 partly corrected: the pinned webstore_data_fetcher.cc:113–118 says the metadata endpoint needs no API key and adds one only under GOOGLE_CHROME_BRANDING. No local diff changes that file. A key requirement is not established. Actual Crescent network/store compatibility remains untested, and install-before-first-activation needs a proven guard."
+      ],
+      "references": [
+        "SRC-CODE",
+        "SRC-EXT",
+        "SRC-UPSTREAM",
+        "SRC-INSTALLER"
+      ]
+    },
+    {
+      "id": "experience",
+      "title": "The import experience",
+      "steps": [
+        [
+          "Choose source",
+          "Onboarding and Settings → Profiles → Import from another browser share one flow. Detect Arc, Chrome, Zen, Dia and Firefox; show version, source location and Profile counts. Offer a selected folder/backup or HTML export if the app is gone or detection fails."
+        ],
+        [
+          "Review a useful default",
+          "Preselect all ordinary Profiles and organization categories. Show source → new Crescent Profile/Space mapping (during first setup the first source Profile's target is the default Profile itself), saved/open pages, folders and extension candidates. Expand choices to deselect anything; visibly flag unsupported data and required permissions."
+        ],
+        [
+          "Import",
+          "One primary action performs snapshot, validation, organization commit and the integrated extension queue. Explain any request to close a source. Never force-kill it; wait for user-approved graceful exit and revalidate the snapshot."
+        ],
+        [
+          "Try Crescent",
+          "Open one selected page after explicit activation; leave other imported saved/Today/split records dormant via the new store. Show per-category counts and exceptions. Offer Retry failed items and Undo imported Profile (for the source imported into the default Profile, Undo the import into this Profile: what it added is removed, the name and icon come back where later edits allow, and the Profile itself stays); warn before removing a Profile with later edits. No record-level undo claim in the first release."
+        ],
+        [
+          "Return later",
+          "The external journal and normalized snapshot restart an unpublished ephemeral Profile from scratch after a crash. Published Profiles are reconciled by provenance before retry. Re-import avoids duplicates; automatic merge/record-level conflict resolution remains gated on revision-aware writers."
+        ]
+      ]
+    },
+    {
+      "id": "mapping",
+      "title": "Browser-to-Crescent mapping",
+      "columns": [
+        "Source",
+        "Identity and organization",
+        "Input candidates / evidence",
+        "Hard unknowns and fallback"
+      ],
+      "rows": [
+        [
+          "Arc",
+          "One real Arc engine Profile → one Crescent Profile; Arc Spaces remain Spaces. Favorites stay Profile-wide; nested folders, pin title/saved URL, Today and split trees retain order.",
+          "Shared StorableSidebar plus Local State profile inventory, native sessions and optional archive/preferences. Current schema sample and parser; SRC-REA.",
+          "Version/OS adapters for macOS and Windows; device/local containers, Favorites and saved/current URL association need fixtures. Never route through Dia because it loses nesting."
+        ],
+        [
+          "Chrome",
+          "Each engine Profile → one Crescent Profile. Ordinary bookmark roots stay in the native bookmark model, with hierarchical sidebar access; do not create a WebContents/pin for every bookmark. Open windows become Spaces; source pin/group occurrences remain separate from bookmark nodes.",
+          "Local State info_cache + validated profile directories, Bookmarks JSON, Sessions/SNSS, saved-group store, History, extension metadata. Source-format readers must be pinned/tested.",
+          "Session command versions and saved-but-closed groups need independent adapters. Reading List URL metadata is optional, never offline page content. HTML fallback loses sessions/extensions."
+        ],
+        [
+          "Zen",
+          "One base Crescent Profile per Gecko engine Profile holds unscoped bookmarks/history/extensions once. Preserve workspace/container IDs on every node. Public-container tab activation waits for an explicit isolation mapping; do not pool containers into one login store by default.",
+          "profiles.ini / installs.ini, places.sqlite, sessionstore/recovery JSONLZ4 and versioned Zen organization/container metadata. Previous package evidence guides schema probes.",
+          "Proposed choice: move each selected public container’s tabs into a distinct Crescent Profile. Shared engine data stays in the base Profile; copying extensions/bookmarks to a derived Profile is a separate explicit choice. Mixed-container folders/splits remain unresolved records until a faithful target or approved downgrade exists. No automatic membership copies. This product choice is pending, not owner-approved."
+        ],
+        [
+          "Dia",
+          "One Crescent Profile per verified engine data directory. Attach each visible Dia Profile as a Space only when a versioned adapter proves the association. Import directory-level bookmarks/history/extensions once per store.",
+          "Local State / Chromium profile files plus Dia-specific group, pin, session and shared-store metadata; exact latter formats unverified. Vendor mapping and static REA declarations are leads.",
+          "If visible-to-store mapping is missing, do not duplicate or arbitrarily assign shared data. Import independently verified directory-level categories and report visible organization as needs action; full import is blocked. Already-flattened nesting cannot be reconstructed without the original Arc snapshot."
+        ],
+        [
+          "Firefox",
+          "Reuse Gecko discovery/bookmarks/history/session/container adapters, with Firefox-specific capability/version fixtures.",
+          "Source Profile inventory, places.sqlite and JSONLZ4 session data; Chromium Firefox reader is a reference for supported categories.",
+          "Zen-only metadata absent; add-ons require Chrome equivalents. Include in the common architecture without delaying the four requested source gates."
+        ]
+      ],
+      "references": [
+        "SRC-CODE",
+        "SRC-ZEN",
+        "SRC-DIA",
+        "SRC-UPSTREAM"
+      ]
+    },
+    {
+      "id": "fidelity",
+      "title": "Every category gets an explicit fidelity contract",
+      "columns": [
+        "Category",
+        "Proposed treatment",
+        "Acceptance / limitation"
+      ],
+      "rows": [
+        [
+          "Profiles and empty Profiles",
+          "Preserve source identity, names, order, default selection and isolation. Inventory Profiles independently of tab trees.",
+          "Same names never merge. Unavailable/locked/managed Profiles remain visible with a reason, not silently skipped. Browser account/sync credentials do not transfer."
+        ],
+        [
+          "Stash, Favorites, bookmarks, folders",
+          "Preserve tree roots, empty folders, duplicates, custom titles/icons, order and source identity. Ordinary bookmarks use Chromium’s bookmark model; stash/Favorites use the new saved-item store. Profile-wide Favorites must be implemented first.",
+          "Source URLs are not deduplicated by text or cleaned. Zen Essentials scope follows its verified setting. Name preflight: Spaces/folders require trimmed 1–256 UTF-16 units without control characters; pin custom names allow empty reset and at most 256 units; icons require the supported grapheme form. Keep original text in local provenance, use a reported safe display label for invalid/overlong names, and never reject all Profiles for one label."
+        ],
+        [
+          "Open tabs, windows, groups and splits",
+          "Keep saved destination separate from current navigation, window/Space membership, active tab, group names/colors/collapse, split orientation/order/ratios/focus. Restore unloaded.",
+          "Current two-pane support is only a starting point. Three/four panes, splits in folders, unloaded split pins and Favorites require destination work. Preserve original unsupported structure without activation; an explicit temporary ordered-tab downgrade is counted as preservedUnsupported, never full-fidelity imported. Cross-Profile splits stay blocked until supported."
+        ],
+        [
+          "Archive / recently closed",
+          "Optional metadata import with original dates, reasons and membership when schema supports them. Imported Today entries receive an import grace period.",
+          "Do not immediately auto-archive restored tabs based on old timestamps; preserve original time separately. Closed items are not automatically reopened."
+        ],
+        [
+          "Preferences, shortcuts, search",
+          "Allowlist equivalent settings. Translate command IDs and OS key bindings; report collisions, unsupported engines/templates and managed policy conflicts.",
+          "Never copy an entire Preferences/Secure Preferences file, hash seeds, OS paths, policies or a source browser’s sync identity. Foreign download paths require validation."
+        ],
+        [
+          "History and favicons",
+          "Optional per-Profile history through target services with visit timestamps/types; lazy icon hydration or validated metadata.",
+          "No row/URL logs or server upload. Grouped Dia Profiles must not import the same history repeatedly. Unsupported DB versions are reported."
+        ],
+        [
+          "Extensions",
+          "Integrated per-Profile current-package installation; preserve identity, enabled/disabled intent, pinning and supported command/site-access settings.",
+          "Settings and authentication have separate portability status. Excluded components, blocked/delisted/MV2/unpacked/managed/native-host cases are accounted for."
+        ],
+        [
+          "Passwords, cookies and sign-in sessions",
+          "Separate opt-in path using supported user-approved export/OS access. Initial organization import does not depend on this path.",
+          "Planning reads no credentials. Do not defeat OS/app-bound encryption. Cookies/site storage never enter Hub/Cloud; sign-in retention is never promised without platform-specific proof. Passkeys/device keys are not ordinary files to copy."
+        ],
+        [
+          "Autofill, payments, downloads, PWAs",
+          "Autofill addresses optional with consent; payment secrets unsupported by default. Download history can reference local files without moving them. PWAs require verified reinstall.",
+          "No automatic copying of payment tokens, download contents, certificates, client keys or native extension helpers. Missing paths yield a report."
+        ],
+        [
+          "Boosts, Easels, Live Folders, custom themes",
+          "Preserve supported organization metadata; unknown custom records remain locally recoverable with a visible status. Portable static exports require an explicit separate capability.",
+          "No new cloud offline library. Retained JS Boost source is inert and never executes. Themes/Boosts need target capabilities before application; no full-fidelity label based solely on storing an opaque record."
+        ],
+        [
+          "Cache, IndexedDB, service workers, extension data",
+          "Excluded from the default transfer. Specific tested local adapters may follow behind consent gates.",
+          "No wholesale Profile clone or arbitrary database transplant. No AI chat/account memory import. Report reauthentication and state limits plainly."
+        ]
+      ]
+    },
+    {
+      "id": "pipeline",
+      "title": "A durable pipeline, not a directory copy",
+      "steps": [
+        [
+          "1 · Discover",
+          "Read only public metadata after the user chooses import. Combine OS registry/app manifests, browser profile inventory and validated local directories. Allow portable/custom roots by picker; preserve app identity/version/OS/channel. Reject path traversal, symlink escapes and alias collisions. Detect public versus internal Gecko containers and enumerate empty Profiles independently of Spaces. Stable provenance, not display names, identifies an engine store."
+        ],
+        [
+          "2 · Snapshot",
+          "Default: obtain user-approved graceful source shutdown, then verify no writer remains before capturing a versioned allowlist. Never force-kill, remove source locks, checkpoint or open a source SQLite database in place. Copy allowed DB main/WAL bytes to staging and recover only there; before/after size/time/digest checks detect mutation but do not prove atomicity. Live intake is unavailable unless the source provides a proven snapshot/export API. Arc graph references must resolve against the same capture’s Profile inventory; such cross-file checks supplement quiescence, not replace it."
+        ],
+        [
+          "3 · Parse in isolation",
+          "New sandboxed, network-less parser service—not the stock unsandboxed ProfileImport service/host. Broker allowlisted read-only handles under quiescence; project mixed sensitive JSON in the parser without writing its raw bytes to disk. SQLite/session readers capable of writes operate only on permitted staging copies. Bound CPU/time/memory/decompression/counts before allocation. Never load source NSS/native libraries, JavaScript or extensions."
+        ],
+        [
+          "4 · Normalize",
+          "Emit typed, immutable records with source namespace and provenance: physical Profile, data-store key, visible workspace/container, roots, folders, saved nodes, live occurrences, split layout, extension inventory, settings and diagnostics. Source IDs are opaque, not filesystem paths. Native destination UUIDs are allocated once and mapped from source IDs; never pass the detached Model’s timestamp IDs to native UUID validators. Track cross-Space references with explicit occurrence identity, not a per-Space used set alone."
+        ],
+        [
+          "5 · Validate and reconcile",
+          "Validate reachability, unique identity, parent/order, URL parser output, finite split ratios, Profile ownership and destination capacity. Duplicate occurrences may share URL but not identity. Salvage intact subtrees only with explicit issue counts; ambiguous cross-Profile links block their component. Replace first-error whole-import abort with per-Profile/Space/subtree isolation and identity-bearing issues. Unreadable top-level inputs remain failed/unknown. Use one GURL-based scheme policy: safe supported URLs may be retained; javascript/data/source-internal URLs remain inert unsupported records. A skipped split pane must not invalidate a healthy second Profile."
+        ],
+        [
+          "6 · Prepare destination",
+          "Selected architecture: build a Profile-scoped saved-item store first, with durable UUIDs, provenance/revisions, Favorites, folder/split graph and lazy tab materialization. It is the authority for saved organization; workspace/folder preferences and tab/session metadata become versioned projections. Ordinary bookmarks go to BookmarkModel via supported writers. Existing Crescent Profiles need an explicit migration/recovery path before changing their authoritative storage. A visible tab is an occurrence of a saved node, not its only durable record. Do not synthesize thousands of live tabs as the default importer."
+        ],
+        [
+          "7 · Commit with recovery",
+          "Use an owner-only journal outside destination ephemeral Profiles. Chromium hidden Profiles are omitted and ephemeral: a crash may delete them at startup. Resume therefore rebuilds an uncommitted Profile from the retained normalized snapshot, not its lost directory. Publish order: journal publishing → validate durable stores and provenance → SetIsOmitted(false) → SetIsEphemeral(false) when policy allows → flush Local State → journal published. Reconcile every crash gap against exact import tokens/Profile attributes/store manifests. Never delete a Profile by path/name. Use ProfileManager cleanup and deletion APIs only for proven import-created identities; force-ephemeral policy blocks durable import. Process Profiles serially with lifecycle keep-alives."
+        ],
+        [
+          "8 · Install extensions and finalize",
+          "After publication and recorded consent, an independent extension queue installs into a loaded, kept-alive Profile. A new pre-activation guard must prevent install handlers, workers and extension pages from executing until policy/configuration is complete; disabling after installation is too late. If no such guard is proven, defer installation and report pending instead of claiming preserved disabled state. Enable at a bounded rate for a Profile the user opens. External effects after activation cannot be rolled back."
+        ]
+      ],
+      "paragraphs": [
+        "Identity key proposal: source browser + installation/data-root fingerprint + stable source engine-Profile key + source entity ID. Use a persisted local random source-instance token to avoid leaking paths; portable snapshots carry an explicit origin manifest. Never equate unrelated installs with the same Profile directory name.",
+        "Persist import session/source-entity HMAC provenance and durable destination UUIDs on saved nodes, bookmark metadata, Spaces and folders; carry canonical node IDs through both session and non-session startup codecs. The journal is an index, not the sole deduplication authority. Re-import reads destination provenance even after journal loss. Add revision/modification tracking before merge or record-level undo. Do not infer Arc→Dia lineage or mirror source deletions. In a fresh destination, reuse/rename the initial empty Home Space for the first mapped Space; an empty source Profile retains one empty Home.",
+        "First-release Undo is whole import-created Profile removal through the normal deletion UI/API, never arbitrary path cleanup. If the user has made changes after import, automatic Undo is unavailable; explain that full Profile deletion would remove those changes and require explicit confirmation, or keep the Profile. Record-level undo and merge remain later capabilities with tested provenance, conflict and revision support. No promise to retract extension network/native effects.",
+        "Staging and retry snapshots are local-only, owner-readable, excluded from Hub, telemetry, logs and crash uploads. Default transient normalized data is deleted after success/cancel; interrupted data persists only for an explicit retry lifetime. An optional seven-day recovery snapshot contains normalized noncredential records only, encrypted with a Crescent-owned random key in the OS credential store. Never copy source encryption keys. If secure key storage is unavailable, no retained snapshot is offered; no SSD secure-erasure guarantee."
+      ]
+    },
+    {
+      "id": "intake",
+      "title": "Source intake and retained-data boundaries",
+      "columns": [
+        "Category",
+        "Raw intake allowed under quiescence",
+        "Fields allowed beyond parser"
+      ],
+      "rows": [
+        [
+          "Profile inventory / preferences",
+          "Read-only broker handles for known Local State, Preferences, Secure Preferences and profiles.ini/install metadata. Never persist whole mixed JSON files in importer staging.",
+          "Validated opaque Profile/store identifiers, safe labels, supported settings and necessary extension inventory/manifest fields. Drop account IDs/tokens, protected-pref hashes, source encryption keys and sync credentials."
+        ],
+        [
+          "Arc/Dia/Zen organization",
+          "Read versioned allowlisted organization files; project raw mixed files directly in the sandbox. Do not copy whole Arc sidebar sync envelopes.",
+          "Nodes/relationships/order, saved/current URL only where observed, safe title/icon/theme descriptors, scope/device provenance and inert bounded unknown organization payloads. Exclude sync/auth payloads."
+        ],
+        [
+          "Bookmarks / History / places",
+          "For enabled categories only: closed-source DB and WAL copies in private staging, or bookmarks JSON projection. Never open original SQLite DB with a reader that creates SHM/journal files.",
+          "URL/title/tree/visit metadata and required group/pin fields. Parameterized queries and sanitized output; unknown schema yields a report."
+        ],
+        [
+          "Sessions",
+          "Only allowlisted session files from a coherent closed-source capture; parse temporary copies with read-only or staging-only mutating readers. Raw copies are sensitive and short-lived.",
+          "Needed URL/title/navigation destination, pin/window/group/split metadata and timestamps. Drop POST bodies, form state, page-state blobs, cookies/auth and extension runtime payloads. No arbitrary SessionTab serialization transplant."
+        ],
+        [
+          "Extensions",
+          "Read-only projected inventory plus selected manifest fields; download exact consented Store packages separately.",
+          "Verified identity/type/version, permission/site-access intent and source disabled state. No generic Local Extension Settings, IndexedDB, wallet/password data or native messaging manifests."
+        ],
+        [
+          "Default forbidden files",
+          "Cookies, Login Data, Web Data, key files, Local/Session Storage, IndexedDB, service-worker/cache and extension storage directories are denied to the organization adapter.",
+          "Only a separately consented and tested sensitive-category adapter can access its explicitly scoped data; none during this planning pass. No credentials in snapshots/reports."
+        ],
+        [
+          "Journal / optional recovery",
+          "Only normalized records and destination ownership/revision data; do not retain raw source Profile trees.",
+          "Owner-only local files. Keyed HMAC identifiers/digests, OS-keystore encryption for retained normalized URL/title data, bounded expiry and explicit key-loss behavior. Never sync or attach to diagnostics."
+        ]
+      ],
+      "paragraphs": [
+        "Capture under a source read lease is not assumed; generic filesystem timestamps, equal hashes and logical references alone cannot prove a live multi-file snapshot. Require shutdown or a verified source export/snapshot API. Capture manifests bind every allowed file and source version; source mutation forces retry. Preserve unavailable source/device provenance so stale synced data is reported, not fetched through a private backend."
+      ]
+    },
+    {
+      "id": "extensions",
+      "title": "Direct extension import: installation plus honest state handling",
+      "paragraphs": [
+        "The user should not have to find each extension manually. Crescent inventories each source Profile and presents one integrated queue with publisher/name, source enabled state, permissions and result. Installation can still require OS/store or per-extension consent. A link list alone does not satisfy the requirement.",
+        "Proposed scalable consent: one consolidated per-Profile review built from verified package names, publishers and permissions, with explicit individual choices and highlighted permission increases. Source inventory is untrusted and does not supply consent. Default host access stays withheld/narrow. Where platform/store rules require individual prompts, show and measure that limitation. Classify themes, legacy apps, non-Store update URLs, managed/unpacked installs and browser components separately; themes do not silently replace the user’s appearance.",
+        "Primary path: fetch the current package for the exact verified Chrome Web Store ID through a supported Chromium installation path. Verify ID/signature/version/current blocklist and target compatibility, display permission changes, then install into the mapped Profile. Do not trust from_webstore, local paths or source manifests as authenticity proof.",
+        "Prototype two package paths: WebstoreStandaloneInstaller using current metadata retrieval, and verified Store-update CRX download plus sandboxed unpack and an approved permission UI. In the pinned source the metadata endpoint explicitly needs no API key; only branded Chrome adds one. Do not borrow a Chrome key or assert unbranded access succeeds without testing. Measure signature/ID verification, store rejection, update delivery and requestor/Profile lifetime on actual Crescent. Neither path licenses silent consent bypass.",
+        "An installed directory is generally unpacked files, not a recoverable signed CRX. Offline/local-package import is permitted only when a verified original package and supported distribution path exist; otherwise queue for online reinstall. Never regenerate a signing key or change an extension ID.",
+        "Keep source-disabled, blocked and pending-approval extensions disabled. Preserve narrower site access, withheld optional permissions and incognito/file-access choices conservatively. A store update requiring wider permission must not silently enable more access. No stock install-disabled capability was established by this review: a tested pre-activation lifecycle guard is a prerequisite. Source-disabled extensions must never run their install handler while being imported.",
+        "Generic extension storage copying is not promised. An opt-in adapter may migrate documented nonsecret settings only after package identity/schema validation, before first extension activation, with local scope and separate counts. Wallets, password managers, authentication tokens, key material and native-host registrations require their own supported setup.",
+        "Zen/Firefox add-on IDs and XPI signatures are not Chrome IDs/CRX signatures. Use a curated mapping backed by the same publisher and project links, then ask the user to accept the Chrome counterpart. No fuzzy-name auto-install; no arbitrary XPI-to-CRX conversion. Unsupported Firefox APIs and MV2-only add-ons receive an explicit unavailable result. Ship the mapping as a reviewed versioned table within the signed Crescent build, with publisher/project provenance. Never auto-update that trust table through an arbitrary remote response.",
+        "Proposed states, requiring new guard support: discovered → verified identity/package → awaiting consent → install held from activation → configured → enabled or kept disabled. If the guard/permission path is unavailable, remain queued for user action. Distinguish network errors, policy denial, unavailable package, native-helper setup and sign-in. An extension’s install handler may open pages/send requests after authorized first activation; rate-limit this and disclose it."
+      ],
+      "references": [
+        "SRC-EXT",
+        "SRC-INSTALLER",
+        "SRC-EXT-POLICY",
+        "SRC-MV2",
+        "SRC-GECKO"
+      ]
+    },
+    {
+      "id": "evidence",
+      "title": "What the REA study adds",
+      "columns": [
+        "Evidence",
+        "Observed",
+        "Design implication / boundary"
+      ],
+      "rows": [
+        [
+          "Arc + Dia dispatch metadata",
+          "Both apps' own import flows report progress per source profile and per category, deliver session windows, offer extensions per profile and show a dialog when the source browser is still running and its data is locked. Dia also carries tab-group state through its import.",
+          "Model progress and failures per source/Profile/category; keep session and lock handling explicit. Names do not establish algorithms, storage schemas, transactional guarantees or a public reusable API."
+        ],
+        [
+          "Dia vendor migration guide",
+          "Spaces become visible Profiles; related Profiles can share browser data; nested folders flatten.",
+          "Preserve data-store identity separately from visible organization. Import original Arc directly when available; never invent a lost Dia parent hierarchy. Vendor claims are distinct from runtime proof."
+        ],
+        [
+          "Zen packaged JavaScript study",
+          "A profile-aware Arc sidebar conversion maps Profiles to Gecko containers; inspected conversion flattens split children and skips transient containers.",
+          "Keep robust parsing ideas and evidence provenance; do not copy its lossy mapping or treat Gecko containers as complete isolated Profiles. Review MPL/source notices before any code reuse."
+        ],
+        [
+          "Current Crescent and Chromium code",
+          "Detached parser and inventory planner exist; stock importer categories do not cover the requested browser state.",
+          "Build a shared normalized graph and destination writer; reuse tested Chromium services selectively. Native profile creation, extension installation and recovery require new work."
+        ]
+      ],
+      "paragraphs": [
+        "Research performed on public packages and metadata only. Dia was downloaded from its official site, mounted read-only, inspected with REA and unmounted; neither installed nor launched. Existing Arc evidence was reused only after matching the executable digest. The complete evidence is held outside the public repository as compressed JSON, with its hashes recorded. No personal browsing data, passwords, cookies or live importer mutations were read/performed.",
+        "Unresolved REA work: native conversion method bodies, schema/version negotiation, source locks/snapshot behavior, store installation path, shared-store identity and real import outcomes. Future synthetic runtime probes must answer these questions before a source adapter is called complete."
+      ],
+      "references": [
+        "SRC-REA",
+        "SRC-ZEN",
+        "SRC-DIA"
+      ]
+    },
+    {
+      "id": "schema",
+      "title": "Machine-readable handoff and accounting",
+      "paragraphs": [
+        "ImportSession: schemaVersion, sessionId, sourceInstances[], capabilityMatrix, selectedScopes, consentReceipts, snapshotDigests, destinationMappings, journal, categoryResults and recoveryStatus.",
+        "SourceProfile: stable source key, displayName, engineStoreKey, UI workspaces[], container identities[], sourceVersion, platform, local-only locator and capabilities. Destination mapping names engine Profile and attached Spaces separately.",
+        "OrganizationNode: sourceEntityKey, parentKey, rootKind, order, displayTitle, savedURL, currentURL (if separately observed), pin/favorite flags, group metadata, split children/layout, source timestamps and field provenance. Absence means unknown—not an invented default.",
+        "ImportIssue: stable issue ID, category, source entity key, severity, reason code, recoverability, proposed repair and final disposition. Never include secrets or raw private URLs in telemetry or committed fixtures. Organization issues include safe original-field retention for display normalization, truncated input, duplicate source identity, ambiguous ownership and unsupported layouts. Empty total and unknown total are different values.",
+        "ExtensionRecord: source engine Profile, source ID/type/version, verified target Store ID or unresolved mapping, source disabled reasons, permission/site-access intent, package verification status, settings policy and installation outcome.",
+        "For each selected category, discovered = imported + pending + preservedUnsupported + skippedByChoice + failed. If unreadable input prevents enumeration, report total unknown rather than zero. Synthetic graph equivalence checks compare identity/parent/order/content, not just counts."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Acceptance gates before calling a source supported",
+      "columns": [
+        "Gate",
+        "Automated evidence",
+        "Native QA evidence"
+      ],
+      "rows": [
+        [
+          "G01 · Discovery and access",
+          "Multiple installs/channels/custom roots, renamed/empty Profiles, same labels, missing app, inaccessible folders, symlinks and traversal.",
+          "Picker/OS denied access, all-Profile selection, explicit source close and backup-file entry work without personal profiles."
+        ],
+        [
+          "G02 · Arc organization",
+          "Versioned macOS/Windows synthetic fixtures: Favorites, empty/nested folders, saved/current URLs, Today/device containers, archive, 2–4 panes, split ratio/orientation/focus. Include default/custom Favorites markers, one non-web pane, missing ratio, 5-pane layout, duplicate cross-Space references, Easels/itemContainer and a healthy second Profile beside corruption.",
+          "After P0b capabilities exist, every accepted layout survives Cmd+D, close/reopen and both startup paths. Before then, report 3–4 panes/nested/unloaded splits as blocked or preservedUnsupported; do not mark G02 passed."
+        ],
+        [
+          "G03 · Chrome state",
+          "Bookmark trees plus live/closed/saved groups, session-command variants, duplicate URLs, empty Profiles and window mapping.",
+          "Reopen imported groups/pins in each Profile; verify no 10,000-page startup storm."
+        ],
+        [
+          "G04 · Zen/Firefox identity",
+          "Gecko Profile + containers + mixed-container workspaces/splits; JSONLZ4 corruption, places WAL, Essentials and nested folders.",
+          "Verify selected container tabs route to distinct destination Profiles, unscoped history/bookmarks/extensions are applied once, and mixed folders/splits are named in the report. Then sign into two new synthetic local test accounts to validate target isolation; do not claim source login-session migration."
+        ],
+        [
+          "G05 · Dia identity",
+          "Visible Profile vs shared-store fixtures; group/pin/session mapping and missing original Arc nesting. Add missing/unreadable mapping metadata and prove shared history/extension data is applied once with no guessed attachment.",
+          "Shared and separate login-store cases with synthetic accounts; no cross-identity leakage or duplicate extension/history application."
+        ],
+        [
+          "G06 · Data safety",
+          "Source hash comparisons, read-only handles, concurrent change, locked DB/WAL, snapshot generation mismatch, permission denial, low disk and corrupted backup. Verify source directory listings/timestamps too: no lock, SHM or journal file is created. Lock/WAL/change tests run on every source OS; stat stability alone is never success evidence.",
+          "Cancel before close; deny OS access; source remains usable and unchanged."
+        ],
+        [
+          "G07 · Durability",
+          "Fault injection after every journal/write/publish phase; disk full, process crash, restart and partial multi-Profile completion. Include omitted/ephemeral flag and Local State flush gaps, forced-ephemeral policy and a window closing while an imported Profile is held alive.",
+          "Crash/restart reconstructs unpublished Profiles, recognizes published ones without duplicating them, and never deletes an existing Profile. Whole-Profile Undo warns/refuses automatic deletion when later edits exist."
+        ],
+        [
+          "G08 · Idempotence",
+          "Repeat exact snapshot; changed source and destination conflict; duplicate names/URLs; renamed/moved root and Arc→Dia lineage ambiguity. Repeat with the journal removed and after non-session startup; destination provenance still prevents duplicates. Merge and record-level undo cannot pass until revision-aware writers exist.",
+          "Second import adds no duplicates; conflict choices affect only chosen records."
+        ],
+        [
+          "G09 · Parser adversaries",
+          "Fuzz schema arrays/IDs/depth/cycles/ratios; malformed URLs, HTML script payloads, zip traversal/bombs, SQLite page corruption; bounded runtime/memory.",
+          "Errors are actionable, UI stays responsive, partial salvage is explicit and exportable locally."
+        ],
+        [
+          "G10 · Capacity",
+          "Proposed representative fixtures: 20 Profiles, 200 Spaces/Profile, 50,000 saved records total, 2,048 folders/Profile at depth 32, 100 extensions/Profile. Add just-over-limit cases. Distinguish 50,000 native bookmarks from saved pins. Benchmark 1k/5k/20k dormant saved nodes in one Profile; measure tab/WebContents creation, memory, restore time and store growth. Existing folder caps aggregate all Spaces in a Profile.",
+          "Assert no page navigations and bounded renderer creation for inactive pins, Today and split nodes after import and both restart paths. Validate name limits/Unicode icons and capacity diagnostics. Establish measured release budgets on supported hardware before scale claims."
+        ],
+        [
+          "G11 · Extension real installation",
+          "Signed MV3 current Store package, disabled source, permission expansion, revoked/delisted/MV2, offline/rate limit, wrong signature/ID and retry. Run on unbranded Crescent without adding a Chrome API key. Observe Store metadata, CRX verification, initial worker execution and an eventual real update; no inferred success from CLI-loaded extensions.",
+          "Real integrated install into two Profiles; popup/content script/service worker/storage/restart/update all work. Native helper and sign-in exceptions remain visible."
+        ],
+        [
+          "G12 · Extension permissions/state",
+          "Site access, optional grants, command collisions, no first-run execution before consent; allowlisted settings versus secrets; AMO→Store mapping verification. Test forged source inventory, themes/apps/custom update URLs, verified-package batch consent, withheld permissions and signed Gecko mapping-table integrity.",
+          "Disable stays disabled, narrow host grants stay narrow, imported counterpart choice is explicit and two Profiles never share private settings."
+        ],
+        [
+          "G13 · Optional private categories",
+          "Synthetic credentials only; supported export/OS encryption compatibility per platform; no cookie/storage/extension-secret sync messages.",
+          "Permission refusal does not fail organization import; prompt truthfully reports required sign-ins."
+        ],
+        [
+          "G14 · Platform and release",
+          "Separate source-version fixtures and signed target builds for macOS, Windows and Linux; OS path/case/locale/clock variants.",
+          "Run Cua on actual supported OS/build. Arc/Dia unavailable source platforms require a selected backup, not fictitious native detection."
+        ],
+        [
+          "G15 · Honest completion",
+          "Report arithmetic, unknown counts, unsupported-field provenance, links and accessible controls.",
+          "User can find every missing/failed item and remedy; no success screen while required Profiles or extensions are silently omitted."
+        ],
+        [
+          "G16 · Intake/retention allowlist",
+          "Seed synthetic token/account/sync fields, Cookies/Login Data/Web Data, form/page-state session payloads, source key material and arbitrary extension storage. Assert none reaches the organization staging payload, journal, report or retained snapshot.",
+          "Deny retained-key access: organization import still works with transient normalized data and no retained backup. No planning or QA data includes real credentials."
+        ],
+        [
+          "G17 · Destination authority",
+          "Import with no browser window and after a window closes; crash between canonical-store, Preferences, BookmarkModel, session/pinned-tabs and Local State projection writes.",
+          "Reconciliation reconstructs projections or reports failure; unknown imported Space IDs never silently fall back to Home. Existing Crescent organization migration is reversible and tested."
+        ]
+      ],
+      "paragraphs": [
+        "Existing import_smoke and extension_import_smoke remain unit-level seeds. The new gates above are planned, not passing results. No product implementation, new browser build or live import test was performed during this planning pass."
+      ]
+    },
+    {
+      "id": "phases",
+      "title": "Build order and stop/go decisions",
+      "steps": [
+        [
+          "P0 · Evidence fixtures and feasibility",
+          "Freeze source app/engine/OS/schema versions and capture synthetic multi-Profile Arc Favorites/current-URL/device-origin fixtures; locate Dia shared-store and Zen persisted organization formats. Prove Store package paths and extension containment. Select the saved-item store architecture and all identity rules before creating the importer."
+        ],
+        [
+          "P0b · Destination foundations",
+          "Implement the durable saved-item store, lazy Today/split materialization, Profile-wide Favorites, native bookmark access, 3–4-pane and nested split capabilities required for Arc fidelity, stable native UUID/provenance/revisions and compatible startup codecs. Add a recoverable migration for existing Crescent organization. Until these pass, only a clearly narrower preview is possible."
+        ],
+        [
+          "P1 · Shared intake and journal",
+          "Allowlisted broker/sandboxed readers, coherent quiescent snapshots, deterministic normalization, issues/accounting, owner-only journal, ephemeral destination lifecycle, publication/Local State reconciliation, source immutability and whole-Profile Undo."
+        ],
+        [
+          "P2 · Arc high-fidelity organization",
+          "Replace all-or-nothing parsing with bounded per-entity diagnostics and salvage. Add Favorites roots, independently discovered empty Profiles, verified current-vs-saved URL join and device-origin handling. Write through new authoritative stores/projections; validate full required split/folder representation before claiming parity."
+        ],
+        [
+          "P3 · Chrome and Dia adapters",
+          "Build new Chromium-family source readers for Local State, Bookmarks and sessions; stock Chromium supplies no general Chrome-profile importer. Reuse target bookmark/history services on validated records, never the source-writing host. Add independently versioned Dia identity and organization decoding."
+        ],
+        [
+          "P4 · Zen and Firefox adapters",
+          "Versioned Gecko parsing, explicit public-container choices and shared-data assignment. Unresolved mixed layouts stay dormant with identity-bearing exceptions. Verify publisher-backed extension mappings; no pooled login identities by default."
+        ],
+        [
+          "P5 · Integrated extension restoration",
+          "Store package verification and permission flow, per-Profile queue, disable/pin/command state, updates, retries and limited documented settings adapters. Required for the requested import milestone."
+        ],
+        [
+          "P6 · Optional data and polish",
+          "History, compatible preferences/shortcuts, archive and optional credential/autofill/export paths; accessible summary, recovery UI and large-library tuning. Unsupported advanced browser features stay reported."
+        ],
+        [
+          "P7 · Release gates",
+          "Per-source automated + native QA receipts, review fixes, source immutability checks, signed release/update validation and source-version support table. Publish support only for passed source/platform/category combinations."
+        ]
+      ],
+      "paragraphs": [
+        "All four requested sources and direct compatible extension installation define the requested milestone; an Arc-only or links-only preview must be labeled narrower. No completion date is asserted from this plan. The prior December market target remains a product constraint, not evidence that all gates fit the schedule."
+      ]
+    },
+    {
+      "id": "open",
+      "title": "Decisions and research still required",
+      "steps": [
+        [
+          "Dia shared identity",
+          "Determine exact versioned relationship between visible Profiles, ArcCore browser contexts and shared stores using synthetic fixtures. No label-based merge."
+        ],
+        [
+          "Zen mixed-container layouts",
+          "Default pooled-container activation is prohibited. Present a choice to partition public-container tabs into separate Crescent Profiles with shared history/bookmarks/extensions retained once in a base Profile, or wait for a faithful native container capability. Mixed-container layouts cannot be silently duplicated/flattened. This is a proposed product choice for later approval."
+        ],
+        [
+          "Store feasibility",
+          "Test real unbranded metadata/CRX/update endpoints and pre-activation containment. The API-key-required claim in Fable F03 was rejected from source evidence; live compatibility and safe install sequencing remain unknown."
+        ],
+        [
+          "Optional sensitive transfer",
+          "Default remains off and separate. Decide which source/OS combinations can safely use supported local export/credential-provider paths; do not promise cookie/session parity."
+        ],
+        [
+          "Scale and recovery retention",
+          "Validate expected heavy-user sizes against current limits. Confirm whether a local encrypted seven-day recovery option is useful; default organization import does not need cloud storage."
+        ],
+        [
+          "Native importer internals",
+          "REA bodies unavailable today. Synthetic native Arc/Dia import experiments are future evidence work, not silently assumed complete."
+        ]
+      ]
+    }
+  ],
+  "destinationDecision": {
+    "savedOrganization": "new Profile-scoped authoritative saved-item store; lazy materialization, not mass live tab creation",
+    "ordinaryBookmarks": "native BookmarkModel, preserving roots/tree/order; not all converted to pins",
+    "favorites": "new Profile-wide area required; Essentials scope follows verified source settings",
+    "requiredSplitTargets": [
+      "2–4 panes",
+      "nested in folders",
+      "saved/unloaded representation",
+      "orientation/ratio/focus preservation"
+    ],
+    "currentSplitCapability": "two panes only; no folder rendering or unloaded split pins",
+    "undoV1": "whole import-created Profile through explicit deletion flow; later edits block automatic Undo",
+    "geckoContainers": "no implicit pooling; explicit partition decision before activation; mixed-layout fidelity remains a blocker",
+    "dia": "verified engine directory is canonical identity; unproven visible mapping stays unresolved"
+  },
+  "codeReview": {
+    "scope": "40a7268^..da31ecf",
+    "findings": 7,
+    "status": "fixed; selected QA15 regressions passed",
+    "evidence": "research/reviews/import-40a7268-review.json",
+    "liveEvidence": "research/import/qa15-live-result.json"
+  }
+}

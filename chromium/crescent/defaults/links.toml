@@ -1,0 +1,43 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for links.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own link
+# rules go in your config folder, in a file with the same name (Settings > Links > Open links.toml, or Settings > Advanced > Open config folder).
+
+# Updates keep your changes, Settings never writes links.toml, and a mistake in it never stops the browser. A rule that is wrong is ignored
+# on its own (every other rule still applies) and the problem is listed in Settings > Links and in config-status.json. A mistake in the file's writing itself (a
+# bracket or a quote that is not closed) is different: the file cannot be read at all, Settings > Links says which line, and Crescent keeps the last rules that read
+# cleanly until the file is fixed (after a restart, there are none until then).
+#
+# A link rule sends a web link from another app to a Space of your choice, as a tab in the main window, instead of opening it in Little Crescent. Write one
+# [[route]] table for each rule. Each has these keys:
+#
+#   site     a website. The rule matches that site and its subdomains: "github.com" matches github.com and gist.github.com. You may paste a whole address
+#            ("https://www.github.com/crescent"); Crescent keeps the site, as Settings does for "Site is".
+#   contains some text. The rule matches any link that has it in its site, path or query ("jira" matches a link to jira.example.org and to example.org/jira/1).
+#            The ASCII capitals A to Z do not matter; any other letter has to be written as in the link.
+#   space    the name of a Space, as the sidebar shows it. Spaces at the ends do not matter, and neither do capitals of the Latin, Greek and Cyrillic letters (other
+#            writing is compared as written). The name is looked up in each Profile's own Spaces when a link comes in, so renaming, adding or removing a Space changes
+#            the result at once, with no restart. If a Profile has two Spaces with the same name, the first one in its sidebar is used, and Settings > Links says so.
+#   profile  optional. Only this Profile uses the rule (its name as Settings > Profiles shows it). Without it every Profile does.
+#
+# Write exactly one of site and contains in each rule. A rule with both or neither, an empty or very long value, a key that is not listed above, or a value that is
+# not text in quotes is ignored. The file holds at most 50 rules.
+#
+# Order: for a link, the rules of this file that apply to the Profile come first, in the order they are written here, and then the Profile's own rules from Settings >
+# Links. The first rule that matches wins. A rule whose Space the Profile does not have is skipped for that Profile, and Settings > Links, opened in that Profile, says
+# so. A rule for another Profile is not used and not shown there. A link from another app arrives in the Profile that was used last and is routed by that Profile's
+# rules: a rule never moves a link to a different Profile. A rule whose `profile` names no Profile at all is reported in Settings and in config-status.json. Rules you
+# add in Settings stay with their Profile and are never copied into this file.
+#
+# Each line below is a comment that shows what a rule looks like.
+
+# [[route]]
+# site = "github.com"
+# space = "Work"
+
+# [[route]]
+# contains = "jira"
+# space = "Work"
+# profile = "Personal"

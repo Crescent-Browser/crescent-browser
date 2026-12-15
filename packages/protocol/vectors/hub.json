@@ -1,0 +1,5832 @@
+{
+ "protocol": 2,
+ "description": "Hub journal vectors (SPEC section 8). Each scenario starts with an empty Hub and runs `steps` in order; a step is { call, args, now, expect } where \"$ref\" arguments name fixtures. `expect` is a subset match against the summarized result (see packages/protocol/src/hubdriver.mjs): pull lists [seq, kind], bootstrap lists counts. Times are milliseconds. After the steps, each entry of `flows` is a device joining through bootstrapClient (bootstrap, unwrap the keys it was given, open the snapshot, pull the tail after `after`, apply): the replica it ends with must have `expect` (cursor, blocked, state hash). `secretKeys` are TEST keys so a flow can run.",
+ "keys": {
+  "desktop": "_uXUT1eQj44Ci8D_2PzCvA",
+  "recovery": "AvJZSK5GN-8ehegVIlCqCA",
+  "phone1": "UKYYPO4poDnBr0QvXaWTiA",
+  "phone2": "CQ5js6XHB-w1n_TE9O5WvQ",
+  "stranger": "l01cBCTsarvzA5ajDGI9SQ"
+ },
+ "secretKeys": {
+  "desktop": {
+   "privateKey": "f9e7af862590753158e8a0650c339dd70a7389292459d544629756c8d5371fd3",
+   "publicKey": "04499aad47fdc525a72b13698a63255bc8874fae7597abed8ba9b00924ba0f4510063a9a4f44d7002cdad64496fb9fc984814a2ad61671dfc5bf406d8fbe40414c",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA"
+  },
+  "recovery": {
+   "privateKey": "a7d727761937cb6d2984ef0422c9379795922a97ffc480ae285bc498c0fd4aba",
+   "publicKey": "04dd4f681fb3b3141bbda693b9cf28376bc57afda4f07b6665c342d6e462bb35ef2782b3fbe7438f898e575f717e84657416c5f74273e5abe23e704d9db05d71aa",
+   "device": "AvJZSK5GN-8ehegVIlCqCA"
+  },
+  "phone1": {
+   "privateKey": "f8a9cd3802ac44cdce6a98784b3a2e0fb8ef5386833b5580933e0db01ef33f94",
+   "publicKey": "045b7942eb3825221d88a39f6b766b79b32d99190841d3314aa21f9145e3fc8d52e66f80b6180653d722aa908ee73f00f1cf6dc98baad022583aad55f5a2f84141",
+   "device": "UKYYPO4poDnBr0QvXaWTiA"
+  },
+  "phone2": {
+   "privateKey": "cb4c6d702ae9ce03c5d16bfbffa75b7735b07d640b1e57a9cf755ff7ba685dbe",
+   "publicKey": "04a7fea1cb46b26339ed2686705af55ac917f17e770e76310407cd7d0d25d109082af39339a636e073fb9eda3d86f8a367fc361558ef2f814ed6e1692776148b61",
+   "device": "CQ5js6XHB-w1n_TE9O5WvQ"
+  },
+  "stranger": {
+   "privateKey": "bd4dc5236e45e711c7376e098b1c98c9f8281bdb97f4e4724c5f2b2db77d1e3d",
+   "publicKey": "04174ac35f2fdd1e795e6a86f7297a63f3b2e0d099df94473502f450c8ef68388ec2cf1a07da0bbe4879d91eaf6db2ae7be0fe0308d2f3a06849e57d54d69d7d39",
+   "device": "l01cBCTsarvzA5ajDGI9SQ"
+  }
+ },
+ "vaultKeys": {
+  "1": "b531ed28c9c2503362a8f738a61d108fa861b1fd057c69c649f376e3e2700027",
+  "2": "06762c3af062c6cc991250dd0900583cb312fea9bf686acc3a111cfd2edb775f"
+ },
+ "fixtures": {
+  "r": {
+   "create": {
+    "v": 2,
+    "type": "vault.create",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 1,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "publicKey": "BEmarUf9xSWnKxNpimMlW8iHT651l6vti6mwCSS6D0UQBjqaT0TXACza1kSW+5/JhIFKKtYWcd/Fv0Btj75AQUw=",
+    "role": "member",
+    "nonce": "byNmaVGPghUFtrlvywOQvw==",
+    "signature": "UB0jk0pAoQefkg3+H5pHrp10vfn+3Rkb03iOtj0e41Tz7B3IvG/LkR7wdcxSj3M/yiou3I7yGd/Oyi7tcBvAuQ=="
+   },
+   "addRecovery": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 2,
+    "prev": "314a135aaf62b2a75248fdd70eadb048a91dc96c6a682a33664490bdd04837eb",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "AvJZSK5GN-8ehegVIlCqCA",
+    "publicKey": "BN1PaB+zsxQbvaaTuc8oN2vFev2k8HtmZcNC1uRiuzXvJ4Kz++dDj4mOV19xfoRldBbF90Jz5aviPnBNnbBdcao=",
+    "role": "recovery",
+    "wrap": "BKA2Jcd0gsDZHZnLGcQniKmMMwHwaFDE/uCixnPEiZRsWobGXFed94yNfGZHmreNV3ELaVORikt++e6hLytwvaDchkDzGckzjvftr3K/WEzrppZBWrM3uwZX2ZuOc95o1ZQek2iJ+vu03x4MpKzjTJs=",
+    "signature": "ybpJD3f+6bbOsRLvV4lqYJgluUHBYT07mpQTzWPP5scb+ko7WjflPi38W9Qr8Ud127SQp9h1xqFjDTcfVhYcEg=="
+   },
+   "addPhone1": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 3,
+    "prev": "82cec2068d89d58eff907d8e801c7917e182ec1bb9321512bbfbb67308fc53f6",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "publicKey": "BFt5Qus4JSIdiKOfa3ZrebMtmRkIQdMxSqIfkUXj/I1S5m+AthgGU9ciqpCO5z8A8c9tyYuq0CJYOq1V9aL4QUE=",
+    "role": "member",
+    "wrap": "BPYLyDq1IetPF7mKzpZtvK7k/Pgc75o7aemsCoLk9VVTItxWFZrNbdDuX/cMqZ3eeZgzRV5vVN98LrTSnjPpWiFr2d1yVj2uqk/L8QV0r67iRk80Sm7DjaWrpuclGQzxC2TU/M4iQ4m6vInbug+mUPU=",
+    "signature": "Ee80DL3kR+UOwC7TtVb/m5e89Zq2g/UJsGacrcDLL0dqKvRa+P8lFH50ISp3RczczL7gAZGdqa3RQAzFRYe7mQ=="
+   },
+   "addPhone2": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 4,
+    "prev": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981",
+    "epoch": 1,
+    "signer": "UKYYPO4poDnBr0QvXaWTiA",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "publicKey": "BKf+octGsmM57SaGcFr1WskX8X53DnYxBAfNfQ0l0QkIKvOTOaY24HP7nto9hvijZ/w2FVjvL4FO1uFpJ3YUi2E=",
+    "role": "member",
+    "wrap": "BE/eOZoazf/fLHP+E6sV33w7YiFvNfStmjT87IjtWexH/mwwrUeBKhZTpdRuFgtL+hqmcLGnkIiu0nznVOzbQQ/Uvr+ihMXhtcIpJNQ4JlRdBqGAVLQs/qxmZ2krnUZoOJoGOIAouQpuNT0ePqUHxcE=",
+    "signature": "Xv0Ero9o7BKkLe/xHlp0SFpExAIN7K0i8X73pUd9/QQyEPGOkTDXi4a1dkFXsOfH3R1wT7a8RTmRfV/OmJp8Aw=="
+   },
+   "revokeAfterPhone1": {
+    "v": 2,
+    "type": "member.revoke",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 4,
+    "prev": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981",
+    "epoch": 2,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "wraps": [
+     {
+      "device": "AvJZSK5GN-8ehegVIlCqCA",
+      "wrap": "BAQGbbQr2NXRzS5texatqMEcmYBB6K3XStZ1L1X62F7E19cgQBW8CK9iaCmrgw8h7S13CZyrjzmaLP/bxmUdZXoaaTdAZByqFoHyZEh6AxkLxBNQfETouiRzY8D21/TfKiNPUbnhncMOqDJSIw0fhZY="
+     },
+     {
+      "device": "_uXUT1eQj44Ci8D_2PzCvA",
+      "wrap": "BFu2j1ZWsQzISSQ681c2iVrtLCZztDURjkoQYLGuMbze7a660Kj0d+XRtidEHN4cuiS008ckmwWFEbG1bn1/uNE+A3yVtU6EDMnXmMOCMtu/w+YvWfhBubD6Go7NetrzIp4G61UXGsXty6KWE7Tc4Ys="
+     }
+    ],
+    "signature": "SK55Y5UJ4BOXOe5CpZgaMxJeFdIUXBbIOOhY9VeZ+fwO4Acd5uJOsVlOBChsYxAmjFXY2k+1tno4tKBWYx9YRQ=="
+   },
+   "addPhone2AfterRevoke": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 5,
+    "prev": "50cbeea73f27e863b965531ba197fdb813e85d31e7144bdedb51be6e8c946b7e",
+    "epoch": 2,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "publicKey": "BKf+octGsmM57SaGcFr1WskX8X53DnYxBAfNfQ0l0QkIKvOTOaY24HP7nto9hvijZ/w2FVjvL4FO1uFpJ3YUi2E=",
+    "role": "member",
+    "wrap": "BALFjmeATlL0yS8Q95rI0EKxyZD8T2nv3xu9zkoRUGLDHU+oPRfisCVMJJWy806aj7u8FOsgIJ2fC2G1rdZkNgXWoeE9726A69H6tU3HbZKc96hIB35GGNB8rf7ydZvQTyT86cBMi3yX1rEmQHr0KIM=",
+    "signature": "IeYwQEm0kUqAgj7nwIK7CjgpoHRYeBuSO/zYFHzCN/FuLD9XXNgOd4Im6IeoUilNtAEUW+jx5riRcrFfcaM1cA=="
+   },
+   "addPhoneNoRecovery": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 2,
+    "prev": "314a135aaf62b2a75248fdd70eadb048a91dc96c6a682a33664490bdd04837eb",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "publicKey": "BFt5Qus4JSIdiKOfa3ZrebMtmRkIQdMxSqIfkUXj/I1S5m+AthgGU9ciqpCO5z8A8c9tyYuq0CJYOq1V9aL4QUE=",
+    "role": "member",
+    "wrap": "BLV4tvBBCVWfHG8rk2NDGZ2ld8j5mpHqxBSYcANWo38wOCA5XQ7y9x2gPGeoUa/4bcvm7xyL80PId5lF8k+nFzZlH8t+UkLaA9BK3OgYFKMevoUPtA3Nc0Frzo4mJvDPsHqMAzquvxy4C7omEaXJtP4=",
+    "signature": "kFtfJrquoeUGyFLbqYy3W4pj5W9GDjeq2n0ZG1a0e0FSk/xYmQfbLSdAxhe9YhbCtlWeTDlXRWUP76jUD0Od7w=="
+   },
+   "restorePhone2": {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 4,
+    "prev": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981",
+    "epoch": 1,
+    "signer": "AvJZSK5GN-8ehegVIlCqCA",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "publicKey": "BKf+octGsmM57SaGcFr1WskX8X53DnYxBAfNfQ0l0QkIKvOTOaY24HP7nto9hvijZ/w2FVjvL4FO1uFpJ3YUi2E=",
+    "role": "member",
+    "wrap": "BJXQdmft5T65Z05lBAk259iCerpy/vADp/ACTHVR4ZdkVCWZTV9T7PaU7ZziJsLqt/qPomv5wFyLQqqgEuHBjPKU/Pn4E2a6B2vl1Y+ffT6mcDXzJyBsvcVWBvLku81Q6gbSO0fnGpllBtshR35iJAs=",
+    "signature": "D5VZiqRMgzaFgmsHfEw+oL36vuP91reYnDvl5jjqc4POQPepQFDPLiZhSUpgkSQ92gxVX5iHAErKgSe5mILaCg=="
+   }
+  },
+  "e": {
+   "d1": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 1,
+    "commandId": "d-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "QMuNeLfTnF/FFjTN",
+    "ciphertext": "w1kSz+9LQ3tD6cGfbvvZeW9z58VbiYoB5cs9Vf8+Zhl4SS1xj+FJumvfTQZb3DZbEXozpjq2wwDyLmEKgPPXj8bgmaa7/sY7hz2SdmWyOh0rWVfiQoXEiser9wJIkZbX+D8NnKRHouAXKit0k3O/9IYNWMGYpdgx6XoAeO7+IT1pCfWg+5CL4wFJ+g+K8EubBhJy7vAVB8aDqr47eDaOX15tQnqjvWf2AXJtVLHt3w5CX7RuVVZPnHSkChSkgFfDA3Rl24ZUfD2JUJu+C8hyGQ+3PSulfPsEObQHmjnl3BMAqSyCp+mzxjYkFoix5zXhRwycGv++e5xNJDA0zJZTTd3OPOhnDdc2gOY6iHT6aJ5Z0lwGA9c82q2KtLUUzQ==",
+    "signature": "Nmvhek18RYBCdccnWyaVoO/Kv6mFvogPbD5GCCF0Bq5WOjsvzuPNxY5ib0ogbe78wPhRKhM1/86R9vG6bk93tQ=="
+   },
+   "d2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 2,
+    "commandId": "d-2",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "sVHogiHoIIqYDWOo",
+    "ciphertext": "tfJtejAqZhOeEWsXAb8kjbUA+P1f4IjUZfutopJjCbDrIpXMCwsinfGthZPymDfTaP6l0cQc/Tz/WDrDMcOQacWqyODNIvIqJGeFFIx4kGDaW/3zDGpL4wThdIkWM9B37r8nB4XZN7UeG4On420kMQGn4LISgjPGdd3Wt1O7z1zHa70sA0wJQE+Jlp4Jgkn0N0eEgCihe+M9rCIML8Govdz+D8zEyA4PqKwtpiNdPjrwRl5XsUUmCNCwt3bDQt5Kn8Ksr68LqsQDPau1DDITQM+mF2BvrJJC2WubbZqUAA==",
+    "signature": "5u9cIRH7qg7g7wKSBVldtlTf9ghKJ5BPXnVnmKzVcOGknZ/WWgdscF76n2n9fPo+1w0npe1AY/rxLMCNAlpdDg=="
+   },
+   "d3": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 3,
+    "commandId": "d-3",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "boe1ffv31ndiTRJ8",
+    "ciphertext": "VD6AvpU7Gus6u+vSgTHN+2bIHCgK+xRYjTOh3/B3P4pvh3WQjhgNWkZvR3FRI/XDSnD5wt2GboHl5pRGZW1KYjiUP6/F8AAMlAnJUt1Ja1guuockLL5alE8z0pDvxnnoP/ThC+d2UsxTwEu7rpBiP4geHorUp7H7BJbQbl3Z+oOQ+R6RN3cFXb9Wt501tG4yCYckJ6LUKS8048/xu3OHFLvDBI5tmnfhq0/J/bGCzPU3ghcJ7ES44Uic12cwKwB92Dckj73QWGfkn/cn9ysvOwLyI/gz9c3+paoCr1sJpg==",
+    "signature": "5ogc2OHWxwdmrO03++b+Rcc8c1+0m7PLxGorR/IMXZoKGLm/Kl2qJI03YB12r/+JhChtYbgCsCWlOmmQx2sywQ=="
+   },
+   "d4": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 4,
+    "commandId": "d-4",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "FZUynXn5PnwEtJjs",
+    "ciphertext": "28Rs2RImOHUgsXYeLdQ80E7oYkIQIjA2Bmbh7MC8XdjwVDT/LyoA6rGxWmIxaxdvhuG7QWn5L27lcV9r6mA2v7ZhEIXXJY9bbtd8UqsbSUZdU2xkcILYkwZbuqGkEGEIJ7s58RADOqJUzG39lC/zy0GvHNttEEo60v0Bu8E5Io3zWFa5rlq+j2pyyqYKLvMKpOBP/cBncReBYA96TtId/fjxuK2MBW54KsoIwfGaamJlqWfIU/6Ha/1q2QAIPSYws3Y7+F2gM8Szy8RKipDxC3XI9E6GsLzS5ErPltNFlw==",
+    "signature": "f23GvAd+RbUHUH6UjoEup6frZJo9DwnyRbvZg115cxqx0D7ImVvNj09k562pQGAFrLfjFPLAt2dWH/VMmRWiOA=="
+   },
+   "d5": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 5,
+    "commandId": "d-5",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "ut7/EjECCrfS4pS3",
+    "ciphertext": "vrrymjZasnW6FF2kONExUfD7Vvc8rMNoMmylUIPXZEg64MnUSBRpFD/0KfIWIdeJXj0ti/pVP6H6bc89PaF1AB28360h/2LcSXUXzA6HUDIrDBrSUL0x7CgwtPoQYY/rU7pe3UkzMw9h0OvY/vKn9r6TyhBhLPERV7gCcd+VbPNF3QJJy9z4VYzHAihxXBLq9CSNCB+fPwvSHzSIQ7qRur1imE7Mpmyrui70YjAYyU00aSAcRkySAAHBFYHz318QoTo1i//def+T5aesQUmPLDAhvaIu2hDZ69w1aqYs5Q==",
+    "signature": "ECdf3Ondmz04BA/m0E1takDn0Uhpn7YdeHaSi8zAxG1+YzOQTpvk8JgNLxpDffSii1TCoXtB4zbi9Y4gzFxeKw=="
+   },
+   "d6": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 6,
+    "commandId": "d-6",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "jYcN85k1P2iqQbDn",
+    "ciphertext": "Km+hmch580b6L0D05zcFive34ieub+RDtexVZGHHOTrE6UniypSaNusu8q4jWYqVF36p7e6MMDAm5qAepR6paOqhrFuByMH/9vJXa56wXgE1T0y1bZ9ixGk6tmUH+VrEa9jBcFfbNgVjhDk90TaltqELzg9pxWPIaLME9XNifDtuXev2CLNVuDAO3hKRdBM2CgOPILOG5ZIa5hkPkVhQJ8nP5XIqXmQ3TqwsKSNCFM3ic+zCCk8Wkb0+tGbHJWvWsha+R5HBIQpcqCV6+s5JuonxUDBci/D5Ibfi7Ggs7w==",
+    "signature": "VzrOzc/MhI9oLJX4KSEOrnqWafpHyOAIQnIG+A9qllhRJDR6K2vNraT9eN2wBjWXPY+F2enh5EuHl6pGzZ5MaQ=="
+   },
+   "d7": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 7,
+    "commandId": "d-7",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "a8+FJO0kPsQUbPK2",
+    "ciphertext": "xNP3ZmmFxdbNYem852b08nws1n0W1yiqK/oN190d4fBKNUfS1be+kQ+0zf7b77HSaZgYbMDMyGXrzmgdvIMYR8RngSCInrkwyhJvG8Ai3vb/JUNHYzw+DWzxQ9QAsODP+y0ypP7H/UqsqiiFa1lqTGPgJGLxyqnOYSWLaLKjQf/UNUjBXZUGAipazsJRvx7UdPNTQmNeBtW+IcW1nZeXKuCZsv/y6KZYD90mZzwit9epJg5tjxkB3ch0TkgBi/dWLgw+SGVdw4z0f1pmeebcJjQM3EmbdW51GtQwghzAsg==",
+    "signature": "UZ+jkMnw27/PQZlam8EZp2B1kaV2xyYH3OGewZbe/UKQCOc17rmF0RPN08nwVIjVIBDl519yLUmTBNy+hLnf/w=="
+   },
+   "d8": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 8,
+    "commandId": "d-8",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "Ed2gPi/Jds2BS0Ca",
+    "ciphertext": "PspbLkNnIb/AlSeYYVPi2Lp2k4pMfTpcq5akVuGP1rrkv8DZ1r1L3KhrtZyaBWe2JcpLrzzoAkQCynGdgikkiWrMGloLAbVNQae1V+1Xw4XXT4+rKhQ07XWFAeWmI31byhrN75G/uAY8pcbvWBaAqY+R5Mr12xeUosG5eW8PCUXIlyhJZqEGjHuKaBWYW3OGCwLP1aEy1kU9wl0sWx8QLdoCMdEq9NWggh6GsaLPUtDYqVxu2srBW7lXr8SDM2MAgtBuwwdYZ9HI/UbwB54XcoveCUUr5IoPGQMImo+78A==",
+    "signature": "ri38OpQM2Wq0ndTtScvClNSv2qbZmL8pSWtlKH8v3hJKISl0Jgu9Ui/i67vZR4h7m9BzopscpKfg+z87zBEH4g=="
+   },
+   "d9": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 9,
+    "commandId": "d-9",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "vdZRoDRFqY1QMYrJ",
+    "ciphertext": "DDmQadS0zKMNYfolJm1GzaKiKREouNUePREiU4OjBB+pxfuNGz+zXdX92ypTvzTlAKcIUIrtpD2SrH1Jh5E4gec7bWMqxxdxmP9S+q/ntNCm20CvOJYHTw/137irw0E60IhI4LxmAyZK0VR8ez9z+wRnA8k/wa6c65DiV8o/IHqGW+2ROBtYhkGkkUQrBgl3CJYnfOdEtyUZYqCXKyv5t4y8nWun9n1i/SRAo5osW5n96MkNEXNvtQnk0JmtcXwiqwlfHDAabYaewyCj5mpAan+v6wF7ipGvV9uGObB32A==",
+    "signature": "W5WuPmLXKhiZRwaWPSfYGcu+p7g6uy3zfxjkm2cpCuNRZkQcHccd660mFPV5y74ImfmvuqrOb3K2UISzdUbyRQ=="
+   },
+   "p1": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 1,
+    "commandId": "p-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "bLeVNewl2Flw8Fyk",
+    "ciphertext": "GPWOR1FevmY6yoS258POLVQRm1Pc7jkYzFXH24M8vi0hRDq+qxuI1KagOUUuCy/00HydpMdBRfP/dexhoxqPjB/7cIAaFX1SbU6/qmvc6Zniwg2qjMpDFhRJUcvQgtb/rfRP9pjH84dspwmplp7NXE06oCfHWj3ic5kmSCTOvYb6KA/eUvqndYJBlzVQMjBeVgx3ucrAytVdztWNAim3Vtg760IkE46bnT/iHQA6xZXQLGcJLjG5etKDyq9sjHfH0rg/jJhen+fnoc41QuVaY5isBg6CURemh3+paQk=",
+    "signature": "b8U8OIEGHmCb9oXhW+5VddI7WSc/2wDC5VLcSgX6T+Fw1H0ww8u73fMIdAF6Omw4GgoB+PHukLKa/DagZqR3mQ=="
+   },
+   "p2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 2,
+    "commandId": "p-2",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "YwOkLd/ePpqySFi+",
+    "ciphertext": "gGEhbI60JmbJv0JUrXSstsnEF+kGae9wqUCYYoYDf0bfBkE0XjafIZ0MN5dvHcuWdygPt26TetfVieKB6uWGWwlAYi6v0nNP6AmPmHR6IP3HFM+ljEB88UQmQmXGy96XkKyUE0ZVgf2smX6GsBAznVsFyD9u3N8XrRl0cIFXjR9WRHKKSuKUIYg950I9cSg6xJ8eeJ/FB2Ci7H1//tpASYZW14WHSdyRfNwJ+50PZn5NBSJDd4ypmzAugbBrjR6MmSWlEOJCvPUkcK1ozN2ICu8CmghLY/oNZXDyG90=",
+    "signature": "BGSKDkmeUC+OlVdp2Y11xYHV4bi6zF6ZTjBUzy2neYyT+6LhP7a8ebKx0RyQwDvbpaAKeOJWuE6L9FBYbdjG9Q=="
+   },
+   "p3": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 3,
+    "commandId": "p-3",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "T61ldMtYej3z1WBM",
+    "ciphertext": "tdkYmPwftukVQXld8Tf5+pI7Bp7Cq0pbc7SWqR96XEd7EkwF919FqaiFdMf9rAWcSr3EQA9zyvKmCfGL99AIe3vpowg6a/1HaNJHyAsMjYh8S8bdZ87SnfHCJYhuo5IpoQypC+mvC4L9lls6MSsvk4wucdhN4m20f2hl7Wjcx/LO0gqFpTjm/WLuNFzCSdJwHTdCNXXsWjxOqmaHAexEW8DuINIx3ub5icrwy3ynrNGwXdYSTBLofxKp613LvNPwz2eIFnrtrpL8xg/FXwnprOiA/t97aaz8klX693k=",
+    "signature": "9D3FG/Rcxnj1z/JKI/L/sbHvlum080WdCYWgiHJqrBlA9nivn4j4x027I8RkuA7QFeVTn3tfwEviEeoTRMkUwA=="
+   },
+   "p4": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 4,
+    "commandId": "p-4",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "kN8f/IzYyIDkwlcO",
+    "ciphertext": "Prg4rmkNxGLUurvU6siUs8HZOUGM3P50cCGRWl18J73lkTeAX5i+HfwjrgnPx33fl+ytLzo4x4vKAtWcDO2uQdVCjG6snEspMaPvkqJUmcMWMLfwJTSV+s2If4HZV/JCaj9SBXPfanFQRexd7DZTsWBrYbcZiI97F6yb2yrsLGcWstUAvCBkAfgE7vQ94NH78fqAoOeKGbgf2lOOzvgefJmbW1bxd0SgBWkWGsC/8VuoRkZ5Won2vm78soIFMxS5ZPX/C1ttCJ9rI/GKU69mc1unaWjQXVfhRylnZ3Q=",
+    "signature": "Y2b1QT+KhLkiXbbyg02FdDEfVnx2xQDNbT8Ip3cmaYR6m6GdUM5idexTADwy0RlkfAHqDKTN47rP327NFG/haw=="
+   },
+   "d2alt": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 2,
+    "commandId": "d-2",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "XteYTrnk4hpRZocW",
+    "ciphertext": "t7K0FwQntmGbvH0BWVS81a2W37/PMUPxdlTjqb5ypXJASLoYtmyHEv5y8TDr6/Ink7Dtzo5+bfAOSScprarXDm/CxLYdjll52Q5AI/G7eVlxZwjJn13gsc123hQbMO5CtbG1O3QdIEYDUPG3hxZ+PC/WABt+oLo02XeQFKWUcYdf45Eha41JH/+IOiZZXKClCBH7He3+OcsMUTylSeTOyNV96Gon6E1sr2YFVBvWmbcWouPrnyggPxcdDzGXxlAzesfdJm2yIb+U2Au+37Er/cZPwr+iy4EMEromarJL2A==",
+    "signature": "50mFFAfn5JW84ZQTvCPsEgLy72knRUKRDiDtrQTI84zWckhEJJnQVi1NIPAe8qeKykX1WgJYzuTq3A2JaR2OHA=="
+   },
+   "d3e2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 3,
+    "commandId": "d-3",
+    "keyEpoch": 2,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "1hoOYMeAbWBpdOUI",
+    "ciphertext": "0eKVMU8d/rk/Yp5A1oxsrz7XLt3/f/C1e1OfJxTykz39NyPUA8w4ht1ZWx+JElSmaAPlFy9ZQKZ9bJsryyDr+PTCErMZGUAI5pKhmhMsGA4GYXbRhGmPh4eJDW/qB/pw8YcH1RRBM8boj9sS+PKwaZbf6qG4D7ErY5XdG+jHT5+6BP1G69832ufWYlUoujKnPEUj4SRsrIO7Ct4sSk3shuw1upVhs2zXbMVlScY7dlNRQoNFHSeLtsWa4h6iC9KNyiMjnWPI/DAsHvMN9nHRrGEu9Db9jmlYp7u9Rlos2w==",
+    "signature": "7MpTYe3WoTDX9cbiZIdmvSDEiA1Fx5VS1nliNZGXzzlmxHiRcsQBLmVVvfjlflet6rY/m4DsGnr5H4FdSn8RcQ=="
+   },
+   "d4e2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 4,
+    "commandId": "d-4",
+    "keyEpoch": 2,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "yAuKBBt8KM436CwJ",
+    "ciphertext": "5qtXT4ttTfU+axrtZQdSUbdSzIPyKycvEHTdZHphDOuWUBJ8sXwl/XwH3IBN1we/0HwM3im6LinrCSbZ2Uvf3nSj22Vb0FVSh256ob4iSRTMGq5fxH8fDQ70G5sgmbYcTYB5xurnTExAhsgp0KQhBZoMwi6T64n4ufjwc1ux/ePO0tN6HEIP2G3/QgYqbq86MZFKYWE5gY9UUritrcZXMB/VdV9NBF5QgKXXi/b2DDmsFP7QdLFU48JTgd1+zi0SoFO0elvcymdJCAcYYutZBvNG4yrA49jNmvRVjYqkLg==",
+    "signature": "6BuEJTBO2tXQ51HHCKaG3hPLwduy0EO0GNzyi2QA1H66uBxycH/7B74KcpZ+RA04ywi/cc/H3zi6soh8cLyODw=="
+   },
+   "d5e2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 5,
+    "commandId": "d-5",
+    "keyEpoch": 2,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "fAH7JGSw7HEK3/cE",
+    "ciphertext": "B0pYeIYcLtmsD6iF/5kcPyAIy6+IHUQh0myXMYBYWpUKBfjutzHppipFrrwCaSw1ieKVLxJloeg8yZuxgfoOxcXngRxUDjdXMkGeK1GwxgCDWsD+lsRBs1jzg4YukDr36bZLr3F+FWSdP9/SOsCME+8Y7pWOyxyMXEAH4JdMwuwEFWyPgx5W4ce+KQ6R9pOCfBlCorCOR3IkD4C9ZNwTbJ+RUH9zFckitfkVGZpBLVGMqmH8LykgpNllepN46RpTJk/yZOWN5V+4VZPTvIWA91pEGmfc1Cpxk/yI/TFkgA==",
+    "signature": "uHgR3ctPZg3DKH+1iu6gRjxHF/y32294Fax61Bqgzbjhm915WfDVL/5LDEQzU0GqzX7+7BlUKsUrCSERQsGHxQ=="
+   },
+   "d6e2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 6,
+    "commandId": "d-6",
+    "keyEpoch": 2,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "nUIPDLMqJtxJF8xY",
+    "ciphertext": "U8s4b6iQQorHVOZtpnSuF8YB3e1Za5p1FTc90c+582KN32L+9IkWbj/aLupW+Fda+t6Lud4nLFxn+5D1isrtiwHUNuZc3E1bvodxRFh75Oc0w8h3TuPtQWAO/3Uxdp9NqIuDiAsIhCWzKUcb4olvEvKrrFySw6hGWzp9OK1O70hIgYfMAs2XqyqqtVk4HDAchyJmIzwBPvzjlp5yoPRGlg4UrMbJafROOdcDaYa6XQCAAjnSBPVqUz+6E4aujZnugUNli+ESA16TtOZUkC08riXyg42Z1nPcJjrki8bM2w==",
+    "signature": "eBlHqh+zsa3IoPo/urQmfx4RxRehjz+sPQPpITlfVChOOAgEkIhIQDL1KIuE0MqDt1/enJdgyMprcuv8b1IVsA=="
+   },
+   "q1e2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "deviceSeq": 1,
+    "commandId": "q-1",
+    "keyEpoch": 2,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "TCymBvyqX2+7V+YT",
+    "ciphertext": "4l2V0AGWVRWx3I03gM50JhbBUd0GQWJEKt7LzUUc8eBXM/NzjPkxrNrEa0cmV+qbjll6JIlwqEFHHQKzQMDvWVNhpk3WSQOWUNAsno7aOLJ4QT3nZs7pCFrugfgLk6OxdTB6Y0VmPCPIlgZSXoIfVk8yWTBnXkh1bBbHHRMIwbrqA1Z5HoQE0tj+kzils0NPMpV10R621XlifqTCw4yMqEF0qjv3802ZOvRrEMwofLp5nfOKKLoq10asBrK2mhhnB6xihTf1zL7qhzRIRWoQZAfxF6jTJscf7VkqUs8=",
+    "signature": "DXILqXzUDHUzTvw3Ms9prkRPE87bQXZnknWuxrAFM/MFWrM9vVsDBcMPkdhje1ztnA5yIlOYQ6KYHUuUBwXQSg=="
+   },
+   "p5": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 5,
+    "commandId": "p-5",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "rqhfi1V8/JO0bbOq",
+    "ciphertext": "h/PIyLfhWSe8ijM4K07E9+Hrj4lxEp/Lqq3anxNFfzetk8NQJqM6p3ROGEz44RtdCXW42DdAqM8RuDBOawdorgiGJ/IuufjR2bKKxN5RcTB4euF3FgXsIIL1gUUcBm0XuLBaVmZdfKpUgBj7HMi7a7P6VHAK1B+kU73pUP+mDVpLae80Ti4ZNvxWtioSXeXk5CFAIoOv068GZBgcoP8x3YCrL0NVyd/9+dXSOnrCou2qqQRug+u6/Ig67z0po3c3wG6WB8Cj4N1/x0plfFTOi16hxtBT49EViiZRnwE=",
+    "signature": "5lymz6iSN1UaovkAlQarPHN4bP9Wg91osQT0msr/BAkrz5b4oQo0TcBJihUkokMIKgHPdNN2J9+HYOBLVUrdKw=="
+   },
+   "p1BadSig": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 1,
+    "commandId": "p-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "bLeVNewl2Flw8Fyk",
+    "ciphertext": "GPWORlFevmY6yoS258POLVQRm1Pc7jkYzFXH24M8vi0hRDq+qxuI1KagOUUuCy/00HydpMdBRfP/dexhoxqPjB/7cIAaFX1SbU6/qmvc6Zniwg2qjMpDFhRJUcvQgtb/rfRP9pjH84dspwmplp7NXE06oCfHWj3ic5kmSCTOvYb6KA/eUvqndYJBlzVQMjBeVgx3ucrAytVdztWNAim3Vtg760IkE46bnT/iHQA6xZXQLGcJLjG5etKDyq9sjHfH0rg/jJhen+fnoc41QuVaY5isBg6CURemh3+paQk=",
+    "signature": "b8U8OIEGHmCb9oXhW+5VddI7WSc/2wDC5VLcSgX6T+Fw1H0ww8u73fMIdAF6Omw4GgoB+PHukLKa/DagZqR3mQ=="
+   },
+   "d1Extra": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 1,
+    "commandId": "d-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "QMuNeLfTnF/FFjTN",
+    "ciphertext": "w1kSz+9LQ3tD6cGfbvvZeW9z58VbiYoB5cs9Vf8+Zhl4SS1xj+FJumvfTQZb3DZbEXozpjq2wwDyLmEKgPPXj8bgmaa7/sY7hz2SdmWyOh0rWVfiQoXEiser9wJIkZbX+D8NnKRHouAXKit0k3O/9IYNWMGYpdgx6XoAeO7+IT1pCfWg+5CL4wFJ+g+K8EubBhJy7vAVB8aDqr47eDaOX15tQnqjvWf2AXJtVLHt3w5CX7RuVVZPnHSkChSkgFfDA3Rl24ZUfD2JUJu+C8hyGQ+3PSulfPsEObQHmjnl3BMAqSyCp+mzxjYkFoix5zXhRwycGv++e5xNJDA0zJZTTd3OPOhnDdc2gOY6iHT6aJ5Z0lwGA9c82q2KtLUUzQ==",
+    "signature": "Nmvhek18RYBCdccnWyaVoO/Kv6mFvogPbD5GCCF0Bq5WOjsvzuPNxY5ib0ogbe78wPhRKhM1/86R9vG6bk93tQ==",
+    "url": "https://example.com"
+   },
+   "d1V3": {
+    "v": 3,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 1,
+    "commandId": "d-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "QMuNeLfTnF/FFjTN",
+    "ciphertext": "w1kSz+9LQ3tD6cGfbvvZeW9z58VbiYoB5cs9Vf8+Zhl4SS1xj+FJumvfTQZb3DZbEXozpjq2wwDyLmEKgPPXj8bgmaa7/sY7hz2SdmWyOh0rWVfiQoXEiser9wJIkZbX+D8NnKRHouAXKit0k3O/9IYNWMGYpdgx6XoAeO7+IT1pCfWg+5CL4wFJ+g+K8EubBhJy7vAVB8aDqr47eDaOX15tQnqjvWf2AXJtVLHt3w5CX7RuVVZPnHSkChSkgFfDA3Rl24ZUfD2JUJu+C8hyGQ+3PSulfPsEObQHmjnl3BMAqSyCp+mzxjYkFoix5zXhRwycGv++e5xNJDA0zJZTTd3OPOhnDdc2gOY6iHT6aJ5Z0lwGA9c82q2KtLUUzQ==",
+    "signature": "Nmvhek18RYBCdccnWyaVoO/Kv6mFvogPbD5GCCF0Bq5WOjsvzuPNxY5ib0ogbe78wPhRKhM1/86R9vG6bk93tQ=="
+   },
+   "d1ShortNonce": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 1,
+    "commandId": "d-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "AQEBAQEBAQEBAQE=",
+    "ciphertext": "w1kSz+9LQ3tD6cGfbvvZeW9z58VbiYoB5cs9Vf8+Zhl4SS1xj+FJumvfTQZb3DZbEXozpjq2wwDyLmEKgPPXj8bgmaa7/sY7hz2SdmWyOh0rWVfiQoXEiser9wJIkZbX+D8NnKRHouAXKit0k3O/9IYNWMGYpdgx6XoAeO7+IT1pCfWg+5CL4wFJ+g+K8EubBhJy7vAVB8aDqr47eDaOX15tQnqjvWf2AXJtVLHt3w5CX7RuVVZPnHSkChSkgFfDA3Rl24ZUfD2JUJu+C8hyGQ+3PSulfPsEObQHmjnl3BMAqSyCp+mzxjYkFoix5zXhRwycGv++e5xNJDA0zJZTTd3OPOhnDdc2gOY6iHT6aJ5Z0lwGA9c82q2KtLUUzQ==",
+    "signature": "Nmvhek18RYBCdccnWyaVoO/Kv6mFvogPbD5GCCF0Bq5WOjsvzuPNxY5ib0ogbe78wPhRKhM1/86R9vG6bk93tQ=="
+   },
+   "wrongVault": {
+    "v": 2,
+    "vault": "AAAAAAAAAAAAAAAAAAAAAA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 1,
+    "commandId": "w-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "C4/Q/j9iAuxBBpK7",
+    "ciphertext": "7b15foKtB8B3xsQRjsxU2MvI6C2nS9AMaaxEm9f6UiA3hWXiuMHpD/8e/oqZhEC0PrTzblknRbFQnudPgPIejmGGRndj20gNrfTSFRYN3orJ63Mk66uBe+EykMYsdZCgi9qP33DdxDAifxwantbJRcYaKnJpkkbyDOlpZlj4qSnaj7AU3Vo0xX4z6JVS+gXw2hpjJVhxzJ7NUFr+QoI0ZDGtu9FFeeGtRO4eJJM5RFVyjeYMgomLyOS4SUoZh1qEGtCQP7zw4ARkLZOIhx7SBZTxYf1d",
+    "signature": "/JsMJE6rRv0QwOMaucPve4YDdgPIi9YhqTDgN2xFZSwmlKdzaGtl93PFh+n5bOflab/P4nz0MHhoqCkkrbUFAw=="
+   },
+   "stranger1": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "l01cBCTsarvzA5ajDGI9SQ",
+    "deviceSeq": 1,
+    "commandId": "s-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "vWzZepqr14RRb2tc",
+    "ciphertext": "xlZNhbactV9MuFp3zw+2PnRpH27w4cpIcX+XoF8OzAlbQM+sKv6G9IXAS2t/AyoUb7AmsMXfMpPx2qJwV8fXJtLjSlbBgAAyM3aGa3g12aoQekjdLsRB5xk4Tqf7flpLy2jo/ZZ4cArjiG7A7b09znCTpUCDSfFye+6bJ++UUVSjxcCFX2jvVDU7KmBzPiXf08vD7WKRRlV9rcV0f3oTwf1AqKXMV8T2XFRIlUENFC2McElS7bhe7bsKA2xEfjWXk5GoBWhpj50HgXLNDLQhZQN0OmB9",
+    "signature": "k0d081fI+tu27JqITBJz0LTjUOdQqA5UYnnOc0Yc++EvpxMy6VH6dqlYECUMeo6rrRJ3JWok0eyMB1NqZF4fug=="
+   },
+   "recovery1": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "AvJZSK5GN-8ehegVIlCqCA",
+    "deviceSeq": 1,
+    "commandId": "r-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "33VPBFbxYP4b1AMn",
+    "ciphertext": "Fz7mrZ54OQNmfAQ+rnyrXo9bGVmghtHQeFhOCc1udKpX8A/E4fxIhsButiBvVkT1qNqrfD3HuO58x+0DZkHTw2rPdwFbfrBy1nS652W16BLwZbdVvcwHAf/Y2rXM1XcFkHKAdPATL9h25ZbRkhOOuCw7Xmepuvqzp0DCsSbkheKMr5SY46Jy0s4LZZBs8SXoqrQZJJMOkdWfB1v51DmIgGyOz7+5f2SpLe0mtqqTO/XR5/3IQzFJynrmSGw4R6VY9kWfqruWH9UQB2VvDt9hXwZ9VNCv",
+    "signature": "gFzlWBYR/D5Fg+qE/4Iw/1m194b1jOrjlWYlaVd0Pf5oqEJ610kQmx/9BAkZYm3/T8IwuFgJPn7JsjNQ8zHgVQ=="
+   },
+   "d4Future": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 4,
+    "commandId": "d-4",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 3,
+    "nonce": "4Uwj/Be6l8XOECvr",
+    "ciphertext": "Ct7jOsX51bl4mDlmDpw7CFA2joiopMaVp6bXtqaMRpBt7C4Sy5LE02+dQQs4/Y30MextciNpGBDHWozXSGbLHJ2SZTj7p4WhaauNtcoptGBY+/SFUFFrIlgaF6SgAzJ1BBGOkt/PDyqMjDRs7C76TBIaX/faydcAfywOMjKJr6dlqQMvcL2vmTGJ23F6olTVeJhcN5Pv6kr5edWPcoFFyR1E4AYgUFNTTlZnWPgRmUrQ9SnJakJj1742UyOY7P2IJ47gXcXoAc0MQCbA3m/PFW26EQfl9bk7gRMLHzASWA==",
+    "signature": "QPxuZkDdUvYOFE3stvJsFAYtdETCk3TZ05i1ST9XMUT4l6/+S1Dl8UEDNNQLyRCYeifglauB6YsgmD1a5EqeGA=="
+   },
+   "d3Invalid": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "deviceSeq": 3,
+    "commandId": "d-3",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "mdR6rJ9fnCZLHfjC",
+    "ciphertext": "famO5dbLPE33EgeDr96ysjt9/59TsMdQzXUh2bdWUMvvVoDgUR5DZl13PIDokxzfbRqSxKd1QESfiEpX7wj67hFJ/99uKi3PSmtAPF2KIKY6GEnnubGClIn6v3jPL3cIcGbrwlMvmwZpUYPmqlavOKVjb6k7vObPRDas/uFHriP4hh3w6B37cET8L1JNf9RZs2E0CUasgb3ir63TNsWhXP58Sge0hbxAA4CpBK8Cw0AQ168yIzNjcGGKMbkIs7ElgMMOLLCvuVspaQ/wzBuR4N06sDBa8/A90RdMioQmdnI=",
+    "signature": "ePyZ3IZTYBZ1vn54KDLQorZr8kDxj1SDiIzxHbgdzV3zjXlcWIb6tmYYUbrt4DJJcuClpNfoOmfF46uYGlrRoQ=="
+   },
+   "p1WrongKey": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "deviceSeq": 1,
+    "commandId": "p-1",
+    "keyEpoch": 1,
+    "baseSeq": 0,
+    "minReaderVersion": 2,
+    "nonce": "bLeVNewl2Flw8Fyk",
+    "ciphertext": "GPWOR1FevmY6yoS258POLVQRm1Pc7jkYzFXH24M8vi0hRDq+qxuI1KagOUUuCy/00HydpMdBRfP/dexhoxqPjB/7cIAaFX1SbU6/qmvc6Zniwg2qjMpDFhRJUcvQgtb/rfRP9pjH84dspwmplp7NXE06oCfHWj3ic5kmSCTOvYb6KA/eUvqndYJBlzVQMjBeVgx3ucrAytVdztWNAim3Vtg760IkE46bnT/iHQA6xZXQLGcJLjG5etKDyq9sjHfH0rg/jJhen+fnoc41QuVaY5isBg6CURemh3+paQk=",
+    "signature": "EFbYINfAJohlebrN6hqabbGRavLDmQViCLGx7FIZJVSvSpkgTHx5l4SHAyQV1AfCygr7vcIX9ET/I8oqkjbnHg=="
+   }
+  },
+  "s": {
+   "snap8": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "gG5oFWR2TemZw+Gh",
+    "ciphertext": "RiqZZWZrjIiCmuCVoFTks570x1YrdQKG1igecyOENGQbncAzZ2YU7ES+v6EX10ftTCXUCkvcjt44Ymteke7bdJCr0a+4wmk9zcxSwAJUU+qL91GoKxo30faYPtb+09B9txcDm2n8wXxg4k3bCWOxmEnvnFs4Wor9Zn3YUWmsgcQGV4JMpV0J8ly5raahEDNnXp3u2M0Gq+kk62LcvKOAg/YVKDYCZmEchHGa/4ZEhjobmieRizRe2GKSr7AVmRNEINflO3xF2381XSVDzkj61NsewaQImD0tOqKghfuVNnrX86KcibXaPPiRlMntUKtktvbFDfrDM8QvqJvrjlSFGaLdVz6d0e6oDfA12N6DOkiFphzyTzbX+Eb9ZeTlsvyDu4jHsTHLYiku2k1Su/mcHjpKSiT48cj+WXmVoUZR+yJHAmYCBBMk1qJj8h9aU45sDQPnADzyWMEaHrUwB1edDyRF4imW5d5RVRm8S56Z9A2znlqeJK/o1/rFamjocsMg33j34oEwhJ2N6zLUSl1WY5k9mYxGjlB+o84VnuQqsaEMXlJV+QGp5vkPi91Gdu8oneb0fvv/+Z2/lmt1cNUVf3MUowTGxdjVBnxTq4F67acVFtYoXhQ9/bM5HO4xE8TPI4rwZhg5/JnHMJ6b34bKASY1Y/U61/8gLMmeCrqqyWtI2QvlizyAgY0+F/nSG6nEjvxLUa4TussT9s8DLKDtK3LvFTndtLVrymOy7S4iTGYAcXqjux7DYLrcKjitWZhwIXrh/cZdFswAR4wwxptb+Q9/xyWZbopktJveEPesn+Ok8aed2qdrzlD7Ee3P4WD+W8YmntsfzyI/4TWjlj6gukw4ykPyiEs20iSy80Cy8skhGuH5s1TFNt0VSHWlO9iKv2+Sr5Ag6cV6Hd66AChDEACCc9ZcTAaM1mouvQ==",
+    "signature": "MZDg7PdV8pIetz78Nqm2akxQW5yGKc+zXhoQGSI3f8BD9FC6oL7mUs3TUOmBay4l32amVcIzMJJ5qzSXfYj6PQ=="
+   },
+   "snap6": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 6,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 3
+    },
+    "nonce": "gESqN9knA+Xn0XvQ",
+    "ciphertext": "S2Z/GfCiOkAkhCWwz7i3WtMqNAUlhaQ366TvgdXDw5Jj3J8NlFrL33s/boUpppr9zKoe1Dp26ubtEGe6lISngp+gQCkl/zDFgVJ9nm8p1wrvK13OTwnENRzVY0YCsLSe+nckIVM+N1ToOq9Q+j6jvbHTZOJNpiWSc4UY7sttcsSvoV/jw68QjmLiif/M4yAm46IyN3cXo6cby5KyH+0cFujQCm7oUME3ResEOr42WhBtg4pkLaJOji3muQ6/mTab/gDxlg/6c0ad/j0FbPwO+SqgSE9fr4jsvguD+8KOltq1gknKj/3GQL9adhYwUZ8lMUF9c+Wk6YaWjjSvKa64qY/miH1yZGnU97jaF1nz4LUjTOvtF39fyWBbQ/I5chvzkjyRienL4lWH2GwmdwjZL6OAzZQCVh9gtbN2wRJBiR6Or1EPTNyuDvO3sivfkMb680v60N1WHKOIibkhWzJVkQZEJDtkrXgjg/oIu52FejNKAZaCW1ldaUK7hfo/zbJKF+EwyCRjGpSZKiBmwgma7R1aQ+/pQJRPr8Y3+Au1c2pYUmV7bs3Se7pKdgusIy+KLnyqN/QPHaICLI/yprm6hDKNtUN4617ZbTA1cy+GlHg=",
+    "signature": "uTYpG3qWfE8FN2riEb9tiztynYdloHu0uXk8cC0kOB9dZs1ItubjiX0zqGinnPrJ/98iD9plIGk84qfbT6smaA=="
+   },
+   "snap8Tampered": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 7,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "gG5oFWR2TemZw+Gh",
+    "ciphertext": "RiqZZWZrjIiCmuCVoFTks570x1YrdQKG1igecyOENGQbncAzZ2YU7ES+v6EX10ftTCXUCkvcjt44Ymteke7bdJCr0a+4wmk9zcxSwAJUU+qL91GoKxo30faYPtb+09B9txcDm2n8wXxg4k3bCWOxmEnvnFs4Wor9Zn3YUWmsgcQGV4JMpV0J8ly5raahEDNnXp3u2M0Gq+kk62LcvKOAg/YVKDYCZmEchHGa/4ZEhjobmieRizRe2GKSr7AVmRNEINflO3xF2381XSVDzkj61NsewaQImD0tOqKghfuVNnrX86KcibXaPPiRlMntUKtktvbFDfrDM8QvqJvrjlSFGaLdVz6d0e6oDfA12N6DOkiFphzyTzbX+Eb9ZeTlsvyDu4jHsTHLYiku2k1Su/mcHjpKSiT48cj+WXmVoUZR+yJHAmYCBBMk1qJj8h9aU45sDQPnADzyWMEaHrUwB1edDyRF4imW5d5RVRm8S56Z9A2znlqeJK/o1/rFamjocsMg33j34oEwhJ2N6zLUSl1WY5k9mYxGjlB+o84VnuQqsaEMXlJV+QGp5vkPi91Gdu8oneb0fvv/+Z2/lmt1cNUVf3MUowTGxdjVBnxTq4F67acVFtYoXhQ9/bM5HO4xE8TPI4rwZhg5/JnHMJ6b34bKASY1Y/U61/8gLMmeCrqqyWtI2QvlizyAgY0+F/nSG6nEjvxLUa4TussT9s8DLKDtK3LvFTndtLVrymOy7S4iTGYAcXqjux7DYLrcKjitWZhwIXrh/cZdFswAR4wwxptb+Q9/xyWZbopktJveEPesn+Ok8aed2qdrzlD7Ee3P4WD+W8YmntsfzyI/4TWjlj6gukw4ykPyiEs20iSy80Cy8skhGuH5s1TFNt0VSHWlO9iKv2+Sr5Ag6cV6Hd66AChDEACCc9ZcTAaM1mouvQ==",
+    "signature": "MZDg7PdV8pIetz78Nqm2akxQW5yGKc+zXhoQGSI3f8BD9FC6oL7mUs3TUOmBay4l32amVcIzMJJ5qzSXfYj6PQ=="
+   },
+   "snapBeyond": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 99,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "715DRQ+f41b03TqA",
+    "ciphertext": "ge6N1NkEYuDQywSwr8TbAAB6W7FsC72N3MvNLupcK44JDTzaXboSqkX5Ne9s02RaZKzpO7eUcGIdBeasUR/enNmHB7hCzBVoTIbiERtMx3bkHIuMZJWXKH4fnIAjuzn7lS8PRsMsHycmh9bSAT3q7iXsH9y+df9RANn0KwsFuT9jCe+LdIFu9Hb2r8MPywYAivnQE2D+K8WH2tJN7SZzaeQ/u6X83g/Ijmxp3/xpEKdiJ/KusicV/RhPBI3zFpEOAaoEefxzoEsh/VDBjm7XRkfnqmZUib1bE4rcooRPDMpTfRH73cI8Z+WBGbgIUXZlAVuRutIWc45AYMAr9gZsw5Q9Z8tabwdxarWkTVZgcvO1jzDJW0g6BOvdDXiRTuguh3HNYtmt4/FBXaGGCAGxvFd+kzoRCa8LhScK5uUnXI92b0mLb+xrmwuMpQorGbfGHJmKn6v9sRv6ODf+Yb2HVCzut5gC6BttK+hYlgfJ8VbgcVMx3DMDh5f+k/ejjrl9vjZJke361nRkp8ZvQI2KEd2BbuDNVgxe6+cgwOwQ6egD+D3tsOIedCy6OTbTgQcrxwOZvUHHXCUOt39zR9EX7pKKrj8PeQFZNX0NLN93CDEBRIYO6GdD6rF316mmNPA52hta/Xpyac+NLOFyjNVHNFA+fnmeFEvF/wW6Zfw0uKFc3+3EJgLbZ+92ZeZq3hLRb6hbGJOzRjXYOm9vEBrcYjZmAc8zpEXLbnqn1Lo/mFe247LUylCeN/NYOTf+Xyst/U42D86ZfbH9/2F8TBVWkOCSec5+wCU2nO8D11fCBJU5/F/Cfc7LfVp0I2m+x/aErV4cLcBDWX1Wq7PPeXFXgnC0kMzUVUrfw7FD7dAHR+omewLvpQs0FElFjyMxRlXSWG3rX8hy1mwOC5Nbsbdufkm4DvFj7+EMim8ZZw==",
+    "signature": "3yo4I1UAyXvFNo6kfyeQoLKrYDmPqAkuvGHQg4yk/0QV26D1SPQNUtH7cswyt6TOC+vorw32Eh9NZ7LvqsTxaw=="
+   },
+   "snapStranger": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "l01cBCTsarvzA5ajDGI9SQ",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "tHm4pVEg8TbxGkkV",
+    "ciphertext": "CLMTGakxMMDm2tjg9WbZ5f6nrf95NVZPMWzBxPJzRW6YWbOknCzui9TjsVSqm4eBvO5Y7WZ4XZEqo+2NjU40Qu87SdnVt9Sh4ikM5dlUWVp9zsvQMMRagtMG7wpmO6HAxGG5lcVjmcnJF/pFe1RWZIwyUBRUGqJZTe36Wq5nI4gSLqeE2k1L5Ga18Zmn2P7Wi3FPUcwGHfM8tKU+7FOFMAjWKsp2lPbvvDYUrxqEGvv57JOrQ5cVJu5XCL/Iee2b2/1Y4OkGE0lj2gWkwKTQdVImilunyQFVXbTGyhpe50w5v9bSbokYEn3k5j51+OHfYfOeQfwriXF0lr4Wq+IGaqb6Qfed5+ekQdibJ95Xs18pmfM18SriIUKU6WmBuKaJw6O3Vg30l9BfLgOpdJm+h6k4j+h3OjqoMLIPxixR2jXgYlQzeRUncIZZSYhRRNPPEZ7Z9LqyjTvPyhaTl7zaSRUZ6oPw3bxltfrnW4z8J6lGDdYtXoE59Nf5RdXvm6BLW61bEDvAZMv1pNOqf9FbdobKir5ozo9TOvBW1295w9HpAtz57qwUjwoXJYv8OLnOiZR82ArLjDceKPJfFZf2AvJk6JtkycwKf0zuDRnRN957pqeKCB9VWzt2B3kZNOB4zbqE9WGaOzXy4ZJyEi2ZKj2IOdMqa19XFZMxXpimO4XffHLBpuLRxdlfn/VVhbVq6sgmtQWLUiLub7d8Y2qzVxEU+FAKj98NuahEPB9+QGetSxdfOGaGZSMPAKGyy7LmtVSIJj0Shr2VdBpPGQiz3iBnt59JZHNdudRkXVwa+REmYG497E7wQTShP45dtbVHwLmXQgPf3gWJKwu6Isuk2CWnre/HegPaYC2cS/2Ybw8OkjfHeEqkvvtk4Kh+Unvcm/Q1tzgRIxZnZjnkFzrkC+K8Ped0Ih/fxkbR9g==",
+    "signature": "fTGbiOT8RXbQtS5CXZiFvicBral4DxyxH4a3c2IhX6Y9lKEuOvNFcSfDh4aDSb7tJ9OrMnG0grwhtYWEbcF7/A=="
+   },
+   "snapEpoch2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 2,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "s8vLu5leChtiTF8m",
+    "ciphertext": "4lX9N3/cHaHeLjUAK7yiy2NxvbGYNyL7DZ+4XDixviAcosKfxumH9uN01ZitDQhf6ZOc3AerVdH6fPrVVRHCzPbLmKiC/qzm/zEG6309miLXqfAwyRxslu7qa4+jEwaa+bO6W+N12epuvevKjZch8Yn1XnicKynAsnbuSKFfVuD/xZ+Es/Ore/zYNPcXejpzmmmnhMbtyMbJAKwHUhHxdKhUtGS1ByCUB7ulrYNsMoE+ADggi4RAC8osoEsYgxxfQK3RBssGpUEW7rfpsQaltZpFJSBFkScpb/6yRaoMVlngb5xoxQtsJT2Zg6iQ5y0FQRPvkk35hCSjzrDodLPaL7q/BaI//H4HtttNiNx+/klIWhg2TXv8A6GE4NB9JnuJUcdKIY4uEUhBeI2cyDFSw8ertQamaTXFyNUCEwtKoDDw79wXU2Jk/ZndUxjouVHvivWp97RWnI07etRhnijRLjUXqyyiUXNKSKTLnKH29BZ4uFWcbDxrKzjGKlt4gi7/ztOvuJf0mDGNxGIBsWXAC1D/PGCTp7kp7CdgofCC7+JRm3Sog3ENEgav3JmZFe9kacLllIMBR5Xr0QfWdaj/hFiYMMc4b+XhLlekHaE62tDzfakowwVOXGclOvSnFoNVUV9FjF0lUiqf96VEYAHUYjkaeGdb30qcnW2q8peludYnsTBgebI94o/yCl1ZDn//9162tVNIE27ZnnWPLiLJpPU7/3xoPbBTjWk6CS858DGZCgFUSFVlec8Z1sMSQCGtgk3IYYB8WLjnywvcWzVKka6Y4sc06hvbyWaWLl1ge/tMM65aclEngFTYTK+TOLSj/G8tyFFrwtIS4/LrPK6n+oPFEkeFB3NcZvM5WPzvX5J588huvgScpOK/TVx8hgZVV7jOXM7kDdKdpSep0r/BPdCpW/ygL90DF95j7A==",
+    "signature": "e/L7tXj0AqGu3yGIHfAg4V5joEyjyZJOIYLLHHgKm4SMEBSxJc1JpVRC0tvW6hgXBLZ2BjTXGp48AHUycO/Klg=="
+   },
+   "snapRecovery": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "AvJZSK5GN-8ehegVIlCqCA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "i+hkbeM4I9Saig73",
+    "ciphertext": "2ZEjiJ9Utpn0YLVvE+M18x+0rgv3YBkNnWomPya3Uys2lcGUNK6iP9+4JTZOFDtESl6DjdxWBXBwx/r2pGXI0/RNfAwWR0FHkLmPA/lkuDxxgw/fbXilBeA5xeWEipuGebNezSmWKVyfqDO9+9U1wXhyWUE8YI/bo4A3lX2+kpJWdQ/3hPSWINUgIq4o7KZVWofGWNKuJlamOxxiM6pe+7OEB9HmOk2VjaRTAuWLPcUtWcV+4Jh55f9ZYQ11JQf03EtIPG7tRVdNM2p58YmzANzybar8RNkETZ1DmN950waXtKaSXrx8MMor4+OX6cW9ADpbDyk7lQKh3CALdx3sWAD+CMZvo0XZEufE2knfS1Ywg32bZzN1Sndqs9pmGFfZTh5/kTH40ik9lp9ah3wK67Ku1bywN8+3nENrWGadiKrn9u+wYWj5irGgU1GymSJAfHrucfnz9pnM7DEAQs4Gxi4lVTrPNR/bjgJBjQR2+iFVL4fR3Dd2biOUt6qXjaWsXJjC5vBHUw8hXWdMQJPk4DPQStP7g56+u3Qry8oXzLr7WMWqfIADVjTTUA04MawD6EElbLc9xvT/MrjRG7AtDgG+zud0F7yrGLD39trOvcVGveZPr8ssByk/FnqZM+IDGXkmCNbWktYfeU60Iv3qeJtrrrrOHdPmwEdQ639pulJycN5fgXngjFLW6uoswqb3cNrodSwY25xssP8DssVG0N3ek+zQ1DvURajxGShK/Nwlpv+mkNMvkWMbCQG5wOTVqf4uk5qfhUXUrZeEPUcC09GaLKwg89r0eeTTFPcIE8fVfqBt1F5qJ2ELhriiVG3JKAVVsa5AQPCLGl8hVtUAXU36HCV4WFOdByHRHWnLTrYOsPnPWmW4AMbYcoVGv9xrPMWniQf7Dsq+BTBU5h11ILkBHD1x43GDHBhxYw==",
+    "signature": "2iZQ6FgH14pDeaNA+iStu2bDSHOCzIxwkH6L0ozbuDik7BlMrNtQHBtUrpId2gfMwNW1cmD3GGJFJknnvHdbsw=="
+   },
+   "snapBadIndex": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 2,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "KYKhydwa++dAoBJL",
+    "ciphertext": "+iIlfxV1+HxLl4k35diAo1ja48bZL2oZvvFWFO3+XytJjuizzBv4Hmw4NGzrVpyBmKSATXIZzj9CYJ9DlKYcQORzUNAn0NqCyeTVl4Jt7Qx4F9JGZRAYGYF/MRHy8K7IGfUQJyILSky67rv1nmAkAcQMkV1xECoDdjSGwHaHs7iXoCW4FcMJ9wXOJpLqhc/Olvk/jRA7hC0nSyUuub2DlkJD3hbjrpPwV4QCBpwNdAfLXy1xInxJlKV77nvRpxq0yy0RrhFiWhun5zxbsK/Sp5HxHCqBJfzD0BMzLtXlvGiC6PoNxEg/U1np4IoVSxrZRJaHKYaVquU9hq5xn+ljD4QgfLfiNFUcKLAr2VHqdedbs9kyCekEdall8x+HoWjKgC/agk0SPM2meHGSYU70CPoJ4yPzoIFOOXynO0mZSvQCHTz9RsSZEQumxybZ894hs8wgkHgAh5T5SUPMxQPIAWewO0AWGHdFtshDjE7jknBkg0pvhVfgyTcsGYw0iBHuTGa8vHSkaLpHhJ24QKPiAucIkw46hJ/qiPdZSDzP3fusGT2WkP8wdo6o0dwH8bdhGE7DHBtNyDit+ccPxiraI42yl6brSMI7uqLd1pgOJri7iONsYL+NCl59YANyNinaJYIYrUBapQj0EyR/Vwez8RontA7eAVFk0cMajxFRBL8SMg5DAMqQFF8lje80bY+osKDXqWz4/qyfBnJrwQGR0z5KGl+NbdjjHanJ33Wh7pjzibrAr/G6iZ8J7EDbZNJC/6/RbbriA6piIrO41r9ABXc3tGxl8uIcZhwo/+bS1yMISAmKGTLYn2miXunHdsmdU7FiIm8YUTBRpJL4IVHzz0W8W7g2kJ0cXMVmHATtRWni+tBGau+7nKXQdTJlINagvJT7kVj/hCN5NmP5BblDa+S8F+ASPDmJFSk4RA==",
+    "signature": "p0hV+vBrBP4JKZWO0J8UOY7BngSxK5OnKzR2UDfn8M/FTzBbd7YatTtaVMbkZErjoHn9yAI8/sMpONHsnbNPWg=="
+   },
+   "snapNoCounters": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "nonce": "gG5oFWR2TemZw+Gh",
+    "ciphertext": "RiqZZWZrjIiCmuCVoFTks570x1YrdQKG1igecyOENGQbncAzZ2YU7ES+v6EX10ftTCXUCkvcjt44Ymteke7bdJCr0a+4wmk9zcxSwAJUU+qL91GoKxo30faYPtb+09B9txcDm2n8wXxg4k3bCWOxmEnvnFs4Wor9Zn3YUWmsgcQGV4JMpV0J8ly5raahEDNnXp3u2M0Gq+kk62LcvKOAg/YVKDYCZmEchHGa/4ZEhjobmieRizRe2GKSr7AVmRNEINflO3xF2381XSVDzkj61NsewaQImD0tOqKghfuVNnrX86KcibXaPPiRlMntUKtktvbFDfrDM8QvqJvrjlSFGaLdVz6d0e6oDfA12N6DOkiFphzyTzbX+Eb9ZeTlsvyDu4jHsTHLYiku2k1Su/mcHjpKSiT48cj+WXmVoUZR+yJHAmYCBBMk1qJj8h9aU45sDQPnADzyWMEaHrUwB1edDyRF4imW5d5RVRm8S56Z9A2znlqeJK/o1/rFamjocsMg33j34oEwhJ2N6zLUSl1WY5k9mYxGjlB+o84VnuQqsaEMXlJV+QGp5vkPi91Gdu8oneb0fvv/+Z2/lmt1cNUVf3MUowTGxdjVBnxTq4F67acVFtYoXhQ9/bM5HO4xE8TPI4rwZhg5/JnHMJ6b34bKASY1Y/U61/8gLMmeCrqqyWtI2QvlizyAgY0+F/nSG6nEjvxLUa4TussT9s8DLKDtK3LvFTndtLVrymOy7S4iTGYAcXqjux7DYLrcKjitWZhwIXrh/cZdFswAR4wwxptb+Q9/xyWZbopktJveEPesn+Ok8aed2qdrzlD7Ee3P4WD+W8YmntsfzyI/4TWjlj6gukw4ykPyiEs20iSy80Cy8skhGuH5s1TFNt0VSHWlO9iKv2+Sr5Ag6cV6Hd66AChDEACCc9ZcTAaM1mouvQ==",
+    "signature": "MZDg7PdV8pIetz78Nqm2akxQW5yGKc+zXhoQGSI3f8BD9FC6oL7mUs3TUOmBay4l32amVcIzMJJ5qzSXfYj6PQ=="
+   },
+   "snapUnknownDevice": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5,
+     "l01cBCTsarvzA5ajDGI9SQ": 1
+    },
+    "nonce": "IFqxHdlAELbVoZUq",
+    "ciphertext": "xA7k+Gc41rGcdzXObjJ324Kink74etfZC6fPb1OP3WLUaCGB484uxAquqKeijM8f1Wu/DtnRIrokH7XNJTcxDxUIGInVeVAoFCIByHhp07U/hXsrHb7J/u4u7PGTbF5w9XcCdvfxftTLxIreKPPAQdPNjLo8XsNFL8tlY0UgkebskT6k5eLMwmskqcNy1VjH0mv2pGkXum9S8QTg424Ykzl6OMeKYsH3bArEGYrnzwQ513FeR3qs9C8ZuMAqNFgIcJ3WdOKSBEVp/CO+MbBRP1/Ca4UYWWGHiRTQYoUFGfslTvoUUKoE/6v4sn6t098bKobKQJiaBU+6gC94ZWBsuoMDic4jpgovwPqexrY4d6uwIn+wST1VURvItDcPdvay/hbU1jjjfetilv0e5kfMLHzcKZyZO2yUS1w9b873GtTj40f08i+VuDaQpLpnTLTNVUWgVI5+4TJceXvPPKOlAUFT0sDWhXAvnqPAbeq41ejWoKCYPNw8oiTTOm00tMm7skZysVk6YDqh5KCT1sEYeS9CjKg1xAeE461PQPmUQkjscTB/TbHWm525Tz/DM6+HvntifNuvO3T32XPLpSrMLGm1ZQq7ioT/CcfDWjP0c2qCGWXlhmHMMEkA/aqKt6cOWtqDixjWHkslpMUjTeDy1TDntfjE2mdQj3flGDOklkoWqwlqYRYGe3oLFbCUWzo2L59NXIpMJIWXdTJdkg2ypAB4fTC9GZ5m8PNlM5qRufnB8ItxLzi9derHn8RKiXQh7G8UP9OfedmnTBmSAxc2NZqJ98nHmWegXyG0FfS0z+YOzzuHAIBcqZGHo0Yg412bK5fWDTBo7KUlkMK6hDJuc0uJqVGO4PImCgC3t2GDKVc8hn0xxaeBO07tmdhzXGch65MHoFkCkTkpbFGy5f7gyXMkcvMbYBd3sMB0nw==",
+    "signature": "Jo5ganTZxfpiXuGaQkNhcKZyc0FNmpSTEf1jz01/UEmVTQIU0F3MozcTjKYWWeTF0C9/3Bn/qvpUU8NWfvJCUw=="
+   },
+   "snapE2": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 2,
+    "membershipIndex": 4,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 3
+    },
+    "nonce": "1KILb4BWx+z+wHhl",
+    "ciphertext": "0QhlH2KKLyYtmhv7AXx5CM3WkfceLwi7QUA3ZcKXnzsvmWhuvqW7nDl4WuMB8GBYO96OPdKnMm63Z9T1dNeiz4LTvguXcrwJua5VE9upGwe6HruETO/Mur35AJ2HaS+ZmQ7nCJo8fJDE4wDek89reV2BQKbJfAUmMfpS198vB2OlchqKPnPEXkoBMMNFVz+i5s9fDOLcJ6yD3rPzHDyjwRw5jzsazf+o1Tv09qf6ZjWjqBuTy6MWmap4s9xfZMBFU6Ji1BRjYfLcnZLjy8c5dCu7qzBFonPyjDbduIZjRgjrAuWrazzRny0t825XspsWRXLPxTQynhShWp7TxwAbkuvgPRoGYJsZlcHVbwRezbMB+vPac5IqIezjqkh4vAj2u1s7ZWbniJP5E9+kIkoYtABeHB8SCwpRphKghY8eXwbu4tVIU58wcUcVcaI0cm55yryPx0Q7u5/DMTYkGHNQlJInNNw/e3PcL3MqpN0U4rSgaHE8kopRhjF/pqvuLYgUKFlI5QNfRn3d7sPW5rAmSvQrKmvFdYxAbaxnwfwW52gG4z9gtyQ49BoIZpWXArhaNgKujtoMBY9uAe4bDiaxhpM3SxHQG1zkOXovS/zMwU4+PEzV7ET1vJxXuH/YSNl7SdZ/VMSy8e22TWm38StlvtIEKI0pws7XD8rLhPVldwpOOE4T4VQq2tGBQ+YLKeCuXeE3RPujcXZPLrQGzZf4PzzmgFzDPEqMubb6QCIA4crG4Ad+wYgfQbzAXvjxeeCeLJogrQ==",
+    "signature": "WqN4EOvRMsgGmdu5PvQgVRLd8RjVu/jpWudSxRd6UxZBA8ZBg8/jl4ub5ynaEdRVvttpdiCNJOx6r+TPLiVOjA=="
+   },
+   "snapE2Early": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 6,
+    "keyEpoch": 2,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 2
+    },
+    "nonce": "35c9JC2bcbg7hGUB",
+    "ciphertext": "wcQkaVFxW8Dl0+mFeDB39V9lOulOkXtLfLa/8jzQ2U3d1LJNQeSjMFEtBB8x5M6KGZJvWKMEKNwLvI/keiFquTfQBst3qdq313TbnU2M8Z8t7QdUc0n7SxT7Wly+q/MdfEaZvyJoYTfVA5ADWijrrdrfMKn1m8y0bfR44r5leSl426A8GCElaP6UUxpJqdLvfRYsMIrlvqdkjXbXdRwrt4zrhyWOS/Livflphn3qRRg3xs5jkeBrwTjPC7lZmk+pX48V6OcEjIv8z5kvlnnQf9hIkG69Uxxx+Bdq5pRN5P4IO2Zz3E8//HY5cuXzwJxXAUQe9jPA03MDEgN/F+4RTP+R6STHps9jmrCuVTGl5FTISezLK92MW9TfyAaUm/4mxsdTUvISyvI6GX+Rj94tQN8fAV0hANyba+wj/M/DvgQnqk0Kc3UvmGNWEirDFCiwhIOtU3fTMt2kcQtl+m//XTjrBPNMYh8vCYVN/NjOe/xDvNsZCMHTfXdQu8R+P2dBgkWnlK7AmXWbSWU33TiUCfllJk+4Wl96NkQa3mmfSq0lLcIRiVZoll6uprMbefJOWKYaSvLOwpZvSY0YUwEkIQ2vA8khXHcZmzDTrgGm",
+    "signature": "n8C4r+G6xYxm/xG4CC3WFbUEmfI38FR1KEKkQ+cYTLf7VyjPTyIUZHv5kc5olm13OpyJPBwVFFC9GRk0XY6ikw=="
+   },
+   "snapFutureLow": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 7,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 4
+    },
+    "nonce": "7fGsJ+t+YoqQKjvq",
+    "ciphertext": "EBOS0OB3LBySysX8mNZEi8jVXxzivmPfPiWaKWVRPmYJv3ssCUGtPKursFjd8y95m2XMTS3khrhg51m4OMdc8bOOQwssz+eU7m4CX7ZpaYfwI1CxQUAWTYHZF1nbZreOGw/ViWu8Q8gwblhFiAfY9VaFp4QrN5TcyB7QjMIxhmSI4LX8A67e1qz/eekzQ8FjnZ8ES7aJiVmIef0HrhitawW3z4WbgUZDbd8Boiblt5+qAJZ1JUpOdx6OxHHrAeXsqUd24PafzKUmSVhUglQVgITxyw1jUdgIEorcEher7mOSxi5gkrN+a5Wo1g3Xc7LYN+KIV+zjqF+/TkVEgvaIsvKMo5blG9fOpukFpG7bW1k8Z1x9WZyE/Az9PCTEUZiZ0SZd0S5rMMOCHsFMVBSuvG3xYDa2dorU/pxIncRBrX8ItmS74wk2MmfoUvZ7Hga4Gd4xkhyjdcIucABndgwiyGIOKGMEefxiHf/thqEe8spkFzXlcNCpgjRoOdqfMv5ESikJTo7NMIpHu4MlkXj5I+vSR4X291jY4yhMTfHruanMmlQaYhi0FYqkwFC9CHg+qAhIa9K5dIyTDXPiudw1efyxTaFEbD+xtwtA4uGUgv4MFf7Z4gNSewFUHbeIpOWNiqdg7Rd97UuNBkjpw18VihOAC8j13N1ULQDstIS9AKFD30QBIpvgNJbM2GMpFopEBJTRVoFq83nfaAhypiW2+bAJ8ZH/C3GrN+YBDx7LHG7QhyFoUY1A6ghCWBOIezKKdLGcB6+V",
+    "signature": "ZDNtjva5bsttakTb/DBiOxi88+sGktyybd7Ry5tQAjS9KnMY9kl31Py/zxd7zRxv3CRmp4ULILUM3R69nUdUZw=="
+   },
+   "snapFuture": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 7,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 3,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 4
+    },
+    "nonce": "smEN/aqLuSZi3gyc",
+    "ciphertext": "/t+aiVH6UJ6CTNappgoxCt/Nl6zrrHLxg+kE2oshE+P6PLpOP6Vt6Ysm8q1hxzFJlapyCVxrcPOPU4CYvjo7RtykP0lU6lkua9VnRZ7naok/lOTFIf8GyikpYE6THmEHRe07XyyJuTItEJe194ajpGpZeOk1pLlSabVSesyYQ5LBIMbL8ytBrI09f/Q+h9eDHMOqOxeRsEDMxQsZ44uP6gRXTPfaLotTvNUEmKJvMfaFkJWdQ8e53eb5tVG/oiT4cKtvn091QXHYbZADOnUrKsl6tf25TE1WZqjz3c0p0vTgjZue9F36z2g1YZPJvFt8RYRMZONtbKWIG03t2sYySpKcdSr9D8UbCKOo0THnzko8qZP//mPLGVsm7Vhgz++lKK7BpINq3j92WhTrovjAlLFeJKHz6FgkV6EYRbNDMqvqGkDs9Z6AtbHu8tRmKDo4NpB0MBcl4zqFxFZ9LEiAIOto4TRelFyAdb3h8UtjTZIYtSJ2zq/ByMFdNcLRC1sGAyI5F2bbmDocmmyci9JSXDCBPhlrJV1m88HRmpa3GyjMhVRUmkpIj/SZKO7Pbt6F1kvpjVMWFL3mNNY0qaf18EDppOLvx+1np8833YKud4wHG0oNRialC0grCbvLLrP+Ehx2jsxqyshSTHQzJzUYZmVFDVm20xpMX/pbSd7dmXuMteo13YyCdkGUIl9kkoiR7v0lsUdUJ8b0U9/x5oUV3qzbWbejJjNXApDh05I51VbX/cr9cGHRqODfR2Bfk6P8uXvIdMuR",
+    "signature": "yTw6ocRGfL+UvaP3gLbMpqqkPSe07f9npVSsO8IOe4Bvm2wppFo+ltirsALQpoe2FZDrLgbaYfVod+KH/Wc07g=="
+   },
+   "snapCountersHigh": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 6
+    },
+    "nonce": "QElP5gE8Gx47jI4C",
+    "ciphertext": "MUjFYhOC2i1CbGKj/5TjPWCrGNrwQ5/qNVboQcfJUgSNRPtB2EdqmoyiPZzXOQlPgETcLVD5hY9klRKnwcpJ3Gc3ymARQfBkVJysbBqa4gMoYj10W3ybmRwYiPmj94QN5FrpUl+utRlItr1XLD6Zoe48rDGyG/xFjpOVJowVtpBv4uo1ch0pO/FGo11jTJ9EnOiYOxdr/myl6ebqcCUdFJFsqrNtBf/hN8EmYJ9/IL0QBUinTU71m0WkdRW+e+FKRG+v2jpmGyYA9YhYF6GY17Gs0Te/IBYE0ObsAuGNAYar2n8x4iKA4mmBF5m3iiGijNcNC6DY/LRgggikeVUqtlJixaSe5EhYvs49qOxly7DC9Cj4pXAY/xpTmwca7uFTHL1XbjYHLSpZO9bSCRzBqbD9E0jNZsoylZ+MuaP1brXJZYEZwqYhvDf+mH0yQQgp6vsv1QTc2L3tM99OS585Xk3YoV3z54zy4LXZ4pWwOtaWrOIdJu/whKAOTn4jlkrT7DykCD79WNdTKyYRZGMVG3ubybjJwtvlanEV4YlXd5yhC+S09Z0R3jD3BLSVik2FR6PJGc9t2Rnj/GnuCL4NOLhxmyAvmz516/g7dUCM+nO9spZeGY1n3Rw1wngARJ6dML/5wVdvZxx/MUTDCzJ5QB7TkXMSoYTsnnIc38AXnpgX1aexoB8KWp05RngYABx+CClIETyFdl1bVGYnPTEqQ1WrX+rIsaZbYUQTF4bhc8L9bJ8t6vRCuOEhffrkL4NENE/qqkoBa2hPhJct47xC321HXkQIjP/8DY1FkgiByx4GOU+9Gsf08d1Ijhiay1o8tlIuOK+0x6RTm1THfQC7vaT2+Mv/KjJVIFaD7NeAJLQvXFH9bTxmGZAfhNBXgyGyhWUdGoWnP1mAZ8glwOzcS4lyJ8t7os++WeA+AA==",
+    "signature": "j9Xol3ysA1Lt8MANKyygFi+MYxEJFFnrkPyQLYY8m2vfORYsIC5qpBSvrM0um4nFlQRt2osO97imzvBoY//+YQ=="
+   },
+   "snapCountersMissing": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {},
+    "nonce": "grYkTjRrtVWPIy73",
+    "ciphertext": "3aJp9zXvXwU6gFV5ftf/jL9fzzhyQW27xVnr3Tl4cY3+SR5rm4+LRfIEEY66tL2zsz13wxR10b+ag/icuETbtH7zDOJtdKtiifkazB1IYlK38GGE/ErzJrADQs/MmN7NPWB1aMeOrTxCARYj26Qh2mdcZ5lku0+mldbCcG1Z0YOCPiv0tlgb8XDCFPYpOG/iWRufglJNbzVZ0ddCEg8awrwDdn41hqGkiFFFRu4ZzO0DSynGb8LRLUzwmagGQF0a4uPzZlN9ddCYvoVIvTxUHdLknm5baLk9igQY447aatIwziu1H4p6MOU+It2aK8wvmaZlzdIbfTPwot7u7tiJVhNao6MDoGTiTV5rad4RuS9pPkBy+6Kk6yeJvp0uqV9WDNKDTPK/DUm6QoShATt0MWTlBmH9RegJGoNPefW8tmVm32lhpxLRqaqkafbyTa+Hlupgh2LyNv0QFdD0SeB3DwA20x5ikSwne/IW0Zmp6rQIEPe//8iyINwV6Jdeue40VFovOojeFm7kQamKcx4KDWmtT07rQJNgANTkJVJm8N548spjdwP0i9yTiswPXl4Ehny3gX0D1tXxwjb+m9g1l7u5Zqx0q8rw7auWVnyeygchrS0zfDd1A4NZhPEZk8yrgbAN28W+VKb0H+bwCS6ntuvemEUbKeXZ+21njpxUPZhixXitfhFOnHXDa91fm9SdTCMuWrhYPVm5xLx/8Yk36Btn9iS8v0/V9kBlsj6c2UTO82uJzzgYQCkNXPf2CEJ2+wldN0FM+iBL2QkFHDYpR+6AAqY1XeW0d9yVNW/zpqU4Ctvp83is7r7fflEVULlMbAI8lgGbfXV4cxdd6dPD3yrxy4HPEEqQtn5MllZ2w9NBGDYJG/EkRBO+dDHk5ixUOJkc13WWxM4UKWK79uR2iVmUbQrbVZtCVB4hmA==",
+    "signature": "8SsW19kGGKJ26Q5LC+0z/tSHuwwQyxDtZ4LIaYMBzjVCOsPULYvPStoiGtjKIFEOzrz+KVX4NC78p1tC8YNyLw=="
+   },
+   "snapLateAuthor": {
+    "v": 2,
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "upTo": 8,
+    "keyEpoch": 1,
+    "membershipIndex": 3,
+    "minReaderVersion": 2,
+    "deviceSeqs": {
+     "_uXUT1eQj44Ci8D_2PzCvA": 5
+    },
+    "nonce": "mmXYIhWgZXUCf10v",
+    "ciphertext": "IHjKyAsk0BfV1KFPiw0N9nnlgrTxX/hB9J7OrSGKEuba5GYWfn8u6YXr9Uu1G2XzLCPXsAceIDvYWi9WbeeK9EkcssqONpM2yK9GY+2X1gBGEAzboyi0lGbo5dvvKqg2V/OO9UkVlIG4w+p3/j68Oz3Zmo8urHn4w+Lex+dvdCMDO9sPUZMDjWlUB1D0yK9yeX6O0Xhuah9Ocw31YzXx17VVHUbzgpeOtPxdzOCXnAvzVewz01omjD6j4mbDoiiXh/hobUZ2arvLPhk7B6ZRrXRaW9bdsmkgHiDFmWaM+MZL9XDFhi9UmaGGk+c85MAI7JK9X3hLWw6XcfQhP6487GVRxWDdTkm77P8zPr1+tlFJWPTjr9tTRQEyQaHSQbm0Jl1ogPXOP7BlYrcx9R2xbKquZgCLbsY/VkCB8mKWEarw4eEuSOVG8cpWg9lCobza3C/1brE5g0nzO+YOJ+q8FPg8N8HijgACmhNGjTBXDj6fEYyfneqbTNI+gLeI7JmIiBNdKDyDCoy7kaLfVvBsbbpj6XQmLW7xj5ZWbA1k7f0i61EP92zwA7WPjHfhGfMaLbOBpED4bAh/9zs0jXKEjDF8pFlFuvumoOXyW/gXpOL80nzMYrPkS7SfrwpvP2BiJvHX8E4ZYvFc8SsI5sEY+jyKCtBGAaisnWrGc0D3bZbGYpyUoaKtC0hKE0McAFMeYOOX/8QXSbg3R6o5EXcsLU3cXJk+VzL7jMvhcunNRHJHg3cL2cF3JiJZk+6PsRFasWL8uci5ICRgZDLjCKVFQh4boNiXxmRhUDOGJBk1rIANQ9Z4eJsEXEOwPTDO/33Jy03ii6tnKdr+LtDFQY2GfEcmkM0hCXklAjtppyYWvlLRMTUhyhYApmIAc0rRYI/gSN1UplhynIODk5KRpISvmqXmAFjT/orsuDTXww==",
+    "signature": "UEz1/STuW4qXeuchmn8T7gD0/l3789bCeCXit4+qsyxe7iD2/XTd5RJEOf2pq+pqcpF6kgmZO2m6qisHC1RF9A=="
+   }
+  },
+  "chain3": [
+   {
+    "v": 2,
+    "type": "vault.create",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 1,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "publicKey": "BEmarUf9xSWnKxNpimMlW8iHT651l6vti6mwCSS6D0UQBjqaT0TXACza1kSW+5/JhIFKKtYWcd/Fv0Btj75AQUw=",
+    "role": "member",
+    "nonce": "byNmaVGPghUFtrlvywOQvw==",
+    "signature": "UB0jk0pAoQefkg3+H5pHrp10vfn+3Rkb03iOtj0e41Tz7B3IvG/LkR7wdcxSj3M/yiou3I7yGd/Oyi7tcBvAuQ=="
+   },
+   {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 2,
+    "prev": "314a135aaf62b2a75248fdd70eadb048a91dc96c6a682a33664490bdd04837eb",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "AvJZSK5GN-8ehegVIlCqCA",
+    "publicKey": "BN1PaB+zsxQbvaaTuc8oN2vFev2k8HtmZcNC1uRiuzXvJ4Kz++dDj4mOV19xfoRldBbF90Jz5aviPnBNnbBdcao=",
+    "role": "recovery",
+    "wrap": "BKA2Jcd0gsDZHZnLGcQniKmMMwHwaFDE/uCixnPEiZRsWobGXFed94yNfGZHmreNV3ELaVORikt++e6hLytwvaDchkDzGckzjvftr3K/WEzrppZBWrM3uwZX2ZuOc95o1ZQek2iJ+vu03x4MpKzjTJs=",
+    "signature": "ybpJD3f+6bbOsRLvV4lqYJgluUHBYT07mpQTzWPP5scb+ko7WjflPi38W9Qr8Ud127SQp9h1xqFjDTcfVhYcEg=="
+   },
+   {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 3,
+    "prev": "82cec2068d89d58eff907d8e801c7917e182ec1bb9321512bbfbb67308fc53f6",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "publicKey": "BFt5Qus4JSIdiKOfa3ZrebMtmRkIQdMxSqIfkUXj/I1S5m+AthgGU9ciqpCO5z8A8c9tyYuq0CJYOq1V9aL4QUE=",
+    "role": "member",
+    "wrap": "BPYLyDq1IetPF7mKzpZtvK7k/Pgc75o7aemsCoLk9VVTItxWFZrNbdDuX/cMqZ3eeZgzRV5vVN98LrTSnjPpWiFr2d1yVj2uqk/L8QV0r67iRk80Sm7DjaWrpuclGQzxC2TU/M4iQ4m6vInbug+mUPU=",
+    "signature": "Ee80DL3kR+UOwC7TtVb/m5e89Zq2g/UJsGacrcDLL0dqKvRa+P8lFH50ISp3RczczL7gAZGdqa3RQAzFRYe7mQ=="
+   }
+  ],
+  "chain4": [
+   {
+    "v": 2,
+    "type": "vault.create",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 1,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "_uXUT1eQj44Ci8D_2PzCvA",
+    "publicKey": "BEmarUf9xSWnKxNpimMlW8iHT651l6vti6mwCSS6D0UQBjqaT0TXACza1kSW+5/JhIFKKtYWcd/Fv0Btj75AQUw=",
+    "role": "member",
+    "nonce": "byNmaVGPghUFtrlvywOQvw==",
+    "signature": "UB0jk0pAoQefkg3+H5pHrp10vfn+3Rkb03iOtj0e41Tz7B3IvG/LkR7wdcxSj3M/yiou3I7yGd/Oyi7tcBvAuQ=="
+   },
+   {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 2,
+    "prev": "314a135aaf62b2a75248fdd70eadb048a91dc96c6a682a33664490bdd04837eb",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "AvJZSK5GN-8ehegVIlCqCA",
+    "publicKey": "BN1PaB+zsxQbvaaTuc8oN2vFev2k8HtmZcNC1uRiuzXvJ4Kz++dDj4mOV19xfoRldBbF90Jz5aviPnBNnbBdcao=",
+    "role": "recovery",
+    "wrap": "BKA2Jcd0gsDZHZnLGcQniKmMMwHwaFDE/uCixnPEiZRsWobGXFed94yNfGZHmreNV3ELaVORikt++e6hLytwvaDchkDzGckzjvftr3K/WEzrppZBWrM3uwZX2ZuOc95o1ZQek2iJ+vu03x4MpKzjTJs=",
+    "signature": "ybpJD3f+6bbOsRLvV4lqYJgluUHBYT07mpQTzWPP5scb+ko7WjflPi38W9Qr8Ud127SQp9h1xqFjDTcfVhYcEg=="
+   },
+   {
+    "v": 2,
+    "type": "member.add",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 3,
+    "prev": "82cec2068d89d58eff907d8e801c7917e182ec1bb9321512bbfbb67308fc53f6",
+    "epoch": 1,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "publicKey": "BFt5Qus4JSIdiKOfa3ZrebMtmRkIQdMxSqIfkUXj/I1S5m+AthgGU9ciqpCO5z8A8c9tyYuq0CJYOq1V9aL4QUE=",
+    "role": "member",
+    "wrap": "BPYLyDq1IetPF7mKzpZtvK7k/Pgc75o7aemsCoLk9VVTItxWFZrNbdDuX/cMqZ3eeZgzRV5vVN98LrTSnjPpWiFr2d1yVj2uqk/L8QV0r67iRk80Sm7DjaWrpuclGQzxC2TU/M4iQ4m6vInbug+mUPU=",
+    "signature": "Ee80DL3kR+UOwC7TtVb/m5e89Zq2g/UJsGacrcDLL0dqKvRa+P8lFH50ISp3RczczL7gAZGdqa3RQAzFRYe7mQ=="
+   },
+   {
+    "v": 2,
+    "type": "member.revoke",
+    "vault": "4QhQnrL00IcF3MSlUu7gdA",
+    "index": 4,
+    "prev": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981",
+    "epoch": 2,
+    "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "wraps": [
+     {
+      "device": "AvJZSK5GN-8ehegVIlCqCA",
+      "wrap": "BAQGbbQr2NXRzS5texatqMEcmYBB6K3XStZ1L1X62F7E19cgQBW8CK9iaCmrgw8h7S13CZyrjzmaLP/bxmUdZXoaaTdAZByqFoHyZEh6AxkLxBNQfETouiRzY8D21/TfKiNPUbnhncMOqDJSIw0fhZY="
+     },
+     {
+      "device": "_uXUT1eQj44Ci8D_2PzCvA",
+      "wrap": "BFu2j1ZWsQzISSQ681c2iVrtLCZztDURjkoQYLGuMbze7a660Kj0d+XRtidEHN4cuiS008ckmwWFEbG1bn1/uNE+A3yVtU6EDMnXmMOCMtu/w+YvWfhBubD6Go7NetrzIp4G61UXGsXty6KWE7Tc4Ys="
+     }
+    ],
+    "signature": "SK55Y5UJ4BOXOe5CpZgaMxJeFdIUXBbIOOhY9VeZ+fwO4Acd5uJOsVlOBChsYxAmjFXY2k+1tno4tKBWYx9YRQ=="
+   }
+  ],
+  "blobs": {
+   "a": "Y3Jlc2NlbnQgc2VhbGVkIGZpbGUgQTogbm9uY2UsIGNpcGhlcnRleHQgYW5kIHRhZyBzdGFuZCBpbiBoZXJl",
+   "aHash": "67792afdca1617f0d2acfc113d64199b6606dbf3566c212b5bf622f1e7031442",
+   "b": "Y3Jlc2NlbnQgc2VhbGVkIGZpbGUgQg==",
+   "bHash": "571c8f02b115895dfb7afaa1a41ef0a8ae87afc81caced81c29cff31b1fd285a"
+  }
+ },
+ "scenarios": [
+  {
+   "name": "journal-basics",
+   "description": "Membership records and commands share one journal order. A command is accepted once; a byte-identical retry gets the original receipt; deviceSeq has no gaps; each device counts for itself.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "EPOCH_STALE",
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_SEQ_GAP",
+      "expected": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2alt"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "COMMAND_REUSED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_SEQ_GAP",
+      "expected": 3
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "EPOCH_STALE"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      0,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 6,
+      "compactedThrough": 0,
+      "entries": [
+       [
+        1,
+        "member"
+       ],
+       [
+        2,
+        "member"
+       ],
+       [
+        3,
+        "member"
+       ],
+       [
+        4,
+        "op"
+       ],
+       [
+        5,
+        "op"
+       ],
+       [
+        6,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      4,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "entries": [
+       [
+        5,
+        "op"
+       ],
+       [
+        6,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      0,
+      2
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "entries": [
+       [
+        1,
+        "member"
+       ],
+       [
+        2,
+        "member"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      0,
+      0
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "l01cBCTsarvzA5ajDGI9SQ",
+      0,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      99
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      6
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 6
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      2
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 6
+     }
+    }
+   ]
+  },
+  {
+   "name": "envelope-checks",
+   "description": "What the Hub refuses before it assigns a seq: bad structure, unsupported version, wrong vault, unknown device, a signature that is not the claimed device's.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1Extra"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_ENVELOPE"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1V3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "VERSION_UNSUPPORTED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1ShortNonce"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_ENVELOPE"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.wrongVault"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.stranger1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1BadSig"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1WrongKey"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      3,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 3,
+      "entries": []
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "duplicate": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "recovery-member-does-not-write",
+   "description": "The Recovery Kit key is a member for reading and for restoring a device, never an ordinary writer: its envelopes and snapshots are refused, its pulls, acks and bootstrap work (SPEC 4.4).",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.recovery1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA",
+      0,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 4,
+      "entries": [
+       [
+        1,
+        "member"
+       ],
+       [
+        2,
+        "member"
+       ],
+       [
+        3,
+        "member"
+       ],
+       [
+        4,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA",
+      4
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 4
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 1,
+      "head": 4,
+      "after": 0,
+      "membership": 3,
+      "wrapEpochs": [
+       1
+      ],
+      "snapshotUpTo": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "future-reader-is-opaque-to-the-hub",
+   "description": "A command with minReaderVersion 3 is stored like any other (the Hub never opens commands). A v2 replica that meets it stops there: it applies nothing from that entry on and its cursor stays below it, so it acknowledges nothing it did not apply (SPEC 3, 12).",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4Future"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8,
+      "duplicate": false
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 6,
+      "blocked": {
+       "seq": 7,
+       "code": "UPDATE_REQUIRED"
+      },
+      "stateHash": "bac6f588c0ce7c64c0d6597747e4705eaec52006c843462534ce6677af109b1d"
+     }
+    }
+   ]
+  },
+  {
+   "name": "blobs",
+   "description": "Sealed snapshot files beside the journal (SPEC 6.9, 8.8): an active member-role device puts, gets, lists (a page at a time, by hash) and deletes them by SHA-256; the Hub checks the hash, acknowledges a file it already has, and refuses past its room (STORAGE_FULL, the host's setting). The recovery key and revoked or unknown devices may not use them. Files are not journal entries: the head does not move.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      {
+       "$ref": "blobs.aHash"
+      },
+      {
+       "$ref": "blobs.a"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      {
+       "$ref": "blobs.aHash"
+      },
+      {
+       "$ref": "blobs.a"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": false
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.bHash"
+      },
+      {
+       "$ref": "blobs.a"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BLOB_MISMATCH"
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      "NOT-A-HASH",
+      {
+       "$ref": "blobs.b"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.bHash"
+      },
+      ""
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA",
+      {
+       "$ref": "blobs.bHash"
+      },
+      {
+       "$ref": "blobs.b"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "l01cBCTsarvzA5ajDGI9SQ",
+      {
+       "$ref": "blobs.bHash"
+      },
+      {
+       "$ref": "blobs.b"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "setBlobQuota",
+     "args": [
+      80
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.bHash"
+      },
+      {
+       "$ref": "blobs.b"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "STORAGE_FULL"
+     }
+    },
+    {
+     "call": "setBlobQuota",
+     "args": [
+      1000
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "putBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.bHash"
+      },
+      {
+       "$ref": "blobs.b"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "getBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.aHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "bytes": "Y3Jlc2NlbnQgc2VhbGVkIGZpbGUgQTogbm9uY2UsIGNpcGhlcnRleHQgYW5kIHRhZyBzdGFuZCBpbiBoZXJl"
+     }
+    },
+    {
+     "call": "getBlob",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA",
+      {
+       "$ref": "blobs.aHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "",
+      1000
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "blobs": [
+       {
+        "hash": "571c8f02b115895dfb7afaa1a41ef0a8ae87afc81caced81c29cff31b1fd285a",
+        "bytes": 22
+       },
+       {
+        "hash": "67792afdca1617f0d2acfc113d64199b6606dbf3566c212b5bf622f1e7031442",
+        "bytes": 63
+       }
+      ],
+      "more": false
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "",
+      1
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "blobs": [
+       {
+        "hash": "571c8f02b115895dfb7afaa1a41ef0a8ae87afc81caced81c29cff31b1fd285a",
+        "bytes": 22
+       }
+      ],
+      "more": true
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "571c8f02b115895dfb7afaa1a41ef0a8ae87afc81caced81c29cff31b1fd285a",
+      1
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "blobs": [
+       {
+        "hash": "67792afdca1617f0d2acfc113d64199b6606dbf3566c212b5bf622f1e7031442",
+        "bytes": 63
+       }
+      ],
+      "more": false
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "67792afdca1617f0d2acfc113d64199b6606dbf3566c212b5bf622f1e7031442",
+      1000
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "blobs": [],
+      "more": false
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "NOT-A-HASH",
+      1000
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "",
+      0
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      "",
+      1001
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "listBlobs",
+     "args": [
+      "AvJZSK5GN-8ehegVIlCqCA",
+      "",
+      1000
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "deleteBlob",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      {
+       "$ref": "blobs.aHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "deleted": true
+     }
+    },
+    {
+     "call": "deleteBlob",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      {
+       "$ref": "blobs.aHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "deleted": false
+     }
+    },
+    {
+     "call": "getBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.aHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.revokeAfterPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "epoch": 2
+     }
+    },
+    {
+     "call": "getBlob",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      {
+       "$ref": "blobs.bHash"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_REVOKED"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      3,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 4,
+      "entries": [
+       [
+        4,
+        "member"
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "revocation-and-epochs",
+   "description": "Revoking a device starts a new key epoch (SYNC-4). The revoked device can neither append nor pull; an old-epoch append is refused with the current epoch; a retry the Hub already holds still gets its receipt.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.revokeAfterPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7,
+      "epoch": 2
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_REVOKED"
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      0,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_REVOKED"
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_REVOKED"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "EPOCH_STALE",
+      "epoch": 2
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 2,
+      "head": 8,
+      "wrapEpochs": [
+       2
+      ],
+      "snapshotUpTo": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "new-phone-after-rotation",
+   "description": "A device added after a rotation holds only the new epoch's key, so it cannot read what earlier epochs sealed. Adding it therefore needs a snapshot of the current epoch that covers the rotation (SNAPSHOT_REQUIRED otherwise); it starts from that snapshot and pulls only after snapshot.upTo. The flow at the end is the new phone's: bootstrap, unwrap, open the snapshot, apply the tail, and reach the same state as a full replay.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.revokeAfterPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7,
+      "epoch": 2
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone2AfterRevoke"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "SNAPSHOT_REQUIRED"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapE2Early"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "EPOCH_STALE",
+      "epoch": 2
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapE2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone2AfterRevoke"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9,
+      "epoch": 2
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.q1e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 10,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "CQ5js6XHB-w1n_TE9O5WvQ"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 2,
+      "head": 10,
+      "compactedThrough": 0,
+      "after": 8,
+      "membership": 5,
+      "wrapEpochs": [
+       2
+      ],
+      "snapshotUpTo": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "CQ5js6XHB-w1n_TE9O5WvQ",
+      8,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 10,
+      "entries": [
+       [
+        9,
+        "member"
+       ],
+       [
+        10,
+        "op"
+       ]
+      ]
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+     "as": "phone2",
+     "anchor": {
+      "record": "r.addPhone2AfterRevoke",
+      "index": 5,
+      "hash": "f29f3a1cb55b651fe8703852f278415734a1d37e92faa2d98f9380e22980ea44"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 10,
+      "blocked": null,
+      "pending": 0,
+      "stateHash": "117b9043888f9d35af5ceef4c0314dd6ee92456828c3792bff014b7a6e8cddc8"
+     }
+    }
+   ]
+  },
+  {
+   "name": "snapshot-checks",
+   "description": "A snapshot is checked before it is stored: structure, author (an ordinary active member), signature, that it does not run past the journal, its key epoch, and that membershipIndex is the number of membership records at or before upTo (SPEC 8.4).",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapNoCounters"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapUnknownDevice"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapBadIndex"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapCountersHigh"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapCountersMissing"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 10,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapLateAuthor"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "founder-rebootstraps-with-its-own-key",
+   "description": "The founding desktop generated the epoch-1 vault key itself: no record wraps it. When it rejoins (a restart, a new Hub process) it supplies the key it persisted (`knownKeys`) and anchors on its own creation record; the epoch-2 key comes from the revocation's wraps. It reaches the state a full replay gives.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.revokeAfterPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7,
+      "epoch": 2
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3e2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "_uXUT1eQj44Ci8D_2PzCvA",
+     "as": "desktop",
+     "anchor": {
+      "record": "r.create",
+      "index": 1,
+      "hash": "314a135aaf62b2a75248fdd70eadb048a91dc96c6a682a33664490bdd04837eb"
+     },
+     "knownKeys": {
+      "1": "b531ed28c9c2503362a8f738a61d108fa861b1fd057c69c649f376e3e2700027"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 8,
+      "blocked": null,
+      "stateHash": "3c0d40396eb4ea18ac0dc29d17f7adf70535b23048bf71f0e6df16899eab1a42"
+     }
+    }
+   ]
+  },
+  {
+   "name": "membership-appended-during-bootstrap",
+   "description": "A bootstrap answer is a point-in-time copy. A device is added after it was made; the next pull carries that membership entry. The joining device verifies the record against the chain head instead of blocking on a valid extension.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5,
+      "epoch": 1
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "fault": "lateMember",
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 5,
+      "blocked": null,
+      "stateHash": "671175a9951f9a66aaffa5e3b14e44eeea66e08c1f2cdca0e225ae7b1d1f5177"
+     }
+    }
+   ]
+  },
+  {
+   "name": "invalid-command-is-consumed",
+   "description": "A command that decrypts and authenticates but is not a valid command (the Hub cannot tell) is consumed like any invalid command (SPEC 6.4): its seq is used, nothing is applied, INVALID_COMMAND is noted, and the commands after it still apply. One buggy writer cannot strand the vault.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3Invalid"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 7,
+      "blocked": null,
+      "conflicts": [
+       "INVALID_COMMAND"
+      ],
+      "stateHash": "e7f50b1b47b6009277c1eae3a3044fa2f309680f955f26a7ae6f66076cb3b7cd"
+     }
+    }
+   ]
+  },
+  {
+   "name": "client-verifies-what-the-hub-says",
+   "description": "A joining device does not trust the Hub: a damaged signature in the chain, in the snapshot or on a journal op each stops it (the chain and snapshot fail the bootstrap, a bad op blocks the replica at that entry), and the Hub's own `wraps` field is never used.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "fault": "chain",
+     "readerVersion": 2,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "fault": "snapshotSignature",
+     "readerVersion": 2,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "fault": "opSignature",
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 8,
+      "blocked": {
+       "seq": 9,
+       "code": "BAD_SIGNATURE"
+      },
+      "stateHash": "e4122b26113f1a7c85e6111d0e0ab0ff985581e648f2b0e42390ac8559eb9747"
+     }
+    },
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone2",
+      "index": 4,
+      "hash": "133d62c6bb775baba074456c39ef18045783dd1f9485c2957b87dffac265eacf"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    }
+   ]
+  },
+  {
+   "name": "snapshot-carries-the-reader-floor",
+   "description": "A snapshot is signed with the highest minReaderVersion of any command folded into it. A v2 reader that bootstraps from such a snapshot starts after upTo and would never meet the command that should have stopped it, so it refuses the snapshot (UPDATE_REQUIRED); a v3 reader installs it.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4Future"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapFutureLow"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapFuture"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      7
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      7
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 7
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": false,
+      "error": "UPDATE_REQUIRED"
+     }
+    },
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "readerVersion": 3,
+     "expect": {
+      "ok": true,
+      "cursor": 7,
+      "blocked": null,
+      "readerFloor": 3,
+      "stateHash": "8d26ef94626f5492bff0a9831d62b4b8bf84e31375584a390f98771a4187c857"
+     }
+    }
+   ]
+  },
+  {
+   "name": "snapshots-and-compaction",
+   "description": "Snapshots bound what the Hub keeps. Compaction goes only as far as the snapshot and as far as every active device has acknowledged; sequence numbers are never reused; a retry of a compacted command answers seq 0 (already inside a snapshot); a cursor behind the compaction must re-bootstrap (SYNC-2, SYNC-3).",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 10
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 11
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8Tampered"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapBeyond"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapStranger"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snapEpoch2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "EPOCH_STALE",
+      "epoch": 1
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 0
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": false
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      11
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 11
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      5
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 5
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 5,
+      "stale": []
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      3,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "STALE_CURSOR",
+      "compactedThrough": 5
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      5,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 11,
+      "compactedThrough": 5,
+      "entries": [
+       [
+        6,
+        "op"
+       ],
+       [
+        7,
+        "op"
+       ],
+       [
+        8,
+        "op"
+       ],
+       [
+        9,
+        "op"
+       ],
+       [
+        10,
+        "op"
+       ],
+       [
+        11,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 0,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d7"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 12,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      11
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "acked": 11
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      7,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "STALE_CURSOR",
+      "compactedThrough": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      8,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 12,
+      "entries": [
+       [
+        9,
+        "op"
+       ],
+       [
+        10,
+        "op"
+       ],
+       [
+        11,
+        "op"
+       ],
+       [
+        12,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 1,
+      "head": 12,
+      "compactedThrough": 8,
+      "after": 8,
+      "membership": 3,
+      "wrapEpochs": [
+       1
+      ],
+      "snapshotUpTo": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "partial-compaction-bootstrap",
+   "description": "compactedThrough can be below snapshot.upTo while a live device's acknowledgement lags. A device that bootstraps starts from the snapshot, so its tail begins after snapshot.upTo (the `after` of the bootstrap), not after compactedThrough: the entries in between are already inside the state it installed.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      9
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      5
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 5
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 9,
+      "compactedThrough": 5,
+      "after": 8,
+      "snapshotUpTo": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      8,
+      100
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "entries": [
+       [
+        9,
+        "op"
+       ]
+      ]
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "UKYYPO4poDnBr0QvXaWTiA",
+     "as": "phone1",
+     "anchor": {
+      "record": "r.addPhone1",
+      "index": 3,
+      "hash": "c5ae938412da5823ded3c1e856fcf67e9e1146babc1da3f0ceedaab161386981"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 9,
+      "blocked": null,
+      "stateHash": "75b5f1418c05d141c67362b70a6e8c7ad761f605e8f0e959af508a573ad91f9f"
+     }
+    }
+   ]
+  },
+  {
+   "name": "offline-phone-queue",
+   "description": "A phone that queued three commands offline (deviceSeq 1..3) while the desktop moved on: it sends them in order when the desktop is reachable and gets seq numbers after the desktop's; a response lost in transit makes it resend the same bytes and get the same receipt; a command that skips a counter is refused (SYNC-2).",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p3"
+      }
+     ],
+     "now": 1001000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_SEQ_GAP",
+      "expected": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1002000,
+     "expect": {
+      "ok": true,
+      "seq": 7,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p2"
+      }
+     ],
+     "now": 1002000,
+     "expect": {
+      "ok": true,
+      "seq": 8,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p2"
+      }
+     ],
+     "now": 1003000,
+     "expect": {
+      "ok": true,
+      "seq": 8,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p3"
+      }
+     ],
+     "now": 1003000,
+     "expect": {
+      "ok": true,
+      "seq": 9,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      3,
+      100
+     ],
+     "now": 1003000,
+     "expect": {
+      "ok": true,
+      "head": 9,
+      "entries": [
+       [
+        4,
+        "op"
+       ],
+       [
+        5,
+        "op"
+       ],
+       [
+        6,
+        "op"
+       ],
+       [
+        7,
+        "op"
+       ],
+       [
+        8,
+        "op"
+       ],
+       [
+        9,
+        "op"
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "dormant-device",
+   "description": "A device not heard from for 90 days stops holding compaction back; when it returns its cursor is behind the compaction and it must re-bootstrap from the snapshot.",
+   "steps": [
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "expect": {
+      "ok": false,
+      "error": "NOT_FOUND"
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 1,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "createVault",
+     "args": [
+      {
+       "$ref": "r.create"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhoneNoRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "RECOVERY_REQUIRED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addRecovery"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 2,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.addPhone1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 3,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 4
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 5
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d3"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d4"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 7
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 8
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9
+     }
+    },
+    {
+     "call": "putSnapshot",
+     "args": [
+      {
+       "$ref": "s.snap8"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "stored": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      5
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true
+     }
+    },
+    {
+     "call": "ack",
+     "args": [
+      "_uXUT1eQj44Ci8D_2PzCvA",
+      9
+     ],
+     "now": 7863400000,
+     "expect": {
+      "ok": true,
+      "acked": 9
+     }
+    },
+    {
+     "call": "compact",
+     "args": [],
+     "now": 7863400000,
+     "expect": {
+      "ok": true,
+      "compactedThrough": 8,
+      "stale": [
+       "UKYYPO4poDnBr0QvXaWTiA"
+      ]
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      5,
+      10
+     ],
+     "now": 7949800000,
+     "expect": {
+      "ok": false,
+      "error": "STALE_CURSOR",
+      "compactedThrough": 8
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA"
+     ],
+     "now": 7949800000,
+     "expect": {
+      "ok": true,
+      "snapshotUpTo": 8,
+      "compactedThrough": 8,
+      "after": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "seed-a-new-hub",
+   "description": "A client can start a new Hub from a checkpoint: the membership chain AS OF the snapshot (its length is snapshot.membershipIndex, its epoch is snapshot.keyEpoch) and a snapshot written by an ordinary member of it (ARCH-EXIT). Everything is checked before anything is stored; refusals leave the Hub empty. The new journal continues after the snapshot, device counters continue where the snapshot says, and nothing behind the snapshot is served.",
+   "steps": [
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snap8Tampered"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SIGNATURE"
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snapNoCounters"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snapRecovery"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snapUnknownDevice"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_SNAPSHOT"
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain4"
+       },
+       "snapshot": {
+        "$ref": "s.snap8"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_REQUEST"
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snap8"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 8,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snap8"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "BAD_MEMBERSHIP"
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d5"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 0,
+      "duplicate": true
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d7"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "DEVICE_SEQ_GAP",
+      "expected": 6
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.d6"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.p1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 10,
+      "duplicate": false
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      0,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "STALE_CURSOR",
+      "compactedThrough": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA",
+      8,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 10,
+      "entries": [
+       [
+        9,
+        "op"
+       ],
+       [
+        10,
+        "op"
+       ]
+      ]
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "UKYYPO4poDnBr0QvXaWTiA"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 1,
+      "head": 10,
+      "compactedThrough": 8,
+      "after": 8,
+      "membership": 3,
+      "wrapEpochs": [
+       1
+      ],
+      "snapshotUpTo": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "restore-from-kit",
+   "description": "Every device is lost. The Recovery Kit and a backup bundle (chain up to the snapshot, snapshot) seed a new Hub; the recovery key signs the record that adds the replacement device; that device bootstraps from the snapshot and reaches the state the snapshot holds (SPEC 11). The recovery key itself still cannot write the journal.",
+   "steps": [
+    {
+     "call": "seed",
+     "args": [
+      {
+       "membership": {
+        "$ref": "chain3"
+       },
+       "snapshot": {
+        "$ref": "s.snap8"
+       }
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "head": 8,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "append",
+     "args": [
+      {
+       "$ref": "e.recovery1"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": false,
+      "error": "UNAUTHORIZED"
+     }
+    },
+    {
+     "call": "appendMember",
+     "args": [
+      {
+       "$ref": "r.restorePhone2"
+      }
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "seq": 9,
+      "epoch": 1
+     }
+    },
+    {
+     "call": "bootstrap",
+     "args": [
+      "CQ5js6XHB-w1n_TE9O5WvQ"
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "epoch": 1,
+      "head": 9,
+      "compactedThrough": 8,
+      "after": 8,
+      "membership": 4,
+      "wrapEpochs": [
+       1
+      ],
+      "snapshotUpTo": 8
+     }
+    },
+    {
+     "call": "pull",
+     "args": [
+      "CQ5js6XHB-w1n_TE9O5WvQ",
+      8,
+      10
+     ],
+     "now": 1000000,
+     "expect": {
+      "ok": true,
+      "entries": [
+       [
+        9,
+        "member"
+       ]
+      ]
+     }
+    }
+   ],
+   "flows": [
+    {
+     "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+     "as": "phone2",
+     "anchor": {
+      "record": "r.restorePhone2",
+      "index": 4,
+      "hash": "fa06365cb7cd51475ff9e529824add5ae027d80dc2f91704180d2c665cd4ae99"
+     },
+     "readerVersion": 2,
+     "expect": {
+      "ok": true,
+      "cursor": 9,
+      "blocked": null,
+      "stateHash": "e4122b26113f1a7c85e6111d0e0ab0ff985581e648f2b0e42390ac8559eb9747"
+     }
+    }
+   ]
+  }
+ ]
+}

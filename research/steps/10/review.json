@@ -1,0 +1,12 @@
+{
+  "model": "gpt-6-astra",
+  "review": "t3-thread://v2/2eeef396-1b5a-465e-823e-9f0439408684/thread:delegated-task:command%3Amcp%3A78e2cdf9-9838-4177-a3a4-4fe5c904fe86%3Adelegate-task%3Ae282507c-178e-4b40-8da1-bc134194a844",
+  "findings": [
+    {
+      "priority": "P2",
+      "title": "Use the raw committed title for clean fallback",
+      "fix": "Read NavigationEntry::GetTitle from the committed entry rather than WebContents display-title substitution. Untitled and whitespace-only titles reach the formatter clean-URL fallback."
+    }
+  ],
+  "disposition": "Finding fixed; full browser build, formatter parser roundtrips and native titled/untitled clipboard regressions passed."
+}

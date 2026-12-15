@@ -1,0 +1,1913 @@
+{
+  "schemaVersion": 1,
+  "description": "Provenance of every file under chromium/crescent/, checked by tools/check-provenance.mjs. 'crescent' = original code, MIT header. 'chromium' = derived from a Chromium file (needs 'upstream', optional 'year'), keeps Chromium's notice. 'apache' = derived from Apache-2.0 code. 'third-party' = bundled work with its own license (no header added). Classified on 2026-11-24 by comparing each file with Chromium 157.0.8103.51 (verbatim lines, identifier-insensitive token windows, class and file names) and by reading the git history of each file; no file was found to be copied from or begun as a copy of a Chromium file. The patches listed under 'patches' change Chromium's own files and stay under Chromium's license.",
+  "files": {
+    "BUILD.gn": {
+      "provenance": "crescent"
+    },
+    "address_input_policy.cc": {
+      "provenance": "crescent"
+    },
+    "address_input_policy.h": {
+      "provenance": "crescent"
+    },
+    "all_snoozed_policy.h": {
+      "provenance": "crescent"
+    },
+    "all_snoozed_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "all_snoozed_title.h": {
+      "provenance": "crescent"
+    },
+    "app_icon_catalog.h": {
+      "provenance": "crescent"
+    },
+    "app_icons.gni": {
+      "provenance": "crescent"
+    },
+    "app_icons/aurora.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/aurora.png"
+    },
+    "app_icons/daybreak.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/daybreak.png"
+    },
+    "app_icons/glass.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/glass.png"
+    },
+    "app_icons/keycap.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/keycap.png"
+    },
+    "app_icons/keyframe.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/keyframe.png"
+    },
+    "app_icons/mono.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/mono.png"
+    },
+    "app_icons/orbit.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/orbit.png"
+    },
+    "app_icons/overprint.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/overprint.png"
+    },
+    "app_icons/pixel.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/pixel.png"
+    },
+    "app_icons/prism.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/prism.png"
+    },
+    "app_icons/screentone.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/screentone.png"
+    },
+    "app_icons/signature.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/signature.png"
+    },
+    "app_icons/sticker.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/sticker.png"
+    },
+    "app_icons/tuft.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/tuft.png"
+    },
+    "app_icons/world.png": {
+      "provenance": "third-party",
+      "license": "MIT License (original Crescent artwork)",
+      "source": "derived by tools/app-icons.mjs from branding/app-icons/masters/world.png"
+    },
+    "appearance.h": {
+      "provenance": "crescent"
+    },
+    "arc_import.cc": {
+      "provenance": "crescent"
+    },
+    "arc_import.h": {
+      "provenance": "crescent"
+    },
+    "archive_expiry_history.h": {
+      "provenance": "crescent"
+    },
+    "archive_expiry_policy.h": {
+      "provenance": "crescent"
+    },
+    "archive_expiry_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "archive_export.h": {
+      "provenance": "crescent"
+    },
+    "archive_keys.h": {
+      "provenance": "crescent"
+    },
+    "archive_policy.h": {
+      "provenance": "crescent"
+    },
+    "archive_record_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "archive_sequence_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "archive_views.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import.h": {
+      "provenance": "crescent"
+    },
+    "browser_import_decode.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import_files.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import_files.h": {
+      "provenance": "crescent"
+    },
+    "browser_import_parser.mojom": {
+      "provenance": "crescent"
+    },
+    "browser_import_parser_service.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import_parser_service.h": {
+      "provenance": "crescent"
+    },
+    "browser_import_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "browser_import_view.cc": {
+      "provenance": "crescent"
+    },
+    "bulk_tabs.h": {
+      "provenance": "crescent"
+    },
+    "change_origin.cc": {
+      "provenance": "crescent"
+    },
+    "change_origin.h": {
+      "provenance": "crescent"
+    },
+    "chromium_session_import.cc": {
+      "provenance": "crescent",
+      "note": "Reads Chromium's SNSS session format by calling Chromium's own components/sessions replay. The list of replayable command ids is a format fact from components/sessions/core/session_service_commands.cc; no upstream code is copied."
+    },
+    "chromium_session_import.h": {
+      "provenance": "crescent"
+    },
+    "clear_today.h": {
+      "provenance": "crescent"
+    },
+    "closing_groups.h": {
+      "provenance": "crescent"
+    },
+    "closing_groups_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "cloud_account.cc": {
+      "provenance": "crescent"
+    },
+    "cloud_account.h": {
+      "provenance": "crescent"
+    },
+    "cloud_account_policy.h": {
+      "provenance": "crescent"
+    },
+    "cloud_account_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "cloud_endpoints.h": {
+      "provenance": "crescent"
+    },
+    "cloud_session_store.cc": {
+      "provenance": "crescent"
+    },
+    "cloud_session_store.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_mac.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_mac.mm": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_page.h": {
+      "provenance": "crescent"
+    },
+    "collapsed_folder_policy.h": {
+      "provenance": "crescent"
+    },
+    "command_bar.cc": {
+      "provenance": "crescent"
+    },
+    "command_bar.h": {
+      "provenance": "crescent"
+    },
+    "command_bar_placement.h": {
+      "provenance": "crescent"
+    },
+    "command_bar_placement_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "command_bar_rank.h": {
+      "provenance": "crescent"
+    },
+    "command_bar_scope.h": {
+      "provenance": "crescent"
+    },
+    "command_bar_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "command_file_entries.cc": {
+      "provenance": "crescent"
+    },
+    "command_file_entries.h": {
+      "provenance": "crescent"
+    },
+    "command_registry.h": {
+      "provenance": "crescent"
+    },
+    "command_registry_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "commands_file_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "config_reset_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "config_service.cc": {
+      "provenance": "crescent"
+    },
+    "config_service.h": {
+      "provenance": "crescent"
+    },
+    "config_service_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "content_blocking/extension/LICENSE.txt": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "Creative Commons legal code, copied from ios/CrescentMobile/Resources/ContentBlocking/LICENSE.txt"
+    },
+    "content_blocking/extension/NOTICE.txt": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "attribution for the converted EasyList files; see THIRD_PARTY_NOTICES.md"
+    },
+    "content_blocking/extension/content_script.js": {
+      "provenance": "crescent"
+    },
+    "content_blocking/extension/conversion-report.json": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Crescent Authors; written by tools/filter_lists_dnr.py (JSON takes no license comment)"
+    },
+    "content_blocking/extension/hiding-cookie-banners.json": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "converted from EasyList, EasyPrivacy and the EasyList Cookie List (The EasyList authors, https://easylist.to/) by tools/filter_lists_dnr.py; see THIRD_PARTY_NOTICES.md and NOTICE.txt"
+    },
+    "content_blocking/extension/lists-manifest.json": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Crescent Authors; written by tools/filter_lists_dnr.py (JSON takes no license comment)"
+    },
+    "content_blocking/extension/manifest.json": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Crescent Authors; the built-in blocking extension's manifest (JSON takes no license comment)"
+    },
+    "content_blocking/extension/rules-ads.json": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "converted from EasyList, EasyPrivacy and the EasyList Cookie List (The EasyList authors, https://easylist.to/) by tools/filter_lists_dnr.py; see THIRD_PARTY_NOTICES.md and NOTICE.txt"
+    },
+    "content_blocking/extension/rules-cookie-banners.json": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "converted from EasyList, EasyPrivacy and the EasyList Cookie List (The EasyList authors, https://easylist.to/) by tools/filter_lists_dnr.py; see THIRD_PARTY_NOTICES.md and NOTICE.txt"
+    },
+    "content_blocking/extension/rules-trackers.json": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "converted from EasyList, EasyPrivacy and the EasyList Cookie List (The EasyList authors, https://easylist.to/) by tools/filter_lists_dnr.py; see THIRD_PARTY_NOTICES.md and NOTICE.txt"
+    },
+    "content_blocking/extension/service_worker.js": {
+      "provenance": "crescent"
+    },
+    "content_blocking/regex-refused.txt": {
+      "provenance": "third-party",
+      "license": "CC BY-SA 4.0",
+      "source": "regular expressions taken from EasyList and EasyPrivacy filters (The EasyList authors, https://easylist.to/), listed because Chromium refuses them for size; see THIRD_PARTY_NOTICES.md"
+    },
+    "content_blocking_history.cc": {
+      "provenance": "crescent"
+    },
+    "content_blocking_history.h": {
+      "provenance": "crescent"
+    },
+    "content_blocking_mirror.cc": {
+      "provenance": "crescent"
+    },
+    "content_blocking_mirror.h": {
+      "provenance": "crescent"
+    },
+    "content_blocking_policy.h": {
+      "provenance": "crescent"
+    },
+    "content_blocking_prefs.h": {
+      "provenance": "crescent"
+    },
+    "content_blocking_site.cc": {
+      "provenance": "crescent"
+    },
+    "content_blocking_site.h": {
+      "provenance": "crescent"
+    },
+    "content_blocking_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "crash_recovery.cc": {
+      "provenance": "crescent"
+    },
+    "crash_recovery.h": {
+      "provenance": "crescent"
+    },
+    "crash_recovery_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "crescent_export.h": {
+      "provenance": "crescent"
+    },
+    "crescent_export_writer.h": {
+      "provenance": "crescent"
+    },
+    "default_browser.cc": {
+      "provenance": "crescent"
+    },
+    "default_browser.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_policy.h": {
+      "provenance": "crescent"
+    },
+    "default_keys.cc": {
+      "provenance": "crescent"
+    },
+    "default_keys.h": {
+      "provenance": "crescent"
+    },
+    "default_keys_mac.mm": {
+      "provenance": "crescent"
+    },
+    "defaults/commands.jsonc": {
+      "provenance": "crescent"
+    },
+    "defaults/hooks/README": {
+      "provenance": "crescent"
+    },
+    "defaults/keybindings.reference.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/links.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/migrations/README": {
+      "provenance": "crescent"
+    },
+    "defaults/settings.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/themes/afterglow/crescent.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/themes/eclipse/crescent.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/themes/lumen/crescent.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/themes/meridian/crescent.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/themes/prism/crescent.toml": {
+      "provenance": "crescent"
+    },
+    "desktop_sync_join.cc": {
+      "provenance": "crescent"
+    },
+    "desktop_sync_join.h": {
+      "provenance": "crescent"
+    },
+    "device_names_policy.h": {
+      "provenance": "crescent"
+    },
+    "download_choices.h": {
+      "provenance": "crescent"
+    },
+    "download_choices_chromium.cc": {
+      "provenance": "crescent",
+      "note": "calls Chromium's download popup model; names the strings its row buttons use"
+    },
+    "download_choices_chromium.h": {
+      "provenance": "crescent"
+    },
+    "download_choices_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "download_count.cc": {
+      "provenance": "crescent"
+    },
+    "download_count.h": {
+      "provenance": "crescent"
+    },
+    "download_indicator.cc": {
+      "provenance": "crescent"
+    },
+    "download_indicator.h": {
+      "provenance": "crescent"
+    },
+    "download_indicator_policy.h": {
+      "provenance": "crescent"
+    },
+    "download_manager_signal.cc": {
+      "provenance": "crescent"
+    },
+    "download_manager_signal.h": {
+      "provenance": "crescent"
+    },
+    "download_names.h": {
+      "provenance": "crescent"
+    },
+    "download_warning_views.cc": {
+      "provenance": "crescent"
+    },
+    "download_warning_views.h": {
+      "provenance": "crescent"
+    },
+    "extension_import_plan.cc": {
+      "provenance": "crescent"
+    },
+    "extension_import_plan.h": {
+      "provenance": "crescent"
+    },
+    "extension_import_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "favicon_import.cc": {
+      "provenance": "crescent",
+      "note": "Reads another browser's Favicons database with its own SQL; the table layout is Chromium's file format. No upstream code is copied."
+    },
+    "favicon_import.h": {
+      "provenance": "crescent"
+    },
+    "favicon_import_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "feature_defaults.h": {
+      "provenance": "crescent"
+    },
+    "file_keybindings_menu_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "file_keybindings_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "file_settings.cc": {
+      "provenance": "crescent"
+    },
+    "file_settings.h": {
+      "provenance": "crescent"
+    },
+    "file_settings_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "first_pull_gate.h": {
+      "provenance": "crescent"
+    },
+    "first_pull_policy.h": {
+      "provenance": "crescent"
+    },
+    "first_run_flow.cc": {
+      "provenance": "crescent"
+    },
+    "first_run_flow.h": {
+      "provenance": "crescent"
+    },
+    "first_run_widget_mac.h": {
+      "provenance": "crescent"
+    },
+    "first_run_widget_mac.mm": {
+      "provenance": "crescent"
+    },
+    "floating_sidebar.cc": {
+      "provenance": "crescent"
+    },
+    "floating_sidebar.h": {
+      "provenance": "crescent"
+    },
+    "floating_sidebar_mac.mm": {
+      "provenance": "crescent"
+    },
+    "floating_sidebar_policy.h": {
+      "provenance": "crescent"
+    },
+    "folder_preview_policy.h": {
+      "provenance": "crescent"
+    },
+    "folder_registry.h": {
+      "provenance": "crescent"
+    },
+    "folder_sort_policy.h": {
+      "provenance": "crescent"
+    },
+    "folder_views.cc": {
+      "provenance": "crescent"
+    },
+    "held_folders.h": {
+      "provenance": "crescent"
+    },
+    "hook_events.cc": {
+      "provenance": "crescent"
+    },
+    "hook_events.h": {
+      "provenance": "crescent"
+    },
+    "hook_files.cc": {
+      "provenance": "crescent"
+    },
+    "hook_files.h": {
+      "provenance": "crescent"
+    },
+    "hook_process.cc": {
+      "provenance": "crescent"
+    },
+    "hook_process.h": {
+      "provenance": "crescent"
+    },
+    "hook_runner.cc": {
+      "provenance": "crescent"
+    },
+    "hook_runner.h": {
+      "provenance": "crescent"
+    },
+    "hooks_browser.cc": {
+      "provenance": "crescent"
+    },
+    "hooks_browser.h": {
+      "provenance": "crescent"
+    },
+    "hooks_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hover_intent_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_link_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_link_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_move.cc": {
+      "provenance": "crescent"
+    },
+    "hub_move.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_rediscovery.cc": {
+      "provenance": "crescent"
+    },
+    "hub_rediscovery.h": {
+      "provenance": "crescent"
+    },
+    "hub_rediscovery_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_rediscovery_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_routes.cc": {
+      "provenance": "crescent"
+    },
+    "hub_routes.h": {
+      "provenance": "crescent"
+    },
+    "import_bookmarks.cc": {
+      "provenance": "crescent"
+    },
+    "import_default_policy.h": {
+      "provenance": "crescent"
+    },
+    "import_in_place_gate.h": {
+      "provenance": "crescent"
+    },
+    "import_keychain.h": {
+      "provenance": "crescent"
+    },
+    "import_materializer.cc": {
+      "provenance": "crescent"
+    },
+    "import_materializer.h": {
+      "provenance": "crescent"
+    },
+    "import_persistence.cc": {
+      "provenance": "crescent"
+    },
+    "import_persistence.h": {
+      "provenance": "crescent"
+    },
+    "import_review.cc": {
+      "provenance": "crescent"
+    },
+    "import_review.h": {
+      "provenance": "crescent"
+    },
+    "import_review_view.cc": {
+      "provenance": "crescent"
+    },
+    "import_review_view.h": {
+      "provenance": "crescent"
+    },
+    "import_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "import_sources.h": {
+      "provenance": "crescent"
+    },
+    "imported_extensions_view.cc": {
+      "provenance": "crescent"
+    },
+    "imported_pages_view.cc": {
+      "provenance": "crescent"
+    },
+    "imported_state.cc": {
+      "provenance": "crescent"
+    },
+    "imported_state.h": {
+      "provenance": "crescent"
+    },
+    "keep_loaded.h": {
+      "provenance": "crescent"
+    },
+    "keyboard_parity.cc": {
+      "provenance": "crescent"
+    },
+    "keyboard_parity.h": {
+      "provenance": "crescent"
+    },
+    "keyboard_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_files.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_files.h": {
+      "provenance": "crescent"
+    },
+    "keychain_namespace.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_namespace.h": {
+      "provenance": "crescent"
+    },
+    "keychain_namespace_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_startup.h": {
+      "provenance": "crescent"
+    },
+    "keychain_startup_mac.mm": {
+      "provenance": "crescent"
+    },
+    "last_tab_navigation.cc": {
+      "provenance": "crescent"
+    },
+    "last_tab_navigation.h": {
+      "provenance": "crescent"
+    },
+    "last_tab_policy.h": {
+      "provenance": "crescent"
+    },
+    "last_tab_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "library_controls.cc": {
+      "provenance": "crescent"
+    },
+    "library_controls.h": {
+      "provenance": "crescent"
+    },
+    "library_profile_observer.cc": {
+      "provenance": "crescent"
+    },
+    "library_profile_observer.h": {
+      "provenance": "crescent"
+    },
+    "library_views.cc": {
+      "provenance": "crescent"
+    },
+    "link_copy.h": {
+      "provenance": "crescent"
+    },
+    "link_copy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "link_file_routes.cc": {
+      "provenance": "crescent"
+    },
+    "link_file_routes.h": {
+      "provenance": "crescent"
+    },
+    "link_routing.h": {
+      "provenance": "crescent"
+    },
+    "links_file_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "live_feed.h": {
+      "provenance": "crescent"
+    },
+    "live_folders.cc": {
+      "provenance": "crescent"
+    },
+    "live_folders.h": {
+      "provenance": "crescent"
+    },
+    "login_database.cc": {
+      "provenance": "crescent",
+      "note": "Reads the 'logins' table of another browser's Login Data file with its own SQL; the column names belong to Chromium's file format. No code of components/password_manager is copied."
+    },
+    "login_import.cc": {
+      "provenance": "crescent"
+    },
+    "login_import.h": {
+      "provenance": "crescent"
+    },
+    "look_history.h": {
+      "provenance": "crescent"
+    },
+    "mac_fn_key.h": {
+      "provenance": "crescent"
+    },
+    "mac_notifications.h": {
+      "provenance": "crescent"
+    },
+    "mac_sync.cc": {
+      "provenance": "crescent"
+    },
+    "mac_sync.h": {
+      "provenance": "crescent"
+    },
+    "mac_sync_policy.h": {
+      "provenance": "crescent"
+    },
+    "mac_sync_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "mass_removal_policy.h": {
+      "provenance": "crescent"
+    },
+    "move_to_panel.cc": {
+      "provenance": "crescent"
+    },
+    "move_to_policy.h": {
+      "provenance": "crescent"
+    },
+    "moz_lz4.cc": {
+      "provenance": "crescent",
+      "note": "Original decoder of the public LZ4 block format as used by Mozilla's mozlz4 files; no code of lz4 or Mozilla is copied."
+    },
+    "moz_lz4.h": {
+      "provenance": "crescent"
+    },
+    "native_menu_shortcuts_mac.h": {
+      "provenance": "crescent"
+    },
+    "native_messaging_dirs.h": {
+      "provenance": "crescent"
+    },
+    "native_messaging_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "notice_policy.h": {
+      "provenance": "crescent"
+    },
+    "notices.cc": {
+      "provenance": "crescent"
+    },
+    "notices.h": {
+      "provenance": "crescent"
+    },
+    "now_playing.cc": {
+      "provenance": "crescent"
+    },
+    "now_playing.h": {
+      "provenance": "crescent"
+    },
+    "now_playing_mac.mm": {
+      "provenance": "crescent"
+    },
+    "now_playing_policy.h": {
+      "provenance": "crescent"
+    },
+    "onboarding.h": {
+      "provenance": "crescent"
+    },
+    "onboarding/brands/DEVICON-LICENSE.txt": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Devicon v2.17.0 license, copied from Crescent Cloud"
+    },
+    "onboarding/brands/SVGL-LICENSE.txt": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "SVGL license, copied from Crescent Cloud"
+    },
+    "onboarding/brands/THESVG-LICENSE.txt": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG LICENSE at commit dffdcce695da (https://github.com/glincker/thesvg), copied unmodified (byte-identical at commit 888443e6a9da, which the Favorites logos come from); it covers the brand SVG files under public/icons/"
+    },
+    "onboarding/brands/apple.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "SVGL, copied from Crescent Cloud; trademark rights remain with Apple"
+    },
+    "onboarding/brands/arc.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/arc/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 604ef79ed79c2f17a23e34f1c640c166b3c8ab39a8ba29c59e1261c244c9e9e1. Used unmodified to identify Arc (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/chrome.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "SVGL (pheralb/svgl), https://svgl.app/library/chrome.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 fa70a8395db5875747df112606379788854a86ac0d39d06914d5fd0c7ba7dc76. Used unmodified to identify Google Chrome (nominative use); trademark rights remain with Google."
+    },
+    "onboarding/brands/cloudflare.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/cloudflare/color.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 a986a9eda9b111bb0e3745bb4453f3c7aad33b974367348d36b5c02719ae01a2. Used unmodified to identify Cloudflare (the vendor of WARP; no WARP-specific mark is in any of the searched collections) (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/edge.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/microsoft-edge/default.svg; retrieved 2026-12-08; sha256 edfb055cdadb371178ed4944278beada7d65577f3a3e3cfbf0d32902226616d8. Used unmodified to identify Microsoft Edge (and its Beta, Dev and Canary channels) on the import step (nominative use); trademark rights remain with Microsoft."
+    },
+    "onboarding/brands/figma.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/figma/color.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 54dd9c36e74de670ad06a15632c2b6ed8b4c5ec50088bc8a436a85dad31e19e0. Used unmodified to identify Figma (its current colour mark) (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/firefox.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "SVGL (pheralb/svgl), https://svgl.app/library/firefox.svg (byte-identical to theSVG firefox/default.svg); retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 9521fdb4b835f114aa94510c398d56e3aa362e8e49ba2361a509f4e95ba69c70. Used unmodified to identify Firefox (nominative use); trademark rights remain with Mozilla."
+    },
+    "onboarding/brands/github.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/github/dark.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 faa06f9e98a868d7a718670e779a649b2fdf4157cb4351993322258b842ae3c7. Used unmodified to identify GitHub (the white mark the collection supplies for dark backgrounds) (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/gmail.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/gmail/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 6e0a1db3ce3893a809c3293bf0780902cad270ed443bb118cfcbc40647e272ab. Used unmodified to identify Gmail (nominative use); trademark rights remain with Google."
+    },
+    "onboarding/brands/google-calendar.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/google-calendar/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 643e0b6b34b278cf062bedcf798f894b7e8fa7b665793736664c5cf57f9f7873. Used unmodified to identify Google Calendar (nominative use); trademark rights remain with Google."
+    },
+    "onboarding/brands/google.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Devicon v2.17.0, copied from Crescent Cloud; trademark rights remain with Google"
+    },
+    "onboarding/brands/microsoft.svg": {
+      "provenance": "third-party",
+      "license": "Microsoft trademark",
+      "source": "Crescent Cloud's rendering of the four-square logo from Microsoft's published sign-in button guidance"
+    },
+    "onboarding/brands/netbird.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/netbird/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 11716df818f57ed8ca146b37965033d9da2c09d7adba3774b707aae0ae5d9bec. Used unmodified to identify NetBird (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/notion.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/notion/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 0d94471649fb9badd434394846079c279876fdd224cf49ed46b6c09fbd3a041f. Used unmodified to identify Notion (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/slack.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/slack/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 29734796b3a85f9d0e03150d53142fab0b7f994ae80c7e3e1efd0bef52c12f5d. Used unmodified to identify Slack (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/spotify.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/spotify/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 d3f7f94d90089fd318a2649807d5d57cf353affcf9d4cd2c5d373062822cf507. Used unmodified to identify Spotify (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/tailscale.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/tailscale/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 f61910f5e210bef108365284512a6aa04d5753dbacd1ee8be98a59d37c26bc1e. Used unmodified to identify Tailscale (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/wireguard.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/wireguard/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 2d834510d17264fe90e3c0c117f874be0c8163f7d06254a0e4c1dda37600c89f. Used unmodified to identify WireGuard (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/youtube.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit 888443e6a9da), https://raw.githubusercontent.com/glincker/thesvg/888443e6a9da718e0e13b3b11b3e667462d8cda0/public/icons/youtube/default.svg; retrieved 2026-12-08 with open-brand-assets logos.py search; sha256 419a6bc647bab83c249709bed0ae67c8f44ce42d8dda1be202ab5a3cdb187372. Used unmodified to identify YouTube (nominative use); trademark rights remain with Google."
+    },
+    "onboarding/brands/zen.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/zen-browser/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 ce1d1bc2a1bdce9d97a3f1abaeeb4c678ea242f3433ec77754b29a1b7d25377c. Used unmodified to identify Zen Browser (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/brands/zerotier.svg": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/zerotier/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 70b12dc1fa2baa952b634cb09f7180471d9ca736f0bcdf27b34666950151f5ca. Used unmodified to identify ZeroTier (nominative use); trademark rights remain with its owner."
+    },
+    "onboarding/embed_resources.py": {
+      "provenance": "crescent"
+    },
+    "onboarding/fonts/Geist-OFL.txt": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "npm package geist 1.9.2 (Vercel, in collaboration with basement.studio); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/fonts/Geist-Variable.woff2": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "npm package geist 1.9.2 (Vercel, in collaboration with basement.studio); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/fonts/GeistMono-Variable.woff2": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "npm package geist 1.9.2 (Vercel, in collaboration with basement.studio); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/fonts/InstrumentSerif-Italic.ttf": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "google/fonts ofl/instrumentserif (The Instrument Serif Project Authors); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/fonts/InstrumentSerif-OFL.txt": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "google/fonts ofl/instrumentserif (The Instrument Serif Project Authors); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/fonts/InstrumentSerif-Regular.ttf": {
+      "provenance": "third-party",
+      "license": "SIL Open Font License 1.1",
+      "source": "google/fonts ofl/instrumentserif (The Instrument Serif Project Authors); see THIRD_PARTY_NOTICES.md"
+    },
+    "onboarding/guide.css": {
+      "provenance": "crescent"
+    },
+    "onboarding/guide.html": {
+      "provenance": "crescent"
+    },
+    "onboarding/guide.js": {
+      "provenance": "crescent"
+    },
+    "onboarding/practice.css": {
+      "provenance": "crescent"
+    },
+    "onboarding/practice.html": {
+      "provenance": "crescent"
+    },
+    "onboarding/practice.js": {
+      "provenance": "crescent"
+    },
+    "onboarding/pull.js": {
+      "provenance": "crescent"
+    },
+    "onboarding/welcome.css": {
+      "provenance": "crescent"
+    },
+    "onboarding/welcome.html": {
+      "provenance": "crescent"
+    },
+    "onboarding/welcome.js": {
+      "provenance": "crescent"
+    },
+    "onboarding_spaces.h": {
+      "provenance": "crescent"
+    },
+    "onboarding_ui.cc": {
+      "provenance": "crescent"
+    },
+    "other_computers.cc": {
+      "provenance": "crescent"
+    },
+    "other_computers.h": {
+      "provenance": "crescent"
+    },
+    "other_computers_policy.h": {
+      "provenance": "crescent"
+    },
+    "other_computers_rules.cc": {
+      "provenance": "crescent"
+    },
+    "other_computers_rules.h": {
+      "provenance": "crescent"
+    },
+    "other_computers_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "other_device_file_policy.h": {
+      "provenance": "crescent"
+    },
+    "page_bar.cc": {
+      "provenance": "crescent"
+    },
+    "page_bar.h": {
+      "provenance": "crescent"
+    },
+    "page_bar_mac.h": {
+      "provenance": "crescent"
+    },
+    "page_bar_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_bar_panel.cc": {
+      "provenance": "crescent"
+    },
+    "page_bar_policy.h": {
+      "provenance": "crescent"
+    },
+    "page_bar_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "page_bar_view.h": {
+      "provenance": "crescent"
+    },
+    "page_bar_window.cc": {
+      "provenance": "crescent"
+    },
+    "page_capture.cc": {
+      "provenance": "crescent"
+    },
+    "page_capture.h": {
+      "provenance": "crescent"
+    },
+    "page_capture_policy.h": {
+      "provenance": "crescent"
+    },
+    "page_frame.h": {
+      "provenance": "crescent"
+    },
+    "page_icon.h": {
+      "provenance": "crescent"
+    },
+    "peek.cc": {
+      "provenance": "crescent"
+    },
+    "peek.h": {
+      "provenance": "crescent"
+    },
+    "peek_policy.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_apply.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_apply.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_collect.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_collect.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_collect_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_collector.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_collector.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_delete_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_files.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_gate.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_model.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_model.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_qa.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_snooze.h": {
+      "provenance": "crescent"
+    },
+    "phone_sync_snooze_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "phone_sync_strip.h": {
+      "provenance": "crescent"
+    },
+    "pin_row_drag.h": {
+      "provenance": "crescent"
+    },
+    "pin_state.h": {
+      "provenance": "crescent"
+    },
+    "pin_state_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "pinned_divider_policy.h": {
+      "provenance": "crescent"
+    },
+    "preview_look_policy.h": {
+      "provenance": "crescent"
+    },
+    "prism_mark.cc": {
+      "provenance": "crescent"
+    },
+    "prism_mark.h": {
+      "provenance": "crescent"
+    },
+    "prism_views.cc": {
+      "provenance": "crescent"
+    },
+    "prism_views.h": {
+      "provenance": "crescent"
+    },
+    "privacy_defaults.h": {
+      "provenance": "crescent"
+    },
+    "profile_delete.h": {
+      "provenance": "crescent"
+    },
+    "profile_delete_policy.cc": {
+      "provenance": "crescent"
+    },
+    "profile_delete_policy.h": {
+      "provenance": "crescent"
+    },
+    "profile_delete_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "profile_delete_view.cc": {
+      "provenance": "crescent"
+    },
+    "profile_handoff.cc": {
+      "provenance": "crescent"
+    },
+    "profile_handoff.h": {
+      "provenance": "crescent"
+    },
+    "profile_look.h": {
+      "provenance": "crescent"
+    },
+    "profile_node_name.h": {
+      "provenance": "crescent"
+    },
+    "profile_restoring.h": {
+      "provenance": "crescent"
+    },
+    "quarantine_lifecycle_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "quick_window.cc": {
+      "provenance": "crescent"
+    },
+    "quick_window.h": {
+      "provenance": "crescent"
+    },
+    "quick_window_hotkey_mac.mm": {
+      "provenance": "crescent"
+    },
+    "quick_window_policy.h": {
+      "provenance": "crescent"
+    },
+    "read_regular_file.cc": {
+      "provenance": "crescent"
+    },
+    "read_regular_file.h": {
+      "provenance": "crescent"
+    },
+    "recovery_kit_file.h": {
+      "provenance": "crescent"
+    },
+    "replica_slots.h": {
+      "provenance": "crescent"
+    },
+    "replica_slots_prefs.h": {
+      "provenance": "crescent"
+    },
+    "request_policy.cc": {
+      "provenance": "crescent"
+    },
+    "request_policy.h": {
+      "provenance": "crescent"
+    },
+    "request_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "residency.cc": {
+      "provenance": "crescent"
+    },
+    "residency.h": {
+      "provenance": "crescent"
+    },
+    "residency_policy.h": {
+      "provenance": "crescent"
+    },
+    "residency_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "row_join.cc": {
+      "provenance": "crescent"
+    },
+    "safe_browsing_availability.h": {
+      "provenance": "crescent"
+    },
+    "saved_profile_icon.h": {
+      "provenance": "crescent"
+    },
+    "settings_actions.h": {
+      "provenance": "crescent"
+    },
+    "settings_actions_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "settings_brands/vpn-netbird.png": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "rasterized to 56 px (2x of the 28 px drawn in Settings) with rsvg-convert from chromium/crescent/onboarding/brands/netbird.svg, which is: theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/netbird/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 11716df818f57ed8ca146b37965033d9da2c09d7adba3774b707aae0ae5d9bec. Used unmodified to identify NetBird (nominative use); trademark rights remain with its owner."
+    },
+    "settings_brands/vpn-tailscale.png": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "rasterized to 56 px (2x of the 28 px drawn in Settings) with rsvg-convert from chromium/crescent/onboarding/brands/tailscale.svg, which is: theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/tailscale/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 f61910f5e210bef108365284512a6aa04d5753dbacd1ee8be98a59d37c26bc1e. Used unmodified to identify Tailscale (nominative use); trademark rights remain with its owner."
+    },
+    "settings_brands/vpn-warp.png": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "rasterized to 56 px (2x of the 28 px drawn in Settings) with rsvg-convert from chromium/crescent/onboarding/brands/cloudflare.svg, which is: theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/cloudflare/color.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 a986a9eda9b111bb0e3745bb4453f3c7aad33b974367348d36b5c02719ae01a2. Used unmodified to identify Cloudflare (the vendor of WARP; no WARP-specific mark is in any of the searched collections) (nominative use); trademark rights remain with its owner."
+    },
+    "settings_brands/vpn-wireguard.png": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "rasterized to 56 px (2x of the 28 px drawn in Settings) with rsvg-convert from chromium/crescent/onboarding/brands/wireguard.svg, which is: theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/wireguard/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 2d834510d17264fe90e3c0c117f874be0c8163f7d06254a0e4c1dda37600c89f. Used unmodified to identify WireGuard (nominative use); trademark rights remain with its owner."
+    },
+    "settings_brands/vpn-zerotier.png": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "rasterized to 56 px (2x of the 28 px drawn in Settings) with rsvg-convert from chromium/crescent/onboarding/brands/zerotier.svg, which is: theSVG (glincker/thesvg commit dffdcce695da), https://raw.githubusercontent.com/glincker/thesvg/dffdcce695daf3b20aec02445d397b0eea2309c5/public/icons/zerotier/default.svg; retrieved 2026-12-05 with open-brand-assets logos.py search; sha256 70b12dc1fa2baa952b634cb09f7180471d9ca736f0bcdf27b34666950151f5ca. Used unmodified to identify ZeroTier (nominative use); trademark rights remain with its owner."
+    },
+    "settings_features.h": {
+      "provenance": "crescent"
+    },
+    "settings_icon_policy.h": {
+      "provenance": "crescent"
+    },
+    "settings_icon_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "settings_icons.cc": {
+      "provenance": "crescent"
+    },
+    "settings_icons.h": {
+      "provenance": "crescent"
+    },
+    "settings_platform_mac.mm": {
+      "provenance": "crescent",
+      "note": "Implements Chromium's CommandDispatcherDelegate protocol with its own logic; no code of chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm is copied."
+    },
+    "settings_policy.h": {
+      "provenance": "crescent"
+    },
+    "settings_pref_observations.cc": {
+      "provenance": "crescent"
+    },
+    "settings_pref_observations.h": {
+      "provenance": "crescent"
+    },
+    "settings_profile_counts.cc": {
+      "provenance": "crescent"
+    },
+    "settings_profile_counts.h": {
+      "provenance": "crescent"
+    },
+    "settings_services.cc": {
+      "provenance": "crescent"
+    },
+    "settings_shortcut_catalog.h": {
+      "provenance": "crescent"
+    },
+    "settings_shortcuts.cc": {
+      "provenance": "crescent"
+    },
+    "settings_shortcuts.h": {
+      "provenance": "crescent"
+    },
+    "settings_view.cc": {
+      "provenance": "crescent"
+    },
+    "shared_quotes.cc": {
+      "provenance": "crescent"
+    },
+    "shortcut_menus_mac.h": {
+      "provenance": "crescent"
+    },
+    "shortcut_tooltip.cc": {
+      "provenance": "crescent"
+    },
+    "shortcut_tooltip.h": {
+      "provenance": "crescent"
+    },
+    "shortcut_tooltip_policy.h": {
+      "provenance": "crescent"
+    },
+    "shortcut_tooltip_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_commands.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_drop_resolver.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_header_policy.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_header_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_keys.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_list_scroll.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_outline.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_reveal_policy.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_reveal_policy.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_drop.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_shortcut_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "sidebar_visible_band.h": {
+      "provenance": "crescent"
+    },
+    "site_icon_store_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "site_icon_sync.cc": {
+      "provenance": "crescent"
+    },
+    "site_icon_sync.h": {
+      "provenance": "crescent"
+    },
+    "site_icon_sync_policy.h": {
+      "provenance": "crescent"
+    },
+    "site_preview.cc": {
+      "provenance": "crescent"
+    },
+    "site_preview.h": {
+      "provenance": "crescent"
+    },
+    "site_preview_policy.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_capture.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_capture.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_cleanup_policy.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_cleanup_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_panel.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_panel.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf.mojom": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf_reader.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf_reader.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf_service.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf_service.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_pdf_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_policy.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_store.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_store.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_ui.cc": {
+      "provenance": "crescent"
+    },
+    "snapshot_ui.h": {
+      "provenance": "crescent"
+    },
+    "snapshot_viewer/snapshot.svg": {
+      "provenance": "crescent"
+    },
+    "snapshot_viewer/viewer.css": {
+      "provenance": "crescent"
+    },
+    "snapshot_viewer/viewer.html": {
+      "provenance": "crescent"
+    },
+    "snapshot_viewer/viewer.js": {
+      "provenance": "crescent"
+    },
+    "snooze_icon.h": {
+      "provenance": "crescent",
+      "note": "The two alarm-clock icons are Lucide's alarm-clock and alarm-clock-off (ISC licence, Copyright (c) 2026 Lucide Icons and Contributors), redrawn as stroked vector paths from the same geometry; the licence is in THIRD_PARTY_NOTICES.md. The file's own code is Crescent's."
+    },
+    "snooze_policy.h": {
+      "provenance": "crescent"
+    },
+    "snooze_row_indicator.h": {
+      "provenance": "crescent"
+    },
+    "snoozed_tab.cc": {
+      "provenance": "crescent"
+    },
+    "snoozed_tab.h": {
+      "provenance": "crescent"
+    },
+    "snoozed_tab_policy.h": {
+      "provenance": "crescent"
+    },
+    "snoozed_tab_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "source_safe_storage.cc": {
+      "provenance": "crescent",
+      "note": "Reimplements the Safe Storage key derivation that components/os_crypt uses (salt, iteration count, IV are interoperability constants of the Keychain item); the code is original."
+    },
+    "source_safe_storage.h": {
+      "provenance": "crescent"
+    },
+    "source_safe_storage_mac.mm": {
+      "provenance": "crescent"
+    },
+    "space_card_footer_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_create_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_delete_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_drag_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_icon_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_icon_views.cc": {
+      "provenance": "crescent"
+    },
+    "space_menu.cc": {
+      "provenance": "crescent"
+    },
+    "space_menu.h": {
+      "provenance": "crescent"
+    },
+    "space_move_row.h": {
+      "provenance": "crescent"
+    },
+    "space_operations.h": {
+      "provenance": "crescent"
+    },
+    "space_pager_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_picture_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_row.h": {
+      "provenance": "crescent"
+    },
+    "space_row_order_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_switch_policy.h": {
+      "provenance": "crescent"
+    },
+    "space_theme_editor.cc": {
+      "provenance": "crescent"
+    },
+    "space_theme_editor.h": {
+      "provenance": "crescent"
+    },
+    "space_title_row_policy.h": {
+      "provenance": "crescent"
+    },
+    "spaces_page_policy.h": {
+      "provenance": "crescent"
+    },
+    "split_close.cc": {
+      "provenance": "crescent"
+    },
+    "split_close.h": {
+      "provenance": "crescent"
+    },
+    "split_close_ledger.h": {
+      "provenance": "crescent"
+    },
+    "split_handle.h": {
+      "provenance": "crescent"
+    },
+    "split_layout.h": {
+      "provenance": "crescent"
+    },
+    "split_rejoin.h": {
+      "provenance": "crescent"
+    },
+    "split_row.h": {
+      "provenance": "crescent"
+    },
+    "split_row_policy.h": {
+      "provenance": "crescent"
+    },
+    "split_widths.h": {
+      "provenance": "crescent"
+    },
+    "start_page.h": {
+      "provenance": "crescent"
+    },
+    "start_page/start.css": {
+      "provenance": "crescent"
+    },
+    "start_page/start.html": {
+      "provenance": "crescent"
+    },
+    "start_page/start.js": {
+      "provenance": "crescent"
+    },
+    "start_page_policy.h": {
+      "provenance": "crescent"
+    },
+    "start_page_ui.cc": {
+      "provenance": "crescent"
+    },
+    "start_page_urls.h": {
+      "provenance": "crescent"
+    },
+    "subtle_scroll.cc": {
+      "provenance": "crescent"
+    },
+    "subtle_scroll.h": {
+      "provenance": "crescent"
+    },
+    "subtle_scroll_policy.h": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour.cc": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour.h": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_e2e_host.h": {
+      "provenance": "crescent"
+    },
+    "sync_http_host.cc": {
+      "provenance": "crescent"
+    },
+    "sync_http_host.h": {
+      "provenance": "crescent"
+    },
+    "sync_http_host_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_hub_keys.h": {
+      "provenance": "crescent"
+    },
+    "sync_hub_service.cc": {
+      "provenance": "crescent"
+    },
+    "sync_hub_service.h": {
+      "provenance": "crescent"
+    },
+    "sync_hub_service_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_network.cc": {
+      "provenance": "crescent"
+    },
+    "sync_network.h": {
+      "provenance": "crescent"
+    },
+    "sync_network_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_replica_service.cc": {
+      "provenance": "crescent"
+    },
+    "sync_replica_service.h": {
+      "provenance": "crescent"
+    },
+    "sync_sealed_store.cc": {
+      "provenance": "crescent"
+    },
+    "sync_sealed_store.h": {
+      "provenance": "crescent"
+    },
+    "sync_sealed_store_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_sqlite_store.cc": {
+      "provenance": "crescent"
+    },
+    "sync_sqlite_store.h": {
+      "provenance": "crescent"
+    },
+    "sync_status_policy.h": {
+      "provenance": "crescent"
+    },
+    "sync_store_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "tab_appearance.h": {
+      "provenance": "crescent"
+    },
+    "tab_strip_buttons.cc": {
+      "provenance": "crescent"
+    },
+    "tab_strip_buttons.h": {
+      "provenance": "crescent"
+    },
+    "tab_switcher.cc": {
+      "provenance": "crescent"
+    },
+    "tab_switcher.h": {
+      "provenance": "crescent"
+    },
+    "tab_switcher_mac.mm": {
+      "provenance": "crescent"
+    },
+    "tab_switcher_policy.h": {
+      "provenance": "crescent"
+    },
+    "tabs_left_tip.cc": {
+      "provenance": "crescent"
+    },
+    "tabs_left_tip.h": {
+      "provenance": "crescent"
+    },
+    "tabs_left_tip_policy.h": {
+      "provenance": "crescent"
+    },
+    "theme_apply.cc": {
+      "provenance": "crescent"
+    },
+    "theme_choices.h": {
+      "provenance": "crescent"
+    },
+    "theme_files.cc": {
+      "provenance": "crescent"
+    },
+    "theme_files.h": {
+      "provenance": "crescent"
+    },
+    "theme_files_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "theme_live_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "theme_mixer.cc": {
+      "provenance": "crescent"
+    },
+    "theme_mixer.h": {
+      "provenance": "crescent"
+    },
+    "theme_oracle.h": {
+      "provenance": "crescent"
+    },
+    "theme_oracle_values.h": {
+      "provenance": "crescent"
+    },
+    "theme_save.h": {
+      "provenance": "crescent"
+    },
+    "theme_save_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "theme_slots.h": {
+      "provenance": "crescent"
+    },
+    "theme_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "theme_sync_browser.cc": {
+      "provenance": "crescent"
+    },
+    "theme_sync_browser.h": {
+      "provenance": "crescent"
+    },
+    "theme_sync_files.cc": {
+      "provenance": "crescent"
+    },
+    "theme_sync_files.h": {
+      "provenance": "crescent"
+    },
+    "theme_sync_host.cc": {
+      "provenance": "crescent"
+    },
+    "theme_sync_host.h": {
+      "provenance": "crescent"
+    },
+    "theme_sync_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "theme_test_support.h": {
+      "provenance": "crescent"
+    },
+    "themes.cc": {
+      "provenance": "crescent"
+    },
+    "themes.h": {
+      "provenance": "crescent"
+    },
+    "unplaced_policy.h": {
+      "provenance": "crescent"
+    },
+    "url_display.h": {
+      "provenance": "crescent"
+    },
+    "use_both.cc": {
+      "provenance": "crescent"
+    },
+    "use_both.h": {
+      "provenance": "crescent"
+    },
+    "use_both_policy.h": {
+      "provenance": "crescent"
+    },
+    "user_file_save.h": {
+      "provenance": "crescent"
+    },
+    "user_themes_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "vpn_route.cc": {
+      "provenance": "crescent"
+    },
+    "vpn_route.h": {
+      "provenance": "crescent"
+    },
+    "vpn_route_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "welcome_library.cc": {
+      "provenance": "crescent"
+    },
+    "welcome_window_policy.h": {
+      "provenance": "crescent"
+    },
+    "wifi_info.h": {
+      "provenance": "crescent"
+    },
+    "wifi_info_mac.mm": {
+      "provenance": "crescent"
+    },
+    "window_pins.cc": {
+      "provenance": "crescent"
+    },
+    "window_pins.h": {
+      "provenance": "crescent"
+    },
+    "window_pins_policy.h": {
+      "provenance": "crescent"
+    },
+    "workspace_commands.h": {
+      "provenance": "crescent"
+    },
+    "workspace_prefs.h": {
+      "provenance": "crescent"
+    },
+    "workspace_registry.h": {
+      "provenance": "crescent"
+    },
+    "workspace_registry_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "workspace_selection.h": {
+      "provenance": "crescent"
+    }
+  },
+  "patches": {
+    "dir": "../patches",
+    "files": [
+      "0001-native-vertical-tabs-and-pin-shortcut.patch",
+      "0002-macos-crescent-brand-and-data-directory.patch",
+      "0003-crescent-product-strings.patch",
+      "0004-pinned-stash-lifecycle.patch",
+      "0005-crescent-prism-brand-assets.patch",
+      "0006-sidebar-and-window-views.patch",
+      "0007-macos-shell-integration.patch",
+      "0008-browser-services-and-features.patch",
+      "0009-engine-media-and-network.patch",
+      "0010-desktop-hub-client.patch"
+    ]
+  }
+}

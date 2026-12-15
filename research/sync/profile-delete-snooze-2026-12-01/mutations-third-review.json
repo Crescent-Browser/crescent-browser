@@ -1,0 +1,138 @@
+[
+ {
+  "rule": "1: a purged pin gives its whole Profile a new id",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a purged pin restored] the host gives that pin a new id and no Profile one"
+ },
+ {
+  "rule": "2: a pinned page that is not a web page is not carried (the old filter)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a pinned file:///tmp/synthetic.pdf is carried"
+ },
+ {
+  "rule": "2: a pinned page that cannot be carried does not stop the move",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a pinned 'data:text/plain,x' cannot be carried: the move stops"
+ },
+ {
+  "rule": "3: after a commit that did not hold the move goes on with the old Profile",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a commit that fails with its callback, at every step of every sequence, the receiving Profile does not have the id: nothing lost, in both, removed or left"
+ },
+ {
+  "rule": "3: a commit counts as held without the file read back",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL nothing on disk: no commit that was to put something there held"
+ },
+ {
+  "rule": "4: a move that was done is not completed at the start",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke",
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL a move is taken back only when both Profiles hold the Space; it is completed (its Hub ids move) only when the old Profile has lost it and the receiving one has it"
+ },
+ {
+  "rule": "4: the binding in the journal loses its receiving Profile",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [the binding in the journal] the binding round-trips as text"
+ },
+ {
+  "rule": "5: a change in the old Profile since the copy is not seen",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a folder added after the copy was made (from another window while the receiving Profile loaded) is a change"
+ },
+ {
+  "rule": "6: Chromium's list of deleted Profiles is not read at the start",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a deletion the host was not told of] the start finds the Profile in Chromium's list by its folder"
+ },
+ {
+  "rule": "8: a failed truncation still takes the Profile off the list",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a store that cannot truncate (TRUNCATE_FAILED): the Profile stays on the list and is tried again"
+ },
+ {
+  "rule": "9: no window at the step before a delete is a send that went through",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL nothing to send from at the step before a delete: a send that failed (the person is told), and an owed send stays owed"
+ },
+ {
+  "rule": "guard: a Space may move into a Profile being deleted (the function every guard asks)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a Profile being deleted takes no Spaces; another does"
+ },
+ {
+  "rule": "5: what arrived since the confirmation is told by count and not identity",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a Space, a folder or a pin arrived"
+ },
+ {
+  "rule": "7: a deletion nobody registered is not matched to its Profile by its folder",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [which Profile a deletion is] then the id the host knew for the folder"
+ },
+ {
+  "rule": "8: a Profile whose logs are owed a truncation is forgotten again at the start",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a start leaves the purged Profile alone: nothing of it is left on the Hub to forget"
+ }
+]

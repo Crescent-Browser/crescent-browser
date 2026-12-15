@@ -1,0 +1,52 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 15,
+        "changed": 0,
+        "removed": 2
+      },
+      "element_count": 50,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000289f"
+      ],
+      "pid": 57950,
+      "returned_element_count": 50,
+      "since": "s0000289d",
+      "since_status": "diff",
+      "snapshot_id": "s000028a0",
+      "timeout_ms": 1000,
+      "total_element_count": 50,
+      "tree_diff": "since s0000289d: 15 added, 0 changed, 2 removed. Use element_tokens s000028a0:N for + and ~ rows and unchanged rows; - ids are from s0000289d.\n+ [0] AXWindow \"New saved page - Crescent\" [actions=[raise]]\n+ [1] AXToolbar\n+ AXButton \"Back\"\n+ AXButton \"Forward\"\n+ [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n+ [6] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned?utm_source=qa&sig=synthetic&id=7\" [actions=[press]]\n+ [11] AXWebArea \"New saved page\"\n+ [12] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n+ [13] AXHeading \"New saved page\"\n+ [15] AXStaticText = \"Fixture extension active\"\n+ [16] AXLink \"Navigate away from saved page\" [actions=[press]]\n+ [18] AXLink \"Open a new page to pin\" [actions=[press]]\n+ [20] AXLink \"Return to original starting page\" [actions=[press]]\n+ [22] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n+ [30] AXRadioButton \"New saved page\" [actions=[press]]\n- [0] AXWindow \"Saved starting page - Crescent\" [actions=[raise]]\n- [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved?utm_source=qa&id=7&path=a%2Fb&repeat=1&repeat=2&fbclid=synthetic#chapter\" [actions=[press]]\nreindexed: [1-8] -> [3-10]\nreindexed: [9-15] -> [23-29]\nreindexed: [16-34] -> [31-49]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26547,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s0000289d: 15 added, 0 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "cmd+shift+c is the key equivalent of Edit > Copy Clean URL. Key events do not reach a background app's menus, so no keys were sent. Invoked Edit > Copy Clean URL through accessibility with the app in the background (not activated); verify the command's semantic effect from fresh state.",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 57950,
+          "title": null,
+          "window_id": 26547
+        }
+      },
+      "tool": "hotkey"
+    }
+  ],
+  "total": 1
+}

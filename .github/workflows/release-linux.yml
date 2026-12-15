@@ -1,0 +1,130 @@
+name: Release build (Linux)
+# Crescent Browser for Linux x64, built on GitHub-hosted runners (release-chromium.yml) and packaged as an AppImage
+# (tools/release/make_appimage.py).
+#
+# Called by release.yml for a release: the official build, its AppImage with a detached OpenPGP signature, staged as the
+# artifact installer-linux-x64. It never makes a GitHub Release itself; release.yml does that once, from every platform.
+# Signing needs Crescent's Linux signing key, which does not exist yet: until it is added to the browser-release
+# environment (and its public half committed as release/linux-signing-public-key.asc), a release that includes Linux stops
+# here, before anything is published.
+#
+# Run on its own ("Run workflow", any branch), it makes an unsigned test build of that branch: chromium-build-linux (the
+# files) and crescent-test-linux (the AppImage). No secret is used and nothing is released.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/release-chromium.yml
+    with:
+      platform: linux
+      runner: ${{ vars.RELEASE_RUNNER_LINUX || 'ubuntu-24.04' }}
+      commit: ${{ inputs.commit || github.sha }}
+      release: ${{ inputs.tag != '' }}
+      version: ${{ inputs.version }}
+
+  package:
+    name: AppImage, sign and stage
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    environment: browser-release
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chromium-build-linux
+          path: build-product
+      - name: Check that the build is of this release
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python3 tools/release/assemble.py check-build --target linux-x64 --product-dir build-product --tag "$TAG" \
+            --commit "$COMMIT"
+      - name: Make the AppImage
+        run: |
+          python3 tools/release/make_appimage.py --files-tar build-product/crescent-linux-x64-files.tar \
+            --output "$RUNNER_TEMP/Crescent-Browser.AppImage" --tools-dir "$RUNNER_TEMP/appimage-tools" \
+            --work-dir "$RUNNER_TEMP/appimage-work" --execute
+      - name: Sign the AppImage
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.LINUX_SIGNING_PASSPHRASE }}
+        run: |
+          if [[ -z "$SIGNING_KEY" || ! -f release/linux-signing-public-key.asc ]]; then
+            echo "::error::Linux signing is not set up: add LINUX_SIGNING_KEY (and LINUX_SIGNING_PASSPHRASE) to the browser-release environment and commit release/linux-signing-public-key.asc (docs/releases.md)."
+            exit 1
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          check="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME" "$check"' EXIT
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --import
+          printf '%s' "$SIGNING_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --armor --detach-sign --output "$RUNNER_TEMP/Crescent-Browser.AppImage.asc" "$RUNNER_TEMP/Crescent-Browser.AppImage"
+          # Verify with only the committed public key, as verify.py does: the signing home would accept any key it holds.
+          gpg --batch --homedir "$check" --import release/linux-signing-public-key.asc
+          gpg --batch --homedir "$check" --verify "$RUNNER_TEMP/Crescent-Browser.AppImage.asc" "$RUNNER_TEMP/Crescent-Browser.AppImage"
+      - name: Stage
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python3 tools/release/assemble.py fragment --target linux-x64 --installer "$RUNNER_TEMP/Crescent-Browser.AppImage" \
+            --signature "$RUNNER_TEMP/Crescent-Browser.AppImage.asc" \
+            --tag "$TAG" --commit "$COMMIT" --build-args build-product/args.gn --build-record build-product/build.json \
+            --out-dir staged
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-linux-x64
+          path: staged
+          if-no-files-found: error
+          overwrite: true
+
+  test-package:
+    name: Test AppImage (unsigned)
+    needs: build
+    if: inputs.tag == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chromium-build-linux
+          path: build-product
+      - name: Make the AppImage
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          python3 tools/release/make_appimage.py --files-tar build-product/crescent-linux-x64-files.tar \
+            --output "$RUNNER_TEMP/test/Crescent-Browser-test-linux-x64.AppImage" --tools-dir "$RUNNER_TEMP/appimage-tools" \
+            --work-dir "$RUNNER_TEMP/appimage-work" --execute
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crescent-test-linux
+          path: ${{ runner.temp }}/test
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

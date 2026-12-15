@@ -1,0 +1,836 @@
+{
+  "scope": "Synthetic QA Profiles only. Caller binds each run to the exact settings PID/window. Substitute variables as JSON values, never shell commands. Settings is a sidebar window: each case starts by pressing a page's sidebar item by name; the Profile cases need open_profiles, then open_profile_page (a Profile's own settings are one level below Profiles; Back returns). The theme cases run on that page, which starts with the Theme section (Appearance only names the theme and links there); a theme that is not on this computer shows no checked card and the line \"<name> isn't on this computer\". A step may instead press a key (\"press\"); \"expect_absent\" lists what must not be there, and \"focused\" what must have keyboard focus. The cases from unselected_dot_does_not_open_colours to escape_returns_focus start with Afterglow chosen; missing_theme_line needs a Profile whose stored theme, ${missing_theme_name} with Afterglow rules, is not on this computer, and starts on the Profiles page.",
+  "open_profiles": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Profiles"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Select Profile: ${current_name}"
+        },
+        {
+          "text": "${space_count}"
+        }
+      ]
+    }
+  ],
+  "open_profile_page": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Select Profile: ${current_name}"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Rename Profile…"
+        },
+        {
+          "role": "popupbutton",
+          "name": "Download location",
+          "value": "${folder}"
+        }
+      ]
+    }
+  ],
+  "rename_profile": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Rename Profile…"
+      }
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Profile name",
+        "nth": 0,
+        "value": ""
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Save",
+        "nth": 0
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Profile name"
+        }
+      ]
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Profile name",
+        "nth": 0,
+        "value": "  ${new_name}  "
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Save",
+        "nth": 0
+      },
+      "expect": [
+        {
+          "text": "${new_name}"
+        },
+        {
+          "role": "button",
+          "name": "Rename Profile…"
+        }
+      ]
+    }
+  ],
+  "cancel_rename": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Rename Profile…"
+      }
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Profile name",
+        "nth": 0,
+        "value": "This edit must not persist"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Cancel",
+        "nth": 0
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Rename Profile…"
+        }
+      ]
+    }
+  ],
+  "ask_downloads": [
+    {
+      "click": {
+        "role": "popupbutton",
+        "name": "Download location"
+      }
+    },
+    {
+      "click": {
+        "role": "menuitem",
+        "name": "Ask every time",
+        "delivery_mode": "foreground"
+      },
+      "expect": [
+        {
+          "role": "popupbutton",
+          "name": "Download location",
+          "value": "Ask every time"
+        }
+      ]
+    }
+  ],
+  "reuse_download_folder": [
+    {
+      "click": {
+        "role": "popupbutton",
+        "name": "Download location"
+      }
+    },
+    {
+      "click": {
+        "role": "menuitem",
+        "name": "${folder}",
+        "delivery_mode": "foreground"
+      },
+      "expect": [
+        {
+          "role": "popupbutton",
+          "name": "Download location",
+          "value": "${folder}"
+        }
+      ]
+    }
+  ],
+  "remove_profile_cancel": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Remove Profile…"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Cancel"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Remove Profile…"
+        }
+      ]
+    }
+  ],
+  "restore_session_toggle": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Advanced"
+      }
+    },
+    {
+      "click": {
+        "role": "checkbox",
+        "name": "Restore windows from previous session"
+      },
+      "expect": [
+        {
+          "role": "popupbutton",
+          "name": "Startup options",
+          "value": "${expected_startup_mode}"
+        }
+      ]
+    }
+  ],
+  "automatic_pip_toggle": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Tabs"
+      }
+    },
+    {
+      "click": {
+        "role": "checkbox",
+        "name": "Automatic Picture in Picture"
+      },
+      "expect": [
+        {
+          "role": "checkbox",
+          "name": "Automatic Picture in Picture",
+          "value": "${expected_boolean}"
+        }
+      ]
+    }
+  ],
+  "translation_reset_cancel": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Advanced"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Reset Prompts…"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Cancel"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Reset Prompts…"
+        }
+      ]
+    }
+  ],
+  "select_icon": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Appearance"
+      }
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Use ${icon_name}"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use ${icon_name}",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "theme_row_on_appearance": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Appearance"
+      },
+      "expect": [
+        {
+          "text": "Theme"
+        },
+        {
+          "text": "${theme_name}"
+        },
+        {
+          "role": "button",
+          "name": "Change…"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Change…"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use ${theme_name}",
+          "value": "1"
+        },
+        {
+          "role": "button",
+          "name": "Custom theme…"
+        }
+      ]
+    }
+  ],
+  "select_theme_card": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Use Afterglow"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use Afterglow",
+          "value": "1"
+        },
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Sage"
+        },
+        {
+          "role": "button",
+          "name": "Space colour: Pick colours"
+        }
+      ]
+    }
+  ],
+  "select_shade_and_edit_colours": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Dusk"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Dusk",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Dusk"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        },
+        {
+          "role": "radiobutton",
+          "name": "2 colours",
+          "value": "1"
+        },
+        {
+          "role": "button",
+          "name": "Shuffle"
+        },
+        {
+          "role": "button",
+          "name": "Save as Theme…"
+        }
+      ]
+    }
+  ],
+  "custom_card_from_prism": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Use Prism"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use Prism",
+          "value": "1"
+        },
+        {
+          "role": "radiobutton",
+          "name": "Use Spectrum colour mode"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Custom theme…"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    }
+  ],
+  "save_theme_from_colours": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Space colour: Pick colours"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Save as Theme…"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Save as Theme…"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Theme name"
+        }
+      ]
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Theme name",
+        "value": "${new_theme_name}"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Save"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use ${new_theme_name}",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "unselected_dot_does_not_open_colours": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Dusk"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Dusk",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Sage"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Sage",
+          "value": "1"
+        }
+      ],
+      "expect_absent": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    }
+  ],
+  "texture_row": [
+    {
+      "click": {
+        "role": "popupbutton",
+        "name": "Texture"
+      },
+      "expect": [
+        {
+          "role": "menuitem",
+          "name": "Theme's own"
+        },
+        {
+          "role": "menuitem",
+          "name": "Smooth"
+        },
+        {
+          "role": "menuitem",
+          "name": "Facets"
+        },
+        {
+          "role": "menuitem",
+          "name": "Dots"
+        },
+        {
+          "role": "menuitem",
+          "name": "Ripples"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "menuitem",
+        "name": "Dots"
+      },
+      "expect": [
+        {
+          "role": "popupbutton",
+          "name": "Texture",
+          "value": "Dots"
+        }
+      ]
+    }
+  ],
+  "undo_in_colours": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Dusk"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Dusk",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Space colour: Pick colours"
+      },
+      "expect": [
+        {
+          "role": "button",
+          "name": "Undo"
+        },
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Exact colour",
+        "value": "#112233"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Apply"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Custom",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Undo"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Dusk",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "remembered_custom_dot": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Space colour: Pick colours"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Exact colour",
+        "value": "#112233"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Apply"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Custom",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "press": "Escape",
+      "expect_absent": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Dusk"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Dusk",
+          "value": "1"
+        },
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Custom",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Space colour: Custom"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Space colour: Custom",
+          "value": "1"
+        }
+      ],
+      "expect_absent": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    }
+  ],
+  "escape_returns_focus": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Space colour: Pick colours"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "press": "Escape",
+      "expect": [
+        {
+          "role": "button",
+          "name": "Space colour: Pick colours",
+          "focused": true
+        }
+      ],
+      "expect_absent": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Custom theme…"
+      },
+      "expect": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    },
+    {
+      "press": "Escape",
+      "expect": [
+        {
+          "role": "button",
+          "name": "Custom theme…",
+          "focused": true
+        }
+      ],
+      "expect_absent": [
+        {
+          "role": "textfield",
+          "name": "Exact colour"
+        }
+      ]
+    }
+  ],
+  "missing_theme_line": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Select Profile: ${current_name}"
+      },
+      "expect": [
+        {
+          "text": "${missing_theme_name} isn't on this computer"
+        },
+        {
+          "role": "radiobutton",
+          "name": "Use Prism",
+          "value": "0"
+        },
+        {
+          "role": "radiobutton",
+          "name": "Use Afterglow",
+          "value": "0"
+        },
+        {
+          "role": "button",
+          "name": "Custom theme…"
+        }
+      ],
+      "expect_absent": [
+        {
+          "role": "radiobutton",
+          "name": "Use ${missing_theme_name}"
+        }
+      ]
+    }
+  ],
+  "select_colour_mode": [
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Use Prism"
+      }
+    },
+    {
+      "click": {
+        "role": "radiobutton",
+        "name": "Use ${mode_name} colour mode"
+      },
+      "expect": [
+        {
+          "role": "radiobutton",
+          "name": "Use ${mode_name} colour mode",
+          "value": "1"
+        }
+      ]
+    }
+  ],
+  "search_shortcuts": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Shortcuts"
+      }
+    },
+    {
+      "set_value": {
+        "role": "textfield",
+        "name": "Search commands or shortcuts",
+        "value": "${shortcut_query}"
+      },
+      "expect": [
+        {
+          "text": "${expected_command}"
+        },
+        {
+          "text": "${expected_count_label}"
+        }
+      ]
+    }
+  ],
+  "essential_shortcuts": [
+    {
+      "click": {
+        "role": "button",
+        "name": "Shortcuts"
+      }
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Learn Essential Shortcuts"
+      },
+      "expect": [
+        {
+          "text": "Pin / Unpin Tab"
+        },
+        {
+          "role": "button",
+          "name": "Done"
+        }
+      ]
+    },
+    {
+      "click": {
+        "role": "button",
+        "name": "Done"
+      }
+    }
+  ]
+}

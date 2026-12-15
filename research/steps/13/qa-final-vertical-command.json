@@ -1,0 +1,8 @@
+{
+  "code": "background_unavailable",
+  "refusal": {
+    "code": "background_unavailable",
+    "message": "invoke_menu: path segment 1 is disabled while the app is in the background. invoke_menu does not activate a background app: macOS keeps this menu item unavailable while the app is behind the user's window. If the user allows it, call bring_to_front for this window first, then invoke_menu, or send the app's keyboard shortcut with hotkey and delivery_mode:\"foreground\". A background hotkey does not help: the disabled item ignores its shortcut too. Otherwise use the control in the window."
+  },
+  "status": "refused"
+}

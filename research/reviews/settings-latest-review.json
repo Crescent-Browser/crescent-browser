@@ -1,0 +1,134 @@
+{
+  "date": "2026-11-12",
+  "skill": "<home>/.codex/skills/.system/review-agent/SKILL.md",
+  "scope": {
+    "base": "3be7556",
+    "head": "68be522",
+    "commits": [
+      "5b6d1c8",
+      "0e98067",
+      "68be522"
+    ],
+    "description": "Complete latest-three-commit diff and relevant callers/tests reviewed directly; fixes applied after the read-only review under the owner request."
+  },
+  "findings": [
+    {
+      "priority": "P2",
+      "title": "Restore the quote selection when reactivating its tab",
+      "location": {
+        "path": "chromium/crescent/shared_quotes.cc",
+        "line": 89,
+        "revision": "68be522"
+      },
+      "problem": "Switching away clears the only saved selection. Returning does not trigger a renderer selection-change notification, so the still-highlighted quote loses its Copy Quote action and manual command. Navigation reset also loses unchanged same-document selections.",
+      "confirmation": "Reproduced on native QA31: highlighted quote, Cmd+T, Cmd+1; Copy Quote disappears and Copy URL as Quote is disabled. Snapshots s000002e1 and s000002e2.",
+      "fix": "Document-lifetime selection data plus a per-WebContents observer retain password-filtered notifications in background tabs and restore active-document state on focus/navigation. Renderer expected-text/editability validation remains authoritative.",
+      "status": "fixed; automated Cua tab-switch regression and selected native QA32 cases pass"
+    },
+    {
+      "priority": "P2",
+      "title": "Give quote copy its own desktop accelerator",
+      "location": {
+        "path": "chromium/patches/0004-pinned-stash-lifecycle.patch",
+        "line": 2127,
+        "revision": "68be522"
+      },
+      "problem": "The new non-macOS quote shortcut duplicates Ctrl+Shift+Alt+C used by Markdown copy. BrowserView accelerator registration overwrites the earlier command on Windows/Linux.",
+      "confirmation": "New staged-table regression test failed before the fix with the two duplicate commands and passes after the fix.",
+      "fix": "Use Ctrl+Shift+Q for quote copy on Windows/Linux; retain Control+Shift+Command+C on macOS. Main plan bindings now agree.",
+      "status": "fixed; actual staged-table regression passes; Windows/Linux runtime untested"
+    },
+    {
+      "priority": "P2",
+      "title": "Validate only live folder previews during sidebar refresh",
+      "location": {
+        "path": "chromium/crescent/folder_views.cc",
+        "line": 406,
+        "revision": "68be522"
+      },
+      "problem": "Every disclosure row calls Valid during Rebuild even with no popup. Valid validates the whole folder registry through CanUseFolders and IsFolderInSpace, adding quadratic work to ordinary title/loading refreshes.",
+      "confirmation": "Confirmed Rebuild-to-ValidatePreview-to-Valid call path and registry validation work. No timing benchmark was collected.",
+      "fix": "Only validate an existing, non-closing popup. Keep active-popup validity checks and preference-driven cleanup.",
+      "status": "fixed; folder policy tests and native search/open/quit regressions pass"
+    }
+  ],
+  "assessment": "All three confirmed introduced defects are fixed. No other actionable introduced defects were confirmed in the reviewed range. Existing parity/release gaps remain separate.",
+  "build": {
+    "target": "chrome",
+    "result": "pass",
+    "smallIncrementalActions": 37,
+    "completedAt": "2026-11-12T03:54:26Z",
+    "packageEvidence": "settings-latest-qa/package.json",
+    "installEvidence": "settings-latest-qa/install.json",
+    "signing": "Local ad-hoc; not notarized; not a release"
+  },
+  "automated": {
+    "copyShortcutDefaults": {
+      "tests": 1,
+      "result": "pass",
+      "beforeFix": "failed duplicate chord"
+    },
+    "buildManifest": {
+      "tests": 13,
+      "result": "pass"
+    },
+    "downloadAssertions": {
+      "tests": 3,
+      "result": "pass"
+    },
+    "compiledPolicySmoke": {
+      "result": "pass",
+      "evidence": "settings-latest-qa/policy-smoke-results.json",
+      "scope": "Existing compiled policy targets; policy sources are unchanged by these review fixes."
+    },
+    "extensionCommands": {
+      "checks": 5,
+      "result": "pass",
+      "evidence": "settings-latest-qa/extensions.json"
+    },
+    "noAiStartup": {
+      "checks": 2,
+      "result": "pass",
+      "evidence": "settings-latest-qa/no-ai.json"
+    },
+    "nativeCuaScript": {
+      "script": "../../tests/cua_quote_tab_switch.js",
+      "result": "pass",
+      "marker": "QUOTE_SELECTION_RETURNS_AFTER_TWO_TAB_SWITCHES_PASS"
+    }
+  },
+  "nativeQA": {
+    "result": "pass for recorded cases",
+    "evidence": "settings-latest-qa/native-results.json",
+    "cases": [
+      "Repeated return to a selected quote after opening another tab",
+      "Same-document fragment navigation preserves correct quote and highlight link",
+      "Background selection clearing removes the quote action",
+      "Editable/password selections and async text mutation preserve the clipboard sentinel",
+      "Copy Quote button after tab switching produces correct text/link",
+      "New-document navigation removes the old quote action",
+      "Nested Unicode folder search STRASSE matches Straße Notes",
+      "Search result opens its saved /notes URL",
+      "Quit with live folder popup; all exercised Profiles record Normal exit"
+    ],
+    "screenshots": [
+      "settings-latest-qa/quote-after-tab-switch.png",
+      "settings-latest-qa/folder-search.png"
+    ]
+  },
+  "limits": [
+    "Only synthetic macOS arm64 QA Profiles; no personal browser data changed.",
+    "Windows/Linux shortcut validation is static table coverage, not runtime certification.",
+    "No large-registry timing benchmark or active-popup Space mutation stress in this pass.",
+    "Quote moves between windows and explicit BFCache restoration were not separately instrumented.",
+    "Full Arc settings parity, provider previews, hosted quote cards, account/Hub/Cloud, mobile and release gates remain unfinished.",
+    "No-AI checks cover the listed entrypoints; they are not an exhaustive audit of inherited ML services.",
+    "CLI-loaded extension fixtures do not certify store installation or direct Arc extension import."
+  ],
+  "finalChecks": [
+    "PLAN_JSON_HTML_AGREE_PASS",
+    "CURRENT_SOURCE_AND_BUILD_MANIFEST_MATCH_PASS",
+    "git diff --check passed",
+    "Settings ledger rendered: 67 controls and 12 reference-review findings"
+  ]
+}

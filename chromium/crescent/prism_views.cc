@@ -1,0 +1,805 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/preview_look_policy.h"
+#include "crescent/prism_views.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/slide_animation.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/vector2d_conversions.h"
+#include "ui/gfx/scoped_canvas.h"
+#include "base/no_destructor.h"
+
+#include <algorithm>
+#include <string_view>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "base/functional/bind.h"
+#include "base/scoped_observation.h"
+#include "base/strings/utf_string_conversions.h"
+#include "cc/paint/paint_flags.h"
+#include "cc/paint/paint_shader.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "crescent/appearance.h"
+#include "crescent/prism_mark.h"
+#include "crescent/shortcut_tooltip.h"
+#include "crescent/cloud_account.h"
+#include "crescent/desktop_sync_join.h"
+#include "crescent/mac_sync.h"
+#include "crescent/sync_status_policy.h"
+#include "crescent/workspace_commands.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/callback_list.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/image/canvas_image_source.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/text_utils.h"
+#include "ui/views/controls/button/button.h"
+#include "crescent/space_picture_policy.h"
+#include "crescent/sidebar_commands.h"
+#include "crescent/tab_appearance.h"
+#include "crescent/themes.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/views/view_utils.h"
+#include "third_party/skia/include/core/SkMatrix.h"
+#include "chrome/browser/ui/views/infobars/infobar_view.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "ui/gfx/geometry/skia_conversions.h"
+#include "third_party/skia/include/core/SkRRect.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/text_elider.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
+#include "ui/views/controls/button/image_button.h"
+#include "ui/views/controls/button/image_button_factory.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/view.h"
+#include "ui/views/view_class_properties.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/compositor/layer.h"
+#include "ui/views/view_observer.h"
+#include "ui/views/view_tracker.h"
+
+namespace crescent {
+namespace {
+
+// Registers the theme prefs (and Prism's colour mode) on a registrar.
+void ObserveThemePrefs(PrefChangeRegistrar& registrar, Profile* profile,
+                       const base::RepeatingClosure& changed) {
+  if (!profile) return;
+  registrar.Init(profile->GetOriginalProfile()->GetPrefs());
+  for (const char* pref : {kAppearanceModePref, kThemePref, kThemeOptionsPref})
+    if (registrar.prefs()->FindPreference(pref)) registrar.Add(pref, changed);
+}
+
+// Deterministic film grain: mid-grey speckles whose alpha carries strength.
+SkBitmap GrainTile(int alpha) {
+  constexpr int kSize = 96;
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(kSize, kSize, /*isOpaque=*/false);
+  uint32_t state = 0x2545F491u;
+  for (int y = 0; y < kSize; ++y) {
+    for (int x = 0; x < kSize; ++x) {
+      state ^= state << 13;
+      state ^= state >> 17;
+      state ^= state << 5;
+      const int value = 70 + static_cast<int>(state % 116);       // 70..185 grey
+      const int a = alpha * static_cast<int>((state >> 8) % 100) / 100;  // varied
+      *bitmap.getAddr32(x, y) = SkPreMultiplyARGB(a, value, value, value);
+    }
+  }
+  bitmap.setImmutable();
+  return bitmap;
+}
+
+// One noise tile per grain strength, made once.
+const gfx::ImageSkia& GrainImage(int alpha) {
+  static base::NoDestructor<std::map<int, gfx::ImageSkia>> tiles;
+  auto it = tiles->find(alpha);
+  if (it == tiles->end()) it = tiles->emplace(alpha, gfx::ImageSkia::CreateFrom1xBitmap(GrainTile(alpha))).first;
+  return it->second;
+}
+
+// The sidebar's backdrop: the theme's fill, a Space's texture, then grain.
+void PaintGradientWash(gfx::Canvas* canvas, const gfx::RectF& bounds, const ThemeTokens& t) {
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    const SkPoint points[2] = {SkPoint::Make(0, 0),
+                               SkPoint::Make(bounds.width() * 0.25f, bounds.height())};
+    // Two stops, or three where the look has a middle colour.
+    const bool three = themecolor::A(t.sidebar_middle) != 0;
+    const SkColor4f colors[3] = {SkColor4f::FromColor(SkColor(t.sidebar_top)),
+                                 SkColor4f::FromColor(SkColor(three ? t.sidebar_middle : t.sidebar_bottom)),
+                                 SkColor4f::FromColor(SkColor(t.sidebar_bottom))};
+    const SkScalar stops[3] = {0, three ? 0.5f : 1.0f, 1};
+    flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, stops, three ? 3 : 2,
+                                                        SkTileMode::kClamp));
+    canvas->DrawRect(bounds, flags);
+    const SkScalar positions[2] = {0, 1};
+    // The afterglow: an elliptical horizon glow rising from the bottom edge.
+    if (themecolor::A(t.glow) > 0) {
+      const SkScalar radius = bounds.width() * 0.72f;
+      const SkPoint center = SkPoint::Make(bounds.width() / 2, bounds.height() + radius * 0.25f);
+      SkMatrix local;
+      local.setScale(1.0f, std::max(1.0f, bounds.height() * 0.42f / radius), center.x(), center.y());
+      const SkColor4f glow[2] = {SkColor4f::FromColor(SkColor(t.glow)),
+                                 SkColor4f::FromColor(SkColor(themecolor::WithAlpha(t.glow, 0)))};
+      cc::PaintFlags glow_flags;
+      glow_flags.setAntiAlias(true);
+      glow_flags.setShader(cc::PaintShader::MakeRadialGradient(
+          center, radius, glow, positions, 2, SkTileMode::kClamp,
+          SkGradient::Interpolation(), 0, &local));
+      canvas->DrawRect(bounds, glow_flags);
+    }
+  }
+
+
+void PaintTexture(gfx::Canvas* canvas, const gfx::RectF& bounds, const ThemeTokens& t) {
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  const SkColor ink = SkColorSetA(SkColor(t.text), t.dark ? 0x1C : 0x24);
+  if (t.texture == SidebarTexture::kDots) {
+    flags.setColor(ink);
+    constexpr float kStep = 9;
+    for (float y = kStep / 2; y < bounds.height(); y += kStep)
+      for (float x = kStep / 2; x < bounds.width(); x += kStep) canvas->DrawCircle(gfx::PointF(x, y), 1.0f, flags);
+  } else if (t.texture == SidebarTexture::kRipples) {
+    flags.setColor(ink);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1.2f);
+    constexpr float kRow = 22, kWave = 64, kHeight = 4.5f;
+    for (float y = kRow / 2; y < bounds.height() + kRow; y += kRow) {
+      SkPathBuilder path;
+      path.moveTo(0, y);
+      for (float x = 0; x <= bounds.width() + 4; x += 4) {
+        // Each row drifts a little, like water.
+        path.lineTo(x, y + kHeight * std::sin((x + y * 1.7f) * 2 * 3.14159265f / kWave));
+      }
+      canvas->DrawPath(path.detach(), flags);
+    }
+  }
+}
+
+}  // namespace
+
+void PaintSidebarBackdrop(gfx::Canvas* canvas, const gfx::RectF& bounds, const ThemeTokens& tokens,
+                          AppearanceMode prism_mode, float facet_cell) {
+  // Every layer draws from its own origin: paint in `bounds`' coordinates.
+  gfx::ScopedCanvas scoped(canvas);
+  canvas->Translate(gfx::ToRoundedVector2d(bounds.OffsetFromOrigin()));
+  const gfx::RectF local(bounds.size());
+  if (tokens.sidebar_fill == SidebarFill::kFacets && tokens.theme == Theme::kPrism) {
+    FillPrismRect(canvas, local, SkColor(tokens.sidebar_top));
+    const bool mono = prism_mode == AppearanceMode::kMono;
+    PaintFacetField(canvas, local, mono ? SkColorSetRGB(0x3A, 0x41, 0x50) : SkColor(prism::kSpectrumAccent),
+                    mono ? SkColorSetRGB(0x8A, 0x93, 0xA1) : SkColorSetRGB(0x3C, 0xF0, 0xC5), prism::kVoid1,
+                    facet_cell, 9, 0.6f, facet_cell < 20 ? 0.45f : mono ? 0.16f : 0.2f);
+  } else {
+    PaintGradientWash(canvas, local, tokens);
+    if (tokens.sidebar_fill == SidebarFill::kFacets) {
+      // Facets for any theme, in the Space's own colours.
+      PaintFacetField(canvas, local, SkColor(tokens.accent), SkColor(tokens.sidebar_bottom),
+                      SkColor(tokens.sidebar_top), facet_cell, 9, 0.6f, tokens.dark ? 0.18f : 0.14f);
+    }
+  }
+  PaintTexture(canvas, local, tokens);
+  if (tokens.grain_alpha > 0) {
+    canvas->TileImageInt(GrainImage(tokens.grain_alpha), 0, 0, local.width(), local.height());
+  }
+}
+
+namespace {
+
+// The window's frame and page bars turning toward the next Space's colours with the same swipe: solid fills over the
+// margin (everything but the sidebar and the pages) and over each page bar, painted once; the layer's opacity follows
+// the fingers.
+class FrameBlend : public views::View {
+  METADATA_HEADER(FrameBlend, views::View)
+
+ public:
+  struct Fill {
+    gfx::Rect rect;
+    SkColor color;
+  };
+  FrameBlend() {
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    layer()->SetOpacity(0);
+    SetCanProcessEventsWithinSubtree(false);
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    GetViewAccessibility().SetIsIgnored(true);
+  }
+  void SetFills(std::vector<Fill> fills) {
+    fills_ = std::move(fills);
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    for (const Fill& fill : fills_) canvas->FillRect(fill.rect, fill.color);
+  }
+
+ private:
+  std::vector<Fill> fills_;
+};
+BEGIN_METADATA(FrameBlend)
+END_METADATA
+
+// Where the overlay paints for `toward`: the margin in its frame colour, each page bar in its bar colour. Nothing (no
+// overlay) when the pages can't be told from the margin, so a page is never tinted.
+std::vector<FrameBlend::Fill> FrameBlendFills(BrowserView* browser_view, const ThemeTokens& toward) {
+  std::vector<PictureRect> holes;
+  std::vector<FrameBlend::Fill> bars;
+  bool found_page = false;
+  // From the view's own bounds, so a right to left window (where a view's bounds are mirrored in its parent) lands on the
+  // right side; the same conversion the pictures use.
+  const auto in_window = [&](views::View* view) {
+    const gfx::Rect rect = views::View::ConvertRectToTarget(view, browser_view, view->GetLocalBounds());
+    return PictureRect{rect.x(), rect.y(), rect.width(), rect.height()};
+  };
+  views::View* sidebar = browser_view->crescent_sidebar();
+  std::function<void(views::View*, int)> visit = [&](views::View* parent, int depth) {
+    for (views::View* child : parent->children()) {
+      if (!child->GetVisible() || child == sidebar) continue;
+      // This layer paints above the window's other views: leave the infobars and the split view's handle uncovered.
+      if (FrameBlendKeepsClear(child->GetClassName())) {
+        holes.push_back(in_window(child));
+        continue;
+      }
+      if (std::string_view(child->GetClassName()) == "ContentsContainerView" || views::IsViewClass<views::WebView>(child)) {
+        holes.push_back(in_window(child));
+        found_page = true;
+        if (std::string_view(child->GetClassName()) == "ContentsContainerView") {
+          for (views::View* inner : child->children()) {
+            if (inner->GetVisible() && std::string_view(inner->GetClassName()) == "PageBar") {
+              const PictureRect bar = in_window(inner);
+              bars.push_back({gfx::Rect(bar.x, bar.y, bar.width, bar.height), SkColorSetA(SkColor(toward.page_bar), kPageBarTintAlpha)});
+            }
+          }
+        }
+      } else if (depth < 8) {
+        visit(child, depth + 1);
+      }
+    }
+  };
+  visit(browser_view, 0);
+  if (!found_page) return {};
+  if (sidebar && sidebar->GetVisible()) holes.push_back(in_window(sidebar));
+  std::vector<FrameBlend::Fill> fills;
+  const gfx::Rect window = browser_view->GetLocalBounds();
+  for (const PictureRect& rect : SubtractPictureRects({0, 0, window.width(), window.height()}, holes))
+    fills.push_back({gfx::Rect(rect.x, rect.y, rect.width, rect.height), SkColor(toward.frame) | 0xFF000000u});
+  fills.insert(fills.end(), bars.begin(), bars.end());
+  return fills;
+}
+
+class SidebarFacetWash : public views::View, public views::ViewObserver, public gfx::AnimationDelegate {
+  METADATA_HEADER(SidebarFacetWash, views::View)
+
+ public:
+  explicit SidebarFacetWash(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {
+    fade_.SetSlideDuration(base::Milliseconds(240));
+    fade_.SetTweenType(gfx::Tween::EASE_OUT);
+    SetID(kSidebarFacetWashViewId);
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    SetCanProcessEventsWithinSubtree(false);
+    SetFocusBehavior(FocusBehavior::NEVER);
+    GetViewAccessibility().SetIsIgnored(true);
+    ObserveThemePrefs(preferences_, browser->GetProfile(),
+                      base::BindRepeating(&SidebarFacetWash::LookChanged, base::Unretained(this)));
+  }
+
+  // views::View:
+  void AddedToWidget() override {
+    if (parent() && !parent_observation_.IsObservingSource(parent())) {
+      parent_observation_.Observe(parent());
+      SetBoundsRect(parent()->GetLocalBounds());
+    }
+  }
+  void RemovedFromWidget() override { parent_observation_.Reset(); }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    LookChanged();
+  }
+  // The theme, a Space's look or the system's light/dark changed: what a swipe held on to is stale.
+  void LookChanged() {
+    blend_look_.reset();
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    if (!browser_ || width() < 8 || height() < 8) return;
+    // While a swipe's blend is active the tokens and settings are read once, not by every frame of the swipe (prefs
+    // lookups and the theme's resolve); LookChanged() and the end of the blend drop them.
+    std::optional<Look> read;
+    if (blend_tokens_) {
+      if (!blend_look_) blend_look_ = ReadLook();
+    } else {
+      blend_look_.reset();
+      read = ReadLook();
+    }
+    const Look& look = blend_look_ ? *blend_look_ : *read;
+    const ThemeTokens& tokens = look.tokens;
+    const ThemeSettings& settings = look.settings;
+    const gfx::Size size = GetLocalBounds().size();
+    if (cache_.isNull() || cache_size_ != size || !(cache_tokens_ == tokens) ||
+        cache_glow_ != settings.glow() || cache_grain_ != settings.grain()) {
+      // A new look of the same size (another Space's, or a theme change)
+      // crossfades from the old one instead of jumping, unless light/dark
+      // switches: the text follows the colour provider at once, so a fade would
+      // paint the new text over the old backdrop (crescent/preview_look_policy.h).
+      if (BackdropCrossfades(!cache_.isNull(), cache_size_ == size, gfx::Animation::PrefersReducedMotion(),
+                             cache_tokens_.dark, tokens.dark)) {
+        previous_ = cache_;
+        fade_.Reset(1.0);
+        fade_.Hide();
+      } else if (!cache_.isNull() && cache_tokens_.dark != tokens.dark) {
+        // A switch of light/dark: no old backdrop under the new one (one still fading out would show through it).
+        previous_ = gfx::ImageSkia();
+        fade_.Reset(0.0);
+      }
+      gfx::Canvas layer(size, 1.f, false);
+      layer.DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+      const gfx::RectF bounds(0, 0, size.width(), size.height());
+      PaintSidebarBackdrop(&layer, bounds, tokens, settings.prism_mode);
+      cache_ = gfx::ImageSkia::CreateFrom1xBitmap(layer.GetBitmap());
+      cache_size_ = size;
+      cache_tokens_ = tokens;
+      cache_glow_ = settings.glow();
+      cache_grain_ = settings.grain();
+    }
+    canvas->DrawImageInt(cache_, 0, 0);
+    if (!previous_.isNull() && fade_.GetCurrentValue() > 0)
+      canvas->DrawImageInt(previous_, 0, 0, static_cast<uint8_t>(255 * fade_.GetCurrentValue()));
+    // The swipe's blend is drawn here, in the wash's own paint, not as a layer of its own: a layer paints above every
+    // sibling that has none, which would fade out the sidebar's header buttons, the Space title and the footer. Drawn
+    // here it is under them, as the wash is. Per offset change that is two cached bitmaps drawn; the bitmaps are rendered
+    // again only when the size or the look changes, and the look is read once for the whole blend.
+    if (blend_tokens_ && blend_fraction_ > 0) {
+      if (blend_.isNull() || blend_.size() != size) RenderBlendImage(*blend_tokens_);
+      if (!blend_.isNull()) canvas->DrawImageInt(blend_, 0, 0, static_cast<uint8_t>(255 * blend_fraction_));
+    }
+  }
+
+  // A swipe toward a Space with the look `toward` (BlendSidebarBackdrop).
+  void SetBlend(const ThemeTokens* toward, double fraction) {
+    if (!toward || gfx::Animation::PrefersReducedMotion() || *toward == cache_tokens_) {
+      EndBlend();
+      return;
+    }
+    if (!blend_tokens_ || !(*blend_tokens_ == *toward)) {
+      blend_tokens_ = *toward;
+      PaintBlend(*toward);  // Once per swipe, at the current size.
+    }
+    fraction = std::clamp(fraction, 0.0, 1.0);
+    if (fraction == blend_fraction_) return;
+    blend_fraction_ = fraction;
+    // The wash draws its cached blend bitmap a little more; the frame's layer only changes its opacity.
+    SchedulePaint();
+    if (auto* frame = frame_blend_.view()) frame->layer()->SetOpacity(static_cast<float>(fraction));
+  }
+  // gfx::AnimationDelegate:
+  void AnimationProgressed(const gfx::Animation*) override { SchedulePaint(); }
+  void AnimationEnded(const gfx::Animation*) override {
+    previous_ = gfx::ImageSkia();
+    SchedulePaint();
+  }
+
+ private:
+  struct Look {
+    ThemeTokens tokens;
+    ThemeSettings settings;
+  };
+  Look ReadLook() const {
+    Profile* profile = browser_->GetProfile();
+    return {CurrentThemeTokens(profile), ReadThemeSettings(profile->GetOriginalProfile()->GetPrefs())};
+  }
+  // The blend as a bitmap of the sidebar in the next Space's look (rendered once per swipe, and again only if the sidebar
+  // is resized meanwhile); and the frame's fills in its colours.
+  void RenderBlendImage(const ThemeTokens& toward) {
+    const gfx::Size size = GetLocalBounds().size();
+    blend_ = gfx::ImageSkia();
+    if (size.IsEmpty() || !browser_) return;
+    gfx::Canvas layer(size, 1.f, false);
+    layer.DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+    const AppearanceMode mode = blend_look_ ? blend_look_->settings.prism_mode
+                                            : ReadThemeSettings(browser_->GetProfile()->GetOriginalProfile()->GetPrefs()).prism_mode;
+    PaintSidebarBackdrop(&layer, gfx::RectF(0, 0, size.width(), size.height()), toward, mode);
+    blend_ = gfx::ImageSkia::CreateFrom1xBitmap(layer.GetBitmap());
+  }
+  void PaintBlend(const ThemeTokens& toward) {
+    RenderBlendImage(toward);
+    PrepareFrameBlend(toward);
+  }
+  void PrepareFrameBlend(const ThemeTokens& toward) {
+    auto* browser_view = browser_ ? BrowserView::GetBrowserViewForBrowser(browser_.get()) : nullptr;
+    if (!browser_view) return;
+    auto* frame = views::AsViewClass<FrameBlend>(frame_blend_.view());
+    auto fills = FrameBlendFills(browser_view, toward);
+    if (fills.empty()) {
+      if (frame) frame->SetVisible(false);
+      return;
+    }
+    if (!frame) {
+      frame = browser_view->AddChildView(std::make_unique<FrameBlend>());
+      frame_blend_.SetView(frame);
+    }
+    frame->SetBoundsRect(browser_view->GetLocalBounds());
+    frame->SetFills(std::move(fills));
+    frame->layer()->SetOpacity(0);
+    frame->SetVisible(true);
+  }
+  void EndBlend() {
+    if (!blend_tokens_) return;
+    const ThemeTokens toward = *std::exchange(blend_tokens_, std::nullopt);
+    blend_look_.reset();  // The comparison below reads the window's look as it is now.
+    const gfx::ImageSkia image = std::exchange(blend_, gfx::ImageSkia());
+    const double shown = std::exchange(blend_fraction_, 0.0);
+    if (auto* frame = frame_blend_.view()) {
+      frame->layer()->SetOpacity(0);
+      frame->SetVisible(false);
+    }
+    SchedulePaint();
+    if (shown <= 0 || image.isNull() || cache_.isNull() || image.size() != cache_.size() || !browser_) return;
+    // `previous_` is drawn over the look at the fade's value.
+    const bool arrived = CurrentThemeTokens(browser_->GetProfile()) == toward;
+    if (arrived) {
+      // The window now shows that Space: keep its look and fade out the rest
+      // of the old one, from where the swipe left it.
+      previous_ = std::exchange(cache_, image);
+      cache_tokens_ = toward;
+    } else {
+      // The swipe went back, or another window took over: fade the preview out.
+      previous_ = image;
+    }
+    const double left = arrived ? 1.0 - shown : shown;
+    fade_.Reset(left);
+    if (left > 0) fade_.Hide();
+    else previous_ = gfx::ImageSkia();
+  }
+
+ public:
+  // views::ViewObserver:
+  void OnViewBoundsChanged(views::View* observed) override {
+    SetBoundsRect(observed->GetLocalBounds());
+  }
+  void OnViewIsDeleting(views::View* observed) override { parent_observation_.Reset(); }
+
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  PrefChangeRegistrar preferences_;
+  base::ScopedObservation<views::View, views::ViewObserver> parent_observation_{this};
+  gfx::ImageSkia cache_;
+  gfx::ImageSkia previous_;  // The look being faded out.
+  gfx::SlideAnimation fade_{this};
+  // A swipe's preview of the next Space's look, drawn `blend_fraction_` over.
+  std::optional<ThemeTokens> blend_tokens_;
+  gfx::ImageSkia blend_;
+  std::optional<Look> blend_look_;  // The window's tokens and settings, held while the blend is active (OnPaint).
+  double blend_fraction_ = 0;
+  views::ViewTracker frame_blend_;             // The window's FrameBlend, added to the BrowserView on the first swipe.
+  gfx::Size cache_size_;
+  ThemeTokens cache_tokens_;
+  int cache_glow_ = -1;
+  int cache_grain_ = -1;
+};
+
+BEGIN_METADATA(SidebarFacetWash)
+END_METADATA
+
+// The sidebar's header, beside the traffic lights: the button that hides it.
+// Back, forward, reload and the address are in the page bars.
+// The sync status: a cloud and one short word beside the sidebar toggle, quieter than the toggle (the secondary text colour, small, no fill but a faint hover). From the Profile's real state: this Mac's connection to the Hub
+// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
+SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
+  using Phase = mac_sync::View::Phase;
+  switch (phase) {
+    case Phase::kOff: return SyncStatusPhase::kOff;
+    case Phase::kWaiting: return SyncStatusPhase::kWaiting;
+    case Phase::kUpdateHub: return SyncStatusPhase::kUpdateHub;
+    case Phase::kChoose: return SyncStatusPhase::kChoose;
+    case Phase::kLinking: return SyncStatusPhase::kLinking;
+    case Phase::kSyncing: return SyncStatusPhase::kSyncing;
+    case Phase::kUpToDate: return SyncStatusPhase::kUpToDate;
+    case Phase::kHubSilent: return SyncStatusPhase::kHubSilent;
+    case Phase::kNeedsWindow: return SyncStatusPhase::kNeedsWindow;
+    case Phase::kError: return SyncStatusPhase::kError;
+  }
+  return SyncStatusPhase::kOff;
+}
+
+SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
+  SyncStatusFacts facts;
+  if (!profile || !profile->IsRegularProfile()) return facts;  // Incognito and Guest do not sync
+  auto* sync = mac_sync::MacSync::Get();
+  const mac_sync::View view = sync->view();
+  facts.phase = StatusPhaseOf(view.phase);
+  facts.unsent = view.unsent;
+  facts.unplaced = !view.unplaced.empty();
+  facts.removed = view.error == "DEVICE_REVOKED";
+  facts.profile_linked = sync->IsLinkedProfile(profile);
+  const auto join = DesktopSyncJoin::Get()->view();
+  facts.paused = join.phase == "paused";
+  facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
+  Profile* account_profile = sync->AccountProfile();
+  if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
+  return facts;
+}
+
+// The cloud: a filled one, or the same dimmed, with a slash (offline) or a dot (error).
+class CloudIcon : public gfx::CanvasImageSource {
+ public:
+  CloudIcon(SkColor ink, SyncStatusKind kind) : gfx::CanvasImageSource(gfx::Size(16, 16)), ink_(ink), kind_(kind) {}
+  void Draw(gfx::Canvas* canvas) override {
+    const bool strong = kind_ == SyncStatusKind::kSynced || kind_ == SyncStatusKind::kSyncing || kind_ == SyncStatusKind::kPartial ||
+                        kind_ == SyncStatusKind::kError;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setStyle(cc::PaintFlags::kFill_Style);
+    flags.setColor(SkColorSetA(ink_, strong ? 0xFF : 0x7A));
+    // A base and two lobes.
+    canvas->DrawRoundRect(gfx::RectF(2, 8, 12, 5), 2.5f, flags);
+    canvas->DrawCircle(gfx::PointF(6.2f, 8.2f), 3.0f, flags);
+    canvas->DrawCircle(gfx::PointF(10.4f, 7.2f), 3.6f, flags);
+    if (kind_ == SyncStatusKind::kOffline) {
+      cc::PaintFlags slash;
+      slash.setAntiAlias(true);
+      slash.setStyle(cc::PaintFlags::kStroke_Style);
+      slash.setStrokeWidth(1.6f);
+      slash.setColor(ink_);
+      slash.setStrokeCap(cc::PaintFlags::kRound_Cap);
+      canvas->DrawLine(gfx::PointF(2.5f, 14.5f), gfx::PointF(13.5f, 2.5f), slash);
+    } else if (kind_ == SyncStatusKind::kError) {
+      cc::PaintFlags dot;
+      dot.setAntiAlias(true);
+      dot.setColor(SkColorSetRGB(0xE5, 0x6B, 0x5D));
+      canvas->DrawCircle(gfx::PointF(13, 3.5f), 2.4f, dot);
+    }
+  }
+
+ private:
+  SkColor ink_;
+  SyncStatusKind kind_;
+};
+
+class SyncStatusButton : public views::Button {
+  METADATA_HEADER(SyncStatusButton, views::Button)
+
+ public:
+  explicit SyncStatusButton(BrowserWindowInterface* browser)
+      : views::Button(base::BindRepeating(
+            [](base::WeakPtr<BrowserWindowInterface> browser) {
+              if (browser) ShowCrescentAccountSettings(browser.get());
+            },
+            browser->GetWeakPtr())),
+        browser_(browser->GetWeakPtr()) {
+    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
+    // Changes come as the sync services announce them (MacSync, the connection, the account): the same notifications Settings > Account redraws on.
+    const auto changed = base::BindRepeating(&SyncStatusButton::Changed, weak_.GetWeakPtr());
+    mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
+    join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
+    if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
+    SetVisible(false);  // until the Profile's state says there is something to show
+    Update();
+  }
+
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
+    if (status_.kind == SyncStatusKind::kHidden) return gfx::Size();
+    return gfx::Size(kPad + kIcon + kGap + gfx::GetStringWidth(status_.word, Font()) + kPad, 26);
+  }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (status_.kind == SyncStatusKind::kHidden) return;
+    const SkColor ink = Ink();
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(SkColorSetA(ink, GetState() == STATE_PRESSED ? 0x26 : 0x18));
+      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 6, flags);
+    }
+    canvas->DrawImageInt(gfx::CanvasImageSource::MakeImageSkia<CloudIcon>(ink, status_.kind), kPad, (height() - kIcon) / 2);
+    canvas->DrawStringRectWithFlags(status_.word, Font(), SkColorSetA(ink, 0xE0),
+                                    gfx::Rect(kPad + kIcon + kGap, 0, std::max(0, width() - kPad - kIcon - kGap - kPad), height()),
+                                    gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  }
+  void OnThemeChanged() override {
+    views::Button::OnThemeChanged();
+    SchedulePaint();
+  }
+  void StateChanged(ButtonState) override { SchedulePaint(); }
+
+ private:
+  static constexpr int kPad = 6, kIcon = 16, kGap = 3;
+  static gfx::FontList Font() { return gfx::FontList().DeriveWithSizeDelta(-1); }
+  // The secondary text colour of the sidebar's theme: quieter than the toggle's icon.
+  SkColor Ink() const {
+    if (browser_) return SkColor(CurrentThemeTokens(browser_->GetProfile()).text_dim);
+    return SK_ColorGRAY;
+  }
+  // The services announce often (every round); the button follows once per task, and only repaints when the word changed.
+  void Changed() {
+    if (queued_) return;
+    queued_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&SyncStatusButton::Update, weak_.GetWeakPtr()));
+  }
+  void Update() {
+    queued_ = false;
+    if (!browser_) return;
+    const SyncStatus next = SyncStatusOf(SyncStatusFactsFor(browser_->GetProfile()));
+    if (next.kind == status_.kind && next.sentence == status_.sentence) return;
+    status_ = next;
+    SetVisible(status_.kind != SyncStatusKind::kHidden);
+    SetTooltipText(status_.sentence);
+    GetViewAccessibility().SetName(status_.sentence.empty() ? u"Sync status" : status_.sentence);
+    PreferredSizeChanged();
+    SchedulePaint();
+  }
+
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  SyncStatus status_;
+  bool queued_ = false;
+  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_;
+  base::WeakPtrFactory<SyncStatusButton> weak_{this};
+};
+BEGIN_METADATA(SyncStatusButton)
+END_METADATA
+
+class SidebarNavigationControls : public views::View {
+  METADATA_HEADER(SidebarNavigationControls, views::View)
+ public:
+  explicit SidebarNavigationControls(BrowserWindowInterface* browser)
+      : browser_(browser->GetWeakPtr()) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 2));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    auto button = views::CreateVectorImageButtonWithNativeTheme(
+        base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+          if (browser) chrome::ExecuteCommand(browser.get(), kToggleSidebarCommand);
+        }, browser_), SidebarToggleIcon(on_right_), 16,
+        kColorToolbarButtonIcon, kColorToolbarButtonIconInactive, kColorToolbarButtonIconHovered);
+    button->SetTooltipText(u"Hide Sidebar");
+    button->GetViewAccessibility().SetName(u"Hide Sidebar");
+    button->SetPreferredSize(gfx::Size(26, 28));
+    button_ = AddChildView(std::move(button));
+    SetShortcutTooltip(button_, browser, u"Hide Sidebar", kToggleSidebarCommand);
+    // The sync status, right of the toggle (not in a window without one: Incognito, Guest).
+    AddChildView(std::make_unique<SyncStatusButton>(browser));
+  }
+  // The sidebar may have moved to the window's other side.
+  void OnBoundsChanged(const gfx::Rect&) override {
+    if (on_right_ == SidebarIsOnRight()) return;
+    on_right_ = SidebarIsOnRight();
+    views::SetImageFromVectorIconWithColor(
+        button_, SidebarToggleIcon(on_right_), 16,
+        views::IconColors(kColorToolbarButtonIcon, kColorToolbarButtonIconInactive, kColorToolbarButtonIconHovered));
+  }
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  raw_ptr<views::ImageButton> button_ = nullptr;
+  bool on_right_ = SidebarIsOnRight();
+};
+BEGIN_METADATA(SidebarNavigationControls)
+END_METADATA
+
+}  // namespace
+
+// Chromium's "dock to the right" glyph draws its divider on the left.
+const gfx::VectorIcon& SidebarToggleIcon(bool on_right) {
+  return on_right ? kDockToLeftIcon : kDockToRightIcon;
+}
+
+gfx::ImageSkia BuildThemePreview(const ThemeSettings& settings, bool system_dark, int width,
+                                 int height, float scale) {
+  const ThemeTokens t = ResolveTheme(settings, system_dark);
+  gfx::Canvas canvas(gfx::Size(width, height), scale, false);
+  canvas.DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+  const gfx::RectF all(0, 0, width, height);
+  canvas.Save();
+  canvas.ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(all), 6, 6)), true);
+  // Window base, then the sidebar (left third).
+  FillPrismRect(&canvas, all, SkColor(t.frame));
+  const gfx::RectF sidebar(0, 0, width * 0.34f, height);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(sidebar);
+    PaintSidebarBackdrop(&canvas, sidebar, t, settings.prism_mode, /*facet_cell=*/9);
+  }
+  // A selected tab pill in the sidebar.
+  cc::PaintFlags pill;
+  pill.setAntiAlias(true);
+  pill.setColor(SkColor(t.tab_selected));
+  canvas.DrawRoundRect(gfx::RectF(3, height * 0.42f, sidebar.width() - 6, 6), 2, pill);
+  // The page card, with its bar above it.
+  const float inset = t.content_inset ? 3.f : 0.f;
+  const gfx::RectF card(sidebar.right(), inset, width - sidebar.right() - inset, height - 2 * inset);
+  const float radius = t.content_radius ? 3 : 0;
+  cc::PaintFlags paper;
+  paper.setAntiAlias(true);
+  paper.setColor(t.dark ? SkColorSetRGB(0x1C, 0x1D, 0x21) : SK_ColorWHITE);
+  canvas.DrawRoundRect(card, radius, paper);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(card.x(), card.y(), card.width(), std::max(5.f, height * 0.14f)));
+    cc::PaintFlags bar;
+    bar.setAntiAlias(true);
+    bar.setColor(SkColor(t.page_bar));
+    canvas.DrawRoundRect(card, radius, bar);
+    // The address, centred.
+    bar.setColor(SkColor(t.page_bar_dim));
+    canvas.DrawRoundRect(gfx::RectF(card.CenterPoint().x() - card.width() * 0.16f,
+                                    card.y() + std::max(5.f, height * 0.14f) / 2 - 1, card.width() * 0.32f, 2),
+                         1, bar);
+  }
+  canvas.Restore();
+  return gfx::ImageSkia::CreateFromBitmap(canvas.GetBitmap(), scale);
+}
+
+void RepaintSidebarBackdrop(BrowserWindowInterface* browser) {
+  auto* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  if (auto* wash = view ? view->GetViewByID(kSidebarFacetWashViewId) : nullptr) {
+    if (auto* facet = views::AsViewClass<SidebarFacetWash>(wash)) facet->LookChanged();
+    else wash->SchedulePaint();
+  }
+  // The Create a Space panel paints the same backdrop on its own layer.
+  if (auto* panel = view ? view->GetViewByID(kCreateSpacePanelViewId) : nullptr) panel->SchedulePaint();
+}
+void BlendSidebarBackdrop(BrowserWindowInterface* browser, const ThemeTokens* toward, double fraction) {
+  auto* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  if (auto* wash = view ? views::AsViewClass<SidebarFacetWash>(view->GetViewByID(kSidebarFacetWashViewId)) : nullptr)
+    wash->SetBlend(toward, fraction);
+}
+std::unique_ptr<views::View> CreateSidebarFacetWash(BrowserWindowInterface* browser) {
+  return std::make_unique<SidebarFacetWash>(browser);
+}
+
+bool IsWindowDragPoint(views::View* container, const gfx::Point& point) {
+  if (!container || !container->IsDrawn() || !container->HitTestPoint(point)) return false;
+  // Layout-only classes; anything else under the pointer keeps the click.
+  static constexpr std::string_view kPlain[] = {
+      "View", "ContainerView", "ToolbarView", "TopContainerView", "MultiContentsView",
+      "ContentsContainerView", "SidebarNavigationControls",
+      "VerticalTabStripTopContainer", "VerticalTabStripRegionView", "BrowserView"};
+  views::View* view = container->GetEventHandlerForPoint(point);
+  for (; view && view != container; view = view->parent()) {
+    if (!std::ranges::contains(kPlain, view->GetClassName())) return false;
+  }
+  return view == container;
+}
+
+bool IsInfoBarDragPoint(views::View* container, const gfx::Point& point) {
+  if (!container || !container->IsDrawn() || !container->HitTestPoint(point)) return false;
+  // Text, icons and layout, and the infobar itself (any InfoBarView
+  // subclass, such as ConfirmInfoBarWithNormalLabel). Links, buttons and
+  // anything else keep the click.
+  static constexpr std::string_view kInert[] = {"View", "Label", "ImageView"};
+  views::View* view = container->GetEventHandlerForPoint(point);
+  for (; view && view != container; view = view->parent()) {
+    if (!views::IsViewClass<InfoBarView>(view) &&
+        !std::ranges::contains(kInert, view->GetClassName()))
+      return false;
+  }
+  return view == container;
+}
+
+std::unique_ptr<views::View> CreateSidebarNavigationControls(BrowserWindowInterface* browser) {
+  return std::make_unique<SidebarNavigationControls>(browser);
+}
+
+}  // namespace crescent

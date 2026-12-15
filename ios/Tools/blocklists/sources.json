@@ -1,0 +1,10 @@
+{
+  "note": "The filter lists Crescent's blocking is made from (ios/docs/content-blocking.md). Taken under CC BY-SA, the 3.0-or-later option of https://easylist.to/pages/licence.html (used here as 4.0). Nothing else is used: no GPL-only, non-commercial or unclear list.",
+  "licence": "CC-BY-SA-4.0",
+  "credit": "The EasyList authors (https://easylist.to/)",
+  "lists": [
+    {"name": "ads", "title": "EasyList", "kind": "url", "url": "https://easylist.to/easylist/easylist.txt"},
+    {"name": "trackers", "title": "EasyPrivacy", "kind": "url", "url": "https://easylist.to/easylist/easyprivacy.txt"},
+    {"name": "cookie-banners", "title": "EasyList Cookie List", "kind": "template", "repository": "easylist/easylist", "commit": "a232f8f4baf1abdccb38de17702ad831d86d95ac", "template": "easylist-cookie.template"}
+  ]
+}

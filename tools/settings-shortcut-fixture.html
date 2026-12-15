@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Crescent shortcut QA</title>
+<style>body{font:20px system-ui;margin:48px;background:#f0ecff;color:#282039}label,button,output{display:block;margin:24px 0}button,input{font:inherit}output{padding:20px;background:white;border-radius:10px}</style>
+<h1>Crescent shortcut QA</h1>
+<p>Synthetic keyboard events only. Test Cmd/Ctrl+Shift+Y with browser and website priority.</p>
+<label><input id="consume" type="checkbox" checked> Website consumes test shortcut</label>
+<button id="focus">Focus test page</button><button id="clear">Clear events</button>
+<label>Editable test field <input id="editable" autocomplete="off"></label>
+<output id="status" aria-live="polite">Shortcut events: 0; old default events: 0</output>
+<script>
+let shortcuts=0, oldDefaults=0;
+function status(){document.querySelector('#status').textContent=`Shortcut events: ${shortcuts}; old default events: ${oldDefaults}`;}
+document.querySelector('#clear').onclick=()=>{shortcuts=0;oldDefaults=0;status();};
+document.addEventListener('keydown',event=>{
+  if(!(event.metaKey||event.ctrlKey))return;
+  if(event.shiftKey&&event.key.toLowerCase()==='y'){
+    shortcuts++;status();
+    if(document.querySelector('#consume').checked){event.preventDefault();event.stopPropagation();}
+  }
+  if(!event.shiftKey&&event.key.toLowerCase()==='s'){
+    oldDefaults++;status();event.preventDefault();event.stopPropagation();
+  }
+},true);
+</script>

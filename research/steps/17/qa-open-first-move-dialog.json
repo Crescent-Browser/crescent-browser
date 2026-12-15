@@ -1,0 +1,26 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 2 window(s).",
+      "line": 1,
+      "ms": 6,
+      "ok": true,
+      "op": "list_windows"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 1,
+  "elapsed_ms": 8,
+  "error": {
+    "call": null,
+    "code": null,
+    "kind": "exception",
+    "line": 4,
+    "message": "Error: Expected one live task popup",
+    "op": null
+  },
+  "max_calls": 100,
+  "ok": false
+}

@@ -1,0 +1,15 @@
+{
+  "state": "finished",
+  "phase": "compile",
+  "exitCode": 0,
+  "reason": null,
+  "target": "chrome",
+  "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+  "updatedAt": "2026-11-10T14:26:48Z",
+  "patchesApplied": [
+    "0001-native-vertical-tabs-and-pin-shortcut.patch",
+    "0002-macos-crescent-brand-and-data-directory.patch",
+    "0003-crescent-product-strings.patch"
+  ],
+  "configuration": "component development build; not shipping or benchmark settings"
+}

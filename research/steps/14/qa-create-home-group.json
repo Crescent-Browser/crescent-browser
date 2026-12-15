@@ -1,0 +1,70 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26908 of pid 12501",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 26908 of pid 12501",
+      "line": 2,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=26908 pid=12501 size=1200x1006 elements=176 snapshot_id=s00002980",
+      "line": null,
+      "ms": 142,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [13] AXRadioButton \"Companion tab\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2178,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 26908 of pid 12501",
+      "line": 4,
+      "ms": 15,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=26908 pid=12501 size=1200x1006 elements=256 snapshot_id=s00002982",
+      "line": null,
+      "ms": 223,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [26] AXMenuItem \"Add Tab to New Group\".",
+      "line": 7,
+      "ms": 1205,
+      "ok": true,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 7,
+  "elapsed_ms": 3769,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "groupCreated": true
+  }
+}

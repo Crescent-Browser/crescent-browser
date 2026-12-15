@@ -1,0 +1,55 @@
+{
+  "pass": true,
+  "date": "2026-11-10T22:17:28.180457+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/link_copy_smoke"
+      ],
+      "exitCode": 0,
+      "output": "CLEAN_COPY_URL_PASS\n",
+      "coverage": "Includes wrapped source credentials and retained empty queries."
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\nCLEAR_TODAY_ORCHESTRATION_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke",
+        "--pwa-first"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\nCLEAR_TODAY_ORCHESTRATION_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tests/build_manifest_test.py"
+      ],
+      "exitCode": 0,
+      "output": ".............\n----------------------------------------------------------------------\nRan 13 tests in 0.735s\n\nOK\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "state": "finished",
+        "phase": "compile",
+        "exitCode": 0,
+        "reason": null,
+        "target": "chrome",
+        "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+        "updatedAt": "2026-11-10T22:21:42Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,718 @@
+{
+ "mutations": 78,
+ "caught": 78,
+ "invalid": 0,
+ "cleanRunAfterwards": "130 checks, 0 failures",
+ "results": [
+  {
+   "mutation": "the key keeps a leading www.",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a leading www. is dropped",
+    "a key is lowercase",
+    "only a leading www. is dropped",
+    "the shield shows with both switches on",
+    "the shield shows with one switch on",
+    "a private window has no shield"
+   ]
+  },
+  {
+   "mutation": "ftp pages get a key",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "ftp has no key"
+   ]
+  },
+  {
+   "mutation": "an IPv6 address gets a key",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a doubled www. has no key (the stripped host would start with www. again)",
+    "an IPv6 address has no key"
+   ]
+  },
+  {
+   "mutation": "a key may start with www.",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a doubled www. has no key (the stripped host would start with www. again)",
+    "what SiteKey could not have written is not a key",
+    "a host with www. never joins un-stripped",
+    "a damaged list is read back as its usable keys, sorted, once each"
+   ]
+  },
+  {
+   "mutation": "a key may hold a port",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "what SiteKey could not have written is not a key"
+   ]
+  },
+  {
+   "mutation": "a key may be empty (reads front() of an empty string)",
+   "caught": true,
+   "via": "crash",
+   "failedChecks": []
+  },
+  {
+   "mutation": "the list is not sorted when read back",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a damaged list is read back as its usable keys, sorted, once each",
+    "the group of www.gov.uk removes the key gov.uk (stored without www.)",
+    "the group of www.nhs.uk removes the key nhs.uk",
+    "clearing amazonaws.com does not remove the exception of a tenant of a private registry (tenant.s3.amazonaws.com is a group of its own)",
+    "the sites are told sorted, once each, as keys only"
+   ]
+  },
+  {
+   "mutation": "duplicates stay in the list read back",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a damaged list is read back as its usable keys, sorted, once each",
+    "the sites are told sorted, once each, as keys only"
+   ]
+  },
+  {
+   "mutation": "a list over the cap is not cut",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a list longer than the cap is cut to it"
+   ]
+  },
+  {
+   "mutation": "a site is off when it ends with a listed site",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a subdomain, or a longer name, of a listed site is not off"
+   ]
+  },
+  {
+   "mutation": "a full list takes more",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a full list takes no more"
+   ]
+  },
+  {
+   "mutation": "a site joins at the end, not in order",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the list stays sorted",
+    "a site is listed once",
+    "a site is off only if it is listed (never by a part of its name)",
+    "a site leaves the list",
+    "something that is not a key never joins the list"
+   ]
+  },
+  {
+   "mutation": "a site already listed is listed again",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a site is listed once",
+    "a site leaves the list",
+    "turning on a site that is on changes nothing"
+   ]
+  },
+  {
+   "mutation": "clearing the last day empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing the last day keeps the list",
+    "every other condition still has to hold with all the origin types in"
+   ]
+  },
+  {
+   "mutation": "clearing downloads or cached files empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing only downloads or cached files keeps the list",
+    "a clear of site data of extension origins only (an extension with the browsing-data permission) keeps the list",
+    "a clear of site data that names no origin type keeps the list",
+    "every other condition still has to hold with all the origin types in"
+   ]
+  },
+  {
+   "mutation": "a clear of extension origins only empties the list (the first review's H4)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a clear of site data of extension origins only (an extension with the browsing-data permission) keeps the list",
+    "a clear of site data that names no origin type keeps the list"
+   ]
+  },
+  {
+   "mutation": "a clear of site data that names no origin type empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a clear of site data that names no origin type keeps the list"
+   ]
+  },
+  {
+   "mutation": "protected web origins are not web",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a clear of site data of protected web origins empties it"
+   ]
+  },
+  {
+   "mutation": "a clear needs every web origin type, not one",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing cookies and site data for all time (mask 1, as Settings gives it) empties the list",
+    "a clear of site data of protected web origins empties it",
+    "web and extension origins together empty it: the web is in it"
+   ]
+  },
+  {
+   "mutation": "a clear of history needs a web origin type (Settings gives history alone a mask of 0): the list stays when the history is gone",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing history alone for all time (origin mask 0, as Settings gives it) empties the list",
+    "a clear of history empties it whatever the origin types: the browser deletes the history all the same"
+   ]
+  },
+  {
+   "mutation": "a clear of history does not empty the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing history alone for all time (origin mask 0, as Settings gives it) empties the list",
+    "a clear of history empties it whatever the origin types: the browser deletes the history all the same"
+   ]
+  },
+  {
+   "mutation": "an acknowledgment of an earlier change counts",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an acknowledgment of an earlier change does not",
+    "the probe of the review: the latest write is 3, the extension has acknowledged 2, the exception is still installed: wait",
+    "at no moment is the page reloaded without the acknowledgment of the latest write"
+   ]
+  },
+  {
+   "mutation": "an acknowledgment from another run of the browser counts",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "nor does one from another run of the browser, whatever its number",
+    "without an acknowledgment, or with one of another run, wait"
+   ]
+  },
+  {
+   "mutation": "a change with no run named is acknowledged",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a change with no run named is never acknowledged",
+    "no latest write (no run named) is never acknowledged"
+   ]
+  },
+  {
+   "mutation": "half an acknowledgment counts (no number)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "nor does a missing or half an acknowledgment"
+   ]
+  },
+  {
+   "mutation": "the bound is far too long",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the bound is a few seconds and the polling is finer than it"
+   ]
+  },
+  {
+   "mutation": "Settings' General is not rebuilt when the blocker's availability changes",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "Settings' General is rebuilt when the blocker's availability changes"
+   ]
+  },
+  {
+   "mutation": "another Settings page is rebuilt when it changes",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the other pages are not"
+   ]
+  },
+  {
+   "mutation": "the mirror does not name the run that wrote it",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "and the run that wrote it and the number of the write, which the extension writes back"
+   ]
+  },
+  {
+   "mutation": "the mirror does not number its writes",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "and the run that wrote it and the number of the write, which the extension writes back"
+   ]
+  },
+  {
+   "mutation": "the shield shows with both switches off",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the shield is hidden with both switches off",
+    "the command is offered where the shield shows"
+   ]
+  },
+  {
+   "mutation": "the shield shows on a browser page",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the shield is hidden on a page that is not http or https",
+    "the command is offered where the shield shows"
+   ]
+  },
+  {
+   "mutation": "the shield shows in a private window",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a private window has no shield",
+    "the command is not offered in a private window"
+   ]
+  },
+  {
+   "mutation": "the shield shows where the blocker is not loaded (H2)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "no shield where the blocker is not loaded and enabled in the Profile, whatever the switches say: it would promise protection nothing gives",
+    "the command is not offered where the blocker is not loaded"
+   ]
+  },
+  {
+   "mutation": "the shield needs the blocker only when a switch is off",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "no shield where the blocker is not loaded and enabled in the Profile, whatever the switches say: it would promise protection nothing gives"
+   ]
+  },
+  {
+   "mutation": "Settings shows the switches where the blocker is not loaded",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "Settings shows the two switches only where the blocker is loaded"
+   ]
+  },
+  {
+   "mutation": "Settings words the missing blocker differently",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "and says so in plain words where it is not"
+   ]
+  },
+  {
+   "mutation": "an import may change the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an import, a sync and a script may not (deny by default, as the command layer's policy)",
+    "another actor's change is refused and the list is left as it was"
+   ]
+  },
+  {
+   "mutation": "a script may change the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an import, a sync and a script may not (deny by default, as the command layer's policy)",
+    "another actor's change is refused and the list is left as it was"
+   ]
+  },
+  {
+   "mutation": "a refused change is made anyway",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "another actor's change is refused and the list is left as it was"
+   ]
+  },
+  {
+   "mutation": "the first switch says and, not &",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the first switch says Block Ads & Trackers"
+   ]
+  },
+  {
+   "mutation": "the second switch is renamed",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the second switch says Block Cookie Banners"
+   ]
+  },
+  {
+   "mutation": "Arc's caution is reworded",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the caution is Arc's"
+   ]
+  },
+  {
+   "mutation": "the settings text says Mac",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the settings text says computer, never Mac"
+   ]
+  },
+  {
+   "mutation": "the bubble is not titled by the site",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the bubble is titled Blocking on <site>"
+   ]
+  },
+  {
+   "mutation": "the bubble's note forgets the person's extensions",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the bubble says it is Crescent's blocking only"
+   ]
+  },
+  {
+   "mutation": "the command names the same thing in both states",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the command names what it will do"
+   ]
+  },
+  {
+   "mutation": "the acknowledgment of any earlier write satisfies the request (not the latest)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the probe of the review: the latest write is 3, the extension has acknowledged 2, the exception is still installed: wait",
+    "at no moment is the page reloaded without the acknowledgment of the latest write"
+   ]
+  },
+  {
+   "mutation": "the browser reloads when the bound runs out",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "at no moment is the page reloaded without the acknowledgment of the latest write"
+   ]
+  },
+  {
+   "mutation": "the acknowledgment is ignored",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the probe of the review: the latest write is 3, the extension has acknowledged 2, the exception is still installed: wait",
+    "without an acknowledgment, or with one of another run, wait",
+    "no latest write (no run named) is never acknowledged",
+    "at no moment is the page reloaded without the acknowledgment of the latest write"
+   ]
+  },
+  {
+   "mutation": "an acknowledgment is never enough",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the page is reloaded on the acknowledgment of the latest write, at any moment within the bound"
+   ]
+  },
+  {
+   "mutation": "a deletion of all history does not empty the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a deletion of all history (chrome.history.deleteAll, the dialog, a policy) empties the list"
+   ]
+  },
+  {
+   "mutation": "a deletion of some URLs over all time empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a deletion of some URLs over all time is not all history"
+   ]
+  },
+  {
+   "mutation": "the automatic expiry of old history empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the automatic expiry of old history is not the person clearing it"
+   ]
+  },
+  {
+   "mutation": "any deletion of history empties the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a deletion of some history (a range, a page) keeps it"
+   ]
+  },
+  {
+   "mutation": "a request outlives a newer one for the page",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an older request for the page gives up when a newer one was made, even if its own change was acknowledged"
+   ]
+  },
+  {
+   "mutation": "a page with a pending navigation is reloaded (Reload() discards it)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a page with a pending navigation (a slow page being loaded: Reload() would discard it and reload this one) is not reloaded, even with the acknowledgment in"
+   ]
+  },
+  {
+   "mutation": "a request outlives the document it was made on (entry id)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a request for a document the page no longer shows gives up (navigated before the acknowledgment)"
+   ]
+  },
+  {
+   "mutation": "a request is dropped by the entry id and not by the address (a reused entry id)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "and one whose entry id was reused for another address (a manual reload, a replaced entry) gives up"
+   ]
+  },
+  {
+   "mutation": "a navigation that started or finished since the request does not end it",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a main-frame navigation that started or finished since the request ends it, even when the entry id and address are the same"
+   ]
+  },
+  {
+   "mutation": "an acknowledgment read after the bound reloads the page",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an acknowledgment that is read after the bound does not reload the page",
+    "and without one, after the bound, it gives up"
+   ]
+  },
+  {
+   "mutation": "the browser never gives up waiting",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "an acknowledgment that is read after the bound does not reload the page",
+    "and without one, after the bound, it gives up"
+   ]
+  },
+  {
+   "mutation": "a clear of a group takes only the key as stored, not also its www. spelling (gov.uk, nhs.uk)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the group of www.gov.uk removes the key gov.uk (stored without www.)",
+    "the group of www.nhs.uk removes the key nhs.uk",
+    "\"Delete all data\" is one clear for each group on the page: a host in none of them stays",
+    "and the group that holds it takes it out"
+   ]
+  },
+  {
+   "mutation": "a clear of a group takes only the www. spelling of a key",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a group that is a host under a registry removes that host, and not the registry's own key",
+    "and the registry's apex page, visited without www., is its own group gov.uk"
+   ]
+  },
+  {
+   "mutation": "a group is a host's suffix, by raw letters (removes a tenant of a private registry)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing amazonaws.com does not remove the exception of a tenant of a private registry (tenant.s3.amazonaws.com is a group of its own)"
+   ]
+  },
+  {
+   "mutation": "a host with no registrable domain is grouped under nothing",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a function that has no answer for a host leaves it grouped under itself"
+   ]
+  },
+  {
+   "mutation": "a clear of one site's data removes its whole group",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "clearing one site's data (its Site Settings details page) removes that host only",
+    "whatever case and with or without www., as the key is made"
+   ]
+  },
+  {
+   "mutation": "a host named with a port is not found in the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a host named with a port is the host"
+   ]
+  },
+  {
+   "mutation": "a host cleared with www. is not found in the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "whatever case and with or without www., as the key is made"
+   ]
+  },
+  {
+   "mutation": "a host cleared in capitals is not found in the list",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "whatever case and with or without www., as the key is made"
+   ]
+  },
+  {
+   "mutation": "a clear that removes nothing removes the first host",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "and the registry's apex page, visited without www., is its own group gov.uk",
+    "a group (example.com) removes example.com and its subdomains, and nothing that only ends with the same letters or sits under another registry",
+    "clearing amazonaws.com does not remove the exception of a tenant of a private registry (tenant.s3.amazonaws.com is a group of its own)",
+    "\"Delete all data\" is one clear for each group on the page: a host in none of them stays",
+    "and the group that holds it takes it out"
+   ]
+  },
+  {
+   "mutation": "a group clear uses no grouping function (the key must equal the group)",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the group of www.gov.uk removes the key gov.uk (stored without www.)",
+    "the group of www.nhs.uk removes the key nhs.uk",
+    "a function that has no answer for a host leaves it grouped under itself",
+    "a group (example.com) removes example.com and its subdomains, and nothing that only ends with the same letters or sits under another registry",
+    "another group, the same",
+    "an internationalised name, as punycode, is grouped like any other"
+   ]
+  },
+  {
+   "mutation": "a switch that is off is left out of the mirror",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "a switch that is off is told as off, not left out"
+   ]
+  },
+  {
+   "mutation": "the mirror sends the list as it is",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the sites are told sorted, once each, as keys only"
+   ]
+  },
+  {
+   "mutation": "the mirror has no version",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the mirror has a version"
+   ]
+  },
+  {
+   "mutation": "the command is offered in a private window",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the command is not offered in a private window"
+   ]
+  },
+  {
+   "mutation": "the command is offered where the blocker is not loaded",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the command is not offered where the blocker is not loaded"
+   ]
+  },
+  {
+   "mutation": "the list's cap is too big for Chromium's regular expressions",
+   "caught": true,
+   "via": "check",
+   "failedChecks": [
+    "the cap fills, and leaves Chromium's 1,000 regular expressions room for the lists' own"
+   ]
+  }
+ ],
+ "notMeaningful": [
+  {
+   "mutation": "the key is not lowercased",
+   "why": "GURL already writes a host in lowercase, so the key is lowercase before that line (and the edit did not compile as written)"
+  },
+  {
+   "mutation": "a key may be uppercase (the lowercase test of IsSiteKey removed)",
+   "why": "equivalent: the character test of IsSiteKey also refuses an uppercase letter (two guards)"
+  }
+ ],
+ "meaningful": 78,
+ "caughtOfMeaningful": 78,
+ "rerun": [
+  {
+   "mutation": "a host with no registrable domain is grouped under nothing",
+   "why": "a check was added for it after the full run; only this mutant was run again"
+  },
+  {
+   "mutation": "a group clear uses no grouping function (the key must equal the group)",
+   "why": "a check was added for it after the full run; only this mutant was run again"
+  }
+ ],
+ "reclassified": [
+  {
+   "mutation": "a key may be empty",
+   "was": "not meaningful (the 2026-12-02 first run: IsSiteKey(\"\") still read false)",
+   "now": "meaningful and caught: without the guard IsSiteKey reads front() and back() of an empty string; the smoke now calls it with an empty key and the hardened standard library aborts (exit code -6), which the runner counts as caught"
+  }
+ ]
+}

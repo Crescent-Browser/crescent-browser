@@ -1,0 +1,108 @@
+{
+  "pass": true,
+  "date": "2026-12-01T21:09:54.423Z",
+  "checks": [
+    "A_START_WITH_THE_UPDATER_ON_ASKS_ONLY_ABOUT_THE_KEPT_COMPONENTS",
+    "NO_COMPONENT_DOWNLOAD_HOST_IS_REACHED_ON_A_START",
+    "FILES_AN_EARLIER_START_DOWNLOADED_ARE_DELETED_AND_A_KEPT_COMPONENTS_ARE_NOT",
+    "CHROME_COMPONENTS_SHOWS",
+    "THE_CONTROL_A_REQUEST_FOR_edgedl.me.gvt1.com_IS_SEEN_BY_THE_LOGGER",
+    "A_PAGE_IS_OFFERED_NO_AI",
+    "A_SCANNED_PDF_REGISTERS_NO_COMPONENT",
+    "NOTHING_BUT_THE_LOOPBACK_SERVER_WAS_REACHED"
+  ],
+  "details": {
+    "A_START_WITH_THE_UPDATER_ON_ASKS_ONLY_ABOUT_THE_KEPT_COMPONENTS": {
+      "updateChecks": 1,
+      "asked": [
+        "PKI Metadata (efniojlnjndmcbiieegkicadnoecjjef)",
+        "Certificate Error Assistant (giekcmmlnklenlaomppkphknjmnnpneh)",
+        "CRLSet (hfnkpimlhhgieaddgfemjhofmfblmnib)",
+        "Safety Tips (jflookgnkcckhobaglndicnbbgbonegd)",
+        "File Type Policies (khaoiebndkojlmppeemjhbpbandiljpe)",
+        "Trust Token Key Commitments (kiabhabjdbkjdpjbpigfodbdjmbglcoo)",
+        "MEI Preload (laoigpblnllgcgjnjnllmfolckpjlhki)",
+        "Origin Trials (llkgjffcdpffmhiakmfcdcblohccpfmo)",
+        "Zxcvbn Data Dictionaries (ojhpjlocmbogdgmfpkhlaaeamibhnphh)"
+      ]
+    },
+    "NO_COMPONENT_DOWNLOAD_HOST_IS_REACHED_ON_A_START": {
+      "mappedToTheLoopbackServer": [
+        "edgedl.me.gvt1.com",
+        "dl.google.com",
+        "redirector.gvt1.com",
+        "www.google.com"
+      ],
+      "componentDownloadHostRequests": 0,
+      "checksRecorded": 1,
+      "wwwGoogleComConnections": {
+        "count": 4,
+        "note": "not a component download host: the default search engine's address (see googleRequestsInTheNetLog); a TLS connection to it is seen only because it is mapped to the loopback logger"
+      }
+    },
+    "FILES_AN_EARLIER_START_DOWNLOADED_ARE_DELETED_AND_A_KEPT_COMPONENTS_ARE_NOT": {
+      "deleted": [
+        "OptimizationGuideModelsManifest",
+        "OptGuidePredictionModels",
+        "Subresource Filter",
+        "ActorSafetyLists",
+        "AmountExtractionHeuristicRegexes",
+        "CaptchaProviders",
+        "Crowd Deny",
+        "OnDeviceHeadSuggestModel",
+        "OptimizationHints",
+        "WasmTtsEngine",
+        "TranslateKit",
+        "screen_ai"
+      ],
+      "kept": "ZxcvbnData"
+    },
+    "CHROME_COMPONENTS_SHOWS": {
+      "rows": [
+        "CRLSet",
+        "Certificate Error Assistant",
+        "File Type Policies",
+        "MEI Preload",
+        "Origin Trials",
+        "PKI Metadata",
+        "Safety Tips",
+        "Trust Token Key Commitments",
+        "Zxcvbn Data Dictionaries"
+      ],
+      "count": 9
+    },
+    "THE_CONTROL_A_REQUEST_FOR_edgedl.me.gvt1.com_IS_SEEN_BY_THE_LOGGER": {
+      "connections": 2,
+      "nameSeenIn": "a TLS handshake (server_name)"
+    },
+    "A_PAGE_IS_OFFERED_NO_AI": {
+      "LanguageModel": false,
+      "Summarizer": false,
+      "Writer": false,
+      "Rewriter": false,
+      "Proofreader": false,
+      "Translator": false,
+      "LanguageDetector": false,
+      "speechInstall": false,
+      "speechAvailable": false,
+      "ai": false
+    },
+    "A_SCANNED_PDF_REGISTERS_NO_COMPONENT": {
+      "updateChecksAfterwards": 0
+    },
+    "NOTHING_BUT_THE_LOOPBACK_SERVER_WAS_REACHED": {
+      "namesResolved": [
+        "127.0.0.1",
+        "edgedl.me.gvt1.com",
+        "update.test",
+        "www.google.com"
+      ],
+      "lookupsTheResolverRefused": 0
+    },
+    "googleRequestsInTheNetLog": {
+      "/": 26
+    }
+  },
+  "secondsRun": 46,
+  "scope": "Headed test copy with invisible windows, one synthetic Profile, the component updater on and pointed at a loopback server that records each check and answers nothing the browser would believe (every real response carries a signature only the real server can make). It shows which components the browser asks about, that in a start with no network no connection is made to a component download host, and that the logger can see such a connection (a page asks for the real name). It does not show what a real update server would offer, or what a component that is not kept would do (it is not registered). Not covered: Live Caption and its speech component, Reading mode, a screen reader on a scanned PDF, other platforms."
+}

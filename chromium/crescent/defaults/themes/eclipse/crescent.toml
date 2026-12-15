@@ -1,0 +1,33 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The Eclipse theme as Crescent ships it. This folder is replaced on every update; Crescent reads it and never writes it.
+name = "Eclipse"
+summary = "True black, quiet, one accent"
+rules = "eclipse"
+shade_label = "Accent"
+scheme = "auto"      # auto | light | dark
+texture = "theme"    # theme | smooth | facets | dots | ripples
+grain = 20           # 0..100
+glow = 35            # 0..100
+
+# Each [shades.<id>] table is an accent colour (primary); the first is the default.
+# The shade "pixel" also gets the Pixel screen's own dark surfaces.
+
+[shades.ice]
+name = "Ice"
+primary = "#7FD4FF"
+
+[shades.amber]
+name = "Amber"
+primary = "#FFB547"
+
+[shades.lime]
+name = "Lime"
+primary = "#B6F36A"
+
+[shades.white]
+name = "White"
+primary = "#F2F2F2"
+
+[shades.pixel]
+name = "Pixel"
+primary = "#44F28A"

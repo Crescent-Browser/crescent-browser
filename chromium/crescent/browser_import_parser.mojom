@@ -1,0 +1,61 @@
+// Copyright 2026 Crescent Authors. MIT License.
+module crescent.mojom;
+import "mojo/public/mojom/base/values.mojom";
+import "sandbox/policy/mojom/sandbox.mojom";
+import "mojo/public/mojom/base/big_buffer.mojom";
+import "skia/public/mojom/bitmap.mojom";
+
+// A page's icon from the source browser, decoded in this sandbox.
+struct ImportedFavicon {
+  string page_url;
+  string icon_url;
+  skia.mojom.BitmapN32 bitmap;
+};
+
+// A synced site icon's PNG (SPEC 6.12), as the record carried it: at most 3051 bytes.
+struct SyncIconPng {
+  string img;
+  array<uint8> png;
+};
+
+// The same, decoded in this sandbox: exactly 32 x 32.
+struct SyncIcon {
+  string img;
+  skia.mojom.BitmapN32 bitmap;
+};
+
+// A saved password as the source stored it: the password is still encrypted
+// (the sandbox never has the key). See login_import.h.
+struct ImportedLogin {
+  string signon_realm;
+  string url;
+  string action;
+  string username_element;
+  string username_value;
+  string password_element;
+  array<uint8> encrypted_password;
+  int32 scheme;
+  bool blocked_by_user;
+  int64 date_created;
+  int64 date_last_used;
+  int64 date_password_modified;
+  int32 times_used;
+};
+
+// The browser brokers a bounded, read-only snapshot. This service receives no
+// paths or file handles and needs neither source access nor encryption keys.
+[ServiceSandbox=sandbox.mojom.Sandbox.kUtility]
+interface BrowserImportParser {
+  NormalizeSnapshot(string snapshot, string instance)
+      => (mojo_base.mojom.DictionaryValue document, string error);
+  // `database` is the source Profile's "Favicons" file (Chromium format), read
+  // by the browser without parsing; it is opened in memory, read-only.
+  DecodeFavicons(mojo_base.mojom.BigBuffer database, array<string> page_urls)
+      => (array<ImportedFavicon> favicons);
+  // Synced site icons (SPEC 6.12): each PNG is checked (size, signature, a 32 x 32 header) and decoded here; those that fail are left out. At most 1024 icons and 3 MiB are looked at.
+  DecodeSyncIcons(array<SyncIconPng> icons) => (array<SyncIcon> decoded);
+  // `databases` are the source Profile's "Login Data" files, read by the
+  // browser without parsing; each is opened in memory, read-only.
+  DecodeLogins(array<mojo_base.mojom.BigBuffer> databases)
+      => (array<ImportedLogin> logins);
+};

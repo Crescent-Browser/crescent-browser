@@ -1,0 +1,639 @@
+{
+ "protocol": 2,
+ "description": "Rebase (SPEC section 7). A replica applies Hub entries in seq order to its confirmed state and shows confirmed state + its pending commands replayed on top. After each event, viewHash/confirmedHash/cursor/pending must match. When every pending command has come back, view equals confirmed. An entry is {seq, device, baseSeq, command} or, for a membership record, {seq, kind:\"member\", record}: it uses a seq and changes no state. A pending command leaves the queue only when an entry of the replica's own device carries its id.",
+ "scenarios": [
+  {
+   "name": "offline-commands-and-concurrent-moves",
+   "device": "phone",
+   "steps": [
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 1,
+       "device": "dev1",
+       "baseSeq": 0,
+       "command": {
+        "v": 2,
+        "id": "c1",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-c1",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "prof",
+          "type": "profile",
+          "parent": "root",
+          "pos": "i",
+          "meta": {
+           "name": "Personal"
+          }
+         },
+         {
+          "op": "node.create",
+          "id": "home",
+          "type": "space",
+          "parent": "prof",
+          "pos": "i",
+          "meta": {
+           "name": "Home"
+          }
+         },
+         {
+          "op": "node.create",
+          "id": "x",
+          "type": "folder",
+          "parent": "home",
+          "pos": "i",
+          "meta": {
+           "name": "X"
+          }
+         },
+         {
+          "op": "node.create",
+          "id": "y",
+          "type": "folder",
+          "parent": "home",
+          "pos": "j",
+          "meta": {
+           "name": "Y"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "e01ffbfcfb6d26d80a0b8bf9c38bc48e446a758a0b6e39a05a714785b1199234",
+     "confirmedHash": "e01ffbfcfb6d26d80a0b8bf9c38bc48e446a758a0b6e39a05a714785b1199234",
+     "cursor": 1,
+     "pending": []
+    },
+    {
+     "event": "local",
+     "command": {
+      "v": 2,
+      "id": "l1",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-l1",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "p1",
+        "type": "pin",
+        "parent": "x",
+        "pos": "i",
+        "content": {
+         "url": "https://e/1",
+         "title": "Offline pin 1"
+        }
+       }
+      ]
+     },
+     "viewHash": "5d94c7b1e6528fcd5461253f65933d25058203f75799c2fbffda1f79c182715b",
+     "confirmedHash": "e01ffbfcfb6d26d80a0b8bf9c38bc48e446a758a0b6e39a05a714785b1199234",
+     "cursor": 1,
+     "pending": [
+      "l1"
+     ]
+    },
+    {
+     "event": "local",
+     "command": {
+      "v": 2,
+      "id": "l2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-l2",
+      "ops": [
+       {
+        "op": "node.move",
+        "id": "x",
+        "parent": "y",
+        "pos": "i"
+       },
+       {
+        "op": "node.create",
+        "id": "p2",
+        "type": "pin",
+        "parent": "x",
+        "pos": "j",
+        "content": {
+         "url": "https://e/2",
+         "title": "Pin into a folder that is about to move"
+        }
+       }
+      ]
+     },
+     "viewHash": "4d0fbeb7d789abb424d60f2cd7b0d79fb564c41a89317a90a0cdcfc812cfc631",
+     "confirmedHash": "e01ffbfcfb6d26d80a0b8bf9c38bc48e446a758a0b6e39a05a714785b1199234",
+     "cursor": 1,
+     "pending": [
+      "l1",
+      "l2"
+     ]
+    },
+    {
+     "event": "local",
+     "command": {
+      "v": 2,
+      "id": "l3",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-l3",
+      "ops": [
+       {
+        "op": "node.setMeta",
+        "id": "y",
+        "meta": {
+         "name": "Renamed offline"
+        }
+       }
+      ]
+     },
+     "viewHash": "bbcf53995f3017f803c373dd03de4ae10427b1a95855a248cfe43da24bbee04a",
+     "confirmedHash": "e01ffbfcfb6d26d80a0b8bf9c38bc48e446a758a0b6e39a05a714785b1199234",
+     "cursor": 1,
+     "pending": [
+      "l1",
+      "l2",
+      "l3"
+     ]
+    },
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 2,
+       "device": "dev1",
+       "baseSeq": 1,
+       "command": {
+        "v": 2,
+        "id": "d1",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-d1",
+        "ops": [
+         {
+          "op": "node.move",
+          "id": "y",
+          "parent": "x",
+          "pos": "i"
+         }
+        ]
+       }
+      },
+      {
+       "seq": 3,
+       "device": "dev1",
+       "baseSeq": 2,
+       "command": {
+        "v": 2,
+        "id": "d2",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-d2",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "p9",
+          "type": "pin",
+          "parent": "home",
+          "pos": "a",
+          "content": {
+           "url": "https://e/9",
+           "title": "Desktop pin"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "16878620afcfaa2edfdf7f7236006c7cc14fd7d8454858978e0943ed4aa0c501",
+     "confirmedHash": "fa8ab2f154125799783df1e2b0ea3c824d5cbfe36f1ccb7c92781aa3c0c41108",
+     "cursor": 3,
+     "pending": [
+      "l1",
+      "l2",
+      "l3"
+     ]
+    },
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 4,
+       "device": "phone",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "l1",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-l1",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "p1",
+          "type": "pin",
+          "parent": "x",
+          "pos": "i",
+          "content": {
+           "url": "https://e/1",
+           "title": "Offline pin 1"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "seq": 5,
+       "device": "phone",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "l2",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-l2",
+        "ops": [
+         {
+          "op": "node.move",
+          "id": "x",
+          "parent": "y",
+          "pos": "i"
+         },
+         {
+          "op": "node.create",
+          "id": "p2",
+          "type": "pin",
+          "parent": "x",
+          "pos": "j",
+          "content": {
+           "url": "https://e/2",
+           "title": "Pin into a folder that is about to move"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "16878620afcfaa2edfdf7f7236006c7cc14fd7d8454858978e0943ed4aa0c501",
+     "confirmedHash": "2c3133b8b1af4d67650b25a8761b6383fb4631710673d5c82c550ede797d4528",
+     "cursor": 5,
+     "pending": [
+      "l3"
+     ]
+    },
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 6,
+       "device": "dev1",
+       "baseSeq": 5,
+       "command": {
+        "v": 2,
+        "id": "d3",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-d3",
+        "ops": [
+         {
+          "op": "node.trash",
+          "id": "p9"
+         }
+        ]
+       }
+      },
+      {
+       "seq": 7,
+       "device": "phone",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "l3",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-l3",
+        "ops": [
+         {
+          "op": "node.setMeta",
+          "id": "y",
+          "meta": {
+           "name": "Renamed offline"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "3f4f6685ac59a31d954e7601cd75dc086cdf9513bf8e0c4bc7fc07d1256213ec",
+     "confirmedHash": "3f4f6685ac59a31d954e7601cd75dc086cdf9513bf8e0c4bc7fc07d1256213ec",
+     "cursor": 7,
+     "pending": []
+    }
+   ]
+  },
+  {
+   "name": "membership-entries-and-reused-command-id",
+   "device": "phone",
+   "steps": [
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 1,
+       "device": "dev1",
+       "baseSeq": 0,
+       "command": {
+        "v": 2,
+        "id": "c1",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-c1",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "prof",
+          "type": "profile",
+          "parent": "root",
+          "pos": "i",
+          "meta": {
+           "name": "Personal"
+          }
+         },
+         {
+          "op": "node.create",
+          "id": "home",
+          "type": "space",
+          "parent": "prof",
+          "pos": "i",
+          "meta": {
+           "name": "Home"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "seq": 2,
+       "kind": "member",
+       "record": {
+        "v": 2,
+        "type": "member.add",
+        "vault": "4QhQnrL00IcF3MSlUu7gdA",
+        "index": 2,
+        "prev": "18cae0610762f0b77eb294402e3c21e680f7dba4c17e61d93bfde13f1b461a5d",
+        "epoch": 1,
+        "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+        "device": "AvJZSK5GN-8ehegVIlCqCA",
+        "publicKey": "BN1PaB+zsxQbvaaTuc8oN2vFev2k8HtmZcNC1uRiuzXvJ4Kz++dDj4mOV19xfoRldBbF90Jz5aviPnBNnbBdcao=",
+        "role": "recovery",
+        "wrap": "BKA2Jcd0gsDZHZnLGcQniKmMMwHwaFDE/uCixnPEiZRsWobGXFed94yNfGZHmreNV3ELaVORikt++e6hLytwvaDchkDzGckzjvftr3K/WEzrppZBWrM3uwZX2ZuOc95o1ZQek2iJ+vu03x4MpKzjTJs=",
+        "signature": "OD7EcmyEc/+z0TVpdBG+v/Eq/HWzaJvltC4GtQOpuG1w1zOCDC2S/4Vx9CJTFCrYyNAfqE2l5/MCQYDtXhJZ4A=="
+       }
+      },
+      {
+       "seq": 3,
+       "kind": "member",
+       "record": {
+        "v": 2,
+        "type": "member.add",
+        "vault": "4QhQnrL00IcF3MSlUu7gdA",
+        "index": 3,
+        "prev": "b5db6761a75100aaee0a4dba4049d65131a6ecd03f02accb4293b8d373cc1314",
+        "epoch": 1,
+        "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+        "device": "UKYYPO4poDnBr0QvXaWTiA",
+        "publicKey": "BFt5Qus4JSIdiKOfa3ZrebMtmRkIQdMxSqIfkUXj/I1S5m+AthgGU9ciqpCO5z8A8c9tyYuq0CJYOq1V9aL4QUE=",
+        "role": "member",
+        "wrap": "BPYLyDq1IetPF7mKzpZtvK7k/Pgc75o7aemsCoLk9VVTItxWFZrNbdDuX/cMqZ3eeZgzRV5vVN98LrTSnjPpWiFr2d1yVj2uqk/L8QV0r67iRk80Sm7DjaWrpuclGQzxC2TU/M4iQ4m6vInbug+mUPU=",
+        "signature": "uaSssvcn7DyxOB+1CTXVCaGg4i06CZS2qxOB2/TgM6LdLh91suz98j5BvQm6BFH1pWbKkAoqhIhG917JdElvIA=="
+       }
+      }
+     ],
+     "viewHash": "671175a9951f9a66aaffa5e3b14e44eeea66e08c1f2cdca0e225ae7b1d1f5177",
+     "confirmedHash": "671175a9951f9a66aaffa5e3b14e44eeea66e08c1f2cdca0e225ae7b1d1f5177",
+     "cursor": 3,
+     "pending": []
+    },
+    {
+     "event": "local",
+     "command": {
+      "v": 2,
+      "id": "shared-id",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-shared-id",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "mine",
+        "type": "pin",
+        "parent": "home",
+        "pos": "a",
+        "content": {
+         "url": "https://e/mine",
+         "title": "Queued on the phone"
+        }
+       }
+      ]
+     },
+     "viewHash": "96566ef08dee684f973836ff9e8ae86f0e38b3f7e7d9192f4be3c32b104cd674",
+     "confirmedHash": "671175a9951f9a66aaffa5e3b14e44eeea66e08c1f2cdca0e225ae7b1d1f5177",
+     "cursor": 3,
+     "pending": [
+      "shared-id"
+     ]
+    },
+    {
+     "event": "local",
+     "command": {
+      "v": 2,
+      "id": "q2",
+      "actor": {
+       "type": "user"
+      },
+      "cause": "cause-q2",
+      "ops": [
+       {
+        "op": "node.create",
+        "id": "mine2",
+        "type": "pin",
+        "parent": "home",
+        "pos": "b",
+        "content": {
+         "url": "https://e/mine2",
+         "title": "Queued after"
+        }
+       }
+      ]
+     },
+     "viewHash": "598e5af077c4ef9359637848128568944e5fcae2a8d9cc8994949d76829b5cb0",
+     "confirmedHash": "671175a9951f9a66aaffa5e3b14e44eeea66e08c1f2cdca0e225ae7b1d1f5177",
+     "cursor": 3,
+     "pending": [
+      "shared-id",
+      "q2"
+     ]
+    },
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 4,
+       "kind": "member",
+       "record": {
+        "v": 2,
+        "type": "member.revoke",
+        "vault": "4QhQnrL00IcF3MSlUu7gdA",
+        "index": 4,
+        "prev": "c64c4c1a114659e0c7fe723a7fbc384813bc1988b42545109d893f99004b9d84",
+        "epoch": 2,
+        "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+        "device": "UKYYPO4poDnBr0QvXaWTiA",
+        "wraps": [
+         {
+          "device": "AvJZSK5GN-8ehegVIlCqCA",
+          "wrap": "BAQGbbQr2NXRzS5texatqMEcmYBB6K3XStZ1L1X62F7E19cgQBW8CK9iaCmrgw8h7S13CZyrjzmaLP/bxmUdZXoaaTdAZByqFoHyZEh6AxkLxBNQfETouiRzY8D21/TfKiNPUbnhncMOqDJSIw0fhZY="
+         },
+         {
+          "device": "_uXUT1eQj44Ci8D_2PzCvA",
+          "wrap": "BFu2j1ZWsQzISSQ681c2iVrtLCZztDURjkoQYLGuMbze7a660Kj0d+XRtidEHN4cuiS008ckmwWFEbG1bn1/uNE+A3yVtU6EDMnXmMOCMtu/w+YvWfhBubD6Go7NetrzIp4G61UXGsXty6KWE7Tc4Ys="
+         }
+        ],
+        "signature": "DhUOd9fv3Djfb5oZV7U0q1i44IuLzN8X8bT8vV43ieChjfKSJvkJ8ovzaPEhCLtfEQwTMq3BMa/hk6uCKAoMRQ=="
+       }
+      },
+      {
+       "seq": 5,
+       "device": "dev1",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "shared-id",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-shared-id",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "theirs",
+          "type": "pin",
+          "parent": "home",
+          "pos": "c",
+          "content": {
+           "url": "https://e/theirs",
+           "title": "From the desktop"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "9136012fc81041744b6116108d6fbb37cc3189590d555e7cd49e818a94bce7b3",
+     "confirmedHash": "b6ea7f21fda59bbe2c4e777e5262b4c849d42485395804cf27396b8c56590ff6",
+     "cursor": 5,
+     "pending": [
+      "shared-id",
+      "q2"
+     ]
+    },
+    {
+     "event": "remote",
+     "entries": [
+      {
+       "seq": 6,
+       "device": "phone",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "shared-id",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-shared-id",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "mine",
+          "type": "pin",
+          "parent": "home",
+          "pos": "a",
+          "content": {
+           "url": "https://e/mine",
+           "title": "Queued on the phone"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "seq": 7,
+       "kind": "member",
+       "record": {
+        "v": 2,
+        "type": "member.add",
+        "vault": "4QhQnrL00IcF3MSlUu7gdA",
+        "index": 5,
+        "prev": "bfdbc40103e7470a3560ecd58c27533fbc6619ba7f91ae24474d5103cd31f0cd",
+        "epoch": 2,
+        "signer": "_uXUT1eQj44Ci8D_2PzCvA",
+        "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+        "publicKey": "BKf+octGsmM57SaGcFr1WskX8X53DnYxBAfNfQ0l0QkIKvOTOaY24HP7nto9hvijZ/w2FVjvL4FO1uFpJ3YUi2E=",
+        "role": "member",
+        "wrap": "BALFjmeATlL0yS8Q95rI0EKxyZD8T2nv3xu9zkoRUGLDHU+oPRfisCVMJJWy806aj7u8FOsgIJ2fC2G1rdZkNgXWoeE9726A69H6tU3HbZKc96hIB35GGNB8rf7ydZvQTyT86cBMi3yX1rEmQHr0KIM=",
+        "signature": "sD6ZRnPSOAaniSqrmqD2IKqicpvJkOkNkK6i4mPKyJE8KeHuwoIS/CLSkoRPoScpXki84Tn6Jo/TKZA9gYemQA=="
+       }
+      },
+      {
+       "seq": 8,
+       "device": "phone",
+       "baseSeq": 3,
+       "command": {
+        "v": 2,
+        "id": "q2",
+        "actor": {
+         "type": "user"
+        },
+        "cause": "cause-q2",
+        "ops": [
+         {
+          "op": "node.create",
+          "id": "mine2",
+          "type": "pin",
+          "parent": "home",
+          "pos": "b",
+          "content": {
+           "url": "https://e/mine2",
+           "title": "Queued after"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "viewHash": "9136012fc81041744b6116108d6fbb37cc3189590d555e7cd49e818a94bce7b3",
+     "confirmedHash": "9136012fc81041744b6116108d6fbb37cc3189590d555e7cd49e818a94bce7b3",
+     "cursor": 8,
+     "pending": []
+    }
+   ]
+  }
+ ]
+}

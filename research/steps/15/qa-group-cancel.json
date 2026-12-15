@@ -1,0 +1,53 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 11,
+        "changed": 1,
+        "removed": 11
+      },
+      "element_count": 49,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000029d5"
+      ],
+      "pid": 30354,
+      "returned_element_count": 49,
+      "since": "s000029d4",
+      "since_status": "diff",
+      "snapshot_id": "s000029d6",
+      "timeout_ms": 1000,
+      "total_element_count": 49,
+      "tree_diff": "since s000029d4: 11 added, 1 changed, 11 removed. Use element_tokens s000029d6:N for + and ~ rows and unchanged rows; - ids are from s000029d4.\n+ [34] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n+ [39] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n+ [40] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n+ [41] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n+ [42] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n+ [43] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n+ [44] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n+ [45] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n+ [46] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n+ [47] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n+ [48] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n~ [38] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n- [33] AXHeading \"Remove Tab and Delete Group?\"\n- [34] AXStaticText = \"This will permanently delete the group from your device.\"\n- [35] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n- [36] AXButton \"Cancel\" [actions=[press]]\n- [37] AXButton \"Delete Group\" [actions=[press]]\n- [40] AXSheet \"Remove Tab and Delete Group?\" [actions=[raise]]\n- [41] AXHeading \"Remove Tab and Delete Group?\"\n- [42] AXStaticText = \"This will permanently delete the group from your device.\"\n- [43] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n- [44] AXButton \"Cancel\" [actions=[press]]\n- [45] AXButton \"Delete Group\" [actions=[press]]\nreindexed: [38-38] -> [33-33]\nreindexed: [39-39] -> [35-35]\nreindexed: [46-47] -> [36-37]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26992,
+      "window_title": "Companion tab"
+    },
+    "summary": "changed since s000029d4: 11 added, 1 changed, 11 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [36] AXButton \"Cancel\".",
+      "ok": true,
+      "target": {
+        "element": "[36] AXButton \"Cancel\"",
+        "window": {
+          "app": null,
+          "pid": 30354,
+          "title": null,
+          "window_id": 26992
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

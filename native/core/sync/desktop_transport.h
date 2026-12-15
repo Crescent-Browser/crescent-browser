@@ -1,0 +1,19 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#pragma once
+
+#include <atomic>
+#include <chrono>
+
+#include "native/core/sync/desktop_replica.h"
+
+namespace crescent::sync {
+
+// POSIX direct transport used on the joining Mac's worker. Each operation
+// gives all requests one pass deadline. Stop marks that pass's cancellation
+// flag from any sequence. A later pass needs a fresh flag.
+HttpResponse SendToDesktopHub(
+    const DesktopHubRoute& route, const HttpRequest& request,
+    std::chrono::steady_clock::time_point pass_deadline,
+    const std::atomic<bool>& cancelled, bool allow_loopback = false);
+
+}  // namespace crescent::sync

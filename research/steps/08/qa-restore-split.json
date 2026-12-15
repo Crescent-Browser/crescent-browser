@@ -1,0 +1,79 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001308",
+      "diff_counts": {
+        "added": 1,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 43,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002880"
+      ],
+      "pid": 48687,
+      "returned_element_count": 43,
+      "screenshot_file_path": "<repo>/research/steps/08/qa-split-restored.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s0000287e",
+      "since_status": "diff",
+      "snapshot_id": "s00002881",
+      "timeout_ms": 1000,
+      "total_element_count": 43,
+      "tree_diff": "since s0000287e: 1 added, 0 changed, 0 removed. Use element_tokens s00002881:N for + and ~ rows and unchanged rows; - ids are from s0000287e.\n+ AXButton \"Forward\"",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26488,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s0000287e: 1 added, 0 changed, 0 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"New saved page - Left view\" is shown",
+          "observed": "[21] AXRadioButton \"New saved page - Left view\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 241
+        },
+        {
+          "check": "radio \"Saved starting page - Right view\" is shown",
+          "observed": "[23] AXRadioButton \"Saved starting page - Right view\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 129
+        }
+      ],
+      "index": 0,
+      "message": "cmd+shift+t is the key equivalent of File > Reopen Closed Tab. Key events do not reach a background app's menus, so no keys were sent. Invoked File > Reopen Closed Tab through accessibility with the app in the background (not activated); verify the command's semantic effect from fresh state.",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 48687,
+          "title": null,
+          "window_id": 26488
+        }
+      },
+      "tool": "hotkey"
+    }
+  ],
+  "total": 1
+}

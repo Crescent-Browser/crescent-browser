@@ -1,0 +1,234 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// "Move to": the rules behind the panel that moves a tab to a Space, a
+// folder or a nested folder (crescent/move_to_panel.cc). A Space's folders
+// are a tree; the panel shows them with the path to the tab's own folder
+// open, filters them by name as you type, and offers the last few folders
+// used. Pure, so it is tested without views (sidebar_policy_smoke).
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/i18n/case_conversion.h"
+#include "base/strings/string_util.h"
+
+namespace crescent {
+
+// One folder of the Space the panel shows. `parent` is "" at the top level.
+struct MoveFolder {
+  std::string id, parent;
+  std::u16string name;
+};
+
+// One row of the tree: what the panel draws for a folder.
+struct MoveRow {
+  std::string id;
+  std::u16string name;
+  size_t depth = 0;
+  bool has_children = false;
+  bool open = false;
+  bool current = false;  // The folder the tab is in: shown, not pickable.
+  bool operator==(const MoveRow&) const = default;
+};
+
+// A folder found by typing: its name and where it is.
+struct MoveMatch {
+  std::string id;
+  std::u16string name, path;
+  bool current = false;
+  bool operator==(const MoveMatch&) const = default;
+};
+
+// The last folders used (ids), newest first, in the Profile's preferences.
+inline constexpr char kMoveRecentPref[] = "crescent.move_recent";
+inline constexpr size_t kMoveMaxDepth = 32;
+inline constexpr size_t kMoveRecentKept = 30;  // Remembered per Profile.
+inline constexpr size_t kMoveRecentShown = 3;  // Shown per Space.
+inline constexpr size_t kMoveMaxMatches = 40;
+inline constexpr size_t kMoveMaxPathChars = 40;
+
+using MoveChildren = std::map<std::string, std::vector<size_t>>;
+
+// Folder indexes by parent, in the given (record) order. A folder whose
+// parent isn't in the list is unreachable and is left out.
+inline MoveChildren MoveChildrenOf(const std::vector<MoveFolder>& folders) {
+  std::set<std::string> ids;
+  for (const auto& folder : folders) ids.insert(folder.id);
+  MoveChildren children;
+  for (size_t i = 0; i < folders.size(); ++i)
+    if (folders[i].parent.empty() || ids.contains(folders[i].parent)) children[folders[i].parent].push_back(i);
+  return children;
+}
+
+// The folder's ancestors (not the folder itself): what starts open so the tab's
+// own folder is in view.
+inline std::set<std::string> MoveAncestors(const std::vector<MoveFolder>& folders, std::string_view folder) {
+  std::map<std::string, std::string> parent;
+  for (const auto& f : folders) parent[f.id] = f.parent;
+  std::set<std::string> out;
+  std::string at(folder);
+  for (size_t guard = 0; guard <= kMoveMaxDepth; ++guard) {
+    const auto it = parent.find(at);
+    if (it == parent.end() || it->second.empty()) break;
+    out.insert(it->second);
+    at = it->second;
+  }
+  return out;
+}
+
+// The tree in display order: each folder, then (when open) its folders.
+inline std::vector<MoveRow> MoveTreeRows(const std::vector<MoveFolder>& folders, const std::set<std::string>& open,
+                                         std::string_view current) {
+  const auto children = MoveChildrenOf(folders);
+  std::vector<MoveRow> rows;
+  struct Frame { std::string parent; size_t next; size_t depth; };
+  if (!children.contains("")) return rows;
+  std::vector<Frame> stack{{"", 0, 0}};
+  std::set<std::string> seen;
+  while (!stack.empty()) {
+    Frame& frame = stack.back();
+    const auto list = children.find(frame.parent);
+    if (list == children.end() || frame.next >= list->second.size()) {
+      stack.pop_back();
+      continue;
+    }
+    const MoveFolder& folder = folders[list->second[frame.next++]];
+    if (!seen.insert(folder.id).second) continue;
+    const auto kids = children.find(folder.id);
+    MoveRow row;
+    row.id = folder.id;
+    row.name = folder.name;
+    row.depth = frame.depth;
+    row.has_children = kids != children.end();
+    row.open = row.has_children && open.contains(folder.id);
+    row.current = folder.id == current;
+    const size_t depth = frame.depth;
+    const bool descend = row.open && depth < kMoveMaxDepth;
+    rows.push_back(std::move(row));
+    if (descend) stack.push_back({folder.id, 0, depth + 1});
+  }
+  return rows;
+}
+
+inline std::vector<std::u16string> MoveSegments(const std::vector<MoveFolder>& folders, std::string_view folder) {
+  std::map<std::string, const MoveFolder*> by_id;
+  for (const auto& f : folders) by_id[f.id] = &f;
+  std::vector<std::u16string> segments;
+  std::string at(folder);
+  for (size_t guard = 0; guard <= kMoveMaxDepth && !at.empty(); ++guard) {
+    const auto it = by_id.find(at);
+    if (it == by_id.end()) break;
+    segments.insert(segments.begin(), it->second->name);
+    at = it->second->parent;
+  }
+  return segments;
+}
+
+// "Clients / Invoices"; a long path keeps its first and last names:
+// "CB / … / Tools".
+inline std::u16string MovePathText(const std::vector<std::u16string>& segments, size_t max_chars = kMoveMaxPathChars) {
+  const auto join = [](const std::vector<std::u16string>& parts) {
+    std::u16string out;
+    for (size_t i = 0; i < parts.size(); ++i) out += (i ? u" / " : u"") + parts[i];
+    return out;
+  };
+  std::u16string full = join(segments);
+  if (full.size() <= max_chars || segments.size() < 3) return full;
+  return segments.front() + u" / … / " + segments.back();
+}
+
+inline std::u16string MoveFold(std::u16string_view text) {
+  std::u16string trimmed;
+  base::TrimWhitespace(std::u16string(text), base::TRIM_ALL, &trimmed);
+  return base::i18n::FoldCase(trimmed);
+}
+
+// Folders whose name holds `query` (as typed, case and accents as the user's
+// locale folds them), or that sit inside a folder whose name does: names that
+// start with it first, then names that hold it, then folders inside a match;
+// shorter paths before longer, then in record order. Empty for no query.
+inline std::vector<MoveMatch> FilterMoveFolders(const std::vector<MoveFolder>& folders, std::u16string_view query,
+                                                std::string_view current = {}) {
+  const std::u16string wanted = MoveFold(query);
+  std::vector<MoveMatch> out;
+  if (wanted.empty()) return out;
+  std::map<std::string, const MoveFolder*> by_id;
+  for (const auto& f : folders) by_id[f.id] = &f;
+  struct Hit { int rank; size_t path_len; size_t order; MoveMatch match; };
+  std::vector<Hit> hits;
+  const auto children = MoveChildrenOf(folders);
+  std::set<std::string> reachable;
+  {
+    std::vector<std::string> stack{""};
+    while (!stack.empty()) {
+      const std::string at = stack.back();
+      stack.pop_back();
+      const auto it = children.find(at);
+      if (it == children.end()) continue;
+      for (const size_t i : it->second)
+        if (reachable.insert(folders[i].id).second) stack.push_back(folders[i].id);
+    }
+  }
+  for (size_t i = 0; i < folders.size(); ++i) {
+    const MoveFolder& folder = folders[i];
+    if (!reachable.contains(folder.id)) continue;
+    const std::u16string name = MoveFold(folder.name);
+    int rank = -1;
+    if (name.starts_with(wanted)) rank = 0;
+    else if (name.find(wanted) != std::u16string::npos) rank = 1;
+    else {
+      std::string at = folder.parent;
+      for (size_t guard = 0; guard <= kMoveMaxDepth && !at.empty() && rank < 0; ++guard) {
+        const auto it = by_id.find(at);
+        if (it == by_id.end()) break;
+        if (MoveFold(it->second->name).find(wanted) != std::u16string::npos) rank = 2;
+        at = it->second->parent;
+      }
+    }
+    if (rank < 0) continue;
+    std::vector<std::u16string> segments = MoveSegments(folders, folder.id);
+    // The folders above it, which tell same-named folders apart.
+    if (!segments.empty()) segments.pop_back();
+    MoveMatch match{folder.id, folder.name, MovePathText(segments), folder.id == current};
+    hits.push_back({rank, match.path.size(), i, std::move(match)});
+  }
+  std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+    if (a.rank != b.rank) return a.rank < b.rank;
+    if (a.path_len != b.path_len) return a.path_len < b.path_len;
+    return a.order < b.order;
+  });
+  for (auto& hit : hits) {
+    if (out.size() >= kMoveMaxMatches) break;
+    out.push_back(std::move(hit.match));
+  }
+  return out;
+}
+
+// The last folders used, newest first, each once, at most kMoveRecentKept.
+inline void PushMoveRecent(std::vector<std::string>& recent, std::string_view folder) {
+  if (folder.empty()) return;
+  std::erase(recent, std::string(folder));
+  recent.insert(recent.begin(), std::string(folder));
+  if (recent.size() > kMoveRecentKept) recent.resize(kMoveRecentKept);
+}
+
+// What the panel lists as Recent for one Space: folders of that Space that
+// still exist, newest first, not the tab's own folder, at most three.
+inline std::vector<std::string> MoveRecentFor(const std::vector<std::string>& recent,
+                                              const std::set<std::string>& live_in_space,
+                                              std::string_view current = {}) {
+  std::vector<std::string> out;
+  for (const auto& id : recent) {
+    if (out.size() >= kMoveRecentShown) break;
+    if (id == current || !live_in_space.contains(id)) continue;
+    if (std::ranges::find(out, id) == out.end()) out.push_back(id);
+  }
+  return out;
+}
+
+}  // namespace crescent

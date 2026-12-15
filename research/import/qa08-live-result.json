@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "qaBundle": "org.crescent.browser.qa.import08",
+  "fullRequestedMilestoneComplete": false,
+  "status": "native tests in progress",
+  "checks": [
+    {
+      "name": "Chrome actual disposable source preview and Profile publication through the isolated parser",
+      "pass": true
+    },
+    {
+      "name": "Native BookmarkModel wrote the Chrome bookmark hierarchy before publication",
+      "pass": true
+    },
+    {
+      "name": "Closed Dia actual test source preview through the isolated parser",
+      "pass": true
+    },
+    {
+      "name": "Per-Profile checkbox selection excludes two temporary sign-in Profiles; native values verified",
+      "pass": true
+    },
+    {
+      "name": "Chrome Profile and native bookmark file survive orderly shutdown",
+      "pass": true
+    }
+  ],
+  "limitations": [
+    "Full acceptance gates remain open; see import-plan.html."
+  ],
+  "regressionFound": {
+    "symptom": "Dia Import selected Profiles action has no screen bounds after the longer review list; activation did not publish a target",
+    "fix": "Flexible scroll-list allocation and larger dialog preferred height",
+    "nativeRetest": "QA09 pending"
+  }
+}

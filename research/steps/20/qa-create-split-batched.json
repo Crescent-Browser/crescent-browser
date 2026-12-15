@@ -1,0 +1,140 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 9,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=28410 pid=79386 size=910x1006 elements=352 snapshot_id=s00002dcb",
+      "line": null,
+      "ms": 280,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [36] AXRadioButton \"Saved starting page\" value=\"1\" selected",
+      "line": 1,
+      "ms": 2198,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 36,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=28410 pid=79386 size=910x1006 elements=356 snapshot_id=s00002dcd",
+      "line": null,
+      "ms": 273,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [45] AXMenuItem \"Add Tab to New Split View\".",
+      "line": 1,
+      "ms": 622,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=28410 pid=79386 size=910x1006 elements=356 snapshot_id=s00002dce",
+      "line": null,
+      "ms": 204,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 10,
+      "detail": "✅ Performed AXPress on [47] AXMenuItem \"Side by Side\".",
+      "line": 1,
+      "ms": 1185,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 11,
+      "detail": "window 28410 of pid 79386",
+      "line": 1,
+      "ms": 108,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 12,
+      "detail": "window_id=28410 pid=79386 size=910x1006 elements=68 snapshot_id=s00002dcf",
+      "line": null,
+      "ms": 149,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 12,
+  "elapsed_ms": 5080,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "app_name": "Crescent Browser",
+    "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001555",
+    "element_count": 68,
+    "elements_complete": false,
+    "invalidated_snapshot_ids": [
+      "s00002dce"
+    ],
+    "pid": 79386,
+    "returned_element_count": 68,
+    "screenshot_frame_valid": true,
+    "screenshot_height": 1006,
+    "screenshot_mime_type": "image/png",
+    "screenshot_scale": 1,
+    "screenshot_width": 910,
+    "snapshot_id": "s00002dcf",
+    "text": "window_id=28410 pid=79386 size=910x1006 elements=68 snapshot_id=s00002dcf\nelement_token for row [N] = s00002dcf:N (row [1] is \"s00002dcf:1\"); this read stops at row [67], so rows past it from a larger read are not in s00002dcf\n\n- [0] AXWindow \"Choose a tab - Right view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - [2] AXButton \"Reload\" [help=\"Stop loading this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [7] AXImage \"Search icon\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"Press tab then enter to ask AI Mode. Press up or down arrow for auto completions. Type to autocomplete..\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXPopUpButton \"Hidden toolbar buttons\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Saved starting page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Saved starting page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXStaticText = \"127.0.0.1:56589\"\n  - [26] AXButton \"Close This View\" [actions=[press]]\n    - [27] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [28] AXWebArea \"Choose a tab\"\n    - [29] AXButton \"Close this view\" [actions=[press]]\n    - [30] AXList\n      - [31] AXStaticText = \"Voyager QA 127.0.0.1 4 mins ago Open Tab\" [actions=[press]]\n      - [32] AXStaticText = \"Navigated page 127.0.0.1 2 hours ago Open Tab\" [actions=[press]]\n      - [33] AXStaticText = \"New Tab newtab 4 hours ago Open Tab\" [actions=[press]]\n  - [34] AXButton \"Close This View\" [actions=[press]]\n    - [35] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [36] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [37] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [38] AXButton \"New Folder\" [actions=[press]]\n    - [39] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [40] AXButton \"Collapse folder: Research\" [actions=[press]]\n      - [41] AXButton \"Folder options: Research\" [actions=[press]]\n      - [42] AXButton \"Collapse folder: Launch Library 🌙\" [actions=[press]]\n      - [43] AXButton \"Folder options: Launch Library 🌙\" [actions=[press]]\n      - [44] AXRadioButton \"Open pin: 🚀 Voyager QA\" [actions=[press]]\n      - [45] AXButton \"Collapse folder: Reading Room\" [actions=[press]]\n      - [46] AXButton \"Folder options: Reading Room\" [actions=[press]]\n    - [47] AXRadioButton \"Saved starting page - Left view\" [actions=[press]]\n      - [48] AXButton \"Close\" [actions=[press]]\n    - [49] AXRadioButton \"Choose a tab - Right view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXButton \"New tab\" [actions=[press]]\n    - [52] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [53] AXButton [actions=[press]]\n  - [54] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [55] AXButton [actions=[press]]",
+    "timeout_ms": 1000,
+    "total_element_count": 68,
+    "tree_format": "markdown",
+    "tree_markdown": "- [0] AXWindow \"Choose a tab - Right view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - [2] AXButton \"Reload\" [help=\"Stop loading this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [7] AXImage \"Search icon\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"Press tab then enter to ask AI Mode. Press up or down arrow for auto completions. Type to autocomplete..\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXPopUpButton \"Hidden toolbar buttons\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Saved starting page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Saved starting page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXStaticText = \"127.0.0.1:56589\"\n  - [26] AXButton \"Close This View\" [actions=[press]]\n    - [27] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [28] AXWebArea \"Choose a tab\"\n    - [29] AXButton \"Close this view\" [actions=[press]]\n    - [30] AXList\n      - [31] AXStaticText = \"Voyager QA 127.0.0.1 4 mins ago Open Tab\" [actions=[press]]\n      - [32] AXStaticText = \"Navigated page 127.0.0.1 2 hours ago Open Tab\" [actions=[press]]\n      - [33] AXStaticText = \"New Tab newtab 4 hours ago Open Tab\" [actions=[press]]\n  - [34] AXButton \"Close This View\" [actions=[press]]\n    - [35] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [36] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [37] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [38] AXButton \"New Folder\" [actions=[press]]\n    - [39] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [40] AXButton \"Collapse folder: Research\" [actions=[press]]\n      - [41] AXButton \"Folder options: Research\" [actions=[press]]\n      - [42] AXButton \"Collapse folder: Launch Library 🌙\" [actions=[press]]\n      - [43] AXButton \"Folder options: Launch Library 🌙\" [actions=[press]]\n      - [44] AXRadioButton \"Open pin: 🚀 Voyager QA\" [actions=[press]]\n      - [45] AXButton \"Collapse folder: Reading Room\" [actions=[press]]\n      - [46] AXButton \"Folder options: Reading Room\" [actions=[press]]\n    - [47] AXRadioButton \"Saved starting page - Left view\" [actions=[press]]\n      - [48] AXButton \"Close\" [actions=[press]]\n    - [49] AXRadioButton \"Choose a tab - Right view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXButton \"New tab\" [actions=[press]]\n    - [52] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [53] AXButton [actions=[press]]\n  - [54] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [55] AXButton [actions=[press]]",
+    "truncated": true,
+    "truncation_hint": "Tree truncated at max_elements=140 (1 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+    "truncation_reason": "node_budget",
+    "window_bounds": {
+      "height": 1006,
+      "width": 910,
+      "x": 22,
+      "y": 52
+    },
+    "window_id": 28410,
+    "window_title": "Choose a tab"
+  }
+}

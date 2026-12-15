@@ -1,0 +1,80 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012f2",
+      "diff_counts": {
+        "added": 4,
+        "changed": 2,
+        "removed": 4
+      },
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002801"
+      ],
+      "pid": 10561,
+      "returned_element_count": 46,
+      "screenshot_file_path": "<repo>/research/steps/06/qa-reopened.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027fe",
+      "since_status": "diff",
+      "snapshot_id": "s00002802",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_diff": "since s000027fe: 4 added, 2 changed, 4 removed. Use element_tokens s00002802:N for + and ~ rows and unchanged rows; - ids are from s000027fe.\n+ [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Navigated page\"\n+ [12] AXHeading \"Navigated page\"\n+ [25] AXRadioButton \"Sleeping notes - Pinned\" [actions=[press]]\n~ [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/away\" [actions=[press]]\n- [0] AXWindow \"Companion tab - Pinned - Crescent\" [actions=[raise]]\n- [9] AXWebArea \"Companion tab\"\n- [11] AXHeading \"Companion tab\"\n- [24] AXRadioButton \"Sleeping notes - Unloaded pin - Pinned\" [actions=[press]]\nreindexed: [2-44] -> [3-45]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26321,
+      "window_title": "Navigated page"
+    },
+    "summary": "changed since s000027fe: 4 added, 2 changed, 4 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"Sleeping notes - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Sleeping notes - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 191
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/away\"",
+          "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/away\"",
+          "ok": true,
+          "waited_ms": 128
+        }
+      ],
+      "index": 0,
+      "message": "✅ Performed AXPress on [24] AXRadioButton \"Sleeping notes - Unloaded pin - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Sleeping notes - Unloaded pin - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

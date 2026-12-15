@@ -1,0 +1,23 @@
+{
+  "time": "2026-11-10T15:32:05.323Z",
+  "tabs": [
+    {
+      "id": 1939674758,
+      "url": "http://127.0.0.1:56845/away",
+      "title": "Navigated page",
+      "pinned": true,
+      "active": false,
+      "discarded": true,
+      "splitViewId": -1
+    },
+    {
+      "id": 1939674759,
+      "url": "http://127.0.0.1:56845/companion",
+      "title": "Companion tab",
+      "pinned": false,
+      "active": true,
+      "discarded": false,
+      "splitViewId": -1
+    }
+  ]
+}

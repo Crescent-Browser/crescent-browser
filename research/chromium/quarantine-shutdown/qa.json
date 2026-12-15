@@ -1,0 +1,50 @@
+{
+  "schema": "crescent-quarantine-shutdown-qa/v1",
+  "date": "2026-11-13",
+  "status": "Exact callback-drop crash reproduced before fix; deterministic and native macOS regression gates pass after fix",
+  "build": "QA58",
+  "package": "build/qa-library58/Crescent Browser.receipt.json",
+  "buildManifestSha256": "27e81e8c811c3aee2631a170067850af1c12db07149416383358d2d08956b48b",
+  "rootCause": {
+    "observed": "The macOS report identifies PID 94069, the earlier QA53 Library test. During BrowserUIThreadScheduler teardown, a discarded reply task destroyed a QuarantineFile Mojo responder while its pipe remained connected.",
+    "reproduction": "The real-Mojo regression drops a queued reply with the receiver still connected. Old callback ownership aborts with the exact same DCHECK and SIGABRT.",
+    "fix": "Retain responders in a request-ID map owned by QuarantineImpl. Worker/reply tasks carry only weak service completions. Close directly owned receiver bindings before discarding responders, ignore late completions after destruction, and return ANNOTATION_FAILED if annotation work cannot be posted."
+  },
+  "security": "The platform quarantine operation is still called. Unit and native download checks verify com.apple.quarantine remains present; rejected work returns failure rather than success. No DCHECK, macOS quarantine or browser security feature was disabled.",
+  "automated": {
+    "before": "red.log: exit -6, exact !connected QuarantineFileCallback DCHECK",
+    "after": "green.log: exit 0",
+    "checks": [
+      "Mac quarantine metadata preserved",
+      "Normal response delivered",
+      "Queued reply discarded while pipe connected",
+      "Receiver closes before queued reply runs",
+      "Three concurrent responses delivered",
+      "Reply post rejected",
+      "Worker post rejected after thread-pool shutdown returns ANNOTATION_FAILED"
+    ],
+    "build": "Full Chrome build passed",
+    "dependencies": "GN header dependency checks pass for quarantine library and test target",
+    "signing": "Strict local ad-hoc verification passed"
+  },
+  "native": {
+    "scope": "Task-owned synthetic Profiles and loopback downloads only",
+    "completedDownloads": "CUA initiated A/B/C downloads. Exact content and real macOS quarantine attributes checked for each. Normal browser exit 0, signal null, no crash markers.",
+    "activeDownloadQuit": "A synthetic transfer had a verified .crdownload file. Native Download is in progress prompt appeared; CUA clicked Quit. Exit 0, signal null, no crash markers; partial file removed.",
+    "additionalRun": "A separate restart/normal-shutdown run also returned exit 0."
+  },
+  "artifacts": [
+    "crash.json",
+    "red.log",
+    "green.log",
+    "native-download-actions.json",
+    "native-metadata.json",
+    "shutdown-results.json",
+    "active-download-quit.png"
+  ],
+  "limits": [
+    "Selected macOS arm64 development tests; no Windows/Linux runtime coverage in this pass.",
+    "macOS origin Spotlight metadata is best effort and logged MDItemCreate failure in the standalone temporary-file fixture; the quarantine extended attribute itself was verified.",
+    "This fixes the reproduced callback lifetime failure; it does not certify complete browser stability or release readiness."
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "description": "The one list of Crescent app icons, in shelf order. Edit this file and masters/<id>.png, then run `node tools/app-icons.mjs sync` (macOS). See README.md.",
+  "icons": [
+    {
+      "id": "prism",
+      "name": "Prism",
+      "meaning": "The original: every colour of the web in one crescent.",
+      "ios": null,
+      "desktopCode": 1,
+      "androidBackground": "#0B0D14",
+      "default": true
+    },
+    {
+      "id": "mono",
+      "name": "Mono",
+      "meaning": "Quiet and silver, for a calm look.",
+      "ios": "IconMono",
+      "desktopCode": 2,
+      "androidBackground": "#14161F"
+    },
+    {
+      "id": "daybreak",
+      "name": "Daybreak",
+      "meaning": "Morning light: every day starts with fresh tabs.",
+      "ios": "IconDaybreak",
+      "desktopCode": 9,
+      "androidBackground": "#060405"
+    },
+    {
+      "id": "world",
+      "name": "World",
+      "meaning": "The whole web, with a crescent of light across it.",
+      "ios": "IconWorld",
+      "desktopCode": 10,
+      "androidBackground": "#060813"
+    },
+    {
+      "id": "orbit",
+      "name": "Orbit",
+      "meaning": "Your computer and your phone, in sync around one set of Spaces.",
+      "ios": "IconOrbit",
+      "desktopCode": 11,
+      "androidBackground": "#231651"
+    },
+    {
+      "id": "aurora",
+      "name": "Aurora",
+      "meaning": "Spaces: a colour and a place for each part of your life.",
+      "ios": "IconAurora",
+      "desktopCode": 12,
+      "androidBackground": "#122C3B"
+    },
+    {
+      "id": "glass",
+      "name": "Glass",
+      "meaning": "Light and quick, the way the modern web should feel.",
+      "ios": "IconGlass",
+      "desktopCode": 13,
+      "androidBackground": "#9C4163"
+    },
+    {
+      "id": "pixel",
+      "name": "Pixel",
+      "meaning": "Open source: every line of Crescent Browser is public.",
+      "ios": "IconPixel",
+      "desktopCode": 14,
+      "androidBackground": "#0D0F17"
+    },
+    {
+      "id": "signature",
+      "name": "Signature",
+      "meaning": "Our name, in the lettering of the desktop's welcome.",
+      "ios": "IconSignature",
+      "desktopCode": 15,
+      "androidBackground": "#2A1753"
+    },
+    {
+      "id": "keycap",
+      "name": "Keycap",
+      "meaning": "The home key under your finger, on a moon you could build yourself.",
+      "ios": "IconKeycap",
+      "desktopCode": 3,
+      "androidBackground": "#EAE4D8"
+    },
+    {
+      "id": "sticker",
+      "name": "Sticker",
+      "meaning": "The sticker you put on your own laptop lid, where everyone at the table can see it.",
+      "ios": "IconSticker",
+      "desktopCode": 4,
+      "androidBackground": "#72777E"
+    },
+    {
+      "id": "keyframe",
+      "name": "Keyframe",
+      "meaning": "The one frame you would keep: a hand-painted moon over a night sky someone painted for it.",
+      "ios": "IconKeyframe",
+      "desktopCode": 5,
+      "androidBackground": "#284278"
+    },
+    {
+      "id": "screentone",
+      "name": "Screentone",
+      "meaning": "Black ink, dot tone and one loud colour, for people who make their own pages.",
+      "ios": "IconScreentone",
+      "desktopCode": 6,
+      "androidBackground": "#F7F3EA"
+    },
+    {
+      "id": "overprint",
+      "name": "Overprint",
+      "meaning": "Your own small-run edition: two inks, one slightly-off pass.",
+      "ios": "IconOverprint",
+      "desktopCode": 7,
+      "androidBackground": "#F5EFE3"
+    },
+    {
+      "id": "tuft",
+      "name": "Tuft",
+      "meaning": "A hand-tufted rug moon, soft and a little uneven because a person made it.",
+      "ios": "IconTuft",
+      "desktopCode": 8,
+      "androidBackground": "#BE4C2C"
+    }
+  ]
+}

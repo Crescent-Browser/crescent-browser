@@ -1,0 +1,8 @@
+{
+  "pass": false,
+  "date": "2026-12-01T19:44:51.666Z",
+  "checks": [],
+  "details": {},
+  "error": "AssertionError [ERR_ASSERTION]: the update check named components that are not kept: bjbcblmdcnggnibecjikpoljcgkbgphl WASM TTS Engine, ceofaddefefcbblgcgnibnonglccbfja Optimization Guide On DeviceModels Manifest, gcmjkmgdlgnkkcocmoeiminaijmmjnii Subresource Filter Rules, ggkkehgbnfjpeggfpleeakpidbkibbmn Crowd Deny, hajigopbbjhghbfimgkfmpenfkclmohk Amount Extraction Heuristic Regexes, kpfeefaldebcckpkaeelpiecbjfpbmle Optimization Guide Geolocation Permission Predictions, lmelglejhemejginpboagddgdfbepgmp Optimization Hints, ninodabcejpeglfjbkhdplaoglpcbffj Actor Safety Lists, obedbbhbpmojnkanicioggnmelmoomoc OnDeviceHeadSuggest, pficcddpglkpaaihklmahepgjmefdnom Captcha Providers\n+ actual - expected\n\n+ [\n+   'bjbcblmdcnggnibecjikpoljcgkbgphl',\n+   'ceofaddefefcbblgcgnibnonglccbfja',\n+   'gcmjkmgdlgnkkcocmoeiminaijmmjnii',\n+   'ggkkehgbnfjpeggfpleeakpidbkibbmn',\n+   'hajigopbbjhghbfimgkfmpenfkclmohk',\n+   'kpfeefaldebcckpkaeelpiecbjfpbmle',\n+   'lmelglejhemejginpboagddgdfbepgmp',\n+   'ninodabcejpeglfjbkhdplaoglpcbffj',\n+   'obedbbhbpmojnkanicioggnmelmoomoc',\n+   'pficcddpglkpaaihklmahepgjmefdnom'\n+ ]\n- []\n\n    at file://<path>\n    at file://<path>",
+  "browser": "test copy before step 6 (the step 2 build)"
+}

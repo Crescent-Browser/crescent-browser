@@ -1,0 +1,176 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Synthetic checks of what the start after an unclean exit restores (crash_recovery.h): pins only, not twice.
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "base/at_exit.h"
+#include "base/check.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/time/time.h"
+#include "crescent/crash_recovery.h"
+
+namespace {
+
+using crescent::PresentPins;
+using crescent::RecoveryMode;
+using crescent::RecoveryTab;
+
+RecoveryTab Make(bool pinned, const std::string& identity, const std::string& url, const std::string& space, int split) {
+  RecoveryTab tab;
+  tab.pinned = pinned;
+  tab.identity = identity;
+  tab.url = url;
+  tab.space_id = space;
+  tab.split = split;
+  return tab;
+}
+RecoveryTab Pin(const std::string& identity, const std::string& url, const std::string& space = "space-a", int split = -1) {
+  return Make(true, identity, url, space, split);
+}
+RecoveryTab Today(const std::string& url, int split = -1) { return Make(false, "", url, "space-a", split); }
+
+void TestPinsOnlyAndPresent() {
+  const std::vector<RecoveryTab> tabs = {Pin("id-1", "https://one.example/"), Today("https://today.example/"),
+                                         Pin("", "https://old.example/"), Today("https://other.example/")};
+  // Pins-only: the pins, the Today tabs left for the bubble.
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kPinsOnly, PresentPins()) == std::vector<bool>({true, false, true, false}));
+  // The bubble's Restore with nothing there: everything.
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, PresentPins()) == std::vector<bool>({true, true, true, true}));
+  // A pin with identity is skipped when its identity is there (whatever its address has become).
+  PresentPins present;
+  present.Add("id-1", "https://moved.example/", "space-a");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, present) == std::vector<bool>({false, true, true, true}));
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kPinsOnly, present) == std::vector<bool>({false, false, true, false}));
+  // A pin with identity is not matched by address alone.
+  PresentPins by_address;
+  by_address.Add("", "https://one.example/", "space-a");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, by_address)[0]);
+  // A pin without identity is matched by saved address and Space; another Space is another pin.
+  PresentPins old_pin;
+  old_pin.Add("id-new", "https://old.example/", "space-a");
+  CHECK(!crescent::TabsToRestore(tabs, RecoveryMode::kAll, old_pin)[2]);
+  PresentPins other_space;
+  other_space.Add("id-new", "https://old.example/", "space-b");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, other_space)[2]);
+  // A Today tab is never matched against pins, even at the address of one.
+  PresentPins same_address;
+  same_address.Add("id-2", "https://today.example/", "space-a");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, same_address)[1]);
+  // A pin with neither identity nor address is kept (nothing to match it by).
+  CHECK(crescent::TabsToRestore({Pin("", "")}, RecoveryMode::kAll, old_pin)[0]);
+}
+
+void TestSplits() {
+  // A pinned split view (two panes) beside a pin and a Today split view.
+  const std::vector<RecoveryTab> tabs = {Pin("a", "https://a.example/", "space-a", 0), Pin("b", "https://b.example/", "space-a", 0),
+                                         Pin("c", "https://c.example/"), Today("https://t1.example/", 1), Today("https://t2.example/", 1)};
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kPinsOnly, PresentPins()) == std::vector<bool>({true, true, true, false, false}));
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, PresentPins()) == std::vector<bool>({true, true, true, true, true}));
+  // One pane there: both are skipped (it is there as a whole), in either mode.
+  PresentPins one_pane;
+  one_pane.Add("b", "https://b.example/", "space-a");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, one_pane) == std::vector<bool>({false, false, true, true, true}));
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kPinsOnly, one_pane) == std::vector<bool>({false, false, true, false, false}));
+  // A split view with one pinned pane is a pinned one: kept whole in pins-only mode.
+  const std::vector<RecoveryTab> mixed = {Pin("a", "https://a.example/", "space-a", 0), Today("https://t.example/", 0)};
+  CHECK(crescent::TabsToRestore(mixed, RecoveryMode::kPinsOnly, PresentPins()) == std::vector<bool>({true, true}));
+  PresentPins pinned_pane;
+  pinned_pane.Add("a", "", "space-a");
+  CHECK(crescent::TabsToRestore(mixed, RecoveryMode::kAll, pinned_pane) == std::vector<bool>({false, false}));
+}
+
+void TestSelectedTab() {
+  const std::vector<bool> keep = {true, false, true, false, true};
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 0), 0);
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 2), 1);   // kept: its own place
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 1), 1);   // dropped: the next kept one
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 3), 2);
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 9), 2);   // out of range: the last
+  CHECK_EQ(crescent::SelectedAfterTrim({false, false}, 1), 0);
+}
+
+void TestGuardLifecycle() {
+  crescent::CrashPinsGuard guard;
+  const std::string first = "/profiles/Default", second = "/profiles/Profile 2";
+  CHECK(!guard.Active(first));
+  guard.Begin(first);
+  guard.Begin(first);  // idempotent
+  CHECK(guard.Active(first));
+  CHECK(!guard.Active(second));  // per Profile
+  guard.Begin(second);
+  guard.End(first);  // finished
+  CHECK(!guard.Active(first));
+  CHECK(guard.Active(second));
+  guard.End(second);  // failed or finished: the same
+  guard.End(second);
+  CHECK(!guard.Active(second));
+  // The process-wide guard is the one sync reads.
+  CHECK(!crescent::CrashPinsRestoreActive(first));
+  crescent::CrashPins().Begin(first);
+  CHECK(crescent::CrashPinsRestoreActive(first));
+  crescent::CrashPins().End(first);
+  CHECK(!crescent::CrashPinsRestoreActive(first));
+  // Only an unclean exit, in a Profile that keeps a session, restores by itself.
+  CHECK(crescent::RestoresPinsAtCrashedStart(true, false));
+  CHECK(!crescent::RestoresPinsAtCrashedStart(false, false));
+  CHECK(!crescent::RestoresPinsAtCrashedStart(true, true));
+}
+
+void TestWindowMap() {
+  crescent::RestoredWindows windows;
+  const std::string profile = "/profiles/Default";
+  CHECK(!windows.Find(profile, 7));
+  windows.Note(profile, 7, 101);
+  windows.Note(profile, 9, 103);
+  CHECK_EQ(*windows.Find(profile, 7), 101);
+  CHECK(!windows.Find("/profiles/Other", 7));
+  CHECK(windows.Claimed(profile, 103));
+  CHECK(!windows.Claimed(profile, 102));
+  windows.Clear(profile);
+  CHECK(!windows.Find(profile, 7));
+  CHECK(!windows.Claimed(profile, 101));
+}
+
+void TestBackUp() {
+  base::ScopedTempDir dir;
+  CHECK(dir.CreateUniqueTempDir());
+  const base::FilePath profile = dir.GetPath();
+  const base::FilePath sessions(FILE_PATH_LITERAL("Sessions"));
+  CHECK(base::CreateDirectory(profile.Append(sessions)));
+  // Nothing to copy: no copy.
+  CHECK(crescent::BackUpLastSession(profile, sessions, {sessions}, base::Time::FromMillisecondsSinceUnixEpoch(1000), 2).empty());
+  CHECK(base::WriteFile(profile.Append(sessions).AppendASCII("Session_13"), "session"));
+  CHECK(base::WriteFile(profile.Append(sessions).AppendASCII("Tabs_13"), "tabs"));
+  const base::FilePath first = crescent::BackUpLastSession(profile, sessions, {sessions}, base::Time::FromMillisecondsSinceUnixEpoch(1700000000001), 2);
+  CHECK(!first.empty());
+  std::string text;
+  CHECK(base::ReadFileToString(first.Append(sessions).AppendASCII("Session_13"), &text));
+  CHECK_EQ(text, "session");
+  CHECK(base::ReadFileToString(first.Append(sessions).AppendASCII("Tabs_13"), &text));
+  CHECK_EQ(text, "tabs");
+  // The copy folder is not scanned as session files by a later copy (only files are), and the newest two stay.
+  const base::FilePath second = crescent::BackUpLastSession(profile, sessions, {sessions}, base::Time::FromMillisecondsSinceUnixEpoch(1700000000002), 2);
+  const base::FilePath third = crescent::BackUpLastSession(profile, sessions, {sessions}, base::Time::FromMillisecondsSinceUnixEpoch(1700000000003), 2);
+  CHECK(!base::PathExists(first));
+  CHECK(base::PathExists(second));
+  CHECK(base::PathExists(third));
+  // The original files are untouched.
+  CHECK(base::PathExists(profile.Append(sessions).AppendASCII("Session_13")));
+}
+
+}  // namespace
+
+int main() {
+  base::AtExitManager at_exit;
+  TestPinsOnlyAndPresent();
+  TestSplits();
+  TestSelectedTab();
+  TestGuardLifecycle();
+  TestWindowMap();
+  TestBackUp();
+  std::cout << "crash_recovery_smoke: ok\n";
+  return 0;
+}

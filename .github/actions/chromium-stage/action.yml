@@ -1,0 +1,144 @@
+name: Chromium build stage
+description: >-
+  One stage of a release build (tools/release/ci_build.py explains the chain): check out the pinned Chromium, restore the
+  output folder the previous stage left, run Ninja within the time budget, then pass on the output folder or, when the
+  build is done, the product.
+inputs:
+  platform:
+    description: macos, windows or linux
+    required: true
+  stage:
+    description: This stage's number
+    required: true
+  previous:
+    description: The previous stage's number (empty for the first stage)
+    default: ''
+  release:
+    description: "'true' for a release build (the production identity), else a test build"
+    default: 'false'
+  version:
+    description: The release version, MAJOR.MINOR.PATCH (release builds only)
+    default: ''
+  last:
+    description: "'true' on the last stage: fail when the build is not done by the end of it"
+    default: 'false'
+  budget-minutes:
+    description: Minutes from the start of this stage until Ninja is stopped; the rest of the job's six hours archives and uploads
+    default: '285'
+  need-gib:
+    description: Free disk the runner must have, in GiB, after making room
+    default: '60'
+  xcode:
+    description: "macOS, from the second stage on: the previous stage's `xcode` output"
+    default: ''
+outputs:
+  done:
+    description: "'true' when this stage finished the build"
+    value: ${{ steps.build.outputs.done }}
+  xcode:
+    description: macOS, the Xcode this stage built with, which every later stage must use (empty elsewhere)
+    value: ${{ steps.room.outputs.xcode }}
+runs:
+  using: composite
+  steps:
+    - name: Start the clock
+      shell: bash
+      run: echo "CRESCENT_STAGE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.12'
+    - name: Make room on the runner
+      id: room
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        NEED_GIB: ${{ inputs.need-gib }}
+        XCODE: ${{ inputs.xcode }}
+      run: python tools/release/ci_build.py free-disk --platform "$PLATFORM" --need-gib "$NEED_GIB" --xcode "$XCODE"
+    - name: Check out the pinned Chromium
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: python tools/release/ci_build.py checkout --platform "$PLATFORM"
+    - name: Fetch the previous stage's output folder
+      if: inputs.previous != ''
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: chromium-state-${{ inputs.platform }}-${{ inputs.previous }}
+        path: .cache/stage-state
+    - name: Restore it
+      if: inputs.previous != ''
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        PREVIOUS: ${{ inputs.previous }}
+        RELEASE: ${{ inputs.release }}
+      run: |
+        flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
+        python tools/release/ci_build.py unpack-state --platform "$PLATFORM" "${flags[@]}" --stage "$PREVIOUS" \
+          --file .cache/stage-state/chromium-state.tar
+    - name: Add Crescent's files and patches, and configure
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        RELEASE: ${{ inputs.release }}
+      run: |
+        flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
+        python tools/release/ci_build.py prepare --platform "$PLATFORM" "${flags[@]}"
+    - name: Build
+      id: build
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        BUDGET: ${{ inputs.budget-minutes }}
+        LAST: ${{ inputs.last }}
+      run: |
+        flags=(); [[ "$LAST" == true ]] && flags=(--last)
+        python tools/release/ci_build.py build --platform "$PLATFORM" "${flags[@]}" \
+          --stop-at "$(( CRESCENT_STAGE_STARTED + BUDGET * 60 ))"
+    - name: Archive the output folder for the next stage
+      if: steps.build.outputs.done == 'false'
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        STAGE: ${{ inputs.stage }}
+        RELEASE: ${{ inputs.release }}
+      run: |
+        flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
+        python tools/release/ci_build.py pack-state --platform "$PLATFORM" "${flags[@]}" --stage "$STAGE" \
+          --file .cache/stage-state/chromium-state.tar
+    - name: Upload the output folder
+      if: steps.build.outputs.done == 'false'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: chromium-state-${{ inputs.platform }}-${{ inputs.stage }}
+        # Under .cache, which upload-artifact skips as hidden unless told otherwise.
+        include-hidden-files: true
+        path: .cache/stage-state/chromium-state.tar
+        # Long enough to re-run a failed stage the next day or two; the archives are large.
+        retention-days: 3
+        compression-level: 1
+        if-no-files-found: error
+        overwrite: true
+    - name: Collect the product
+      if: steps.build.outputs.done == 'true'
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        RELEASE: ${{ inputs.release }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
+        [[ -n "$VERSION" ]] && flags+=(--version "$VERSION")
+        python tools/release/ci_build.py product --platform "$PLATFORM" "${flags[@]}" --out-dir .cache/product
+    - name: Upload the product
+      if: steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: chromium-build-${{ inputs.platform }}
+        # Under .cache, which upload-artifact skips as hidden unless told otherwise.
+        include-hidden-files: true
+        path: .cache/product
+        retention-days: 7
+        if-no-files-found: error
+        overwrite: true

@@ -1,0 +1,18 @@
+{
+  "pass": true,
+  "date": "2026-11-12T03:57:56.267Z",
+  "checks": [
+    "EMPTY_SHORTCUT_PAGE_VISIBLE_PASS",
+    "REAL_MV3_COMMAND_DISPLAY_AND_UPDATE_PASS",
+    "NARROW_EXTENSION_EDITOR_LAYOUT_AND_CRESCENT_SCOPE_PASS",
+    "EXTENSION_BINDING_FULL_RESTART_WITH_FIXTURE_RELOAD_PASS",
+    "EXTENSION_COMMAND_PROFILE_ISOLATION_PASS"
+  ],
+  "fixture": {
+    "root": "<tmp>/crescent-extension-shortcuts-AxWZNK",
+    "data": "<tmp>/crescent-extension-shortcuts-AxWZNK/profile",
+    "extension": "<tmp>/crescent-extension-shortcuts-AxWZNK/extension",
+    "app": "<repo>/build/qa-settings-next-32/Crescent Browser.app/Contents/MacOS/Crescent Browser"
+  },
+  "scope": "Synthetic headless macOS Profiles and mock keychain. The CLI-loaded fixture is reloaded for restart checks; store/unpacked-install persistence is not certified. Native Settings menu routing is tested separately with Cua."
+}

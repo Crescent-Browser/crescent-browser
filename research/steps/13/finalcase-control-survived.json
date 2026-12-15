@@ -1,0 +1,31 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000136c",
+  "element_count": 299,
+  "elements_complete": false,
+  "filtered_element_count": 13,
+  "invalidated_snapshot_ids": [
+    "s00002963"
+  ],
+  "pid": 1545,
+  "returned_element_count": 13,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s0000296e",
+  "timeout_ms": 1000,
+  "total_element_count": 299,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"Companion tab - Crescent - Your Chromium\" [actions=[raise]]\n    - [7] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n  - [12] AXWebArea \"Companion tab\"\n    - [14] AXHeading \"Companion tab\"\n    - [27] AXRadioButton \"Companion tab\" [actions=[press]]\n- [34] AXMenuBar [actions=[cancel]]\n  - [204] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n    - [205] AXMenu [actions=[cancel]]\n      - [207] AXMenuItem \"Companion tab\" [id=openHistoryMenuItem: actions=[cancel,press,pick]]\n      - [225] AXMenuItem \"Companion tab\" [id=openHistoryMenuItem: actions=[cancel,press,pick]]\n  - [256] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n    - [257] AXMenu [actions=[cancel]]\n      - [293] AXMenuItem \"Companion tab\" [id=makeKeyAndOrderFront: actions=[cancel,press,pick]]\n",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 26864,
+  "window_title": "Companion tab"
+}

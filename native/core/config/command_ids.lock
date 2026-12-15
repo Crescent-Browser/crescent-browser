@@ -1,0 +1,130 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# Every command id Crescent has released, with what it runs: the browser command as command_registry_table.h writes it, or the action's name.
+# APPEND ONLY. People write these ids in their own files: never edit, reorder or delete a line. Add a new command's line at the end.
+# crescent_config_command_registry (ctest) fails when a line here no longer matches the table, or a command of the table is not listed.
+command_bar.open kCommandBarCommand
+command_bar.open_current_url kCommandBarCurrentURLCommand
+tab.new IDC_NEW_TAB
+tab.archive IDC_CLOSE_TAB
+tab.reopen_closed IDC_RESTORE_TAB
+tab.toggle_pin IDC_WINDOW_PIN_TAB
+tab.toggle_favorite kToggleFavoriteCommand
+tab.duplicate IDC_DUPLICATE_TAB
+today.clear kClearTodayCommand
+document.new kNewDocumentCommand
+tab.next IDC_SELECT_NEXT_TAB
+tab.previous IDC_SELECT_PREVIOUS_TAB
+tab.cycle_next IDC_CYCLE_TO_NEXT_TAB
+tab.cycle_previous IDC_CYCLE_TO_PREV_TAB
+tab.move_next IDC_MOVE_TAB_NEXT
+tab.move_previous IDC_MOVE_TAB_PREVIOUS
+tab.select_1 IDC_SELECT_TAB_0
+tab.select_2 IDC_SELECT_TAB_1
+tab.select_3 IDC_SELECT_TAB_2
+tab.select_4 IDC_SELECT_TAB_3
+tab.select_5 IDC_SELECT_TAB_4
+tab.select_6 IDC_SELECT_TAB_5
+tab.select_7 IDC_SELECT_TAB_6
+tab.select_8 IDC_SELECT_TAB_7
+tab.select_last IDC_SELECT_LAST_TAB
+tab.search IDC_TAB_SEARCH
+tab_group.create IDC_CREATE_NEW_TAB_GROUP
+tab_group.new_tab IDC_ADD_NEW_TAB_TO_GROUP
+tab_group.close IDC_CLOSE_TAB_GROUP
+tab_group.next IDC_FOCUS_NEXT_TAB_GROUP
+tab_group.previous IDC_FOCUS_PREV_TAB_GROUP
+space.create kCreateSpaceCommand
+space.rename kRenameSpaceCommand
+space.next kNextSpaceCommand
+space.previous kPreviousSpaceCommand
+space.select_1 kGoToSpaceFirstCommand + 0
+space.select_2 kGoToSpaceFirstCommand + 1
+space.select_3 kGoToSpaceFirstCommand + 2
+space.select_4 kGoToSpaceFirstCommand + 3
+space.select_5 kGoToSpaceFirstCommand + 4
+space.select_6 kGoToSpaceFirstCommand + 5
+space.select_7 kGoToSpaceFirstCommand + 6
+space.select_8 kGoToSpaceFirstCommand + 7
+space.select_9 kGoToSpaceFirstCommand + 8
+split.create IDC_NEW_SPLIT_TAB
+split.add_right kSplitRightCommandBarCommand
+split.add_left add_left_split
+split.close_pane kCloseSplitPaneCommand
+split.next_pane kNextSplitPaneCommand
+split.previous_pane kPreviousSplitPaneCommand
+split.focus_pane_1 kFocusSplitPaneFirstCommand + 0
+split.focus_pane_2 kFocusSplitPaneFirstCommand + 1
+split.focus_pane_3 kFocusSplitPaneFirstCommand + 2
+split.focus_pane_4 kFocusSplitPaneFirstCommand + 3
+split.separate kSeparateSplitCommand
+sidebar.toggle kToggleSidebarCommand
+sidebar.toggle_collapse IDC_TOGGLE_VERTICAL_TABS_COLLAPSE
+folder.collapse_all kCollapseAllFoldersCommand
+folder.expand_all kExpandAllFoldersCommand
+window.new IDC_NEW_WINDOW
+window.new_private IDC_NEW_INCOGNITO_WINDOW
+window.new_blank kBlankWindowCommand
+window.close IDC_CLOSE_WINDOW
+window.minimize IDC_MINIMIZE_WINDOW
+window.toggle_fullscreen IDC_FULLSCREEN
+window.toggle_fullscreen_toolbar IDC_TOGGLE_FULLSCREEN_TOOLBAR
+page.back IDC_BACK
+page.forward IDC_FORWARD
+page.reload IDC_RELOAD
+page.reload_bypassing_cache IDC_RELOAD_BYPASSING_CACHE
+page.stop IDC_STOP
+page.go_home IDC_HOME
+address_bar.focus IDC_FOCUS_LOCATION
+address_bar.search IDC_FOCUS_SEARCH
+file.open IDC_OPEN_FILE
+page.find IDC_FIND
+page.find_next IDC_FIND_NEXT
+page.find_previous IDC_FIND_PREVIOUS
+page.print IDC_PRINT
+page.print_system_dialog IDC_BASIC_PRINT
+page.save_as IDC_SAVE_PAGE
+zoom.in IDC_ZOOM_PLUS
+zoom.out IDC_ZOOM_MINUS
+zoom.reset IDC_ZOOM_NORMAL
+reading_mode.show IDC_SHOW_READING_MODE_KEYBOARD
+caret_browsing.toggle IDC_CARET_BROWSING_TOGGLE
+site.toggle_blocking kToggleSiteBlockingCommand
+url.copy_clean kCopyCleanURLCommand
+url.copy_markdown kCopyMarkdownLinkCommand
+url.copy_quote kCopyQuoteCommand
+url.email IDC_EMAIL_PAGE_LOCATION
+capture.select_area IDC_SHARING_HUB_SCREENSHOT
+capture.copy_full_page kCopyFullPageCaptureCommand
+capture.save_portrait kCapturePortraitCommand
+snapshot.take kTakeSnapshotCommand
+snapshot.open_live_page kOpenLivePageCommand
+archive.show kViewArchiveCommand
+snoozed.show kViewAllSnoozedCommand
+downloads.open IDC_SHOW_DOWNLOADS
+history.open IDC_SHOW_HISTORY
+bookmarks.open_manager IDC_SHOW_BOOKMARK_MANAGER
+bookmarks_bar.toggle IDC_SHOW_BOOKMARK_BAR
+bookmarks.add_all_tabs IDC_BOOKMARK_ALL_TABS
+devtools.open IDC_DEV_TOOLS
+devtools.toggle IDC_DEV_TOOLS_TOGGLE
+devtools.open_console IDC_DEV_TOOLS_CONSOLE
+devtools.inspect IDC_DEV_TOOLS_INSPECT
+page.view_source IDC_VIEW_SOURCE
+window.focus_next_region IDC_FOCUS_NEXT_PANE
+window.focus_previous_region IDC_FOCUS_PREVIOUS_PANE
+page.focus IDC_FOCUS_WEB_CONTENTS_PANE
+toolbar.focus IDC_FOCUS_TOOLBAR
+bookmarks_bar.focus IDC_FOCUS_BOOKMARKS
+menu_bar.focus IDC_FOCUS_MENU_BAR
+popup.focus IDC_FOCUS_INACTIVE_POPUP_FOR_ACCESSIBILITY
+app.show_menu IDC_SHOW_APP_MENU
+app.quit IDC_EXIT
+browsing_data.clear IDC_CLEAR_BROWSING_DATA
+settings.open IDC_OPTIONS
+extensions.open IDC_MANAGE_EXTENSIONS
+profile.show_menu IDC_SHOW_AVATAR_MENU
+help.open IDC_HELP_PAGE_VIA_KEYBOARD
+task_manager.open IDC_TASK_MANAGER_SHORTCUT
+welcome.open welcome
+guide.open getting_started
+bookmarks.add_tab IDC_BOOKMARK_THIS_TAB

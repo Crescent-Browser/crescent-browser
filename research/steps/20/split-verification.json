@@ -1,0 +1,39 @@
+{
+  "pass": true,
+  "pageOrder": [
+    "http://127.0.0.1:56589/companion",
+    "http://127.0.0.1:56589/saved"
+  ],
+  "pairedAfterRestart": true,
+  "defaultDividerGeometryPreserved": true,
+  "geometry": [
+    {
+      "window": {
+        "height": 1006.0,
+        "width": 950.0,
+        "x": 808.0,
+        "y": 52.0
+      },
+      "divider": {
+        "h": 24,
+        "w": 4,
+        "x": 593,
+        "y": 510
+      }
+    },
+    {
+      "window": {
+        "height": 1006.0,
+        "width": 950.0,
+        "x": 808.0,
+        "y": 52.0
+      },
+      "divider": {
+        "h": 24,
+        "w": 4,
+        "x": 593,
+        "y": 510
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Many elements</title></head><body>
+<h1>A page of a hundred thousand elements</h1>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<div id="list"></div>
+<script>
+  const list = document.getElementById('list');
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < 100000; i++) { const d = document.createElement('div'); d.className = 'row'; d.textContent = 'Row ' + i + ' of the list'; frag.appendChild(d); }
+  list.appendChild(frag);
+</script>
+</body></html>

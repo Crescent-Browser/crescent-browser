@@ -1,0 +1,125 @@
+{
+  "executed": 6,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 37,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027a3"
+      ],
+      "pid": 95739,
+      "returned_element_count": 37,
+      "since": "s0000279d",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s000027a4",
+      "timeout_ms": 1000,
+      "total_element_count": 37,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Settings - On startup - Pinned - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXPopUpButton \"Crescent\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"chrome://settings/onStartup\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"You\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [10] AXWebArea \"Settings - On startup\"\n    - [11] AXButton \"Main menu\" [help=\"Main menu\" actions=[press]]\n    - [12] AXHeading \"Settings\"\n    - [14] AXButton \"Search settings\" [actions=[press]]\n    - [15] AXHeading \"On startup\"\n    - [17] AXRadioGroup \"On startup\" [actions=[press]]\n      - [18] AXRadioButton \"Open the New Tab page\"\n      - [19] AXStaticText = \"Open the New Tab page\"\n      - [20] AXRadioButton \"Continue where you left off\"\n      - [21] AXStaticText = \"Continue where you left off\"\n      - [22] AXRadioButton \"Open a specific page or set of pages\"\n      - [23] AXStaticText = \"Open a specific page or set of pages\"\n    - [24] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [27] AXRadioButton \"Launch notes - Pinned\" [actions=[press]]\n    - [28] AXRadioButton \"Settings - On startup - Pinned\" [actions=[press]]\n    - [29] AXRadioButton \"Companion tab\" [actions=[press]]\n    - [30] AXButton \"New tab\" [actions=[press]]\n    - [31] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [32] AXHeading \"Choose Pin Emoji\"\n  - [33] AXStaticText = \"Enter one emoji. Leave blank to use the site icon.\"\n  - [34] AXStaticText = \"Emoji\"\n  - [35] AXTextField \"Pinned tab emoji\" [actions=[press]]\n  - [36] AXButton \"Cancel\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 115 node(s) (7 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=115 (7 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26175,
+      "window_title": "Settings - On startup"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [28] AXRadioButton \"Settings - On startup - Pinned\" at element center (142, 159) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[28] AXRadioButton \"Settings - On startup - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [45] AXMenuItem \"Unpin\".",
+      "ok": true,
+      "target": {
+        "element": "[45] AXMenuItem \"Unpin\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "Right-clicked [29] AXRadioButton \"Settings - On startup\" at element center (142, 162) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[29] AXRadioButton \"Settings - On startup\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 3,
+      "message": "✅ Performed AXPress on [46] AXMenuItem \"Pin\".",
+      "ok": true,
+      "target": {
+        "element": "[46] AXMenuItem \"Pin\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 4,
+      "message": "Right-clicked [28] AXRadioButton \"Settings - On startup - Pinned\" at element center (142, 159) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[28] AXRadioButton \"Settings - On startup - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 5,
+      "message": "✅ Performed AXPress on [48] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[48] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 6
+}

@@ -1,0 +1,819 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/phone_sync_collect.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string_view>
+
+#include "base/hash/hash.h"
+#include "base/hash/sha1.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/uuid.h"
+#include "build/build_config.h"
+#include "base/values.h"
+#include "crescent/onboarding.h"
+#include "crescent/workspace_registry.h"
+#include "crescent/sidebar_outline.h"
+
+namespace crescent::phone_sync {
+namespace {
+
+using crescent::sync::PublishNode;
+
+bool Blank(const std::string& s) { return BlankName(s); }
+
+PublishNode Group(const std::string& id, const char* type, const std::string& parent, const std::string& name, const std::string& icon) {
+  PublishNode node;
+  node.id = id;
+  node.type = type;
+  node.parent = parent;
+  node.name = name;
+  node.icon = icon;
+  return node;
+}
+
+// Whether `title` is only the address shown as a title: a page that has not loaded has no title of its own, and the browser then shows its address without the scheme (and without a
+// trailing slash). That is not a title, and must not replace a real one.
+bool LooksLikeTheAddress(const std::string& title, const std::string& url) {
+  auto plain = [](std::string text) {
+    for (const char* scheme : {"https://", "http://"}) {
+      if (text.rfind(scheme, 0) == 0) {
+        text = text.substr(std::string(scheme).size());
+        break;
+      }
+    }
+    if (text.rfind("www.", 0) == 0) text = text.substr(4);
+    while (!text.empty() && text.back() == '/') text.pop_back();
+    return text;
+  };
+  return !title.empty() && plain(title) == plain(url);
+}
+
+// What is under one parent: indexes into the Profile's folders and pins, each in its own order.
+struct Under {
+  std::vector<size_t> folders, pins;
+};
+
+}  // namespace
+
+void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile) {
+  const base::ListValue* nodes = library.FindList("nodes");
+  if (!nodes) {
+    return;
+  }
+  std::set<std::string> brought;
+  for (const base::Value& value : *nodes) {
+    const base::DictValue* node = value.GetIfDict();
+    if (!node) {
+      continue;
+    }
+    const std::string* id = node->FindString("id");
+    const std::string* kind = node->FindString("kind");
+    // What the import brought it as, which is not what it is now once the person has pinned or unpinned it.
+    const std::string* category = node->FindString("imported_category");
+    if (!category) {
+      category = node->FindString("category");
+    }
+    if (id && kind && *kind == "tab" && category && (*category == "saved" || *category == "favorite")) {
+      brought.insert(*id);
+    }
+  }
+  for (CollectedPin& pin : profile->pins) {
+    pin.imported = brought.contains(pin.identity);
+  }
+}
+
+std::string MadeUpHomeId(const std::string& profile_id) {
+  return "home-" + profile_id;
+}
+
+NodeIds::NodeIds() = default;
+NodeIds::NodeIds(const NodeIds&) = default;
+NodeIds::NodeIds(NodeIds&&) = default;
+NodeIds& NodeIds::operator=(const NodeIds&) = default;
+NodeIds& NodeIds::operator=(NodeIds&&) = default;
+NodeIds::~NodeIds() = default;
+
+NodeIds NodeIds::Parse(const std::string& text) {
+  NodeIds out;
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  const base::DictValue* ids = parsed && parsed->FindInt("v") == 1 ? parsed->FindDict("ids") : nullptr;
+  if (!ids) {
+    return out;
+  }
+  for (const auto [key, hub_id] : *ids) {
+    if (hub_id.is_string() && !hub_id.GetString().empty() && hub_id.GetString() != key) {
+      out.Bind(key, hub_id.GetString());
+    }
+  }
+  return out;
+}
+
+std::optional<NodeIds> NodeIds::Read(const std::string& text) {
+  if (text.empty()) {
+    return NodeIds();
+  }
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  const base::DictValue* ids = parsed && parsed->FindInt("v") == 1 ? parsed->FindDict("ids") : nullptr;
+  if (!ids) {
+    return std::nullopt;
+  }
+  for (const auto [key, hub_id] : *ids) {
+    if (!hub_id.is_string() || hub_id.GetString().empty()) {
+      return std::nullopt;
+    }
+  }
+  return Parse(text);
+}
+
+std::string NodeIds::Serialize() const {
+  base::DictValue ids;
+  for (const auto& [key, hub_id] : hub_of_) {
+    ids.Set(key, hub_id);
+  }
+  return base::WriteJson(base::DictValue().Set("v", 1).Set("ids", std::move(ids))).value_or(std::string());
+}
+
+void NodeIds::Bind(const std::string& key, const std::string& hub_id) {
+  if (const auto now = hub_of_.find(key); now != hub_of_.end() && now->second == hub_id) {
+    return;  // already so: nothing is added, the text is not kept again
+  }
+  if (const auto old = key_of_.find(hub_id); old != key_of_.end()) {
+    hub_of_.erase(old->second);  // one Hub id, one node
+  }
+  if (const auto old = hub_of_.find(key); old != hub_of_.end()) {
+    key_of_.erase(old->second);
+  }
+  hub_of_[key] = hub_id;
+  key_of_[hub_id] = key;
+  ++revision_;
+}
+
+void NodeIds::Keep(const std::string& profile, const std::string& raw, const std::string& hub_id) {
+  const std::string key = profile + "_" + raw;
+  if (key == hub_id) {
+    // The id the browser would make is the Hub's: no entry is needed, and any the key had is let go. One Hub id, one node: whichever other node was bound to it lets go too (a Space that went
+    // to another Profile and is back: the id it has there is this one again, and the other Profile's binding is not a node of its any more).
+    if (const auto other = key_of_.find(hub_id); other != key_of_.end()) {
+      hub_of_.erase(other->second);
+      key_of_.erase(other);
+      ++revision_;
+    }
+    if (const auto old = hub_of_.find(key); old != hub_of_.end()) {
+      key_of_.erase(old->second);
+      hub_of_.erase(old);
+      ++revision_;
+    }
+    return;
+  }
+  Bind(key, hub_id);
+}
+
+bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids) {
+  if (moved.from_profile.empty() || moved.to_profile.empty() || moved.from_profile == moved.to_profile) {
+    return false;
+  }
+  const std::string made_up = MadeUpHomeId(moved.from_profile);
+  bool bound = false;
+  auto keep = [&](const std::string& from_raw, const std::string& to_raw) {
+    if (from_raw.empty() || to_raw.empty() || from_raw == made_up) {
+      return;
+    }
+    // With the Hub ids resolved when the move began the transfer is an assignment, the same however often it is applied. Without them (a move whose ids could not be read then) a node of the
+    // receiving Profile that already has an id of its own is a replay's: the old Profile's binding went with the first transfer, so what it has now is a fallback, never the answer.
+    const auto resolved = moved.hubs.find(from_raw);
+    if (resolved == moved.hubs.end() && ids->IsBound(moved.to_profile, to_raw)) {
+      return;
+    }
+    const uint64_t before = ids->revision();
+    ids->Keep(moved.to_profile, to_raw, resolved != moved.hubs.end() ? resolved->second : ids->HubId(moved.from_profile, from_raw));
+    bound = bound || ids->revision() != before;
+  };
+  keep(moved.space_from, moved.space_to);
+  for (const auto& [from_raw, to_raw] : moved.folders) {
+    keep(from_raw, to_raw);
+  }
+  for (const std::string& pin : moved.pins) {
+    keep(pin, pin);
+  }
+  return bound;
+}
+
+std::string NodeIds::HubId(const std::string& profile, const std::string& raw) const {
+  const std::string key = profile + "_" + raw;
+  const auto found = hub_of_.find(key);
+  return found != hub_of_.end() ? found->second : key;
+}
+
+std::optional<std::string> NodeIds::RawId(const std::string& profile, const std::string& hub_id) const {
+  const std::string prefix = profile + "_";
+  std::string key = hub_id;
+  if (const auto found = key_of_.find(hub_id); found != key_of_.end()) {
+    key = found->second;
+  } else if (hub_of_.contains(hub_id)) {
+    return std::nullopt;  // the browser's id of the form, published under another (a phone's): this text names no node of the Hub's
+  }
+  if (key.size() <= prefix.size() || key.compare(0, prefix.size(), prefix) != 0) {
+    return std::nullopt;
+  }
+  return key.substr(prefix.size());
+}
+
+std::string NodeIds::Adopt(const std::string& profile, const std::string& hub_id, const std::function<bool(const std::string& raw)>& taken) {
+  if (std::optional<std::string> raw = RawId(profile, hub_id); raw && base::Uuid::ParseLowercase(*raw).is_valid()) {
+    return *raw;  // one the browser had (it comes back with its id), or one already made
+  }
+  std::string raw;
+  if (const base::Uuid uuid = base::Uuid::ParseCaseInsensitive(hub_id); uuid.is_valid()) {
+    raw = uuid.AsLowercaseString();
+  }
+  // Anything else (or a UUID the Profile already uses for something else) gets one made from it: the same text always gives the same id, unless that one is taken too.
+  for (int salt = 0; raw.empty() || taken(raw) || hub_of_.contains(profile + "_" + raw); ++salt) {
+    // A SHA-1 of the text shaped as a UUID (as crescent/browser_import.cc's ImportUUID does): a made-up local id, not a security digest.
+    std::string hex = base::ToLowerASCII(base::HexEncode(base::SHA1HashString("crescent/phone-sync/" + profile + "/" + hub_id + "#" + base::NumberToString(salt))));
+    hex[12] = '5';
+    hex[16] = '8';
+    raw = hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
+  }
+  if (profile + "_" + raw != hub_id) {
+    Bind(profile + "_" + raw, hub_id);
+  }
+  return raw;
+}
+
+CollectedSpace CollectedSpaceOf(const base::DictValue& record) {
+  const auto text = [&record](const char* key) {
+    const std::string* found = record.FindString(key);
+    return found ? *found : std::string();
+  };
+  return {text("id"), text("name"), text("icon"), record.FindBool(kSpaceStandInKey).value_or(false)};
+}
+
+bool StandInIsClaimed(const CollectedProfile& profile, const CollectedSpace& space) {
+  const bool pin = std::any_of(profile.pins.begin(), profile.pins.end(), [&](const CollectedPin& one) {
+    const std::string_view url = one.url;
+    return !one.favorite && one.space == space.id && url.substr(0, url.find_first_of("?#")) != kGuideURL;
+  });
+  return pin || std::any_of(profile.folders.begin(), profile.folders.end(), [&](const CollectedFolder& folder) { return !folder.local_welcome && folder.space == space.id; });
+}
+
+std::optional<CollectedProfile> ProfileFromRegistry(const std::string& id, const std::string& name, const std::string& emoji, const base::DictValue* registry) {
+  if (!base::Uuid::ParseLowercase(id).is_valid()) {
+    return std::nullopt;
+  }
+  CollectedProfile out;
+  out.id = id;
+  out.name = name;
+  out.emoji = emoji;
+  if (registry && !registry->empty()) {
+    if (registry->FindInt("version") != 1 || !registry->FindList("spaces") || registry->FindList("spaces")->empty()) {
+      return std::nullopt;
+    }
+    std::set<std::string> seen;
+    for (const base::Value& value : *registry->FindList("spaces")) {
+      const base::DictValue* space = value.GetIfDict();
+      const std::string* space_id = space ? space->FindString("id") : nullptr;
+      const std::string* space_name = space ? space->FindString("name") : nullptr;
+      if (!space_id || !space_name || !base::Uuid::ParseLowercase(*space_id).is_valid() || !seen.insert(*space_id).second || space_name->empty()) {
+        return std::nullopt;
+      }
+      if (space->FindBool("draft").value_or(false)) {
+        out.unfinished_first = out.unfinished_first || out.spaces.empty();
+        continue;  // a Space the person has not finished making
+      }
+      out.spaces.push_back(CollectedSpaceOf(*space));
+    }
+  }
+  return out;
+}
+
+std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferences, const std::string& name) {
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(preferences, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  const base::DictValue* crescent = parsed ? parsed->FindDict("crescent") : nullptr;
+  if (!crescent) {
+    return std::nullopt;
+  }
+  const std::string* id = crescent->FindString("profile_id");
+  if (!id) {
+    return std::nullopt;
+  }
+  // A registry that is there and is not a dictionary cannot be read.
+  const base::Value* registry = crescent->Find("workspace_registry");
+  if (registry && !registry->is_dict()) {
+    return std::nullopt;
+  }
+  const std::string* emoji = crescent->FindString("profile_emoji");
+  std::optional<CollectedProfile> out = ProfileFromRegistry(*id, name, emoji ? *emoji : std::string(), registry ? &registry->GetDict() : nullptr);
+  if (out) {
+    out->emptied_on_purpose = crescent->FindBool("spaces_removed").value_or(false);
+    if (const std::string* trashed = crescent->FindString("trashed_space")) out->removed_space = *trashed;
+  }
+  return out;
+}
+
+std::optional<std::string> ReadProfileIdClaim(std::string_view preferences) {
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(preferences, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  const base::DictValue* crescent = parsed->FindDict("crescent");
+  const std::string* id = crescent ? crescent->FindString("profile_id") : nullptr;
+  return id ? *id : std::string();
+}
+
+std::string ParseProfileIdClaim(std::string_view preferences) {
+  return ReadProfileIdClaim(preferences).value_or(std::string());
+}
+
+void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids, bool covered) {
+  if (read.id.empty()) {
+    return;
+  }
+  CollectedProfile trimmed;  // a Profile that is not read: its node and Spaces, no folders and no pins
+  if (!covered) {
+    trimmed.id = read.id;
+    trimmed.name = read.name;
+    trimmed.emoji = read.emoji;
+    trimmed.spaces = read.spaces;
+    trimmed.unfinished_first = read.unfinished_first;
+    if (read.closed_all_windows) {
+      snapshot->no_open_tabs.insert(read.id);
+    }
+    if (EmptiedOnPurpose(read)) snapshot->emptied.insert(read.id);  // its Spaces go to the Trash, its Favorites and anything else outside a Space stay as the Hub has them
+  } else {
+    snapshot->covered.insert(read.id);
+  }
+  const CollectedProfile& profile = covered ? read : trimmed;
+  snapshot->nodes.push_back(Group(profile.id, "profile", "root", ProfileNodeName(profile.name), profile.emoji));
+  if (profile.unfinished_first) {
+    snapshot->unfinished_first.insert(profile.id);
+  }
+
+  const std::string made_up = MadeUpHomeId(profile.id);
+  // The node id of a Space, folder or pin of this Profile.
+  auto node_id = [&](const std::string& raw) { return raw == made_up ? raw : ids ? ids->HubId(profile.id, raw) : profile.id + "_" + raw; };
+  // A Space the person deleted as the Profile's last: spoken for whatever the Profile is now (it may have a window, or a new Home).
+  // (kProfileTrashedSpacePref: every such Space, comma-separated; each is the Profile's own, so the record's places under it are this Profile's to speak for.)
+  for (size_t start = 0; start <= read.removed_space.size();) {
+    const size_t comma = read.removed_space.find(',', start);
+    const std::string one = read.removed_space.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+    if (!one.empty()) snapshot->removed_spaces.emplace(node_id(one), profile.id);
+    if (comma == std::string::npos) break;
+    start = comma + 1;
+  }
+
+  std::set<std::string> space_ids;
+  std::set<std::string> unclaimed_stand_ins;  // Spaces kept only as a place to open pages in: nothing of theirs is published, their open tabs included (a web tab opened there does not claim one)
+  std::vector<std::string> space_order;
+  for (const CollectedSpace& space : profile.spaces) {
+    if (space.id.empty()) {
+      continue;
+    }
+    // A stand-in (a Space only for opening pages in, while the Hub's Profile has none) is not published until something of the person's is in it (StandInIsClaimed); a rename or an icon takes the flag off.
+    if (space.stand_in && !StandInIsClaimed(profile, space)) {
+      unclaimed_stand_ins.insert(space.id);
+      continue;
+    }
+    if (!space_ids.insert(space.id).second) {
+      continue;
+    }
+    space_order.push_back(space.id);
+    snapshot->nodes.push_back(Group(node_id(space.id), "space", profile.id, space.name, space.icon));
+  }
+  // A Profile with no Space of its own is the Profile node and its Favorites, and nothing else: no Home is made up for it (it was, once, and a second computer made it a real Space of its own in a Profile the
+  // person had emptied: 2026-12-14). What is not in a Space (pins, folders, open tabs: a Profile with no Space has no window and holds none in normal use) is not published.
+  const bool no_space = space_order.empty();
+  // Whether a real Space of the browser is bound to this Profile's "home-<profile>" (the id binding): if it goes, the person deleted it, and the Hub's node goes with it (PublishSnapshot::bound_homes).
+  if (ids && ids->RawId(profile.id, made_up)) snapshot->bound_homes.insert(made_up);
+  const std::string default_space = no_space ? std::string() : space_order.front();
+
+  // Where each folder and pin is: a folder under the folder it says if there is one, else at the top of its Space (the first Space when that is not one the Profile has); a pin in its
+  // folder, or its Space, or the first one; a Favorite under the Profile's Favorites.
+  std::set<std::string> folder_ids;
+  std::map<std::string, std::string> local_folders;
+  for (const CollectedFolder& folder : profile.folders) {
+    if (folder.local_welcome) {
+      local_folders.emplace(folder.id, folder.parent);
+    } else if (!folder.id.empty()) {
+      folder_ids.insert(folder.id);
+    }
+  }
+  // The local welcome folder keeps its identity across renames and moves.
+  // Any web pages or folders the person puts in it sync under the nearest
+  // shared parent, without publishing the built-in folder itself.
+  auto shared_parent = [&](std::string folder, const std::string& space) {
+    for (size_t depth = 0; depth < local_folders.size(); ++depth) {
+      auto local = local_folders.find(folder);
+      if (local == local_folders.end()) break;
+      folder = local->second;
+    }
+    return folder_ids.contains(folder) ? folder : space_ids.contains(space) ? space : default_space;
+  };
+  const std::string favorites = "fav:" + profile.id;
+  std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
+  std::set<std::string> seen_folders;
+  for (size_t i = 0; i < profile.folders.size() && !no_space; ++i) {
+    const CollectedFolder& folder = profile.folders[i];
+    if (folder.id.empty() || folder.local_welcome || !seen_folders.insert(folder.id).second) {
+      continue;
+    }
+    const std::string parent = shared_parent(folder.parent, folder.space);
+    under[parent].folders.push_back(i);
+  }
+  std::set<std::string> pin_ids;
+  for (size_t i = 0; i < profile.pins.size(); ++i) {
+    const CollectedPin& pin = profile.pins[i];
+    const std::string_view url = pin.url;
+    if (url.substr(0, url.find_first_of("?#")) == kGuideURL) continue;
+    if (pin.identity.empty() || !pin_ids.insert(pin.identity).second || (no_space && !pin.favorite)) {
+      continue;
+    }
+    const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
+    under[parent].pins.push_back(i);
+  }
+
+  // One list at a time, in the order the sidebar shows it: before each pin the folders placed there, a folder with no place at the top of a Space and after the pins of a folder.
+  std::vector<std::string> lists = space_order;
+  for (const CollectedFolder& folder : profile.folders) {
+    if (!folder.id.empty() && !folder.local_welcome) {
+      lists.push_back(folder.id);
+    }
+  }
+  lists.push_back(favorites);
+  std::set<std::string> done;
+  for (const std::string& list : lists) {
+    const auto found = under.find(list);
+    if (found == under.end() || !done.insert(list).second) {
+      continue;
+    }
+    std::vector<std::string> pins;
+    for (size_t i : found->second.pins) {
+      pins.push_back(profile.pins[i].identity);
+    }
+    std::vector<OutlinePlacement> placements;
+    for (size_t i : found->second.folders) {
+      OutlinePlacement placement;
+      placement.before_pin = profile.folders[i].before_pin;
+      placement.slot = profile.folders[i].slot;
+      placements.push_back(std::move(placement));
+    }
+    const bool at_top_of_a_space = space_ids.count(list) > 0;
+    const std::string parent_node = list == favorites ? favorites : node_id(list);
+    for (const OutlineItem& item : OrderOutlineList(pins, placements, /*unplaced_first=*/at_top_of_a_space)) {
+      if (item.folder) {
+        const CollectedFolder& folder = profile.folders[found->second.folders[item.index]];
+        snapshot->nodes.push_back(Group(node_id(folder.id), "folder", parent_node, folder.name, std::string()));
+      } else {
+        const CollectedPin& pin = profile.pins[found->second.pins[item.index]];
+        PublishNode node;
+        node.id = node_id(pin.identity);
+        node.type = "pin";
+        node.parent = parent_node;
+        node.url = pin.url;
+        node.imported = pin.imported;
+        node.snooze = pin.snooze;
+        node.title = !Blank(pin.name) ? pin.name : !Blank(pin.title) && !LooksLikeTheAddress(pin.title, pin.url) ? pin.title : std::string();  // not known: the planner keeps the one the Hub has, or uses the address
+        snapshot->nodes.push_back(std::move(node));
+      }
+    }
+  }
+
+  // The open Today tabs, each under its Space's Today. Under the Space it says, or the first one when it says none the Profile has; with the id a pin of the same page would have (so that Cmd+D
+  // is a move on the Hub and not a close and a new node). A pin of the same identity is the pin: never a second node, nor two tabs of one identity.
+  std::set<std::string> tab_ids;
+  for (const CollectedTab& tab : profile.tabs) {
+    if (no_space || unclaimed_stand_ins.contains(tab.space) || tab.identity.empty() || pin_ids.contains(tab.identity) || !tab_ids.insert(tab.identity).second) {
+      continue;
+    }
+    PublishNode node;
+    node.id = node_id(tab.identity);
+    node.type = "tab";
+    node.parent = "today:" + node_id(space_ids.contains(tab.space) ? tab.space : default_space);
+    node.url = tab.url;
+    node.title = !Blank(tab.title) && !LooksLikeTheAddress(tab.title, tab.url) ? tab.title : std::string();
+    node.viewed_ms = tab.viewed_ms;
+    snapshot->nodes.push_back(std::move(node));
+  }
+}
+
+std::optional<ShareSettings> ParseShareSettings(std::string_view text) {
+  ShareSettings out;
+  if (base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()) {
+    return out;  // no file: the defaults
+  }
+  const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  const std::optional<bool> open_tabs = parsed->FindBool("open_tabs");
+  const base::Value* name = parsed->Find("name");
+  if ((parsed->Find("open_tabs") && !open_tabs) || (name && !name->is_string())) {
+    return std::nullopt;
+  }
+  out.open_tabs = open_tabs.value_or(true);
+  out.name = name ? name->GetString() : std::string();
+  return out;
+}
+
+std::string SerializeShareSettings(const ShareSettings& settings) {
+  std::string out;
+  base::JSONWriter::Write(base::DictValue().Set("open_tabs", settings.open_tabs).Set("name", settings.name), &out);
+  return out;
+}
+
+std::string ShownComputerName(std::string_view typed) {
+  // The publisher cuts, cleans and defaults the name by one rule (native/core/sync/publisher.h: DeviceLabelJson); this is that rule's answer.
+  const std::optional<base::DictValue> label = base::JSONReader::ReadDict(crescent::sync::DeviceLabelJson(std::string(typed), std::string()), base::JSON_PARSE_RFC);
+  const std::string* name = label ? label->FindString("name") : nullptr;
+  return name ? *name : std::string("Computer");
+}
+
+std::string ThisPlatform() {
+#if BUILDFLAG(IS_MAC)
+  return "macos";
+#elif BUILDFLAG(IS_WIN)
+  return "windows";
+#else
+  return "linux";
+#endif
+}
+
+void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, crescent::sync::OpenTabSaved>* saved) {
+  snapshot->open_tabs = settings.open_tabs;
+  if (saved && settings.open_tabs) snapshot->open_tab_saved = *saved;  // (not copied while the tabs are not shared: nothing reads it then)
+  snapshot->device_name = ShownComputerName(settings.name);
+  snapshot->device_platform = ThisPlatform();
+}
+
+uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles) {
+  std::string text;
+  for (const std::string& id : snapshot.covered) {
+    text += "C" + id + "\n";
+  }
+  for (const std::string& id : snapshot.emptied) {
+    text += "E" + id + "\n";
+  }
+  for (const auto& [id, owner] : snapshot.removed_spaces) {
+    text += "R" + id + "\t" + owner + "\n";
+  }
+  for (const crescent::sync::PublishNode& n : snapshot.nodes) {
+    if (n.type == "tab" && !snapshot.open_tabs) {
+      continue;  // not shared: the open tabs are no part of what is sent, and the churn of a person browsing must not start a send that has nothing to send
+    }
+    // The snooze is in both keys: it is part of what a pin is, and a snooze changed on its own (the person's, or a phone's brought in) must be sent without waiting for something else to
+    // change. "-" for a pin whose snooze is not known, which is not the same as awake.
+    text += n.id + "\t" + n.type + "\t" + n.parent + "\t" + n.name + "\t" + n.icon + "\t" + n.theme + "\t" + n.url + "\t" +
+            ((n.type == "pin" || n.type == "tab") && !with_pin_titles ? std::string() : n.title) + "\t" + (n.snooze ? base::NumberToString(*n.snooze) : std::string("-")) + "\n";
+  }
+  // Whether this computer shares its open tabs, and under what name, are part of what is sent.
+  if (snapshot.open_tabs) {
+    text += "O\t" + snapshot.device_name + "\t" + snapshot.device_platform + "\n";
+    for (const std::string& id : snapshot.no_open_tabs) {
+      text += "N" + id + "\n";
+    }
+    // Which tabs a send would publish: past the limits (200 in a Space, 500 in all) the most recently used are the ones, so a tab that was left out and is brought to the front is a change of
+    // what is sent, though no node of the snapshot changed. Which are in is part of the key; how recently each was used is not.
+    for (const std::string& id : crescent::sync::PublishedOpenTabIds(snapshot)) {
+      text += "K" + id + "\n";
+    }
+  }
+  return base::PersistentHash(std::string_view(text));
+}
+
+std::optional<std::string> ParseProfileSyncId(std::string_view preferences) {
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(preferences, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  const base::DictValue* crescent = parsed->FindDict("crescent");
+  const std::string* id = crescent ? crescent->FindString("profile_id") : nullptr;
+  return id ? *id : std::string();
+}
+
+std::set<std::string> DeletedToCover(const std::vector<std::string>& deleted, const crescent::sync::PublishSnapshot& snapshot) {
+  std::set<std::string> listed;
+  for (const crescent::sync::PublishNode& node : snapshot.nodes) {
+    if (node.type == "profile") listed.insert(node.id);
+  }
+  std::set<std::string> cover;
+  for (const std::string& id : deleted) {
+    if (!listed.contains(id)) cover.insert(id);
+  }
+  return cover;
+}
+
+bool NoteProfileFolders(std::map<std::string, std::string>* known, const std::map<std::string, std::string>& seen) {
+  bool changed = false;
+  for (const auto& [id, folder] : seen) {
+    auto [it, added] = known->emplace(id, folder);
+    if (!added && it->second != folder) {
+      it->second = folder;
+      added = true;
+    }
+    changed = changed || added;
+  }
+  return changed;
+}
+
+std::set<std::string> GoneProfiles(const std::map<std::string, std::string>& known, const std::map<std::string, std::string>& seen,
+                                   const std::function<bool(const std::string& folder)>& exists) {
+  std::map<std::string, std::string> holder;  // folder -> the id read in it now
+  for (const auto& [id, folder] : seen) {
+    holder[folder] = id;
+  }
+  std::set<std::string> gone;
+  for (const auto& [id, folder] : known) {
+    if (seen.contains(id)) {
+      continue;
+    }
+    const auto now = holder.find(folder);
+    if (now != holder.end() || folder.empty() || !exists(folder)) {
+      gone.insert(id);
+    }
+  }
+  return gone;
+}
+
+std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot) {
+  std::map<std::string, const crescent::sync::PublishNode*> by_id;
+  for (const crescent::sync::PublishNode& n : snapshot.nodes) {
+    by_id[n.id] = &n;
+  }
+  std::map<std::string, std::string> out;
+  for (const crescent::sync::PublishNode& n : snapshot.nodes) {
+    const crescent::sync::PublishNode* at = &n;
+    for (int step = 0; at && at->type != "profile" && step < 64; ++step) {
+      std::string parent = at->parent.rfind("fav:", 0) == 0 ? at->parent.substr(4) : at->parent;
+      const auto found = by_id.find(parent);
+      at = found != by_id.end() ? found->second : nullptr;
+    }
+    if (at && at->type == "profile") {
+      out[n.id] = at->id;
+    }
+  }
+  return out;
+}
+
+PurgedReissue ReissuePurged(const std::vector<std::string>& purged_profiles, const std::vector<std::string>& purged_ids, const std::map<std::string, std::string>& profile_of, NodeIds* ids,
+                            const std::function<std::string()>& new_id) {
+  PurgedReissue out;
+  out.profiles.insert(purged_profiles.begin(), purged_profiles.end());
+  for (const std::string& id : purged_ids) {
+    if (out.profiles.count(id)) {
+      continue;  // a Profile: new id as a whole
+    }
+    std::string owner;
+    if (const auto found = profile_of.find(id); found != profile_of.end()) {
+      owner = found->second;
+    } else if (const size_t cut = id.find('_'); cut != std::string::npos && base::Uuid::ParseLowercase(id.substr(0, cut)).is_valid()) {
+      owner = id.substr(0, cut);
+    }
+    if (owner.empty()) {
+      ++out.unplaced;
+      continue;
+    }
+    // The browser's own id of the node: the one the ids say a phone's (or a moved Space's) stands for, else the id the browser would have made from it.
+    std::optional<std::string> raw = ids->RawId(owner, id);
+    if (!raw && id.rfind(owner + "_", 0) == 0) {
+      raw = id.substr(owner.size() + 1);
+    }
+    if (!raw || raw->empty() || *raw == MadeUpHomeId(owner)) {
+      ++out.unplaced;
+      continue;
+    }
+    ids->Keep(owner, *raw, owner + "_" + new_id());
+    ++out.nodes;
+  }
+  return out;
+}
+
+PinCounts CountPins(const std::vector<CollectedPin>& pins) {
+  PinCounts counts;
+  for (const CollectedPin& pin : pins) {
+    ++(pin.favorite ? counts.favorites : counts.pins);
+    if (!pin.favorite) counts.pin_ids.insert(pin.identity);
+  }
+  return counts;
+}
+
+void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids) {
+  moved->hubs.clear();
+  const std::string made_up = MadeUpHomeId(moved->from_profile);
+  const auto resolve = [&](const std::string& from_raw) {
+    if (!from_raw.empty() && from_raw != made_up) moved->hubs[from_raw] = ids.HubId(moved->from_profile, from_raw);
+  };
+  resolve(moved->space_from);
+  for (const auto& [from_raw, to_raw] : moved->folders) resolve(from_raw);
+  for (const std::string& pin : moved->pins) resolve(pin);
+}
+
+bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids) {
+  NodeIds copy = ids;
+  const uint64_t before = copy.revision();
+  KeepMovedSpace(moved, &copy);
+  return copy.revision() == before;
+}
+
+std::set<std::string> RecordProfileIds(const std::string& record_text) {
+  std::set<std::string> ids;
+  if (record_text.empty()) return ids;
+  for (const auto& [id, entry] : crescent::sync::Published::Parse(record_text).entries) {
+    // Live at the last send: not marked for the purge, not dropped (`gone_at`), not in the Trash. One the record already shows dropped was deleted before this feature and stays in the Trash.
+    if (entry.type == "profile" && !entry.deleted_profile && entry.gone_at == 0 && entry.parent != "trash") ids.insert(id);
+  }
+  return ids;
+}
+
+bool ProfileMayBePublished(bool regular, bool restoring, bool marked_for_deletion, bool ephemeral) {
+  return regular && !restoring && !marked_for_deletion && !ephemeral;
+}
+
+bool SomethingWasRead(const crescent::sync::PublishSnapshot& as_read) {
+  return !as_read.covered.empty();
+}
+
+std::string MovedSpaceToJson(const MovedSpace& moved) {
+  base::ListValue folders;
+  for (const auto& [was, now] : moved.folders) folders.Append(base::ListValue().Append(was).Append(now));
+  base::ListValue pins;
+  for (const std::string& pin : moved.pins) pins.Append(pin);
+  base::DictValue hubs;
+  for (const auto& [raw, hub] : moved.hubs) hubs.Set(raw, hub);
+  std::string out;
+  base::JSONWriter::Write(base::DictValue()
+                              .Set("from", moved.from_profile)
+                              .Set("to", moved.to_profile)
+                              .Set("space_from", moved.space_from)
+                              .Set("space_to", moved.space_to)
+                              .Set("folders", std::move(folders))
+                              .Set("pins", std::move(pins))
+                              .Set("hubs", std::move(hubs)),
+                          &out);
+  return out;
+}
+
+std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text) {
+  const std::optional<base::DictValue> dict = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!dict) return std::nullopt;
+  const std::string* from = dict->FindString("from");
+  const std::string* to = dict->FindString("to");
+  const std::string* space_from = dict->FindString("space_from");
+  const std::string* space_to = dict->FindString("space_to");
+  const base::ListValue* folders = dict->FindList("folders");
+  const base::ListValue* pins = dict->FindList("pins");
+  if (!from || !to || !space_from || !space_to || !folders || !pins) return std::nullopt;
+  MovedSpace moved;
+  moved.from_profile = *from;
+  moved.to_profile = *to;
+  moved.space_from = *space_from;
+  moved.space_to = *space_to;
+  for (const base::Value& value : *folders) {
+    const base::ListValue* pair = value.GetIfList();
+    if (!pair || pair->size() != 2 || !(*pair)[0].is_string() || !(*pair)[1].is_string()) return std::nullopt;
+    moved.folders.emplace_back((*pair)[0].GetString(), (*pair)[1].GetString());
+  }
+  for (const base::Value& value : *pins) {
+    if (!value.is_string()) return std::nullopt;
+    moved.pins.push_back(value.GetString());
+  }
+  if (const base::Value* hubs = dict->Find("hubs")) {
+    const base::DictValue* list = hubs->GetIfDict();
+    if (!list) return std::nullopt;
+    for (const auto [raw, hub] : *list) {
+      if (!hub.is_string()) return std::nullopt;
+      moved.hubs[raw] = hub.GetString();
+    }
+  }
+  return moved;
+}
+
+bool ApplyRoundMayRun(const crescent::sync::PublishSnapshot& snapshot) {
+  return !snapshot.covered.empty();
+}
+
+std::vector<bool> RunApplyActions(const crescent::sync::ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot,
+                                  const std::function<bool(const crescent::sync::ApplyAction&)>& run, size_t* refused, size_t limit) {
+  std::vector<bool> done;
+  const bool may_run = ApplyRoundMayRun(snapshot);
+  size_t made = 0;
+  for (const crescent::sync::ApplyAction& action : plan.actions) {
+    if (made >= limit) {
+      done.push_back(false);  // left for the next round
+      continue;
+    }
+    ++made;
+    if (!may_run || !snapshot.covered.count(action.profile)) {
+      done.push_back(false);
+      if (refused) ++*refused;
+      continue;
+    }
+    done.push_back(run(action));
+  }
+  return done;
+}
+
+}  // namespace crescent::phone_sync

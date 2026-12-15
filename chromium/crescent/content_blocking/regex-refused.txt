@@ -1,0 +1,6 @@
+# Regular expressions that Chromium 160's engine refuses for size (isRegexSupported answers "memoryLimitExceeded": more than 2 KB of program), found by the live check
+# (tools/chromium-content-blocking-smoke.mjs) on the rules of tools/filter_lists_dnr.py. The converter drops a filter that has one, and counts it. Counted
+# repetitions of 20 or more are dropped by the converter's own rule and are not listed here. One regular expression a line, exactly as it is in the rule.
+^https?:\/\/.*\.(club|bid|biz|xyz|site|pro|info|online|icu|monster|buzz|website|biz|re|casa|top|one|space|network|live|systems|ml|world|life|co)\/.*
+^https?:\/\/.*\.(club|news|live|online|store|tech|guru|cloud|bid|xyz|site|pro|info|online|icu|monster|buzz|fun|website|photos|re|casa|top|today|space|network|live|work|systems|ml|world|life)\/.*
+^https?:\/\/.*\/[a-z0-9A-Z_]{2,15}\.(php|jx|jsx|1ph|jsf|jz|jsm|j$)

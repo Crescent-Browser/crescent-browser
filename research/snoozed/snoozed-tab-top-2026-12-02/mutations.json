@@ -1,0 +1,792 @@
+[
+ {
+  "rule": "the entry exists with vertical tabs",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL with vertical tabs the sidebar's panel is used: no entry"
+ },
+ {
+  "rule": "the entry exists in a private window",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL a private window has no entry"
+ },
+ {
+  "rule": "the entry exists in a window without Spaces",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL a window without Spaces has no entry"
+ },
+ {
+  "rule": "the entry exists in a popup or app window",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL a popup or app window has no entry"
+ },
+ {
+  "rule": "the badge has no cap",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL badges past 99 say 99+"
+ },
+ {
+  "rule": "a screen reader hears 99+ not the count",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a screen reader hears the real count, not 99+"
+ },
+ {
+  "rule": "the card opens without the hover delay",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the card does not open before the pointer has rested on the entry for the hover delay"
+ },
+ {
+  "rule": "the card never closes by itself",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL a hover-opened card closes once the pointer has been off both entry and card for the grace"
+ },
+ {
+  "rule": "the card closes with the pointer on it",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the pointer on the card keeps it open"
+ },
+ {
+  "rule": "the card closes under a row's menu",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a row's menu open: the card does not close under it"
+ },
+ {
+  "rule": "the grace is zero",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the pointer on the card keeps it open"
+ },
+ {
+  "rule": "a press does not keep the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 8,
+  "first": "FAIL a press on the entry opens the card at once, kept"
+ },
+ {
+  "rule": "a second press does not close a kept card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL pressing the entry again closes a kept card"
+ },
+ {
+  "rule": "the command does not keep the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the command View All Snoozed opens the card, kept"
+ },
+ {
+  "rule": "Escape does not close the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL Escape closes the card, opened by hovering"
+ },
+ {
+  "rule": "Escape does not cancel an opening",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL Escape while the pointer rests on the entry, before the card has opened, cancels the opening"
+ },
+ {
+  "rule": "a row action does not close the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL a row action closes the card, opened by hovering"
+ },
+ {
+  "rule": "the window leaving the front does not close the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL the window losing its place in front closes the card, opened by hovering"
+ },
+ {
+  "rule": "a press outside does not close the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL a press outside closes the card, opened by hovering"
+ },
+ {
+  "rule": "the entry going away does not close the card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the entry going away closes the card, opened by hovering"
+ },
+ {
+  "rule": "the card opens again at once after Escape",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL after Escape or a row action, the pointer resting on the entry does not open the card again"
+ },
+ {
+  "rule": "leaving the entry does not clear a dismissal",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL ... but it opens again once the pointer has left and come back"
+ },
+ {
+  "rule": "a card is built again under a row's menu",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a row's menu open: the card is not built again"
+ },
+ {
+  "rule": "a menu closed with the pointer away does not start the grace",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the menu closed with the pointer away: the grace starts then"
+ },
+ {
+  "rule": "a menu opens on a card that is not open",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a menu cannot be open on a card that is not"
+ },
+ {
+  "rule": "Return does not press the entry",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL Return presses the entry"
+ },
+ {
+  "rule": "Space does not press the entry",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL Space presses the entry"
+ },
+ {
+  "rule": "a modifier does not stop the entry's key",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL Return or Space with a modifier held (cmd, ctrl, option, shift) does not press the entry"
+ },
+ {
+  "rule": "focus does not come back to the entry after Escape",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a card closed from the keyboard gives the keyboard back to the entry"
+ },
+ {
+  "rule": "focus comes back after a press elsewhere",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a press elsewhere, a row action or the window leaving the front leaves the keyboard where it is"
+ },
+ {
+  "rule": "focus comes back though the entry had none",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL ... only if the entry had it when the card opened"
+ },
+ {
+  "rule": "a timer waits for a kept card",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a kept card: no timer"
+ },
+ {
+  "rule": "the entry is shown with nothing asleep",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 7,
+  "first": "FAIL nothing asleep (awake and due pins only): the entry is absent, with no empty state"
+ },
+ {
+  "rule": "the count is the pins, not the rows",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 6,
+  "first": "FAIL the count is the rows of the list: a pin held by two windows of one Profile is one, another Profile's own"
+ },
+ {
+  "rule": "the name says 'pages' for one",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL one page: 'Snoozed, 1 page sleeping, wakes in 1 hour', singular, and not 'first'"
+ },
+ {
+  "rule": "the entry names the latest wake, not the soonest",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL the first wake is the soonest copy of the soonest pin, in the rows' words"
+ },
+ {
+  "rule": "the summary counts pins that are not asleep",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 7,
+  "first": "FAIL nothing asleep (awake and due pins only): the entry is absent, with no empty state"
+ },
+ {
+  "rule": "the summary ignores whether the window may have the entry",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL vertical tabs: not shown though a pin sleeps"
+ },
+ {
+  "rule": "the words say Mac",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL the entry is named 'Snoozed, 3 pages sleeping, first wakes in 1 hour'"
+ },
+ {
+  "rule": "the command opens the card with vertical tabs",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL with vertical tabs (the strip not on screen) the command opens the sidebar's panel"
+ },
+ {
+  "rule": "the command opens the panel with tabs on top",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the command opens the strip's card where the strip is on screen"
+ },
+ {
+  "rule": "the command opens the card in a private window",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a window that may not have the entry (private) is not given its card, whatever its strip"
+ },
+ {
+  "rule": "minutes are never singular",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL minutes are spelled out, singular for one"
+ },
+ {
+  "rule": "hours are never singular",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the entry is named 'Snoozed, 3 pages sleeping, first wakes in 1 hour'"
+ },
+ {
+  "rule": "days are never singular",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL days are spelled out, singular for one"
+ },
+ {
+  "rule": "11 is read as one",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL one is not 'ends in 1': 11 and 21 are plural"
+ },
+ {
+  "rule": "the name says 'first' for one page",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL one page: 'Snoozed, 1 page sleeping, wakes in 1 hour', singular, and not 'first'"
+ },
+ {
+  "rule": "the name has no time",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the entry is named 'Snoozed, 3 pages sleeping, first wakes in 1 hour'"
+ },
+ {
+  "rule": "the full form needs more than its width",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL room for everything: the full form"
+ },
+ {
+  "rule": "the title goes before the time",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a little less room: the time goes first"
+ },
+ {
+  "rule": "the time stays in the narrow forms",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL without the time it says the count"
+ },
+ {
+  "rule": "the title stays in the narrowest form",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the title goes last: only the icon and the count remain"
+ },
+ {
+  "rule": "Escape is not watched during the hover delay",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the pointer resting on the entry (the card not yet open): the keys, the window's activation and the pointer are watched"
+ },
+ {
+  "rule": "the window's activation is not watched during the hover delay",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the pointer resting on the entry (the card not yet open): the keys, the window's activation and the pointer are watched"
+ },
+ {
+  "rule": "the pointer is not read while it rests on the entry",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the pointer resting on the entry (the card not yet open): the keys, the window's activation and the pointer are watched"
+ },
+ {
+  "rule": "the arrow ignores a right-to-left window",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL in a right-to-left window the arrow handed over is the other (a bubble mirrors it there)"
+ },
+ {
+  "rule": "the arrow is the other in a left-to-right window",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL an entry in the right half gets the right arrow (the card runs left), one in the left half the left arrow"
+ },
+ {
+  "rule": "Show in Space goes to a pin that is gone",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a pin that is gone: nothing is done (no Space, nothing visible)"
+ },
+ {
+  "rule": "Show in Space goes nowhere named",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a pin in no Space: nothing is done"
+ },
+ {
+  "rule": "the wake button shows only under the pointer",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the keyboard on the row shows it too"
+ },
+ {
+  "rule": "the wake button never shows",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the pointer on the row shows the alarm clock with a slash"
+ },
+ {
+  "rule": "the keyboard on the row does not show the wake button",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the keyboard on the row shows it too"
+ },
+ {
+  "rule": "the wake button is named something else",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the wake button is named 'Wake now', as the menu's item says it"
+ },
+ {
+  "rule": "a pin held by two windows is listed twice",
+  "file": "all_snoozed_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL over 1 sets of pins, the strip's count and first wake are the list's rows' count and first row's time"
+ },
+ {
+  "rule": "a look that finds the same list keeps the closed window's pins (the review's defect)",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL B closes: the row acts on the pin of window A, which is there, not on B's tab, which is gone"
+ },
+ {
+  "rule": "a look that finds the same list makes the rows again",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL a list that is the one shown keeps its rows and takes the pins of this pass"
+ },
+ {
+  "rule": "a list that is not the one shown keeps its rows",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 7,
+  "first": "FAIL the first look makes the rows, whatever it finds"
+ },
+ {
+  "rule": "the first look does not make the rows",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the first look makes the rows, whatever it finds"
+ },
+ {
+  "rule": "the signature leaves out the time left",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the time left changes it"
+ },
+ {
+  "rule": "the signature leaves out the title",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the title changes it"
+ },
+ {
+  "rule": "the signature leaves out the place",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the Space changes it"
+ },
+ {
+  "rule": "the signature leaves out how many Profiles there are",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL how many Profiles there are, and have a window, change it (the note under the list)"
+ },
+ {
+  "rule": "the pin's key leaves out the Profile's length",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL no two different (Profile, identity) pairs have the same key: 1369 pairs, 937 keys"
+ },
+ {
+  "rule": "the pin's key leaves out the Profile",
+  "file": "all_snoozed_policy.h",
+  "smoke": "all_snoozed_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL pins of two Profiles that tie in everything are in one order on every pass"
+ },
+ {
+  "rule": "an entry in vertical tabs is shut down",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL with vertical tabs the entry only hides: it goes on watching, and looks again when the strip is back"
+ },
+ {
+  "rule": "an entry whose window lost its Spaces goes on watching",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a window whose Profile has lost its writable Spaces registry is shut down"
+ },
+ {
+  "rule": "an entry in a private window goes on watching",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a private window has none to keep"
+ },
+ {
+  "rule": "the counter counts a pin held by two windows twice",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 6,
+  "first": "FAIL the count is the rows of the list: a pin held by two windows of one Profile is one, another Profile's own"
+ },
+ {
+  "rule": "the counter counts pins that are due",
+  "file": "snoozed_tab_policy.h",
+  "smoke": "snoozed_tab_smoke",
+  "built": true,
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 7,
+  "first": "FAIL nothing asleep (awake and due pins only): the entry is absent, with no empty state"
+ }
+]

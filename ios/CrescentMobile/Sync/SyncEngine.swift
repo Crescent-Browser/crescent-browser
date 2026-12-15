@@ -1,0 +1,756 @@
+import CrescentCore
+import CryptoKit
+import Foundation
+import Observation
+import Security
+import UIKit
+
+/// Why a sync was requested. Foreground, network changes and the person's own Sync Now are worth trying at once; a background refresh and the
+/// app's own requests (`manual`: the tab bridge queued something) respect the back-off. `poll` is the app asking now and then while it is open
+/// (quiet: it waits out a back-off, though never more than `SyncEngine.pollBackoffLimit`, and never asks a sync under way for one more pass).
+enum FlushReason: Sendable { case foreground, networkChanged, backgroundRefresh, manual, poll, userAsked }
+
+/// The phone's sync (#65, #67, #68): pairing with the desktop, and keeping the shared tree and the outbox in step with its Hub.
+///
+/// Everything slow or blocking (the Secure Enclave key, the Keychain, the database, the network) happens off the main actor in
+/// `SyncCore` and `HubClient`; this class holds only what the screens show. It starts nothing by itself: no key is made and no
+/// network is touched until the person pairs, and a phone that never pairs never opens a database.
+@MainActor
+@Observable
+final class SyncEngine {
+    enum State: Equatable {
+        case unpaired
+        /// Waiting for the person to approve on the desktop; both screens show `checkNumber`.
+        case pairing(checkNumber: String)
+        case paired
+        /// The desktop revoked this phone: it can still read what it has, and can no longer write or sync.
+        case revoked
+        /// An entry in the journal needs a newer version of the app.
+        case needsUpdate
+    }
+
+    struct Configuration {
+        var directory: URL
+        var keyService: String
+        var sealService: String
+        var allowSecureEnclave: Bool
+
+        static var standard: Configuration {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            return Configuration(directory: support.appendingPathComponent("Sync", isDirectory: true),
+                                 keyService: "com.crescentbrowser.ios.device-key", sealService: "com.crescentbrowser.ios.core-seal",
+                                 allowSecureEnclave: SecureEnclave.isAvailable)
+        }
+    }
+
+    private(set) var state: State = .unpaired
+    private(set) var isSyncing = false
+    /// Commands made on this phone that the Hub has not acknowledged (the core's outbox).
+    private(set) var queued = 0
+    private(set) var lastSynced: Date?
+    private(set) var lastError: String?
+    /// Why a pairing attempt did not work, for the pairing screen.
+    private(set) var pairingError: String?
+    private(set) var vaultID: String?
+    /// What the tab bridge could not do (a change the core refused, tabs that could not be saved), for the Sync screen.
+    private(set) var bridgeProblem: String?
+    /// The last Disconnect could not remove everything (`lastError` says what): the Sync screen offers to try again, and nothing pairs meanwhile.
+    private(set) var cleanupFailed = false
+
+    // MARK: Which account's Hub this phone is on (owner, 2026-12-06: the Hub is the single source of truth for an account)
+
+    /// The signed-in account's email, read live from the account (set by the app; `nil` signed out). A phone signed in to an account is on that account's Hub, and leaves
+    /// it only by signing out.
+    @ObservationIgnored var accountEmail: () -> String? = { nil }
+    /// The name this phone gives the Hub when it pairs (set by the app from Settings; the default is the phone's model).
+    @ObservationIgnored var deviceName: () -> String = { DeviceName.currentDefault() }
+    /// Called when this phone learns, while it is signed in, that its computer removed it: the app signs the phone out of the account (`removedByComputer`).
+    @ObservationIgnored var onRemovedWhileSignedIn: (() -> Void)?
+    /// The account whose Hub this phone is on (its email, lower case), kept across launches. Set when the phone is paired while signed in, or signs in while paired.
+    /// Signing out keeps it (and the pairing); a phone with none was paired without an account (an older version's code) and may still disconnect.
+    private(set) var hubAccount: String? {
+        didSet { if let hubAccount { defaults.set(hubAccount, forKey: Self.hubAccountKey) } else { defaults.removeObject(forKey: Self.hubAccountKey) } }
+    }
+    private let defaults: UserDefaults
+    private static let hubAccountKey = "syncHubAccount"
+
+    static func normalized(_ email: String) -> String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    /// The account this phone is signed in to, as `hubAccount` writes it.
+    private var signedInAccount: String? { accountEmail().map(Self.normalized) }
+
+    /// The phone is on its account's Hub and signed out: it keeps its pairing and its tabs, and does not sync until it signs in again.
+    var isSuspended: Bool { state == .paired && hubAccount != nil && signedInAccount == nil }
+
+    /// Only a phone paired without an account (an older version's code) and not signed in may disconnect: every other phone leaves its Hub by signing out.
+    var mayDisconnect: Bool {
+        guard hubAccount == nil, signedInAccount == nil else { return false }
+        return state == .paired || state == .revoked || state == .needsUpdate
+    }
+
+    /// The Hub this phone was removed from is shown as removed by the computer (signed out, notice) rather than as an offer to reconnect.
+    var removedByComputer: Bool { state == .revoked && hubAccount != nil }
+
+    enum SignInOutcome: Equatable {
+        /// Keep the pairing: it is this account's Hub (or the phone has none yet).
+        case sameHub
+        /// The pairing is another account's, or the computer removed this phone: forget it and join this account's Hub as a new phone.
+        case startOver
+    }
+
+    /// The phone signed in as `email`: whether it carries on with its pairing or starts over.
+    func signedIn(as email: String) -> SignInOutcome {
+        let account = Self.normalized(email)
+        switch state {
+        case .revoked: return .startOver
+        case .paired, .needsUpdate:
+            if let owner = hubAccount, owner != account { return .startOver }
+            hubAccount = account
+        case .unpaired, .pairing: break
+        }
+        return .sameHub
+    }
+
+    /// A phone that is paired while signed in is on that account's Hub.
+    private func adoptSignedInAccount() {
+        guard hubAccount == nil, state == .paired || state == .needsUpdate, let account = signedInAccount else { return }
+        hubAccount = account
+    }
+
+    private func enteredRevoked(from before: State) {
+        guard before != .revoked, signedInAccount != nil else { return }
+        hubAccount = hubAccount ?? signedInAccount
+        onRemovedWhileSignedIn?()
+    }
+
+    #if DEBUG
+    /// For `-uitest-sync-scenario`: the engine is put in a state with no Hub behind it, through the same path a real change takes.
+    func forceForUITest(state forced: State, hubAccount account: String?) {
+        let before = state
+        state = forced
+        hubAccount = account
+        if forced == .revoked { enteredRevoked(from: before) }
+    }
+    #endif
+
+    private struct Session {
+        let core: SyncCore
+        let client: HubClient
+        let deviceID: String
+        let keyStorage: DeviceKey.Storage
+    }
+
+    private let configuration: Configuration
+    private var session: Session?
+    private var opening: Task<Session?, Never>?
+    private var active: Task<SyncReport?, Never>?
+    private var pairing: Task<Void, Never>?
+    /// A pairing is starting (the key, the first request): the camera reads the same code every two seconds, and the account link may deliver
+    /// one at the same time; a second start must not race the first to the desktop.
+    private var startingPairing = false
+    private var failures = 0
+    private var retryNotBefore = Date.distantPast
+    /// The back-off as the poll keeps it: as `retryNotBefore`, never longer than `pollBackoffLimit`.
+    private var pollNotBefore = Date.distantPast
+    private var rerunRequested = false
+    /// Whether the last pass reached the paired Hub, and when it did not, why (what `HubClient.reach` said).
+    private(set) var lastPass: (reached: Bool, failure: HTTPFailure?)?
+    /// Snapshot tabs waiting for the pass under way to end (they need an address of the Hub, not one more pass).
+    private var passWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Watches for the Hub's Bonjour advertisement while it cannot be reached (see `watchForHub`).
+    private var watcher: HubDiscovery?
+    private var watchedHubPresent: Bool?
+    /// Called when the Hub's advertisement appears on the network while the app is open and the Hub was out of reach (it was started, or the computer
+    /// woke): the app syncs at once instead of at its next poll.
+    var onHubAppeared: (() -> Void)?
+    private var lastDiscovery = Date.distantPast
+    /// Bumped by `disconnect()`: work that started before it must not touch the state after it.
+    private var generation = 0
+    private let now: () -> Date
+    /// Called after a run that reached the paired Hub (what it pulled may have changed the synced tree).
+    var onSynced: (() -> Void)?
+    /// How the last sync reached the desktop (same Wi-Fi or the person's tailnet), for the Sync screen. `nil` until one has.
+    private(set) var connectedOver: RouteKind?
+    /// When this phone last heard the Hub answer with its own signature (a sync, or a file): "Last connected to your computer …" where a snapshot cannot load.
+    private(set) var lastReached: Date?
+
+    init(configuration: Configuration = .standard, now: @escaping () -> Date = Date.init, defaults: UserDefaults = .standard) {
+        self.configuration = configuration
+        self.now = now
+        self.defaults = defaults
+        self.hubAccount = defaults.string(forKey: Self.hubAccountKey)
+    }
+
+    private var databaseURL: URL { configuration.directory.appendingPathComponent("core.sqlite") }
+
+    /// The open core, for the code that maps the synced tree to the tab model and for tests. `nil` before the phone has a key and a database.
+    var core: SyncCore? { session?.core }
+
+    /// Opens the database if this phone has one (it has paired before). Does nothing for a phone that never paired.
+    func start() async {
+        guard session == nil, FileManager.default.fileExists(atPath: databaseURL.path) else { return }
+        _ = await openSession()
+    }
+
+    /// The backup bundle of the vault as this phone has it (see `SyncBackup`). Needs a paired phone.
+    func makeBackup() async throws -> Data {
+        guard state == .paired, let core = session?.core else { throw SyncBackup.Failure.noBackupYet }
+        return try await SyncBackup.data(from: core)
+    }
+
+    /// Where the Secure Enclave key lives, for the screen that explains it. `nil` before the phone has a key.
+    var keyDescription: String? {
+        guard let storage = session?.keyStorage else { return nil }
+        return storage == .secureEnclave ? "Secure Enclave" : "Keychain"
+    }
+
+    // MARK: Opening
+
+    private func openSession() async -> Session? {
+        if let session { return session }
+        if let opening { return await opening.value }
+        let configuration = self.configuration
+        let startedIn = generation
+        let task = Task { () -> Session? in
+            do {
+                let (key, crypto, handle, store) = try await Task.detached(priority: .userInitiated) { () throws -> (DeviceKey, CryptoProvider, UInt64, SQLiteStore) in
+                    let key = try DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).loadOrCreate()
+                    let crypto = CryptoProvider()
+                    let handle = crypto.register(key)
+                    let store = try SQLiteStore(url: configuration.directory.appendingPathComponent("core.sqlite"),
+                                                sealer: KeychainSealer(service: configuration.sealService))
+                    return (key, crypto, handle, store)
+                }.value
+                let core = try await SyncCore.open(crypto: crypto, store: store)
+                let set = try await core.setDeviceKey(handle: handle, publicKey: key.publicKeyX963)
+                guard set.isOK, let device = set["device"]?.string else { throw CoreError.badAnswer }
+                let client = HubClient(core: core, crypto: crypto, keyHandle: handle, deviceID: device)
+                try await client.restore()
+                return Session(core: core, client: client, deviceID: device, keyStorage: key.storage)
+            } catch {
+                self.lastError = "Sync could not start: \(error)"
+                return nil
+            }
+        }
+        opening = task
+        let opened = await task.value
+        opening = nil
+        guard startedIn == generation else {          // disconnected while opening
+            if let opened { await opened.core.close() }
+            return nil
+        }
+        session = opened
+        if let opened {
+            await refresh()
+            // A pairing the person left waiting (the app was relaunched, or killed): pick it up where it was, with the number to compare and the polling for the
+            // desktop's answer. (`refresh` has already put the state at `.pairing` with no number when the client holds an attempt.) Not if the phone was
+            // disconnected meanwhile.
+            if startedIn == generation, let pending = await opened.client.pendingPairing, startedIn == generation {
+                switch state {
+                case .unpaired, .pairing:
+                    state = .pairing(checkNumber: pending.checkNumber)
+                    startPolling(opened)
+                default: break
+                }
+            }
+        }
+        return opened
+    }
+
+    /// Reads the core's status into what the screens show. The core is the authority on whether this phone is paired or revoked.
+    private func refresh() async {
+        guard let session, let status = try? await session.core.status() else { return }
+        queued = Int(status["outbox"]?.int ?? 0)
+        vaultID = status["vault"]?.string
+        let role = status["role"]?.string
+        if case .pairing = state, role != "member", role != "revoked" { return }
+        let before = state
+        switch role {
+        case "revoked": state = .revoked; enteredRevoked(from: before)
+        case "member":
+            if state != .needsUpdate { state = .paired }
+            adoptSignedInAccount()
+        default:
+            if await session.client.pairingInProgress { if case .pairing = state {} else { state = .pairing(checkNumber: "") } }
+            else { state = .unpaired; hubAccount = nil }          // (no Hub: nothing is the account's)
+        }
+    }
+
+    /// The tab bridge put commands in the core's outbox: the count on the screen is refreshed.
+    func bridgeQueued() async { await refresh() }
+
+    func bridgeReported(_ problem: String?) { bridgeProblem = problem }
+
+    // MARK: Pairing (#67)
+
+    /// From a pairing code (the account link's) to a paired phone. Returns when the request is with the desktop (state `.pairing`); approval is awaited in
+    /// the background. A wrong code, a spent code or an unreachable desktop sets `pairingError`. A phone that is already paired (or was
+    /// revoked) must be disconnected first.
+    /// Returns `false` when this call did not start an attempt: another one is starting or waiting for the desktop (a scanned code and the
+    /// account link and an attempt left by an older version must never cancel each other), or the phone is paired already.
+    @discardableResult
+    func startPairing(code: String) async -> Bool {
+        guard !startingPairing else { return false }
+        if case .pairing = state { return false }
+        startingPairing = true
+        defer { startingPairing = false }
+        pairing?.cancel()
+        pairingError = nil
+        if state == .paired || state == .revoked || state == .needsUpdate {
+            pairingError = "This phone is already paired with a computer."
+            return false
+        }
+        if cleanupFailed { return false }            // (a Disconnect that did not finish: the old identity may still be here)
+        guard let session = await openSession() else { pairingError = lastError ?? "Sync could not start."; return true }
+        if case .pairing = state { return false }          // (opening the session picked up an attempt the person left waiting: that one is on the screen)
+        let name = DeviceName.forSending(deviceName())
+        do {
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            // the code's own addresses first; the network (Bonjour) only if none of them answers, and only for a code that says the Hub advertises
+            var findMore: (@Sendable () async -> [HubEndpoint])?
+            if let info = PairingCodeInfo(code: trimmed), info.hasBonjourRoute {
+                findMore = { await BonjourRoutes.find(vault: info.vault, hubDevice: info.hubDevice, timeout: 4) }
+            }
+            let started = try await session.client.pairStart(code: trimmed, deviceName: name, findMore: findMore)
+            switch started {
+            case .pending(let number):
+                state = .pairing(checkNumber: number)
+                startPolling(session)
+            case .failed(let errorCode, let message):
+                pairingError = Self.friendly(errorCode, message)
+                if case .pairing = state { state = .unpaired }
+            case .approved, .denied:
+                break
+            }
+        } catch {
+            pairingError = "Pairing failed: \(error)"
+            if case .pairing = state { state = .unpaired }
+        }
+        return true
+    }
+
+    private func startPolling(_ session: Session) {
+        pairing?.cancel()
+        pairing = Task { await self.awaitApproval(session) }
+    }
+
+    /// Ends an unfinished pairing. If the desktop had already approved, the phone is paired and stays so.
+    func cancelPairing() async {
+        pairing?.cancel()
+        pairing = nil
+        _ = try? await session?.client.cancelPairing()
+        await refresh()
+        if case .pairing = state { state = .unpaired }
+    }
+
+    private func awaitApproval(_ session: Session) async {
+        var unreachable = 0
+        let startedIn = generation
+        while !Task.isCancelled, generation == startedIn {
+            do {
+                switch try await session.client.pairPoll() {
+                case .approved:
+                    await refresh()
+                    await sync(reason: .manual)
+                    return
+                case .denied:
+                    pairingError = "Your computer refused this phone."
+                    await refresh(); if case .pairing = state { state = .unpaired }
+                    return
+                case .pending(let number):
+                    unreachable = 0
+                    if case .pairing(let shown) = state, shown != number { state = .pairing(checkNumber: number) }
+                case .failed(let code, let message):
+                    if code == "CANCELLED" || Task.isCancelled { return }          // (a cancelled poll must not forget an attempt that has replaced its own)
+                    if code == "UNAVAILABLE", unreachable < 30 { unreachable += 1 }
+                    else {
+                        pairingError = Self.friendly(code, message)
+                        if case .pairing = state { state = .unpaired }
+                        try? await session.client.forget()
+                        return
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                pairingError = "Pairing failed: \(error)"
+                if case .pairing = state { state = .unpaired }
+                return
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    static func friendly(_ code: String, _ message: String) -> String {
+        switch code {
+        case "UNAVAILABLE": return "Couldn’t reach your computer. Are both on the same Wi-Fi, or on your own tailnet, and is Crescent Browser open?"
+        case "UNAUTHORIZED", "NOT_FOUND", "EXPIRED": return "The code from your computer expired or was already used. Asking for a new one."
+        case "BAD_REQUEST", "BAD_JSON": return "Your computer sent a code this app can’t read. Update Crescent on both."
+        case "VERSION_UNSUPPORTED": return "This app and your computer speak different versions of sync. Update the one that is older."
+        case "RECOVERY_REQUIRED": return "Save the Recovery Kit in Crescent Browser on your computer first."
+        case "RATE_LIMITED": return "Too many attempts. Wait a moment and try again."
+        case "ALREADY_PAIRED": return "This phone is already paired with a computer."
+        case "DEVICE_REVOKED": return "Your computer removed this phone."
+        case "DEVICE_SEQ_GAP", "COMMAND_REUSED": return "Your computer and this phone disagree about what was sent. Remove this phone in Crescent Browser on your computer, then sign in here again."
+        default: return message.isEmpty ? "Sync did not work (\(code))." : message
+        }
+    }
+
+    // MARK: Syncing (#68)
+
+    /// Pulls what the desktop changed, then sends what this phone queued. Safe to call often: calls overlap into one, and a call made
+    /// during a run asks for one more pass (what was queued since may need it). After a failure the quiet triggers (a background refresh,
+    /// a manual retry) wait out a back-off while a foreground or a network change tries at once.
+    @discardableResult
+    func sync(reason: FlushReason) async -> SyncReport? {
+        if session == nil { await start() }          // a cold launch: the database may still be opening
+        guard state == .paired, let session else { return nil }
+        guard !isSuspended else { return nil }          // signed out of the account whose Hub this is: the pairing waits, nothing is sent or read
+        adoptSignedInAccount()
+        let impatient = reason == .foreground || reason == .networkChanged || reason == .userAsked
+        if let active {
+            // A poll asks what the pass under way is already asking: one more pass for it would make a sync that cannot reach the Hub run for ever.
+            if reason != .poll { rerunRequested = true }
+            return await active.value
+        }
+        if !impatient, now() < (reason == .poll ? pollNotBefore : retryNotBefore) { return nil }
+        let task = startRun(session, reason: reason)
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    private func startRun(_ session: Session, reason: FlushReason) -> Task<SyncReport?, Never> {
+        let discovery = reason != .backgroundRefresh          // (iOS does not give a background refresh the Local Network)
+        let task = Task { await self.run(session, discovery: discovery) }
+        active = task
+        return task
+    }
+
+    private func run(_ session: Session, discovery: Bool) async -> SyncReport? {
+        isSyncing = true
+        var last: SyncReport?
+        var continuations = 0
+        let startedIn = generation
+        repeat {
+            rerunRequested = false
+            lastPass = nil
+            last = await syncOnce(session, discovery: discovery)
+            await returnToVerified(session, reached: last?.verified == true || lastPass?.reached == true, startedIn: startedIn)
+            endPass()          // (after the client is back where it will be asked: a tab told "connected" asks the address the pass left it on)
+            await refresh()
+            // What was pulled (or the first bootstrap) may have changed the synced tree: the tab model follows it.
+            if last?.ok == true, generation == startedIn { onSynced?() }
+            if generation == startedIn { watchForHub(discovery && lastPass?.reached == false, session) }
+            // The work was cut off by its budget, not by a failure: carry on at once, a few times.
+            if let last, last.ok, last.more, !last.complete, continuations < 8, !Task.isCancelled { continuations += 1; rerunRequested = true }
+        } while rerunRequested && !Task.isCancelled && generation == startedIn
+        // No suspension from the last check to here: a caller that arrives later starts a new run.
+        isSyncing = false
+        active = nil
+        endPass()          // (a tab that came between the last pass and here waits for no pass: it has that one's outcome)
+        return last
+    }
+
+    nonisolated static func answeredAsTheHub(_ reach: HubClient.Reach) -> Bool { if case .answered = reach { true } else { false } }
+
+    private func endPass() {
+        let waiting = passWaiters
+        passWaiters = []
+        waiting.forEach { $0.resume() }
+    }
+
+    /// What a Snapshot tab needs before it asks for a file: an address of the Hub that answers. The pass under way when there is one (it is not asked for
+    /// another: polls and network changes would keep a tab waiting through pass after pass), else a new one, at once (a person is waiting).
+    private func passForFiles(_ session: Session) async -> (reached: Bool, failure: HTTPFailure?)? {
+        if active == nil { _ = startRun(session, reason: .foreground) }
+        await withCheckedContinuation { passWaiters.append($0) }
+        return lastPass
+    }
+
+    /// The addresses a pass tries, in order: the one that last answered as the Hub first (not the one in use, which is only the last one tried and
+    /// after a failed pass is a dead one), then the one in use, then the ones the pairing code named.
+    nonisolated static func routes(verified: HubEndpoint?, current: HubEndpoint?, saved: [HubEndpoint]) -> [HubEndpoint] {
+        var ordered: [HubEndpoint] = []
+        for endpoint in [verified, current].compactMap({ $0 }) + saved where !ordered.contains(endpoint) { ordered.append(endpoint) }
+        return ordered
+    }
+
+    /// Where the client goes back to after a pass: where the Hub last answered, when the pass reached nothing and this is still the same connection (a
+    /// disconnect in between must not be undone). Being cancelled is no reason to stay on an address that did not answer.
+    nonisolated static func endpointAfterPass(reached: Bool, verified: HubEndpoint?, sameGeneration: Bool) -> HubEndpoint? {
+        guard !reached, sameGeneration else { return nil }
+        return verified
+    }
+
+    /// A pass that reached nothing leaves the client on the last address it tried, which is one that did not answer (a tailnet address with Tailscale
+    /// off, say): the next call (a snapshot's file) and the next pass would start there and wait out its timeout. They start where the Hub last answered.
+    private func returnToVerified(_ session: Session, reached: Bool, startedIn: Int) async {
+        let verified = reached ? nil : await session.client.verifiedEndpoint()
+        guard let target = Self.endpointAfterPass(reached: reached, verified: verified, sameGeneration: generation == startedIn) else { return }
+        if await session.client.endpoint != target { await session.client.setEndpoint(target) }
+    }
+
+    private func syncOnce(_ session: Session, discovery: Bool) async -> SyncReport? {
+        let startedIn = generation
+        let client = session.client
+        let started = now()
+        let known = Self.routes(verified: await client.verifiedEndpoint(), current: await client.endpoint, saved: await client.savedEndpoints())
+        // Bonjour looks too when the known addresses have not answered within half a second (they may all be old ones: the computer got a new address, or
+        // this is another network), at most every half minute and never in the background. It is waited for only when none of them answers.
+        var bonjour: Task<[HubEndpoint], Never>?
+        if discovery, now().timeIntervalSince(lastDiscovery) > 30, let vault = vaultID, let hubDevice = await client.hubDeviceID {
+            bonjour = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self else { return [] }
+                self.lastDiscovery = self.now()
+                return await BonjourRoutes.find(vault: vault, hubDevice: hubDevice)
+            }
+        }
+        defer { bonjour?.cancel() }
+        var reach = await client.reach(known)
+        // (an answer the Hub could not sign may be another computer's Hub on an address this one used to have: Bonjour may know where it is now)
+        if !Self.answeredAsTheHub(reach), let bonjour, !Task.isCancelled, generation == startedIn {
+            let found = await bonjour.value.filter { !known.contains($0) }
+            if !found.isEmpty, !Task.isCancelled, generation == startedIn {
+                let second = await client.reach(found)
+                switch (reach, second) {
+                case (_, .answered): reach = second
+                case (.none(let first), .none(let again)): reach = .none(HTTPFailure.mostTelling(first, again))
+                case (.none, .unverified): reach = second
+                default: break          // the first unverified answer stands, and is still the address in use
+                }
+                if case .unverified(let first) = reach, case .unverified = second, second != reach { await client.setEndpoint(first) }
+            }
+        }
+        guard !Task.isCancelled, generation == startedIn else { return nil }
+        NetDiag.note("pass: tried \(known.map(\.diagText)) bonjour=\(bonjour != nil) -> \(reach) in \(String(format: "%.1f", now().timeIntervalSince(started))) s")
+        let endpoint: HubEndpoint
+        switch reach {
+        case .answered(let answered), .unverified(let answered): endpoint = answered
+        case .none(let why):
+            lastPass = (false, why)
+            var failed = SyncReport()          // a failed run is a report that says so, not "nothing to do" (a background refresh must not tell iOS it worked)
+            failed.ok = false; failed.error = "UNAVAILABLE"
+            // The network changed while the addresses were asked: that says nothing about the new one (the next pass is already asked for), and is no failure to back off from.
+            if why == .cancelled { failed.message = "the network changed"; return failed }
+            fail(known.isEmpty && bonjour == nil ? "No route to your desktop is known." : Self.friendly("UNAVAILABLE", ""))
+            failed.message = lastError
+            return failed
+        }
+        let synced: SyncReport
+        do { synced = try await client.sync() } catch {
+            lastPass = (true, nil)          // (the Hub answered; it is this phone's own database that failed)
+            fail("Sync failed: \(error)")
+            var failed = SyncReport(); failed.ok = false; failed.error = "UNAVAILABLE"; failed.message = lastError
+            return failed
+        }
+        guard generation == startedIn else { return nil }
+        // (an address answered: what the Hub then said, a clock it cannot check included, is for the file call to tell, not "not reachable")
+        lastPass = (true, nil)
+        if synced.verified { await client.rememberEndpoint(); connectedOver = RouteKind.of(host: endpoint.host); lastReached = now() }
+        NetDiag.note("pass: synced over \(endpoint.diagText): ok=\(synced.ok) verified=\(synced.verified) error=\(synced.error ?? "-")")
+        let report = synced
+        if report.revoked {
+            let before = state
+            state = .revoked
+            lastError = "Your computer removed this phone."
+            enteredRevoked(from: before)
+        } else if let blocked = report.blocked {
+            if blocked["code"]?.string == "UPDATE_REQUIRED" {
+                state = .needsUpdate
+                lastError = "Your desktop uses a newer version of sync. Update Crescent to keep syncing."
+            } else {
+                lastError = "Sync stopped at an entry this phone could not verify (\(blocked["code"]?.string ?? "unknown"))."
+            }
+        } else if let stopped = report.stopped {
+            lastError = Self.friendly(stopped["error"]?.string ?? "UNAVAILABLE", "Your desktop refused this phone's changes.")
+        } else if report.ok, report.retry {
+            fail("Your desktop is busy. Sync will try again shortly.")
+        } else if report.ok {
+            failures = 0; retryNotBefore = .distantPast; pollNotBefore = .distantPast
+            if report.complete { lastSynced = now(); lastError = nil }
+        } else {
+            fail(Self.friendly(report.error ?? "UNAVAILABLE", report.message ?? ""))
+        }
+        return report
+    }
+
+    /// Back-off after repeated failure: 2, 4, 8 … seconds, at most five minutes.
+    static func backoff(afterFailures count: Int) -> TimeInterval { min(300, pow(2, Double(min(count, 9)))) }
+    /// The longest the poll waits while the app is open. A pass that reaches nothing costs at most `HubClient.reachWindow` now, and a person looking at
+    /// the app expects it to notice the computer coming back without leaving it and coming back (five minutes of back-off did that).
+    static let pollBackoffLimit: TimeInterval = 30
+
+    private func fail(_ message: String) {
+        failures += 1
+        retryNotBefore = now().addingTimeInterval(Self.backoff(afterFailures: failures))
+        pollNotBefore = now().addingTimeInterval(min(Self.pollBackoffLimit, Self.backoff(afterFailures: failures)))
+        lastError = message
+    }
+
+    // MARK: Files
+
+    /// A connection for the Hub's files (SPEC 8.8): `refresh` first makes sure an address of the Hub answers, the way a sync does (the addresses it knows, then
+    /// Bonjour), and when none did, says why instead of handing over a connection to an address that is not there. `.unavailable` when this phone has no
+    /// computer to ask.
+    func fileRoute(refresh: Bool) async -> HubRoute {
+        guard state == .paired, !isSuspended else { return .unavailable }
+        if session == nil { await start() }
+        var pass: (reached: Bool, failure: HTTPFailure?)?
+        var looked = false
+        if refresh, state == .paired, let session { pass = await passForFiles(session); looked = true }
+        guard state == .paired, let session, let vault = vaultID else { return .unavailable }
+        if let pass, !pass.reached { return .unreachable(pass.failure) }
+        if looked, pass == nil { return .unreachable(.cancelled) }          // the pass was cut short (cancelled, or the phone was disconnected): look again
+        return .connected(HubFileConnection(client: session.client, vault: vault, engine: self))
+    }
+
+    /// As `fileRoute`, for what only needs a connection (the uploader, the repair): `nil` when there is none, or the Hub could not be reached.
+    func fileConnection(refresh: Bool) async -> SnapshotHubConnection? {
+        if case .connected(let connection) = await fileRoute(refresh: refresh) { return connection }
+        return nil
+    }
+
+    /// Addresses of the computer on this network (not a tailnet's), for asking the system whether Local Network access is on.
+    func localNetworkAddresses() async -> [HubEndpoint] {
+        guard let client = session?.client else { return [] }
+        let known = Self.routes(verified: await client.verifiedEndpoint(), current: await client.endpoint, saved: await client.savedEndpoints())
+        return known.filter(\.isOnLocalNetwork)
+    }
+
+    // MARK: Watching for the Hub
+
+    /// While the app is open and the Hub could not be reached, the phone watches the network for the Hub's Bonjour advertisement. It appearing (Crescent
+    /// started on the computer, the computer woke, the Hub restarted) is the moment to sync, not the next poll, which may be half a minute away. An
+    /// advertisement already there when watching starts is not news: only one that appears after it.
+    private func watchForHub(_ on: Bool, _ session: Session) {
+        // (a pass may run with the app in the background: a network change, an upload; iOS refuses a browse there, and nothing would stop it)
+        guard on, UIApplication.shared.applicationState == .active else { stopWatchingForHub(); return }
+        guard watcher == nil, let vault = vaultID else { return }
+        let hint = BonjourHint.hint(vault: vault)
+        Task { @MainActor [weak self] in
+            let hubDevice = await session.client.hubDeviceID
+            guard let self, self.watcher == nil, self.session?.deviceID == session.deviceID, self.lastPass?.reached == false else { return }
+            let discovery = HubDiscovery()
+            self.watchedHubPresent = nil
+            let started = Date()
+            discovery.onChange = { [weak self, weak discovery] in
+                guard let self, let discovery, self.watcher === discovery else { return }
+                let present = discovery.hubs.contains { BonjourRoutes.matches($0.txt, hint: hint, hubDevice: hubDevice) }
+                // What the browse finds in its first second was already there (the browser can say "ready", with nothing, before its first results).
+                let settled = Date().timeIntervalSince(started) > Self.watchSettle
+                let appeared = present && settled && self.watchedHubPresent != true
+                self.watchedHubPresent = present
+                if appeared { NetDiag.note("watch: the Hub's advertisement appeared"); self.onHubAppeared?() }
+            }
+            self.watcher = discovery
+            discovery.start()
+            NetDiag.note("watch: started")
+        }
+    }
+
+    static let watchSettle: TimeInterval = 1
+
+    /// The app left the screen, or the Hub answered: no more watching (iOS refuses a browse in the background anyway).
+    func stopWatchingForHub() {
+        guard let watcher else { return }
+        watcher.stop()
+        self.watcher = nil
+        watchedHubPresent = nil
+        NetDiag.note("watch: stopped")
+    }
+
+    func noteReached() { lastReached = now() }
+
+    /// The network path changed: whatever is still waiting for the computer on the old path is given up on, so it starts again on this one.
+    func networkPathChanged() async { await session?.client.pathChanged() }
+
+    /// The hash of every snapshot file the synced tree names, on any node (the Trash and the Archive too, which can be brought back), as the core has it now.
+    func snapshotHashesNamedByTree() async -> Set<String>? {
+        guard let core = session?.core, let view = try? await core.viewJSON() else { return nil }
+        return Set((view["state"]?["nodes"]?.array ?? []).compactMap { $0["capture"]?["hash"]?.string })
+    }
+
+    // MARK: Disconnecting
+
+    /// Forgets this desktop on this phone: the database, the device key and the key that seals the database go, so the phone is a new device if
+    /// it pairs again. (The desktop still lists the old one until it revokes it.) Returns `false`, leaving the phone as it was, if a key could not
+    /// be removed.
+    @discardableResult
+    func disconnect() async -> Bool {
+        generation += 1                    // work already running must not touch the state any more
+        pairing?.cancel(); pairing = nil
+        let running = active
+        running?.cancel()
+        if let running { _ = await running.value }
+        opening?.cancel()
+        if let opening { _ = await opening.value }
+        if let session {
+            await session.core.close()
+            self.session = nil
+        }
+        active = nil; isSyncing = false
+        // Each thing removed is checked: a phone whose database or device key is still there is not disconnected, and says so (a file that was never there is gone).
+        let fm = FileManager.default
+        var leftBehind: [String] = []
+        for suffix in ["", "-wal", "-shm", ".lock"] {
+            let path = databaseURL.path + suffix
+            guard fm.fileExists(atPath: path) else { continue }
+            do { try fm.removeItem(atPath: path) } catch { leftBehind.append("the sync database") }
+        }
+        if !DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).delete() { leftBehind.append("this phone's sync key") }
+        let status = SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: configuration.sealService, kSecAttrAccount: "store-seal-key"] as CFDictionary)
+        failures = 0; retryNotBefore = .distantPast; pollNotBefore = .distantPast; rerunRequested = false; lastPass = nil
+        stopWatchingForHub()
+        endPass()
+        state = .unpaired
+        hubAccount = nil
+        queued = 0; lastSynced = nil; lastError = nil; pairingError = nil; vaultID = nil; bridgeProblem = nil; connectedOver = nil
+        if status != errSecSuccess && status != errSecItemNotFound { leftBehind.append("the key that seals the sync database") }
+        cleanupFailed = !leftBehind.isEmpty
+        if !leftBehind.isEmpty {
+            lastError = "Disconnected, but \(Set(leftBehind).sorted().joined(separator: " and ")) could not be removed. Try Disconnect again."
+            return false
+        }
+        return true
+    }
+}
+
+/// The phone's file calls to its Hub, as a Snapshot tab asks for them.
+@MainActor
+final class HubFileConnection: SnapshotHubConnection {
+    let vault: String
+    private let client: HubClient
+    private weak var engine: SyncEngine?
+
+    init(client: HubClient, vault: String, engine: SyncEngine) { self.client = client; self.vault = vault; self.engine = engine }
+
+    func fetch(hash: String, progress: @escaping @Sendable (Int64, Int64?) -> Void) async -> FileFetch {
+        let result = await client.getFile(hash: hash, progress: progress)
+        // a signed answer, even "not found", says the computer is there
+        if case .failed(let failure) = result, case .unreachable = failure { return result }
+        if case .failed(.rejected) = result { return result }
+        engine?.noteReached()
+        return result
+    }
+
+    func listFiles() async -> Result<[FileEntry], FileFailureError> { await client.listFiles() }
+    func putFile(hash: String, sealed: Data) async -> FilePut { await client.putFile(hash: hash, sealed: sealed) }
+}
+
+/// What a Snapshot tab learns from the phone as it is: the sync engine, the network monitor and the Local Network switch.
+@MainActor
+final class LiveSnapshotWorld: SnapshotWorld {
+    private let sync: SyncEngine
+    private let monitor: NetworkMonitor
+
+    init(sync: SyncEngine, network: NetworkMonitor) { self.sync = sync; self.monitor = network }
+
+    /// (a phone signed out of its account's Hub does not reach it: snapshots on it say "not connected", as for a phone with no computer)
+    var syncState: SyncEngine.State { sync.isSuspended ? .unpaired : sync.state }
+    var lastReached: Date? { sync.lastReached }
+    var network: NetworkKind { monitor.kind }
+    var networkEpoch: Int { monitor.epoch }
+    func hashesNamedByTree() async -> Set<String>? { await sync.snapshotHashesNamedByTree() }
+    var vaultID: String? { sync.vaultID }
+    func localNetworkAccess() async -> LocalNetworkAccess { await LocalNetworkAccess.check(near: await sync.localNetworkAddresses()) }
+    func connect(refresh: Bool) async -> SnapshotHubConnection? { await sync.fileConnection(refresh: refresh) }
+    func reach(refresh: Bool) async -> HubRoute { await sync.fileRoute(refresh: refresh) }
+}

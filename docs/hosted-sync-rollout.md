@@ -1,0 +1,30 @@
+# Crescent Cloud delivery gates
+
+Crescent Cloud hosts one encrypted vault per paid account. The free personal Hub uses the same sync protocol. The owner can later move the vault in either direction. Track the rollout and acceptance criteria in [#322](https://github.com/Crescent-Browser/crescent-browser/issues/322).
+
+| Change to review | Evidence required before enabling it |
+| --- | --- |
+| Shared journal and paid-plan admission | Run the personal Hub vectors on both SQLite drivers. At the final device slot or byte of storage, competing requests cannot both succeed. Replaying the identical signed request after a lost reply preserves its outcome. Exercise downgrade, account expiry, a Recovery Kit with the last ordinary device lost, epoch rotation and taking the data home. |
+| Managed Worker and R2 | Route a verified account and vault to one Durable Object. Keep fixture provisioning out of the published entry point. Verify the device signature and membership independently of payment. Show that an account token alone cannot read data, enroll a member or switch the writer. Test signed bounded HTTP responses, revoked sockets, missed hints, compaction, corrupted checkpoints and held reservations. Test deletion, replacement checkpoints, interrupted uploads and orphan cleanup against the physical object store. |
+| Accounts and web billing | Use a trusted accounts-service binding for the vault and its entitlement. Verify Stripe webhooks there, process duplicates and out-of-order changes, bind the result to the account and vault, and bound cached grants by expiry. Keep account bearer tokens on the accounts origin. A member or Recovery Kit authorizes enrollment. Keep prices and checkout on the website. On mobile, offer existing-account sign-in and personal Hub pairing. |
+| First connection on real clients | On a clean desktop and phone, restore four Profiles with two Spaces and at least 700 pins per Space. Check Profile isolation, identical URLs in different Profiles, ordering, Favorites, nested folders, Space emoji, saved titles, and cold-cache pin artwork before opening a tab. Repeat after restart. Test theme files, obsolete theme-part deletion, splits, snooze, Today, Archive and Trash using the features each client can publish and display. Record which appear only in protocol data. |
+| Bidirectional hosting switch | Freeze one head, verify membership, snapshot and the entire encrypted file manifest, then switch write authority exactly once. Interrupt at each durable step in both directions. Check an offline device with a pending edit, lost cutover replies, an old address, an older backup, equal-height divergent histories and an unavailable source. Preserve the Recovery Kit. Surface missing files before completing the move. |
+
+## Limits a green journal test cannot establish
+
+- The selected theme per Profile or Space is local. Theme definitions can sync separately. Empty favicon caches and unreachable sites make it possible to tell a locally resolved logo from transferred artwork.
+- Keep private browsing, credentials, cookies and site storage out of the vault and operational logs. Test sign-out followed by a different account on the same phone, including cached images, pending uploads and notification connections.
+- A captured image downloaded to disk is distinct from a saved encrypted capture. Exercise the latter through upload, quota refusal, deletion and recovery. Verify the synced pin has a visible state if the referenced file is missing.
+- Track the new-tab preference in [#333](https://github.com/Crescent-Browser/crescent-browser/issues/333) and per-device open tabs in [#334](https://github.com/Crescent-Browser/crescent-browser/issues/334). Exercise older readers before enabling newly synced fields. Preserve the local outbox and stop before an unreadable entry. Verify both ends of a remote open-tab list on builds that implement it.
+- Measure hosted request counts, active duration, retained bytes and latency with two and six devices. Include sleep and reconnect, concurrent edits, and initial import. A local SQLite or Worker run cannot establish shipping cost or real-domain availability.
+
+## First real Cloudflare trial
+
+Run this before setting the launch budget or treating emulator timings as service objectives. Use an authorized staging account on Workers Paid, an isolated Worker and R2 bucket, and synthetic data. A fixture route capable of seeding arbitrary vaults must stay off the public endpoint. Use project-scoped credentials and record the test window and account's baseline usage.
+
+1. Create one two-device vault and one six-device vault. Enroll through the staging account boundary. Keep a desktop offline and join from a clean QA browser on a second network.
+2. Run a fixed 100-edit day, a 1,000-edit burst, a sleep/reconnect cycle, and one quiet overnight interval with sockets open. Use device receipts to verify final cursor and state. Record p50/p95 foreground delivery and catch-up, Worker requests and CPU, Durable Object requests, active GB-seconds, and SQLite row reads/writes. Inspect idle duration separately.
+3. Run a full restore of 19 GB of eligible ciphertext on Plus, including reconnect/retry. Measure retained bytes, R2 operations, R2 object cleanup and end-to-end recovery time. Check file hashes and compare two independent device states. Revoke a device with an open socket and verify it loses access.
+4. Compare measured units against the pricing assumptions, including backup storage and stale or refused uploads. Compute the marginal monthly cost at published rates as well as the observed change on the shared bill. Included account allowances can conceal unit costs in a short trial. Record residual staged objects or namespaces when tearing down.
+
+Use the [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and [R2](https://developers.cloudflare.com/r2/pricing/) billing units for the dated trial.

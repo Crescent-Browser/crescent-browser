@@ -1,0 +1,118 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27138 of pid 55922",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27138 of pid 55922",
+      "line": 2,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=358 snapshot_id=s00002a63",
+      "line": null,
+      "ms": 270,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [31] AXRadioButton \"Navigated page - Part of unnamed group\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2210,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 27138 of pid 55922",
+      "line": 4,
+      "ms": 49,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=345 snapshot_id=s00002a65",
+      "line": null,
+      "ms": 273,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [293] AXMenuItem \"Pin Tab\".",
+      "line": 7,
+      "ms": 655,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 27138 of pid 55922",
+      "line": 8,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=27138 pid=55922 size=1200x1006 elements=45 snapshot_id=s00002a66",
+      "line": null,
+      "ms": 125,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 3600,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013df",
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002a65"
+      ],
+      "pid": 55922,
+      "returned_element_count": 45,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s00002a66",
+      "text": "window_id=27138 pid=55922 size=1200x1006 elements=45 snapshot_id=s00002a66\nelement_token for row [N] = s00002a66:N (row [1] is \"s00002a66:1\"); this read stops at row [44], so rows past it from a larger read are not in s00002a66\n\n- [0] AXWindow \"Navigated page - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/away\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Navigated page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Navigated page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [25] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [27] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [28] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [29] AXStaticText = \"📁 Home Notes\"\n    - AXTabGroup \"unnamed group - 1 Tab, •  Navigated page - Expanded\"\n    - [30] AXRadioButton \"Navigated page - Part of unnamed group\" [actions=[press]]\n      - [31] AXButton \"Close\" [actions=[press]]\n    - [32] AXButton \"New tab\" [actions=[press]]\n    - [33] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [34] AXHeading \"Remove Tab and Delete Group?\"\n  - [35] AXStaticText = \"This will permanently delete the group from your device.\"\n  - [36] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n  - [37] AXButton \"Cancel\" [actions=[press]]\n  - [38] AXButton \"Delete Group\" [actions=[press]]\n  - [39] AXButton [actions=[press]]\n  - [40] AXButton [actions=[press]]\n  - [41] AXSheet \"Remove Tab and Delete Group?\" [actions=[raise]]\n    - [42] AXHeading \"Remove Tab and Delete Group?\"\n    - [43] AXStaticText = \"This will permanently delete the group from your device.\"\n    - [44] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (3 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nInvalidated snapshots s00002a65: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Navigated page - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/away\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Navigated page\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Navigated page\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [25] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [27] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [28] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [29] AXStaticText = \"📁 Home Notes\"\n    - AXTabGroup \"unnamed group - 1 Tab, •  Navigated page - Expanded\"\n    - [30] AXRadioButton \"Navigated page - Part of unnamed group\" [actions=[press]]\n      - [31] AXButton \"Close\" [actions=[press]]\n    - [32] AXButton \"New tab\" [actions=[press]]\n    - [33] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [34] AXHeading \"Remove Tab and Delete Group?\"\n  - [35] AXStaticText = \"This will permanently delete the group from your device.\"\n  - [36] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n  - [37] AXButton \"Cancel\" [actions=[press]]\n  - [38] AXButton \"Delete Group\" [actions=[press]]\n  - [39] AXButton [actions=[press]]\n  - [40] AXButton [actions=[press]]\n  - [41] AXSheet \"Remove Tab and Delete Group?\" [actions=[raise]]\n    - [42] AXHeading \"Remove Tab and Delete Group?\"\n    - [43] AXStaticText = \"This will permanently delete the group from your device.\"\n    - [44] AXCheckBox \"Don't Ask Again\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (3 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (3 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 27138,
+      "window_title": "Navigated page"
+    }
+  }
+}

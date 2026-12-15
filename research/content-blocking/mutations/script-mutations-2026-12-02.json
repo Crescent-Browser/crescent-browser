@@ -1,0 +1,230 @@
+{
+ "mutations": 28,
+ "caught": 28,
+ "notMeaningful": [
+  {
+   "mutation": "a banner that is already gone counts as a banner (the connected check removed)",
+   "why": "getComputedStyle of an element that is not in the document has no display, so the check is belt and braces; a stand-in that said otherwise would not model the browser"
+  }
+ ],
+ "results": [
+  {
+   "mutation": "unlocks without checking that our marker is on the hidden element",
+   "caught": true,
+   "failingTests": [
+    "an element that is hidden but not by our rule does not unlock the page"
+   ]
+  },
+  {
+   "mutation": "unlocks for an element that does not read display none",
+   "caught": true,
+   "failingTests": [
+    "an element that carries our marker but does not read display none does not unlock the page"
+   ]
+  },
+  {
+   "mutation": "treats every page as locked",
+   "caught": true,
+   "failingTests": [
+    "html and body that are not locked are not touched",
+    "a dialog of the page that opens while the banner stays hidden is not unlocked",
+    "a lock that appears after the banner is gone is not unlocked",
+    "it watches the page for ten seconds after the document is done, ids and classes only, and then stops"
+   ]
+  },
+  {
+   "mutation": "unlocks without a banner of ours",
+   "caught": true,
+   "failingTests": [
+    "a locked page with no banner of ours is left alone",
+    "an element that is hidden but not by our rule does not unlock the page",
+    "an element that carries our marker but does not read display none does not unlock the page",
+    "a dialog of the page that opens while the banner stays hidden is not unlocked"
+   ]
+  },
+  {
+   "mutation": "sets overflow to visible, not auto",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "a banner that arrives together with its lock is unlocked, a late one too",
+    "a banner that becomes one of ours by changing its class, in the look where the page locks, is unlocked; a changed class is a new token"
+   ]
+  },
+  {
+   "mutation": "sets position to relative, not static",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "a banner that arrives together with its lock is unlocked, a late one too",
+    "a banner that becomes one of ours by changing its class, in the look where the page locks, is unlocked; a changed class is a new token"
+   ]
+  },
+  {
+   "mutation": "does not restore the scroll position",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "a banner that arrives together with its lock is unlocked, a late one too"
+   ]
+  },
+  {
+   "mutation": "scrolls even for a top that is not negative",
+   "caught": true,
+   "failingTests": [
+    "either lock counts: overflow hidden alone, and position fixed alone"
+   ]
+  },
+  {
+   "mutation": "the inline overrides are not !important",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "a banner that arrives together with its lock is unlocked, a late one too",
+    "a banner that becomes one of ours by changing its class, in the look where the page locks, is unlocked; a changed class is a new token"
+   ]
+  },
+  {
+   "mutation": "runs in every frame",
+   "caught": true,
+   "failingTests": [
+    "main frame only, and only http and https"
+   ]
+  },
+  {
+   "mutation": "runs on pages that are not http or https",
+   "caught": true,
+   "failingTests": [
+    "main frame only, and only http and https"
+   ]
+  },
+  {
+   "mutation": "keeps sending the page's ids and classes while blocking is off for the page (both guards removed)",
+   "caught": true,
+   "failingTests": [
+    "nothing is done while blocking is off for the page"
+   ]
+  },
+  {
+   "mutation": "sends the page's whole address",
+   "caught": true,
+   "failingTests": [
+    "the generic selectors come with the ids and classes the page has, and nothing else about the page is sent"
+   ]
+  },
+  {
+   "mutation": "clicks something",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "html and body that are not locked are not touched",
+    "either lock counts: overflow hidden alone, and position fixed alone",
+    "the generic selectors come with the ids and classes the page has, and nothing else about the page is sent"
+   ]
+  },
+  {
+   "mutation": "hides without our marker",
+   "caught": true,
+   "failingTests": [
+    "a locked page under a banner we hid is unlocked: overflow auto and position static, as inline !important",
+    "either lock counts: overflow hidden alone, and position fixed alone",
+    "the generic selectors come with the ids and classes the page has, and nothing else about the page is sent",
+    "a banner that arrives together with its lock is unlocked, a late one too"
+   ]
+  },
+  {
+   "mutation": "one overflow lock is missed: only overflow hidden counts",
+   "caught": true,
+   "failingTests": [
+    "either lock counts: overflow hidden alone, and position fixed alone"
+   ]
+  },
+  {
+   "mutation": "a fixed position alone is missed",
+   "caught": true,
+   "failingTests": [
+    "either lock counts: overflow hidden alone, and position fixed alone"
+   ]
+  },
+  {
+   "mutation": "a banner seen before counts as new again (the page's own later lock is unlocked)",
+   "caught": true,
+   "failingTests": [
+    "a dialog of the page that opens while the banner stays hidden is not unlocked",
+    "once for each banner: a page that locks itself again is not fought, a new banner with a lock is"
+   ]
+  },
+  {
+   "mutation": "a banner is not remembered once it is seen",
+   "caught": true,
+   "failingTests": [
+    "a dialog of the page that opens while the banner stays hidden is not unlocked",
+    "once for each banner: a page that locks itself again is not fought, a new banner with a lock is"
+   ]
+  },
+  {
+   "mutation": "the first look is the only one that reads the whole document, but every look rescans it (candidates)",
+   "caught": true,
+   "failingTests": [
+    "after the first look it reads only what changed: no rescan of the document, no query of all its elements"
+   ]
+  },
+  {
+   "mutation": "every look reads the ids and classes of the whole document",
+   "caught": true,
+   "failingTests": [
+    "after the first look it reads only what changed: no rescan of the document, no query of all its elements"
+   ]
+  },
+  {
+   "mutation": "a banner that arrives later is not looked at (added elements ignored)",
+   "caught": true,
+   "failingTests": [
+    "a banner that arrives together with its lock is unlocked, a late one too",
+    "once for each banner: a page that locks itself again is not fought, a new banner with a lock is"
+   ]
+  },
+  {
+   "mutation": "a banner whose class changes into one of ours is not looked at (changed elements ignored)",
+   "caught": true,
+   "failingTests": [
+    "a banner that becomes one of ours by changing its class, in the look where the page locks, is unlocked; a changed class is a new token"
+   ]
+  },
+  {
+   "mutation": "a marker attribute is left on the style sheet in the page",
+   "caught": true,
+   "failingTests": [
+    "what it knows about banners is not left in the page: no attribute on any element, none on its style sheet"
+   ]
+  },
+  {
+   "mutation": "the page's inline styles are watched too",
+   "caught": true,
+   "failingTests": [
+    "it watches the page for ten seconds after the document is done, ids and classes only, and then stops"
+   ]
+  },
+  {
+   "mutation": "it never stops watching",
+   "caught": true,
+   "failingTests": [
+    "it watches the page for ten seconds after the document is done, ids and classes only, and then stops"
+   ]
+  },
+  {
+   "mutation": "a selector the browser rejects is kept in the combined queries",
+   "caught": true,
+   "failingTests": [
+    "a selector the browser rejects does not stop the others from being matched"
+   ]
+  },
+  {
+   "mutation": "tokens of a changed element are not read",
+   "caught": true,
+   "failingTests": [
+    "a banner that becomes one of ours by changing its class, in the look where the page locks, is unlocked; a changed class is a new token"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+  "pass": true,
+  "date": "2026-11-11T00:25:32.817144+00:00",
+  "installedLibrarySha256": "f37cc2e6f661b0917a511f6d99fab9864e658b11d1c01bd59e0471fb67f1c1be",
+  "package": "package.json",
+  "checks": [
+    "Native popup selects distinct visible tab sets, hides other Spaces\u2019 pins/Today tabs and remembers the prior active tab.",
+    "Creating an empty Space while a native group is focused exits group focus and selects the new Space.",
+    "Closing the last visible tab preserves the selected Space with a new empty tab while other Spaces occupy the window.",
+    "Clear Today affects only the selected Space. Both Home and Work controls and an independent window survive the opposite Space\u2019s clear.",
+    "Explicit native tab Close retains the Work pin with the same extension tab ID and discarded=true; reopening loads its saved URL.",
+    "Horizontal/vertical orientation changes preserve filtering, including after app restart.",
+    "Closing and reopening a whole window preserves the saved Home group\u2019s Space while Work remains selected; switching to Home shows that group.",
+    "Two automated non-session startup/shutdown round trips preserve both Home and Work pins\u2019 membership IDs."
+  ],
+  "limits": [
+    "Native macOS synthetic Profiles only; Windows/Linux, physical keyboard delivery, cross-window split drag, grouped-split collapse runtime, crash and rare observer-reentrancy stress remain unverified.",
+    "Selected Space currently follows the active restored tab; explicit per-window selected-Space persistence is Part14. Moving tabs between Spaces and nested folders remain Parts15\u201319.",
+    "The default unified horizontal strip is tested. Explicitly disabling that upstream feature is outside the supported QA configuration.",
+    "Spaces share the current Profile\u2019s cookies and site storage; only Profiles isolate them. No cookies or site storage are synced."
+  ],
+  "routeNotes": [
+    "Initial native registration and orientation-refresh failures were observed, fixed and retested. Failed candidate receipts are retained as failures.",
+    "Chromium saved-group restoration bypassed tab extra data; BrowserLiveTabContext now reapplies the closed group/window membership and native restore QA passes.",
+    "Cua\u2019s background Cmd+W resolved to Close Window, so it is not counted as an unload test; explicit native tab context-menu Close passed. The test window was recovered with native Reopen Closed Tab.",
+    "Cua required group editor and Spaces popup windows to be addressed separately. A run_script window-array shape error and a rejected invoke_menu batch were corrected without replaying completed actions.",
+    "The first automated startup run opened the Profile picker; the harness now explicitly launches Default, matching the preferences it validates."
+  ],
+  "receipts": [
+    "finalcase-empty-space-from-focus.json",
+    "finalcase-select-work.json",
+    "finalcase-work-pin.json",
+    "finalcase-clear-work-today.json",
+    "finalcase-unloaded-identity.json",
+    "finalcase-unloaded-space.json",
+    "finalcase-reopen-work-pin.json",
+    "finalcase-restore-window-spaces.json",
+    "finalcase-restored-home.json",
+    "finalcase-clear-home-today.json",
+    "finalcase-control-survived.json",
+    "finalcase-horizontal.json",
+    "finalcase-vertical.json",
+    "finalcase-work-final.json",
+    "finalcase-quit.json",
+    "pin-startup-roundtrip.json"
+  ]
+}

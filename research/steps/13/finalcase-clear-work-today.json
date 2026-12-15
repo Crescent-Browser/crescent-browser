@@ -1,0 +1,53 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 0,
+        "changed": 1,
+        "removed": 1
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002956"
+      ],
+      "pid": 1545,
+      "returned_element_count": 45,
+      "since": "s00002955",
+      "since_status": "diff",
+      "snapshot_id": "s00002957",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s00002955: 0 added, 1 changed, 1 removed. Use element_tokens s00002957:N for + and ~ rows and unchanged rows; - ids are from s00002955.\n~ AXButton \"Clear Today\"\n- [28] AXRadioButton \"New Tab\" [actions=[press]]\nreindexed: [5-27] -> [4-26]\nreindexed: [29-46] -> [27-44]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26818,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s00002955: 0 added, 1 changed, 1 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [4] AXButton \"Clear Today\".",
+      "ok": true,
+      "target": {
+        "element": "[4] AXButton \"Clear Today\"",
+        "window": {
+          "app": null,
+          "pid": 1545,
+          "title": null,
+          "window_id": 26818
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

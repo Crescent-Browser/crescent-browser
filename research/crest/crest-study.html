@@ -1,0 +1,277 @@
+<title>Crest Study for Crescent</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Sora:wght@500;600;700&display=swap">
+<style>
+/* Layout: an engineering report. One reading column, wide tables that scroll in place,
+   a status chip on every port so the plan can be scanned. */
+:root {
+  --bg: #f5f7f8;
+  --surface: #ffffff;
+  --fg: #16212a;
+  --muted: #5b6b77;
+  --line: #d9e1e6;
+  --accent: #0b8f78;        /* Crescent */
+  --accent-soft: #dff3ee;
+  --crest: #9a5b12;         /* Crest */
+  --crest-soft: #f6ebdc;
+  --good: #1f7a3c; --good-soft: #e2f2e7;
+  --warn: #9a6a00; --warn-soft: #fbf0d4;
+  --bad: #a3302a;  --bad-soft: #f8e1df;
+  --code-bg: #eef2f4;
+  --display: "Sora", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1519; --surface: #151d22; --fg: #e3eaee; --muted: #93a3ad; --line: #26333b;
+    --accent: #3cd6b4; --accent-soft: #12332d; --crest: #e0a45c; --crest-soft: #3a2a17;
+    --good: #6fd08f; --good-soft: #15301f; --warn: #e6bd57; --warn-soft: #362b10;
+    --bad: #f08a80; --bad-soft: #3a1b19; --code-bg: #1c262c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1519; --surface: #151d22; --fg: #e3eaee; --muted: #93a3ad; --line: #26333b;
+  --accent: #3cd6b4; --accent-soft: #12332d; --crest: #e0a45c; --crest-soft: #3a2a17;
+  --good: #6fd08f; --good-soft: #15301f; --warn: #e6bd57; --warn-soft: #362b10;
+  --bad: #f08a80; --bad-soft: #3a1b19; --code-bg: #1c262c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font: 15px/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 1040px; margin: 0 auto; display: grid; gap: 48px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.4rem; font-weight: 600; }
+h3 { font-size: 1.05rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+section { display: grid; gap: 16px; min-width: 0; }
+code { font: 0.86em var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.eyebrow { font: 500 0.75rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+header { display: grid; gap: 14px; }
+.lede { font-size: 1.05rem; color: var(--muted); }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 20px; font: 0.82rem var(--mono); color: var(--muted); }
+.facts b { color: var(--fg); font-weight: 500; }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; display: grid; gap: 10px; min-width: 0; align-content: start; }
+.panel ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.who { font: 600 0.72rem var(--mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.who.crescent { color: var(--accent); }
+.who.crest { color: var(--crest); }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 0.9rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font: 500 0.72rem var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--bg); position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; width: 22%; }
+.chip { display: inline-block; font: 500 0.72rem var(--mono); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.have { background: var(--good-soft); color: var(--good); }
+.partial { background: var(--warn-soft); color: var(--warn); }
+.missing { background: var(--bad-soft); color: var(--bad); }
+.ahead { background: var(--accent-soft); color: var(--accent); }
+.done { background: var(--good-soft); color: var(--good); }
+.next { background: var(--accent-soft); color: var(--accent); }
+.later { background: var(--code-bg); color: var(--muted); }
+.decide { background: var(--crest-soft); color: var(--crest); }
+.ev { font: 0.8rem var(--mono); color: var(--muted); }
+nav { display: flex; flex-wrap: wrap; gap: 8px; }
+nav a { font: 500 0.8rem var(--mono); text-decoration: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--fg); background: var(--surface); }
+nav a:hover { border-color: var(--accent); }
+.prs { display: grid; gap: 10px; }
+.pr { display: grid; grid-template-columns: 7rem 1fr auto; gap: 4px 16px; align-items: baseline; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+.pr .num { font: 600 0.85rem var(--mono); color: var(--accent); }
+.pr p { grid-column: 2 / 3; color: var(--muted); font-size: 0.9rem; }
+.pr h3 { grid-column: 2 / 3; }
+.pr .chip { grid-column: 3; grid-row: 1; }
+@media (max-width: 560px) {
+  .pr { grid-template-columns: 1fr; }
+  .pr p, .pr h3, .pr .chip { grid-column: 1; grid-row: auto; }
+}
+.rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.round { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: grid; gap: 4px; font-size: 0.9rem; }
+.round.agree { border-color: var(--good); }
+.round b { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.04em; }
+footer { color: var(--muted); font-size: 0.85rem; display: grid; gap: 6px; }
+</style>
+
+<main>
+<header>
+  <span class="eyebrow">Research · 15 November 2026</span>
+  <h1>What Crescent can learn from Crest</h1>
+  <p class="lede">Crest is an open-source browser for Mac, iPhone and iPad that runs Chromium 157 and WebKit inside a SwiftUI app, with Arc-style Spaces, pins and folders. We read its whole codebase and compared it, feature by feature, with Crescent.</p>
+  <div class="facts">
+    <span>Source <b>github.com/pauljoda/Crest</b> @ <b>9149409</b></span>
+    <span>Licence <b>MPL-2.0</b></span>
+    <span>Same engine <b>Chromium 157.0.8103.51</b></span>
+    <span>Reviewed with <b>gpt-6-astra</b>, 5 rounds</span>
+  </div>
+  <nav aria-label="Sections">
+    <a href="#summary">Summary</a><a href="#sidebar">Sidebar and tabs</a><a href="#spaces">Spaces and look</a>
+    <a href="#engine">Engine and build</a><a href="#security">Security and privacy</a><a href="#tools">Commands and page tools</a>
+    <a href="#plan">Port plan</a><a href="#decisions">Your decisions</a>
+  </nav>
+</header>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <p>Crest and Crescent solve the same problem from opposite ends. Crest drives Chromium from its own SwiftUI window, so any Space's page can appear anywhere, and gives every Space its own engine profile. Crescent changes Chromium's own window and maps Arc's model exactly: Profiles hold Spaces. Crescent should keep its architecture and borrow Crest's product details, its privacy patches and its release discipline.</p>
+  <div class="split">
+    <div class="panel">
+      <span class="who crest">Where Crest leads</span>
+      <ul>
+        <li>Privacy: 14 small Chromium patches, a fail-closed block on the browser's own requests to Google, Certificate Transparency on, a per-app keychain item.</li>
+        <li>Release: signed updates (Sparkle), helper-specific entitlements, a signed-package smoke load, a patch series with reasons and hashes.</li>
+        <li>Sidebar feel: collapsed folders keep the tabs you use, a floating sidebar, a 1:1 Space pager, Peek, Quick Window, ⌃Tab switcher, ranked drop zones.</li>
+        <li>Command palette: the whole command catalog, learned choices, open-with modifiers, provider chips, a calculator.</li>
+        <li>Import breadth: Brave, Edge, Vivaldi, Opera, Safari and more, with a side-by-side visual review.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="who crescent">Where Crescent is ahead</span>
+      <ul>
+        <li>Import parsing runs in a sandboxed utility process with symlink-safe reads; Crest parses in its main process.</li>
+        <li>Live Glance previews of Gmail, Calendar, GitHub, Notion, Linear and Figma with a "+" button; Crest shows snapshots.</li>
+        <li>Live Folders, Clear Today, Share as Markdown, clean-URL and quote-link copying.</li>
+        <li>Page icons imported from the source browser, lazy per-folder pin creation, and reading source browsers while they run.</li>
+        <li>No-AI enforcement tested even when features are forced on.</li>
+      </ul>
+    </div>
+  </div>
+  <p>Licence: Crest's own files are MPL-2.0. Ports are written from Chromium's code and our own spec, not from Crest's files, and are reviewed for similarity before they land. Five of its Chromium patches originate in ungoogled-chromium (BSD-3); anything adapted from them carries that notice.</p>
+</section>
+
+<section id="sidebar">
+  <h2>Sidebar and tabs</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Area</th><th>What Crest does</th><th>Crescent today</th><th>Effort · value</th></tr></thead>
+    <tbody>
+      <tr><td>Collapsed folders</td><td>A closed folder keeps its active tab and the tabs that were loaded when it closed visible under the header, until reopened.</td><td><span class="chip done">built in PR&nbsp;5</span><div class="ev">was: active pin vanished (<code>folder_views.cc</code>)</div></td><td>S · high</td></tr>
+      <tr><td>Floating sidebar</td><td>Docked, floating and collapsed modes. A 14 pt edge strip reveals the sidebar as a card that retreats 0.3 s after the pointer leaves.</td><td><span class="chip done">built in PR&nbsp;12</span><div class="ev">edge reveal and retreat; no dock/undock morph or full-screen video</div></td><td>M · high</td></tr>
+      <tr><td>Sidebar data model</td><td>One ordered tab list with folder and split IDs; the outline is derived and diffed list by list; far folders are virtualized.</td><td><span class="chip partial">partial</span><div class="ev">PR&nbsp;13: one pinned outline, folders placed among pins, per-folder rebuilds, far folders released, pinned two-page splits kept; splits in folders not yet</div></td><td>M · high</td></tr>
+      <tr><td>Drag and drop</td><td>Drop zones ranked by specificity: the middle of a row nests, edges reorder; drops on Space icons and on the page start a split; refused drops say why.</td><td><span class="chip partial">partial</span><div class="ev">tabs drop on folders (innermost wins, middle-half nest band) and on Space icons, with a highlight; no folder or in-folder pin drag, drop-to-make-a-folder or refusal messages yet</div></td><td>L · high</td></tr>
+      <tr><td>Multi-select</td><td>Select tabs, splits and folders in sidebar order; every bulk action is all-or-nothing.</td><td><span class="chip partial">partial</span><div class="ev">PR&nbsp;34: Copy Links, Move to Folder or Space, Keep Loaded and Unload act on Chromium's selection, all or nothing; no folder selection or sidebar order yet</div></td><td>M · high</td></tr>
+      <tr><td>Split View</td><td>2–4 panes with pure layout functions, pair-local resizing and an exact-width drop column.</td><td><span class="chip partial">partial</span><div class="ev">PR&nbsp;37: up to 4 pages in a row, pair-local dividers, Add to Split View, restore; no 2×2 grid, saved widths or drop column yet</div></td><td>L · high</td></tr>
+      <tr><td>Peek, Quick Window, ⌃Tab</td><td>Link previews above the page, a quick window for links from other apps in the right Space, and a hold-⌃Tab recent-tab switcher with a thumbnail cache.</td><td><span class="chip partial">partial</span><div class="ev">PR&nbsp;32 Peek (Shift-click, pins' outside links, ⌘O to a tab); PR&nbsp;33 ⌃Tab switcher without previews; PR&nbsp;35 Quick Window for links from other apps, ⌘O into a chosen Space; PR&nbsp;36 link routing rules; no global hotkey yet</div></td><td>L · high</td></tr>
+      <tr><td>Hover intent</td><td>Rest 500 ms, move 120 ms, a 350 ms "heading for the card" triangle, leave 150 ms, and no hover from rows sliding under a still pointer.</td><td><span class="chip done">built in PR&nbsp;5</span><div class="ev">applied to Glance previews and folder popups</div></td><td>S · med</td></tr>
+      <tr><td>Keep Loaded and Unload</td><td>Per-tab commands; media pages are never discarded or frozen.</td><td><span class="chip missing">missing</span></td><td>S · med</td></tr>
+      <tr><td>Now Playing</td><td>A sidebar media card, useful when the toolbar is hidden.</td><td><span class="chip done">built in PRs&nbsp;38, 39, 41 and 43</span><div class="ev">PR&nbsp;38: a sidebar card for a page playing off screen, with Pause/Play, Mute, Close and Go to tab. PR&nbsp;39: artwork, previous and next track, picture-in-picture, Pause for a muted page. PR&nbsp;41: up to three cards, from every window. PR&nbsp;43: a seek bar, Pause for a page muted before it played, cards for pages in partly covered windows</div></td><td>M · med</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="spaces">
+  <h2>Spaces, identity and look</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Area</th><th>What Crest does</th><th>Crescent today</th><th>Effort · value</th></tr></thead>
+    <tbody>
+      <tr><td>Space pager</td><td>The swipe tracks 1:1 and settles on cubic-bezier(0.27, 1, 0.18, 1) in 320 ms; only the sidebar moves, with a backdrop crossfade and colour blend.</td><td><span class="chip done">built in PR&nbsp;26</span><div class="ev">U7: tracks 1:1, settles on Arc's curve, wraps, Favorites held, neighbour Space shown while dragging (across Profiles too), backdrop blends; text colours change at the switch</div></td><td>L · high</td></tr>
+      <tr><td>Import sources</td><td>Safari, Brave, Edge, Vivaldi, Opera, Comet, Chromium and the Chrome channels, plus a scan for unlisted Chromium browsers.</td><td><span class="chip partial">partial</span><div class="ev">Arc, Chrome, Dia, Zen, Firefox</div></td><td>S–M · high</td></tr>
+      <tr><td>Export and re-import</td><td>A versioned export of Spaces, folders, tabs and preferences that imports back, appending Spaces; a bookmarks HTML export.</td><td><span class="chip partial">partial</span><div class="ev">export v2 and its import as a source in PR&nbsp;50 (Spaces with looks, folders, pins, Favorites, open tabs, theme, settings; re-import updates the same Profile); bookmarks HTML in PR&nbsp;51; left: Archive</div></td><td>S–M · med</td></tr>
+      <tr><td>Visual import review</td><td>Source and result sidebars side by side, per-Space destination and per-item toggles, duplicates left out, a "left out" list.</td><td><span class="chip partial">partial</span><div class="ev">text summary</div></td><td>M–L · high</td></tr>
+      <tr><td>Onboarding</td><td>A step to create Spaces, a completion summary and an interactive Getting Started tab with a practice sidebar.</td><td><span class="chip done">built</span><div class="ev">Getting Started built in PR&nbsp;45 (three chapters with a practice window), the Spaces step in PR&nbsp;46, the completion summary in PR&nbsp;47</div></td><td>M · high</td></tr>
+      <tr><td>Start Page</td><td>An empty tab shows a themed start page with the command palette inside it.</td><td><span class="chip done">built in PR&nbsp;44</span><div class="ev">the tab's Space look with a field where the command bar opens for that tab; private and Guest notes; extension and policy pages still win</div></td><td>M · med</td></tr>
+      <tr><td>Appearance</td><td>Sidebar on either edge, borderless, tab scale and spacing, corner presets, pin columns, dim unloaded tabs, default zoom, live preview, per-row reset.</td><td><span class="chip partial">partial</span><div class="ev">theme, mode, grain, glow, icon; page frame (rounded, square or edge to edge) and default zoom in PR&nbsp;48</div></td><td>M · high</td></tr>
+      <tr><td>Theme editor tools</td><td>Undo (40 steps), rule-based Shuffle, preview tiles, colour slots named by what they paint, Reset. (The heraldry is Crest's brand and is not ported.)</td><td><span class="chip partial">partial</span><div class="ev">Undo (40 steps, a drag as one), Shuffle and Use Profile Theme in PR&nbsp;49; left: preview tiles, named colour slots</div></td><td>S–M · med</td></tr>
+      <tr><td>Accessibility</td><td>Reduce Motion, Reduce Transparency and Increase Contrast respected.</td><td><span class="chip done">built in PR&nbsp;5</span><div class="ev">transparency and contrast</div></td><td>S · med</td></tr>
+      <tr><td>Per-Space settings</td><td>Search engine, downloads, archive schedule and lock per Space; searchable settings.</td><td><span class="chip missing">missing</span></td><td>M · med</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="engine">
+  <h2>Engine, build and release</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Area</th><th>What Crest does</th><th>Crescent today</th><th>Effort · value</th></tr></thead>
+    <tbody>
+      <tr><td>Disk and source</td><td>Builds from Google's lite source tarball (about 13 GB), no gclient or git, 50 GiB free needed.</td><td><span class="chip partial">partial</span><div class="ev">35 GB checkout; 3.8 GB iOS-only Swift toolchain removed today</div></td><td>S then M · high</td></tr>
+      <tr><td>Patch layout</td><td>A <code>series</code> file, one concern per patch with a reason header, strict apply and before/after hashes.</td><td><span class="chip partial">partial</span><div class="ev">0004 is a 7,000-line catch-all</div></td><td>M · high</td></tr>
+      <tr><td>Feature defaults</td><td>All feature on/off decisions in one function at field-trial setup.</td><td><span class="chip done">built in PR&nbsp;2</span><div class="ev"><code>crescent/feature_defaults.h</code></div></td><td>S · med</td></tr>
+      <tr><td>Manifest V2</td><td>Keeps MV2 extensions working on 157, so uBlock Origin imports from Arc still run.</td><td><span class="chip missing">missing</span><div class="ev">importer also marks MV2 unavailable</div></td><td>S · high</td></tr>
+      <tr><td>Native messaging</td><td>Falls back to Chrome's registered hosts so password-manager bridges can connect.</td><td><span class="chip missing">missing</span></td><td>S · high</td></tr>
+      <tr><td>Memory</td><td>Unloads off-screen pages under pressure; never discards or freezes media pages.</td><td><span class="chip partial">partial</span><div class="ev">stock discarding plus Crescent stashing</div></td><td>S · med</td></tr>
+      <tr><td>Release pipeline</td><td>Official build, innermost-first signing with per-helper entitlements, notarized DMG, signed-package smoke load, provenance.</td><td><span class="chip partial">partial</span><div class="ev">draft-release workflow; no production builder</div></td><td>M · high</td></tr>
+      <tr><td>Updates</td><td>Sparkle 2 with signed per-channel feeds and build numbers that never go backwards.</td><td><span class="chip missing">missing</span></td><td>M · high</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="security">
+  <h2>Security and privacy</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Area</th><th>What Crest does</th><th>Crescent today</th><th>Effort · value</th></tr></thead>
+    <tbody>
+      <tr><td>Certificate Transparency</td><td>Enforced, with the log list and CRLSet kept updating. Chromium enforces it only in Google Chrome builds.</td><td><span class="chip done">built in PR&nbsp;2</span><div class="ev">relaxes once the log list is 70 days old</div></td><td>S · high</td></tr>
+      <tr><td>Keychain item</td><td>A "Safe Storage" item per bundle ID, never renamed after release (a rename once wiped users' extensions).</td><td><span class="chip partial">design only</span><div class="ev">shared "Chromium Safe Storage" today; PR&nbsp;3 design</div></td><td>M · high</td></tr>
+      <tr><td>Google request block</td><td>Blocks browser-process requests to Google hosts unless on a reviewed list; checked each milestone with a network log.</td><td><span class="chip missing">missing</span><div class="ev">PR&nbsp;7, observation before enforcement</div></td><td>M · high</td></tr>
+      <tr><td>Background services</td><td>Network time, intranet probes, autofill uploads, update pings and most component updates turned off.</td><td><span class="chip missing">missing</span><div class="ev">PR&nbsp;6, one service per commit</div></td><td>S–M · high</td></tr>
+      <tr><td>Truthful Safe Browsing</td><td>Shown as off when the build has no API key.</td><td><span class="chip missing">missing</span><div class="ev">Crescent shows it on</div></td><td>S · high</td></tr>
+      <tr><td>Repository hygiene</td><td>SECURITY.md, CODEOWNERS, Dependabot, a check that rejects signing files and private state.</td><td><span class="chip done">built in PR&nbsp;2</span><div class="ev"><code>tools/check-index.py</code></div></td><td>S · med</td></tr>
+      <tr><td>Space lock</td><td>A Space can sit behind Touch ID; incoming links never open in a locked Space.</td><td><span class="chip missing">missing</span></td><td>M · med</td></tr>
+      <tr><td>Import parsing</td><td>Parses imports in its main process, size-checked only.</td><td><span class="chip ahead">Crescent ahead</span><div class="ev">sandboxed parser, no-follow reads</div></td><td>keep</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="tools">
+  <h2>Command bar and page tools</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Area</th><th>What Crest does</th><th>Crescent today</th><th>Effort · value</th></tr></thead>
+    <tbody>
+      <tr><td>Whole catalog in the bar</td><td>About 60 commands by name or initials, plus Spaces, folders, archive and settings pages.</td><td><span class="chip partial">partial</span><div class="ev">8 actions in <code>command_bar.cc</code></div></td><td>M · high</td></tr>
+      <tr><td>Learning and modifiers</td><td>Learned choices per Space; ⌘/⇧/⌥-Return choose where a result opens; Shift-Delete forgets a row.</td><td><span class="chip missing">missing</span><div class="ev">selections never reach the shortcuts backend</div></td><td>S–M · high</td></tr>
+      <tr><td>Search providers</td><td>Tab-to-search chips, <code>@</code> scopes, per-provider options such as Google's "Hide AI Overviews".</td><td><span class="chip partial">partial</span><div class="ev">Tab-to-search pill, @tabs/@history/@bookmarks/@spaces/@actions and Google without AI Overviews in PR&nbsp;52; left: other providers' options, private default</div></td><td>M · high</td></tr>
+      <tr><td>"Use Both" shortcuts</td><td>The page gets the key first; a second press within 2 s runs the browser command, with a notice.</td><td><span class="chip missing">missing</span><div class="ev">two priority levels</div></td><td>S · med</td></tr>
+      <tr><td>Notices</td><td>One notice system for copy, zoom, downloads and failures, timed by reading length.</td><td><span class="chip partial">partial</span><div class="ev">copy toast only</div></td><td>S · med</td></tr>
+      <tr><td>Capture Page</td><td>Region, full-page and portrait captures to the clipboard.</td><td><span class="chip partial">partial</span><div class="ev">⇧⌘2 area and full-page captures to the clipboard built (crescent/page_capture.h); portrait left</div></td><td>M · med</td></tr>
+      <tr><td>Developer toolbar</td><td>On localhost, viewport presets and quick tools.</td><td><span class="chip missing">missing</span></td><td>M · med</td></tr>
+      <tr><td>Stock tools</td><td>Find in page, zoom, print, PDF, downloads, Reading mode.</td><td><span class="chip have">equal</span><div class="ev">Chromium's are as good</div></td><td>keep</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="plan">
+  <h2>Agreed port plan</h2>
+  <p>gpt-6-astra reviewed the plan in five rounds against the code in both repositories, and agreed to it in round 5. It cut a single oversized PR into a sequence, rejected three versions of a keychain rename that could have destroyed saved data, kept the Google request block out until it is observed and tested, and found eight issues in the first sidebar code before any of it shipped; all are fixed. The full plan is in <code>research/crest/port-plan.md</code>.</p>
+  <div class="rounds">
+    <div class="round"><b>Round 1 · disagree</b>PR too large; keychain rename destructive; request block would break the Web Store, push and Live Folders; pager needs a model first.</div>
+    <div class="round"><b>Round 2 · disagree</b>Freshness and recovery for the keychain; no build possible at 11 GB free; GN args need a guarded change.</div>
+    <div class="round"><b>Round 3 · disagree</b>Unavailable keys can still delete cookies; legacy fallback ambiguous; hover and nested-folder bugs.</div>
+    <div class="round"><b>Round 4 · disagree</b>Only the keychain rename: protected settings and cookies need preservation rules; a fresh install could not start.</div>
+    <div class="round agree"><b>Round 5 · agree</b>Agrees to the plan with the keychain rename held as design-only until its own design review.</div>
+  </div>
+  <div class="prs">
+    <div class="pr"><span class="num">PR 2</span><h3>Foundation</h3><span class="chip next">open · not built</span><p>Repository hygiene, test runs kept on their own data folder, a central feature-defaults hook, Certificate Transparency on, the Nov 15 work built and tested once disk allows.</p></div>
+    <div class="pr"><span class="num">PR 3</span><h3>Keychain namespace</h3><span class="chip decide">design only</span><p>Crescent's own keychain item for new data folders. Held until a design shows no path where a lost record selects the wrong item, with records written before the key is read and startup stopping on failure.</p></div>
+    <div class="pr"><span class="num">PR 4</span><h3>Build configuration</h3><span class="chip later">planned</span><p>A guarded build-settings change, then no field-trial testing config, empty Google API keys, no Hangouts extension.</p></div>
+    <div class="pr"><span class="num">PR 5</span><h3>Sidebar polish</h3><span class="chip next">open · not built</span><p>Collapsed folders keep the tabs you use, Arc-style hover intent, Reduce Transparency and Increase Contrast.</p></div>
+    <div class="pr"><span class="num">PR 6</span><h3>Truthful protection and privacy defaults</h3><span class="chip later">planned</span><p>Safe Browsing shown as unavailable without a key, ping and error-page defaults, one background service per commit, a written privacy policy.</p></div>
+    <div class="pr"><span class="num">PR 7</span><h3>Network policy</h3><span class="chip later">planned</span><p>Observe and classify the browser's own requests first, then block unlisted Google requests.</p></div>
+    <div class="pr"><span class="num">PR 8</span><h3>Extension compatibility</h3><span class="chip later">planned</span><p>Manifest V2 at runtime and in the importer; native-messaging fallback with synthetic tests.</p></div>
+    <div class="pr"><span class="num">PR 9</span><h3>Notices, keyboard, command bar</h3><span class="chip later">planned</span><p>One notice system, "Use Both" shortcuts, the whole catalog in the bar, open-with modifiers and learning.</p></div>
+    <div class="pr"><span class="num">PR 10–11</span><h3>Residency and import breadth</h3><span class="chip later">planned</span><p>Keep Loaded and Unload; Brave, Edge, Vivaldi, Opera and Chrome channels from one table.</p></div>
+    <div class="pr"><span class="num">PR 12+</span><h3>Floating sidebar, sidebar model, Space pager</h3><span class="chip later">planned</span><p>Edge reveal on Chromium's own hover machinery, then one ordered outline, then the 1:1 pager.</p></div>
+  </div>
+</section>
+
+<section id="decisions">
+  <h2>Decisions that are yours</h2>
+  <div class="split">
+    <div class="panel"><span class="chip decide">decide</span><h3>H.264 and MP4 playback</h3><p>Crescent cannot play them today. Enabling them means shipping patent-licensed codecs.</p></div>
+    <div class="panel"><span class="chip decide">decide</span><h3>Protected video</h3><p>Netflix-class sites need a Widevine licence; Crest hands those pages to WebKit, which Crescent excludes.</p></div>
+    <div class="panel"><span class="chip decide">decide</span><h3>Web push and Reporting</h3><p>Turning off GCM push or the web Reporting API improves privacy but breaks site notifications and diagnostics.</p></div>
+    <div class="panel"><span class="chip decide">decide</span><h3>Password import</h3><p>Crest decrypts other browsers' passwords. Crescent's policy says never read source-browser credentials.</p></div>
+  </div>
+</section>
+
+<footer>
+  <span>Method: five read-only scans of Crest's code, documentation and changelog, each checked against Crescent's code and status docs; no Crest code was built or pasted into Crescent for this study. Ports are written from Chromium's code and our own spec, and reviewed for similarity.</span>
+  <span>Full scan notes and the reviewed plan are kept with the PRs.</span>
+</footer>
+</main>

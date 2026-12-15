@@ -1,0 +1,99 @@
+{
+  "pass": true,
+  "date": "2026-11-12T03:57:04.814Z",
+  "checks": [
+    "DEFAULT_AI_SURFACES_AND_COMPONENTS_OFF_PASS",
+    "FORCED_FLAGS_KEEP_AI_SURFACES_AND_COMPONENTS_OFF_PASS"
+  ],
+  "observations": [
+    {
+      "forced": false,
+      "url": "chrome://settings/",
+      "flags": {
+        "showAiPage": false,
+        "showAiPageAiFeatureSection": false,
+        "showGlicSettings": false,
+        "showGeicSettings": false,
+        "showOnDeviceAiSettings": false,
+        "showAutofillAiControl": false,
+        "showComposeControl": false,
+        "showHistorySearchControl": false,
+        "showPasswordChangeControl": false,
+        "showAiSuggestionsControl": false,
+        "showInlineCueMenuControl": false,
+        "showSkillsSettingPage": false,
+        "showIndigoControl": false,
+        "showGoogleSearchAiModeWorkspaceControl": false,
+        "showDictationControl": false,
+        "enableAiModeSearchSetting": false,
+        "showSuggestionsFromGeminiSettings": false,
+        "isAtMemoryEnabled": false
+      }
+    },
+    {
+      "forced": false,
+      "url": "chrome://new-tab-page/",
+      "flags": {
+        "searchboxShowComposeEntrypoint": false,
+        "searchboxShowComposebox": false,
+        "ntpRealboxDynamicAiModeButton": false,
+        "wallpaperSearchButtonEnabled": false,
+        "wallpaperSearchButtonAnimationEnabled": false
+      }
+    },
+    {
+      "forced": false,
+      "url": "chrome://omnibox-internals/aim-eligibility",
+      "flags": {
+        "isEligible": false,
+        "isEligibleByDse": true
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://settings/",
+      "flags": {
+        "showAiPage": false,
+        "showAiPageAiFeatureSection": false,
+        "showGlicSettings": false,
+        "showGeicSettings": false,
+        "showOnDeviceAiSettings": false,
+        "showAutofillAiControl": false,
+        "showComposeControl": false,
+        "showHistorySearchControl": false,
+        "showPasswordChangeControl": false,
+        "showAiSuggestionsControl": false,
+        "showInlineCueMenuControl": false,
+        "showSkillsSettingPage": false,
+        "showIndigoControl": false,
+        "showGoogleSearchAiModeWorkspaceControl": false,
+        "showDictationControl": false,
+        "enableAiModeSearchSetting": false,
+        "showSuggestionsFromGeminiSettings": false,
+        "isAtMemoryEnabled": false
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://new-tab-page/",
+      "flags": {
+        "searchboxShowComposeEntrypoint": false,
+        "searchboxShowComposebox": false,
+        "ntpRealboxDynamicAiModeButton": false,
+        "wallpaperSearchButtonEnabled": false,
+        "wallpaperSearchButtonAnimationEnabled": false
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://omnibox-internals/aim-eligibility",
+      "flags": {
+        "isEligible": false,
+        "isEligibleByDse": true
+      }
+    }
+  ],
+  "app": "<repo>/build/qa-settings-next-32/Crescent Browser.app/Contents/MacOS/Crescent Browser",
+  "root": "<tmp>/crescent-no-ai-dk4mA9",
+  "scope": "Synthetic headless macOS UI/startup coverage. This does not claim that compiled Chromium ML libraries or website/extension-provided AI are absent."
+}

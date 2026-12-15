@@ -1,0 +1,68 @@
+# Known mistakes in keybindings.toml, for keybindings_map_test. Every line that ends in "# catch: <text>" must produce a warning that names that line and
+# contains the text; no other line may produce one. The result is the same on macOS, Linux and
+# Windows: what only one system refuses is in its section. At most 50 cases, because more warnings than that are not kept.
+
+preset = "other"                                   # catch: preset can't be "other"
+omit_defaults = ["splits", "tabz"]                 # catch: "tabz" is not a group
+"Mod+K" = "tab.new"                                # catch: is outside a section; put it under [all]
+shortcuts = 1                                      # catch: "shortcuts" is not part of keybindings.toml
+
+[all]
+"Mod+Alt+1" = "tab.nothing"                        # catch: unknown command "tab.nothing"
+"Mod+Alt+2" = "user.missing"                       # catch: commands.jsonc has no entry "user.missing"
+"Mod+Alt+3" = "crescent.missing"                   # catch: commands.jsonc has no entry "crescent.missing"
+"Mod+Alt+4" = 7                                    # catch: takes a command's name in quotes
+"Mod+Alt+5" = { priority = "both" }                # catch: needs a command
+"Mod+Alt+6" = { command = "tab.new", priority = "page" }   # catch: priority can't be "page"
+"Mod+Alt+7" = { command = "tab.new", when = "x" }  # catch: unknown key "when"
+"Mod+Alt+8" = { command = 3 }                      # catch: command has to be text
+"Hyper+K" = "tab.new"                              # catch: "Hyper" is not Mod
+"Option+K" = "tab.new"                             # catch: write Alt
+"Mod+[" = "tab.new"                                # catch: write BracketLeft
+"Mod+LeftBracket" = "tab.new"                      # catch: write BracketLeft
+"Mod + K" = "tab.new"                              # catch: without spaces
+"Mod++" = "tab.new"                                # catch: write the + key as Equal
+"Mod+Shift" = "tab.new"                            # catch: needs a key after its modifiers
+"Mod+Alt+Alt+K" = "tab.new"                        # catch: same modifier twice
+"K" = "tab.new"                                    # catch: would take a key that pages use
+"Shift+Tab" = "tab.new"                            # catch: would take a key that pages use
+"Escape" = ""                                      # catch: would take a key that pages use
+"Mod+K" = "tab.new"
+"mod+k" = "page.find"                              # catch: is the same key as "Mod+K" on line 30
+"Mod+Shift+9" = "tab.nothing"                      # catch: unknown command "tab.nothing"
+"shift+mod+9" = "tab.new"                          # catch: which is skipped; this line is used
+preset = "chrome"                                  # catch: preset belongs at the top of the file
+
+[macos]
+"Cmd+Tab" = "tab.next"                             # catch: switches apps on macOS
+"Cmd+Space" = "command_bar.open"                   # catch: opens Spotlight on macOS
+"Cmd+Alt+Escape" = ""                              # catch: opens Force Quit on macOS
+"Ctrl+Cmd+Q" = "app.quit"                          # catch: locks the screen on macOS
+"Cmd+H" = "history.open"                           # catch: hides the app on macOS
+"Alt+Cmd+H" = "history.open"                       # catch: hides the other apps on macOS
+"Super+K" = "tab.new"                              # catch: cannot exist on macOS
+"Fn+Left" = "tab.new"                              # catch: Fn changes that key into another one
+"Fn+F6" = "tab.new"                                # catch: write it without Fn
+"Ctrl+Left" = "page.back"                          # catch: switches desktops on macOS
+"Mod+J" = "downloads.open"
+"Cmd+J" = "history.open"                           # catch: is the same key as "Mod+J"
+
+[linux]
+"Super+K" = "tab.new"                              # catch: belongs to the desktop
+"Alt+Tab" = "tab.next"                             # catch: switches windows on Linux
+"Ctrl+Alt+Delete" = "app.quit"                     # catch: session key on Linux
+"Ctrl+Alt+F2" = "tab.new"                          # catch: switches to a text console on Linux
+"Cmd+K" = "tab.new"                                # catch: cannot exist on Linux
+"Fn+F" = "page.find"                               # catch: cannot exist on Linux
+"Ctrl+Alt+K" = "tab.new"
+"Mod+J" = "downloads.open"
+"Ctrl+J" = "history.open"                          # catch: is the same key as "Mod+J"
+
+[windows]
+"Super+E" = "tab.new"                              # catch: belongs to the desktop
+"Ctrl+Escape" = "tab.new"                          # catch: opens Start on Windows
+"Ctrl+Shift+Escape" = ""                           # catch: opens Task Manager on Windows
+"Cmd+K" = "tab.new"                                # catch: cannot exist on Windows
+"Ctrl+Alt+K" = "tab.new"                           # catch: AltGr
+"Ctrl+Alt+F5" = "tab.new"
+"Ctrl+Alt+L" = ""

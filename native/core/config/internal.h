@@ -1,0 +1,62 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// What the parser, the serializer and the editor share. Not part of the public API.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "native/core/config/toml.h"
+
+namespace crescent::config::internal {
+
+// A [table] or [[array of tables]] header line.
+struct HeaderInfo {
+  Path path;                // absolute
+  bool array_of_tables = false;
+  bool in_array = false;    // the header's path passes through (or is) an array of tables
+  size_t begin = 0;         // start of the line
+  size_t end = 0;           // after the line's newline (or end of text)
+};
+
+// A key/value line at the top level of a section (keys inside inline tables are not listed; they belong to their inline table's value).
+struct KeyValInfo {
+  Path key;                 // the dotted key's own parts. The absolute path is the section's path (Layout::headers[header], or the root) followed by
+                            // these; it is never stored whole, because a long header over many keys would cost header length x key count.
+  int header = -1;          // index into Layout::headers; -1 = before the first header
+  size_t line_begin = 0;    // start of the line the key is on
+  size_t line_end = 0;      // after the newline that ends the value's last line (and its trailing comment), or end of text
+  size_t value_begin = 0;   // first byte of the value
+  size_t value_end = 0;     // one past the value's last byte
+  bool inline_table = false;
+};
+
+struct Layout {
+  std::vector<HeaderInfo> headers;
+  std::vector<KeyValInfo> keyvals;
+};
+
+// Parses `text` and, when `layout` is not null, records where everything is.
+ParseResult ParseWithLayout(std::string_view text, const ParseOptions& options, Layout* layout);
+
+// Strict UTF-8 (no overlongs, no surrogates, nothing above U+10FFFF). On failure *bad_offset is the first bad byte.
+bool ValidUtf8(std::string_view s, size_t* bad_offset = nullptr);
+void AppendUtf8(std::string* out, uint32_t cp);
+
+// Date-time grammar: the longest date-time starting at `pos`. Returns false and sets *message when there is none or it is invalid. On success *end is one past it.
+bool MatchDateTime(std::string_view s, size_t pos, size_t* end, DateTimeKind* kind, const char** message);
+
+// Decimal text (digits, optional fraction, optional exponent; no sign, no underscores) to the nearest double, independent of the locale. Returns false on
+// overflow (the value would be infinite). Underflow gives zero or a subnormal.
+bool DecimalToDouble(std::string_view int_digits, std::string_view frac_digits, bool exp_negative, std::string_view exp_digits, double* out);
+// The shortest decimal text that parses back to `v` through DecimalToDouble. Finite values only; the text is a valid TOML float.
+std::string FormatFloat(double v);
+
+// Same-shape dumping of a double's text for TOML ("inf", "-inf", "nan", "-nan" included).
+std::string FloatToml(double v);
+
+bool IsBareKeyChar(unsigned char c);
+
+}  // namespace crescent::config::internal

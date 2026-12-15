@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 3,
+  "comment": "What each part of the macOS app may be signed with. Rules match the path of a piece of code from the app's own folder, one segment at a time (`*` stands for one segment's name, here only the framework's version), so a bundle of the same name somewhere else is not matched. A helper, tool, framework, service or extension the rules don't name stops the signing plan: a new one must be added here on purpose (a Chromium rebase can bring one). Libraries are listed by file name for each release target, never by pattern: the plan stops on one that is not listed and on a listed one the app does not hold. The macos-arm64 list is what the official arm64 build and the component build of Chromium 160.0.8171.0 hold (checked 2026-11-28; the recorded layout in tests/fixtures holds the same three). A target without a list is refused: add one from a real build of that target. Entitlements follow Chromium's own (chrome/app/*-entitlements.plist) except the App Sandbox-only ones (bluetooth, usb, print) and the main app's Apple Events entitlement for opening Little Arc during sign-in.",
+  "hardenedRuntime": true,
+  "rules": [
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework",
+      "role": "framework",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Renderer).app",
+      "role": "renderer-helper",
+      "entitlements": [
+        "com.apple.security.cs.allow-jit"
+      ]
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Aperitif Renderer).app",
+      "role": "renderer-helper",
+      "entitlements": [
+        "com.apple.security.cs.allow-jit"
+      ]
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (GPU).app",
+      "role": "gpu-helper",
+      "entitlements": [
+        "com.apple.security.cs.allow-jit"
+      ]
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Aperitif GPU).app",
+      "role": "gpu-helper",
+      "entitlements": [
+        "com.apple.security.cs.allow-jit"
+      ]
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Alerts).app",
+      "role": "alerts-helper",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Aperitif Alerts).app",
+      "role": "alerts-helper",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper (Aperitif).app",
+      "role": "utility-helper",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/Crescent Browser Helper.app",
+      "role": "utility-helper",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/chrome_crashpad_handler",
+      "role": "crash-handler",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/app_mode_loader",
+      "role": "web-app-loader",
+      "entitlements": []
+    },
+    {
+      "path": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Helpers/web_app_shortcut_copier",
+      "role": "web-app-copier",
+      "entitlements": [],
+      "identifier": "{bundleId}.web_app_shortcut_copier"
+    }
+  ],
+  "libraries": {
+    "folder": "Contents/Frameworks/Crescent Browser Framework.framework/Versions/*/Libraries",
+    "role": "library",
+    "entitlements": [],
+    "targets": {
+      "macos-arm64": [
+        "libaperitif.dylib",
+        "libvk_swiftshader.dylib",
+        "libvulkan.dylib"
+      ]
+    }
+  },
+  "mainApp": {
+    "role": "main-app",
+    "entitlements": [
+      "com.apple.security.automation.apple-events",
+      "com.apple.security.device.audio-input",
+      "com.apple.security.device.camera",
+      "com.apple.security.personal-information.location",
+      "com.apple.security.personal-information.photos-library"
+    ]
+  },
+  "allowedEntitlements": [
+    "com.apple.security.automation.apple-events",
+    "com.apple.security.cs.allow-jit",
+    "com.apple.security.device.audio-input",
+    "com.apple.security.device.camera",
+    "com.apple.security.personal-information.location",
+    "com.apple.security.personal-information.photos-library"
+  ],
+  "neverEntitled": [
+    "com.apple.security.get-task-allow",
+    "com.apple.security.cs.disable-library-validation",
+    "com.apple.security.cs.disable-executable-page-protection",
+    "com.apple.security.cs.allow-dyld-environment-variables",
+    "com.apple.security.cs.allow-unsigned-executable-memory"
+  ],
+  "knownUpstreamOmissions": [
+    "com.apple.security.device.bluetooth",
+    "com.apple.security.device.usb",
+    "com.apple.security.device.print"
+  ]
+}

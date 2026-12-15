@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pictures</title>
+<style>#bar{position:fixed;top:0;left:0;right:0;height:40px;background:#eee} #corner{position:fixed;right:10px;bottom:10px;width:200px;height:150px;background:#000}</style>
+</head><body>
+<div id="bar">Header bar <img id="logo" src="/img/120x60.png" width="120" height="60" alt="Site logo"></div>
+<h1 style="margin-top:60px">Pictures</h1>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<img id="thumb" src="/img/800x450.png" width="60" height="60" alt="thumbnail">
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<img id="hero" src="/img/800x450.png" width="800" height="450" alt="the picture itself">
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<img id="shifted" src="/img/400x300.png" style="margin-left:-80px;display:block" width="400" height="300" alt="shifted left">
+<img src="/img/missing.png" alt="A broken picture" width="400" height="300">
+<img src="/img/300x200.png" style="margin-left:-5000px;display:block" width="300" height="200" alt="off the page">
+<video id="corner" muted></video>
+<script>addEventListener('load', () => { const i = document.createElement('img'); i.src = '/hang.png'; i.width = 80; i.height = 60; i.alt = 'slow logo'; document.getElementById('bar').appendChild(i); });</script>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+</body></html>

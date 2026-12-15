@@ -1,0 +1,14 @@
+{
+  "pass": true,
+  "checks": [
+    "MV3 service worker",
+    "native two-pane split",
+    "content scripts in both panes",
+    "scripting API",
+    "extension storage",
+    "tab navigation in split"
+  ],
+  "app": "<repo>/build/qa/Crescent Browser.app/Contents/MacOS/Crescent Browser",
+  "dataDirectory": "<repo>/.cache/chromium-runtime-XJQEbS",
+  "date": "2026-11-10T15:33:56.688Z"
+}

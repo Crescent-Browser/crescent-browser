@@ -1,0 +1,16 @@
+{
+  "pass": true,
+  "date": "2026-11-11T03:46:16.306386+00:00",
+  "librarySha256": "6f4abd81dbc584a67074523a0c1f728720c37484aeede9d53c5610478f9542af",
+  "checks": [
+    "Native nested folder collapse hides descendants and pin while its page remains open",
+    "Ancestor collapse/expand preserves independently collapsed descendant state",
+    "Final signed QA restart retains ancestor and child collapse flags; expansion restores pin row",
+    "Home Space folder remains separate; saved pin identity and hierarchy preserved"
+  ],
+  "limits": [
+    "Synthetic macOS QA only; Windows/Linux and hardware shortcuts untested",
+    "Stale dialog/window closure and simultaneous preference-change UI stress remain unverified",
+    "Part16 split assignment, drag/drop and multiselection limits remain; no full Arc parity"
+  ]
+}

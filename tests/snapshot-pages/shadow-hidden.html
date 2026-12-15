@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hidden through the host</title></head><body>
+<h1>An article beside hidden components</h1>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<p>Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. Feeds never went away; they only stopped being talked about, while readers kept them running quietly in the background of many lives. </p>
+<x-shell style="opacity:0;position:fixed;inset:0;display:block"></x-shell>
+<aside style="position:fixed;top:0;right:0;width:400px;height:100vh;overflow:hidden"><div role="feed" style="height:100%"><p>Related posts, a column of them beside the article.</p></div></aside>
+<script>
+  const root = document.querySelector('x-shell').attachShadow({ mode: 'open' });
+  root.innerHTML = '<div role="application" style="position:fixed;inset:0;width:100vw;height:100vh">app shell</div><canvas style="position:fixed;inset:0;width:100vw;height:100vh"></canvas>';
+</script>
+</body></html>

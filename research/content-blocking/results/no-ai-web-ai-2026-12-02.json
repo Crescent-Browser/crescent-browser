@@ -1,0 +1,53 @@
+{
+  "note": "tools/chromium-no-ai-smoke.mjs with the web AI checks, run against the build before step 6 (a test copy of the 160 baseline) and against this commit. The first fails at the web AI check; the second passes, with the blink features forced on.",
+  "before": {
+    "pass": false,
+    "checks": [
+      "WEBMCP_OFF_BY_DEFAULT_PASS"
+    ],
+    "error": "AssertionError [ERR_ASSERTION]: A page is offered built-in AI: {\"LanguageModel\":true,\"Summarizer\":true,\"Writer\":false,\"Rewriter\":false,\"Proofreader\":false,\"Translator\":true,\"LanguageDetector\":true,\"speechInstall\":true,\"speechAvailable\":true}\n+ actual - expected\n\n+ [\n+   'LanguageModel',\n+   'Summarizer',\n+   'Translator',\n+   'LanguageDetector',\n+   'speechInstall',\n+   'speechAvailable'\n+ ]\n- []\n"
+  },
+  "now": {
+    "pass": true,
+    "checks": [
+      "WEBMCP_OFF_BY_DEFAULT_PASS",
+      "WEB_AI_ABSENT_BY_DEFAULT_PASS",
+      "DEFAULT_AI_SURFACES_AND_COMPONENTS_OFF_PASS",
+      "WEBMCP_FORCED_PAGE_TOOL_CHANGES_NOTHING_PASS",
+      "WEB_AI_ABSENT_EVEN_WITH_THE_BLINK_FEATURES_FORCED_ON_PASS",
+      "FORCED_FLAGS_KEEP_AI_SURFACES_AND_COMPONENTS_OFF_PASS"
+    ],
+    "observations": [
+      {
+        "forced": false,
+        "url": "web-ai-probe",
+        "offered": {
+          "LanguageModel": false,
+          "Summarizer": false,
+          "Writer": false,
+          "Rewriter": false,
+          "Proofreader": false,
+          "Translator": false,
+          "LanguageDetector": false,
+          "speechInstall": false,
+          "speechAvailable": false
+        }
+      },
+      {
+        "forced": true,
+        "url": "web-ai-probe",
+        "offered": {
+          "LanguageModel": false,
+          "Summarizer": false,
+          "Writer": false,
+          "Rewriter": false,
+          "Proofreader": false,
+          "Translator": false,
+          "LanguageDetector": false,
+          "speechInstall": false,
+          "speechAvailable": false
+        }
+      }
+    ]
+  }
+}

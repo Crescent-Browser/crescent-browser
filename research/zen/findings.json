@@ -1,0 +1,313 @@
+{
+  "project": "Crescent",
+  "date": "2026-11-10",
+  "scope": "Zen shipped desktop package; no installed Zen found in checked locations. Official Linux arm64 release inspected on macOS without executing it.",
+  "release": {
+    "version": "1.24.1b",
+    "url": "https://github.com/zen-browser/desktop/releases/tag/1.24.1b",
+    "asset_url": "https://github.com/zen-browser/desktop/releases/download/1.24.1b/zen.linux-aarch64.tar.xz",
+    "asset_sha256": "ac0fc39fd2342066027e56a42bdebfea910e9fdc539d02dd7d658e39c38e42dc",
+    "github_asset_digest_matches": true,
+    "browser_omni_sha256": "442fac5b5f27ecff454a50966e9780d735240190a68036cdb4624bc1e7773784"
+  },
+  "method": {
+    "tool": "REA 6.8.0 CLI",
+    "runtime": "Node 24.22.1",
+    "desktop_evidence": "desktop.evidence.json",
+    "javascript_evidence": "Zen JavaScript evidence (not distributed)",
+    "javascript_evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+    "selected_files": 12,
+    "parsed_files": 12,
+    "parse_failures": 0,
+    "application_coverage": "partial",
+    "semantic_coverage": "unknown",
+    "semantic_unknowns": 11455,
+    "note": "REA syntax analysis and manual reading of selected source members only; no runtime probes, server access, or personal browser data. Artifact selection/extraction used Python zipfile with member SHA-256 manifest."
+  },
+  "findings": [
+    {
+      "id": "ZEN-IMPORT",
+      "title": "Arc import has a genuine profile-aware sidebar parser",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "Zen 1.24.1b replaces the upstream Arc bookmarks resource with a ZEN_SPACES resource. It offers All profiles, reads the shared StorableSidebar.json, filters by profile marker, and maps nondefault Arc profiles to Firefox contextual identities.",
+      "crescent_design_implication": "Separate import discovery, normalization and apply phases. Preserve a source-profile-to-Crescent-profile mapping, show per-profile counts, and stage a single reversible commit; never merge identities by display name alone.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenProfileMigrators.sys.mjs",
+      "source_sha256": "493f2b46f4dc00567c4d448ea74a516b6108fb82c7d70ae988a91929539fb456",
+      "line_ranges": [
+        [
+          20,
+          82
+        ],
+        [
+          89,
+          182
+        ]
+      ],
+      "limitations": [
+        "Static code inspection; not exercised in a running browser."
+      ]
+    },
+    {
+      "id": "ZEN-IMPORT-LOSS",
+      "title": "Arc split fidelity and transient tabs need explicit handling",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "The packaged parseArcSidebar implementation selects global containers, walks each space’s pinned container, and flattens data.splitView children. Little Arc containers are skipped. Favorites become Essentials. This sidebar conversion does not preserve split geometry or Today containers.",
+      "crescent_design_implication": "Preserve split group identity, member order, orientation/ratios where recoverable, and Today/device origin. Report unsupported data explicitly instead of calling an import complete. Use synthetic mixed-profile fixtures with nested folders, splits and malformed references.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenMigrationUtils.sys.mjs",
+      "source_sha256": "dc241912f56add0babbede45083938e2cd108cb0d0e8da1f87f91a44a0f28b7d",
+      "line_ranges": [
+        [
+          284,
+          400
+        ]
+      ],
+      "limitations": [
+        "This describes the inspected sidebar conversion only; it does not establish all behavior of inherited Chromium migration resources."
+      ]
+    },
+    {
+      "id": "ZEN-PROFILE",
+      "title": "A Workspace is not equivalent to an independent browser Profile",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "containerIdForArcProfile assigns default Arc profile to context 0 and creates/reuses named Firefox contextual identities for other profiles. The sync model translates device-local userContextId values into portable container GUIDs.",
+      "crescent_design_implication": "Make Profile identity portable and map it to a local isolated engine data store on each device. Keep Spaces as UI organizations attached to a Profile; cookies and site storage remain local. Do not collapse two different source profiles because their labels match.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenMigrationUtils.sys.mjs",
+      "source_sha256": "dc241912f56add0babbede45083938e2cd108cb0d0e8da1f87f91a44a0f28b7d",
+      "line_ranges": [
+        [
+          417,
+          445
+        ]
+      ],
+      "limitations": [
+        "Container assignment is observed in code, not a proof that every browser setting or extension is isolated as a full Profile would be."
+      ]
+    },
+    {
+      "id": "ZEN-SYNC-MODEL",
+      "title": "Typed records and portable identity are useful sync boundaries",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "Zen Spaces sync projects container, space, tab, folder, split and layout records, with stable GUIDs for containers and deterministic payload hashes. The Spaces engine extends Firefox SyncEngine, uses CryptoWrapper records and declares version 3.",
+      "crescent_design_implication": "Give Crescent explicit versioned entity schemas and stable IDs separate from device runtime IDs. Sync profile metadata and layout through the Hub; hydrate local web views independently.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSpacesSyncModel.sys.mjs",
+      "source_sha256": "955061ae2ddb97fe7b7989a4f6447ead1d9858468562cfd92d725728cd1d4769",
+      "line_ranges": [
+        [
+          46,
+          67
+        ],
+        [
+          110,
+          138
+        ],
+        [
+          214,
+          291
+        ],
+        [
+          611,
+          704
+        ]
+      ],
+      "limitations": [
+        "Encryption wrapper and SyncEngine imports are static observations; no server implementation, wire traffic or cryptographic behavior was inspected."
+      ]
+    },
+    {
+      "id": "ZEN-SYNC-TOMBSTONES",
+      "title": "An empty or stale projection must never be interpreted as deletion",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "The model waits for a ready sidebar, protects newly applied IDs until session collection advances, and excludes deliberately unprojected records from deletion diffs. Incoming reconciliation removes accepted IDs from the outgoing set to avoid immediate stale re-upload.",
+      "crescent_design_implication": "Commit incoming state and its applied cursor atomically before producing outgoing diffs. Persist explicit deletion operations/tombstones; test cold startup, delayed projections, reconnect, toggle-off, partial records and crash between apply and checkpoint.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSpacesSyncModel.sys.mjs",
+      "source_sha256": "955061ae2ddb97fe7b7989a4f6447ead1d9858468562cfd92d725728cd1d4769",
+      "line_ranges": [
+        [
+          147,
+          177
+        ],
+        [
+          706,
+          815
+        ]
+      ],
+      "limitations": [
+        "The code documents defenses; this study has not independently reproduced their failure cases or proved convergence under every conflict."
+      ]
+    },
+    {
+      "id": "ZEN-SYNC-DEPENDENCIES",
+      "title": "Container dependencies must apply before tabs",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "Incoming batches are grouped by record kind. Container GUID resolution fails if no local mapping exists, so dependent records can retry. Unknown record kinds are left untouched/unacknowledged; disabled normal-tab records are also left untouched.",
+      "crescent_design_implication": "Apply profile records before Spaces and tabs. Quarantine unsupported operations for later replay; transport receipt must not be confused with semantic application. Do not silently advance past required schema changes or convert filtered records into deletes.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSpacesSyncApplier.sys.mjs",
+      "source_sha256": "d6ee034baf01ed23114daefa263ec75d82033b5e72be7f423f87056cf14f2cc9",
+      "line_ranges": [
+        [
+          46,
+          146
+        ]
+      ],
+      "limitations": [
+        "Static code inspection; not exercised in a running browser."
+      ]
+    },
+    {
+      "id": "ZEN-SYNC-SCOPE",
+      "title": "Persistent pins and live navigation are distinct sync concepts",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "The model’s normal-tab preference fallback is false. Pins and Essentials project a frozen initial URL/title; ordinary tabs use live entries. Glance/empty/live-folder-generated tabs are excluded. Splits are projected only when all members are syncable.",
+      "crescent_design_implication": "Represent saved URL separately from current navigation. Make Today tabs device-owned snapshots with explicit open-on-this-device behavior; retain the chosen Crescent default separately from Zen’s behavior. Reject partial split materialization and never sync private browsing.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSpacesSyncModel.sys.mjs",
+      "source_sha256": "955061ae2ddb97fe7b7989a4f6447ead1d9858468562cfd92d725728cd1d4769",
+      "line_ranges": [
+        [
+          24,
+          30
+        ],
+        [
+          297,
+          345
+        ],
+        [
+          443,
+          482
+        ]
+      ],
+      "limitations": [
+        "A fallback preference value does not establish the effective preference on every installation; no user profile preferences were read."
+      ]
+    },
+    {
+      "id": "ZEN-RECOVERY",
+      "title": "Session recovery needs its own durable design",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "Zen session code stores sidebar state in zen-sessions.jsonlz4 with a recovery backup, clean shutdown copy and timestamped backups. Code fallback settings are 20 backups and a 3-hour bucket; a ten-minute deferred task schedules backup regeneration. Restoration has explicit upgrade and crash conditions.",
+      "crescent_design_implication": "Keep Crescent’s local authoritative state in transactional storage, with bounded encrypted recovery snapshots and an inspectable Restore session flow. Test corruption, interrupted import, upgrade and app crash separately from network sync.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSessionManager.sys.mjs",
+      "source_sha256": "440ba5d7d488cbf451394b776f710532eafbea5a2cbfbe20786ae457eec7469d",
+      "line_ranges": [
+        [
+          31,
+          57
+        ],
+        [
+          102,
+          151
+        ],
+        [
+          251,
+          277
+        ],
+        [
+          651,
+          710
+        ]
+      ],
+      "limitations": [
+        "These are packaged code settings, not measured recovery guarantees or effective runtime preferences."
+      ]
+    },
+    {
+      "id": "ZEN-SPLIT",
+      "title": "Split layouts deserve a first-class tree model",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "ZenViewSplitter declares a four-tab maximum and serializes a layout tree with leaf tab IDs, splitter directions and sizeInParent, alongside group ID and grid type. Restoration resolves IDs and handles older records without a layout tree.",
+      "crescent_design_implication": "Use a versioned split tree with stable tab IDs, direction and normalized ratios. Mobile may show one member at a time while preserving desktop geometry. Test missing members, minimum sizes, rotation and old schema migrations.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "chrome/browser/content/browser/zen-components/ZenViewSplitter.mjs",
+      "source_sha256": "497e2f2aca4ab779fbb8a6c5d2cbcf1cd2d952d8a27ac4bc01aae4a87b3d9f69",
+      "line_ranges": [
+        [
+          80,
+          104
+        ],
+        [
+          1433,
+          1522
+        ],
+        [
+          2418,
+          2508
+        ]
+      ],
+      "limitations": [
+        "Static code inspection; not exercised in a running browser."
+      ]
+    },
+    {
+      "id": "ZEN-SPLIT-SYNC-GAP",
+      "title": "Local split geometry is richer than the inspected sync projection",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "Local split session serialization includes layoutTree and sizeInParent. The inspected sync split projection contains splitId, gridType, pinned, tabs, workspaceUuid and folderId, but no layoutTree.",
+      "crescent_design_implication": "Choose explicitly whether pane ratios are shared across devices or device-local overrides; avoid promising full layout continuity while transporting only split membership.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "modules/zen/ZenSpacesSyncModel.sys.mjs",
+      "source_sha256": "955061ae2ddb97fe7b7989a4f6447ead1d9858468562cfd92d725728cd1d4769",
+      "line_ranges": [
+        [
+          667,
+          684
+        ]
+      ],
+      "limitations": [
+        "Absence is bounded to this projection function. Other components or future versions could carry additional geometry."
+      ]
+    },
+    {
+      "id": "ZEN-PIN-LIFECYCLE",
+      "title": "Closing a pin, unpinning it, resetting it and unloading it are different actions",
+      "evidence_type": "REA-authenticated packaged JavaScript plus manual source inspection",
+      "confidence": "high for shipped code structure; runtime behavior unverified",
+      "observation": "The pin manager stores initial pin state and has separate reset, close, switch and unload action paths. It consults unload permits around Glance/content before discarding a view.",
+      "crescent_design_implication": "Cmd+D changes persistence, not page identity; Cmd+W/close may unload according to policy while preserving the saved pin. Keep unsaved-form/media/download guards and a single undoable pin operation.",
+      "evidence_id": "ev_9b5b3c88b694b015844651a3b6c002f09a5227b51c2f85d9c8288bed0a346ee7",
+      "source_member": "chrome/browser/content/browser/zen-components/ZenPinnedTabManager.mjs",
+      "source_sha256": "a7c370c01bd9e620f4038a54363c732fa94dbaf8f4065c24c2285e5f276840ec",
+      "line_ranges": [
+        [
+          223,
+          244
+        ],
+        [
+          308,
+          459
+        ],
+        [
+          464,
+          499
+        ]
+      ],
+      "limitations": [
+        "Static code inspection; not exercised in a running browser."
+      ]
+    }
+  ],
+  "unknowns": [
+    "Zen native runtime performance and macOS UI behavior were not measured.",
+    "No Zen mobile binary was supplied or inspected.",
+    "No Firefox/Zen sync server implementation or live sync exchange was inspected.",
+    "Firefox resource imports outside the 12 selected members remain unexamined.",
+    "These findings describe packaged static code and design intent, not verified successful runtime paths."
+  ],
+  "license": "Selected Zen code carries MPL-2.0 notices. Findings describe patterns; no code was copied into Crescent implementation."
+}

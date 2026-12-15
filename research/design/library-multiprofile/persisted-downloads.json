@@ -1,0 +1,22 @@
+{
+  "pass": true,
+  "profiles": {
+    "Default": [
+      {
+        "name": "Profile A Notes.txt",
+        "exists": true,
+        "state": 1
+      }
+    ],
+    "Profile 1": [],
+    "Profile 2": [
+      {
+        "name": "Profile C Notes.txt",
+        "exists": false,
+        "state": 1
+      }
+    ]
+  },
+  "B_history_removed_file_preserved": true,
+  "C_cancelled_history_removed": true
+}

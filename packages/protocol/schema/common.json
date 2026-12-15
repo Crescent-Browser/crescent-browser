@@ -1,0 +1,614 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/common.json",
+ "title": "Shared definitions of protocol v2",
+ "$defs": {
+  "id22": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{22}$"
+  },
+  "hex64": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "node_id": {
+   "type": "string",
+   "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$",
+   "description": "A node id. \"root\" and \"trash\" name containers and are not node ids."
+  },
+  "pos": {
+   "type": "string",
+   "pattern": "^[0-9a-z]*[1-9a-z](\\.[0-9a-z]{4,8})?$",
+   "maxLength": 64
+  },
+  "parent": {
+   "type": "string",
+   "maxLength": 140,
+   "pattern": "^(root|trash|[A-Za-z0-9_-]{1,128}|(today|fav|archive):[A-Za-z0-9_-]{1,128})$"
+  },
+  "meta": {
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 256,
+     "x-maxBytes": 256,
+     "x-minBytes": 1
+    },
+    "icon": {
+     "type": "string",
+     "maxLength": 64,
+     "x-maxBytes": 64
+    },
+    "theme": {
+     "type": "string",
+     "maxLength": 64,
+     "x-maxBytes": 64
+    }
+   }
+  },
+  "content": {
+   "type": "object",
+   "required": [
+    "url",
+    "title"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "url": {
+     "type": "string",
+     "maxLength": 8192,
+     "x-maxBytes": 8192
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 2048,
+     "x-maxBytes": 2048
+    },
+    "icon": {
+     "type": "string",
+     "maxLength": 64,
+     "x-maxBytes": 64
+    },
+    "snooze": {
+     "description": "A pin's snooze: when it wakes, in milliseconds since the Unix epoch, before 2100 (SPEC 6.1). Absent: not snoozed.",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4102444799999
+    }
+   }
+  },
+  "capture": {
+   "description": "A snapshot's reference (reader version 3, SPEC 6.9): the sealed file's SHA-256 and length, its own key, when and how it was taken.",
+   "type": "object",
+   "required": [
+    "hash",
+    "bytes",
+    "key",
+    "capturedAt",
+    "mode"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "hash": {
+     "$ref": "#/$defs/hex64"
+    },
+    "bytes": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 12582912
+    },
+    "key": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$"
+    },
+    "capturedAt": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4102444799999
+    },
+    "mode": {
+     "enum": [
+      "page",
+      "reader"
+     ]
+    }
+   }
+  },
+  "held": {
+   "description": "Reader version 4 (SPEC 6.10): on a tab directly under today:<space>, the device that has it open. Written only by the reducer, from the envelope's device and the command's `at`; an op cannot carry it.",
+   "type": "object",
+   "required": [
+    "device"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "device": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "at": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "device_record": {
+   "description": "Reader version 4 (SPEC 6.10): the value of a `devices` record, keyed by the device id and written only by that device: the name the other devices show for it and its kind.",
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 64,
+     "x-minBytes": 1,
+     "x-maxBytes": 64
+    },
+    "platform": {
+     "type": "string",
+     "pattern": "^[a-z0-9]{1,32}$"
+    }
+   }
+  },
+  "layout": {
+   "description": "The root of a layout: a branch plus the focused member (or null).",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "orientation",
+    "children",
+    "ratios",
+    "focus"
+   ],
+   "properties": {
+    "orientation": {
+     "enum": [
+      "horizontal",
+      "vertical"
+     ]
+    },
+    "children": {
+     "type": "array",
+     "maxItems": 4,
+     "items": {
+      "oneOf": [
+       {
+        "$ref": "#/$defs/node_id"
+       },
+       {
+        "$ref": "#/$defs/layout_branch"
+       }
+      ]
+     }
+    },
+    "ratios": {
+     "type": "array",
+     "maxItems": 4,
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+     }
+    },
+    "focus": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "$ref": "#/$defs/node_id"
+      }
+     ]
+    }
+   }
+  },
+  "op": {
+   "oneOf": [
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "type",
+      "parent",
+      "pos"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.create"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "type": {
+       "enum": [
+        "profile",
+        "space",
+        "folder",
+        "pin",
+        "split",
+        "tab"
+       ]
+      },
+      "parent": {
+       "$ref": "#/$defs/parent"
+      },
+      "pos": {
+       "$ref": "#/$defs/pos"
+      },
+      "meta": {
+       "$ref": "#/$defs/meta"
+      },
+      "content": {
+       "$ref": "#/$defs/content"
+      },
+      "layout": {
+       "$ref": "#/$defs/layout"
+      },
+      "capture": {
+       "$ref": "#/$defs/capture"
+      },
+      "hold": {
+       "description": "Reader version 4 (SPEC 6.10): the new tab is the sending device's open tab. Only a tab directly under today:<space>.",
+       "const": true
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "parent",
+      "pos"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.move"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "parent": {
+       "$ref": "#/$defs/parent"
+      },
+      "pos": {
+       "$ref": "#/$defs/pos"
+      },
+      "hold": {
+       "description": "Reader version 4 (SPEC 6.10): the page becomes the sending device's open tab. Only into today:<space>.",
+       "const": true
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "meta"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.setMeta"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "meta": {
+       "$ref": "#/$defs/meta"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "content"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.setContent"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "content": {
+       "$ref": "#/$defs/content"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "layout"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "split.setLayout"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "layout": {
+       "$ref": "#/$defs/layout"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.trash"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "pos": {
+       "$ref": "#/$defs/pos"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.purge"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      }
+     }
+    },
+    {
+     "description": "Any collection but `devices`, which has its own branch below (a device's label has a fixed shape and no scope).",
+     "type": "object",
+     "required": [
+      "op",
+      "collection",
+      "key",
+      "value"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "collection.put"
+      },
+      "collection": {
+       "enum": [
+        "settings",
+        "extensions",
+        "shortcuts",
+        "routes",
+        "boosts",
+        "history"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+      },
+      "value": {},
+      "scope": {
+       "enum": [
+        "all",
+        "phones"
+       ]
+      }
+     }
+    },
+    {
+     "description": "Reader version 4 (SPEC 6.10): a device's label, put under the device's own id. The value is a device_record and there is no scope.",
+     "type": "object",
+     "required": [
+      "op",
+      "collection",
+      "key",
+      "value"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "collection.put"
+      },
+      "collection": {
+       "const": "devices"
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+      },
+      "value": {
+       "$ref": "#/$defs/device_record"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "collection",
+      "key"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "collection.delete"
+      },
+      "collection": {
+       "enum": [
+        "settings",
+        "extensions",
+        "shortcuts",
+        "routes",
+        "boosts",
+        "history",
+        "devices"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "op",
+      "id",
+      "capture"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "node.setCapture"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      },
+      "capture": {
+       "oneOf": [
+        {
+         "$ref": "#/$defs/capture"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "description": "Reader version 4 (SPEC 6.10): the sending device closed one of its own open tabs; it leaves the lists the other devices show.",
+     "type": "object",
+     "required": [
+      "op",
+      "id"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "tab.close"
+      },
+      "id": {
+       "type": "string",
+       "pattern": "^(?!(?:root|trash)$)[A-Za-z0-9_-]{1,128}$"
+      }
+     }
+    },
+    {
+     "description": "Reader version 4 (SPEC 6.10): every open tab of `device` leaves the lists (a device that stops sharing them, or one that was revoked or has long been silent).",
+     "type": "object",
+     "required": [
+      "op",
+      "device"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "op": {
+       "const": "tab.forget"
+      },
+      "device": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      }
+     }
+    }
+   ]
+  },
+  "b64": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+  },
+  "b64_nonce": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{16}$"
+  },
+  "b64_sig": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{86}==$"
+  },
+  "b64_pub": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{87}=$"
+  },
+  "layout_branch": {
+   "description": "A branch of a layout: its orientation, its children (a member id or another branch, at most 4) and one weight per child. Branches nest at most two deep below the root; the whole layout has at most 4 members (SPEC 6.5).",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "orientation",
+    "children",
+    "ratios"
+   ],
+   "properties": {
+    "orientation": {
+     "enum": [
+      "horizontal",
+      "vertical"
+     ]
+    },
+    "children": {
+     "type": "array",
+     "maxItems": 4,
+     "items": {
+      "oneOf": [
+       {
+        "$ref": "#/$defs/node_id"
+       },
+       {
+        "$ref": "#/$defs/layout_branch"
+       }
+      ]
+     }
+    },
+    "ratios": {
+     "type": "array",
+     "maxItems": 4,
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+     }
+    }
+   }
+  }
+ },
+ "$comment": "\"x-maxBytes\"/\"x-minBytes\" are the normative limits (UTF-8 bytes, SPEC 6.1). \"maxLength\" counts characters and is only an upper approximation that never rejects a string within the byte limit."
+}

@@ -1,0 +1,159 @@
+[
+ {
+  "rule": "a pin that is due is listed",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL a pin that is awake or due is not listed, one that is asleep is"
+ },
+ {
+  "rule": "a pin that is awake is listed",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL a pin that is awake or due is not listed, one that is asleep is"
+ },
+ {
+  "rule": "the latest wake comes first",
+  "file": "snooze_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL soonest wake first"
+ },
+ {
+  "rule": "the title is compared with its case",
+  "file": "snooze_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the same wake time: by title, compared without case"
+ },
+ {
+  "rule": "the id does not break a tie",
+  "file": "snooze_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the same title (case aside) and time: by id"
+ },
+ {
+  "rule": "two Profiles that tie have no fixed order",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL pins of two Profiles that tie in everything are in one order on every pass"
+ },
+ {
+  "rule": "a pin of two windows is listed twice",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a pin held by two windows of one Profile is one row, at its soonest wake time"
+ },
+ {
+  "rule": "the same id in two Profiles is one pin",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL pins of two Profiles that tie in everything are in one order on every pass"
+ },
+ {
+  "rule": "the time left has no alarm",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 4,
+  "first": "FAIL the time left reads as the Snoozed section's: ⏰ 45m"
+ },
+ {
+  "rule": "the Profile is always named",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 7,
+  "first": "FAIL a pin at the top level of its Space: the Space"
+ },
+ {
+  "rule": "the Profile is never named",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL with more than one Profile the Profile is in front: Work · Home"
+ },
+ {
+  "rule": "the folder separator is a slash",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL Space › Folder"
+ },
+ {
+  "rule": "the Profile name is not trimmed",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL a Profile with a blank name is not named, nor is a dot put in front"
+ },
+ {
+  "rule": "the value does not say the Space",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 3,
+  "first": "FAIL the value: snoozed, 45m left, in Home"
+ },
+ {
+  "rule": "the value does not say the Profile",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL with more than one Profile, the Profile too"
+ },
+ {
+  "rule": "the empty state says something else",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the empty state's title"
+ },
+ {
+  "rule": "the empty state says Mac",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the empty state's detail"
+ },
+ {
+  "rule": "the note about Profiles is always shown",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL every Profile is listed: no note"
+ },
+ {
+  "rule": "the note about Profiles is never shown",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a Profile with no window open is not listed, and the panel says so"
+ },
+ {
+  "rule": "(restored)",
+  "restored_hashes_equal": true,
+  "final_run": "ALL_SNOOZED_POLICY_PASS (39 checks)"
+ }
+]

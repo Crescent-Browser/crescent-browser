@@ -1,0 +1,11 @@
+{
+  "name": "crescent-cloud-worker",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "test": "node --test worker.test.mjs sweep.test.mjs objects.test.mjs" },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "4.20260730.0"
+  }
+}

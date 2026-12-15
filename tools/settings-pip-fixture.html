@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Crescent PiP QA</title><style>body{font:20px system-ui;padding:32px}video{width:480px;display:block}button{padding:16px;margin:12px}</style><h1>Crescent PiP QA</h1><video id="video" controls loop src="bear.webm"></video><button id="start">Play test video</button><button id="manual">Manual PiP</button><p id="status">Ready</p><script>
+const v=document.getElementById('video'), status=document.getElementById('status');
+navigator.mediaSession.metadata=new MediaMetadata({title:'Crescent synthetic PiP test'});
+try{navigator.mediaSession.setActionHandler('enterpictureinpicture',async()=>{status.textContent='Automatic PiP requested';document.title='Crescent AUTO PiP';try{await v.requestPictureInPicture()}catch(e){status.textContent=e.name}})}catch(e){status.textContent=e.name}
+start.onclick=async()=>{await v.play();navigator.mediaSession.playbackState='playing';status.textContent='Playing';};
+manual.onclick=async()=>{await v.requestPictureInPicture();status.textContent='Manual PiP requested'};
+</script>

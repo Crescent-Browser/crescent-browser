@@ -1,0 +1,189 @@
+[
+ {
+  "rule": "1: Spaces holding a snapshot may be moved",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL no snapshot: the Spaces may be moved; one or more: they may not"
+ },
+ {
+  "rule": "2: the dialog offers the move whatever the Spaces hold",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Profile that holds a snapshot is not offered to have its Spaces moved"
+ },
+ {
+  "rule": "3: the dialog does not say what to do instead",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and that they are deleted with the Profile, or the person cancels and removes them first"
+ },
+ {
+  "rule": "4: the menu does not say to remove them from the Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the menu's note says it too, where the file is, and to remove them from the Space first"
+ },
+ {
+  "rule": "5: the sentence does not count the saved pages",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the sentence counts the saved pages when there are some, and only then"
+ },
+ {
+  "rule": "6: the counts do not tell a snapshot made meanwhile",
+  "file": "profile_delete_policy.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a snapshot made while the dialog was open is a change of what it showed: the dialog is asked again"
+ },
+ {
+  "rule": "7: the addresses of pins and windows name no snapshot",
+  "file": "snapshot_policy.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a saved page's address names its file, with or without its live page; any other address names none; each id once"
+ },
+ {
+  "rule": "8: every address counts as a snapshot once its id is not 32 hex digits",
+  "file": "snapshot_policy.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a saved page's address names its file, with or without its live page; any other address names none; each id once"
+ },
+ {
+  "rule": "9: what a rollback leaves goes to the removed Space itself",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the first Space that is not the one removed, wherever the removed one is"
+ },
+ {
+  "rule": "10: what a rollback leaves goes to the last other Space, not the first (not Home)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the first Space that is not the one removed, wherever the removed one is"
+ },
+ {
+  "rule": "11: a binding that is not text is taken as no binding",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a binding that is not text is an error: the entry is not found, and is not an entry with no binding"
+ },
+ {
+  "rule": "12: the entry is found whatever Hub binding it has",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the same folders and ids with another Hub binding is not this entry (a start acts on it)"
+ },
+ {
+  "rule": "13: the entry is found only without snapshot fields (an entry of an earlier build is not read)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an entry of an earlier build that names snapshot files is read: its ids and Hub ids decide, the files are ignored (whatever they are)"
+ },
+ {
+  "rule": "14: a move taken back closes every tab of the Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of the Space the move added are the ones whose identity it carried: a pin the person made meanwhile is not"
+ },
+ {
+  "rule": "15: a move taken back forgets every kept pin of the Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL nor is a kept pin the person made in the Space while the move waited forgotten"
+ },
+ {
+  "rule": "16: the sweep closes the tabs of any Space the registry does not have",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of a dead Space are closed; those of a Space the registry has again, of Home, and with no Space are not"
+ },
+ {
+  "rule": "17: the sweep closes the tabs of a Space the registry has again",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of a dead Space are closed; those of a Space the registry has again, of Home, and with no Space are not"
+ }
+]

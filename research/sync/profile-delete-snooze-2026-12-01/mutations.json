@@ -1,0 +1,62 @@
+[
+ {
+  "rule": "typed name is trimmed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL nothing is trimmed: a trailing or a leading space does not match"
+ },
+ {
+  "rule": "a send that cannot go on is retried for ever",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL a record that cannot be read cannot be sent over: the delete replaces it and goes on"
+ },
+ {
+  "rule": "an empty Home is asked about",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL no choice for an empty Home alone"
+ },
+ {
+  "rule": "a start forgets what still exists",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL a start unmarks what exists, forgets what is gone and leaves the rest"
+ },
+ {
+  "rule": "the snapshot key has no snooze",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL [the collector's rules] a pin that falls asleep changes the snapshot's key"
+ },
+ {
+  "rule": "nothing known is passed as awake",
+  "file": "phone_sync_snooze.h",
+  "caught": true,
+  "first": "FAIL [a pin with no tab and no known snooze] the rename is sent and the snooze is not touched"
+ },
+ {
+  "rule": "a copy that cannot sleep is given a snooze",
+  "file": "phone_sync_snooze.h",
+  "caught": true,
+  "first": "FAIL [a page of a split view] a split page cannot sleep, and can be woken"
+ },
+ {
+  "rule": "the pins of a moved Space lose their Hub ids",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL the receiving Profile's Space, folder and pins are the Hub's ids of the Profile they came from"
+ },
+ {
+  "rule": "a Profile with no window is covered",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL the Profile with a window is covered, the one without is not"
+ },
+ {
+  "rule": "a draft Space is listed for a Profile with no window",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "first": "FAIL a Preferences file gives the Profile's id, emoji and Spaces, a draft left out"
+ }
+]

@@ -1,0 +1,21 @@
+# The library sources of the sync core, relative to this directory: the one list CMake (this directory's CMakeLists.txt), the Chromium build and the
+# iOS Swift package all read. Standard library only; the C interface is crescent_sync.h. test/ and tools/ are not part of the library.
+bytes.cc
+client.cc
+core.cc
+crescent_sync.cc
+crypto.cc
+envelope.cc
+hub.cc
+hub_client.cc
+hub_move.cc
+hub_server.cc
+json.cc
+kit.cc
+membership.cc
+model.cc
+pairing.cc
+pos.cc
+replica.cc
+store.cc
+transport.cc

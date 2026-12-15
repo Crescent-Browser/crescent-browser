@@ -1,0 +1,333 @@
+{
+  "compiler": "Apple clang++, C++20",
+  "runs": [
+    {
+      "change": "Unmodified policy",
+      "original": "",
+      "replacement": "",
+      "exitCode": 0,
+      "summary": "33 checks, 0 failures",
+      "failed": []
+    },
+    {
+      "change": "Private window admitted",
+      "original": "window != LastTabWindow::kNormal",
+      "replacement": "window == LastTabWindow::kOther",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL private or guest"
+      ]
+    },
+    {
+      "change": "Other window admitted",
+      "original": "window != LastTabWindow::kNormal",
+      "replacement": "window == LastTabWindow::kPrivate",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL popup, app, devtools or Quick Window"
+      ]
+    },
+    {
+      "change": "User close refused",
+      "original": "kind != TabCloseKind::kUser && kind != TabCloseKind::kPage",
+      "replacement": "kind != TabCloseKind::kPage",
+      "exitCode": 1,
+      "summary": "33 checks, 3 failures",
+      "failed": [
+        "FAIL only page, no registry required",
+        "FAIL whole split",
+        "FAIL page and filler"
+      ]
+    },
+    {
+      "change": "Page close refused",
+      "original": "kind != TabCloseKind::kUser && kind != TabCloseKind::kPage",
+      "replacement": "kind != TabCloseKind::kUser",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL page closes itself"
+      ]
+    },
+    {
+      "change": "Programmatic close admitted",
+      "original": "kind != TabCloseKind::kPage)",
+      "replacement": "kind != TabCloseKind::kPage && kind != TabCloseKind::kProgrammatic)",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL programmatic removal"
+      ]
+    },
+    {
+      "change": "Window close admitted",
+      "original": "kind != TabCloseKind::kPage)",
+      "replacement": "kind != TabCloseKind::kPage && kind != TabCloseKind::kWindow)",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL window closing or application shutdown"
+      ]
+    },
+    {
+      "change": "Surviving sibling ignored",
+      "original": "if (!tab.closing) return false;",
+      "replacement": "if (!tab.closing) continue;",
+      "exitCode": 1,
+      "summary": "33 checks, 2 failures",
+      "failed": [
+        "FAIL sibling remains",
+        "FAIL pin, Favorite or another Space remains"
+      ]
+    },
+    {
+      "change": "Filler considered a page",
+      "original": "if (!tab.filler) closing_page = true;",
+      "replacement": "closing_page = true;",
+      "exitCode": 1,
+      "summary": "33 checks, 2 failures",
+      "failed": [
+        "FAIL second close",
+        "FAIL only fillers"
+      ]
+    },
+    {
+      "change": "Earlier page forgotten when bulk close ends with filler",
+      "original": "if (!tab.filler) closing_page = true;",
+      "replacement": "closing_page = !tab.filler;",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL page and filler"
+      ]
+    },
+    {
+      "change": "Empty strip acquires placeholder",
+      "original": "return closing_page;",
+      "replacement": "return closing_page || tabs.empty();",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL no tabs"
+      ]
+    },
+    {
+      "change": "Bulk close refused",
+      "original": "return closing_page;",
+      "replacement": "return closing_page && tabs.size() == 1;",
+      "exitCode": 1,
+      "summary": "33 checks, 2 failures",
+      "failed": [
+        "FAIL whole split",
+        "FAIL page and filler"
+      ]
+    },
+    {
+      "change": "Inactive filler blends",
+      "original": "active && marked && filler",
+      "replacement": "marked && filler",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL inactive filler"
+      ]
+    },
+    {
+      "change": "Ordinary new tab blends",
+      "original": "active && marked && filler",
+      "replacement": "active && filler",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL ordinary new tab"
+      ]
+    },
+    {
+      "change": "Touched generated tab blends",
+      "original": "active && marked && filler",
+      "replacement": "active && marked",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL touched generated tab"
+      ]
+    },
+    {
+      "change": "Subframe starts pruning",
+      "original": "primary && !same_document",
+      "replacement": "!same_document",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL subframe commit"
+      ]
+    },
+    {
+      "change": "Same-document commit starts pruning",
+      "original": "primary && !same_document",
+      "replacement": "primary",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL same document"
+      ]
+    },
+    {
+      "change": "Cancelled load starts pruning",
+      "original": "&& committed &&",
+      "replacement": "&&",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL cancelled load or download"
+      ]
+    },
+    {
+      "change": "Blank commit starts pruning",
+      "original": "&& marked_id != current_id",
+      "replacement": "",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL initial blank commit"
+      ]
+    },
+    {
+      "change": "Unmarked entry is eligible",
+      "original": "return marked &&",
+      "replacement": "return ",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL unmarked entry survives"
+      ]
+    },
+    {
+      "change": "Other marked entry is eligible",
+      "original": "candidate_id == marked_id &&",
+      "replacement": "",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL other marked entry survives"
+      ]
+    },
+    {
+      "change": "Current entry is eligible",
+      "original": " && candidate_id != current_id",
+      "replacement": "",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL Back raced pruning"
+      ]
+    },
+    {
+      "change": "Replacement cancels the prune",
+      "original": "same_document && !replaced && !traversal",
+      "replacement": "same_document && !traversal",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL replaceState allows pruning"
+      ]
+    },
+    {
+      "change": "New routes no longer cancel the prune",
+      "original": "same_document && !replaced && !traversal",
+      "replacement": "false",
+      "exitCode": 1,
+      "summary": "33 checks, 2 failures",
+      "failed": [
+        "FAIL pushState cancels pruning",
+        "FAIL new fragment cancels pruning"
+      ]
+    },
+    {
+      "change": "A history traversal counts as a new route",
+      "original": "same_document && !replaced && !traversal",
+      "replacement": "same_document && !replaced",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL history traversal adds no route"
+      ]
+    },
+    {
+      "change": "A cross-document commit counts as a same-document route",
+      "original": "same_document && !replaced && !traversal",
+      "replacement": "!replaced && !traversal",
+      "exitCode": 1,
+      "summary": "33 checks, 1 failures",
+      "failed": [
+        "FAIL cross-document commit adds no same-document route"
+      ]
+    }
+  ],
+  "archiveRecord": {
+    "mutation": "Use the 5f93f03 single-entry predicate for live closed tabs.",
+    "test": "Close a two-entry tab after Back selects the explicit blank, retaining a forward bookmark visit.",
+    "result": "The production archive_record_smoke aborted at !history.Close(window, back): selected blank with a forward visit.",
+    "status": "Historical round 2 result. The selected-entry rule lost recoverable history and was superseded in round 3."
+  },
+  "round3": [
+    {
+      "mutation": "Apply the round 2 selected-URL filter to a multi-entry tab.",
+      "result": "The production archive smoke failed at history.Close(window, home), before the Home tab with a Back entry could be recorded."
+    },
+    {
+      "mutation": "Drop a selected chrome://newtab/ in the crash converter even with navigation history.",
+      "result": "The current live-close tests passed. The crash test recovered only one of the two expected tabs and lost the selected Home tab in its saved group."
+    },
+    {
+      "mutation": "Use the round 2 browser-navigator-only replacement on the packaged previous build.",
+      "result": "The extension update test found two history entries, the blank and the web destination."
+    }
+  ],
+  "round4": [
+    {
+      "mutation": "Use the previous package's early replacement flag.",
+      "result": "Both overlap fixtures observed A and B commit, then found only B in history. On the fixed package they retain both visits and return to A."
+    },
+    {
+      "mutation": "Load the previous package's sessions component into the current archive record smoke.",
+      "result": "The individual ephemeral-group close failed at reread.Close(window, grouped). The current component recorded the tab and its matching ephemeral_group."
+    },
+    {
+      "mutation": "Use the previous package's page bar on the generated blank.",
+      "result": "The sidebar Prism bar sampled (32, 38, 53) over (11, 15, 26). The fixed package sampled (11, 15, 26) in both regions."
+    }
+  ],
+  "round5": [
+    {
+      "mutation": "Restore the active-tab requirement at commit.",
+      "result": "The model failed the foreground claim survives a tab switch assertion. The previous package also retained both the generated blank and the held command-bar destination after the sibling became active."
+    },
+    {
+      "mutation": "Use the standard muted ink on the generated blank with Increase Contrast enabled.",
+      "result": "The native page-bar policy smoke failed in Afterglow. The address label measured 4.282274:1 against the top of the blank gradient; the test requires at least 4.5:1."
+    }
+  ],
+  "round6": [
+    {
+      "mutation": "Restore the Round 5 request claim and its pin/split veto.",
+      "result": "On the previous package, pinning a held command-bar navigation and splitting a held extension navigation each retained the blank as a Back entry. The committed-error and cancellation controls passed."
+    },
+    {
+      "mutation": "Prune while a primary renderer commit is awaiting acknowledgement.",
+      "result": "The intermediate observer package recorded [A, B] in the browser. The new renderer reported history.length == 1 on all three fast overlap paths. Waiting for the in-flight commit before broadcasting the deletion restored a renderer length of 2, Back to A and the Recently Closed round trip."
+    }
+  ],
+  "round7": [
+    {
+      "mutation": "Use the Round 6 package without discard reattachment.",
+      "result": "A real chrome.tabs.discard replaced the background WebContents. After reactivation the destination retained a Back entry for the blank."
+    },
+    {
+      "mutation": "Use the Round 6 package without the primary load barrier and same-document opt-out.",
+      "result": "With pushState in the gated startup handler, the browser recorded two entries and the renderer reported history.length of one."
+    }
+  ]
+}

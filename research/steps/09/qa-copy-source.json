@@ -1,0 +1,49 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 98,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028a4"
+      ],
+      "pid": 57950,
+      "returned_element_count": 98,
+      "since": "s000028a3",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s000028a5",
+      "timeout_ms": 1000,
+      "total_element_count": 98,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"view-source:127.0.0.1:56589/repinned?utm_source=qa&sig=synthetic&id=7 - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [4] AXButton \"Clear Today\" [actions=[press]]\n    - [5] AXPopUpButton \"View site information\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"view-source:127.0.0.1:56589/repinned?utm_source=qa&sig=synthetic&id=7\" [actions=[press]]\n    - [7] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [8] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [9] AXButton \"You\" [actions=[press]]\n    - [10] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [11] AXWebArea\n    - [12] AXStaticText = \"Line wrap\"\n    - [13] AXCheckBox \"Line wrap\" [actions=[press]]\n    - [14] AXTable\n      - [15] AXRow\n        - [16] AXCell\n          - [17] AXStaticText = \"1\"\n        - [18] AXCell\n          - [19] AXStaticText = \"<!doctype html>\"\n          - [20] AXStaticText = \"<meta\"\n          - [21] AXStaticText = \"charset\"\n          - [22] AXStaticText = \"=\"\"\n          - [23] AXStaticText = \"utf-8\"\n          - [24] AXStaticText = \"\">\"\n          - [25] AXStaticText = \"<title>\"\n          - [26] AXStaticText = \"New saved page\"\n          - [27] AXStaticText = \"</title>\"\n      - [28] AXRow\n        - [29] AXCell\n          - [30] AXStaticText = \"2\"\n        - [31] AXCell\n          - [32] AXStaticText = \"<style>\"\n          - [33] AXStaticText = \"body{font:20px system-ui;background:#eee9fc;color:#282339;margin:60px;max-width:780px}h1{font-size:40px}a{display:block;background:#fff;padding:18px;margin:14px 0;border-radius:12px;color:#49309b}small{color:#675a84}\"\n          - [34] AXStaticText = \"</style>\"\n      - [35] AXRow\n        - [36] AXCell\n          - [37] AXStaticText = \"3\"\n        - [38] AXCell\n          - [39] AXStaticText = \"<small>\"\n          - [40] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n          - [41] AXStaticText = \"</small>\"\n          - [42] AXStaticText = \"<h1>\"\n          - [43] AXStaticText = \"New saved page\"\n          - [44] AXStaticText = \"</h1>\"\n      - [45] AXRow\n        - [46] AXCell\n          - [47] AXStaticText = \"4\"\n        - [48] AXCell\n          - [49] AXStaticText = \"<p\"\n          - [50] AXStaticText = \"id\"\n          - [51] AXStaticText = \"=\"\"\n          - [52] AXStaticText = \"extension\"\n          - [53] AXStaticText = \"\">\"\n          - [54] AXStaticText = \"Waiting for fixture extension…\"\n          - [55] AXStaticText = \"</p>\"\n      - [56] AXRow\n        - [57] AXCell\n          - [58] AXStaticText = \"5\"\n        - [59] AXCell\n          - [60] AXStaticText = \"<a\"\n          - [61] AXStaticText = \"href\"\n          - [62] AXStaticText = \"=\"\"\n          - [63] AXLink \"/away\" [actions=[press]]\n          - [65] AXStaticText = \"\">\"\n          - [66] AXStaticText = \"Navigate away from saved page\"\n          - [67] AXStaticText = \"</a>\"\n      - [68] AXRow\n        - [69] AXCell\n          - [70] AXStaticText = \"6\"\n        - [71] AXCell\n          - [72] AXStaticText = \"<a\"\n          - [73] AXStaticText = \"href\"\n          - [74] AXStaticText = \"=\"\"\n          - [75] AXLink \"/repinned\" [actions=[press]]\n          - [77] AXStaticText = \"\">\"\n          - [78] AXStaticText = \"Open a new page to pin\"\n          - [79] AXStaticText = \"</a>\"\n      - [80] AXRow\n        - [81] AXCell\n          - [82] AXStaticText = \"7\"\n        - [83] AXCell\n          - [84] AXStaticText = \"<a\"\n          - [85] AXStaticText = \"href\"\n          - [86] AXStaticText = \"=\"\"\n          - [87] AXLink \"/saved\" [actions=[press]]\n          - [89] AXStaticText = \"\">\"\n          - [90] AXStaticText = \"Return to original starting page\"\n          - [91] AXStaticText = \"</a>\"\n      - [92] AXRow\n        - [93] AXCell\n          - [94] AXStaticText = \"8\"\n        - [95] AXCell\n          - [96] AXStaticText = \"<p>\"\n          - [97] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (15 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (15 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26547,
+      "window_title": "view-source:127.0.0.1:56589/r…_source=qa&sig=synthetic&id=7"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "cmd+shift+c is the key equivalent of Edit > Copy Clean URL. Key events do not reach a background app's menus, so no keys were sent. Invoked Edit > Copy Clean URL through accessibility with the app in the background (not activated); verify the command's semantic effect from fresh state.",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 57950,
+          "title": null,
+          "window_id": 26547
+        }
+      },
+      "tool": "hotkey"
+    }
+  ],
+  "total": 1
+}

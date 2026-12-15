@@ -1,0 +1,12 @@
+{
+  "bundle_id": "org.crescent.browser.qa.next20",
+  "launch_state": {
+    "process_running": true,
+    "requested": true,
+    "window_ready": false
+  },
+  "name": "Crescent Browser",
+  "pid": 44881,
+  "self_activation_suppressed": true,
+  "windows": []
+}

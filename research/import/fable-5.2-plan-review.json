@@ -1,0 +1,385 @@
+{
+  "schema": "crescent-import-plan-review/v1",
+  "model": "Claude Fable 5.2 (claude-fable-5-2)",
+  "date": "2026-11-12",
+  "role": "Review sub-agent; planning-only review of import-plan v1.0-draft",
+  "baseline": "76b1857",
+  "chromiumPin": "653674df293788cf4932c40d914e9e15b41a2d31 (157.0.8103.51 tree at .cache/chromium/src)",
+  "method": "Static reading of repository sources, the applied patch series and the pinned Chromium checkout. Nothing was built, executed, imported or installed. No source browser Profile, credential or personal data was opened. No plan, browser code or git state was changed; this file is the only write.",
+  "verdict": "The plan's principles, pipeline shape and accounting rule are sound, and its statements about the detached parser, the extension planner and the 1,024 / 2,048 / 32 limits match the code. It is not yet implementable as written: the destination it describes (organization written through 'workspace/folder/pin services' into hidden Profiles) does not exist in the code, several fidelity promises exceed what the native model can represent (Favorites, 3-4 pane splits, splits in folders, large bookmark sets), and the named extension install path depends on a Google API key that this build does not configure and has no install-disabled option. Resolve findings F01-F06 before P1 starts.",
+  "classificationLegend": {
+    "verified-code-gap": "Confirmed by reading current repository or pinned Chromium source; line references given.",
+    "verified-code-defect": "Current code behaves incorrectly for a realistic input; confirmed by reading, not by running.",
+    "plan-gap": "The plan omits or contradicts something; the judgement is the reviewer's.",
+    "unsupported-assumption": "The plan relies on a fact that no inspected code or evidence establishes."
+  },
+  "inspectedFiles": [
+    "AGENTS.md",
+    "import-plan.json (full)",
+    "import-plan.html (#import-plan-data only; parsed and compared, equal to import-plan.json)",
+    "plan.json (importMap, importAcceptance)",
+    "docs/implementation-status.md (import, split, extension, capacity passages)",
+    "native/core/arc_import_impl.h",
+    "native/core/arc_import_result.h",
+    "native/core/model.h",
+    "native/core/model.cc (Id, Validate)",
+    "chromium/crescent/arc_import.cc",
+    "chromium/crescent/arc_import.h",
+    "chromium/crescent/extension_import_plan.h",
+    "chromium/crescent/extension_import_plan.cc",
+    "chromium/crescent/import_smoke.cc",
+    "chromium/crescent/extension_import_smoke.cc",
+    "chromium/crescent/workspace_registry.h",
+    "chromium/crescent/folder_registry.h",
+    "chromium/crescent/pin_state.h",
+    "chromium/crescent/workspace_prefs.h",
+    "chromium/crescent/folder_views.cc (rendering and pin-to-folder passages)",
+    "chromium/crescent/BUILD.gn",
+    "chromium/patches/0004-pinned-stash-lifecycle.patch (crescent_stash.h/.cc, pinned_tab_codec.cc, session_restore_delegate.cc, startup_tab.h, startup_browser_creator_impl.cc, component_loader.cc hunks)",
+    "tools/chromium-args.gn",
+    "REA import findings ledger (not distributed)",
+    "Arc import-bundle evidence (not distributed) (head)",
+    "Dia plist evidence (not distributed) (head)",
+    "research/zen/findings.json (first five findings)",
+    "Arc ledger storage-schema.json (not distributed)",
+    ".cache/chromium/src/components/user_data_importer/common/importer_data_types.h",
+    ".cache/chromium/src/components/user_data_importer/common/importer_type.h",
+    ".cache/chromium/src/chrome/common/importer/profile_import.mojom",
+    ".cache/chromium/src/chrome/browser/importer/external_process_importer_host.cc",
+    ".cache/chromium/src/chrome/browser/importer/firefox_profile_lock.cc, firefox_profile_lock_posix.cc",
+    ".cache/chromium/src/chrome/browser/extensions/webstore_standalone_installer.h",
+    ".cache/chromium/src/chrome/browser/extensions/webstore_install_with_prompt.h",
+    ".cache/chromium/src/extensions/browser/webstore_data_fetcher.cc",
+    ".cache/chromium/src/extensions/browser/install_approval.h",
+    ".cache/chromium/src/extensions/browser/crx_installer.h",
+    ".cache/chromium/src/extensions/browser/install_flag.h",
+    ".cache/chromium/src/extensions/browser/webstore_installer.h",
+    ".cache/chromium/src/extensions/browser/pending_extension_manager.h",
+    ".cache/chromium/src/extensions/common/extension_urls.cc",
+    ".cache/chromium/src/chrome/browser/profiles/profile_manager.h",
+    ".cache/chromium/src/chrome/browser/profiles/profile_attributes_entry.h",
+    ".cache/chromium/src/chrome/browser/ui/tabs/tab_strip_model.cc (AddToNewSplit)",
+    ".cache/chromium/src/components/split_tabs/split_tab_visual_data.h",
+    ".cache/chromium/src/components/sessions/core/session_types.h",
+    ".cache/chromium/src/components/sessions/core/command_storage_backend.h",
+    ".cache/chromium/src/chrome/browser/sessions/session_restore.h"
+  ],
+  "notInspected": [
+    "The two compressed dispatch evidence files were not decompressed; only the selected projection in the REA import findings ledger (not distributed) was read.",
+    "Zen JavaScript evidence (not distributed) and the packaged Zen source members themselves.",
+    "The remaining hunks of patch 0004 (browser_view, command controller, archive) beyond the persistence paths listed above.",
+    "Chromium Web Store private API, updater and Safe Browsing implementation bodies.",
+    "Vendor web pages cited by the plan (SRC-DIA, SRC-DIA-FAQ, SRC-ARC, SRC-CHROME, SRC-EXT-POLICY, SRC-MV2, SRC-GECKO) were not re-fetched."
+  ],
+  "confirmedPlanStatements": [
+    {
+      "statement": "Parser is detached, derives Profiles only from Spaces, sets current URL from savedURL, generates fresh IDs, accepts limited schemes, omits Favorites.",
+      "evidence": ["native/core/arc_import_impl.h:61-90", "native/core/arc_import_impl.h:135-145", "native/core/arc_import_impl.h:233-236", "native/core/arc_import_impl.h:272-276", "native/core/model.cc:10-16"]
+    },
+    {
+      "statement": "Limits are 1,024 Spaces, 2,048 folders and folder depth 32 per Profile; parser allows depth 64.",
+      "evidence": ["chromium/crescent/workspace_registry.h:15", "chromium/crescent/folder_registry.h:9-10", "chromium/crescent/folder_registry.h:86", "native/core/arc_import_impl.h:109"]
+    },
+    {
+      "statement": "PlanArcExtensions is inventory only and accepts Chromium 156 only.",
+      "evidence": ["chromium/crescent/extension_import_plan.cc:30-33", "chromium/crescent/extension_import_plan.h:27-34"]
+    },
+    {
+      "statement": "Stock ImportItem has no Spaces, session or extension category and marks cookies unsupported.",
+      "evidence": [".cache/chromium/src/components/user_data_importer/common/importer_data_types.h:23-33"]
+    },
+    {
+      "statement": "import-plan.html embedded #import-plan-data equals import-plan.json.",
+      "evidence": ["parsed comparison during this review"]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F01",
+      "severity": "critical",
+      "class": "verified-code-gap",
+      "title": "There is no Profile-level organization store; pins, Space membership and folder membership exist only as data on live tabs",
+      "detail": "The plan's step 6 says to write organization 'through current workspace/folder/pin/session services' into 'hidden/quarantined destination Profile directories'. In the current code only Spaces and folders are Profile prefs. A pin's saved URL, stashed flag, name, emoji, Space ID and folder ID are fields of a per-WebContents user-data object and are persisted only by SessionService::AddTabExtraData for a tab that already has a window ID and session ID. There is no function that records a pin for a Profile that has no open browser window. Every imported saved page therefore has to become a real tab in a real window of the target Profile, or the importer has to synthesize session data. All Spaces of a Profile share one window's tab strip; Space selection is a view filter.",
+      "evidence": [
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:3453-3482 (StashData, Persist)",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:3490-3501 (SetTabFolder, SetTabSpace)",
+        "chromium/crescent/workspace_prefs.h:11-13 (only registry and folders are prefs)",
+        "chromium/crescent/folder_views.cc:549-554 (sidebar built by iterating the window's TabStripModel)"
+      ],
+      "consequences": [
+        "A hidden Profile with no window cannot receive pins through existing code.",
+        "Organization commit spans three stores with different flush behaviour: Preferences (Spaces, folders), the session command log (tab data) and the pinned_tabs pref. The plan's per-Profile phase markers must name these three, not one 'organization commit'.",
+        "If the registry pref and the session data disagree after a crash, a tab whose Space ID is unknown is shown in the first Space (workspace_registry.h:44-52). Imported structure would collapse into Home without an error."
+      ],
+      "recommendedPlanChange": "Add a P0 decision: either (a) build a Profile-scoped saved-item store that the tab strip materializes from, and import into that, or (b) import by constructing sessions::SessionWindow/SessionTab records (with extra_data, pinned, split_id) and restoring them through the existing restore path in a window of the target Profile. Option (b) reuses tested code (session_types.h:79-114, session_restore.h:103) but ties capacity to the tab strip (see F02) and requires the Profile to be loaded with a window. State which one in section 'pipeline' step 6 and remove the phrase 'pin services'."
+    },
+    {
+      "id": "F02",
+      "severity": "critical",
+      "class": "plan-gap",
+      "title": "Capacity gate ignores that each saved page is a tab; Chrome bookmark trees mapped to pins will not scale",
+      "detail": "The plan lists Space and folder caps but treats saved records as unbounded (G10: 50,000 saved records, 20 Profiles). Following F01, each record is a WebContents in one tab strip per Profile, written to the session log. The Chrome row maps 'bookmark roots' to folders in an 'Imported bookmarks Space', which turns every bookmark into a pinned tab. The 2,048-folder cap is per Profile across all Spaces (single pref list, folder_registry.h:64), so one large bookmark tree can exhaust it for the whole Profile. No measurement exists for thousands of discarded tabs in this build.",
+      "evidence": [
+        "chromium/crescent/folder_registry.h:60-64",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:3453-3482",
+        "import-plan.json sections.mapping rows[1], sections.tests G10"
+      ],
+      "recommendedPlanChange": "Import Chrome, Dia and Firefox bookmarks into the target Profile's native bookmark model (stock ProfileWriter supports this) and convert only what the source showed as sidebar or tab state into pins. Add a measured per-Profile pin budget to the capacity preflight next to the Space and folder caps, and add name limits to preflight: Space, folder and pin names must be 1-256 UTF-16 units, trimmed, with no control characters (workspace_registry.h:16-25, pin_state.h:61-69); emoji must be one grapheme (pin_state.h:33-58). Define the rule for over-limit or invalid names (truncate with report, never reject the whole Profile)."
+    },
+    {
+      "id": "F03",
+      "severity": "critical",
+      "class": "verified-code-gap",
+      "title": "Named Web Store install path needs a Google API key the build does not configure, and offers no install-disabled state",
+      "detail": "WebstoreStandaloneInstaller starts by fetching item metadata from chromewebstore.googleapis.com and attaches google_apis::GetAPIKey() to the request. tools/chromium-args.gn sets is_chrome_branded = false and configures no API key. Whether that request succeeds, and whether Crescent may use that API at all, is unverified. Separately, neither InstallApproval, CrxInstaller setters nor the install flags provide a way to install an extension in a disabled state; the plan's queue state 'installed disabled -> configured -> enabled' and gate G12 'no first-run execution before consent' have no stock mechanism.",
+      "evidence": [
+        ".cache/chromium/src/extensions/browser/webstore_data_fetcher.cc:102-117",
+        ".cache/chromium/src/extensions/common/extension_urls.cc:48,98-108",
+        "tools/chromium-args.gn:5",
+        ".cache/chromium/src/extensions/browser/install_approval.h:61-107",
+        ".cache/chromium/src/extensions/browser/install_flag.h:13-34",
+        ".cache/chromium/src/extensions/browser/crx_installer.h:167-253"
+      ],
+      "recommendedPlanChange": "Make the P0 feasibility probe compare two paths: (1) the standalone installer with item-snippet fetch, (2) download of the CRX from the Store update URL for the exact ID followed by sandboxed unpack and a prompt built from the verified package. Path 2 does not need the metadata API. Record which one works on an unbranded build. Add 'install disabled before first activation' as a required new capability with its own test, or change the queue so that nothing is installed until the user opens that Profile. State plainly that an extension's own install handler runs at first enable and may open pages; rate-limit enabling and do it only for a Profile the user has opened."
+    },
+    {
+      "id": "F04",
+      "severity": "high",
+      "class": "verified-code-gap",
+      "title": "Split fidelity promised by the plan exceeds the native model: two panes, one ratio, no splits in folders, no unloaded split pins",
+      "detail": "Native split creation accepts one or two tab indices and stores a single ratio. Arc splits can have more panes; the detached Model accepts 2-4. The folder sidebar skips split tabs, pin name/emoji and the unloaded-pin state all require a non-split tab, and restored split members are loaded eagerly. Gate G02 ('2-4 panes'), plan.json IMP-SPLIT ('full') and IMPORT-2 cannot pass on the current target. Cross-Profile and cross-Space splits are also unrepresentable: a window has one Profile and a split's members are forced into one Space.",
+      "evidence": [
+        ".cache/chromium/src/chrome/browser/ui/tabs/tab_strip_model.cc:2042-2049",
+        ".cache/chromium/src/components/split_tabs/split_tab_visual_data.h:53-55",
+        "native/core/model.cc:222-224 (accepts 2-4 children)",
+        "chromium/crescent/folder_views.cc:552, 670",
+        "chromium/crescent/pin_state.h:24-26, 33-34, 61-62",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:1649-1651",
+        "chromium/crescent/workspace_registry.h:67-76",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:124"
+      ],
+      "recommendedPlanChange": "Add a split capability table to the fidelity section: 2 panes with one ratio are importable; 3-4 panes, a split inside a folder, and a pinned split kept unloaded are 'preserved unsupported' until the browser supports them. Define the exact downgrade (for example first two panes as a split, remaining panes as adjacent tabs, original layout kept in the recovery record) and count it as preservedUnsupported, not imported. Verify the mapping of Arc layoutOrientation names to SplitTabLayout values with a fixture; the names are easy to invert. Reword G02 and reconcile plan.json IMP-SPLIT and IMPORT-2."
+    },
+    {
+      "id": "F05",
+      "severity": "high",
+      "class": "verified-code-gap",
+      "title": "Favorites have no destination: Crescent has no Profile-wide pin area",
+      "detail": "The plan says Arc Favorites 'stay Profile-wide' and Zen Essentials are kept. A Crescent tab carries exactly one Space ID and the sidebar shows only pins of the active Space. No Favorites or Profile-wide concept exists in chromium/crescent or the patch. The Arc parser ignores topAppsContainerIDs. The shape of topAppsContainerIDs keys (likely Profile markers, not strings) is recorded only as a key name in the schema sample.",
+      "evidence": [
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:3495-3501",
+        "chromium/crescent/folder_views.cc:551-553",
+        "native/core/arc_import_impl.h:233-236",
+        "Arc ledger storage-schema.json (not distributed) (containerKeys, alternatingArrays)"
+      ],
+      "recommendedPlanChange": "Either schedule a Profile-wide Favorites feature before P2, or define the interim mapping explicitly (for example a 'Favorites' folder in the Profile's first Space) and report it as a downgrade. Add a Favorites fixture covering default and custom Profile markers. Do the same for Zen Essentials, whose scope depends on a Zen setting."
+    },
+    {
+      "id": "F06",
+      "severity": "high",
+      "class": "plan-gap",
+      "title": "Dia fallback is not conservative: 'separate Profile per visible Dia Profile' forces one data store to be assigned to several Profiles",
+      "detail": "The plan says that when shared-store identity is unresolved it will 'block automatic grouping and show a conservative separate-Profile proposal'. History, extensions and any later cookie transfer belong to the engine data directory. If two visible Dia Profiles share one directory and become two Crescent Profiles, the store must be duplicated into both (breaking G05 'no duplicate extension/history application') or given to one arbitrarily. The engine directories on disk are the only identity the importer can verify without Dia's private metadata. The earlier static observation of Dia showed one destination data store per import and decoded no data types, so it says nothing about how visible Profiles map to stores.",
+      "evidence": [
+        "import-plan.json sections.mapping rows[3]",
+        "REA import findings ledger (not distributed) records[1].selectedIvars, records[1].coverage"
+      ],
+      "recommendedPlanChange": "Invert the Dia rule: one Crescent Profile per verified engine data directory, always. Attach a visible Dia Profile as a Space only when its link to a directory is proven by a versioned adapter. When the link is unproven, import the directory-level data (bookmarks, history, extensions) into its Profile and report the visible-Profile organization as 'needs action', without guessing. Add a G05 fixture where the visible-to-store mapping file is missing or unreadable."
+    },
+    {
+      "id": "F07",
+      "severity": "high",
+      "class": "plan-gap",
+      "title": "Gecko container default (one Crescent Profile per container) fragments workspaces and has no rule for data that carries no container",
+      "detail": "Firefox and Zen history, bookmarks and extensions are per engine Profile and carry no container attribution. Partitioning by container needs a rule for which derived Profile receives them; the plan has none. A Zen workspace or folder holding tabs from two containers would be split across two Crescent Profiles, which live in different windows, and each extension would be installed once per derived Profile. The plan also keeps 'workspace membership copies', which duplicates nodes and conflicts with its own identity rule. Since cookies are not imported, the isolation the partition buys is only about where the user signs in again. G04's native check 'two container logins stay isolated' cannot be exercised by an import that carries no logins.",
+      "evidence": [
+        "import-plan.json sections.mapping rows[2], sections.tests G04",
+        "research/zen/findings.json ZEN-PROFILE (container assignment observed statically only)",
+        "chromium/crescent/workspace_registry.h:67-76 (one Space per split, one Profile per window)"
+      ],
+      "recommendedPlanChange": "Default to one Crescent Profile per Gecko Profile with the container kept as provenance on every node, and offer 'move container X to its own Profile' as an explicit review-step choice with the consequences stated. Send history, bookmarks and extensions to the Profile of the default (no-container) identity. Filter internal non-public containers. Drop 'membership copies'. Rewrite G04 to test that tabs of a separated container land in a different Profile and that the report names every mixed-container folder and split. This is an owner decision; the plan should present it as one."
+    },
+    {
+      "id": "F08",
+      "severity": "high",
+      "class": "verified-code-defect",
+      "title": "Arc parser aborts the entire multi-Profile import on one bad node and can fail on its own omissions",
+      "detail": "Every structural problem sets out.error and returns, discarding all Profiles. Realistic triggers: a split pane whose URL is not http/https/about:blank is dropped, leaving the split with one child, and Model::Validate then fails the whole import; a split with a missing width factor fails; one dangling child fails. Omissions carry no identity or count ('Unsupported tab URL omitted'), so the plan's accounting rule cannot be computed. Easel and itemContainer nodes, which the schema sample contains, are dropped the same way. The parser's scheme filter is also narrower than what the native pin model accepts (file, chrome, chrome-extension, about).",
+      "evidence": [
+        "native/core/arc_import_impl.h:139-145, 158-162 (silent omission)",
+        "native/core/arc_import_impl.h:192-196, 212-216 (missing ratio becomes fatal)",
+        "native/core/model.cc:222-224 with arc_import_impl.h:267-271 (one-child split fails everything)",
+        "native/core/arc_import_impl.h:113-117 (dangling child fatal)",
+        "chromium/crescent/pin_state.h:12-16",
+        "Arc ledger storage-schema.json (not distributed) itemVariants"
+      ],
+      "recommendedPlanChange": "In P2, replace first-error abort with per-Space and per-subtree isolation that emits ImportIssue records carrying the source entity key. Add explicit tests: split with a non-web pane, split with a missing factor, 5-pane split, easel child, dangling child in one Space with a healthy second Profile. Define the scheme policy once for parser and target; keep javascript:, data: and source-internal schemes as preserved-unsupported records."
+    },
+    {
+      "id": "F09",
+      "severity": "high",
+      "class": "verified-code-gap",
+      "title": "Retry, re-import and undo have no stable destination identity or modification tracking to rely on",
+      "detail": "CreateSpace and CreateSidebarFolder generate their own random UUIDs and accept no caller ID; the parser's IDs are timestamp strings that the native validators would reject. A pin's only durable identifier is the archive identity, which is not written by the pinned-tab pref codec, so it changes when startup restores pins without a session. Pins, Spaces and folders carry no revision or modified marker, so 'undo removes only unmodified import-owned records' and 'preserving destination edits' cannot be evaluated. There is no Space delete or reorder function; a new Profile always starts with a Space named Home.",
+      "evidence": [
+        "chromium/crescent/workspace_registry.h:77-93, 111-125",
+        "chromium/crescent/folder_registry.h:102-117",
+        "chromium/crescent/workspace_registry.h:37 and native/core/model.cc:10-16",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:635-648 (EncodeTab omits archive identity and stashed flag)",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:3453"
+      ],
+      "recommendedPlanChange": "Specify an import provenance tag (session token plus keyed hash of the source entity key) stored on the destination record itself: an extra field on Space and folder records (the validators tolerate unknown fields) and a new tab extra-data key that the pinned-tab codec also carries. Idempotence then reads the destination, not only the journal. Limit v1 undo to 'delete the import-created Profile' and say so; record-level undo and merge need delete/reorder functions and change tracking that do not exist. State what happens to the automatic Home Space (rename to the first source Space, or keep and report)."
+    },
+    {
+      "id": "F10",
+      "severity": "high",
+      "class": "plan-gap",
+      "title": "Hidden-Profile staging and resume conflict with Chromium's ephemeral-Profile behaviour; ownership proof for cleanup is undefined",
+      "detail": "The supported way to create a hidden Profile is CreateMultiProfileAsync with is_hidden = true, which makes it ephemeral and omitted; ephemeral Profiles are deleted on the next startup. That gives crash cleanup for free but contradicts 'a journal resumes interrupted work locally': after a restart the staged Profile, including any installed extensions, is gone. Publishing is a Local State write, separate from the journal file and from the Profile's Preferences. The plan says startup 'cleans uncommitted owned Profiles' without saying how ownership is proven; a path- or name-based rule could delete a user's Profile.",
+      "evidence": [
+        ".cache/chromium/src/chrome/browser/profiles/profile_manager.h:273-290",
+        ".cache/chromium/src/chrome/browser/profiles/profile_attributes_entry.h:172-183, 251-266",
+        "import-plan.json sections.pipeline steps 6-7, sections.experience 'Return later'"
+      ],
+      "recommendedPlanChange": "Choose and document one model: resume means 'restart that Profile from the retained normalized snapshot', and cleanup is left to the ephemeral mechanism only. Never delete a Profile directory from importer code by path. Give the exact publish order: journal 'publishing' -> clear omitted/ephemeral -> Local State committed -> journal 'published', with startup reconciliation reading Profile attributes. Add the force-ephemeral policy as a blocked-by-policy outcome. Extension installs need the target Profile loaded and kept alive; process Profiles one at a time."
+    },
+    {
+      "id": "F11",
+      "severity": "high",
+      "class": "verified-code-gap",
+      "title": "Reusing stock Chromium importer pieces would break the read-only and isolation principles",
+      "detail": "The stock profile-import utility service is declared with no sandbox. The stock Firefox import host takes the Firefox profile lock inside the source directory before reading. Stock importer types are IE, Firefox, Safari, bookmarks file and Edge; there is no Chrome-profile reader, so phase P3's 'reuse shared Chromium readers' has nothing to reuse for Chrome or Dia state. The session command backend exposes delete and move operations and must never be pointed at a source directory.",
+      "evidence": [
+        ".cache/chromium/src/chrome/common/importer/profile_import.mojom:89",
+        ".cache/chromium/src/chrome/browser/importer/external_process_importer_host.cc:144-164",
+        ".cache/chromium/src/chrome/browser/importer/firefox_profile_lock_posix.cc:68-72",
+        ".cache/chromium/src/components/user_data_importer/common/importer_type.h:16-33",
+        ".cache/chromium/src/components/sessions/core/command_storage_backend.h:128-137"
+      ],
+      "recommendedPlanChange": "State in the pipeline section that the stock external importer host and utility service are not used. The browser process opens allowlisted files read-only and hands descriptors or staged copies to a sandboxed, network-less parser; all Chromium readers that can write (session backend, SQLite in WAL mode) run only on staged copies. Rephrase P3 as new readers for Local State, Bookmarks JSON and session files, with the destination writers (ProfileWriter, bookmark model, history service) as the reusable part."
+    },
+    {
+      "id": "F12",
+      "severity": "high",
+      "class": "plan-gap",
+      "title": "Staging, journal and recovery snapshot need a file and field allowlist; as written they can hold credentials and private URLs",
+      "detail": "The plan excludes credentials from import but describes the snapshot only as a 'bounded staging directory'. Source Preferences and Secure Preferences contain account identifiers and protected-pref data alongside extensions.settings; session files contain page state and form data; the Arc sidebar file contains sync state; Profile directories contain Cookies, Login Data and Web Data. The optional seven-day 'encrypted local recovery snapshot' is undefined in content and key handling. The journal keeps 'content revision hashes'; unsalted hashes of URLs can be reversed by guessing.",
+      "evidence": [
+        "import-plan.json sections.pipeline step 2 and paragraphs[3]",
+        "Arc ledger storage-schema.json (not distributed) rootKeys (firebaseSyncState, sidebarSyncState)",
+        "chromium/crescent/extension_import_plan.h:27-34 (planner expects only extensions.settings)"
+      ],
+      "recommendedPlanChange": "Add a per-adapter allowlist of files that may be copied and of fields that may leave the parser, and a deny list that is tested: Cookies, Login Data, Web Data, Local/Session Storage, IndexedDB, extension storage directories, sync data, token stores, key files. Project Preferences down to the needed keys inside the parser; never stage the whole file. From session files keep URL and title only. Define the recovery snapshot as normalized records only, state where its key lives, and make the journal owner-only, excluded from Hub sync, logs and crash reports, with keyed hashes."
+    },
+    {
+      "id": "F13",
+      "severity": "medium",
+      "class": "plan-gap",
+      "title": "Extension consent at scale and trust of the source inventory are underspecified",
+      "detail": "The stock flow shows one prompt per extension per Profile; 100 extensions in several Profiles is unusable, yet any batch consent must not be built from the source Preferences, which are untrusted input (a selected folder or backup can list any Store ID). The planner treats location 1 with from_webstore as a reinstall candidate without checking update_url, and does not distinguish themes or legacy apps, so a theme would be queued and would change the target Profile's appearance. The curated Firefox-to-Chrome mapping is a supply-chain input with no stated owner or delivery channel.",
+      "evidence": [
+        "chromium/crescent/extension_import_plan.cc:77-86",
+        ".cache/chromium/src/extensions/browser/install_approval.h:48-52, 77-81, 105-107",
+        ".cache/chromium/src/chrome/browser/extensions/webstore_install_with_prompt.h:30-37"
+      ],
+      "recommendedPlanChange": "Specify one consolidated consent screen per Profile whose names and permissions come from the verified downloaded packages, never from source metadata. Use the source's recorded permission set only to detect an increase, which forces individual review. Use withhold_permissions for conservative host access. Classify themes, legacy apps and non-Store update URLs explicitly in the planner. Ship the Gecko mapping as a reviewed table inside the signed build, not as a remote fetch."
+    },
+    {
+      "id": "F14",
+      "severity": "medium",
+      "class": "verified-code-gap",
+      "title": "Only unloaded single pins stay unloaded; imported Today tabs and split members would load at restore",
+      "detail": "The plan promises that imported tabs start unloaded and that there is no startup storm. The restore delegate skips loading only for a tab that is pinned, not in a split, not active, and stashed. Every other restored tab is scheduled for loading. The pinned-tab pref codec does not carry the stashed flag, so pins restored on the non-session startup path navigate.",
+      "evidence": [
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:1645-1667",
+        "chromium/patches/0004-pinned-stash-lifecycle.patch:635-648, 1413-1426"
+      ],
+      "recommendedPlanChange": "Add a required capability 'create an unpinned or split tab with a URL and no navigation' with a test, or cap the number of imported Today tabs that are opened and keep the remainder in Archive with original dates. Add a G03/G10 assertion that counts network requests and renderer processes after import and after the first restart, on both startup paths."
+    },
+    {
+      "id": "F15",
+      "severity": "medium",
+      "class": "plan-gap",
+      "title": "plan.json importMap and importAcceptance contradict the new import plan",
+      "detail": "IMP-TODAY carries the archive countdown over from timeLastActiveAt, while the import plan gives imported Today entries a grace period. IMP-COOKIES describes decrypting with the source's safe-storage key, while the import plan says not to defeat OS or app-bound encryption. IMP-EXT promises local package intake and settings state that the import plan rules out in general. IMP-SPLIT, IMP-FAV and IMP-THEME are marked 'full' although the target has two-pane splits, no Favorites and no Space theme field (a Space record is id and name). IMP-BOOST imports JS Boosts disabled; the import plan forbids executing imported JS. IMPORT-2 requires 2-4 pane preservation. import-plan.json review.evidence is null.",
+      "evidence": [
+        "plan.json importMap IMP-TODAY, IMP-COOKIES, IMP-EXT, IMP-SPLIT, IMP-FAV, IMP-THEME, IMP-BOOST; importAcceptance IMPORT-2",
+        "import-plan.json sections.fidelity, sections.extensions",
+        "chromium/crescent/workspace_registry.h:77-82"
+      ],
+      "recommendedPlanChange": "Parent should reconcile the two documents in one pass, mark superseded importMap rows, and link this review in review.evidence. Changing plan.json was outside this review's permission."
+    },
+    {
+      "id": "F16",
+      "severity": "medium",
+      "class": "unsupported-assumption",
+      "title": "Several source-format statements rest on one sample or on names only",
+      "detail": "The local Arc schema sample observed only the 'default' Profile marker; the custom directoryBasename form in the parser and smoke test comes from other evidence and is unobserved here. The Arc tab variant has no current-URL field, so the 'saved versus current URL' contract depends on a second source that the plan lists but has not located. The REA records for Arc and Dia are partial (record budget reached, Swift types undecoded), so 'session-window delivery' and 'lock dialog' are selector names, not behaviour; the plan says this, and the evidence table should keep that wording. The Arc sidebar is cloud-synced; a local file can lag or include items that originate on other devices.",
+      "evidence": [
+        "Arc ledger storage-schema.json (not distributed) profileVariantKeys, variantKeys.tab, limitations",
+        "native/core/arc_import_impl.h:66-70; chromium/crescent/import_smoke.cc:101-107",
+        "REA import findings ledger (not distributed) records[*].coverage, unknowns"
+      ],
+      "recommendedPlanChange": "Add to P0: a multi-Profile Arc fixture captured from a synthetic install, the location of current-URL state, and a rule for items whose originatingDevice is not this machine. Label the custom Profile marker as 'supported by Zen static evidence, unobserved locally'."
+    },
+    {
+      "id": "F17",
+      "severity": "medium",
+      "class": "plan-gap",
+      "title": "Snapshot coherence rules are generic; per-format procedure and OS behaviour are missing",
+      "detail": "The plan correctly says a live multi-file copy is not coherent and that the source must not be checkpointed. It does not say how a WAL-mode database is read without touching the source: opening it in place creates or updates the shared-memory file. Chromium-family history databases and Firefox places can be locked while the browser runs, with behaviour that differs by OS. The cross-file generation check has no definition for the Arc pair (sidebar JSON, Local State, session files).",
+      "evidence": ["import-plan.json sections.pipeline step 2", "import-plan.json sections.tests G06"],
+      "recommendedPlanChange": "Specify: never open a source database in place; copy the main file and its WAL byte-for-byte to staging, re-stat both before and after, retry on change, and recover on the copy. If a stable pair cannot be obtained, ask for a graceful source quit. Define the Arc generation check concretely (for example every Space's Profile marker resolves to a directory in the staged Local State). Add G06 cases per OS for locked files."
+    },
+    {
+      "id": "F18",
+      "severity": "low",
+      "class": "verified-code-defect",
+      "title": "Smaller parser and planner issues to fold into P2 and P5",
+      "detail": "The 'used' set is per Space, so an item referenced from two Spaces is imported twice without a diagnostic. Item and Space counts are not bounded before allocation. The planner returns an error for the whole Profile when one extensions.settings key is not a 32-character ID, which a single stray key in a real file would trigger. The planner's location constants are documented for Chromium 156 only; Chrome, Dia and newer Arc need their own version rows.",
+      "evidence": [
+        "native/core/arc_import_impl.h:103, 109",
+        "native/core/arc_import_impl.h:42-51",
+        "chromium/crescent/extension_import_plan.cc:45-50",
+        "chromium/crescent/extension_import_plan.cc:30, 53-56"
+      ],
+      "recommendedPlanChange": "Track used item IDs across the whole container, cap counts with a reported limit, and turn invalid extension keys into per-entry issues."
+    }
+  ],
+  "missingTests": [
+    "Destination-writer test: import into a Profile with no open window, and into a Profile whose window closes mid-import (F01).",
+    "Three-store consistency: kill the process between the Preferences write and the session flush; verify no tab silently falls back to the first Space (F01).",
+    "Name limits: empty, 257-unit, control-character, whitespace-only Space/folder/pin names and multi-grapheme icons (F02).",
+    "Pin budget: measured import of 1k, 5k and 20k saved pages in one Profile, including restart time and session file size (F02).",
+    "Unbranded-build Store probe with no API key: metadata fetch, CRX download, signature and ID verification, update check after 24 hours (F03).",
+    "Extension first-run containment: count tabs and network requests opened by install handlers across two Profiles (F03, F13).",
+    "Splits: 3- and 4-pane, split inside a folder, pinned split, split with one non-web pane, orientation mapping (F04, F08).",
+    "Favorites: default and custom Profile, Favorite that is also pinned in a Space (F05).",
+    "Dia: visible-to-store mapping missing; two visible Profiles on one store; assert history and each extension are applied once (F06).",
+    "Gecko: workspace with tabs from two containers, folder with mixed containers, internal containers filtered, history and bookmarks destination (F07).",
+    "Arc parser salvage: one corrupt Space next to a healthy second Profile; assert the healthy Profile imports and issues carry entity keys (F08).",
+    "Idempotence without the journal: delete the journal, re-import, assert no duplicates via destination provenance tags; repeat after a non-session startup (F09).",
+    "Ephemeral staging: crash before publish, restart, assert the staged Profile is gone, no user Profile is touched, and resume restarts cleanly (F10).",
+    "Source immutability including directory listing and timestamps: assert no lock, shared-memory or journal file appears in any source directory (F11, F17).",
+    "Staging deny-list test: assert no credential, cookie, token or storage file and no full Preferences file is ever present in staging, journal or recovery snapshot (F12).",
+    "Untrusted inventory: crafted Preferences listing arbitrary Store IDs with broad permissions; assert consent UI shows verified package data and nothing installs silently (F13).",
+    "Unloaded import: zero navigations for imported Today tabs and split members after import and after restart on both startup paths (F14)."
+  ],
+  "residualUnknowns": [
+    "Whether the Web Store metadata API, CRX download and update service accept an unbranded Crescent build, and under what terms. Not testable by reading code.",
+    "How Dia records the link between a visible Profile and an engine data directory, per version. Static dispatch metadata does not show it.",
+    "Arc and Dia native importer behaviour (locking, snapshotting, schema negotiation). Method bodies were not available.",
+    "Where Arc stores a tab's current URL separately from savedURL, and the exact shape of topAppsContainerIDs keys.",
+    "Zen 1.24.1b on-disk formats for workspaces, folders, Essentials and splits; prior evidence is static and from a Linux package.",
+    "Whether macOS shows an app-data access prompt when Crescent reads another browser's Application Support directory, and whether a usage string is required. Dia declares one (Dia plist evidence (not distributed)).",
+    "Whether copying a running Chromium-family or Gecko Profile's databases is possible on Windows without a sharing violation.",
+    "Memory and startup cost of thousands of discarded tabs per Profile in this build.",
+    "Behaviour of google_apis::GetAPIKey() in this build configuration; the default value was not traced.",
+    "The rest of patch 0004 was not read; other code paths may add constraints on programmatic tab, split or Space creation."
+  ],
+  "limitations": [
+    "All conclusions come from reading; no claim here was confirmed by running code.",
+    "Line numbers for the patch refer to chromium/patches/0004-pinned-stash-lifecycle.patch at baseline 76b1857; line numbers for Chromium refer to the pinned checkout.",
+    "Vendor documentation cited by the plan was taken as the plan describes it and not re-verified."
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012dd",
+      "diff_counts": {
+        "added": 2,
+        "changed": 0,
+        "removed": 3
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000272d"
+      ],
+      "pid": 81166,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/03/drag-before.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s0000272a",
+      "since_status": "diff",
+      "snapshot_id": "s0000272e",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s0000272a: 2 added, 0 changed, 3 removed. Use element_tokens s0000272e:N for + and ~ rows and unchanged rows; - ids are from s0000272a.\n+ [0] AXWindow \"New saved page - Pinned - Crescent\" [actions=[raise]]\n+ [26] AXRadioButton \"New saved page - Pinned\" [actions=[press]]\n- [0] AXWindow \"New saved page - Crescent\" [actions=[raise]]\n- [26] AXRadioButton \"New saved page\" [actions=[press]]\n- [27] AXButton \"Close\" [actions=[press]]\nreindexed: [28-45] -> [27-44]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26058,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s0000272a: 2 added, 0 changed, 3 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [26] AXRadioButton \"New saved page\" at element center (142, 198) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[26] AXRadioButton \"New saved page\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"New saved page - Pinned\" is shown",
+          "observed": "[26] AXRadioButton \"New saved page - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 205
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [43] AXMenuItem \"Pin\".",
+      "ok": true,
+      "target": {
+        "element": "[43] AXMenuItem \"Pin\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

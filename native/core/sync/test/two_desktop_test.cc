@@ -1,0 +1,2194 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Two desktops and a phone around one Hub (docs/design/mac-to-mac-sync.md, A3). The Hub Mac is a DesktopHub with a model browser that publishes and applies through the Hub's own
+// facade, as PhoneSync does. The joined Mac is a DesktopReplica (a member of the Hub's vault, over the Hub's request handler, no sockets) with a second model browser that does the
+// round MacSync does: pull; apply what the Hub has; publish what is the browser's, only after a pull that reached the Hub; through the replica's HubCall. A phone's commands are made
+// on the Hub. Random edits on all three, offline spells, failed calls, restarts, apply actions that fail; then the three settle and the oracle is: the Hub's live tree, the Hub Mac's
+// browser and the joined Mac's browser are the same (every node, its parent, its text, the order of every list), nothing was refused by the joined Mac's guard, and a round where only
+// one side changed things sends nothing back. Seeds: CRESCENT_TWO_DESKTOP_SEEDS=N for more.
+// Theme sync (SPEC 6.11, theme_sync.h) runs between the same two computers in its own seeds (Themes, below): model theme folders, random edits, deletions, switch changes, offline
+// spells, failed writes and restarts; at rest both sets of folders agree, nothing more is sent, and sync took nothing away without keeping a copy.
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "native/core/sync/apply.h"
+#include "native/core/sync/desktop.h"
+#include "native/core/sync/desktop_replica.h"
+#include "native/core/sync/pos.h"
+#include "native/core/sync/providers/openssl_crypto.h"
+#include "native/core/sync/publisher.h"
+#include "native/core/sync/store.h"
+#include "native/core/sync/theme_sync.h"
+
+using namespace crescent::sync;
+using crescent::sync::providers::OpenSslCrypto;
+
+namespace {
+int g_failures = 0, g_checks = 0;
+std::string g_scenario;
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    if (g_failures < 40) std::fprintf(stderr, "FAIL [%s] %s\n", g_scenario.c_str(), what.c_str());
+  }
+}
+std::string S(const Json& o, const char* k) { const Json* v = o.Get(k); return v && v->is_string() ? v->as_string() : std::string(); }
+bool Ok(const Json& r) { const Json* v = r.Get("ok"); return v && v->is_bool() && v->as_bool(); }
+int64_t SnoozeOf(const Json& content) { const Json* v = content.Get("snooze"); return v && v->is_int() ? v->as_int() : 0; }
+constexpr int64_t kWake = 1'900'000'000'000, kLater = 1'950'000'000'000;
+
+int64_t g_now = 1'800'000'000'000;
+int64_t Now() { return ++g_now; }
+
+// Both desktops follow a Space another device deleted (docs/design/mac-to-mac-sync.md, B1): set by CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE=1 to see what the same runs do without it.
+ApplyOptions g_apply;
+size_t g_space_deletes = 0, g_space_removals = 0;  // Delete Space gestures made by the person on either Mac, and Spaces the planner removed on a Mac because another device deleted them
+
+uint64_t g_rng = 0x2545f4914f6cdd1dull;
+uint64_t Rand() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return g_rng; }
+size_t Pick(size_t n) { return static_cast<size_t>(Rand() % n); }
+template <typename T>
+const T& OneOf(const std::vector<T>& v) { return v[Pick(v.size())]; }
+
+// ---- The model browser ----
+PublishNode Group(const std::string& id, const std::string& type, const std::string& parent, const std::string& name) {
+  PublishNode n;
+  n.id = id; n.type = type; n.parent = parent; n.name = name;
+  return n;
+}
+PublishNode Pin(const std::string& id, const std::string& parent, const std::string& url, const std::string& title) {
+  PublishNode n;
+  n.id = id; n.type = "pin"; n.parent = parent; n.url = url; n.title = title;
+  return n;
+}
+bool IsFav(const std::string& key) { return key.rfind("fav:", 0) == 0; }
+std::string Strip(const std::string& key) { return IsFav(key) ? key.substr(4) : key; }
+
+bool IsBelow(const PublishSnapshot& snap, const std::string& id, const std::string& ancestor) {
+  std::string at = id;
+  for (int step = 0; step < 300; ++step) {
+    if (at == ancestor) return true;
+    const auto it = std::find_if(snap.nodes.begin(), snap.nodes.end(), [&at](const PublishNode& n) { return n.id == at; });
+    if (it == snap.nodes.end()) return false;
+    at = Strip(it->parent);
+  }
+  return false;
+}
+// What the browser makes of an address and a name it is given, as the real one does.
+std::string BrowserUrl(const std::string& url) {
+  const size_t scheme = url.find("://");
+  return scheme != std::string::npos && url.find('/', scheme + 3) == std::string::npos ? url + "/" : url;
+}
+std::string BrowserTitle(const std::string& title) { return title.substr(0, 256); }
+bool BrowserIcon(const std::string& icon) { return !icon.empty() && static_cast<unsigned char>(icon[0]) >= 0x80; }
+
+PublishNode* Find(PublishSnapshot* snap, const std::string& id) {
+  for (PublishNode& n : snap->nodes) if (n.id == id) return &n;
+  return nullptr;
+}
+
+bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
+  auto parent_there = [&]() { return Find(snap, Strip(a.parent)) != nullptr; };
+  switch (a.kind) {
+    case ApplyAction::Kind::kCreate: {
+      if (Find(snap, a.id) || !parent_there()) return false;
+      PublishNode n = a.type == "pin" ? Pin(a.id, a.parent, BrowserUrl(a.url), BrowserTitle(a.title)) : Group(a.id, a.type, a.parent, a.name);
+      if (a.type == "pin") n.snooze = a.snooze;
+      n.icon = a.type == "space" && BrowserIcon(a.icon) ? a.icon : std::string();
+      snap->nodes.push_back(std::move(n));
+      return true;
+    }
+    case ApplyAction::Kind::kMove: {
+      PublishNode* n = Find(snap, a.id);
+      if (!n || !parent_there() || IsBelow(*snap, Strip(a.parent), a.id)) return false;
+      n->parent = a.parent;
+      if (n->type == "pin" && IsFav(a.parent)) n->snooze = 0;
+      return true;
+    }
+    case ApplyAction::Kind::kSetMeta: {
+      PublishNode* n = Find(snap, a.id);
+      if (!n) return false;
+      n->name = a.name;
+      if (n->type == "space" && (a.icon.empty() || BrowserIcon(a.icon))) n->icon = a.icon;
+      return true;
+    }
+    case ApplyAction::Kind::kSetContent: {
+      PublishNode* n = Find(snap, a.id);
+      if (!n) return false;
+      if (a.url_changed) n->url = BrowserUrl(a.url);
+      if (a.title_changed) n->title = BrowserTitle(a.title);
+      if (a.snooze_changed) {
+        if (a.snooze && IsFav(n->parent)) return false;
+        n->snooze = a.snooze;
+      }
+      return true;
+    }
+    case ApplyAction::Kind::kUnpin:  // only for a pin another computer holds as an open tab: no scenario here has one (apply_test.cc plays it)
+      return false;
+    case ApplyAction::Kind::kRemove: {
+      if (!Find(snap, a.id)) return false;
+      const PublishSnapshot before = *snap;
+      snap->nodes.erase(std::remove_if(snap->nodes.begin(), snap->nodes.end(), [&](const PublishNode& n) { return IsBelow(before, n.id, a.id); }), snap->nodes.end());
+      return true;
+    }
+    case ApplyAction::Kind::kOrder: {
+      std::vector<size_t> slots;
+      std::vector<std::string> old;
+      for (size_t i = 0; i < snap->nodes.size(); ++i) if (snap->nodes[i].parent == a.parent) { slots.push_back(i); old.push_back(snap->nodes[i].id); }
+      std::set<std::string> members(old.begin(), old.end()), named(a.order.begin(), a.order.end());
+      for (const std::string& id : a.order) if (!members.count(id)) return false;
+      if (named.size() != a.order.size()) return false;
+      std::vector<std::string> next = a.order;
+      std::string before;
+      for (const std::string& id : old) {
+        if (named.count(id)) { before = id; continue; }
+        const auto at = before.empty() ? next.begin() : std::find(next.begin(), next.end(), before) + 1;
+        before = *next.insert(at, id);
+      }
+      std::vector<PublishNode> placed;
+      for (const std::string& id : next) placed.push_back(*Find(snap, id));
+      for (size_t k = 0; k < slots.size(); ++k) snap->nodes[slots[k]] = placed[k];
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---- The Hub, the joined Mac, and a phone ----
+struct World {
+  OpenSslCrypto provider;
+  MemoryStore hub_device, hub_journal, join_device;
+  std::unique_ptr<DesktopHub> hub;
+  std::unique_ptr<DesktopReplica> join;
+  DesktopReplica::Config join_config;
+  Json prompt;
+  bool up = true;          // the Hub answers the joined Mac
+  int fail_every = 0;      // not 0: one request in this many gets no answer
+  size_t requests = 0, posts = 0;
+  std::string last_refusal;
+  size_t refused = 0;      // commands the joined Mac's guard or the Hub refused
+
+  void StartHub() {
+    DesktopHub::Config config;
+    config.crypto = provider.table();
+    config.device_store = hub_device.table();
+    config.hub_store = hub_journal.table();
+    config.now = Now;
+    config.events = DesktopHub::TextEvents([this](const std::string& kind, const std::string& json) { if (kind == "pairing") prompt = ParseJson(json); }, nullptr);
+    hub = std::make_unique<DesktopHub>(std::move(config));
+    Check(Ok(hub->Open(Bytes(32, 0x42))), "the Hub opens");
+  }
+  World() {
+    StartHub();
+    Check(Ok(hub->Call("confirmKit", Json::MakeObject())), "its Recovery Kit is saved");
+    join_config = DesktopReplica::Config{
+        .crypto = provider.table(), .store = join_device.table(),
+        .transport = [this](const DesktopHubRoute&, const HttpRequest& request) {
+          ++requests;
+          if (!up || (fail_every && requests % static_cast<size_t>(fail_every) == 0)) return HttpResponse{.status = 0, .headers = {}, .body = {}};
+          if (request.method == "POST" && request.target == "/v2/ops") ++posts;
+          // What a listener does: header names in lower case on the way in, and a client reads them lower-cased on the way out.
+          HttpRequest wire = request;
+          wire.headers.clear();
+          for (const auto& [k, v] : request.headers) { std::string lower = k; for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); wire.headers[lower] = v; }
+          HttpResponse answer = hub->Handle(wire, false);
+          std::map<std::string, std::string> lowered;
+          for (const auto& [k, v] : answer.headers) { std::string lower = k; for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); lowered[lower] = v; }
+          answer.headers = lowered;
+          return answer;
+        },
+        .now = Now, .allow_loopback = true};
+    join = std::make_unique<DesktopReplica>(join_config);
+  }
+  Json Call(const std::string& action, const Json& args = Json::MakeObject()) { return hub->Call(action, args); }
+  void Join() {
+    Check(Ok(join->Open()), "the joined Mac opens");
+    Json route = Json::MakeObject();
+    route.Set("k", "ip"); route.Set("host", "127.0.0.1"); route.Set("port", 4242);
+    Json routes = Json::MakeArray();
+    routes.Push(route);
+    Json args = Json::MakeObject();
+    args.Set("routes", routes);
+    const Json code = Call("pairingCode", args);
+    Check(Ok(code), "a pairing code");
+    const Json pending = join->PairStart(S(code, "url"), "Joined Mac");
+    Check(S(pending, "state") == "pending", "pairing waits");
+    Json approve = Json::MakeObject();
+    approve.Set("pairingId", S(prompt, "pairingId"));
+    Check(Ok(Call("approve", approve)), "the Hub Mac approves");
+    Check(S(join->PairPoll(), "state") == "approved", "the joined Mac is a member");
+    Json synced;
+    for (int i = 0; i < 20; ++i) { synced = join->Sync(); if (Ok(synced)) break; }
+    Check(Ok(synced), "the first pull: " + CanonicalJson(synced));
+  }
+  void Restart() { join = std::make_unique<DesktopReplica>(join_config); Check(Ok(join->Open()), "the joined Mac reopens"); }
+  std::map<std::string, HubNode> HubTree() { return HubNodes(Call("tree")); }
+  bool Command(Json command) {
+    Json args = Json::MakeObject();
+    args.Set("command", std::move(command));
+    return Ok(Call("command", args));
+  }
+};
+
+Json PhoneCommand(std::vector<Json> ops) {
+  Json actor = Json::MakeObject();
+  actor.Set("type", "user");
+  actor.Set("name", "phone");
+  Json list = Json::MakeArray();
+  for (Json& op : ops) list.Push(std::move(op));
+  Json command = Json::MakeObject();
+  command.Set("actor", actor);
+  command.Set("ops", std::move(list));
+  return command;
+}
+Json Meta(const std::string& name) { Json m = Json::MakeObject(); m.Set("name", name); return m; }
+Json Content(const std::string& url, const std::string& title) { Json c = Json::MakeObject(); c.Set("url", url); c.Set("title", title); return c; }
+Json CreateOp(const std::string& id, const std::string& type, const std::string& parent, const std::string& pos, const Json& group) {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.create"); op.Set("id", id); op.Set("type", type); op.Set("parent", parent); op.Set("pos", pos);
+  op.Set(type == "pin" ? "content" : "meta", group);
+  return op;
+}
+Json MoveOp(const std::string& id, const std::string& parent, const std::string& pos) {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.move"); op.Set("id", id); op.Set("parent", parent); op.Set("pos", pos);
+  return op;
+}
+Json MetaOp(const std::string& id, const std::string& name) {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.setMeta"); op.Set("id", id); op.Set("meta", Meta(name));
+  return op;
+}
+Json ContentOp(const std::string& id, const std::string& url, const std::string& title, int64_t snooze = 0) {
+  Json op = Json::MakeObject();
+  Json content = Content(url, title);
+  if (snooze) content.Set("snooze", snooze);
+  op.Set("op", "node.setContent"); op.Set("id", id); op.Set("content", content);
+  return op;
+}
+Json TrashOp(const std::string& id) { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", id); return op; }
+
+std::string PosIn(World* w, const std::string& parent, bool first) {
+  std::vector<std::pair<std::string, std::string>> kids;
+  for (const auto& [id, n] : w->HubTree()) if (n.parent == parent) kids.push_back({n.pos, id});
+  std::sort(kids.begin(), kids.end());
+  if (kids.empty()) return PosBetween(nullptr, nullptr, "phone1");
+  if (first) return PosBetween(nullptr, &kids.front().first, "phone1");
+  return PosBetween(&kids.back().first, nullptr, "phone1");
+}
+
+// A Mac: its model browser, the record of what it last told the Hub, and its edits.
+struct Mac {
+  std::string tag;
+  std::string profile;                 // the Profile it shares with the Hub
+  PublishSnapshot snap;                // the linked Profile's nodes as the collector reads them (its own name for the Profile)
+  std::string record;                  // published.json
+  std::set<std::string> linked;
+  bool joined = false;
+  bool snoozes = false;
+  int next = 0;
+  size_t sent = 0, applied = 0, kept = 0, spaces_deleted = 0;
+  bool send_held = false;                   // a send that would trash a large part of a Profile waits for the person (publisher.h: CountDropped)
+  std::set<std::string> send_confirmed;     // Profiles whose mass removal the person confirmed ("Remove them")
+  std::map<std::string, std::string> archive;  // this computer's Archive: a closed page, and the Space it is kept under
+  std::string draft_first;                     // a Space not finished, at the front of this computer's registry: the snapshot leaves it out
+  bool cannot_delete_last = false;             // no other Profile here has a Space for the window to move to: Delete Space refuses a Profile's last Space (space_menu.cc)
+
+  PublishSnapshot View(const std::map<std::string, HubNode>* hub) const {
+    PublishSnapshot out = snap;
+    out.covered = linked;
+    if (joined && hub) {
+      const Published rec = Published::Parse(record);
+      MatchProfileText(&out, *hub, linked, g_apply.profile_names ? &rec : nullptr);
+    }
+    out.keep_profile_places = joined;  // as the browser's send does (a joined Mac never writes a Profile)
+    return out;
+  }
+  std::string NewId(const char* kind) { return tag + "_" + kind + std::to_string(++next); }
+  // The nodes with this parent, in the order shown.
+  std::vector<size_t> Kids(const std::string& parent) const {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < snap.nodes.size(); ++i) if (snap.nodes[i].parent == parent) out.push_back(i);
+    return out;
+  }
+  void InsertAt(PublishNode node, const std::string& parent) {
+    const std::vector<size_t> kids = Kids(parent);
+    const size_t at = Pick(kids.size() + 1);
+    const size_t index = at < kids.size() ? kids[at] : (kids.empty() ? snap.nodes.size() : kids.back() + 1);
+    snap.nodes.insert(snap.nodes.begin() + static_cast<long>(index), std::move(node));
+  }
+  // Only the shared Profile's nodes are edited (the Hub Mac's other Profile stays as it is).
+  std::vector<std::string> Holders() const {
+    std::vector<std::string> out;
+    for (const PublishNode& n : snap.nodes) if ((n.type == "space" || n.type == "folder") && IsBelow(snap, n.id, profile)) out.push_back(n.id);
+    return out;
+  }
+  std::vector<std::string> Of(const char* type) const {
+    std::vector<std::string> out;
+    for (const PublishNode& n : snap.nodes) if (n.type == type && IsBelow(snap, n.id, profile)) out.push_back(n.id);
+    return out;
+  }
+  std::string SpaceOf(std::string id) const {
+    for (int step = 0; step < 300; ++step) {
+      const PublishNode* n = nullptr;
+      for (const PublishNode& x : snap.nodes) if (x.id == id) n = &x;
+      if (!n) return std::string();
+      if (n->type == "space") return id;
+      id = n->parent;
+    }
+    return std::string();
+  }
+  // One edit by the person.
+  void Edit() {
+    const std::string n = std::to_string(++next);
+    if (g_apply.profile_names && Pick(14) == 0) {  // the person renames the Profile (docs/design/mac-to-mac-sync.md section 5)
+      if (PublishNode* node = Find(&snap, profile)) node->name = "Profile " + tag + n;
+      return;
+    }
+    const std::vector<std::string> holders = Holders(), pins = Of("pin"), folders = Of("folder"), spaces = Of("space");
+    switch (Pick(snoozes ? 15 : 13)) {
+      case 0:
+        InsertAt(Group(NewId("sp"), "space", profile, "Space " + tag + n), profile);
+        break;
+      case 1:
+        if (!holders.empty()) { const std::string parent = OneOf(holders); InsertAt(Group(NewId("fo"), "folder", parent, "Folder " + tag + n), parent); }
+        break;
+      case 2: case 3:
+        if (!holders.empty()) {
+          const std::string parent = Pick(6) == 0 ? "fav:" + profile : OneOf(holders);
+          InsertAt(Pin(NewId("pi"), parent, "https://" + tag + n + ".example.com/", "Page " + tag + n), parent);
+        }
+        break;
+      case 4: case 5:
+        if (!pins.empty()) {
+          const std::string id = OneOf(pins);
+          PublishNode moved = *Find(&snap, id);
+          snap.nodes.erase(std::find_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return x.id == id; }));
+          moved.parent = Pick(3) == 0 && !holders.empty() ? moved.parent : Pick(6) == 0 || holders.empty() ? "fav:" + profile : OneOf(holders);
+          if (IsFav(moved.parent)) moved.snooze = 0;
+          const std::vector<size_t> kids = Kids(moved.parent);
+          const size_t at = Pick(kids.size() + 1);
+          snap.nodes.insert(snap.nodes.begin() + static_cast<long>(at < kids.size() ? kids[at] : (kids.empty() ? snap.nodes.size() : kids.back() + 1)), moved);
+        }
+        break;
+      case 6:
+        if (!folders.empty()) {
+          const std::string id = OneOf(folders);
+          std::vector<std::string> places;
+          for (const std::string& h : holders) if (SpaceOf(h) == SpaceOf(id) && !IsBelow(snap, h, id)) places.push_back(h);
+          if (places.empty()) break;
+          PublishNode moved = *Find(&snap, id);
+          snap.nodes.erase(std::find_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return x.id == id; }));
+          moved.parent = OneOf(places);
+          InsertAt(moved, moved.parent);
+        }
+        break;
+      case 7: {
+        std::vector<std::string> all = pins;
+        all.insert(all.end(), holders.begin(), holders.end());
+        if (all.empty()) break;
+        PublishNode* node = Find(&snap, OneOf(all));
+        if (node->type == "pin") { if (Pick(2)) node->url = BrowserUrl("https://edited" + tag + n + ".example.com"); else node->title = "Title " + tag + n; }
+        else node->name = "Name " + tag + n;
+        break;
+      }
+      case 8: case 9:
+        if (!pins.empty()) {
+          const std::string id = OneOf(pins);
+          snap.nodes.erase(std::find_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return x.id == id; }));
+        }
+        break;
+      case 10:
+        if (!folders.empty()) {
+          const std::string id = OneOf(folders);
+          const PublishSnapshot before = snap;
+          snap.nodes.erase(std::remove_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return IsBelow(before, x.id, id); }), snap.nodes.end());
+        }
+        break;
+      case 11: {  // reorder: one node to another place in its own list
+        if (snap.nodes.size() < 3) break;
+        const PublishNode& pick = snap.nodes[Pick(snap.nodes.size())];
+        if (pick.type == "profile" || !IsBelow(snap, pick.id, profile)) break;
+        const std::string id = pick.id, parent = pick.parent;
+        PublishNode moved = pick;
+        snap.nodes.erase(std::find_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return x.id == id; }));
+        const std::vector<size_t> kids = Kids(parent);
+        const size_t at = Pick(kids.size() + 1);
+        snap.nodes.insert(snap.nodes.begin() + static_cast<long>(at < kids.size() ? kids[at] : (kids.empty() ? snap.nodes.size() : kids.back() + 1)), moved);
+        break;
+      }
+      case 12:  // Delete Space: the Space with everything it holds, never the Profile's last one
+        if (spaces.size() > 1) {
+          const std::string id = OneOf(spaces);
+          const PublishSnapshot before = snap;
+          snap.nodes.erase(std::remove_if(snap.nodes.begin(), snap.nodes.end(), [&](const PublishNode& x) { return IsBelow(before, x.id, id); }), snap.nodes.end());
+          ++spaces_deleted;
+          ++g_space_deletes;
+        }
+        break;
+      default:
+        if (!pins.empty()) {
+          PublishNode* pin = Find(&snap, OneOf(pins));
+          if (!IsFav(pin->parent)) pin->snooze = Pick(3) ? kLater + static_cast<int64_t>(Pick(1000)) : 0;
+        }
+        break;
+    }
+  }
+};
+
+// One action as a computer makes it. Delete Space moves what the Archive had of the Space to another (space_menu.cc): the one the plan names (ArchiveSpaceOf), else the browser's own main Space,
+// the Profile's first that stays, a Space not finished among them. Putting the Spaces in an order leaves such a Space last (phone_sync_apply.cc: OrderSpaces).
+bool Make(Mac* m, const ApplyAction& a) {
+  std::string into;
+  if (a.kind == ApplyAction::Kind::kRemove && a.type == "space") {
+    into = ArchiveSpaceOf(a, [m](const std::string& id) { return Find(&m->snap, id) != nullptr; });
+    if (into.empty()) into = m->draft_first;
+    for (const PublishNode& n : m->snap.nodes) if (into.empty() && n.type == "space" && n.parent == a.parent && n.id != a.id) into = n.id;
+  }
+  if (a.kind == ApplyAction::Kind::kRemove && a.type == "space" && a.may_be_last && m->cannot_delete_last) return false;
+  // Delete Space puts the pages the Space holds into the Archive (under `into`, or under the Space that went when the Profile has no other): a pin that was live is one of them.
+  std::vector<std::string> pages;
+  if (a.kind == ApplyAction::Kind::kRemove && a.type == "space") {
+    for (const PublishNode& n : m->snap.nodes) if (n.type == "pin" && IsBelow(m->snap, n.id, a.id)) pages.push_back(n.id);
+  }
+  // Today tabs too (space_menu.cc DeleteSpaceOf: SpaceTabs are every tab of the Space, pinned or Today, and they all go into the Archive): sent to the Hub or not.
+  std::vector<std::string> tabs;
+  if (a.kind == ApplyAction::Kind::kRemove && a.type == "space") {
+    for (const PublishNode& n : m->snap.nodes) if (n.type == "tab" && n.parent == "today:" + a.id) tabs.push_back(n.id);
+  }
+  if (!Execute(&m->snap, a)) return false;
+  for (const std::string& page : pages) m->archive["pin:" + page] = into.empty() ? a.id : into;
+  for (const std::string& tab : tabs) {
+    m->archive["tab:" + tab] = into.empty() ? a.id : into;
+    m->snap.nodes.erase(std::remove_if(m->snap.nodes.begin(), m->snap.nodes.end(), [&](const PublishNode& n) { return n.id == tab; }), m->snap.nodes.end());
+  }
+  if (a.kind == ApplyAction::Kind::kOrder && a.type == "profile") m->draft_first.clear();
+  if (!into.empty()) for (auto& [page, space] : m->archive) if (space == a.id) space = into;
+  return true;
+}
+
+// What the host does before a send (mac_sync.cc, phone_sync.cc): a send that would trash a mass of a Profile waits for the person, unless that Profile was confirmed.
+bool SendMayGo(Mac* m, const PublishSnapshot& view) {
+  m->send_held = false;
+  if (!g_apply.hold_mass_removals) return true;
+  for (const DroppedCount& count : CountDropped(view, Published::Parse(m->record))) {
+    if (count.mass() && !m->send_confirmed.count(count.profile)) m->send_held = true;
+  }
+  return !m->send_held;
+}
+
+// The Hub Mac's round, as PhoneSync does it: apply what the Hub has that the browser lacks, then publish.
+struct Counts { size_t actions = 0, ops = 0; };
+Counts HubRound(World* w, Mac* m, bool failing) {
+  Counts c;
+  for (int again = 0; again < 3; ++again) {
+    const std::string tree = w->hub->CallText("tree", "{}");
+    const std::map<std::string, HubNode> nodes = HubNodesOfAnswer(tree);
+    PublishSnapshot snap = m->View(nullptr);
+    const Published rec = Published::Parse(m->record);
+    const ApplyPlan plan = PlanApply(snap, rec, nodes, g_apply);
+    Check(plan.error.empty(), m->tag + ": the plan is made");
+    std::vector<bool> done;
+    for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
+    c.actions += plan.actions.size();
+    for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
+    for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
+    m->record = RecordTextAfterApply(plan, m->record, done, m->View(nullptr));
+    if (!SendMayGo(m, m->View(nullptr))) break;
+    const PublishResult result = PublishNow(m->View(nullptr), m->record, std::string(), [w](const std::string& a, const std::string& b) { return w->hub->CallText(a, b); });
+    if (result.error.rfind("COMMAND_REFUSED", 0) == 0) ++w->refused;
+    m->record = result.record;
+    c.ops += result.ops;
+    if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
+    failing = false;
+  }
+  return c;
+}
+
+// The joined Mac's round, as MacSync does it: a pull; if it reached the Hub, apply what it found and publish, through the replica. Nothing is sent after a pull that did not.
+bool PullAll(World* w) {
+  for (int i = 0; i < 12; ++i) {
+    const Json pulled = w->join->SyncPull();
+    if (!Ok(pulled)) { if (w->up && !w->fail_every && std::getenv("CRESCENT_TWO_DESKTOP_DEBUG")) std::fprintf(stderr, "pull failed: %s\n", CanonicalJson(pulled).c_str()); return false; }
+    if (pulled.Get("complete") && pulled.Get("complete")->is_bool() && pulled.Get("complete")->as_bool()) return true;
+  }
+  return false;
+}
+Counts JoinedRound(World* w, Mac* m, bool failing) {
+  Counts c;
+  if (!PullAll(w)) return c;  // the Hub did not answer: nothing is queued
+  if (m->linked.empty()) return c;  // no Profile is linked (it was let go of): there is nothing to read, apply or send (mac_sync.cc: LinkedFolders().empty())
+  for (int again = 0; again < 3; ++again) {
+    const std::string tree = w->join->CallText("tree", "{}");
+    const std::map<std::string, HubNode> nodes = HubNodesOfAnswer(tree);
+    PublishSnapshot snap = m->View(&nodes);
+    const Published rec = Published::Parse(m->record);
+    ApplyOptions options = g_apply;
+    options.adopt_profile_names = g_apply.profile_names;  // a joined Mac first makes the Hub's name its own
+    const ApplyPlan plan = PlanApply(snap, rec, nodes, options);
+    Check(plan.error.empty(), m->tag + ": the plan is made");
+    std::vector<bool> done;
+    for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
+    c.actions += plan.actions.size();
+    for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
+    for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
+    m->record = RecordTextAfterApply(plan, m->record, done, m->View(&nodes));
+    // What an earlier failed send left in the outbox goes out with this one: it counts as sent, since the Hub Mac has not seen it yet.
+    const Json waiting = w->join->Status();
+    c.ops += static_cast<size_t>(std::max<int64_t>(0, waiting.Get("pending") && waiting.Get("pending")->is_int() ? waiting.Get("pending")->as_int() : 0));
+    if (!SendMayGo(m, m->View(&nodes))) break;
+    const PublishResult result = PublishNow(m->View(&nodes), m->record, std::string(), [w](const std::string& a, const std::string& b) {
+      const std::string answer = w->join->CallText(a, b);
+      if (a == "command" && answer.find("\"ok\":false") != std::string::npos) std::fprintf(stderr, "refused command: %s -> %s\n", b.c_str(), answer.c_str());
+      return answer;
+    });
+    if (result.error.rfind("COMMAND_REFUSED", 0) == 0) { ++w->refused; std::fprintf(stderr, "refused: %s\n", result.error.c_str()); w->last_refusal = m->record; }
+    if (!result.error.empty() && std::getenv("CRESCENT_TWO_DESKTOP_DEBUG")) std::fprintf(stderr, "joined send: %s (ops %zu)\n", result.error.c_str(), result.ops);
+    m->record = result.record;
+    c.ops += result.ops;
+    if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
+    failing = false;
+  }
+  return c;
+}
+
+// ---- The oracle ----
+struct Form {
+  std::string type, parent, name, url, title;
+  int64_t snooze = 0;
+  bool operator==(const Form&) const = default;
+};
+using Forms = std::map<std::string, Form>;
+using Orders = std::map<std::string, std::vector<std::string>>;
+
+void Read(const PublishSnapshot& snap, Forms* forms, Orders* orders, bool profile_name) {
+  for (const PublishNode& n : snap.nodes) {
+    Form f;
+    f.type = n.type; f.parent = n.parent;
+    if (n.type == "pin") { f.url = n.url; f.title = n.title; f.snooze = n.snooze.value_or(0); } else if (n.type != "profile" || profile_name) f.name = n.name;
+    (*forms)[n.id] = f;
+    (*orders)[n.parent].push_back(n.id);
+  }
+}
+// The Hub's live tree under `profile` (and its Favorites).
+void ReadHub(World* w, const std::string& profile, Forms* forms, Orders* orders) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  std::map<std::string, std::vector<std::pair<std::string, std::string>>> kids;
+  for (const auto& [id, n] : hub) kids[n.parent].push_back({n.pos, id});
+  for (auto& [parent, list] : kids) std::sort(list.begin(), list.end());
+  std::vector<std::string> stack = {"root"};
+  std::set<std::string> live;
+  while (!stack.empty()) {
+    const std::string key = stack.back();
+    stack.pop_back();
+    for (const auto& [pos, id] : kids[key]) {
+      if (key == "root" && id != profile) continue;
+      live.insert(id);
+      stack.push_back(id);
+      if (hub.at(id).type == "profile") stack.push_back("fav:" + id);
+    }
+  }
+  for (const std::string& id : live) {
+    const HubNode& n = hub.at(id);
+    Form f;
+    f.type = n.type; f.parent = n.parent;
+    if (n.type == "pin") {
+      const Json c = ParseJson(n.content);
+      f.url = BrowserUrl(S(c, "url")); f.title = BrowserTitle(S(c, "title")); f.snooze = IsFav(n.parent) ? 0 : SnoozeOf(c);
+    } else if (n.type != "profile" || g_apply.profile_names) {
+      f.name = S(ParseJson(n.meta), "name");
+    }
+    (*forms)[id] = f;
+  }
+  for (const std::string& id : live) {
+    for (const auto& [pos, k] : kids[id]) if (live.count(k)) (*orders)[id].push_back(k);
+    if (hub.at(id).type == "profile") for (const auto& [pos, k] : kids["fav:" + id]) if (live.count(k)) (*orders)["fav:" + id].push_back(k);
+  }
+  for (const auto& [pos, k] : kids["root"]) if (k == profile) (*orders)["root"].push_back(k);
+}
+
+std::string Describe(const Form& f) { return f.type + " under " + f.parent + " '" + f.name + f.url + "' '" + f.title + "' z" + std::to_string(f.snooze); }
+
+bool Same(const Forms& a, const Orders& ao, const Forms& b, const Orders& bo, const std::string& what, const std::string& left, const std::string& right) {
+  bool same = true;
+  for (const auto& [id, f] : a) {
+    const auto o = b.find(id);
+    if (o == b.end()) { Check(false, what + ": " + id + " (" + Describe(f) + ") is in " + left + " and not in " + right); same = false; continue; }
+    if (!(f == o->second)) { Check(false, what + ": " + id + " is " + Describe(f) + " in " + left + " and " + Describe(o->second) + " in " + right); same = false; }
+  }
+  for (const auto& [id, f] : b) if (!a.count(id)) { Check(false, what + ": " + id + " (" + Describe(f) + ") is in " + right + " and not in " + left); same = false; }
+  for (const auto& [parent, list] : ao) {
+    const auto o = bo.find(parent);
+    if (o == bo.end() || o->second != list) {
+      std::string x, y;
+      for (const std::string& i : list) x += i + " ";
+      if (o != bo.end()) for (const std::string& i : o->second) y += i + " ";
+      Check(false, what + ": the order under " + parent + " is [" + x + "] in " + left + " and [" + y + "] in " + right);
+      same = false;
+    }
+  }
+  for (const auto& [parent, list] : bo) if (!ao.count(parent)) { Check(false, what + ": " + right + " has a list under " + parent + " that " + left + " lacks"); same = false; }
+  return same;
+}
+
+void Converged(World* w, Mac* hub_mac, Mac* joined, const std::string& what) {
+  Forms hf, jf, nf;
+  Orders ho, jo, no;
+  Read(hub_mac->snap, &hf, &ho, g_apply.profile_names);
+  Read(joined->snap, &jf, &jo, g_apply.profile_names);
+  ReadHub(w, hub_mac->profile, &nf, &no);
+  // The Hub's own Profile node carries a name the model compares only when a Profile's name is synced (the Hub's order then decides which of two renames stands).
+  if (nf.count(hub_mac->profile) && !g_apply.profile_names) nf[hub_mac->profile].name.clear();
+  // The Hub Mac's browser may hold other Profiles: only the shared Profile's nodes are compared.
+  Forms hf_shared, nf_shared = nf;
+  Orders ho_shared;
+  for (const auto& [id, f] : hf) {
+    std::string at = id;
+    bool shared = false;
+    for (int step = 0; step < 300 && !shared; ++step) {
+      if (at == hub_mac->profile) shared = true;
+      const auto it = hf.find(at);
+      if (it == hf.end() || it->second.type == "profile") break;
+      at = Strip(it->second.parent);
+    }
+    if (shared) hf_shared[id] = f;
+  }
+  ho_shared["root"] = {hub_mac->profile};
+  for (const auto& [parent, list] : ho) {
+    if (parent == "root") continue;
+    const std::string owner = Strip(parent);
+    if (hf_shared.count(owner) || owner == hub_mac->profile) ho_shared[parent] = list;
+  }
+  const bool hub_ok = Same(hf_shared, ho_shared, nf_shared, no, what, "the Hub Mac", "the Hub");
+  const bool join_ok = Same(jf, jo, nf_shared, no, what, "the joined Mac", "the Hub");
+  if ((!hub_ok || !join_ok) && std::getenv("CRESCENT_TWO_DESKTOP_DEBUG")) {
+    const std::map<std::string, HubNode> hub = w->HubTree();
+    for (const auto& [parent, list] : ho_shared) {
+      const auto other = no.find(parent);
+      if (other != no.end() && other->second == list) continue;
+      std::fprintf(stderr, "  list %s:\n", parent.c_str());
+      for (const std::string& id : list) {
+        const Published rec = Published::Parse(hub_mac->record);
+        const auto e = rec.entries.find(id);
+        std::fprintf(stderr, "    hubmac %s hub pos %s record pos %s/%s\n", id.c_str(), hub.count(id) ? hub.at(id).pos.c_str() : "-", e != rec.entries.end() ? e->second.pos.c_str() : "-", e != rec.entries.end() ? e->second.parent.c_str() : "-");
+      }
+      if (other != no.end()) for (const std::string& id : other->second) std::fprintf(stderr, "    hub %s pos %s\n", id.c_str(), hub.at(id).pos.c_str());
+    }
+  }
+}
+
+// ---- Scenarios ----
+// Builds the Hub Mac's library (browser model) and publishes it; the phone adds some.
+void FirstPublish(World* w, Mac* hub_mac) {
+  const Counts c = HubRound(w, hub_mac, false);
+  Check(c.ops > 0 || hub_mac->snap.nodes.size() <= 1, "the Hub Mac's first send");
+}
+
+void PhoneEdits(World* w, bool snoozes, int next) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  std::vector<std::string> live;
+  {
+    std::map<std::string, std::vector<std::string>> kids;
+    for (const auto& [id, n] : hub) kids[n.parent].push_back(id);
+    std::vector<std::string> stack = {"root"};
+    while (!stack.empty()) {
+      const std::string key = stack.back();
+      stack.pop_back();
+      for (const std::string& id : kids[key]) {
+        live.push_back(id);
+        stack.push_back(id);
+        if (hub.at(id).type == "profile") stack.push_back("fav:" + id);
+      }
+    }
+    std::sort(live.begin(), live.end());
+  }
+  // The phone edits the shared Profile "pa" (never the other one, which only the Hub Mac holds): its nodes only.
+  auto in_pa = [&](std::string id) {
+    for (int step = 0; step < 100; ++step) {
+      const auto n = hub.find(id);
+      if (n == hub.end()) return false;
+      if (n->second.type == "profile") return id == "pa";
+      id = Strip(n->second.parent);
+    }
+    return false;
+  };
+  std::vector<std::string> mine;
+  for (const std::string& id : live) if (in_pa(id)) mine.push_back(id);
+  auto of_type = [&](std::initializer_list<const char*> types) {
+    std::vector<std::string> out;
+    for (const std::string& id : mine) for (const char* t : types) if (hub.at(id).type == t) out.push_back(id);
+    return out;
+  };
+  std::vector<Json> ops;
+  const std::string n = "ph" + std::to_string(next);
+  const std::vector<std::string> holders = of_type({"space", "folder"}), pins = of_type({"pin"}), folders = of_type({"folder"}), spaces = of_type({"space"});
+  switch (Pick(g_apply.profile_names ? 10 : 9)) {
+    case 9: ops.push_back(MetaOp("pa", "Profile " + n)); break;  // the phone renames the Profile
+    case 0: ops.push_back(CreateOp("PH-" + n, "space", "pa", PosIn(w, "pa", Pick(2)), Meta("Space " + n))); break;
+    case 1: if (!holders.empty()) { const std::string p = OneOf(holders); ops.push_back(CreateOp("PH-" + n, "folder", p, PosIn(w, p, Pick(2)), Meta("Folder " + n))); } break;
+    case 2: case 3: if (!holders.empty()) { const std::string p = Pick(5) == 0 ? "fav:pa" : OneOf(holders); ops.push_back(CreateOp("PH-" + n, "pin", p, PosIn(w, p, Pick(2)), Content("https://example.org/" + n, "Page " + n))); } break;
+    case 4: if (!pins.empty() && !holders.empty()) { const std::string p = Pick(6) == 0 ? "fav:pa" : OneOf(holders); ops.push_back(MoveOp(OneOf(pins), p, PosIn(w, p, Pick(2)))); } break;
+    case 5:
+      if (!pins.empty()) {
+        const std::string id = OneOf(pins);
+        const Json c = ParseJson(hub.at(id).content);
+        const bool keep_url = Pick(2);
+        ops.push_back(ContentOp(id, keep_url ? S(c, "url") : "https://example.net/" + n, "Title " + n, snoozes && !IsFav(hub.at(id).parent) && Pick(2) ? kWake + static_cast<int64_t>(Pick(1000)) : 0));
+      }
+      break;
+    case 6: if (!holders.empty()) ops.push_back(MetaOp(OneOf(holders), "Name " + n)); break;
+    case 7: if (!pins.empty()) ops.push_back(TrashOp(OneOf(pins))); break;
+    default:
+      if (!folders.empty() && Pick(2)) ops.push_back(TrashOp(OneOf(folders)));
+      else if (!spaces.empty() && Pick(4) == 0) ops.push_back(TrashOp(OneOf(spaces)));  // a Space: the browsers keep it, and the Hub gets it back
+      break;
+  }
+  if (!ops.empty()) Check(w->Command(PhoneCommand(ops)), "the phone's command");
+}
+
+// One run: both Macs' libraries, the link, random edits with faults, the settle and the oracle.
+struct Options {
+  bool profile_names = false;  // a Profile's name is synced both ways (ApplyOptions::profile_names): both Macs rename it, and the three end with one name
+  bool starter = false;      // the joined Mac has only the starter Space
+  bool own_library = false;  // the joined Mac has its own Spaces and pins, some with the ids the Hub's import has
+  bool snoozes = false;
+  int rounds = 150;
+};
+
+// Everything a run needs: the Hub (with the phone), the Hub Mac and the joined Mac with their model browsers.
+struct Scene {
+  World w;
+  Mac hub_mac, joined;
+  std::map<std::string, HubNode> hub_before;
+  std::set<std::string> was_here, was_on_hub;
+};
+
+// The two Macs' libraries, the link, the first rounds and what linking must and must not do (phase A's checks).
+void Begin(const Options& o, Scene* sc) {
+  World& w = sc->w;
+  Mac& hub_mac = sc->hub_mac;
+  Mac& joined = sc->joined;
+  std::map<std::string, HubNode>& hub_before = sc->hub_before;
+  hub_mac.tag = "h"; joined.tag = "j";
+  hub_mac.profile = joined.profile = "pa";
+  hub_mac.snoozes = joined.snoozes = o.snoozes;
+  hub_mac.linked = {"pa", "pb"};
+  hub_mac.snap.nodes = {Group("pa", "profile", "root", "Work"), Group("pb", "profile", "root", "Private"), Group("pa_s1", "space", "pa", "Home"), Group("pa_s2", "space", "pa", "Reading"),
+                        Group("pb_s1", "space", "pb", "Mine"), Pin("pb_x", "pb_s1", "https://private.example.com/", "Private page"),
+                        Group("pa_f1", "folder", "pa_s1", "Docs"), Pin("pa_a", "pa_s1", "https://example.com/a", "A"), Pin("pa_b", "pa_f1", "https://example.com/b", "B"),
+                        Pin("pa_fav", "fav:pa", "https://example.com/fav", "Fav")};
+  for (int i = 0; i < 6; ++i) hub_mac.Edit();
+  FirstPublish(&w, &hub_mac);
+  for (int i = 0; i < 4; ++i) PhoneEdits(&w, o.snoozes, i);
+  HubRound(&w, &hub_mac, false);
+
+  w.Join();
+  hub_before = w.HubTree();
+  // The joined Mac's own library.
+  joined.linked = {"pa"};
+  joined.joined = true;
+  if (o.starter) {
+    // The starter Space was bound to the Hub's first Space: it has that id.
+    std::vector<std::pair<std::string, std::string>> spaces;
+    for (const auto& [id, n] : hub_before) if (n.type == "space" && n.parent == "pa") spaces.push_back({n.pos, id});
+    std::sort(spaces.begin(), spaces.end());
+    joined.snap.nodes = {Group("pa", "profile", "root", "Starter Profile"), Group(spaces.front().second, "space", "pa", "Space 1")};
+  } else if (o.own_library) {
+    joined.snap.nodes = {Group("pa", "profile", "root", "My Mac"), Group("pa_s1", "space", "pa", "Same import, other name"), Group("pa_jsp", "space", "pa", "Only here"),
+                         Group("pa_jf", "folder", "pa_jsp", "Only here folder"), Pin("pa_jp", "pa_jf", "https://only-here.example.com/", "Only here pin"),
+                         Pin("pa_a", "pa_s1", "https://example.com/a-moved/", "A, the joined Mac's"),  // an id both have
+                         Pin("pa_jfav", "fav:pa", "https://j-fav.example.com/", "Joined fav")};
+    for (int i = 0; i < 4; ++i) joined.Edit();
+  } else {
+    joined.snap.nodes = hub_mac.snap.nodes;  // the same library on both (a link after an earlier join)
+    joined.snap.nodes.erase(std::remove_if(joined.snap.nodes.begin(), joined.snap.nodes.end(), [&](const PublishNode& n) { return n.id == "pb" || IsBelow(joined.snap, n.id, "pb"); }), joined.snap.nodes.end());
+  }
+  // The first send is not an ordinary send: the record is the link's baseline (the Hub's version wins for what both have, nothing is removed on either side).
+  const PublishSnapshot first = joined.View(&hub_before);
+  const LinkResult seeded = LinkBaseline("", "pa", first, hub_before);
+  Check(seeded.error.empty(), "the baseline is made");
+  joined.record = seeded.record;
+  { const Json linked_now = w.join->LinkProfile("Default", "pa"); Check(Ok(linked_now), "the Profile is linked: " + CanonicalJson(linked_now) + " " + CanonicalJson(w.join->Status())); }
+  sc->was_here = [&] { std::set<std::string> ids; for (const PublishNode& n : joined.snap.nodes) ids.insert(n.id); return ids; }();
+  std::set<std::string>& was_on_hub = sc->was_on_hub;
+  for (const auto& [id, n] : hub_before) if (n.parent != "trash" && id.rfind("pb", 0) != 0) was_on_hub.insert(id);
+
+  // The join itself: apply, then send, until nothing is left.
+  for (int i = 0; i < 6; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  Converged(&w, &hub_mac, &joined, "after linking");
+  // Nothing was removed on either side: everything either had is on both (apart from what the phone or a Space's keeping may have moved: only ids are compared).
+  for (const std::string& id : sc->was_here) Check(Find(&joined.snap, id) && Find(&hub_mac.snap, id), "linking removed " + id + ", which the joined Mac had");
+  for (const std::string& id : was_on_hub) {
+    if (id == "pa" || hub_before.at(id).type == "profile") continue;
+    std::string at = id;
+    bool in_pa = false;
+    for (int step = 0; step < 100 && !in_pa; ++step) { if (at == "pa") in_pa = true; const auto it = hub_before.find(at); if (it == hub_before.end() || it->second.type == "profile") break; at = Strip(it->second.parent); }
+    if (in_pa) Check(Find(&joined.snap, id) != nullptr, "the Hub's " + id + " did not come to the joined Mac");
+  }
+  // The Hub's version of what both had.
+  if (o.own_library) {
+    const PublishNode* shared = Find(&joined.snap, "pa_s1");
+    const auto on_hub = hub_before.find("pa_s1");
+    // (The Hub's own edits before the join may have deleted the shared Space, or its name may be this Mac's own: then there is no Hub name to stand.)
+    if (on_hub != hub_before.end() && on_hub->second.parent == "pa" && shared) Check(shared->name != "Same import, other name" || S(ParseJson(on_hub->second.meta), "name") == "Same import, other name", "the Hub's name for the shared Space stands");
+  }
+  for (const PublishNode& n : joined.snap.nodes) Check(n.id.rfind("pb", 0) != 0, "the joined Mac never gets the Hub Mac's other Profile (" + n.id + ")");
+}
+
+void Run(uint64_t seed, const Options& o) {
+  const bool names_before = g_apply.profile_names;
+  g_apply.profile_names = o.profile_names;
+  g_scenario = std::string("seed ") + std::to_string(seed) + (o.starter ? " starter" : o.own_library ? " own library" : " twin") + (o.snoozes ? " snoozes" : "") + (o.profile_names ? " Profile names" : "");
+  g_rng = seed;
+  auto scene = std::make_unique<Scene>();
+  Begin(o, scene.get());
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  // Random rounds.
+  size_t quiet_rounds = 0;
+  for (int round = 0; round < o.rounds; ++round) {
+    const std::string what = "round " + std::to_string(round);
+    bool edited = false;
+    for (size_t k = Pick(3); k > 0; --k) { hub_mac.Edit(); edited = true; }
+    for (size_t k = Pick(3); k > 0; --k) { joined.Edit(); edited = true; }
+    if (Pick(2)) { PhoneEdits(&w, o.snoozes, round * 3); edited = true; }
+    if (Pick(8) == 0) { joined.snap.nodes.front().name = "Renamed here " + std::to_string(round); }  // a Profile's name stays per Mac
+    // Faults.
+    if (Pick(7) == 0) w.up = false;
+    else if (!w.up && Pick(2)) w.up = true;
+    w.fail_every = Pick(6) == 0 ? 3 + static_cast<int>(Pick(5)) : 0;
+    const bool failing = Pick(6) == 0;
+    // The two Macs run in either order, or one only.
+    const size_t order = Pick(4);
+    if (order != 1) HubRound(&w, &hub_mac, failing && Pick(2));
+    if (order != 0) JoinedRound(&w, &joined, failing);
+    if (order == 2) HubRound(&w, &hub_mac, false);
+    if (Pick(10) == 0) { w.Restart(); }
+    if (Pick(9) == 0) { joined.record = Published::Parse(joined.record).Serialize(); hub_mac.record = Published::Parse(hub_mac.record).Serialize(); }
+    (void)quiet_rounds;
+    (void)edited;
+  }
+  // Settle: the Hub answers, nothing is edited, the three agree.
+  w.up = true;
+  w.fail_every = 0;
+  size_t settled_at = 0;
+  for (size_t i = 0; i < 60; ++i) {
+    const Counts a = HubRound(&w, &hub_mac, false);
+    const Counts b = JoinedRound(&w, &joined, false);
+    if (a.actions + a.ops + b.actions + b.ops == 0) { settled_at = i + 1; break; }
+  }
+  Check(settled_at > 0, "the two Macs settle (nothing left to apply or send)");
+  Converged(&w, &hub_mac, &joined, "at rest");
+  Check(w.refused == 0, "nothing the joined Mac sent was refused (" + std::to_string(w.refused) + ")");
+  for (const PublishNode& n : joined.snap.nodes) Check(n.id.rfind("pb", 0) != 0, "the joined Mac never has the Hub Mac's other Profile (" + n.id + ")");
+
+  // No echo: one side changes things, the other only applies them, and neither sends anything back.
+  for (int turn = 0; turn < 12 && !g_failures; ++turn) {
+    const bool by_joined = turn % 2 == 0;
+    Mac& editor = by_joined ? joined : hub_mac;
+    if (turn % 4 == 2) {
+      PhoneEdits(&w, o.snoozes, 900 + turn);
+    } else {
+      for (int k = 0; k < 3; ++k) editor.Edit();
+    }
+    Counts first_mover, second_mover;
+    if (by_joined) { first_mover = JoinedRound(&w, &joined, false); second_mover = HubRound(&w, &hub_mac, false); }
+    else { first_mover = HubRound(&w, &hub_mac, false); second_mover = JoinedRound(&w, &joined, false); }
+    const bool phone_turn = turn % 4 == 2;
+    if (!phone_turn) {
+      (void)first_mover;
+      Check(second_mover.ops == 0 || joined.kept + hub_mac.kept > 0, g_scenario + " turn " + std::to_string(turn) + ": the Mac that only applied sends nothing back (" + std::to_string(second_mover.ops) + " ops)");
+    }
+    // And the next round of each finds nothing to do.
+    const Counts again_h = HubRound(&w, &hub_mac, false), again_j = JoinedRound(&w, &joined, false);
+    if (!phone_turn) Check(again_h.ops + again_j.ops == 0 || joined.kept + hub_mac.kept > 0, "turn " + std::to_string(turn) + ": nothing more is sent (" + std::to_string(again_h.ops) + ", " + std::to_string(again_j.ops) + ")");
+    Converged(&w, &hub_mac, &joined, "echo turn " + std::to_string(turn));
+  }
+  Check(w.refused == 0, "still nothing refused");
+  if (g_failures) {
+    std::fprintf(stderr, "(%s: hub mac %zu nodes, joined %zu nodes)\n", g_scenario.c_str(), hub_mac.snap.nodes.size(), joined.snap.nodes.size());
+  }
+  g_apply.profile_names = names_before;
+}
+
+
+// ---- Phase B scenarios: deleting a Profile, and a mass removal ----
+
+void Settle(Scene* sc, const std::string& what) {
+  sc->w.up = true;
+  sc->w.fail_every = 0;
+  size_t settled_at = 0;
+  for (size_t i = 0; i < 60; ++i) {
+    const Counts a = HubRound(&sc->w, &sc->hub_mac, false);
+    const Counts b = JoinedRound(&sc->w, &sc->joined, false);
+    if (a.actions + a.ops + b.actions + b.ops == 0) { settled_at = i + 1; break; }
+  }
+  Check(settled_at > 0, what + ": the two Macs settle");
+}
+std::set<std::string> LiveUnder(World* w, const std::string& profile) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  std::set<std::string> live;
+  std::vector<std::string> stack = {profile};
+  while (!stack.empty()) {
+    const std::string key = stack.back();
+    stack.pop_back();
+    for (const auto& [id, n] : hub) {
+      if (n.parent != key && n.parent != "fav:" + key) continue;
+      if (live.insert(id).second) stack.push_back(id);
+    }
+  }
+  if (hub.count(profile) && hub.at(profile).parent == "root") live.insert(profile);
+  return live;
+}
+void Pages(Mac* m, const std::string& space, int count, const std::string& tag) {
+  for (int i = 0; i < count; ++i) m->snap.nodes.push_back(Pin(m->NewId(("bulk" + tag).c_str()), space, "https://bulk-" + tag + std::to_string(i) + ".example.com/", "Bulk " + tag + std::to_string(i)));
+}
+
+// A Profile made with "Add Profile" on the Hub Mac, with a page pinned in it, and then Added on the joined Mac (real two-Mac run, 2026-12-06: the page never arrived, the joined Mac's page never
+// reached the Hub, and Settings said "Up to date"). `made_up`: the Hub Mac's Profile has no Space of its own (what the build of that day made), so the Hub's first Space is the Space the Hub Mac
+// made up, "home-pn"; otherwise the Profile has its first Space as every Profile now has (a window opened for it gives it one). `then_real`: the Hub Mac then gets its first real Space (the
+// update, and its window for the Profile): the made-up Home goes, and the pages move.
+void AddedProfile(bool made_up, bool then_real) {
+  g_scenario = std::string("an added Profile") + (made_up ? ", the Hub Mac had no Space" : ", the Hub Mac has its first Space") + (then_real ? ", and then makes it" : "");
+  g_rng = 0x9e3779b97f4a7c15ull;
+  auto scene = std::make_unique<Scene>();
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  hub_mac.tag = "h"; joined.tag = "j";
+  hub_mac.profile = joined.profile = "pn";
+  hub_mac.linked = {"pn"};
+  const std::string first = made_up ? "home-pn" : "pn_u1";
+  hub_mac.snap.nodes = {Group("pn", "profile", "root", "Added Fresh"), Group(first, "space", "pn", "Home"), Pin("pn_x", first, "https://example.org/?fresh=hub", "Example Domain")};
+  if (made_up) hub_mac.snap.made_up_spaces = {"home-pn"};
+  HubRound(&w, &hub_mac, false);
+  Check(w.HubTree().count("pn_x") && w.HubTree().at("pn_x").parent == first, "the Hub has the page in the Hub Mac's first Space");
+  w.Join();
+  const std::map<std::string, HubNode> hub = w.HubTree();
+
+  // "Add": a new Profile whose starter Space is the Hub Profile's first Space (the same node: its id is the Hub's), linked before anything is sent.
+  joined.linked = {"pn"};
+  joined.joined = true;
+  joined.snap.nodes = {Group("pn", "profile", "root", "Added Fresh"), Group(first, "space", "pn", "Home")};
+  const LinkResult seeded = LinkBaseline("", "pn", joined.View(&hub), hub);
+  Check(seeded.error.empty(), "the baseline is made");
+  joined.record = seeded.record;
+  Check(Ok(w.join->LinkProfile("Profile 2", "pn")), "the Profile is linked");
+  for (int i = 0; i < 6; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  const auto spaces_of = [](const PublishSnapshot& snap, const std::string& profile) {
+    size_t n = 0;
+    for (const PublishNode& node : snap.nodes) n += node.type == "space" && node.parent == profile;
+    return n;
+  };
+  const auto live_spaces_on_hub = [&] {
+    size_t n = 0;
+    for (const auto& [id, node] : w.HubTree()) n += node.type == "space" && node.parent == "pn";
+    return n;
+  };
+
+  // The Hub's page arrives in the joined Mac's copy, in its one Space.
+  const PublishNode* arrived = Find(&joined.snap, "pn_x");
+  Check(arrived && arrived->parent == first, "the Hub's page arrived in the joined Mac's Space");
+  Check(spaces_of(joined.snap, "pn") == 1 && live_spaces_on_hub() == 1, "no extra Space on the joined Mac or on the Hub");
+  Check(spaces_of(hub_mac.snap, "pn") == 1, "and none on the Hub Mac");
+
+  // A page made in the joined Mac's copy reaches the Hub.
+  joined.snap.nodes.push_back(Pin("pn_mine", first, "https://example.org/?fresh=mac", "Made on the joined Mac"));
+  for (int i = 0; i < 6; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  Check(w.HubTree().count("pn_mine") && w.HubTree().at("pn_mine").parent == first, "the page made on the joined Mac reached the Hub, in the Hub's first Space");
+  Check(w.refused == 0, "nothing was refused");
+  if (!made_up) {
+    Check(Find(&hub_mac.snap, "pn_mine") != nullptr, "and the Hub Mac has it");
+    Converged(&w, &hub_mac, &joined, "an added Profile");
+  } else if (!then_real) {
+    // A Hub Mac that still has no Space of its own cannot put the page anywhere: the plan says so (it is what Settings now says), and nothing else is wrong.
+    const std::map<std::string, HubNode> nodes = HubNodesOfAnswer(w.hub->CallText("tree", "{}"));
+    const ApplyPlan plan = PlanApply(hub_mac.View(nullptr), Published::Parse(hub_mac.record), nodes, g_apply);
+    bool says_so = false;
+    for (const ApplySkip& skip : plan.skipped) {
+      const auto node = nodes.find(skip.id);
+      says_so = says_so || (skip.id == "pn_mine" && node != nodes.end() && node->second.type == "pin" && skip.reason == "NO_PARENT");
+    }
+    Check(says_so, "the Hub Mac says what it could not place (the page, NO_PARENT: what Settings now shows)");
+  }
+  if (made_up && then_real) {
+    // The Hub Mac gets its first real Space: the made-up Home goes and its pages move into it.
+    hub_mac.snap.made_up_spaces.clear();
+    hub_mac.snap.nodes.erase(std::remove_if(hub_mac.snap.nodes.begin(), hub_mac.snap.nodes.end(), [](const PublishNode& n) { return n.id == "home-pn"; }), hub_mac.snap.nodes.end());
+    hub_mac.snap.nodes.insert(hub_mac.snap.nodes.begin() + 1, Group("pn_u1", "space", "pn", "Home"));
+    for (PublishNode& n : hub_mac.snap.nodes) if (n.parent == "home-pn") n.parent = "pn_u1";
+    for (int i = 0; i < 8; ++i) { HubRound(&w, &hub_mac, false); JoinedRound(&w, &joined, false); }
+    Settle(scene.get(), "after the Hub Mac made its first Space");
+    // The Hub Mac stops claiming its made-up Home, and nothing trashes it: the joined Mac's page is in it, so it is a Space like any other (the joined Mac's own Space is bound to it, the Hub Mac makes it), and the
+    // Hub's page is in the Hub Mac's first Space on both.
+    Check(live_spaces_on_hub() == 2, "the Hub has the Hub Mac's first Space and the Home the joined Mac's page is in");
+    Check(spaces_of(hub_mac.snap, "pn") == 2 && spaces_of(joined.snap, "pn") == 2, "and each Mac has both");
+    const PublishNode* page = Find(&joined.snap, "pn_x");
+    Check(page && Find(&hub_mac.snap, "pn_x") && page->parent == "pn_u1", "the Hub's page is in the Hub Mac's first Space on both Macs");
+    Check(Find(&joined.snap, "home-pn") != nullptr && Find(&joined.snap, "pn_mine") && Find(&joined.snap, "pn_mine")->parent == "home-pn" && Find(&hub_mac.snap, "pn_mine") && Find(&hub_mac.snap, "pn_mine")->parent == "home-pn",
+          "the page the joined Mac made stays in its Space, which the Hub Mac has too");
+    Converged(&w, &hub_mac, &joined, "after the Hub Mac made its first Space");
+    Check(w.refused == 0, "still nothing refused");
+  }
+  // A page made on the Hub Mac in its own Space reaches the joined Mac (when it has a Space of its own).
+  if (!made_up || then_real) {
+    const std::string home = then_real ? "pn_u1" : first;
+    hub_mac.snap.nodes.push_back(Pin("pn_hub2", home, "https://example.org/?fresh=hub2", "Second on the Hub Mac"));
+    for (int i = 0; i < 6; ++i) { HubRound(&w, &hub_mac, false); JoinedRound(&w, &joined, false); }
+    Check(Find(&joined.snap, "pn_hub2") != nullptr, "a page pinned later on the Hub Mac reaches the joined Mac");
+    Settle(scene.get(), "at the end");
+    Converged(&w, &hub_mac, &joined, "at the end");
+  }
+}
+
+
+// A drag in the footer changes the order of a Profile's Spaces and nothing else (issue: reorder Spaces). The other computer takes the order and neither sends it back. What is sent is the
+// fewest moves that give the order, so a change moves the Spaces the publisher says it moved: after a swap of two neighbours that may be the one that was not dragged. When both computers
+// reorder before either has synced, each Space that one of them moved takes the place its last mover (the last to reach the Hub) gave it.
+std::vector<std::string> SpacesOf(const Mac& m) {
+  std::vector<std::string> out;
+  for (size_t i : m.Kids(m.profile)) out.push_back(m.snap.nodes[i].id);
+  return out;
+}
+void MoveSpaceOf(Mac* m, const std::string& id, size_t place) {
+  const std::vector<std::string> ids = SpacesOf(*m);
+  const std::vector<size_t> slots = m->Kids(m->profile);
+  std::vector<PublishNode> spaces;
+  for (size_t i : slots) spaces.push_back(m->snap.nodes[i]);
+  const auto from = std::find(ids.begin(), ids.end(), id) - ids.begin();
+  const PublishNode moved = spaces[static_cast<size_t>(from)];
+  spaces.erase(spaces.begin() + from);
+  spaces.insert(spaces.begin() + static_cast<long>(place), moved);
+  for (size_t k = 0; k < slots.size(); ++k) m->snap.nodes[slots[k]] = spaces[k];
+}
+// Two computers with one Profile "pa" that has the Spaces `names` (each "pa_<name>") and a pin in the first, linked and settled.
+std::unique_ptr<Scene> SpaceScene(const std::vector<std::string>& names) {
+  g_rng = 0x2545f4914f6cdd1dull;
+  auto scene = std::make_unique<Scene>();
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  hub_mac.tag = "h"; joined.tag = "j";
+  hub_mac.profile = joined.profile = "pa";
+  hub_mac.linked = {"pa"};
+  hub_mac.snap.nodes = {Group("pa", "profile", "root", "Work")};
+  for (const std::string& name : names) hub_mac.snap.nodes.push_back(Group("pa_" + name, "space", "pa", name));
+  hub_mac.snap.nodes.push_back(Pin("pa_p", "pa_" + names.front(), "https://example.com/p", "P"));
+  FirstPublish(&w, &hub_mac);
+  w.Join();
+  joined.linked = {"pa"};
+  joined.joined = true;
+  joined.snap.nodes = hub_mac.snap.nodes;
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  const LinkResult seeded = LinkBaseline("", "pa", joined.View(&hub), hub);
+  Check(seeded.error.empty(), "the baseline is made");
+  joined.record = seeded.record;
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "the Profile is linked");
+  Settle(scene.get(), "linked");
+  return scene;
+}
+void SpaceOrder() {
+  g_scenario = "the order of Spaces";
+  auto scene = SpaceScene({"a", "b", "c", "d"});
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  using Order = std::vector<std::string>;
+  const auto both = [&](const Order& order, const std::string& what) {
+    Check(SpacesOf(hub_mac) == order, what + ": the Hub's computer has the order");
+    Check(SpacesOf(joined) == order, what + ": the joined computer has the order");
+    Converged(&w, &hub_mac, &joined, what);
+  };
+
+  MoveSpaceOf(&hub_mac, "pa_c", 0);
+  Check(HubRound(&w, &hub_mac, false).ops == 1, "a reorder on the Hub's computer is one change");
+  const Counts took = JoinedRound(&w, &joined, false);
+  Check(took.actions == 1 && took.ops == 0, "the joined computer makes it and sends nothing back");
+  Settle(scene.get(), "after the Hub's computer reorders");
+  both({"pa_c", "pa_a", "pa_b", "pa_d"}, "from the Hub's computer");
+
+  MoveSpaceOf(&joined, "pa_d", 1);
+  Check(JoinedRound(&w, &joined, false).ops == 1, "a reorder on the joined computer is one change");
+  const Counts got = HubRound(&w, &hub_mac, false);
+  Check(got.actions == 1 && got.ops == 0, "the Hub's computer makes it and sends nothing back");
+  Settle(scene.get(), "after the joined computer reorders");
+  both({"pa_c", "pa_d", "pa_a", "pa_b"}, "from the joined computer");
+
+  // Both before either has synced, different Spaces: both moves stand.
+  MoveSpaceOf(&hub_mac, "pa_b", 0);   // B C D A
+  MoveSpaceOf(&joined, "pa_c", 3);    // D A B C
+  HubRound(&w, &hub_mac, false);
+  JoinedRound(&w, &joined, false);
+  Settle(scene.get(), "after both reorder");
+  both({"pa_b", "pa_d", "pa_a", "pa_c"}, "different Spaces");
+
+  // Both move the same Space: the one that reaches the Hub last stands.
+  MoveSpaceOf(&hub_mac, "pa_c", 0);   // C B D A
+  MoveSpaceOf(&joined, "pa_c", 2);    // B D C A
+  HubRound(&w, &hub_mac, false);
+  JoinedRound(&w, &joined, false);
+  Settle(scene.get(), "after both move one Space");
+  both({"pa_b", "pa_d", "pa_c", "pa_a"}, "the same Space, the joined computer last");
+  MoveSpaceOf(&hub_mac, "pa_a", 0);
+  MoveSpaceOf(&joined, "pa_a", 1);
+  JoinedRound(&w, &joined, false);
+  HubRound(&w, &hub_mac, false);
+  Settle(scene.get(), "after both move one Space the other way round");
+  both({"pa_a", "pa_b", "pa_d", "pa_c"}, "the same Space, the Hub's computer last");
+  Check(w.refused == 0, "nothing was refused");
+}
+
+// Both computers drag the same Space: one to the end, the other one place to the right. The second is a swap of two neighbours, sent as a move of the Space that was not dragged, so the
+// two changes moved different Spaces and both stand, whichever reaches the Hub last.
+void SpaceOrderAdjacentSwap(bool swap_last) {
+  g_scenario = swap_last ? "a swap of two Spaces, sent last" : "a swap of two Spaces, sent first";
+  auto scene = SpaceScene({"a", "b", "c", "d"});
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  MoveSpaceOf(&hub_mac, "pa_a", 3);  // B C D A
+  MoveSpaceOf(&joined, "pa_a", 1);   // B A C D
+  const std::map<std::string, HubNode> before = w.HubTree();
+  if (swap_last) {
+    HubRound(&w, &hub_mac, false);
+    JoinedRound(&w, &joined, false);
+  } else {
+    Check(JoinedRound(&w, &joined, false).ops == 1, "the swap is one move");
+    const std::map<std::string, HubNode> after = w.HubTree();
+    Check(after.at("pa_b").pos != before.at("pa_b").pos && after.at("pa_a").pos == before.at("pa_a").pos, "the swap is sent as a move of B, not of the Space that was dragged");
+    HubRound(&w, &hub_mac, false);
+  }
+  Settle(scene.get(), "after the swap and the move");
+  const std::vector<std::string> expected = {"pa_b", "pa_c", "pa_d", "pa_a"};
+  Check(SpacesOf(hub_mac) == expected && SpacesOf(joined) == expected, "A is where it was dragged to the end, and B before it");
+  Converged(&w, &hub_mac, &joined, "after the swap and the move");
+  Check(w.refused == 0, "nothing was refused");
+}
+
+// One pull brings a new order and a deleted Space: the pages of the deleted one go where they went on the computer that did it, under the Space that is first once the pull is done.
+void SpaceOrderWithDeletion(bool from_hub_mac, bool a_new_space_first) {
+  g_scenario = std::string("a new order and a deleted Space in one pull, from the ") + (from_hub_mac ? "Hub's computer" : "joined computer") + (a_new_space_first ? ", a new Space first" : "");
+  auto scene = SpaceScene({"a", "b", "c"});
+  World& w = scene->w;
+  Mac& sender = from_hub_mac ? scene->hub_mac : scene->joined;
+  Mac& receiver = from_hub_mac ? scene->joined : scene->hub_mac;
+  const std::string first = a_new_space_first ? "pa_e" : "pa_c";
+  receiver.archive = {{"a closed page of B", "pa_b"}, {"a closed page of A", "pa_a"}};
+  if (a_new_space_first) sender.snap.nodes.push_back(Group("pa_e", "space", "pa", "E"));
+  MoveSpaceOf(&sender, first, 0);
+  sender.snap.nodes.erase(std::find_if(sender.snap.nodes.begin(), sender.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_b"; }));
+  const std::vector<std::string> expected = SpacesOf(sender);
+  if (from_hub_mac) {
+    HubRound(&w, &sender, false);
+    JoinedRound(&w, &receiver, false);
+  } else {
+    JoinedRound(&w, &sender, false);
+    HubRound(&w, &receiver, false);
+  }
+  Check(SpacesOf(receiver) == expected && expected.front() == first, "the order is taken and B is gone");
+  Check(receiver.archive.at("a closed page of B") == first, "B's page is kept under the first Space of the new order: " + receiver.archive.at("a closed page of B"));
+  Check(receiver.archive.at("a closed page of A") == "pa_a", "another Space's page stays where it is");
+  Settle(scene.get(), "after the order and the deletion");
+  Converged(&w, &scene->hub_mac, &scene->joined, "after the order and the deletion");
+}
+
+// A plain removal, no new order: the pages go where Delete Space puts them on the computer that gets the pull, its own first Space, even one it has not finished making and so never told of.
+// With a new order that Space goes after the others, and the pages go to the first of the order.
+void SpaceDeletionBehindADraft(bool from_hub_mac, bool reordered) {
+  g_scenario = std::string("a deleted Space where an unfinished one is first, from the ") + (from_hub_mac ? "Hub's computer" : "joined computer") + (reordered ? ", with a new order" : "");
+  auto scene = SpaceScene({"a", "b", "c"});
+  World& w = scene->w;
+  Mac& sender = from_hub_mac ? scene->hub_mac : scene->joined;
+  Mac& receiver = from_hub_mac ? scene->joined : scene->hub_mac;
+  receiver.draft_first = "pa_draft";
+  receiver.archive = {{"a closed page of B", "pa_b"}};
+  if (reordered) MoveSpaceOf(&sender, "pa_c", 0);
+  sender.snap.nodes.erase(std::find_if(sender.snap.nodes.begin(), sender.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_b"; }));
+  if (from_hub_mac) {
+    HubRound(&w, &sender, false);
+    JoinedRound(&w, &receiver, false);
+  } else {
+    JoinedRound(&w, &sender, false);
+    HubRound(&w, &receiver, false);
+  }
+  Check(SpacesOf(receiver) == SpacesOf(sender), "B is gone and the order is the sender's");
+  const std::string expected = reordered ? "pa_c" : "pa_draft";
+  Check(receiver.archive.at("a closed page of B") == expected, "B's page is kept under " + expected + ": " + receiver.archive.at("a closed page of B"));
+}
+
+// A Profile's last Space deleted on one computer (real run, 2026-12-14: a MacBook deleted it and the Mac mini, the Hub, got a new empty "Home" in the Profile). The computer that deleted it is left with the
+// Profile and no Space, which the collector publishes as the Profile alone. No computer makes a Space of it, in either direction; the other computer deletes its copy too, its pages in the Archive, and is left with the Profile and no Space (an older build's Home on the Hub keeps it from doing so).
+void LastSpaceDeleted(bool on_hub_mac, bool older_build) {
+  g_scenario = std::string("a Profile's last Space deleted on the ") + (on_hub_mac ? "Hub's computer" : "joined computer") + (older_build ? ", by a build that still made up a Home" : "");
+  auto scene = SpaceScene({"a"});
+  World& w = scene->w;
+  Mac& deleter = on_hub_mac ? scene->hub_mac : scene->joined;
+  Mac& other = on_hub_mac ? scene->joined : scene->hub_mac;
+  const auto spaces_of = [](const Mac& m) {
+    size_t n = 0;
+    for (const PublishNode& node : m.snap.nodes) n += node.type == "space" && node.parent == m.profile && !m.snap.made_up_spaces.count(node.id);
+    return n;
+  };
+  Check(spaces_of(deleter) == 1 && spaces_of(other) == 1, "both computers have the Profile's one Space");
+  other.archive = {{"a closed page", "pa_a"}};
+  {  // an open page this computer never sent (its tabs are not shared): it is archived with the rest, not lost and not a reason to keep the Space
+    PublishNode today;
+    today.id = "pa_today"; today.type = "tab"; today.parent = "today:pa_a"; today.url = "https://example.com/open"; today.title = "Open";
+    other.snap.nodes.push_back(today);
+  }
+  // Delete Space as the Profile's last: the Space and its pin leave the registry (the pin is in the Archive), the Profile is kept, and the Space is named (kProfileTrashedSpacePref).
+  deleter.snap.nodes.erase(std::remove_if(deleter.snap.nodes.begin(), deleter.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_a" || n.id == "pa_p"; }), deleter.snap.nodes.end());
+  deleter.snap.removed_spaces = {{"pa_a", "pa"}};
+  if (older_build) {  // what the collector used to list for a Profile with no Space: a Home that holds nothing
+    deleter.snap.nodes.insert(deleter.snap.nodes.begin() + 1, Group("home-pa", "space", "pa", "Home"));
+    deleter.snap.made_up_spaces = {"home-pa"};
+  }
+  for (int i = 0; i < 4; ++i) {
+    if (on_hub_mac) { HubRound(&w, &deleter, false); JoinedRound(&w, &other, false); }
+    else { JoinedRound(&w, &deleter, false); HubRound(&w, &other, false); }
+  }
+  Settle(scene.get(), "after the last Space was deleted");
+  const auto made_one = [&](const Mac& m) {
+    for (const PublishNode& node : m.snap.nodes) if (node.type == "space" && node.id != "pa_a" && !m.snap.made_up_spaces.count(node.id)) return true;
+    return false;
+  };
+  Check(!made_one(deleter) && !made_one(other), "no computer has a Space it did not have");
+  Check(spaces_of(deleter) == 0 && Find(&deleter.snap, "pa") != nullptr, "the computer that deleted the Space still has the Profile, with no Space");
+  // The deletion reaches the other computer, with or without an older build's Home on the Hub (a pristine Home is not a Space that is live, and nobody makes it one): its copy goes through Delete Space, its pages
+  // into the Archive (the model of it: the simulated Archive below is written by this test's Delete Space, not by the browser's own), and the Profile is left with no Space.
+  Check(spaces_of(other) == 0 && Find(&other.snap, "pa_a") == nullptr && Find(&other.snap, "pa_p") == nullptr && Find(&other.snap, "pa") != nullptr, "the other computer deletes its copy too and is left with the Profile and no Space");
+  Check(other.archive.count("a closed page") && other.archive.at("a closed page") == "pa_a", "its page is in the Archive, under the Space that went");
+  Check(other.archive.count("pin:pa_p") && other.archive.at("pin:pa_p") == "pa_a", "and so is the pin the Space held live");
+  Check(other.archive.count("tab:pa_today") && other.archive.at("tab:pa_today") == "pa_a" && Find(&other.snap, "pa_today") == nullptr, "and so is the open page that was never sent");
+  size_t hub_spaces = 0;
+  bool hub_home = false;
+  for (const auto& [id, node] : w.HubTree()) {
+    hub_spaces += node.type == "space" && node.parent == "pa";
+    hub_home = hub_home || id.rfind("home-", 0) == 0;
+  }
+  Check((older_build || !hub_home) && hub_spaces <= (older_build ? 1u : 0u), older_build ? "the Hub has at most the Home the older build made up: the deleted Space is gone from it" : "the Hub has no Space in the emptied Profile and no Home made up for it");
+  Check(w.refused == 0, "nothing was refused");
+  // Left alone, it stays so: more rounds change nothing on either side.
+  for (int i = 0; i < 4; ++i) {
+    HubRound(&w, &scene->hub_mac, false);
+    JoinedRound(&w, &scene->joined, false);
+  }
+  Check(spaces_of(deleter) == 0 && spaces_of(other) == 0 && !made_one(deleter) && !made_one(other) && Find(&deleter.snap, "pa_a") == nullptr && Find(&other.snap, "pa_a") == nullptr, "and the deleted Space does not come back, nor a Home, on either computer, round after round");
+}
+
+// After a restart (the Mac's own state, as it keeps it: the Profile with no Space and its Archive), the Archive still has the page, nothing is made and nothing is sent: the page can be restored into a Space
+// the person makes next. (The Archive is the browser's own; a restart is modelled as a Mac made from what the first one keeps.)
+void LastSpaceDeletedThenRestart() {
+  g_scenario = "a Profile's last Space deleted on the Hub's computer, and the joined computer restarts";
+  auto scene = SpaceScene({"a"});
+  World& w = scene->w;
+  Mac& deleter = scene->hub_mac;
+  Mac& other = scene->joined;
+  deleter.snap.nodes.erase(std::remove_if(deleter.snap.nodes.begin(), deleter.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_a" || n.id == "pa_p"; }), deleter.snap.nodes.end());
+  deleter.snap.removed_spaces = {{"pa_a", "pa"}};
+  for (int i = 0; i < 4; ++i) { HubRound(&w, &deleter, false); JoinedRound(&w, &other, false); }
+  Settle(scene.get(), "after the last Space was deleted");
+  Check(Find(&other.snap, "pa_a") == nullptr && other.archive.count("pin:pa_p") == 1, "the joined computer deleted the Space and archived its pin");
+  const Mac before = other;
+  for (int i = 0; i < 4; ++i) { HubRound(&w, &deleter, false); JoinedRound(&w, &other, false); }
+  Check(other.archive == before.archive && other.snap.nodes.size() == before.snap.nodes.size() && other.record == before.record, "a restart changes nothing: the Archive keeps the page, no Space is made, nothing is sent");
+  // The person makes a Space and restores the page into it: it is theirs, goes up as a new Space and pin, and the Profile has a Space again on both computers.
+  other.snap.nodes.push_back(Group("j_new", "space", "pa", "Back"));
+  other.snap.nodes.push_back(Pin("j_p", "j_new", "https://example.com/p", "P"));
+  other.archive.erase("pin:pa_p");
+  other.snap.removed_spaces.clear();
+  Settle(scene.get(), "after the page was restored");
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  Check(hub.count("j_new") && hub.at("j_new").parent == "pa" && hub.count("j_p") && hub.at("j_p").parent == "j_new", "the restored page reaches the Hub in the Space the person made");
+  Check(Find(&deleter.snap, "j_new") == nullptr, "(the computer that has no Space makes none of it: it takes the Profile's next Space when the person makes one there)");
+}
+
+// No other Profile on this computer has a Space for the window to move to, so Delete Space refuses a Profile's last Space here (as it does when the person asks). Sync asks every round and is refused every round:
+// nothing is changed, nothing is sent, nothing is made, and nothing grows (no note, no second try within a round).
+void LastSpaceDeletedNoHandoff() {
+  g_scenario = "a Profile's last Space deleted elsewhere, and no other Profile here to take the window";
+  auto scene = SpaceScene({"a"});
+  World& w = scene->w;
+  Mac& deleter = scene->hub_mac;
+  Mac& other = scene->joined;
+  other.cannot_delete_last = true;
+  deleter.snap.nodes.erase(std::remove_if(deleter.snap.nodes.begin(), deleter.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_a" || n.id == "pa_p"; }), deleter.snap.nodes.end());
+  deleter.snap.removed_spaces = {{"pa_a", "pa"}};
+  HubRound(&w, &deleter, false);
+  const std::vector<PublishNode> kept = other.snap.nodes;
+  for (int round = 0; round < 6; ++round) {
+    const Counts c = JoinedRound(&w, &other, false);
+    Check(c.ops == 0 && c.actions <= 3, "each round makes no change and sends nothing: " + std::to_string(c.actions) + " action(s) tried");
+    Check(other.snap.nodes.size() == kept.size() && Find(&other.snap, "pa_a") != nullptr && Find(&other.snap, "pa_p") != nullptr && other.archive.empty(), "its Space, its pin and its Archive are as they were");
+    HubRound(&w, &deleter, false);
+  }
+  size_t spaces = 0;
+  for (const PublishNode& n : deleter.snap.nodes) spaces += n.type == "space";
+  Check(spaces == 0 && w.refused == 0, "the computer that deleted it still has none, and nothing was refused by the Hub");
+  // Once the window can move (another Profile has a Space), the next round does it.
+  other.cannot_delete_last = false;
+  Settle(scene.get(), "once the window can move");
+  Check(Find(&other.snap, "pa_a") == nullptr && other.archive.count("pin:pa_p") == 1, "and then the Space goes, with its pin in the Archive");
+}
+
+// Deleting a Profile on a joined Mac affects that Mac only (B2): the record forgets it, the link goes, nothing is trashed on the Hub, and adding it again brings the Hub's library back.
+void ProfileDeletedOnJoinedMac(uint64_t seed) {
+  Options o;
+  o.starter = true;
+  g_scenario = "profile deleted on the joined Mac, seed " + std::to_string(seed);
+  g_rng = seed;
+  auto scene = std::make_unique<Scene>();
+  Begin(o, scene.get());
+  Settle(scene.get(), "before");
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  for (int i = 0; i < 6; ++i) { joined.Edit(); hub_mac.Edit(); }
+  Settle(scene.get(), "with edits");
+  const std::set<std::string> hub_live_before = LiveUnder(&w, "pa");
+  Check(hub_live_before.size() > 5, "the Hub has a library to lose");
+  // The person deletes the Profile here. What waits to be sent is sent first (a Profile cannot be let go of with commands in the outbox); then the record forgets it and the link goes.
+  JoinedRound(&w, &joined, false);
+  const std::vector<DesktopReplica::Link> links_before = w.join->LinkedProfiles();
+  Check(links_before.size() == 1, "one link");
+  joined.snap.nodes.clear();
+  joined.linked.clear();
+  const ReleaseResult released = ReleaseProfile(joined.record, "pa");
+  Check(released.error.empty() && released.changed, "the record lets go of the Profile");
+  joined.record = released.record;
+  Check(Ok(w.join->UnlinkProfile("Default")), "the link is undone");
+  Check(Published::Parse(joined.record).entries.empty(), "the record holds nothing of it");
+  // Rounds go on, on both Macs: nothing is trashed, nothing of the Hub Mac changes.
+  const PublishSnapshot hub_before = hub_mac.snap;
+  for (int i = 0; i < 4; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  Check(LiveUnder(&w, "pa") == hub_live_before, "the Hub still holds all of the Profile");
+  Check(w.refused == 0, "nothing was refused");
+  Check(hub_mac.snap.nodes.size() == hub_before.nodes.size(), "the Hub Mac still has everything");
+  // Add it again: a new starter Profile linked to the Hub's, bound to the Hub's first Space; the library comes back.
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  std::vector<std::pair<std::string, std::string>> spaces;
+  for (const auto& [id, n] : hub) if (n.type == "space" && n.parent == "pa") spaces.push_back({n.pos, id});
+  std::sort(spaces.begin(), spaces.end());
+  joined.snap.nodes = {Group("pa", "profile", "root", "Starter Profile"), Group(spaces.front().second, "space", "pa", "Space 1")};
+  joined.linked = {"pa"};
+  const LinkResult seeded = LinkBaseline("", "pa", joined.View(&hub), hub);
+  joined.record = seeded.record;
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "linked again");
+  for (int i = 0; i < 6; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  Settle(scene.get(), "after adding it again");
+  Converged(&w, &hub_mac, &joined, "after adding the Profile again");
+  Check(LiveUnder(&w, "pa").size() >= hub_live_before.size() - 2, "nothing of the Hub's was lost");
+  Check(w.refused == 0, "still nothing refused");
+}
+
+// The Hub's Profile is deleted: the joined Mac lets go of its copy and keeps everything in it.
+void ProfileDeletedOnHub(uint64_t seed) {
+  Options o;
+  o.own_library = true;
+  g_scenario = "profile deleted on the Hub, seed " + std::to_string(seed);
+  g_rng = seed;
+  auto scene = std::make_unique<Scene>();
+  Begin(o, scene.get());
+  Settle(scene.get(), "before");
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  const PublishSnapshot joined_before = joined.snap;
+  // The Hub Mac deletes the Profile: the publisher puts it in the Trash.
+  const std::string hub_profile = hub_mac.profile;
+  hub_mac.snap.nodes.erase(std::remove_if(hub_mac.snap.nodes.begin(), hub_mac.snap.nodes.end(), [&](const PublishNode& n) { return n.id == hub_profile || IsBelow(joined_before, n.id, hub_profile) || n.id.rfind("pa_", 0) == 0; }), hub_mac.snap.nodes.end());
+  HubRound(&w, &hub_mac, false);  // the snapshot speaks for the Profile and no longer has it: it goes to the Trash
+  Check(!LiveUnder(&w, "pa").count("pa"), "the Hub's Profile is in the Trash");
+  PullAll(&w);
+  const std::map<std::string, HubNode> hub = HubNodesOfAnswer(w.join->CallText("tree", "{}"));
+  Check(ProfilesGoneFromHub({"pa"}, hub) == std::set<std::string>{"pa"}, "the joined Mac sees that its Profile is gone from the Hub");
+  Check(ProfilesGoneFromHub({"pa"}, {}).empty(), "a tree that could not be read says nothing is gone");
+  Check(ProfilesGoneFromHub({"pa", "pb"}, hub) == std::set<std::string>{"pa"}, "another live Profile is not gone");
+  // Without letting go, a plain round would remove pages here: that is why the joined Mac lets go before it plans.
+  const ApplyPlan unsafe = PlanApply(joined.View(&hub), Published::Parse(joined.record), hub, g_apply);
+  const bool removes = std::any_of(unsafe.actions.begin(), unsafe.actions.end(), [](const ApplyAction& a) { return a.kind == ApplyAction::Kind::kRemove; });
+  Check(removes || unsafe.actions.empty(), "(a plain round on a trashed Profile is what the release prevents)");
+  joined.record = ReleaseProfile(joined.record, "pa").record;
+  Check(Ok(w.join->UnlinkProfile("Default")), "the link is undone");
+  joined.linked.clear();
+  for (int i = 0; i < 4; ++i) { JoinedRound(&w, &joined, false); HubRound(&w, &hub_mac, false); }
+  Check(joined.snap.nodes.size() == joined_before.nodes.size(), "the joined Mac keeps everything in its Profile (" + std::to_string(joined.snap.nodes.size()) + " of " + std::to_string(joined_before.nodes.size()) + ")");
+  Check(w.refused == 0, "nothing refused");
+  size_t hub_ops = 0;
+  for (int i = 0; i < 2; ++i) hub_ops += JoinedRound(&w, &joined, false).ops;
+  Check(hub_ops == 0, "the joined Mac sends nothing for a Profile it no longer syncs");
+}
+
+// A send that would trash most of a Profile waits, on either Mac; "keep" brings the pages back from the Hub, "remove" sends the Trash (and the other Mac then holds it too).
+void MassRemoval(uint64_t seed, bool joined_side, bool keep) {
+  Options o;
+  o.starter = true;
+  g_scenario = std::string("mass removal on the ") + (joined_side ? "joined Mac" : "Hub Mac") + (keep ? ", keep" : ", remove") + ", seed " + std::to_string(seed);
+  g_rng = seed;
+  auto scene = std::make_unique<Scene>();
+  Begin(o, scene.get());
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  Settle(scene.get(), "before");
+  const std::string space = joined.snap.nodes[1].id;
+  Pages(&joined, space, 60, "j");
+  Settle(scene.get(), "with 60 pages");
+  Converged(&w, &hub_mac, &joined, "with 60 pages");
+  Mac& loser = joined_side ? joined : hub_mac;
+  Mac& other = joined_side ? hub_mac : joined;
+  const size_t loser_before = loser.snap.nodes.size(), other_before = other.snap.nodes.size();
+  // The browser loses 45 pages (a crash that took what the record holds): the send is held.
+  int lost = 0;
+  loser.snap.nodes.erase(std::remove_if(loser.snap.nodes.begin(), loser.snap.nodes.end(), [&](const PublishNode& n) { return n.type == "pin" && n.id.find("bulk") != std::string::npos && lost++ < 45; }), loser.snap.nodes.end());
+  g_apply.hold_mass_removals = true;
+  const size_t hub_before = LiveUnder(&w, "pa").size();
+  for (int i = 0; i < 3; ++i) { HubRound(&w, &hub_mac, false); JoinedRound(&w, &joined, false); }
+  Check(loser.send_held, "the send that would trash 45 pages is held");
+  Check(LiveUnder(&w, "pa").size() == hub_before, "and the Hub still holds them");
+  Check(other.snap.nodes.size() == other_before, "the other Mac is not touched");
+  if (keep) {
+    // "Keep them": the record forgets what the browser lost; the Hub keeps it and the next apply makes it again.
+    PublishSnapshot view = loser.View(nullptr);
+    const ForgetDroppedResult forgotten = ForgetDropped(loser.record, view, {"pa"});
+    Check(forgotten.error.empty() && forgotten.forgotten >= 45, "the record forgets the lost pages");
+    loser.record = forgotten.record;
+    Settle(scene.get(), "after keep");
+    Check(!loser.send_held, "nothing is held any more");
+    Converged(&w, &hub_mac, &joined, "after keep");
+    Check(loser.snap.nodes.size() == loser_before, "the lost pages are back (" + std::to_string(loser.snap.nodes.size()) + " of " + std::to_string(loser_before) + ")");
+  } else {
+    // "Remove them": the send goes out; the other Mac would remove 45 pages at once, so it holds them in turn until its person confirms.
+    loser.send_confirmed = {"pa"};
+    for (int i = 0; i < 3; ++i) { HubRound(&w, &hub_mac, false); JoinedRound(&w, &joined, false); }
+    Check(!loser.send_held, "confirmed: the send goes");
+    Check(LiveUnder(&w, "pa").size() < hub_before, "the Hub has them in the Trash");
+    Check(other.snap.nodes.size() == other_before, "the other Mac holds its 45 removals too");
+    ApplyOptions confirm = g_apply;
+    confirm.confirmed_profiles = {"pa"};
+    const ApplyOptions saved = g_apply;
+    g_apply = confirm;
+    Settle(scene.get(), "after remove");
+    g_apply = saved;
+    Converged(&w, &hub_mac, &joined, "after remove");
+    Check(other.snap.nodes.size() == other_before - 45, "the other Mac removed the 45 once its person confirmed");
+  }
+  Check(w.refused == 0, "nothing refused");
+}
+
+// ---- Theme sync between the two computers ----
+// One computer's theme folders and the host's part of theme sync, as the design has the browser do it (docs: the plan is theme_sync.h's, the files are this model's).
+struct ThemeBox {
+  std::string tag;
+  std::map<std::string, ThemeContent> folders;
+  std::set<std::string> linked;
+  ThemeBase base;
+  std::set<std::string> backups;            // payloads sync kept before it changed or removed them
+  std::set<std::string> seen, person_dropped;  // payloads ever in a folder here; those the person themselves replaced or removed
+  std::map<std::string, std::string> reason;   // the last pass's, by theme
+  bool on = true;
+  std::set<std::string> confirm_mass_delete;  // the person said yes to these, for the next pass
+  bool folder_changed = false;              // the themes folder is another one than the base was made with
+  std::function<void()> meanwhile;          // what the person does between the plan and the writes
+};
+
+struct ThemeCounts { size_t send = 0, download = 0, take = 0, tombstone = 0, remove = 0, different = 0, left = 0, unfinished = 0, parts = 0, held = 0, changed = 0, replaced = 0; } g_themes;
+
+using Facade = std::function<std::string(const std::string&, const std::string&)>;
+
+// One pass. `faults`: some commands are not made and some writes fail; a step that was not done leaves the base as it was.
+size_t ThemePass(World* w, ThemeBox* box, const Facade& call, bool faults) {
+  const Crypto crypto(w->provider.table());
+  ThemeSyncInput input;
+  input.themes = ThemesDir::kReady;
+  Check(ReadThemeRecords(w->provider.table(), call("themeRecords", "{}"), &input), box->tag + ": the theme records are read");
+  input.confirm_mass_delete = std::exchange(box->confirm_mass_delete, {});
+  for (const auto& [id, content] : box->folders) input.folders[id] = ThemeFolder{box->linked.count(id) > 0, true, content};
+  input.base = box->base;
+  input.themes_folder_changed = std::exchange(box->folder_changed, false);
+  if (input.themes_folder_changed) {  // the host forgets the base before it does anything
+    box->base.clear();
+    ++g_themes.replaced;
+  }
+  size_t acted = 0;
+  box->reason.clear();
+  const std::vector<ThemeStep> steps = PlanThemeSync(w->provider.table(), input);
+  const std::set<std::string> linked = box->linked;  // as the plan was told
+  const std::map<std::string, ThemeContent> planned = box->folders;
+  for (const ThemeStep& step : steps) {
+    // The plan against the folders it was given, whatever happens to them afterwards.
+    const auto was = planned.find(step.id);
+    if (step.action == ThemeStep::Action::kDownload) Check(was == planned.end(), box->tag + ": a download is never over a folder: " + step.id);
+    if (step.action == ThemeStep::Action::kTake) {
+      Check(was != planned.end() && ThemeHash(crypto, was->second) == step.expected && !(was->second == step.content), box->tag + ": a take replaces what the plan saw: " + step.id);
+    }
+    if (step.action == ThemeStep::Action::kRemove) Check(was != planned.end() && ThemeHash(crypto, was->second) == step.expected, box->tag + ": only what is there is removed: " + step.id);
+    if (input.themes_folder_changed) Check(step.action != ThemeStep::Action::kTombstone && step.action != ThemeStep::Action::kRemove, box->tag + ": another folder deletes nothing: " + step.id);
+  }
+  if (faults && box->meanwhile && Pick(3) == 0) box->meanwhile();
+  for (const ThemeStep& step : steps) {
+    box->reason[step.id] = step.reason;
+    const bool there = box->folders.count(step.id) > 0;
+    // The host looks again before it writes, and stops if the folder is not what the plan was made from.
+    const bool as_planned = !there ? step.expected.empty() : box->linked.count(step.id) == 0 && ThemeHash(crypto, box->folders[step.id]) == step.expected;
+    if (linked.count(step.id)) Check(step.action == ThemeStep::Action::kNone, box->tag + ": a linked theme is left alone: " + step.id);
+    g_themes.held += step.reason == "MASS_DELETE_HELD";
+    g_themes.different += step.reason == "DIFFERENT_THEME";
+    g_themes.left += step.reason == "DELETED_ELSEWHERE";
+    if (step.action == ThemeStep::Action::kNone) {
+      FinishThemeStep(step, &box->base);
+      continue;
+    }
+    ++acted;
+    if (faults && Pick(12) == 0) { ++g_themes.unfinished; continue; }
+    const bool writes = step.action == ThemeStep::Action::kDownload || step.action == ThemeStep::Action::kTake || step.action == ThemeStep::Action::kRemove;
+    if (writes && !as_planned) { ++g_themes.changed; continue; }
+    switch (step.action) {
+      case ThemeStep::Action::kSend:
+      case ThemeStep::Action::kTombstone: {
+        const Json answer = ParseJson(call("command", step.command));
+        Check(Ok(answer), box->tag + ": a theme command is taken: " + CanonicalJson(answer));
+        ThemeSyncInput after;
+        ReadThemeRecords(w->provider.table(), call("themeRecords", "{}"), &after);
+        std::map<std::string, ThemeRecord>& now = after.records;
+        const bool send = step.action == ThemeStep::Action::kSend;
+        const ThemeRecord::Kind want = send ? ThemeRecord::Kind::kLive : ThemeRecord::Kind::kDeleted;
+        const bool shows = now.count(step.id) && now.at(step.id).kind == want && now.at(step.id).hash == step.hash;
+        Check(shows, box->tag + ": the records show the command: " + step.id);
+        if (send) { ++g_themes.send; if (now.count(step.id) && now.at(step.id).parts.size() > 1) ++g_themes.parts; } else ++g_themes.tombstone;
+        if (Ok(answer)) FinishThemeStep(step, &box->base);
+        break;
+      }
+      case ThemeStep::Action::kDownload:
+        // Over a folder there is no copy kept: the plan may only ask for it where there was none.
+        box->folders[step.id] = step.content;
+        box->seen.insert(ThemePayload(step.content));
+        ++g_themes.download;
+        FinishThemeStep(step, &box->base);
+        break;
+      case ThemeStep::Action::kTake:
+        box->backups.insert(ThemePayload(box->folders[step.id]));
+        box->folders[step.id] = step.content;
+        box->seen.insert(ThemePayload(step.content));
+        ++g_themes.take;
+        FinishThemeStep(step, &box->base);
+        break;
+      case ThemeStep::Action::kRemove:
+        box->backups.insert(ThemePayload(box->folders[step.id]));
+        box->folders.erase(step.id);
+        ++g_themes.remove;
+        FinishThemeStep(step, &box->base);
+        break;
+      case ThemeStep::Action::kNone:
+        break;
+    }
+  }
+  return acted;
+}
+
+ThemeContent ThemeVersion(int n) {
+  ThemeContent content;
+  content.toml = "name = \"v" + std::to_string(n) + "\"\nrules = \"prism\"\n";
+  if (Pick(5) == 0) for (int i = 0; i < 100; ++i) *content.toml += "# " + std::to_string(i) + " " + std::string(50, '~') + "\n";  // several parts
+  if (Pick(4) == 0) content.colors = "background = \"#101010\"\nforeground = \"#f0f0f0\"\n# v" + std::to_string(n) + "\n";
+  content.light = Pick(8) == 0;
+  return content;
+}
+
+void ThemeEdit(ThemeBox* box, int* version) {
+  const std::string id = "t" + std::to_string(Pick(6));
+  auto drop = [box](const std::string& name) {
+    if (!box->folders.count(name)) return;
+    box->person_dropped.insert(ThemePayload(box->folders[name]));
+    box->folders.erase(name);
+    box->linked.erase(name);
+  };
+  auto write = [box, &drop](const std::string& name, ThemeContent content) {
+    const bool linked = box->linked.count(name) > 0;
+    drop(name);
+    box->seen.insert(ThemePayload(content));
+    box->folders[name] = std::move(content);
+    if (linked) box->linked.insert(name);
+  };
+  switch (Pick(10)) {
+    case 0: case 1: case 2: case 3:
+      write(id, ThemeVersion(++*version));
+      break;
+    case 4: case 5:
+      drop(id);
+      break;
+    case 6: {  // rename: a deletion and a new theme
+      const std::string to = "t" + std::to_string(Pick(6));
+      if (!box->folders.count(id) || box->folders.count(to)) break;
+      ThemeContent content = box->folders[id];
+      drop(id);
+      box->seen.insert(ThemePayload(content));
+      box->folders[to] = std::move(content);
+      break;
+    }
+    case 7: {  // saved half way: it does not parse
+      ThemeContent content;
+      content.toml = "name = \nv" + std::to_string(++*version);
+      write(id, std::move(content));
+      break;
+    }
+    case 8:
+      if (box->folders.count(id)) { if (!box->linked.erase(id)) box->linked.insert(id); }
+      break;
+    default:
+      if (!box->on) { box->on = true; HoldThemeDeletions(&box->base); }
+      else if (Pick(3) == 0) box->on = false;
+      else if (Pick(8) == 0) box->base.clear();  // the base file is lost, or the computer was paired again
+      else if (Pick(3) == 0) {                   // the themes folder is emptied at once
+        while (!box->folders.empty()) drop(std::string(box->folders.begin()->first));  // a copy: drop erases the key
+      } else if (Pick(4) == 0) {                 // another themes folder takes its place, with some of what was there
+        if (!box->folders.empty()) drop(std::string(box->folders.begin()->first));
+        box->folder_changed = true;
+      }
+      break;
+  }
+}
+
+void Themes(uint64_t seed) {
+  g_scenario = "themes " + std::to_string(seed);
+  g_rng = seed;
+  World w;
+  Check(w.Command(PhoneCommand({CreateOp("pa", "profile", "root", "i", Meta("Work"))})), "a Profile");
+  w.Join();
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "it is linked");
+  ThemeBox hub, joined;
+  hub.tag = "hub computer";
+  joined.tag = "joined computer";
+  int version = 0;
+  hub.meanwhile = [&hub, &version] { ThemeEdit(&hub, &version); };
+  joined.meanwhile = [&joined, &version] { ThemeEdit(&joined, &version); };
+  const Facade hub_call = [&w](const std::string& a, const std::string& b) { return w.hub->CallText(a, b); };
+  const Facade join_call = [&w](const std::string& a, const std::string& b) { return w.join->CallText(a, b); };
+  auto hub_round = [&](bool faults) { return hub.on ? ThemePass(&w, &hub, hub_call, faults) : 0; };
+  // The joined computer queues only after a pull that reached the Hub, and sends at once.
+  auto join_round = [&](bool faults) -> size_t {
+    if (!joined.on || !PullAll(&w)) return 0;
+    const size_t acted = ThemePass(&w, &joined, join_call, faults);
+    w.join->Sync();
+    return acted;
+  };
+  for (int round = 0; round < 90 && !g_failures; ++round) {
+    switch (Pick(12)) {
+      case 0: case 1: case 2: ThemeEdit(&hub, &version); break;
+      case 3: case 4: case 5: ThemeEdit(&joined, &version); break;
+      case 6: case 7: hub_round(true); break;
+      case 8: case 9: join_round(true); break;
+      case 10: w.up = !w.up || Pick(3) != 0; w.fail_every = Pick(4) == 0 ? 3 + static_cast<int>(Pick(5)) : 0; break;
+      default: if (Pick(2)) w.Restart(); else w.StartHub(); break;
+    }
+  }
+  // At rest: the Hub answers, both are on, nothing is linked or half written.
+  w.up = true;
+  w.fail_every = 0;
+  for (ThemeBox* box : {&hub, &joined}) {
+    if (!box->on) { box->on = true; HoldThemeDeletions(&box->base); }
+    box->linked.clear();
+    for (auto& [id, content] : box->folders) {
+      if (ThemeContentProblem(content).empty()) continue;
+      box->person_dropped.insert(ThemePayload(content));
+      content = ThemeVersion(++version);
+      box->seen.insert(ThemePayload(content));
+    }
+  }
+  for (int i = 0; i < 8; ++i) {
+    // Asked about deleting everything, the person says yes.
+    for (ThemeBox* box : {&hub, &joined}) {
+      for (const auto& [id, reason] : box->reason) if (reason == "MASS_DELETE_HELD") box->confirm_mass_delete.insert(id);
+    }
+    join_round(false);
+    hub_round(false);
+  }
+  w.Restart();
+  w.StartHub();
+  const int64_t head = w.Call("devices").Get("head")->as_int();
+  const size_t acted = join_round(false) + hub_round(false);
+  join_round(false);
+  Check(acted == 0, "at rest a restart makes neither computer do anything");
+  Check(w.Call("devices").Get("head")->as_int() == head && w.join->Status().Get("pending")->as_int() == 0, "at rest nothing is sent");
+
+  std::map<std::string, ThemeRecord> records;
+  ThemeSyncInput at_rest;
+  Check(ReadThemeRecords(w.provider.table(), w.hub->CallText("themeRecords", "{}"), &at_rest), "the Hub's records");
+  records = at_rest.records;
+  std::set<std::string> ids;
+  for (const ThemeBox* box : {&hub, &joined}) for (const auto& [id, content] : box->folders) ids.insert(id);
+  for (const auto& [id, record] : records) ids.insert(id);
+  const Crypto crypto(w.provider.table());
+  for (const std::string& id : ids) {
+    const bool live = records.count(id) && records[id].kind == ThemeRecord::Kind::kLive;
+    const bool on_hub = hub.folders.count(id) > 0, on_join = joined.folders.count(id) > 0;
+    if (live) {
+      Check(on_hub && on_join, "a live theme is on both computers: " + id);
+      for (ThemeBox* box : {&hub, &joined}) {
+        if (!box->folders.count(id) || ThemeHash(crypto, box->folders[id]) == records[id].hash) continue;
+        // The only way to stay different: the same name made separately, with nothing in common to tell which is newer.
+        Check(box->reason[id] == "DIFFERENT_THEME" && !box->base.count(id), box->tag + " differs from the record: " + id + " (" + box->reason[id] + ")");
+      }
+    } else {
+      Check(records.count(id) && records[id].kind == ThemeRecord::Kind::kDeleted, "a folder left over has a deletion on record: " + id);
+      for (ThemeBox* box : {&hub, &joined}) {
+        if (box->folders.count(id)) Check(box->reason[id] == "DELETED_ELSEWHERE", box->tag + " keeps a deleted theme only when sync may not remove it: " + id + " (" + box->reason[id] + ")");
+      }
+    }
+  }
+  for (ThemeBox* box : {&hub, &joined}) {
+    std::set<std::string> still = box->backups;
+    still.insert(box->person_dropped.begin(), box->person_dropped.end());
+    for (const auto& [id, content] : box->folders) still.insert(ThemePayload(content));
+    for (const std::string& payload : box->seen) Check(still.count(payload) > 0, box->tag + ": a version is gone without a copy: " + payload.substr(0, 60));
+  }
+}
+
+}  // namespace
+
+// ---- Open tabs on two computers (SPEC 6.10, docs/desktop-open-tabs-handoff.md): the Hub Mac and a joined Mac each share their open tabs, and each sees the other's ----
+
+PublishNode OpenTabOf(const std::string& id, const std::string& space, const std::string& url, const std::string& title) {
+  PublishNode n;
+  n.id = id; n.type = "tab"; n.parent = "today:" + space; n.url = url; n.title = title;
+  return n;
+}
+std::string ReplicaDevice(World* w) { return S(ParseJson(w->join->CallText("status", "{}")), "device"); }
+// What the other computer's rows are, as a tree answer tells them: the tabs another device holds, as "<holder>/<id>=<url>".
+std::set<std::string> RowsOfOthers(const std::string& tree_answer, const std::string& self) {
+  std::set<std::string> out;
+  for (const auto& [id, n] : HubNodesOfAnswer(tree_answer)) {
+    if (n.type != "tab" || n.held_device.empty() || n.held_device == self) continue;
+    out.insert(n.held_device + "/" + id + "=" + S(ParseJson(n.content), "url"));
+  }
+  return out;
+}
+std::string LabelIn(const std::string& tree_answer, const std::string& device) {
+  const Json tree = ParseJson(tree_answer);
+  const Json* state = tree.Get("state");
+  const Json* collections = state ? state->Get("collections") : nullptr;
+  const Json* labels = collections ? collections->Get("devices") : nullptr;
+  const Json* row = labels ? labels->Get(device) : nullptr;
+  const Json* value = row ? row->Get("value") : nullptr;
+  return value ? S(*value, "name") : std::string();
+}
+Json OneOpCommand(Json op) {
+  Json actor = Json::MakeObject();
+  actor.Set("type", "user");
+  actor.Set("name", "browser");
+  Json ops = Json::MakeArray();
+  ops.Push(std::move(op));
+  Json command = Json::MakeObject();
+  command.Set("actor", actor);
+  command.Set("ops", std::move(ops));
+  Json args = Json::MakeObject();
+  args.Set("command", std::move(command));
+  return args;
+}
+
+void OpenTabsOnTwoComputers() {
+  Options o;  // a joined Mac that has the same library as the Hub's
+  g_scenario = "open tabs on two computers";
+  g_rng = 0x2545f4914f6cdd1dull;
+  auto scene = std::make_unique<Scene>();
+  Begin(o, scene.get());
+  Settle(scene.get(), "before");
+  World& w = scene->w;
+  Mac& hub_mac = scene->hub_mac;
+  Mac& joined = scene->joined;
+  const std::string host_id = S(w.Call("status"), "device"), joined_id = ReplicaDevice(&w);
+  Check(!host_id.empty() && !joined_id.empty() && host_id != joined_id, "two devices");
+  auto share = [](Mac* m, const std::string& name, const std::string& platform) {
+    m->snap.open_tabs = true;
+    m->snap.device_name = name;
+    m->snap.device_platform = platform;
+  };
+  share(&hub_mac, "Hub computer", "macos");
+  share(&joined, "Joined computer", "windows");
+  hub_mac.snap.nodes.push_back(OpenTabOf("tab_h1", "pa_s1", "https://example.com/h1", "H one"));
+  joined.snap.nodes.push_back(OpenTabOf("tab_j1", "pa_s1", "https://example.com/j1", "J one"));
+  joined.snap.nodes.push_back(OpenTabOf("tab_j2", "pa_s2", "https://example.com/j2", "J two"));
+  Settle(scene.get(), "both computers share a tab");
+  Check(w.refused == 0, "nothing was refused: " + std::to_string(w.refused));
+  // Each sees the other's rows, the host through its own Hub and the joined computer through its replica (the read the sidebar view makes).
+  const std::string host_tree = w.hub->CallText("tree", "{}"), joined_tree = w.join->CallText("tree", "{}");
+  Check(RowsOfOthers(host_tree, host_id) == std::set<std::string>({joined_id + "/tab_j1=https://example.com/j1", joined_id + "/tab_j2=https://example.com/j2"}), "the Hub Mac sees the joined computer's two tabs");
+  Check(RowsOfOthers(joined_tree, joined_id) == std::set<std::string>({host_id + "/tab_h1=https://example.com/h1"}), "the joined computer sees the Hub Mac's tab");
+  Check(LabelIn(host_tree, joined_id) == "Joined computer" && LabelIn(joined_tree, host_id) == "Hub computer", "and each is called by its name");
+  // Rows are held by their own computer, in the Space they are in.
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  Check(hub.at("tab_j2").parent == "today:pa_s2" && hub.at("tab_j1").held_device == joined_id && hub.at("tab_h1").held_device == host_id, "each row is held by the computer that has it open");
+
+  // What the joined computer may not do: write the Hub Mac's row or label, forget its tabs, or move a tab it does not hold.
+  const size_t refused_before = w.refused;
+  auto op_of = [](std::initializer_list<std::pair<const char*, std::string>> fields) {
+    Json op = Json::MakeObject();
+    for (const auto& [k, v] : fields) op.Set(k, v);
+    return op;
+  };
+  for (const Json& op : {op_of({{"op", "tab.close"}, {"id", "tab_h1"}}), op_of({{"op", "tab.forget"}, {"device", host_id}}), op_of({{"op", "node.trash"}, {"id", "tab_h1"}}),
+                         op_of({{"op", "node.move"}, {"id", "tab_h1"}, {"parent", "today:pa_s2"}, {"pos", "m"}}), op_of({{"op", "node.setContent"}, {"id", "tab_h1"}})}) {
+    const Json answer = ParseJson(w.join->CallText("command", CanonicalJson(OneOpCommand(op))));
+    Check(!Ok(answer) && S(answer, "error") == "UNSAFE_OP", "the joined computer may not " + S(op, "op") + " a row the Hub Mac holds: " + CanonicalJson(answer));
+  }
+  {
+    Json put = op_of({{"op", "collection.put"}, {"collection", "devices"}, {"key", host_id}});
+    put.Set("value", ParseJson("{\"name\":\"Mine now\"}"));
+    const Json answer = ParseJson(w.join->CallText("command", CanonicalJson(OneOpCommand(put))));
+    Check(!Ok(answer) && S(answer, "error") == "UNSAFE_OP", "nor the Hub Mac's label: " + CanonicalJson(answer));
+    Json mixed = op_of({{"op", "collection.put"}, {"collection", "settings"}, {"key", "x"}});
+    const Json other = ParseJson(w.join->CallText("command", CanonicalJson(OneOpCommand(mixed))));
+    Check(!Ok(other), "and no other collection than its theme records");
+    // a `hold` on anything but a tab under a Today
+    Json held = op_of({{"op", "node.create"}, {"id", "pin_x"}, {"type", "pin"}, {"parent", "pa_s1"}, {"pos", "m"}});
+    held.Set("hold", true);
+    held.Set("content", ParseJson("{\"url\":\"https://example.com/x\",\"title\":\"x\"}"));
+    const Json answer_held = ParseJson(w.join->CallText("command", CanonicalJson(OneOpCommand(held))));
+    Check(!Ok(answer_held) && S(answer_held, "error") == "UNSAFE_OP", "nor a hold on a pin: " + CanonicalJson(answer_held));
+  }
+  Check(w.HubTree().at("tab_h1").held_device == host_id && LabelIn(w.hub->CallText("tree", "{}"), host_id) == "Hub computer", "nothing of the Hub Mac's changed");
+  Check(w.refused == refused_before, "(the guard refused them before they were queued)");
+
+  // The joined computer navigates, reorders into the other Space, closes one: the Hub Mac follows each.
+  PublishNode* j1 = Find(&joined.snap, "tab_j1");
+  j1->url = "https://example.com/j1/next";
+  PublishNode* j2 = Find(&joined.snap, "tab_j2");
+  j2->parent = "today:pa_s1";
+  Settle(scene.get(), "the joined computer navigates and moves a tab");
+  std::set<std::string> rows = RowsOfOthers(w.hub->CallText("tree", "{}"), host_id);
+  Check(rows == std::set<std::string>({joined_id + "/tab_j1=https://example.com/j1/next", joined_id + "/tab_j2=https://example.com/j2"}) && w.HubTree().at("tab_j2").parent == "today:pa_s1", "a navigation is one row's text, and a move is the row's new Space");
+  joined.snap.nodes.erase(std::remove_if(joined.snap.nodes.begin(), joined.snap.nodes.end(), [](const PublishNode& n) { return n.id == "tab_j2"; }), joined.snap.nodes.end());
+  Settle(scene.get(), "the joined computer closes a tab");
+  rows = RowsOfOthers(w.hub->CallText("tree", "{}"), host_id);
+  Check(rows == std::set<std::string>({joined_id + "/tab_j1=https://example.com/j1/next"}) && !w.HubTree().count("tab_j2"), "a closed tab leaves the Hub Mac's list (tab.close)");
+
+  // The Hub Mac closes its tab: the joined computer's list loses it.
+  hub_mac.snap.nodes.erase(std::remove_if(hub_mac.snap.nodes.begin(), hub_mac.snap.nodes.end(), [](const PublishNode& n) { return n.id == "tab_h1"; }), hub_mac.snap.nodes.end());
+  Settle(scene.get(), "the Hub Mac closes its tab");
+  Check(RowsOfOthers(w.join->CallText("tree", "{}"), joined_id).empty(), "and the Hub Mac's closed tab leaves the joined computer's list");
+  hub_mac.snap.nodes.push_back(OpenTabOf("tab_h1", "pa_s1", "https://example.com/h1", "H one"));
+  Settle(scene.get(), "the Hub Mac opens it again");
+
+  // Turning sharing off on the joined computer takes its rows and its label off the Hub (tab.forget and the label's deletion), and nothing else.
+  joined.snap.open_tabs = false;
+  Settle(scene.get(), "the joined computer stops sharing");
+  Check(RowsOfOthers(w.hub->CallText("tree", "{}"), host_id).empty() && LabelIn(w.hub->CallText("tree", "{}"), joined_id).empty(), "the joined computer's rows and its name are gone from the Hub Mac");
+  Check(RowsOfOthers(w.join->CallText("tree", "{}"), joined_id) == std::set<std::string>({host_id + "/tab_h1=https://example.com/h1"}) && w.refused == refused_before, "the Hub Mac's tab is still listed, and nothing was refused");
+  // Nothing more is sent while it is off.
+  const Counts quiet = JoinedRound(&w, &joined, false);
+  Check(quiet.ops == 0 && quiet.actions == 0, "and nothing is sent while sharing is off: " + std::to_string(quiet.ops));
+  // On again: the tab and the name come back, under the same ids.
+  joined.snap.open_tabs = true;
+  Settle(scene.get(), "the joined computer shares again");
+  Check(RowsOfOthers(w.hub->CallText("tree", "{}"), host_id) == std::set<std::string>({joined_id + "/tab_j1=https://example.com/j1/next"}) && LabelIn(w.hub->CallText("tree", "{}"), joined_id) == "Joined computer", "sharing again lists it again");
+  // The Hub Mac turns sharing off: its rows go, the joined computer's stay.
+  hub_mac.snap.open_tabs = false;
+  Settle(scene.get(), "the Hub Mac stops sharing");
+  Check(RowsOfOthers(w.join->CallText("tree", "{}"), joined_id).empty() && RowsOfOthers(w.hub->CallText("tree", "{}"), host_id).size() == 1, "the Hub Mac's rows are gone from the joined computer's list, and the joined computer's stay");
+
+  // A joined computer with no linked Profile can still take its own rows off: such a command names no Profile and no one else's row.
+  joined.snap.open_tabs = true;
+  Settle(scene.get(), "shared again");
+  Check(!RowsOfOthers(w.hub->CallText("tree", "{}"), host_id).empty(), "its row is there");
+  Check(Ok(w.join->UnlinkProfile("Default")), "the Profile is unlinked");
+  const Json forget = ForgetDeviceCommand(joined_id, 0);
+  Json args = Json::MakeObject();
+  args.Set("command", forget);
+  const Json forgot = ParseJson(w.join->CallText("command", CanonicalJson(args)));
+  Check(Ok(forgot), "a joined computer with no linked Profile forgets its own rows: " + CanonicalJson(forgot));
+  Check(Ok(ParseJson(w.join->CallText("sync", "{}"))) && RowsOfOthers(w.hub->CallText("tree", "{}"), host_id).empty(), "and they are gone from the Hub Mac");
+  Json other_forget = Json::MakeObject();
+  other_forget.Set("command", ForgetDeviceCommand(host_id, 0));
+  Check(!Ok(ParseJson(w.join->CallText("command", CanonicalJson(other_forget)))), "but never the Hub Mac's");
+}
+
+// ---- Open tabs on both computers (SPEC 6.10; the sidebar's "On your other computers") ----
+// One computer hosts the Hub and one joined it. Each holds tabs of its own; each must see the other's and never its own, only for a device that is an active member, and a revocation
+// must hide the revoked one's tabs with no tab activity at all.
+Json HeldTabCommand(const std::string& id, const std::string& space, const std::string& url, const std::string& title, int64_t at) {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.create"); op.Set("id", id); op.Set("type", "tab"); op.Set("parent", "today:" + space); op.Set("pos", "a"); op.Set("content", Content(url, title)); op.Set("hold", true);
+  Json command = PhoneCommand({op});
+  command.Set("at", at);
+  return command;
+}
+Json DeviceLabelCommand(const std::string& device, const std::string& name, const std::string& platform) {
+  Json value = Json::MakeObject();
+  value.Set("name", name); value.Set("platform", platform);
+  Json op = Json::MakeObject();
+  op.Set("op", "collection.put"); op.Set("collection", "devices"); op.Set("key", device); op.Set("value", value);
+  return PhoneCommand({op});
+}
+bool JoinedCommand(DesktopReplica* join, Json command) {
+  Json args = Json::MakeObject();
+  args.Set("command", std::move(command));
+  const std::string answer = join->CallText("command", CanonicalJson(args));
+  return answer.find("\"ok\":true") != std::string::npos;
+}
+// Another computer joins the Hub (World::Join for a replica of its own).
+void JoinMore(World* w, DesktopReplica* other, const std::string& name) {
+  Check(Ok(other->Open()), name + " opens");
+  Json route = Json::MakeObject();
+  route.Set("k", "ip"); route.Set("host", "127.0.0.1"); route.Set("port", 4242);
+  Json routes = Json::MakeArray();
+  routes.Push(route);
+  Json args = Json::MakeObject();
+  args.Set("routes", routes);
+  const Json code = w->Call("pairingCode", args);
+  Check(Ok(code), "a pairing code for " + name);
+  Check(S(other->PairStart(S(code, "url"), name), "state") == "pending", name + " waits");
+  Json approve = Json::MakeObject();
+  approve.Set("pairingId", S(w->prompt, "pairingId"));
+  Check(Ok(w->Call("approve", approve)), "the Hub Mac approves " + name);
+  Check(S(other->PairPoll(), "state") == "approved", name + " is a member");
+  Json synced;
+  for (int i = 0; i < 20; ++i) { synced = other->Sync(); if (Ok(synced)) break; }
+  Check(Ok(synced), name + " first pull: " + CanonicalJson(synced));
+}
+// What one computer's sidebar would show: the tabs of the other devices that are active members, as (Space, device, url), from the computer's own local answers.
+struct Seen {
+  std::vector<std::string> rows;  // "<space>|<device>|<url>"
+  std::set<std::string> members;
+  bool known = false;
+  std::string label;  // the label of the first device shown
+};
+Seen SeenBy(const std::string& tree, const std::string& status) {
+  Seen seen;
+  std::string self;
+  const std::optional<std::set<std::string>> members = OtherWritersOfStatus(status, &self);
+  seen.known = members.has_value();
+  if (members) seen.members = *members;
+  for (const OtherSpaceTabs& space : OtherTabsOfAnswer(tree, self)) {
+    for (const OtherDevice& device : space.devices) {
+      if (!members || !members->count(device.device)) continue;
+      if (seen.label.empty()) seen.label = device.name;
+      for (const OtherTab& tab : device.tabs) seen.rows.push_back(space.space + "|" + device.device + "|" + tab.url);
+    }
+  }
+  std::sort(seen.rows.begin(), seen.rows.end());
+  return seen;
+}
+size_t HeldRowsInTree(const std::string& tree, const std::string& self_not) {
+  size_t rows = 0;
+  for (const OtherSpaceTabs& space : OtherTabsOfAnswer(tree, self_not)) for (const OtherDevice& device : space.devices) rows += device.tabs.size();
+  return rows;
+}
+
+void OpenTabsOnBothComputers() {
+  g_scenario = "open tabs on both computers";
+  World w;
+  Check(w.Command(PhoneCommand({CreateOp("pa", "profile", "root", "i", Meta("Work"))})), "a Profile");
+  Check(w.Command(PhoneCommand({CreateOp("pa_home", "space", "pa", "i", Meta("Home")), CreateOp("pa_work", "space", "pa", "j", Meta("Reading"))})), "two Spaces");
+  w.Join();
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "the Profile is linked on the joined computer");
+  const std::string host_id = S(w.Call("status"), "device");
+  const std::string joined_id = S(ParseJson(w.join->CallText("status", "{}")), "device");
+  Check(!host_id.empty() && !joined_id.empty() && host_id != joined_id, "two computers");
+
+  // The joined computer's status carries the member list of its verified chain, as the host's does: the founder, the Recovery Kit's key and the two members.
+  {
+    const Json status = ParseJson(w.join->CallText("status", "{}"));
+    const Json* members = status.Get("members");
+    size_t founders = 0, recovery = 0, ordinary = 0;
+    if (members && members->is_array()) for (const Json& m : members->items()) { founders += S(m, "role") == "founder"; recovery += S(m, "role") == "recovery"; ordinary += S(m, "role") == "member"; }
+    Check(members && members->is_array() && members->items().size() == 3 && founders == 1 && recovery == 1 && ordinary == 1, "the joined computer's status lists the founder, the Kit's key and itself: " + CanonicalJson(status));
+    const Json host_status = w.Call("status");
+    const Json* host_members = host_status.Get("members");
+    Check(host_members && host_members->is_array() && host_members->items().size() == 3, "the host lists the same three");
+  }
+
+  // Each holds a tab of its own in Home, and the joined computer another in Reading. The host also gives its label.
+  Check(w.Command(HeldTabCommand("tab_host", "pa_home", "https://host-page.example.com/", "Host page", 1'800'000'000'100)), "the host holds a tab");
+  Check(w.Command(DeviceLabelCommand(host_id, "Studio", "macos")), "the host writes its label");
+  Check(JoinedCommand(w.join.get(), HeldTabCommand("tab_join", "pa_home", "https://joined-page.example.com/", "Joined page", 1'800'000'000'200)), "the joined computer holds a tab in Home");
+  Check(JoinedCommand(w.join.get(), HeldTabCommand("tab_read", "pa_work", "https://joined-reading.example.com/", "Reading page", 1'800'000'000'300)), "and another in Reading");
+  for (int i = 0; i < 3; ++i) {
+    w.Call("sync");
+    w.join->Sync();
+  }
+
+  const auto host_sees = [&] { return SeenBy(w.hub->CallText("tree", "{}"), w.hub->CallText("status", "{}")); };
+  const auto joined_sees = [&] { return SeenBy(w.join->CallText("tree", "{}"), w.join->CallText("status", "{}")); };
+  Seen on_host = host_sees(), on_joined = joined_sees();
+  Check(on_host.known && on_host.members == std::set<std::string>({joined_id}), "the host counts the joined computer, and not itself nor the Recovery Kit's key");
+  Check(on_joined.known && on_joined.members == std::set<std::string>({host_id}), "the joined computer counts the host (the founder), and not itself nor the Kit's key");
+  Check(on_host.rows == std::vector<std::string>({"pa_home|" + joined_id + "|https://joined-page.example.com/", "pa_work|" + joined_id + "|https://joined-reading.example.com/"}),
+        "the host sees the joined computer's two rows, and never its own");
+  Check(on_joined.rows == std::vector<std::string>({"pa_home|" + host_id + "|https://host-page.example.com/"}), "the joined computer sees the host's row, and never its own");
+  Check(on_joined.label == "Studio", "with the label the host wrote");
+
+  // A tab the host closes goes from the joined computer's list at its next pull (a joined computer's guard does not yet let it close a tab of its own: that is a later task).
+  Json close = Json::MakeObject();
+  close.Set("op", "tab.close"); close.Set("id", "tab_host");
+  Check(w.Command(PhoneCommand({close})), "the host closes its tab");
+  for (int i = 0; i < 3; ++i) { w.Call("sync"); w.join->Sync(); }
+  Check(joined_sees().rows.empty() && host_sees().rows.size() == 2, "the joined computer's list follows; the host's own list is unchanged");
+
+  // Revocation: the host removes the joined computer. Its tab is still in the tree (nobody closed it), and the host no longer lists it.
+  const size_t held_before = HeldRowsInTree(w.hub->CallText("tree", "{}"), host_id);
+  Json revoke = Json::MakeObject();
+  revoke.Set("device", joined_id);
+  const Json revoked = w.Call("revoke", revoke);
+  Check(Ok(revoked), "the host revokes the joined computer: " + CanonicalJson(revoked));
+  const Seen after = host_sees();
+  Check(held_before == 2 && HeldRowsInTree(w.hub->CallText("tree", "{}"), host_id) == 2, "the revoked computer's two tabs are still in the tree: no tab activity happened");
+  Check(after.known && after.members.empty() && after.rows.empty(), "yet the host lists nothing of it: the membership alone hid it");
+}
+
+// A third computer: the joined one sees another member's revocation by its own pull, with no tab activity.
+void RevokedMemberSeenByAnotherMember() {
+  g_scenario = "a revoked member seen by another";
+  World w;
+  Check(w.Command(PhoneCommand({CreateOp("pa", "profile", "root", "i", Meta("Work"))})), "a Profile");
+  Check(w.Command(PhoneCommand({CreateOp("pa_home", "space", "pa", "i", Meta("Home"))})), "a Space");
+  w.Join();
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "linked");
+  MemoryStore store_b;
+  DesktopReplica::Config config_b = w.join_config;
+  config_b.store = store_b.table();
+  DesktopReplica second(config_b);
+  JoinMore(&w, &second, "Second computer");
+  Check(Ok(second.LinkProfile("Default", "pa")), "the second computer links the Profile too");
+  const std::string second_id = S(ParseJson(second.CallText("status", "{}")), "device");
+  const std::string joined_id = S(ParseJson(w.join->CallText("status", "{}")), "device");
+  Check(JoinedCommand(&second, HeldTabCommand("tab_second", "pa_home", "https://second-page.example.com/", "Second page", 1'800'000'000'400)), "the second computer holds a tab");
+  for (int i = 0; i < 3; ++i) { second.Sync(); w.Call("sync"); w.join->Sync(); }
+  Seen seen = SeenBy(w.join->CallText("tree", "{}"), w.join->CallText("status", "{}"));
+  Check(seen.members.count(second_id) == 1 && seen.rows.size() == 1, "the first joined computer sees the second one's tab");
+  Json revoke = Json::MakeObject();
+  revoke.Set("device", second_id);
+  Check(Ok(w.Call("revoke", revoke)), "the host revokes the second computer");
+  for (int i = 0; i < 3; ++i) w.join->Sync();
+  seen = SeenBy(w.join->CallText("tree", "{}"), w.join->CallText("status", "{}"));
+  Check(HeldRowsInTree(w.join->CallText("tree", "{}"), joined_id) == 1, "its tab is still in the tree");
+  Check(seen.known && seen.members.count(second_id) == 0 && seen.rows.empty(), "the first joined computer's pull of the revocation alone hides it");
+}
+
+int main() {
+  g_apply.spaces_follow_trash = std::getenv("CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE") == nullptr;
+  g_apply.hold_mass_removals = true;  // as both desktops run it
+  g_apply.last_space_follows_trash = true;
+  OpenTabsOnBothComputers();
+  RevokedMemberSeenByAnotherMember();
+  // CRESCENT_TWO_DESKTOP_ADDED=1: only the scenarios of a Profile made on the Hub Mac and added on the joined Mac.
+  if (std::getenv("CRESCENT_TWO_DESKTOP_ADDED")) {
+    AddedProfile(false, false);
+    AddedProfile(true, false);
+    AddedProfile(true, true);
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  // CRESCENT_TWO_DESKTOP_ONE=<seed>,<0 starter|1 own library|2 twin>,<0|1 snoozes>: that run alone (to look at a failure).
+  if (const char* one = std::getenv("CRESCENT_TWO_DESKTOP_ONE")) {
+    unsigned long long seed = 0;
+    int variant = 0, snoozes = 0, names = 0;
+    std::sscanf(one, "%llu,%d,%d,%d", &seed, &variant, &snoozes, &names);
+    Options o;
+    o.profile_names = names != 0;
+    o.starter = variant == 0;
+    o.own_library = variant == 1;
+    o.snoozes = snoozes != 0;
+    Run(seed, o);
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  OpenTabsOnTwoComputers();
+  // CRESCENT_TWO_DESKTOP_TABS=1: only the open-tabs scenario.
+  if (std::getenv("CRESCENT_TWO_DESKTOP_TABS")) {
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  SpaceOrder();
+  SpaceOrderAdjacentSwap(false);
+  SpaceOrderAdjacentSwap(true);
+  if (g_apply.spaces_follow_trash) {
+    for (bool from_hub_mac : {true, false}) {
+      for (bool a_new_space_first : {false, true}) SpaceOrderWithDeletion(from_hub_mac, a_new_space_first);
+      for (bool reordered : {false, true}) SpaceDeletionBehindADraft(from_hub_mac, reordered);
+    }
+  }
+  for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) {
+    for (int variant = 0; variant < 3; ++variant) {
+      Options o;
+      o.starter = variant == 0;
+      o.own_library = variant == 1;
+      Run(seed, o);
+      if (g_failures) break;
+    }
+    if (g_failures) break;
+  }
+  for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull}) {
+    Options o;
+    o.own_library = true;
+    o.snoozes = true;
+    Run(seed, o);
+  }
+  // A Profile's name synced both ways: both Macs and the phone rename it in the random rounds, and at rest the Hub, the Hub Mac and the joined Mac have the one name the Hub ordered last.
+  for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) {
+    for (int variant = 0; variant < 3 && !g_failures; ++variant) {
+      Options o;
+      o.profile_names = true;
+      o.starter = variant == 0;
+      o.own_library = variant == 1;
+      Run(seed, o);
+    }
+  }
+  if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_SEEDS")) {
+    for (uint64_t i = 1, n = std::strtoull(more, nullptr, 10); i <= n && !g_failures; ++i) {
+      for (int variant = 0; variant < 3 && !g_failures; ++variant) {
+        Options o;
+        o.starter = variant == 0;
+        o.own_library = variant == 1;
+        o.snoozes = i % 2 == 0;
+        Run(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, o);
+        o.profile_names = true;
+        Run(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, o);
+      }
+    }
+  }
+  for (uint64_t i = 1; i <= 30 && !g_failures; ++i) Themes(0x9e3779b97f4a7c15ull * i);
+  if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_SEEDS")) {
+    for (uint64_t i = 31, n = 30 + 20 * std::strtoull(more, nullptr, 10); i <= n && !g_failures; ++i) Themes(0x9e3779b97f4a7c15ull * i);
+  }
+  if (!g_failures) {
+    Check(g_themes.send > 100 && g_themes.download > 50 && g_themes.take > 30 && g_themes.tombstone > 20 && g_themes.remove > 10 && g_themes.different > 0 && g_themes.left > 0 &&
+              g_themes.unfinished > 0 && g_themes.parts > 0 && g_themes.held > 0 && g_themes.changed > 0 && g_themes.replaced > 0,
+          "the theme runs reached every rule (" + std::to_string(g_themes.send) + " sends, " + std::to_string(g_themes.download) + " downloads, " + std::to_string(g_themes.take) +
+              " takes, " + std::to_string(g_themes.tombstone) + " deletions, " + std::to_string(g_themes.remove) + " removals, " + std::to_string(g_themes.different) +
+              " different, " + std::to_string(g_themes.left) + " left, " + std::to_string(g_themes.unfinished) + " unfinished, " + std::to_string(g_themes.parts) + " in parts, " +
+              std::to_string(g_themes.held) + " held, " + std::to_string(g_themes.changed) + " stopped, " + std::to_string(g_themes.replaced) + " folders replaced)");
+  }
+  AddedProfile(false, false);
+  AddedProfile(true, false);
+  AddedProfile(true, true);
+  for (const bool older_build : {false, true}) {
+    LastSpaceDeleted(true, older_build);
+    LastSpaceDeleted(false, older_build);
+  }
+  LastSpaceDeletedThenRestart();
+  LastSpaceDeletedNoHandoff();
+  for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull}) {
+    if (g_failures) break;
+    ProfileDeletedOnJoinedMac(seed);
+    ProfileDeletedOnHub(seed);
+    for (int side = 0; side < 2; ++side) for (int keep = 0; keep < 2; ++keep) MassRemoval(seed, side != 0, keep != 0);
+  }
+  if (g_apply.spaces_follow_trash) {
+    Check(g_space_deletes > 20, "the runs deleted Spaces on the Macs (" + std::to_string(g_space_deletes) + ")");
+    Check(g_space_removals > 10, "a Space another device deleted went from a Mac (" + std::to_string(g_space_removals) + ")");
+  }
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

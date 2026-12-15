@@ -1,0 +1,29 @@
+{
+  "pass": true,
+  "app": "<repo>/.cache/chrome-for-testing/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "dataDirectory": "<repo>/.cache/chromium-profiles-uPBSvF",
+  "results": [
+    {
+      "case": "first-default",
+      "pass": true,
+      "profile": "Default"
+    },
+    {
+      "case": "second-profile",
+      "pass": true,
+      "profile": "Profile 1"
+    },
+    {
+      "case": "reopened-default",
+      "pass": true,
+      "profile": "Default"
+    }
+  ],
+  "date": "2026-11-10T13:09:55.683Z",
+  "role": "Upstream reference control; not Crescent or the locally compiled browser",
+  "version": "157.0.8103.50",
+  "limitations": [
+    "Mock keychain; no production OS credential-storage test",
+    "Tests native engine Profiles, not Crescent Profile-switching UI or synchronization"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+ "protocol": 2,
+ "note": "sha256 of each vector file; implementations pin this to know which vectors they ran.",
+ "files": {
+  "canonical-json.json": "0ef354584bdfe00b852e50d6315f8fce36ae61f030740866d70555b5f9b27b57",
+  "positions.json": "3f2d27c854e1d09cd947204d4a58c1d15e2416f93d44b30b3240ee9ba338c26d",
+  "reducer.json": "a86bb8c9838cebe659ab3dd53a3271b43dc0311386e6929ea89b54ce87d60e4e",
+  "rebase.json": "79181d7e73141ce85d5e97b2241f9a6952bb222465ad26bcdff913f9f1a66029",
+  "envelope.json": "eb43e57c73adb312b02b20d98f205e7953c480a26ec97d98ac30b87de1939d8d",
+  "hpke.json": "6f7ef79e074449bbe7c1fac45ec3dc7bb28447faa814fe6dce58e6d9afa1e491",
+  "membership.json": "72c7029190cd1dab96151404df1e9c2a3fa427dcdd94af1269bbe660fa51f405",
+  "hub.json": "7ae24d246a85eb78f9f3cc29d5c1f42f5e94898a0ea56b848d4fe7aa23a8a389",
+  "pairing.json": "eb1c0fe3cffe26ec3b8f591a068fc55d5c468f41e3dc96d5b4a713357cddfa29",
+  "transport.json": "f626616bc382caeeb22747944551134adf45208a173cfce9bb08b8547ec88f14",
+  "recovery.json": "c4d74348ed5a1c3b003e940f4c20ee3a7e074ebed299365ace1e0d2d079ea124",
+  "hub-move.json": "47655de10415915264433e5074d2ae90ac6eb1aa645fd8f087c55d4b2f533e7d",
+  "theme-records.json": "fde1bb04b4f5be56d09b510652873d669169a82de9b8b53172acf03f2e8f1ba8",
+  "open-tabs.json": "828f903c844bee3e62f1a7f3680ed85a21bbe38b61a4a1d4385737440d4492c3",
+  "icon-records.json": "3c0738dd9bf3a41af312ef9e3bf610f0b718fd915314c9005a9ea1379e9e904c",
+  "locate.json": "271cc995e239fe69e315b733e637991177d721eb47e89267a41821156927d635"
+ }
+}

@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Crescent Shared Quotes QA</title>
+<style>body{font:18px system-ui;max-width:840px;margin:45px auto;padding:20px}button,textarea,input{font:inherit;margin:8px;padding:10px}textarea{display:block;width:94%;height:150px}#quote{padding:30px;background:#e9edfa;border-radius:14px}#status{min-height:28px}</style>
+<h1>Crescent Shared Quotes QA</h1><p>Synthetic content. This fixture makes no external requests.</p>
+<p id="quote">Crescent keeps the selected quotation on this device. The moon rises over the quiet harbor.</p>
+<button id="select">Select page quote</button><button id="clear">Clear selection</button>
+<button id="navigate">Navigate to another document</button>
+<button id="mutate">Change selected words asynchronously</button>
+<button id="same-document">Change page fragment</button><button id="clear-hidden">Clear selection when tab is hidden</button>
+<p><label>Editable text <input id="editable" value="Synthetic editable text must not become a quote"></label><button id="select-edit">Select editable text</button></p>
+<p><label>Password <input type="password" id="password" value="synthetic-password-not-a-quote"></label><button id="select-password">Select password</button></p>
+<label>Paste result<textarea id="paste" placeholder="Paste the copied quote here"></textarea></label>
+<button id="verify">Verify pasted quote</button><p role="status" id="status"></p>
+<script>
+document.querySelector('#select').onclick=()=>{const range=document.createRange();range.selectNodeContents(document.querySelector('#quote'));const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.querySelector('#status').textContent='Page quote selected';};
+document.querySelector('#clear').onclick=()=>{getSelection().removeAllRanges();document.querySelector('#status').textContent='Selection cleared';};
+for(const name of ['editable','password'])document.querySelector(name==='editable'?'#select-edit':'#select-password').onclick=()=>{const input=document.querySelector('#'+name);input.focus();input.select();document.querySelector('#status').textContent=name+' selected';};
+document.querySelector('#navigate').onclick=()=>location.assign('/other-document');
+document.querySelector('#mutate').onclick=()=>setTimeout(()=>{document.querySelector('#quote').firstChild.insertData(12,'fresh ');document.querySelector('#status').textContent='Selected words changed asynchronously';},100);
+document.querySelector('#same-document').onclick=()=>{location.hash='quote-review';};
+let clearWhenHidden=false;
+document.querySelector('#clear-hidden').onclick=()=>{clearWhenHidden=true;document.querySelector('#status').textContent='Will clear selection in the background';};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&clearWhenHidden){clearWhenHidden=false;getSelection().removeAllRanges();document.querySelector('#status').textContent='Selection cleared in the background';}});
+document.querySelector('#verify').onclick=()=>{const value=document.querySelector('#paste').value;const expected=document.querySelector('#quote').textContent;document.querySelector('#status').textContent=value.startsWith('“'+expected+'”\n\n'+location.origin+'/')&&value.includes(':~:text=')&&!value.includes('synthetic-password')?'QUOTE_TEXT_AND_HIGHLIGHT_LINK_PASS':'QUOTE_NOT_VERIFIED';};
+</script>

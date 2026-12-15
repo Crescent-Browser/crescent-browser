@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+<html lang="en" data-mode="spectrum">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Practice room · Crescent Browser</title>
+<link rel="icon" href="favicon.png" sizes="16x16">
+<link rel="icon" href="favicon-32.png" sizes="32x32">
+<link rel="stylesheet" href="practice.css">
+</head>
+<body class="guide">
+<p class="sr-only" id="announce" role="status" aria-live="polite"></p>
+<main class="gs">
+  <header class="masthead">
+    <img class="mark" src="favicon-32.png" alt="" width="24" height="24">
+    <span class="masthead-title">Practice room</span>
+    <button class="btn btn-quiet reset" id="reset" type="button">Reset practice</button>
+  </header>
+
+  <nav class="chapters" aria-label="Chapters">
+    <button class="chapter cut" type="button" data-chapter="tabs" aria-current="step"><span class="num">01</span> Tabs &amp; folders</button>
+    <button class="chapter cut" type="button" data-chapter="find"><span class="num">02</span> Find anything</button>
+    <button class="chapter cut" type="button" data-chapter="split"><span class="num">03</span> Split View &amp; Peek</button>
+    <button class="chapter cut" type="button" data-chapter="live"><span class="num">04</span> In your sidebar</button>
+  </nav>
+
+  <div class="stage">
+    <section class="lessons" aria-labelledby="chapter-title">
+      <h1 id="chapter-title" tabindex="-1"></h1>
+      <p class="lede" id="chapter-intro"></p>
+      <div class="lesson" id="lesson"></div>
+    </section>
+
+    <section class="practice cut-lg" aria-label="Practice window">
+      <div class="practice-note">Practice only: nothing here changes your own tabs.</div>
+      <div class="window">
+        <aside class="sidebar" id="sidebar" aria-label="Practice sidebar"></aside>
+        <div class="canvas" id="canvas"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="gs-foot muted small">
+    <a href="guide#practice-room">Back to the Crescent Browser field guide</a>
+  </footer>
+</main>
+<script src="practice.js"></script>
+</body>
+</html>

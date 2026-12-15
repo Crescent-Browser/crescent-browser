@@ -1,0 +1,43 @@
+# Local development settings, not a shipping/performance configuration.
+is_debug = false
+is_component_build = true
+is_official_build = false
+is_chrome_branded = false
+# Expose AVC in the media stack and build its matching FFmpeg configuration.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+use_system_xcode = true
+use_remoteexec = false
+use_siso = false
+mac_min_system_version = "15.4"
+root_extra_deps = [ "//crescent:import_smoke", "//crescent:extension_import_smoke" ]
+# Chromium's DCHECKs (debug assertions) stay compiled in, but a failed one is
+# logged and kept as a crash report instead of killing the tab or the browser:
+# development and QA builds are used for real browsing, and an upstream DCHECK
+# that fires on a real site (Microsoft sign-in's text shaping, the
+# accessibility cache, a service worker) must not take the page down. A test
+# run that wants them fatal passes --enable-features=DcheckIsFatal. CHECKs
+# stay fatal. The production preset leaves both unset (an official build has
+# no DCHECKs), as tools/check_args_preset.py requires.
+dcheck_is_configurable = true
+# The expensive DCHECKs re-do work to compare (every text-shaping cache hit is
+# shaped again), so they are off: QA builds run closer to release speed.
+enable_expensive_dchecks = false
+
+# Crescent privacy build settings (port plan PR 4). Change them in an existing
+# out dir with tools/build-chromium.py --update-args.
+# Feature defaults are Chromium's shipping defaults, not the field-trial testing
+# config (which turns on ~670 experimental features on Mac in unbranded builds).
+disable_fieldtrial_testing_config = true
+# No Google API keys: services that need them stay off instead of using keys
+# found on the build machine.
+use_official_google_api_keys = false
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+# No hidden component extension that lets Google Meet/Hangouts sites read
+# WebRTC logs and CPU data.
+enable_hangout_services_extension = false

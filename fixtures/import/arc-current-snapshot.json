@@ -1,0 +1,1002 @@
+{
+ "browser": "Arc",
+ "arc": {
+  "version": 1,
+  "sidebar": {
+   "containers": [
+    {
+     "global": {}
+    },
+    {
+     "items": [
+      "a-pinned",
+      {
+       "id": "a-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-a"
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "f-research",
+        "t-docs",
+        "s-compare",
+        "e-board"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "f-research",
+      {
+       "id": "f-research",
+       "data": {
+        "list": {}
+       },
+       "childrenIds": [
+        "f-nested",
+        "t-paper"
+       ],
+       "parentID": "a-pinned",
+       "title": "Research",
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "f-nested",
+      {
+       "id": "f-nested",
+       "data": {
+        "list": {}
+       },
+       "childrenIds": [
+        "t-deep"
+       ],
+       "parentID": "f-research",
+       "title": "Deep dive",
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-deep",
+      {
+       "id": "t-deep",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.org/deep",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Deep page"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "f-nested",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-paper",
+      {
+       "id": "t-paper",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.org/paper",
+         "savedMuteStatus": "allowed"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "f-research",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-docs",
+      {
+       "id": "t-docs",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/docs",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Docs"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "a-pinned",
+       "title": "My docs",
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "s-compare",
+      {
+       "id": "s-compare",
+       "data": {
+        "splitView": {
+         "layoutOrientation": "horizontal",
+         "focusItemID": "t-left",
+         "itemWidthFactors": [
+          "t-left",
+          0.5,
+          "t-right",
+          0.5
+         ],
+         "timeLastActiveAt": 0
+        }
+       },
+       "childrenIds": [
+        "t-left",
+        "t-right"
+       ],
+       "parentID": "a-pinned",
+       "title": "Compare",
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-left",
+      {
+       "id": "t-left",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.net/left",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Left"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "s-compare",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-right",
+      {
+       "id": "t-right",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.net/right",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Right"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "s-compare",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "e-board",
+      {
+       "id": "e-board",
+       "data": {
+        "easel": {
+         "title": "Board",
+         "easelID": "x",
+         "creatorID": "x",
+         "shareStatus": "private",
+         "timeLastActiveAt": 0
+        }
+       },
+       "childrenIds": [],
+       "parentID": "a-pinned",
+       "title": "Board",
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "a-today",
+      {
+       "id": "a-today",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-a"
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-today"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-today",
+      {
+       "id": "t-today",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/today",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Today page"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "a-today",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "b-pinned",
+      {
+       "id": "b-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-b"
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-b1",
+        "t-b2"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-b1",
+      {
+       "id": "t-b1",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.org/b1",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "B one"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "b-pinned",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-b2",
+      {
+       "id": "t-b2",
+       "data": {
+        "tab": {
+         "savedURL": "javascript:alert(1)",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Inert"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "b-pinned",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "b-today",
+      {
+       "id": "b-today",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-b"
+          }
+         }
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "c-pinned",
+      {
+       "id": "c-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-c"
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-c1"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-c1",
+      {
+       "id": "t-c1",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/c1",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "C one"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "c-pinned",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "c-today",
+      {
+       "id": "c-today",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-c"
+          }
+         }
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "d-pinned",
+      {
+       "id": "d-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-d"
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-d1"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-d1",
+      {
+       "id": "t-d1",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/d1",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "D one"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "d-pinned",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "e-pinned",
+      {
+       "id": "e-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-e"
+          }
+         }
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "f-pinned",
+      {
+       "id": "f-pinned",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "spaceItems": {
+           "_0": "space-f"
+          }
+         }
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "fav-default",
+      {
+       "id": "fav-default",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "topApps": {
+           "_0": {
+            "default": true
+           }
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-fav1",
+        "t-fav2"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-fav1",
+      {
+       "id": "t-fav1",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/mail",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Mail"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-fav2",
+      {
+       "id": "t-fav2",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.com/chat",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Chat"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "fav-p1",
+      {
+       "id": "fav-p1",
+       "data": {
+        "itemContainer": {
+         "containerType": {
+          "topApps": {
+           "_0": {
+            "custom": {
+             "_0": {
+              "directoryBasename": "Profile 1"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "childrenIds": [
+        "t-fav3"
+       ],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      },
+      "t-fav3",
+      {
+       "id": "t-fav3",
+       "data": {
+        "tab": {
+         "savedURL": "https://example.org/cal",
+         "savedMuteStatus": "allowed",
+         "savedTitle": "Calendar"
+        }
+       },
+       "childrenIds": [],
+       "parentID": "",
+       "title": null,
+       "createdAt": 0,
+       "isUnread": false,
+       "originatingDevice": "fixture"
+      }
+     ],
+     "spaces": [
+      "space-a",
+      {
+       "id": "space-a",
+       "title": "Alpha",
+       "profile": {
+        "default": true
+       },
+       "customInfo": {
+        "iconType": {
+         "emoji": 128640,
+         "emoji_v2": "🚀"
+        },
+        "windowTheme": {
+         "background": {
+          "single": {
+           "_0": {
+            "contentOverBackgroundAppearance": "dark",
+            "isVibrant": false,
+            "style": {
+             "color": {
+              "_0": {
+               "blendedGradient": {
+                "_0": {
+                 "baseColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.2,
+                   "green": 0.4,
+                   "blue": 0.6,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.9,
+                   "green": 0.5,
+                   "blue": 0.1,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "overlayColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.2,
+                   "green": 0.4,
+                   "blue": 0.6,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.9,
+                   "green": 0.5,
+                   "blue": 0.1,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "modifiers": {},
+                 "translucencyStyle": "default",
+                 "wheel": {}
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "primaryColorPalette": {
+          "midTone": {
+           "alpha": 1,
+           "red": 0.2,
+           "green": 0.4,
+           "blue": 0.6,
+           "colorSpace": "extendedSRGB"
+          },
+          "shaded": {
+           "alpha": 1,
+           "red": 0.2,
+           "green": 0.4,
+           "blue": 0.6,
+           "colorSpace": "extendedSRGB"
+          },
+          "shadedDark": {
+           "alpha": 1,
+           "red": 0.2,
+           "green": 0.4,
+           "blue": 0.6,
+           "colorSpace": "extendedSRGB"
+          },
+          "tintedLight": {
+           "alpha": 1,
+           "red": 0.9,
+           "green": 0.5,
+           "blue": 0.1,
+           "colorSpace": "extendedSRGB"
+          }
+         }
+        }
+       },
+       "newContainerIDs": [
+        {
+         "pinned": {}
+        },
+        "a-pinned",
+        {
+         "unpinned": {
+          "_0": {
+           "shared": {}
+          }
+         }
+        },
+        "a-today"
+       ],
+       "containerIDs": [
+        "pinned",
+        "a-pinned",
+        "unpinned",
+        "a-today"
+       ]
+      },
+      "space-b",
+      {
+       "id": "space-b",
+       "title": "Beta",
+       "profile": {
+        "default": true
+       },
+       "customInfo": {
+        "iconType": {
+         "icon": "fileTrayFull"
+        }
+       },
+       "containerIDs": [
+        "pinned",
+        "b-pinned",
+        "unpinned",
+        "b-today"
+       ]
+      },
+      "space-c",
+      {
+       "id": "space-c",
+       "title": "Gamma",
+       "profile": {
+        "custom": {
+         "_0": {
+          "directoryBasename": "Profile 1"
+         }
+        }
+       },
+       "customInfo": {
+        "iconType": {
+         "icon": "baseball"
+        },
+        "windowTheme": {
+         "background": {
+          "single": {
+           "_0": {
+            "contentOverBackgroundAppearance": "dark",
+            "isVibrant": false,
+            "style": {
+             "color": {
+              "_0": {
+               "blendedGradient": {
+                "_0": {
+                 "baseColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.1,
+                   "green": 0.6,
+                   "blue": 0.3,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.1,
+                   "green": 0.3,
+                   "blue": 0.6,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "overlayColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.1,
+                   "green": 0.6,
+                   "blue": 0.3,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.1,
+                   "green": 0.3,
+                   "blue": 0.6,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "modifiers": {},
+                 "translucencyStyle": "default",
+                 "wheel": {}
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "primaryColorPalette": {
+          "midTone": {
+           "alpha": 1,
+           "red": 0.1,
+           "green": 0.6,
+           "blue": 0.3,
+           "colorSpace": "extendedSRGB"
+          },
+          "shaded": {
+           "alpha": 1,
+           "red": 0.1,
+           "green": 0.6,
+           "blue": 0.3,
+           "colorSpace": "extendedSRGB"
+          },
+          "shadedDark": {
+           "alpha": 1,
+           "red": 0.1,
+           "green": 0.6,
+           "blue": 0.3,
+           "colorSpace": "extendedSRGB"
+          },
+          "tintedLight": {
+           "alpha": 1,
+           "red": 0.1,
+           "green": 0.3,
+           "blue": 0.6,
+           "colorSpace": "extendedSRGB"
+          }
+         }
+        }
+       },
+       "newContainerIDs": [
+        {
+         "pinned": {}
+        },
+        "c-pinned",
+        {
+         "unpinned": {
+          "_0": {
+           "shared": {}
+          }
+         }
+        },
+        "c-today"
+       ]
+      },
+      "space-e",
+      {
+       "id": "space-e",
+       "title": "Dawn",
+       "profile": {
+        "custom": {
+         "_0": {
+          "directoryBasename": "Profile 1"
+         }
+        }
+       },
+       "customInfo": {
+        "iconType": {
+         "icon": "sun.max.fill"
+        },
+        "windowTheme": {
+         "background": {
+          "single": {
+           "_0": {
+            "contentOverBackgroundAppearance": "light",
+            "isVibrant": true,
+            "style": {
+             "color": {
+              "_0": {
+               "blendedGradient": {
+                "_0": {
+                 "baseColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.96,
+                   "green": 0.85,
+                   "blue": 0.8,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.85,
+                   "green": 0.88,
+                   "blue": 0.97,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "overlayColors": [
+                  {
+                   "alpha": 1,
+                   "red": 0.96,
+                   "green": 0.85,
+                   "blue": 0.8,
+                   "colorSpace": "extendedSRGB"
+                  },
+                  {
+                   "alpha": 1,
+                   "red": 0.85,
+                   "green": 0.88,
+                   "blue": 0.97,
+                   "colorSpace": "extendedSRGB"
+                  }
+                 ],
+                 "modifiers": {
+                  "intensityFactor": 0.76,
+                  "noiseFactor": 0,
+                  "overlay": {}
+                 },
+                 "translucencyStyle": "light",
+                 "wheel": {}
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "primaryColorPalette": {
+          "midTone": {
+           "alpha": 1,
+           "red": 0.96,
+           "green": 0.85,
+           "blue": 0.8,
+           "colorSpace": "extendedSRGB"
+          }
+         }
+        }
+       },
+       "newContainerIDs": [
+        {
+         "pinned": {}
+        },
+        "e-pinned"
+       ]
+      },
+      "space-f",
+      {
+       "id": "space-f",
+       "title": "Dusk",
+       "profile": {
+        "custom": {
+         "_0": {
+          "directoryBasename": "Profile 1"
+         }
+        }
+       },
+       "customInfo": {
+        "iconType": {
+         "icon": "moon.fill"
+        },
+        "windowTheme": {
+         "background": {
+          "single": {
+           "_0": {
+            "contentOverBackgroundAppearance": "dark",
+            "isVibrant": true,
+            "style": {
+             "color": {
+              "_0": {
+               "blendedSingleColor": {
+                "_0": {
+                 "color": {
+                  "alpha": 1,
+                  "red": 0.45,
+                  "green": 0.2,
+                  "blue": 0.6,
+                  "colorSpace": "extendedSRGB"
+                 },
+                 "modifiers": {
+                  "intensityFactor": 0.59,
+                  "noiseFactor": 0.1
+                 },
+                 "translucencyStyle": "light"
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "primaryColorPalette": {
+          "midTone": {
+           "alpha": 1,
+           "red": 0.3,
+           "green": 0.15,
+           "blue": 0.4,
+           "colorSpace": "extendedSRGB"
+          }
+         }
+        }
+       },
+       "newContainerIDs": [
+        {
+         "pinned": {}
+        },
+        "f-pinned"
+       ]
+      },
+      "space-d",
+      {
+       "id": "space-d",
+       "title": "Delta",
+       "profile": {
+        "custom": {
+         "_0": {
+          "directoryBasename": "Profile 9"
+         }
+        }
+       },
+       "newContainerIDs": [
+        {
+         "pinned": {}
+        },
+        "d-pinned"
+       ]
+      }
+     ],
+     "topAppsContainerIDs": [
+      {
+       "default": true
+      },
+      "fav-default",
+      {
+       "custom": {
+        "_0": {
+         "directoryBasename": "Profile 1"
+        }
+       }
+      },
+      "fav-p1"
+     ]
+    }
+   ]
+  }
+ },
+ "profiles": [
+  {
+   "key": "Default",
+   "name": "Personal"
+  },
+  {
+   "key": "Profile 1",
+   "name": "Work"
+  }
+ ]
+}

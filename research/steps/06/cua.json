@@ -1,0 +1,54 @@
+{
+  "pass": true,
+  "step": 6,
+  "feature": "Accurate unloaded-pin state",
+  "date": "2026-11-10T20:49:08.291480+00:00",
+  "method": "Native Cua, accessibility assertions, screenshots and matching desktop discard telemetry",
+  "finalPackage": "research/steps/06/package.json",
+  "finalBinaryChecks": [
+    "qa-final-restored.json",
+    "qa-final-rename-collapse.json",
+    "qa-final-reopen.json",
+    "qa-final-unload.json"
+  ],
+  "observer": "final-restored-observer.json",
+  "observed": [
+    "Restored background pin is discarded and shows Unloaded in its visible and accessible title.",
+    "Background rename and sidebar collapse/expand preserve the label without activating the pin.",
+    "Activation clears Unloaded at the saved URL; closing restores the label.",
+    "The exact signed package passes restored-discarded to loaded-document integration checks."
+  ],
+  "earlierCoreChecks": [
+    "qa-unload.json",
+    "qa-unloaded-rename.json",
+    "qa-reopen.json"
+  ],
+  "earlierPackage": {
+    "app": "<repo>/build/qa-step06/Crescent Browser.app",
+    "bundleId": "org.crescent.browser.qa",
+    "version": "157.0.8103.51",
+    "componentLibraries": 518,
+    "signedMachFiles": 534,
+    "signing": "local ad-hoc; strict verification passed; not notarized",
+    "sourceRevision": "653674df293788cf4932c40d914e9e15b41a2d31",
+    "patches": {
+      "0001-native-vertical-tabs-and-pin-shortcut.patch": "d72a9329efd0acc90866f7fa56cdd8cbe4d5ae192e3101ffc94f5374772acb53",
+      "0002-macos-crescent-brand-and-data-directory.patch": "64f11741fe3111d381593b2d65a9b2198553bbc1d7219a901e10df6e763b0e49",
+      "0003-crescent-product-strings.patch": "56f6f26ffc0750ec328c006917dfb5758f43a2997742723eaec424ed85c962c6",
+      "0004-pinned-stash-lifecycle.patch": "0c0ff4b7daff41640b4f1afd3b2ef4ee896ae07a0803df277ba6839b5da9c565"
+    },
+    "buildCompletedAt": "2026-11-10T20:15:11Z",
+    "buildManifestSha256": "ab1ab9650b1d76ef68d3a8750acd6be5fa67e52c7dfdc1a00791da8316097f0b",
+    "qaIdentity": true,
+    "scope": "Development packaging only; no production update channel or release certification."
+  },
+  "regressionFound": [
+    "qa-restart-initial.json",
+    "restart-observer.json"
+  ],
+  "limits": [
+    "Synthetic macOS Profiles and mock keychain only; no Windows/Linux runtime certification.",
+    "The first temporarily visible restored pin may preload before background deferral. Full lazy restore parity is not claimed.",
+    "Failed discard/beforeunload cancellation, untitled pages and cached site-favicon presentation remain runtime gaps."
+  ]
+}

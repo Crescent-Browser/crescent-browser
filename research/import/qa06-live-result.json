@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "status": "bounded native regression evidence retained; subsequent regressions and fixes recorded",
+  "qaBundle": "org.crescent.browser.qa.import06",
+  "testData": "disposable synthetic Profiles only",
+  "checks": [
+    {
+      "name": "Arc preview and publication: nonempty and empty source Profiles",
+      "pass": true
+    },
+    {
+      "name": "Source file hash equality after native import",
+      "pass": true
+    },
+    {
+      "name": "Lazy catalog shows Work, Research, Compare and Today with only new-tab initially loaded",
+      "pass": true
+    },
+    {
+      "name": "Open Compare as actual two-page split, source focus right",
+      "pass": true
+    },
+    {
+      "name": "Rename imported folder through native context menu",
+      "pass": true
+    },
+    {
+      "name": "Cmd+D unpin and close persist Today/tombstone without saved catalog resurrection",
+      "pass": true
+    },
+    {
+      "name": "Unchanged-source retry creates zero Profiles and retains destination edits",
+      "pass": true
+    },
+    {
+      "name": "Source pane widths and right-pane focus visible in native two-page split",
+      "pass": true
+    }
+  ],
+  "regression": {
+    "failedBuild": "import04",
+    "symptom": "Start import aborted in PrefService::GetBoolean",
+    "cause": "Per-Profile ephemeral policy queried from Local State",
+    "fix": "Query the originating/target Profile prefs",
+    "retest": "QA06 imported both synthetic Profiles successfully"
+  },
+  "notYetProven": [
+    "Restart and retry",
+    "Native bookmark import from Dia-created source",
+    "Store extension installation",
+    "3\u20134-pane/nested split rendering",
+    "Complete Dia native tab-store fidelity"
+  ],
+  "regressionsFoundLater": [
+    {
+      "build": "QA07",
+      "failure": "Native startup removed imported split-parent relationships",
+      "fix": "Keep split membership when a restored folder field carries the split identity; materialize actual folders only as native folder metadata",
+      "status": "Automated regression passed; QA08 native restart pending"
+    },
+    {
+      "build": "QA07",
+      "failure": "Chrome session preview asserted in SessionIdGenerator sequence checking on a worker",
+      "fix": "Broker bytes into a dedicated utility process with kUtility sandbox and decode/replay on its main sequence",
+      "status": "Compiled and automated checks passed; QA08 native preview pending"
+    }
+  ]
+}

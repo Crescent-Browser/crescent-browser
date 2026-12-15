@@ -1,0 +1,112 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for settings.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own
+# settings go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# A settings.toml in your config folder lists only what you want different; everything it does not mention comes from Crescent's shipped defaults, so new
+# defaults reach you without any edit. Updates keep your changes, and a mistake in the file never stops the browser: Crescent keeps the last values that worked
+# and shows the problem in Settings > Advanced.
+#
+# A setting you put in your file applies to every Profile and wins over the value that Profile has chosen in Settings. Take the line out of your file and each
+# Profile goes back to its own choice. (The settings in [content_blocking] and [sync] belong to the whole browser, not to a Profile, and have no choice of their own
+# to go back to: they live only in this file, Settings writes them here, and without the line you get the default shown below.) A setting that is not in your file
+# stays a choice of each Profile, as it always was. Changing a setting that is in your file, in Settings, changes that one line of the file and nothing else.
+#
+# Values are words (tab_size = "compact"), true or false, or a small whole number. A key that does not exist, or a value that is not allowed, is ignored on its
+# own (every other key still applies) and is listed in Settings > Advanced and in config-status.json.
+#
+# Each line below is a comment that shows a setting as Crescent ships it, with every value it accepts.
+
+# [appearance]
+
+# The colour mode of the Prism theme. Allowed: "spectrum" (prismatic, follows each Space's colours) or "mono" (graphite and titanium, no hue).
+# mode = "spectrum"
+
+# How the page sits in the window. Allowed: "rounded" (a rounded card), "square" (a square card) or "edge" (edge to edge, no margin).
+# page_frame = "rounded"
+
+# How many Favorites sit in a row of the sidebar. Allowed: 3, 4, 5 or 6.
+# favorite_columns = 4
+
+# Draw tabs that are not loaded (an unopened pin, a tab put to sleep) dimmer. Allowed: true or false.
+# dim_unloaded = false
+
+# How tall the sidebar's rows are. Allowed: "compact", "default" or "large".
+# tab_size = "default"
+
+# How much room there is between the sidebar's rows. Allowed: "tight", "default" or "roomy".
+# tab_spacing = "default"
+
+# [sidebar]
+
+# Which edge of the window the sidebar is on. Allowed: "left" or "right".
+# side = "left"
+
+# With the sidebar hidden, show it floating when the pointer touches the window's edge. Allowed: true or false.
+# edge_reveal = true
+
+# [peek]
+
+# Peek opens a link in a card over the page. Shift-click a link to open it in Peek. Allowed: true or false.
+# shift_click = true
+
+# Open a link that leaves a pinned tab's site in Peek. Allowed: true or false.
+# leaving_pins = true
+
+# How big the Peek card is. Allowed: "compact", "standard" or "large".
+# size = "standard"
+
+# How much the page behind a Peek card is dimmed. Allowed: "off", "light", "standard" or "strong".
+# dim = "standard"
+
+# [little_crescent]
+
+# Open links from other apps in Little Crescent, a small window, instead of a tab. Allowed: true or false.
+# open_links = true
+
+# Close Little Crescent when it is left alone this many minutes (its page goes to the Archive). Allowed: 0 (never), 10, 60 or 720.
+# idle_minutes = 0
+
+# A key combination that opens Little Crescent from any app (macOS only). Allowed: "off", "control_option_space" or "control_option_command_space".
+# hotkey = "off"
+
+# Remember the last Space picked for each site. Allowed: true or false.
+# remember_site_space = true
+
+# [search]
+
+# Include search engine suggestions. Allowed: true or false.
+# suggestions = true
+
+# Google searches from the command bar show Web results, without AI Overviews. Allowed: true or false.
+# hide_ai_overviews = false
+
+# The same for DuckDuckGo and Brave Search. Allowed: true or false.
+# hide_ai_other_engines = false
+
+# Ask search engines to filter explicit results for searches from the command bar. Allowed: true or false.
+# safe_search = false
+
+# The keyword of the search engine that private windows search with, in quotes, for searches started from the command bar. "" means the default engine. A
+# keyword that is not an engine of the Profile falls back to the default engine, and Settings says so.
+# Examples: "duckduckgo.com", "search.brave.com", "bing.com".
+# private_engine = ""
+
+# [content_blocking]
+
+# These two are one setting for the whole browser, not for each Profile. When you change them in Settings, Crescent writes the line here (and creates this file
+# if you have none). Without the line the default below applies.
+
+# Block ads and trackers. Allowed: true or false.
+# ads_and_trackers = true
+
+# Block cookie banners. Blocking them may cause pages to load incorrectly. Allowed: true or false.
+# cookie_banners = true
+
+# [sync]
+
+# Keep the themes in your themes folder the same on your computers, through your personal Hub (Settings > Account > Sync my themes). One setting for this
+# computer, not for each Profile; Settings writes it here. Allowed: true or false.
+# themes = false

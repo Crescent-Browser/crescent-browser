@@ -1,0 +1,197 @@
+name: Release build (macOS)
+# Crescent Browser for Apple silicon, built on GitHub-hosted runners (release-chromium.yml).
+#
+# Called by release.yml for a release: an official build with the production identity, then signed with the Developer ID,
+# notarized, put in a DMG with its signed update manifest, and staged as the artifact installer-macos-arm64. It never makes
+# a GitHub Release itself; release.yml does that once, from every platform.
+#
+# Run on its own ("Run workflow", any branch), it makes a test build of that branch: the same official build with the
+# development identity, left as the linker signed it and put in a DMG, uploaded as chromium-build-macos (the app) and
+# crescent-test-macos (the DMG). It is not re-signed: an ad hoc signature with the hardened runtime fails library
+# validation (the app and its framework have no team ID), so such an app cannot load its own framework. No secret is used
+# and nothing is released. That is the build to benchmark against Arc.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      first_release:
+        type: boolean
+        default: false
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/release-chromium.yml
+    with:
+      platform: macos
+      # Xcode 27 (the macOS 27 SDK the pinned Chromium was built with) is only on GitHub's xcode-27 images.
+      runner: ${{ vars.RELEASE_RUNNER_MACOS || 'xcode-27-xlarge' }}
+      commit: ${{ inputs.commit || github.sha }}
+      release: ${{ inputs.tag != '' }}
+      version: ${{ inputs.version }}
+
+  package:
+    name: Sign, notarize and stage
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ${{ vars.RELEASE_RUNNER_MACOS_PACKAGE || 'macos-26' }}
+    # The signing secrets live only in this environment; give it required reviewers (docs/releases.md).
+    environment: browser-release
+    timeout-minutes: 180
+    env:
+      # The one identity Crescent is signed with (docs/signing.md). check-identity refuses any other.
+      SIGNING_IDENTITY: 'Developer ID Application: Minyu Gao (RKS6P2346W)'
+      TEAM_ID: RKS6P2346W
+    steps:
+      - name: Name the temporary keychain and work folder
+        run: |
+          echo "KEYCHAIN=$RUNNER_TEMP/crescent-ci-signing.keychain-db" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chromium-build-macos
+          path: build-product
+      # Before any secret is used: the build record (build.json) must be of a release build of this tag's version and commit,
+      # and the app archive and args.gn must be the files it recorded (size and SHA-256). Nothing is unpacked here: the builder
+      # extracts the app from that verified archive itself, once, and that extracted app is the only one it signs.
+      - name: Check the build record
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: python tools/release/assemble.py check-build --target macos-arm64 --product-dir build-product --tag "$TAG" --commit "$COMMIT"
+      # Before any secret is used: the new build number must be above the last published release's.
+      - name: Fetch the last release's update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
+          BUILD_NUMBER: ${{ inputs.build }}
+        run: |
+          flags=()
+          if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
+          python tools/release/previous_manifest.py --target macos-arm64 --build "$BUILD_NUMBER" \
+            --output "$RUNNER_TEMP/previous.update.json" "${flags[@]}"
+      - name: Put the signing identity in a temporary keychain
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [[ -z "$P12_BASE64" || -z "$P12_PASSWORD" ]]; then
+            echo "::error::Add MACOS_SIGNING_P12_BASE64 and MACOS_SIGNING_P12_PASSWORD to the browser-release environment (docs/releases.md)."
+            exit 1
+          fi
+          keychain_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$KEYCHAIN"
+          security set-keychain-settings -lut 10800 "$KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN"
+          umask 077
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -f pkcs12 -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          python tools/release/ci_build.py check-identity --keychain "$KEYCHAIN" --identity "$SIGNING_IDENTITY"
+      - name: Write the notarization and update keys
+        env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY_PEM }}
+        run: |
+          for name in NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER UPDATE_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::A notarization or update-key secret is missing from the browser-release environment (docs/releases.md)."
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update-key.pem"
+      - name: Check the Ed25519 backend for update manifests
+        run: python tools/release/update_manifest.py backend
+      - name: Sign, make the DMG, notarize, write the update manifest and stage
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build }}
+          COMMIT: ${{ inputs.commit }}
+          UPDATE_KEY_ID: ${{ vars.UPDATE_KEY_ID || 'crescent-update-key' }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
+          # What notarize.py reads. Given to this step alone: the job's environment file would show them to every later step.
+          CRESCENT_NOTARY_API_KEY_PATH: ${{ runner.temp }}/notary.p8
+          CRESCENT_NOTARY_API_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          CRESCENT_NOTARY_API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json")
+          if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
+          python tools/release/build_release.py --work-dir "$WORK" \
+            --version "$VERSION" --build "$BUILD_NUMBER" --arch arm64 \
+            --identity "$SIGNING_IDENTITY" --team-id "$TEAM_ID" \
+            --update-key-id "$UPDATE_KEY_ID" --update-private-key "$RUNNER_TEMP/update-key.pem" \
+            --update-keys release/update-signing-keys.json \
+            --source-commit "$COMMIT" --build-args build-product/args.gn \
+            --app-archive build-product/crescent-macos-arm64-app.tar --build-record build-product/build.json \
+            "${flags[@]}" --execute
+          python tools/release/assemble.py adopt --target macos-arm64 --dir "$WORK/release-input"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-macos-arm64
+          path: ${{ runner.temp }}/release/release-input
+          if-no-files-found: error
+          overwrite: true
+      - name: Remove the keychain and keys
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/update-key.pem" "$RUNNER_TEMP/signing.p12"
+
+  test-package:
+    name: Test DMG (as built, not notarized)
+    needs: build
+    if: inputs.tag == ''
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chromium-build-macos
+          path: build-product
+      - name: Make the DMG
+        run: |
+          mkdir -p "$RUNNER_TEMP/app"
+          tar -xf build-product/crescent-macos-arm64-app.tar -C "$RUNNER_TEMP/app"
+          python tools/release/make_dmg.py "$RUNNER_TEMP/app/Crescent Browser.app" --version 0.0.0 --arch arm64 \
+            --output-dir "$RUNNER_TEMP/test/dmg" --execute
+          ls -l "$RUNNER_TEMP/test/dmg"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crescent-test-macos
+          path: ${{ runner.temp }}/test/dmg
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

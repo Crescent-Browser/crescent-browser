@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "qaBundle": "org.crescent.browser.qa.import10",
+  "fullRequestedMilestoneComplete": false,
+  "status": "Selected native import/startup gates and one source-disabled Store installation/restart passed",
+  "checks": [
+    {
+      "name": "Automated integration checker rejects the old native output that contains duplicate startup pins",
+      "pass": true
+    },
+    {
+      "name": "Arc populated and empty Profile publication in the corrected build",
+      "pass": true
+    },
+    {
+      "name": "After restart, native Tab menu has exactly one Left pane occurrence after Open imported split",
+      "pass": true
+    },
+    {
+      "name": "Restored split reuses the original pane identities and source right-pane focus",
+      "pass": true
+    },
+    {
+      "name": "Automated persisted-output checker: two native pins, original graph identities, no duplicates after reopen and second shutdown",
+      "pass": true
+    },
+    {
+      "name": "Native Store package installed into its isolated target and stayed Off through normal quit/restart",
+      "pass": true
+    }
+  ],
+  "regressionScope": "The old build wrote four startup pins without logical identities; the corrected build restores the original pair and the native Tab menu confirms one occurrence per pane.",
+  "startupReceipt": "research/import/qa10-startup-persistence.json",
+  "additionalChecks": {
+    "readerConverterChecks": 22,
+    "gnHeaderDependencies": "passed",
+    "chromeBuild": "passed; final GN dependency correction required no compilation actions",
+    "startupOutput": "research/import/qa10-startup-persistence.json"
+  },
+  "storeProbe": {
+    "source": "Synthetic inventory requests source-disabled Google Translate; no source package/private extension state copied",
+    "inventoryImported": true,
+    "sourceDisabled": true,
+    "storeMetadataFetchVerified": true,
+    "nativePermissionPromptVerified": true,
+    "requestedPermission": "Read and change all your data on all websites",
+    "packageInstalled": true,
+    "approvalState": "User explicitly approved the displayed all-websites permission in the disposable QA Profile",
+    "screenshot": "research/import/qa10-store-permission-review.png",
+    "extensionId": "aapbdbdomjkkjkaonfhkkikfgjllcleb",
+    "version": "2.0.18",
+    "manifestVersion": 3,
+    "nativeRestoreResult": {
+      "installed": 1,
+      "failedOrCanceled": 0
+    },
+    "nativeDisabledReasons": [
+      1
+    ],
+    "nativeUIBeforeRestart": "Off",
+    "nativeUIAfterRestart": "Off",
+    "normalQuitVerified": true,
+    "importRecordStatus": "installed",
+    "screenshots": [
+      "research/import/qa10-store-permission-review.png",
+      "research/import/qa10-store-disabled.png",
+      "research/import/qa10-store-disabled-after-restart.png"
+    ],
+    "limits": [
+      "Source inventory was synthetic, not an extension installed in an actual Arc source Profile.",
+      "Disabled UI and persisted native disable reason were verified; no runtime instrumentation proves that every first-activation event was suppressed.",
+      "Source-enabled installs, updates, cancellation/network failures and interrupted-install reconciliation remain unverified."
+    ]
+  }
+}

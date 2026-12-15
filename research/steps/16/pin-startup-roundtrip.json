@@ -1,0 +1,37 @@
+{
+  "pass": true,
+  "headless": true,
+  "mockKeychain": true,
+  "checks": [
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.folder_id.v1": "c10123a9-06c2-4f95-862a-745a87bbab3c",
+        "crescent.pin_emoji.v1": "🚀",
+        "crescent.pin_name.v1": "Voyager QA",
+        "crescent.space_id.v1": "af94e374-2dfe-4226-a4b7-cf77b3fd8068",
+        "url": "http://127.0.0.1:56589/repinned"
+      },
+      "verifiedPinCount": 2,
+      "folderMembershipVerified": true,
+      "spaceMembershipVerified": true
+    },
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.folder_id.v1": "c10123a9-06c2-4f95-862a-745a87bbab3c",
+        "crescent.pin_emoji.v1": "🚀",
+        "crescent.pin_name.v1": "Voyager QA",
+        "crescent.space_id.v1": "af94e374-2dfe-4226-a4b7-cf77b3fd8068",
+        "url": "http://127.0.0.1:56589/repinned"
+      },
+      "verifiedPinCount": 2,
+      "folderMembershipVerified": true,
+      "spaceMembershipVerified": true
+    }
+  ]
+}

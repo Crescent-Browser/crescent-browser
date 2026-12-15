@@ -1,0 +1,118 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26989 of pid 30354",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 26989 of pid 30354",
+      "line": 2,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=26989 pid=30354 size=1200x1006 elements=307 snapshot_id=s000029ad",
+      "line": null,
+      "ms": 265,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [27] AXRadioButton \"undefined - Pinned\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2200,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 26989 of pid 30354",
+      "line": 4,
+      "ms": 19,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=26989 pid=30354 size=1200x1006 elements=332 snapshot_id=s000029af",
+      "line": null,
+      "ms": 271,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "✅ Performed AXPress on [51] AXMenuItem \"Rename Pinned Tab…\".",
+      "line": 7,
+      "ms": 1372,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 26989 of pid 30354",
+      "line": 8,
+      "ms": 254,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=26989 pid=30354 size=1200x1006 elements=45 snapshot_id=s000029b0",
+      "line": null,
+      "ms": 191,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 4584,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001390",
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000029af"
+      ],
+      "pid": 30354,
+      "returned_element_count": 45,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s000029b0",
+      "text": "window_id=26989 pid=30354 size=1200x1006 elements=45 snapshot_id=s000029b0\nelement_token for row [N] = s000029b0:N (row [1] is \"s000029b0:1\"); this read stops at row [44], so rows past it from a larger read are not in s000029b0\n\n- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - AXButton \"Clear Today\"\n    - [4] AXButton \"Spaces: Home\" [actions=[press]]\n    - [5] AXPopUpButton \"View site information\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [7] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [8] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [9] AXButton \"Your Chromium\" [actions=[press]]\n    - [10] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [11] AXWebArea \"New saved page\"\n    - [12] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [13] AXHeading \"New saved page\"\n    - [15] AXStaticText = \"Fixture extension active\"\n    - [16] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [18] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [20] AXLink \"Return to original starting page\" [actions=[press]]\n    - [22] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [23] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [24] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [26] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [27] AXRadioButton \"undefined - Pinned\" [actions=[press]]\n    - [28] AXButton \"New tab\" [actions=[press]]\n    - [29] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [30] AXHeading \"Rename Pinned Tab\"\n  - [31] AXStaticText = \"Up to 256 characters. Leave blank to use the page title.\"\n  - [32] AXStaticText = \"Name\"\n  - [33] AXTextField \"Pinned tab name\" = \"undefined\" [actions=[press]]\n  - [34] AXButton \"Cancel\" [actions=[press]]\n  - [35] AXButton \"Save\" [actions=[press]]\n  - [36] AXButton [actions=[press]]\n  - [37] AXButton [actions=[press]]\n  - [38] AXSheet \"Rename Pinned Tab\" [actions=[raise]]\n    - [39] AXHeading \"Rename Pinned Tab\"\n    - [40] AXStaticText = \"Up to 256 characters. Leave blank to use the page title.\"\n    - [41] AXStaticText = \"Name\"\n    - [42] AXTextField \"Pinned tab name\" = \"undefined\" [actions=[press]]\n    - [43] AXButton \"Cancel\" [actions=[press]]\n    - [44] AXButton \"Save\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (2 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nInvalidated snapshots s000029af: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - AXButton \"Clear Today\"\n    - [4] AXButton \"Spaces: Home\" [actions=[press]]\n    - [5] AXPopUpButton \"View site information\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [7] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [8] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [9] AXButton \"Your Chromium\" [actions=[press]]\n    - [10] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [11] AXWebArea \"New saved page\"\n    - [12] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [13] AXHeading \"New saved page\"\n    - [15] AXStaticText = \"Fixture extension active\"\n    - [16] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [18] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [20] AXLink \"Return to original starting page\" [actions=[press]]\n    - [22] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [23] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [24] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [26] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [27] AXRadioButton \"undefined - Pinned\" [actions=[press]]\n    - [28] AXButton \"New tab\" [actions=[press]]\n    - [29] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [30] AXHeading \"Rename Pinned Tab\"\n  - [31] AXStaticText = \"Up to 256 characters. Leave blank to use the page title.\"\n  - [32] AXStaticText = \"Name\"\n  - [33] AXTextField \"Pinned tab name\" = \"undefined\" [actions=[press]]\n  - [34] AXButton \"Cancel\" [actions=[press]]\n  - [35] AXButton \"Save\" [actions=[press]]\n  - [36] AXButton [actions=[press]]\n  - [37] AXButton [actions=[press]]\n  - [38] AXSheet \"Rename Pinned Tab\" [actions=[raise]]\n    - [39] AXHeading \"Rename Pinned Tab\"\n    - [40] AXStaticText = \"Up to 256 characters. Leave blank to use the page title.\"\n    - [41] AXStaticText = \"Name\"\n    - [42] AXTextField \"Pinned tab name\" = \"undefined\" [actions=[press]]\n    - [43] AXButton \"Cancel\" [actions=[press]]\n    - [44] AXButton \"Save\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (2 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (2 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 26989,
+      "window_title": "New saved page"
+    }
+  }
+}

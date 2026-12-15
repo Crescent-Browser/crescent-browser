@@ -1,0 +1,34 @@
+{
+  "pass": true,
+  "date": "2026-11-11T03:50:20.869730+00:00",
+  "checks": [
+    {
+      "command": [
+        "workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "LOCAL_ARCHIVE_SPACE_IDENTITY_AND_STRUCTURE_PASS\nSIDEBAR_FOLDER_COLLAPSE_PERSISTENCE_PASS\nSIDEBAR_FOLDER_RENAME_IDENTITY_PASS\nSTALE_FOLDER_PARENT_REVALIDATION_PASS\nSIDEBAR_FOLDER_NESTING_GUARDS_PASS\nSIDEBAR_FOLDER_CREATE_AND_GUARDS_PASS\nSPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\nobjc[62763]: Class ANGLESwapCGLLayer is implemented in both <repo>/.cache/chromium/src/out/Crescent/libblink_modules.dylib (0x13114b908) and <repo>/.cache/chromium/src/out/Crescent/libgl_init.dylib (0x1144b80f8). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.\n[1111/115020.858726:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115020.860137:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115020.860194:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115020.860235:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115020.860348:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.sidebar_folders is dictionary but got string in store 4\n"
+    },
+    {
+      "check": "Already-open saved groups are excluded before native restore can move them",
+      "exitCode": 0,
+      "output": "LOCAL_ARCHIVE_SPACE_IDENTITY_AND_STRUCTURE_PASS\nSIDEBAR_FOLDER_COLLAPSE_PERSISTENCE_PASS\nSIDEBAR_FOLDER_RENAME_IDENTITY_PASS\nSTALE_FOLDER_PARENT_REVALIDATION_PASS\nSIDEBAR_FOLDER_NESTING_GUARDS_PASS\nSIDEBAR_FOLDER_CREATE_AND_GUARDS_PASS\nSPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\nobjc[66287]: Class ANGLESwapCGLLayer is implemented in both <repo>/.cache/chromium/src/out/Crescent/libblink_modules.dylib (0x12f92f908) and <repo>/.cache/chromium/src/out/Crescent/libgl_init.dylib (0x112c9c0f8). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.\n[1111/115452.350698:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115452.351936:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115452.351989:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115452.352031:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115452.352141:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.sidebar_folders is dictionary but got string in store 4\n"
+    },
+    {
+      "check": "Astra fixes: reject backing group count/URL changes, already-open group and saved-group fragments",
+      "exitCode": 0,
+      "output": "ARCHIVE_SAVED_GROUP_BACKING_VALIDATION_PASS\nLOCAL_ARCHIVE_SPACE_IDENTITY_AND_STRUCTURE_PASS\nSIDEBAR_FOLDER_COLLAPSE_PERSISTENCE_PASS\nSIDEBAR_FOLDER_RENAME_IDENTITY_PASS\nSTALE_FOLDER_PARENT_REVALIDATION_PASS\nSIDEBAR_FOLDER_NESTING_GUARDS_PASS\nSIDEBAR_FOLDER_CREATE_AND_GUARDS_PASS\nSPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\nobjc[67920]: Class ANGLESwapCGLLayer is implemented in both <repo>/.cache/chromium/src/out/Crescent/libblink_modules.dylib (0x13150b908) and <repo>/.cache/chromium/src/out/Crescent/libgl_init.dylib (0x1148780f8). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.\n[1111/115721.353483:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115721.355339:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/115721.355408:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115721.355451:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/115721.355581:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.sidebar_folders is dictionary but got string in store 4\n"
+    },
+    {
+      "check": "GN header dependency checks: all Crescent targets and modified native browser_view target",
+      "pass": true,
+      "output": "Header dependency check OK\nHeader dependency check OK\n"
+    },
+    {
+      "check": "Build manifest suite",
+      "pass": true,
+      "output": ".............\n----------------------------------------------------------------------\nRan 13 tests in 0.803s\n\nOK\n"
+    }
+  ],
+  "build": "Final full Chrome with all Archive, saved-group and explicit dependency fixes passed."
+}

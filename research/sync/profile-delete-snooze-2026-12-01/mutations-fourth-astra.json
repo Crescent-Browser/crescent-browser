@@ -1,0 +1,190 @@
+[
+ {
+  "rule": "H1: the absence scan takes a Profile this build never saw present",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "profile_delete_smoke: FAIL a Profile the record shows live whose folder was gone when this build first ran is left alone (publish on the old build, sync off, delete, upgrade)"
+ },
+ {
+  "rule": "H1: a start never notes a Profile as seen present",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "profile_delete_smoke: FAIL the first start notes the Profiles whose folder exists, and only those"
+ },
+ {
+  "rule": "H1: a profiles.json of an earlier build counts every Profile in it as seen present",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "caught"
+  },
+  "first": "profile_delete_smoke: FAIL a profiles.json of an earlier build has the folders and none seen present"
+ },
+ {
+  "rule": "H1: the file is written without the ids seen present",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the file round-trips with the ids seen present"
+ },
+ {
+  "rule": "H2c: each file is checked against the free space the disk had at the start",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL two 4 MB files with 6 MB above the floor: the second does not fit, and the first is taken out again",
+  "note": "the first run did not build (an unused variable); made again so that it builds"
+ },
+ {
+  "rule": "H2d: a file the process cannot reach counts as absent",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a file in a folder the process may not search is neither there nor absent"
+ },
+ {
+  "rule": "H2a: the carry does not list the files it made",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the report lists what the carry made, as planned"
+ },
+ {
+  "rule": "H2a: the plan names a file that is already in the receiving folder",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the plan names the file the carry would make: in the old folder and not in the new one (not the one already there, not the one with no file)"
+ },
+ {
+  "rule": "H2a: taking out a move's files leaves their index entries",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and goes with it when it is taken out"
+ },
+ {
+  "rule": "H2a: taking out a move's files leaves the files",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL taking out what it made leaves what was there"
+ },
+ {
+  "rule": "H2b: a rollback does not record the Space as dead",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a rolled-back Space's id is on the list once, last"
+ },
+ {
+  "rule": "H2b: a Space adopted again stays dead",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space adopted again under that id is not dead any more"
+ },
+ {
+  "rule": "H2b: no id is dead",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a rolled-back Space's id is on the list once, last"
+ },
+ {
+  "rule": "H3: a forced session write counts as held while an encrypted append waits for the key",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the backend answered with no error while an encrypted append waits in memory for the key: not on disk"
+ },
+ {
+  "rule": "H4: a retained pin is carried without its emoji",
+  "file": "window_pins.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a retained pin as the move gives it carries its address, title, folder, name, emoji, added time and snooze"
+ },
+ {
+  "rule": "H4: a retained pin is carried without its added time",
+  "file": "window_pins.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a retained pin as the move gives it carries its address, title, folder, name, emoji, added time and snooze"
+ },
+ {
+  "rule": "M2: a Profile Chromium has marked for deletion takes Spaces",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Profile marked for deletion takes none, whoever began its deletion"
+ }
+]

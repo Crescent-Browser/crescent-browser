@@ -1,0 +1,115 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 2 window(s).",
+      "line": 1,
+      "ms": 38,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 2,
+      "detail": "window 28042 of pid 34887",
+      "line": 1,
+      "ms": 7,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window 28042 of pid 34887",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 4,
+      "detail": "window_id=28042 pid=34887 size=910x1006 elements=40 snapshot_id=s00002c17",
+      "line": null,
+      "ms": 137,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 4,
+  "elapsed_ms": 188,
+  "max_calls": 100,
+  "ok": true,
+  "value": {
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000014d5",
+      "element_count": 40,
+      "elements_complete": false,
+      "pid": 34887,
+      "returned_element_count": 40,
+      "screenshot_file_path": "<repo>/research/steps/17/qa-final-restored.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 910,
+      "snapshot_id": "s00002c17",
+      "text": "window_id=28042 pid=34887 size=910x1006 elements=40 snapshot_id=s00002c17\nelement_token for row [N] = s00002c17:N (row [1] is \"s00002c17:1\")\n\n- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [2] AXButton \"Clear Today\" [actions=[press]]\n    - [3] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"Your Chromium\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n    - [10] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [11] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [12] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [13] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [14] AXStaticText = \"📁 Research\"\n      - [15] AXButton \"Folder options: Research\" [actions=[press]]\n      - [16] AXStaticText = \"📁 Launch Notes\"\n      - [17] AXButton \"Folder options: Launch Notes\" [actions=[press]]\n      - [18] AXRadioButton \"Open pin: 🚀 Voyager QA\" [actions=[press]]\n      - [19] AXStaticText = \"📁 Reference\"\n      - [20] AXButton \"Folder options: Reference\" [actions=[press]]\n    - [21] AXRadioButton \"New Tab\" [actions=[press]]\n    - [22] AXButton \"New tab\" [actions=[press]]\n    - [23] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [24] AXButton [actions=[press]]\n  - [25] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [26] AXButton [actions=[press]]",
+      "timeout_ms": 1000,
+      "total_element_count": 40,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [2] AXButton \"Clear Today\" [actions=[press]]\n    - [3] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/repinned\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"Your Chromium\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n    - [10] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [11] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [12] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [13] AXButton \"New Folder\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [14] AXStaticText = \"📁 Research\"\n      - [15] AXButton \"Folder options: Research\" [actions=[press]]\n      - [16] AXStaticText = \"📁 Launch Notes\"\n      - [17] AXButton \"Folder options: Launch Notes\" [actions=[press]]\n      - [18] AXRadioButton \"Open pin: 🚀 Voyager QA\" [actions=[press]]\n      - [19] AXStaticText = \"📁 Reference\"\n      - [20] AXButton \"Folder options: Reference\" [actions=[press]]\n    - [21] AXRadioButton \"New Tab\" [actions=[press]]\n    - [22] AXButton \"New tab\" [actions=[press]]\n    - [23] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [24] AXButton [actions=[press]]\n  - [25] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [26] AXButton [actions=[press]]",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 910,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 28042,
+      "window_title": "New saved page"
+    },
+    "windows": [
+      {
+        "app_name": "Crescent Browser",
+        "bounds": {
+          "height": 1006,
+          "width": 910,
+          "x": 22,
+          "y": 52
+        },
+        "current_space_id": 1,
+        "is_on_screen": true,
+        "layer": 0,
+        "on_current_space": true,
+        "pid": 34887,
+        "space_ids": [
+          1
+        ],
+        "title": "New saved page",
+        "window_id": 28042,
+        "z_index": 65
+      },
+      {
+        "app_name": "Crescent Browser",
+        "bounds": {
+          "height": 1006,
+          "width": 950,
+          "x": 808,
+          "y": 52
+        },
+        "current_space_id": 1,
+        "is_on_screen": true,
+        "layer": 0,
+        "on_current_space": true,
+        "pid": 34887,
+        "space_ids": [
+          1
+        ],
+        "title": "Companion tab",
+        "window_id": 28045,
+        "z_index": 38
+      }
+    ]
+  }
+}

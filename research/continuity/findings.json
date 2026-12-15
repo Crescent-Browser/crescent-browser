@@ -1,0 +1,235 @@
+{
+  "schema": "crescent-research-findings/v1",
+  "date": "2026-11-10",
+  "scope": "Continuity, server architecture and mobile constraints",
+  "method": "Ordinary source review for the explicitly authorized T3 Code reference, plus primary public documentation. REA skill routes complete source repositories to normal tools. This file contains no REA-produced evidence claims.",
+  "sources": [
+    {
+      "id": "T3-routes",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "packages/client-runtime/src/connection/routes.ts",
+      "sha256": "f4a2fb5060f6d15463c26dec7922ea0b53d5311ab715831e5dc6fdb7113ae451",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-supervisor",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "packages/client-runtime/src/connection/supervisor.ts",
+      "sha256": "de833ef66f96621ba7d0f72885bc784bbd61986aec6b77b4f2a39123ab86ca98",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-pairing",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "apps/server/src/auth/PairingGrantStore.ts",
+      "sha256": "ae206fc8849ddcdad6d2032a347453128a4dea20981fccbe41255158c97c5e21",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-onboarding",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "packages/client-runtime/src/connection/onboarding.ts",
+      "sha256": "1051ea6e354c5c92e403128dc1d0842f2e74f9ac93e3a30376f96ee1c4b36803",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-remote",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "packages/shared/src/remote.ts",
+      "sha256": "de815ac7f3e17e217d4ca6345d9d0715892d669a660a3707dcd1b99c75f4fdfb",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-auth",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "docs/internals/environment-auth.md",
+      "sha256": "42075a771c74e4148cb353460a5b6b3afab2759015c7f09d4d7dc9ac31e18c9e",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-connect",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "docs/internals/t3-connect.md",
+      "sha256": "5490eac0fa8cb99d0c9b785d07b05369165dd045fe3de139c10eb630da6a13c3",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-event_sink",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "apps/server/src/orchestration-v2/EventSink.ts",
+      "sha256": "12e8d75d1f731f9d157a17138fa3003100a5cfff1d05898eda70c04a430fff3b",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-thread_replay",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "packages/client-runtime/src/state/threads.ts",
+      "sha256": "014ee6198b7733cbe0fd2c4fb6f89119ad2f04ecb2d872c965e688662bd274b5",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "T3-mobile",
+      "kind": "local-source-review",
+      "repository": "T3 Code (owner-authorized reference checkout)",
+      "commit": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "path": "apps/mobile/src/connection/platform.ts",
+      "sha256": "a6a7a58cd293d975f2182fac7d973966d8dd48f5b0c01d10f5a087cec6449a6b",
+      "limitation": "Observed local checkout; corresponding public revision was not fetched or verified."
+    },
+    {
+      "id": "ARC-MOBILE",
+      "kind": "primary-documentation",
+      "url": "https://resources.arc.net/hc/en-us/articles/25482329571479-Arc-for-iOS-Android-Arc-Search"
+    },
+    {
+      "id": "ARC-WINDOWS",
+      "kind": "primary-documentation",
+      "url": "https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes",
+      "section": "March 21 2024 (historical behavior; do not assume unchanged)"
+    },
+    {
+      "id": "ZEN-FAQ",
+      "kind": "primary-documentation",
+      "url": "https://docs.zen-browser.app/faq",
+      "sections": [
+        "Will there be mobile version for Zen Browser?",
+        "How can I sync my data across multiple devices?"
+      ]
+    },
+    {
+      "id": "IOS-BACKGROUND",
+      "kind": "primary-documentation",
+      "url": "https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app"
+    }
+  ],
+  "findings": [
+    {
+      "id": "CONT-01",
+      "evidence_type": "observed-source",
+      "finding": "Ordered alternate routes are implemented, not simply an abstract LAN/Tailscale idea. The order ranks loopback, LAN, tailnet/VPN, public, SSH, then relay. The supervisor separately probes for better routes and backs off failing routes.",
+      "evidence": "T3-routes:110-130; T3-supervisor:43-74,151-165",
+      "crescent_implication": "Preserve one stable Hub identity across routes. LAN/Tailscale and relay are routes to the same self-hosted Hub; they are not separate datasets. Use hysteresis to avoid Wi-Fi/cellular flapping.",
+      "limitations": "Source review only; no runtime latency measurement."
+    },
+    {
+      "id": "CONT-02",
+      "evidence_type": "observed-source",
+      "finding": "Pairing fetches the public environment descriptor, checks expected identity and protocol compatibility, then redeems the one-time code. Default non-development pairing token lifetime is five minutes. URL helper places the code in a fragment.",
+      "evidence": "T3-onboarding:101-145; T3-pairing:252,390-420; T3-remote:145-170",
+      "crescent_implication": "Crescent descriptor should use /.well-known/crescent/hub. Bind a scanned QR to authenticated Hub identity; a public descriptor alone does not authenticate a server. Short-lived code delegates device access; E2EE key transfer needs a separately specified verified channel.",
+      "limitations": "Fragment keeps secrets out of ordinary HTTP requests, but page scripts, browser history, screenshots and the receiving client can see it. Do not claim a fragment alone establishes E2EE."
+    },
+    {
+      "id": "CONT-03",
+      "evidence_type": "observed-source",
+      "finding": "T3 supports bearer, cookie and DPoP-bound sessions in a common scoped model. WebSocket tickets keep long-lived access tokens out of socket URLs; every RPC checks scope. Relay credentials and environment sessions are different trust boundaries.",
+      "evidence": "T3-auth:1-27,65-90",
+      "crescent_implication": "Crescent Hub auth must be per device, revocable, scoped and enforced on every request. Pin proof keys to devices. Keep cloud subscription identity separate from sync-decryption keys.",
+      "limitations": "DPoP is not content encryption. T3 reference does not establish a ciphertext-only server or Secure Enclave use on every platform."
+    },
+    {
+      "id": "CONT-04",
+      "evidence_type": "observed-source",
+      "finding": "T3 Connect relay Worker provisions endpoints and brokers credentials; regular API/WebSocket traffic then uses the environment tunnel hostname. The relay Worker is outside that data path, but the Cloudflare tunnel remains in it.",
+      "evidence": "T3-connect:1-9,44-67",
+      "crescent_implication": "Correct plan language that says a relay/tunnel carries no data. Separate managed access to a home Hub (requires it online) from fully hosted Crescent Cloud (works with home devices off).",
+      "limitations": "No evidence that a cloud sync Hub can run unchanged from T3 server code. This is an architectural pattern, not code reuse."
+    },
+    {
+      "id": "CONT-05",
+      "evidence_type": "observed-source",
+      "finding": "EventSink reserves command receipts, appends events, applies projections and queues effects within the commit transaction. Its stream subscribes to live events before capturing a high-water sequence, replays through that point, then filters duplicates.",
+      "evidence": "T3-event_sink:288-305,665-725,864-905",
+      "crescent_implication": "Use atomic operation log + idempotency receipt writes, durable ack only after commit, and replay high-water handoff to avoid missing events during reconnect.",
+      "limitations": "T3 processes plaintext server-authoritative commands. Crescent E2EE moves semantic reduction/validation to clients and must specify its own conflict protocol."
+    },
+    {
+      "id": "CONT-06",
+      "evidence_type": "observed-source",
+      "finding": "Client thread replay drops sequence numbers already applied, advances past unknown events, supports snapshots and marks the stream live only at synchronized.",
+      "evidence": "T3-thread_replay:500-530,624-651",
+      "crescent_implication": "Separate received, durably stored and materialized cursors. Preserve unsupported encrypted operations. Never let an old client publish a compacted snapshot that silently discards operations it cannot interpret.",
+      "limitations": "Blindly borrowing skip-unknown semantics is unsafe for an editable browser CRDT/LWW document; require negotiated capabilities or read-only upgrade state for mandatory unknown kinds."
+    },
+    {
+      "id": "CONT-07",
+      "evidence_type": "observed-source",
+      "finding": "Mobile tracks background-to-active transitions and network type changes, including Wi-Fi-to-cellular moves that an online/offline boolean misses. Supervisor has jittered exponential retry capped at five minutes and faster foreground liveness probes.",
+      "evidence": "T3-mobile:86-150; T3-supervisor:43-74,151-153",
+      "crescent_implication": "Implement a shared reconnect state machine: local-first rendering, resume liveness probe, choose reachable route, catch up from committed cursor, resend pending commands by stable id, show offline/connecting/syncing/live state.",
+      "limitations": "Source review only. AppStore background execution is governed by the mobile OS, independent of this client logic."
+    },
+    {
+      "id": "CONT-08",
+      "evidence_type": "observed-documentation",
+      "finding": "Arc Search documentation says desktop Spaces, pinned tabs and Today tabs are accessible via sync until November 23 2026. It provides explicit tab-export flows for iOS and Android; Browse for Me and Incognito tabs are excluded.",
+      "evidence": "ARC-MOBILE",
+      "crescent_implication": "Add mobile export/import intake and an early mobile rescue checklist before November23. Crescent phone app must expose the shared sidebar hierarchy and write locally while disconnected, not merely remote-control a desktop browser.",
+      "limitations": "Arc server implementation and internal mobile wire format remain unknown. No native mobile package or device was inspected in this pass."
+    },
+    {
+      "id": "CONT-09",
+      "evidence_type": "observed-documentation",
+      "finding": "Arc Windows release notes historically documented Spaces/Folders/Tabs sync while excluding history, passwords, extensions, Favorites and Profiles.",
+      "evidence": "ARC-WINDOWS",
+      "crescent_implication": "Label Crescent profile metadata, Favorites, shortcut and history sync as explicit enhancements, not proven Arc parity. Profile IDs must map to separate local engine data stores on each device; never synchronize cookies/site storage.",
+      "limitations": "This source section dates to 2024; current installed behavior must be corroborated before asserting an exclusion still holds."
+    },
+    {
+      "id": "CONT-10",
+      "evidence_type": "observed-documentation",
+      "finding": "Zen FAQ describes Mozilla-account Firefox Sync and selection of sync categories. It also says the team has no current plans for an iOS/Android Zen browser.",
+      "evidence": "ZEN-FAQ",
+      "crescent_implication": "Use Zen as a desktop interaction reference; do not describe a native Zen mobile/server stack that was not found. Crescent mobile and personal Hub are original design work. Firefox sync data interoperability does not imply workspace layout or container-cookie portability.",
+      "limitations": "Documentation is a product statement and may lag current builds; detailed Zen shipped-app sync findings are a separate study."
+    },
+    {
+      "id": "CONT-11",
+      "evidence_type": "observed-documentation",
+      "finding": "Apple treats background notifications as low priority, may delay or throttle them, does not guarantee delivery, and grants bounded execution time when delivered.",
+      "evidence": "IOS-BACKGROUND",
+      "crescent_implication": "Qualify <2s sync as a foreground target with reachable Hub. Background push is an opaque hint only; convergence must work on next foreground launch without push. Personal Hub works without a vendor push service; optional push gateway requires separately designed app credentials and privacy boundaries.",
+      "limitations": "No constant background WebSocket or guaranteed instant mobile update should be promised."
+    },
+    {
+      "id": "CONT-12",
+      "evidence_type": "proposed",
+      "finding": "Offer one Crescent sync protocol with Personal Hub and Crescent Cloud deployment adapters. Personal Hub runs on Mac/Windows/Linux; Crescent Cloud is a paid managed option using TLS without VPN setup.",
+      "evidence": "Owner requirements; CONT-01 through CONT-11",
+      "crescent_implication": "Share domain schemas, validation and protocol tests. Use platform adapters for local SQLite/files/service lifecycle versus Cloudflare storage/WebSocket lifecycle. Add encrypted export/migration, device revocation/key rotation/recovery, retention and cancellation behavior. A cancelled subscription must not disable local browsing.",
+      "limitations": "This is proposed architecture; no Crescent server/mobile implementation or paid infrastructure was deployed."
+    }
+  ],
+  "acceptance_cases": [
+    "Pair phone on home LAN, switch to cellular, fall back to configured Tailscale/managed route while keeping Hub identity.",
+    "Create/reorder/pin tabs independently on laptop and phone during 48h offline interval; reconnect in both orders and compare materialized state and pending queue.",
+    "Suspend phone, lose Wi-Fi, revoke old device, retry failed batch after restart; no duplicate operation, stale credential or silent data loss.",
+    "Keep local browser fully usable with home Hub offline, vendor service unavailable or subscription cancelled.",
+    "Migrate encrypted dataset from Personal Hub to Crescent Cloud and back with verification before old endpoint removal.",
+    "Reject an older client from destructive compaction when it cannot interpret a mandatory operation kind."
+  ],
+  "unresolved": [
+    "Arc private server internals and precise wire protocol.",
+    "Current mobile implementation beyond public documentation; no IPA/APK/device supplied.",
+    "Crescent E2EE key exchange and conflict handling need a dedicated protocol design and prototype.",
+    "Cloudflare unit economics, quotas, operational SLO and backup/restore policy need measurement."
+  ]
+}

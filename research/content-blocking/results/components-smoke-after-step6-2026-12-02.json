@@ -1,0 +1,95 @@
+{
+  "pass": true,
+  "date": "2026-12-01T19:56:24.912Z",
+  "checks": [
+    "A_START_WITH_THE_UPDATER_ON_ASKS_ONLY_ABOUT_THE_KEPT_COMPONENTS",
+    "NO_DOWNLOAD_HOST_IS_REACHED_ON_A_START",
+    "FILES_AN_EARLIER_START_DOWNLOADED_ARE_DELETED_AND_A_KEPT_COMPONENTS_ARE_NOT",
+    "CHROME_COMPONENTS_SHOWS",
+    "A_PAGE_IS_OFFERED_NO_AI",
+    "A_SCANNED_PDF_REGISTERS_NO_COMPONENT",
+    "NOTHING_BUT_THE_LOOPBACK_SERVER_WAS_REACHED"
+  ],
+  "details": {
+    "A_START_WITH_THE_UPDATER_ON_ASKS_ONLY_ABOUT_THE_KEPT_COMPONENTS": {
+      "updateChecks": 1,
+      "asked": [
+        "PKI Metadata (efniojlnjndmcbiieegkicadnoecjjef)",
+        "Certificate Error Assistant (giekcmmlnklenlaomppkphknjmnnpneh)",
+        "CRLSet (hfnkpimlhhgieaddgfemjhofmfblmnib)",
+        "Safety Tips (jflookgnkcckhobaglndicnbbgbonegd)",
+        "File Type Policies (khaoiebndkojlmppeemjhbpbandiljpe)",
+        "Trust Token Key Commitments (kiabhabjdbkjdpjbpigfodbdjmbglcoo)",
+        "MEI Preload (laoigpblnllgcgjnjnllmfolckpjlhki)",
+        "Origin Trials (llkgjffcdpffmhiakmfcdcblohccpfmo)",
+        "Zxcvbn Data Dictionaries (ojhpjlocmbogdgmfpkhlaaeamibhnphh)"
+      ]
+    },
+    "NO_DOWNLOAD_HOST_IS_REACHED_ON_A_START": {
+      "mappedToTheLoopbackServer": [
+        "edgedl.me.gvt1.com",
+        "dl.google.com",
+        "redirector.gvt1.com",
+        "www.google.com"
+      ],
+      "requests": 0
+    },
+    "FILES_AN_EARLIER_START_DOWNLOADED_ARE_DELETED_AND_A_KEPT_COMPONENTS_ARE_NOT": {
+      "deleted": [
+        "OptimizationGuideModelsManifest",
+        "OptGuidePredictionModels",
+        "Subresource Filter",
+        "ActorSafetyLists",
+        "AmountExtractionHeuristicRegexes",
+        "CaptchaProviders",
+        "Crowd Deny",
+        "OnDeviceHeadSuggestModel",
+        "OptimizationHints",
+        "WasmTtsEngine",
+        "TranslateKit",
+        "screen_ai"
+      ],
+      "kept": "ZxcvbnData"
+    },
+    "CHROME_COMPONENTS_SHOWS": {
+      "rows": [
+        "CRLSet",
+        "Certificate Error Assistant",
+        "File Type Policies",
+        "MEI Preload",
+        "Origin Trials",
+        "PKI Metadata",
+        "Safety Tips",
+        "Trust Token Key Commitments",
+        "Zxcvbn Data Dictionaries"
+      ],
+      "count": 9
+    },
+    "A_PAGE_IS_OFFERED_NO_AI": {
+      "LanguageModel": false,
+      "Summarizer": false,
+      "Writer": false,
+      "Rewriter": false,
+      "Proofreader": false,
+      "Translator": false,
+      "LanguageDetector": false,
+      "speechInstall": false,
+      "speechAvailable": false,
+      "ai": false
+    },
+    "A_SCANNED_PDF_REGISTERS_NO_COMPONENT": {
+      "updateChecksAfterwards": 0
+    },
+    "NOTHING_BUT_THE_LOOPBACK_SERVER_WAS_REACHED": {
+      "namesResolved": [
+        "127.0.0.1",
+        "update.test",
+        "www.google.com"
+      ],
+      "lookupsTheResolverRefused": 0
+    }
+  },
+  "secondsRun": 43,
+  "scope": "Headed test copy with invisible windows, one synthetic Profile, the component updater on and pointed at a loopback server that answers nothing. Not covered: Live Caption and its speech component, Reading mode, a screen reader on a scanned PDF, other platforms.",
+  "browser": "test copy of this commit"
+}

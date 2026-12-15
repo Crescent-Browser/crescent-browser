@@ -1,0 +1,350 @@
+{
+ "allowedHosts": [
+  "chromewebstore.google.com",
+  "www.gstatic.com",
+  "clients2.google.com",
+  "clients2.googleusercontent.com"
+ ],
+ "extensionId": "ddkjiahejlhfcafbddmgiahcphecmpfh",
+ "page": "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh?hl=en-US",
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+ "frontmost": "frontmost is test browser: false",
+ "windows": "on-screen layer 0 alpha 0 { Height = 900; Width = 1280; X = 22; Y = 52; } pid 59937 onScreen 1 all 3",
+ "navigate": {
+  "frameId": "A83C92F6D4ACBC764C38734A5A821D24",
+  "loaderId": "03155725D97FCE982659B484E901E465",
+  "isDownload": false
+ },
+ "store": {
+  "url": "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+  "title": "uBlock Origin Lite - Chrome Web Store",
+  "buttons": [
+   {
+    "text": "Discover",
+    "disabled": false
+   },
+   {
+    "text": "Extensions",
+    "disabled": false
+   },
+   {
+    "text": "Themes",
+    "disabled": false
+   },
+   {
+    "text": "Install Chrome",
+    "disabled": false
+   },
+   {
+    "text": "Share",
+    "disabled": false
+   },
+   {
+    "text": "Add to Chrome",
+    "disabled": false
+   }
+  ],
+  "webstorePrivate": true,
+  "textStart": [
+   "chrome web store",
+   "Sign in",
+   "Discover",
+   "Extensions",
+   "Themes",
+   "Switch to Chrome to install extensions and themes",
+   "Install Chrome",
+   "uBlock Origin Lite"
+  ]
+ },
+ "button": {
+  "x": 960.4140625,
+  "y": 282,
+  "text": "Add to Chrome",
+  "disabled": false
+ },
+ "prompt": [],
+ "storeAfterClick": {
+  "url": "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+  "title": "uBlock Origin Lite - Chrome Web Store",
+  "buttons": [
+   {
+    "text": "Discover",
+    "disabled": false
+   },
+   {
+    "text": "Extensions",
+    "disabled": false
+   },
+   {
+    "text": "Themes",
+    "disabled": false
+   },
+   {
+    "text": "Install Chrome",
+    "disabled": false
+   },
+   {
+    "text": "Share",
+    "disabled": false
+   },
+   {
+    "text": "Add to Chrome",
+    "disabled": false
+   }
+  ],
+  "webstorePrivate": true,
+  "textStart": [
+   "chrome web store",
+   "Sign in",
+   "Discover",
+   "Extensions",
+   "Themes",
+   "Switch to Chrome to install extensions and themes",
+   "Install Chrome",
+   "uBlock Origin Lite"
+  ]
+ },
+ "calls": [
+  {
+   "name": "getReferrerChain",
+   "result": [
+    ""
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "isInIncognitoMode",
+   "result": [
+    false
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "shouldShowEnterprisePromotionBanner",
+   "result": [
+    "PROMOTION_TYPE_UNSPECIFIED"
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "getFullChromeVersion",
+   "result": [
+    [
+     "version_number"
+    ]
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "getFullChromeVersion",
+   "result": [
+    [
+     "version_number"
+    ]
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "getExtensionStatus",
+   "result": [
+    "installable"
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "isInIncognitoMode",
+   "result": [
+    false
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "getFullChromeVersion",
+   "result": [
+    [
+     "version_number"
+    ]
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "isInIncognitoMode",
+   "result": [
+    false
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "beginInstallWithManifest3",
+   "result": [
+    "icon_error"
+   ],
+   "lastError": "Image decode failed",
+   "error": null
+  },
+  {
+   "name": "getExtensionStatus",
+   "result": [
+    "installable"
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "isInIncognitoMode",
+   "result": [
+    false
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "getFullChromeVersion",
+   "result": [
+    [
+     "version_number"
+    ]
+   ],
+   "lastError": null,
+   "error": null
+  },
+  {
+   "name": "isInIncognitoMode",
+   "result": [
+    false
+   ],
+   "lastError": null,
+   "error": null
+  }
+ ],
+ "extensions": [],
+ "log": [],
+ "netlog": {
+  "hosts": {
+   "accounts.google.com": {
+    "requests": 4,
+    "answered": 0,
+    "errors": {
+     "-20": 4
+    },
+    "paths": [
+     "/ListAccounts"
+    ]
+   },
+   "chromewebstore.google.com": {
+    "requests": 3,
+    "answered": 2,
+    "errors": {
+     "-3": 1
+    },
+    "paths": [
+     "/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+     "/_/ChromeWebStoreConsumerFeUi/browserinfo"
+    ]
+   },
+   "fonts.googleapis.com": {
+    "requests": 1,
+    "answered": 0,
+    "errors": {
+     "-105": 1
+    },
+    "paths": [
+     "/css2"
+    ]
+   },
+   "www.gstatic.com": {
+    "requests": 15,
+    "answered": 15,
+    "errors": {}
+   },
+   "www.googletagmanager.com": {
+    "requests": 1,
+    "answered": 0,
+    "errors": {
+     "-105": 1
+    },
+    "paths": [
+     "/gtag/js"
+    ]
+   },
+   "fonts.gstatic.com": {
+    "requests": 7,
+    "answered": 0,
+    "errors": {
+     "-105": 4,
+     "-400": 3
+    }
+   },
+   "lh3.googleusercontent.com": {
+    "requests": 33,
+    "answered": 0,
+    "errors": {
+     "-105": 33
+    }
+   },
+   "ogads-pa.clients6.google.com": {
+    "requests": 1,
+    "answered": 0,
+    "errors": {
+     "-105": 1
+    },
+    "paths": [
+     "/$rpc/google.internal.onegoogle.asyncdata.v1.AsyncDataService/GetAsyncData"
+    ]
+   },
+   "ssl.gstatic.com": {
+    "requests": 8,
+    "answered": 0,
+    "errors": {
+     "-105": 8
+    }
+   },
+   "apis.google.com": {
+    "requests": 2,
+    "answered": 0,
+    "errors": {
+     "-105": 2
+    },
+    "paths": [
+     "/js/client.js"
+    ]
+   },
+   "play.google.com": {
+    "requests": 14,
+    "answered": 0,
+    "errors": {
+     "-105": 14
+    },
+    "paths": [
+     "/log"
+    ]
+   }
+  },
+  "outsideAddresses": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 6
+   },
+   "address 2 of (no name recorded)": {
+    "TCP_CONNECT": 4,
+    "TCP_CONNECT_ATTEMPT": 2,
+    "UDP_CONNECT": 1,
+    "udpBytesSent": 3991
+   },
+   "address 3 of (no name recorded)": {
+    "TCP_CONNECT": 2,
+    "TCP_CONNECT_ATTEMPT": 1,
+    "UDP_CONNECT": 1,
+    "udpBytesSent": 18872
+   }
+  }
+ }
+}

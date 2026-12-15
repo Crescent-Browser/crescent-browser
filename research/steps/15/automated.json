@@ -1,0 +1,22 @@
+{
+  "pass": true,
+  "date": "2026-11-11T01:53:10.246312+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n[1111/095310.242172:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/095310.244669:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/095310.244775:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/095310.244865:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n"
+    },
+    {
+      "command": [
+        "workspace_registry_smoke"
+      ],
+      "phase": "after native saved-group review fix",
+      "exitCode": 0,
+      "output": "SPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n[1111/100643.651684:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/100643.653536:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/100643.653586:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/100643.653630:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n"
+    }
+  ],
+  "build": "Full reviewed Chrome incremental build exit 0; 35 planned actions"
+}

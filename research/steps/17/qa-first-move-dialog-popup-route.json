@@ -1,0 +1,91 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 27463 of pid 87792",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 27463 of pid 87792",
+      "line": 2,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=27463 pid=87792 size=1200x1006 elements=333 snapshot_id=s00002aee",
+      "line": null,
+      "ms": 266,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [30] AXButton \"Folder options: Launch Notes\"",
+      "line": 3,
+      "ms": 760,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "Found 3 window(s).",
+      "line": 4,
+      "ms": 3,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 6,
+      "detail": "window 27563 of pid 87792",
+      "line": 6,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 7,
+      "detail": "window 27563 of pid 87792",
+      "line": 7,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 8,
+      "detail": "window_id=27563 pid=87792 elements=295 snapshot_id=s00002af0",
+      "line": null,
+      "ms": 185,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 9,
+      "detail": "Background input refused (window_not_found): WindowServer has no record of window 27563 (closed or stale); re-enumerate windows and re-target",
+      "line": 11,
+      "ms": 348,
+      "ok": false,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 9,
+  "elapsed_ms": 1578,
+  "error": {
+    "call": 9,
+    "code": "window_not_found",
+    "kind": "exception",
+    "line": 11,
+    "message": "click failed: Background input refused (window_not_found): WindowServer has no record of window 27563 (closed or stale); re-enumerate windows and re-target",
+    "op": "click"
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

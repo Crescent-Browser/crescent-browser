@@ -1,0 +1,191 @@
+{
+ "mode": "local",
+ "allowedHosts": [],
+ "seconds": 60,
+ "manualCheck": true,
+ "switches": [
+  "--component-updater=url-source=http://update.test/service/update2/json,initial-delay=2"
+ ],
+ "atStart": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - Update error Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - Update error Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - Update error Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - Update error Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - Update error Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - Update error Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - Update error Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - Update error Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - Update error Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - Update error Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - Update error Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - Update error Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - Update error Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - Update error Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - Update error Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - Update error Check for update"
+ ],
+ "clicked": "Check for update",
+ "atEnd": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - Update error Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - Update error Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - Update error Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - Update error Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - Update error Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - Update error Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - Update error Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - Update error Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Update error Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - Update error Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - Update error Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - Update error Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - Update error Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - Update error Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - Update error Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - Update error Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - Update error Check for update"
+ ],
+ "timeline": [
+  {
+   "afterSeconds": 13,
+   "files": {}
+  }
+ ],
+ "files": {},
+ "manifests": {},
+ "hashes": {},
+ "localState": {
+  "subresource_filter": {
+   "ruleset_version": {
+    "checksum": 0,
+    "content": "",
+    "format": 0
+   }
+  },
+  "component": null
+ },
+ "componentFolders": [
+  "ActorSafetyLists",
+  "AmountExtractionHeuristicRegexes",
+  "CaptchaProviders",
+  "CertificateRevocation",
+  "ChromeFeatureState",
+  "Crowd Deny",
+  "Default",
+  "DevToolsActivePort",
+  "FileTypePolicies",
+  "First Run",
+  "GPUPersistentCache",
+  "GraphiteDawnCache",
+  "Last Version",
+  "Local State",
+  "MEIPreload",
+  "NativeMessagingHosts",
+  "OnDeviceHeadSuggestModel",
+  "OptGuidePredictionModels",
+  "OptimizationGuideModelsManifest",
+  "OptimizationHints",
+  "OriginTrials",
+  "PKIMetadata",
+  "RunningChromeVersion",
+  "SSLErrorAssistant",
+  "SafetyTips",
+  "SingletonCookie",
+  "SingletonLock",
+  "SingletonSocket",
+  "Subresource Filter",
+  "TrustTokenKeyCommitments",
+  "Variations",
+  "WasmTtsEngine",
+  "ZxcvbnData",
+  "component_crx_cache",
+  "extensions_crx_cache",
+  "segmentation_platform"
+ ],
+ "netlog": {
+  "hosts": {
+   "accounts.google.com": {
+    "requests": 5,
+    "answered": 0,
+    "errors": {
+     "-20": 5
+    },
+    "paths": [
+     "/ListAccounts"
+    ]
+   },
+   "update.test": {
+    "requests": 3,
+    "answered": 3,
+    "errors": {},
+    "paths": [
+     "/service/update2/json"
+    ]
+   }
+  },
+  "resolvedOutside": [],
+  "outsideAddresses": {
+   "[2001:4860:4860::8888]:443": {
+    "UDP_CONNECT": 9
+   }
+  }
+ },
+ "netlogFile": null,
+ "updateRequests": [
+  {
+   "method": "POST",
+   "path": "/service/update2/json",
+   "query": "?cup2key=<nonce>&cup2hreq=<hash>",
+   "headers": {
+    "host": "update.test",
+    "connection": "keep-alive",
+    "content-length": "739",
+    "x-goog-update-appid": "ceofaddefefcbblgcgnibnonglccbfja",
+    "x-goog-update-interactivity": "fg",
+    "x-goog-update-updater": "chromium-160.0.8171.0",
+    "content-type": "application/json",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.0.0 Safari/537.36",
+    "accept-encoding": "gzip, deflate"
+   },
+   "body": "{\"request\":{\"@os\":\"mac\",\"@updater\":\"chromium\",\"acceptformat\":\"crx3,download,puff,run,xz,zucc\",\"apps\":[{\"appid\":\"ceofaddefefcbblgcgnibnonglccbfja\",\"enabled\":true,\"installsource\":\"ondemand\",\"lang\":\"en-US\",\"manifest_channel\":\"\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"}],\"arch\":\"arm64\",\"dedup\":\"cr\",\"domainjoined\":false,\"hw\":{\"avx\":false,\"physmemory\":16,\"sse\":false,\"sse2\":false,\"sse3\":false,\"sse41\":false,\"sse42\":false,\"ssse3\":false},\"ismachine\":false,\"os\":{\"arch\":\"arm64\",\"deviceformfactor\":\"desktop\",\"platform\":\"Mac OS X\",\"version\":\"27.0.1\"},\"prodversion\":\"160.0.8171.0\",\"protocol\":\"4.0\",\"requestid\":\"{af9c377c-5592-4213-a624-443fa0dde9fd}\",\"sessionid\":\"{73000a49-7b7b-473e-a89b-b2269a8dd07d}\",\"updaterversion\":\"160.0.8171.0\"}}"
+  },
+  {
+   "method": "POST",
+   "path": "/service/update2/json",
+   "query": "?cup2key=<nonce>&cup2hreq=<hash>",
+   "headers": {
+    "host": "update.test",
+    "connection": "keep-alive",
+    "content-length": "3087",
+    "x-goog-update-appid": "ceofaddefefcbblgcgnibnonglccbfja,kpfeefaldebcckpkaeelpiecbjfpbmle,lmelglejhemejginpboagddgdfbepgmp,obedbbhbpmojnkanicioggnmelmoomoc,llkgjffcdpffmhiakmfcdcblohccpfmo,khaoiebndkojlmppeemjhbpbandiljpe,jflookgnkcckhobaglndicnbbgbonegd,hfnkpimlhhgieaddgfemjhofmfblmnib,gcmjkmgdlgnkkcocmoeiminaijmmjnii,kiabhabjdbkjdpjbpigfodbdjmbglcoo,ggkkehgbnfjpeggfpleeakpidbkibbmn,giekcmmlnklenlaomppkphknjmnnpneh,ninodabcejpeglfjbkhdplaoglpcbffj,efniojlnjndmcbiieegkicadnoecjjef,ojhpjlocmbogdgmfpkhlaaeamibhnphh,pficcddpglkpaaihklmahepgjmefdnom,bjbcblmdcnggnibecjikpoljcgkbgphl,hajigopbbjhghbfimgkfmpenfkclmohk,laoigpblnllgcgjnjnllmfolckpjlhki",
+    "x-goog-update-interactivity": "bg",
+    "x-goog-update-updater": "chromium-160.0.8171.0",
+    "content-type": "application/json",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.0.0 Safari/537.36",
+    "accept-encoding": "gzip, deflate"
+   },
+   "body": "{\"request\":{\"@os\":\"mac\",\"@updater\":\"chromium\",\"acceptformat\":\"crx3,download,puff,run,xz,zucc\",\"apps\":[{\"appid\":\"ceofaddefefcbblgcgnibnonglccbfja\",\"enabled\":true,\"lang\":\"en-US\",\"manifest_channel\":\"\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"kpfeefaldebcckpkaeelpiecbjfpbmle\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"tflite_engine_version\":\"2.23.0\",\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"lmelglejhemejginpboagddgdfbepgmp\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"accept_locale\":\"ENUS500000\",\"appid\":\"obedbbhbpmojnkanicioggnmelmoomoc\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"llkgjffcdpffmhiakmfcdcblohccpfmo\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"khaoiebndkojlmppeemjhbpbandiljpe\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"jflookgnkcckhobaglndicnbbgbonegd\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"hfnkpimlhhgieaddgfemjhofmfblmnib\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"gcmjkmgdlgnkkcocmoeiminaijmmjnii\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"kiabhabjdbkjdpjbpigfodbdjmbglcoo\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"ggkkehgbnfjpeggfpleeakpidbkibbmn\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"giekcmmlnklenlaomppkphknjmnnpneh\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"ninodabcejpeglfjbkhdplaoglpcbffj\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"efniojlnjndmcbiieegkicadnoecjjef\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"ojhpjlocmbogdgmfpkhlaaeamibhnphh\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"pficcddpglkpaaihklmahepgjmefdnom\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"bjbcblmdcnggnibecjikpoljcgkbgphl\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"hajigopbbjhghbfimgkfmpenfkclmohk\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"},{\"appid\":\"laoigpblnllgcgjnjnllmfolckpjlhki\",\"enabled\":true,\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"1.0.7.1652906823\"}],\"arch\":\"arm64\",\"dedup\":\"cr\",\"domainjoined\":false,\"hw\":{\"avx\":false,\"physmemory\":16,\"sse\":false,\"sse2\":false,\"sse3\":false,\"sse41\":false,\"sse42\":false,\"ssse3\":false},\"ismachine\":false,\"os\":{\"arch\":\"arm64\",\"deviceformfactor\":\"desktop\",\"platform\":\"Mac OS X\",\"version\":\"27.0.1\"},\"prodversion\":\"160.0.8171.0\",\"protocol\":\"4.0\",\"requestid\":\"{15719b14-fa86-434f-9aee-5febb4918f6d}\",\"sessionid\":\"{a7bfd197-949d-48bc-aed0-6471fb65639d}\",\"updaterversion\":\"160.0.8171.0\"}}"
+  },
+  {
+   "method": "POST",
+   "path": "/service/update2/json",
+   "query": "?cup2key=<nonce>&cup2hreq=<hash>",
+   "headers": {
+    "host": "update.test",
+    "connection": "keep-alive",
+    "content-length": "717",
+    "x-goog-update-appid": "gcmjkmgdlgnkkcocmoeiminaijmmjnii",
+    "x-goog-update-interactivity": "fg",
+    "x-goog-update-updater": "chromium-160.0.8171.0",
+    "content-type": "application/json",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.0.0 Safari/537.36",
+    "accept-encoding": "gzip, deflate"
+   },
+   "body": "{\"request\":{\"@os\":\"mac\",\"@updater\":\"chromium\",\"acceptformat\":\"crx3,download,puff,run,xz,zucc\",\"apps\":[{\"appid\":\"gcmjkmgdlgnkkcocmoeiminaijmmjnii\",\"enabled\":true,\"installsource\":\"ondemand\",\"lang\":\"en-US\",\"ping\":{\"r\":-2},\"updatecheck\":{},\"version\":\"0.0.0.0\"}],\"arch\":\"arm64\",\"dedup\":\"cr\",\"domainjoined\":false,\"hw\":{\"avx\":false,\"physmemory\":16,\"sse\":false,\"sse2\":false,\"sse3\":false,\"sse41\":false,\"sse42\":false,\"ssse3\":false},\"ismachine\":false,\"os\":{\"arch\":\"arm64\",\"deviceformfactor\":\"desktop\",\"platform\":\"Mac OS X\",\"version\":\"27.0.1\"},\"prodversion\":\"160.0.8171.0\",\"protocol\":\"4.0\",\"requestid\":\"{38ed521e-032f-49ef-a06d-4db84e374427}\",\"sessionid\":\"{492c1d26-5197-46cb-9329-7667c754d990}\",\"updaterversion\":\"160.0.8171.0\"}}"
+  }
+ ]
+}

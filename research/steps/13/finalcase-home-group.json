@@ -1,0 +1,67 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26818 of pid 1545",
+      "line": 1,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 26818 of pid 1545",
+      "line": 2,
+      "ms": 6,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=26818 pid=1545 size=1200x1006 elements=191 snapshot_id=s0000293f",
+      "line": null,
+      "ms": 271,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [29] AXRadioButton \"Navigated page\" value=\"1\" selected",
+      "line": 3,
+      "ms": 2172,
+      "ok": true,
+      "op": "right_click"
+    },
+    {
+      "call": 5,
+      "detail": "window 26818 of pid 1545",
+      "line": 4,
+      "ms": 26,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=26818 pid=1545 size=1200x1006 elements=273 snapshot_id=s00002941",
+      "line": null,
+      "ms": 247,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 6,
+  "elapsed_ms": 2731,
+  "error": {
+    "call": null,
+    "code": null,
+    "kind": "exception",
+    "line": 6,
+    "message": "Error: Requested native tab command absent",
+    "op": null
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

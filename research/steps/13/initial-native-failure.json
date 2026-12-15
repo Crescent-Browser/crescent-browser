@@ -1,0 +1,8 @@
+{
+  "pass": false,
+  "observed": "After switching to Renamed QA, the Home pin remained visible in AX and screenshot although its stored membership was Home.",
+  "sourceLibrarySha256": "ff6c557890aa497067625a98ab5e816e3297749c6017784e537900ceca999371",
+  "receipt": "qa-work-empty.json",
+  "fix": "Register the collection root through the controller-owned BrowserView during initialization, before native-window lookup is available.",
+  "retest": "Registration fix passed in qa-registration-retest.json; a separate orientation tree-refresh failure was then observed in qa-horizontal-initial.json and fixed before final QA."
+}

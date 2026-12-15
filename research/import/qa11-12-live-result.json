@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "qaBundles": [
+    "org.crescent.browser.qa.import11",
+    "org.crescent.browser.qa.import12"
+  ],
+  "fullRequestedMilestoneComplete": false,
+  "source": "Generated Arc-shaped fixture; no personal browser data",
+  "fixtureGenerator": "tools/create-import-catalog-fixture.py",
+  "fixture": {
+    "source": "/private/tmp/crescent-import11-catalog-source",
+    "savedTabs": 601,
+    "folders": 2,
+    "visibleItemsInitially": 603,
+    "sha256": {
+      "Default/Preferences": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "Local State": "319e9090d9b26acd771bfbc5128af2975d68787dc0abaaae20868dd0750e8b7d",
+      "Profile 1/Preferences": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "StorableSidebar.json": "152b17be9bea6a555cc66aee7f3e7bbcb3f9041d2d338691645af8744447095f"
+    }
+  },
+  "automated": {
+    "readerConverterCases": 22,
+    "catalogProjection": "604 eligible records exposed exactly once across 13 pages; filtering, depth, cycle rejection and page overflow covered in compiled smoke",
+    "chromeBuild": "passed",
+    "gnHeaderDependencies": "passed",
+    "durableNativeOutput": "research/import/qa12-catalog-persistence.json"
+  },
+  "nativeChecks": [
+    {
+      "name": "Catalog import publishes populated and empty isolated Profiles",
+      "pass": true
+    },
+    {
+      "name": "Only New Tab is open initially; all 603 saved records remain lazy",
+      "pass": true
+    },
+    {
+      "name": "Each of 12 Next and 12 Previous actions shows the expected 50-item range in QA11",
+      "pass": true
+    },
+    {
+      "name": "Catalog item 600 opens at https://example.com/?crescent=catalog-600",
+      "pass": true
+    },
+    {
+      "name": "Nested and outer folder collapse/expand update visible counts correctly",
+      "pass": true
+    },
+    {
+      "name": "Cancel removal preserves the empty target Profile",
+      "pass": true
+    },
+    {
+      "name": "Reimport after removal creates only the missing empty Profile and preserves populated library edits",
+      "pass": true
+    },
+    {
+      "name": "QA12 removal retires stale Open/Remove controls and the source-token receipt",
+      "pass": true
+    },
+    {
+      "name": "QA12 revisits every catalog page and reuses item 600 after restart",
+      "pass": true
+    },
+    {
+      "name": "Normal shutdown leaves 603 graph records and one native startup pin with matching identity",
+      "pass": true
+    }
+  ],
+  "observedRegression": {
+    "build": "QA11",
+    "finding": "Deleted Profile remained as stale Open/Remove buttons in the import result",
+    "fixedIn": "QA12",
+    "fix": "Observe actual Profile removal; retire matching receipts/controls and revalidate target identity before opening"
+  },
+  "screenshots": [
+    "research/import/qa11-catalog-item600.png",
+    "research/import/qa11-remove-empty-confirm.png",
+    "research/import/qa12-after-empty-removal.png",
+    "research/import/qa12-catalog-final-page.png"
+  ],
+  "limits": [
+    "50-item pagination provides access; search, large-library performance and keyboard/focus ergonomics are not certified.",
+    "Only removal of an empty disposable imported Profile was exercised; open edited Profiles, beforeunload cancellation and crash recovery remain gates.",
+    "Tests are macOS arm64 only; source snapshots are authored fixtures.",
+    "No delegated implementation review was run."
+  ]
+}

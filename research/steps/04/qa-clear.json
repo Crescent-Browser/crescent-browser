@@ -1,0 +1,81 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012e6",
+      "diff_counts": {
+        "added": 14,
+        "changed": 0,
+        "removed": 7
+      },
+      "element_count": 44,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002777"
+      ],
+      "pid": 95739,
+      "returned_element_count": 44,
+      "screenshot_file_path": "<repo>/research/steps/04/qa-clear.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002775",
+      "since_status": "diff",
+      "snapshot_id": "s00002778",
+      "timeout_ms": 1000,
+      "total_element_count": 44,
+      "tree_diff": "since s00002775: 14 added, 0 changed, 7 removed. Use element_tokens s00002778:N for + and ~ rows and unchanged rows; - ids are from s00002775.\n+ [29] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n+ [31] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n+ [32] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n+ [33] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n+ [34] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n+ [35] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n+ [36] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n+ [37] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n+ [38] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n+ [39] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n+ [40] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n+ [41] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n+ [42] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n+ [43] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n- [28] AXHeading \"Choose Pin Emoji\"\n- [29] AXStaticText = \"Enter one emoji. Leave blank to use the site icon.\"\n- [30] AXStaticText = \"Emoji\"\n- [31] AXTextField \"Pinned tab emoji\" = \"🌙\" [actions=[press]]\n- [32] AXButton \"Cancel\" [actions=[press]]\n- [33] AXButton \"Save\" [actions=[press]]\n- [36] AXSheet \"Choose Pin Emoji\" [actions=[raise]]\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 105 node(s) (5 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nreindexed: [34-34] -> [28-28]\nreindexed: [35-35] -> [30-30]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26175,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s00002775: 14 added, 0 changed, 7 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Set AXValue on [31] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[31] AXTextField \"Pinned tab emoji\" value=\"🌙\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [33] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[33] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

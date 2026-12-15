@@ -1,0 +1,42 @@
+{
+  "pass": true,
+  "date": "2026-12-01T22:56:06.044Z",
+  "app": "a scratch copy of the packaged test app whose worker never acknowledges",
+  "expectedRules": 14871,
+  "extensionVersion": "1.0.0",
+  "checks": [
+    "BASELINE_WITH_BLOCKING_OFF_EVERY_FIXTURE_HOST_IS_REACHED",
+    "R1_WITHOUT_AN_ACKNOWLEDGMENT_THE_PAGE_IS_NOT_RELOADED_AND_IS_LEFT_AS_IT_WAS_SHOWN",
+    "THE_BROWSER_NEVER_ASKED_FOR_A_HOST_OUTSIDE_THE_FIXTURE"
+  ],
+  "scenarios": {
+    "BASELINE_WITH_BLOCKING_OFF_EVERY_FIXTURE_HOST_IS_REACHED": {
+      "adHosts": [
+        "000491b06a.com",
+        "0017c6c37c.com",
+        "0019x.com",
+        "00427011ae.com",
+        "005ad66f1d.com",
+        "009f45b51c.com"
+      ],
+      "trackerHosts": [
+        "00px.net",
+        "1bliq.io",
+        "1epc8o1tg9zz.com",
+        "2cnt.net",
+        "2znp09oa.com",
+        "3gl.net"
+      ]
+    },
+    "R1_WITHOUT_AN_ACKNOWLEDGMENT_THE_PAGE_IS_NOT_RELOADED_AND_IS_LEFT_AS_IT_WAS_SHOWN": {
+      "waitedMs": 7000,
+      "rulesAfter": 14871,
+      "preferenceChanged": true
+    },
+    "THE_BROWSER_NEVER_ASKED_FOR_A_HOST_OUTSIDE_THE_FIXTURE": {
+      "outside": [],
+      "lookupsTheResolverRefused": 23
+    }
+  },
+  "scope": "Headless macOS test copy, synthetic Profiles, a loopback fixture server; ad and tracker hosts are real names from the lists mapped to loopback. Not tested: a real ad server, video ads, the Settings page and the shield (see the live checks), a private window."
+}

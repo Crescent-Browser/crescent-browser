@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Nested tables</title></head><body>
+<h1>Nested tables</h1>
+<p>Tables inside tables, a header only in the innermost one, and a formula deep inside: the copy must stay within the writer's nesting.</p>
+<div id="deep"></div>
+<div id="formula"></div>
+<script>
+  let html = '<th>Innermost header</th><td>deep cell</td>';
+  for (let i = 0; i < 33; i++) html = '<table><tr><td>' + html + '</td></tr></table>';
+  document.getElementById('deep').innerHTML = html;
+  let math = '<mi>x</mi>';
+  for (let i = 0; i < 140; i++) math = '<mrow>' + math + '</mrow>';
+  let wrap = '<math>' + math + '</math>';
+  for (let i = 0; i < 10; i++) wrap = '<table><tr><th>h</th><td>' + wrap + '</td></tr></table>';
+  document.getElementById('formula').innerHTML = wrap;
+</script>
+</body></html>

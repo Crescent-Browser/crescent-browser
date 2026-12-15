@@ -1,0 +1,1886 @@
+diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
+index 9e1c648dbf..0de9562743 100644
+--- a/chrome/browser/download/BUILD.gn
++++ b/chrome/browser/download/BUILD.gn
+@@ -183,6 +183,7 @@ source_set("impl") {
+   public_deps = [ ":download" ]
+ 
+   deps = [
++    "//crescent:download_manager_signal",
+     ":status_text_builder_utils",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:primitives",
+@@ -233,6 +234,7 @@ source_set("impl") {
+     "//components/strings",
+     "//components/supervised_user/core/browser",
+     "//components/supervised_user/core/common",
++    "//crescent:download_names",
+     "//third_party/re2",
+     "//ui/base/unowned_user_data",
+     "//url",
+diff --git a/chrome/browser/download/bubble/BUILD.gn b/chrome/browser/download/bubble/BUILD.gn
+index 41622ee3de..9b22cb6128 100644
+--- a/chrome/browser/download/bubble/BUILD.gn
++++ b/chrome/browser/download/bubble/BUILD.gn
+@@ -63,6 +63,7 @@ source_set("impl") {
+     "//chrome/common:constants",
+     "//components/prefs",
+     "//components/tabs:public",
++    "//crescent:download_indicator_public",
+     "//content/public/browser",
+     "//ui/base",
+     "//ui/views",
+diff --git a/chrome/browser/download/bubble/download_bubble_ui_controller.cc b/chrome/browser/download/bubble/download_bubble_ui_controller.cc
+index 6ca247edea..4ef95900d9 100644
+--- a/chrome/browser/download/bubble/download_bubble_ui_controller.cc
++++ b/chrome/browser/download/bubble/download_bubble_ui_controller.cc
+@@ -48,6 +48,7 @@
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+ #include "content/public/browser/download_item_utils.h"
+ #include "content/public/browser/download_manager.h"
++#include "crescent/download_indicator.h"
+ 
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+ #include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
+@@ -155,8 +156,15 @@ void DownloadBubbleUIController::OnDownloadItemAdded(
+   if (model.ShouldNotifyUI()) {
+     model.SetActionedOn(false);
+   }
+-  display_controller_->OnNewItem(may_show_animation &&
+-                                 model.ShouldShowDownloadStartedAnimation());
++  bool show_animation =
++      may_show_animation && model.ShouldShowDownloadStartedAnimation();
++  // Crescent: a normal window drops the file into its own download button
++  // (crescent/download_indicator.h), not into the hidden toolbar's.
++  if (show_animation && download::ShouldShowDownloadBubble(profile_) &&
++      crescent::ShowDownloadStarted(browser_, item->GetFileNameToReportUser())) {
++    show_animation = false;
++  }
++  display_controller_->OnNewItem(show_animation);
+ }
+ 
+ void DownloadBubbleUIController::OnOfflineItemRemoved(const ContentId& id) {
+diff --git a/chrome/browser/download/download_core_service_impl.cc b/chrome/browser/download/download_core_service_impl.cc
+index a3c565167c..ee0f7d4983 100644
+--- a/chrome/browser/download/download_core_service_impl.cc
++++ b/chrome/browser/download/download_core_service_impl.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/download/download_core_service_impl.h"
++#include "crescent/download_manager_signal.h"
+ 
+ #include <memory>
+ 
+@@ -91,6 +92,10 @@ DownloadCoreServiceImpl::GetDownloadManagerDelegate() {
+         base::NotFatalUntil::M161);
+   g_browser_process->download_status_updater()->AddManager(manager);
+ 
++  // Crescent: its download counts start with the manager
++  // (crescent/download_manager_signal.h).
++  crescent::DownloadManagerMade(profile_);
++
+   return manager_delegate_.get();
+ }
+ 
+diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
+index cc9f37a562..fbce917386 100644
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -66,6 +66,7 @@
+ #include "content/public/browser/plugin_service.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/common/webplugininfo.h"
++#include "crescent/download_names.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -1400,6 +1401,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+     return DownloadFileType::NOT_DANGEROUS;
+   }
+ 
++  // Crescent: a server whose declared type contradicts a potentially
++  // dangerous file (calls a disk image a PDF, or a binary text) gets no pass
++  // for the gesture or the address bar, and DANGEROUS keeps the warning even
++  // when Safe Browsing's verdict is safe or unknown (crescent/download_names.h).
++  if (danger_level == DownloadFileType::ALLOW_ON_USER_GESTURE &&
++      crescent::ContentTypeContradictsFile(
++          download_->GetOriginalMimeType(),
++          file_display_name.FinalExtension())) {
++    return DownloadFileType::DANGEROUS;
++  }
++
+   // A danger level of ALLOW_ON_USER_GESTURE is used to label potentially
+   // dangerous file types that have a high frequency of legitimate use. We would
+   // like to avoid prompting for the legitimate cases as much as possible. To
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+index 743054847d..8e9561d15c 100644
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -493,6 +493,9 @@ source_set("extensions") {
+     "//chrome/browser/ui/toolbar",
+   ]
+   deps = [
++    "//crescent:content_blocking_mirror",
++    "//crescent:core",
++    "//crescent:sidebar_commands",
+     "//base",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources",
+diff --git a/chrome/browser/extensions/api/extension_action/BUILD.gn b/chrome/browser/extensions/api/extension_action/BUILD.gn
+index d7777c6244..586c7cb7c3 100644
+--- a/chrome/browser/extensions/api/extension_action/BUILD.gn
++++ b/chrome/browser/extensions/api/extension_action/BUILD.gn
+@@ -19,6 +19,7 @@ source_set("extension_action") {
+   ]
+ 
+   deps = [
++    "//crescent:page_bar_public",
+     "//chrome/browser/extensions",
+     "//chrome/browser/profiles",
+     "//chrome/browser/ui/extensions",
+diff --git a/chrome/browser/extensions/api/extension_action/extension_action_api.cc b/chrome/browser/extensions/api/extension_action/extension_action_api.cc
+index 6a06fde237..ee951e2b3e 100644
+--- a/chrome/browser/extensions/api/extension_action/extension_action_api.cc
++++ b/chrome/browser/extensions/api/extension_action/extension_action_api.cc
+@@ -55,6 +55,7 @@
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
++#include "crescent/page_bar.h"
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ using content::WebContents;
+@@ -145,9 +146,12 @@ bool OpenPopupInBrowser(BrowserWindowInterface& browser,
+   // exists, so the check below is sufficient.
+   // On other platforms, ExtensionsContainer is always constructed except for
+   // guest sessions, so we need more detailed checks.
++  // Crescent: with page bars the toolbar is hidden and popups open at the
++  // active page's bar (crescent/page_bar.h).
+   if (!WindowFeatureController::From(&browser)->SupportsWindowFeature(
+           WindowFeatureController::WindowFeature::kFeatureToolbar) ||
+-      !BrowserWindow::FromBrowser(&browser)->IsToolbarVisible()) {
++      (!BrowserWindow::FromBrowser(&browser)->IsToolbarVisible() &&
++       !crescent::UsesPageBars(&browser))) {
+     *error = "Browser window has no toolbar.";
+     return false;
+   }
+diff --git a/chrome/browser/extensions/api/messaging/launch_context_posix.cc b/chrome/browser/extensions/api/messaging/launch_context_posix.cc
+index 686da41336..5dd00708d7 100644
+--- a/chrome/browser/extensions/api/messaging/launch_context_posix.cc
++++ b/chrome/browser/extensions/api/messaging/launch_context_posix.cc
+@@ -18,12 +18,14 @@
+ #include "build/chromeos_buildflags.h"
+ #include "chrome/browser/extensions/api/messaging/native_messaging_logging.h"
+ #include "chrome/common/chrome_paths.h"
++#include "crescent/native_messaging_dirs.h"
+ #include "net/base/file_stream.h"
+ 
+ namespace extensions {
+ 
+ namespace {
+ 
++#if !BUILDFLAG(IS_MAC)
+ base::FilePath FindManifestInDir(int dir_key, const std::string& host_name) {
+   base::FilePath base_path;
+   if (base::PathService::Get(dir_key, &base_path)) {
+@@ -34,6 +36,7 @@ base::FilePath FindManifestInDir(int dir_key, const std::string& host_name) {
+   }
+   return base::FilePath();
+ }
++#endif  // !BUILDFLAG(IS_MAC)
+ 
+ }  // namespace
+ 
+@@ -42,12 +45,26 @@ base::FilePath LaunchContext::FindManifest(const std::string& host_name,
+                                            bool allow_user_level_hosts,
+                                            std::string& error_message) {
+   base::FilePath result;
++#if BUILDFLAG(IS_MAC)
++  // Crescent: after its own folders, also the folders helper apps register
++  // with for Google Chrome and Arc, in a fixed order (crescent/
++  // native_messaging_dirs.h). The manifest is validated as usual.
++  crescent::NativeMessagingRoots roots;
++  base::PathService::Get(chrome::DIR_USER_NATIVE_MESSAGING,
++                         &roots.crescent_user);
++  base::PathService::Get(chrome::DIR_NATIVE_MESSAGING, &roots.crescent_system);
++  roots.home = base::GetHomeDir();
++  result = crescent::FindNativeMessagingManifest(
++      crescent::NativeMessagingSearchOrder(roots, allow_user_level_hosts),
++      host_name);
++#else
+   if (allow_user_level_hosts) {
+     result = FindManifestInDir(chrome::DIR_USER_NATIVE_MESSAGING, host_name);
+   }
+   if (result.empty()) {
+     result = FindManifestInDir(chrome::DIR_NATIVE_MESSAGING, host_name);
+   }
++#endif
+ 
+   if (result.empty()) {
+     error_message = "Can't find native messaging host " + host_name;
+diff --git a/chrome/browser/extensions/api/sessions/sessions_api.cc b/chrome/browser/extensions/api/sessions/sessions_api.cc
+index ddce3b3fad..06dd669961 100644
+--- a/chrome/browser/extensions/api/sessions/sessions_api.cc
++++ b/chrome/browser/extensions/api/sessions/sessions_api.cc
+@@ -379,6 +379,18 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
+           break;
+         }
+       }
++    } else if (entry->type == sessions::tab_restore::Type::SPLIT) {
++      // Crescent: the API has no split view session (describing the entry as one
++      // would end the browser), so each page is listed as a closed tab, which
++      // restore() brings back alone. Every page closed when the split view did.
++      auto& split = static_cast<const sessions::tab_restore::Split&>(*entry);
++      for (const auto& tab : split.tabs) {
++        if (result_.size() >= max_results_) {
++          break;
++        }
++        result_.push_back(CreateSessionModel(*tab));
++        result_.back().last_modified = split.timestamp.ToTimeT();
++      }
+     } else {
+       if (result_.size() < max_results_) {
+         result_.push_back(CreateSessionModel(*entry));
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index bcd2a98dbf..38bde00785 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/ui/tabs/tab_muted_utils.h"
+ #include "chrome/common/pref_names.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "crescent/split_close.h"
+ #include "components/enterprise/buildflags/buildflags.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/safe_browsing/buildflags.h"
+@@ -2150,6 +2151,13 @@ bool TabsRemoveFunction::RemoveTab(int tab_id, std::string* error) {
+                            /*new_url=*/std::string(), js_callstack());
+ #endif
+ 
++  // Crescent: a page of a pinned split view is not removed on its own: the
++  // split view closes as one and stays pinned (crescent/split_close.h), so no
++  // destroyed page would ever answer for it.
++  if (crescent::SplitCloseTakesOwnClose(contents)) {
++    return true;
++  }
++
+   // The tab might not immediately close after calling Close() below, so we
+   // should wait until WebContentsDestroyed is called before responding.
+   web_contents_destroyed_observers_.push_back(
+diff --git a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
+index 25a48aa9c5..aea432bddc 100644
+--- a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
++++ b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/extensions/chrome_extension_registrar_delegate.h"
++#include "crescent/browser_import.h"
+ 
+ #include <algorithm>
+ #include <set>
+@@ -399,6 +400,12 @@ ChromeExtensionRegistrarDelegate::GetDisableReasonsOnInstalled(
+     disable_reasons.erase(disable_reason::DISABLE_UPDATE_REQUIRED_BY_POLICY);
+   }
+ 
++  // Import quarantine is decided before registration/activation. In particular,
++  // service workers and onInstalled must never run before migration review.
++  if (extension->location() == mojom::ManifestLocation::kInternal &&
++      crescent::QuarantineImportedExtension(
++          profile_->GetPrefs()->GetDict(crescent::kImportedLibraryPref), extension->id()))
++    disable_reasons.insert(disable_reason::DISABLE_USER_ACTION);
+   return disable_reasons;
+ }
+ 
+diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
+index e88059b861..eb9b0fbc65 100644
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -49,6 +49,7 @@
+ #include "components/omnibox/common/omnibox_features.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/version_info/version_info.h"
++#include "crescent/content_blocking_mirror.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/common/content_switches.h"
+ #include "extensions/browser/extension_file_task_runner.h"
+@@ -586,6 +587,38 @@ void ComponentLoader::AddNewTabPageExtension() {
+ #endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
+ }
+ 
++void ComponentLoader::AddCrescentBlockingExtension() {
++  base::FilePath resources;
++  if (!base::PathService::Get(chrome::DIR_RESOURCES, &resources)) {
++    return;
++  }
++  const base::FilePath directory = resources.AppendASCII("crescent_blocking");
++  GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](const base::FilePath& directory) {
++            std::string error;
++            return file_util::LoadManifest(directory, &error);
++          },
++          directory),
++      base::BindOnce(&ComponentLoader::FinishAddCrescentBlockingExtension,
++                     weak_factory_.GetWeakPtr(), directory));
++}
++
++void ComponentLoader::FinishAddCrescentBlockingExtension(
++    const base::FilePath& directory,
++    std::optional<base::DictValue> manifest) {
++  if (!manifest || !profile_) {
++    LOG(ERROR) << "Crescent: the blocking extension's manifest is missing.";
++    return;
++  }
++  if (Add(std::move(*manifest), directory, /*skip_allowlist=*/true).empty()) {
++    return;
++  }
++  crescent::AttachContentBlockingMirror(profile_,
++                                        g_browser_process->local_state());
++}
++
+ void ComponentLoader::AddGlicExtension() {
+   if (IsApiGlicPrivateEnabled()) {
+     Add(IDR_GLIC_EXTENSION_MANIFEST,
+@@ -780,6 +813,12 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+   }
+ #endif  // BUILDFLAG(ENABLE_HANGOUT_SERVICES_EXTENSION)
+ 
++  // Crescent: the built-in blocker is not a test distraction; it loads even
++  // where component extensions with background pages are switched off.
++  if (!skip_session_components) {
++    AddCrescentBlockingExtension();
++  }
++
+   if (should_disable_background_extensions) {
+     return;
+   }
+@@ -816,10 +855,9 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+   }
+ 
+-  AddAimEligibilityExtension();
++  // Crescent does not register built-in AI component extensions.
++  // PDF and ordinary user extensions keep their existing initialization.
+   AddNewTabPageExtension();
+-  AddGlicExtension();
+-  AddContextualTasksExtension();
+ 
+ // http://crbug.com/41070702
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+diff --git a/chrome/browser/extensions/component_loader.h b/chrome/browser/extensions/component_loader.h
+index 448883bbdb..417cb8ca82 100644
+--- a/chrome/browser/extensions/component_loader.h
++++ b/chrome/browser/extensions/component_loader.h
+@@ -239,6 +239,13 @@ class ComponentLoader : public KeyedService {
+ 
+   void AddNewTabPageExtension();
+ 
++  // Crescent: the built-in extension that blocks ads, trackers and cookie
++  // banners (crescent/content_blocking_mirror.h). Its files are in the
++  // browser's resources folder, "crescent_blocking".
++  void AddCrescentBlockingExtension();
++  void FinishAddCrescentBlockingExtension(const base::FilePath& directory,
++                                          std::optional<base::DictValue> manifest);
++
+   void AddGlicExtension();
+ 
+   void AddContextualTasksExtension();
+diff --git a/chrome/browser/glic/public/glic_enabling.cc b/chrome/browser/glic/public/glic_enabling.cc
+index 6437f00c09..a44bec7e52 100644
+--- a/chrome/browser/glic/public/glic_enabling.cc
++++ b/chrome/browser/glic/public/glic_enabling.cc
+@@ -634,7 +634,7 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
+   GlicGlobalEnabling& global_enabling =
+       g_browser_process->GetFeatures()->glic_global_enabling();
+ 
+-  result.feature_flag_enabled = base::FeatureList::IsEnabled(features::kGlic);
++  result.feature_flag_enabled = false;  // Crescent product policy: no built-in AI.
+   if (country_override.has_value()) {
+     result.allowed_by_country_filter =
+         GlicEnabling::IsRetailDemoModeDesktop() ||
+@@ -798,7 +798,8 @@ void GlicEnabling::RecordProfileEnablementMetrics(
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::IsProfileEligible() const {
+-  return feature_enabled && is_regular_profile;
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::IsEnabled() const {
+@@ -818,30 +819,12 @@ bool GlicEnabling::ProfileEnablement::IsEnabledAndConsented() const {
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::ShouldShowSettingsPage() const {
+-  const bool show_ai_settings_for_testing = base::FeatureList::IsEnabled(
+-      optimization_guide::features::kAiSettingsPageForceAvailable);
+-
+-  // If the feature is disabled by enterprise policy, the settings page
+-  // should be shown (it will be shown in a policy-disabled state) only if
+-  // all other non-enterprise conditions are met: the account has all
+-  // appropriate permissions and has previously completed the FRE before the
+-  // policy went into effect. The settings page should also be shown if the
+-  // settings testing flag is enabled.
+-  return show_ai_settings_for_testing ||
+-         (IsProfileEligible() && is_rolled_out && primary_account_is_capable &&
+-          allowed_by_remote_other && fre_is_consented);
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::ShouldShowGlicButton() const {
+-  if (!feature_flag_enabled) {
+-    return false;
+-  }
+-  if (IsEnabled()) {
+-    return true;
+-  }
+-  if (anchor_entrypoint_override_active) {
+-    return !DisallowedByAdmin() && is_rolled_out;
+-  }
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
+   return false;
+ }
+ 
+@@ -938,15 +921,8 @@ bool GlicGlobalEnabling::IsOsVersionSupported() {
+ }
+ 
+ bool GlicGlobalEnabling::IsEnabledByGlobalCriteria() const {
+-  if (g_bypass_enablement_checks_for_testing) {
+-    return true;
+-  }
+-  // It is important that this value not change at runtime in production. Any
+-  // future updates to this function must maintain that property.
+-  bool is_enabled = base::FeatureList::IsEnabled(features::kGlic) &&
+-                    locale_enablement_.value_or(true);
+-
+-  return is_enabled && IsOsVersionSupported() && IsSystemRequirementMet();
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ bool GlicEnabling::IsOsVersionSupported() {
+diff --git a/chrome/browser/metrics/BUILD.gn b/chrome/browser/metrics/BUILD.gn
+index a11715558f..c2f8ba92a9 100644
+--- a/chrome/browser/metrics/BUILD.gn
++++ b/chrome/browser/metrics/BUILD.gn
+@@ -273,6 +273,7 @@ source_set("impl") {
+   public_deps = [ ":metrics" ]
+ 
+   deps = [
++    "//crescent:config_service",
+     "//build/config/compiler:compiler_buildflags",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:buildflags",
+diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
+index 5fa35d2db0..83d49bb474 100644
+--- a/chrome/browser/metrics/chrome_feature_list_creator.cc
++++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
+@@ -29,6 +29,7 @@
+ #include "chrome/common/chrome_paths.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/installer/util/initial_preferences.h"
++#include "crescent/file_settings.h"
+ #include "components/content_settings/core/common/features.h"
+ #include "components/network_time/network_time_tracker.h"
+ #include "components/prefs/json_pref_store.h"
+@@ -238,9 +239,12 @@ void ChromeFeatureListCreator::ConvertFlagsToSwitches() {
+   // Also apply command-line switches to local_state_ now so switches added
+   // from about:flags above take effect (including during early Android
+   // startup).
++  // Crescent: settings.toml's browser-wide settings are a layer above Local State's own values (crescent/file_settings.h); this swap is the store they sit in.
+   local_state_->UpdateCommandLinePrefStore(
+-      base::MakeRefCounted<ChromeCommandLinePrefStore>(
+-          base::CommandLine::ForCurrentProcess()));
++      crescent::FileSettings::Get().WrapLocalStateCommandLineStore(
++          base::MakeRefCounted<ChromeCommandLinePrefStore>(
++              base::CommandLine::ForCurrentProcess()),
++          local_state_.get()));
+ }
+ 
+ void ChromeFeatureListCreator::CreateNetworkTimeTracker() {
+diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
+index a54dd26bbf..eb74c3249d 100644
+--- a/chrome/browser/performance_manager/BUILD.gn
++++ b/chrome/browser/performance_manager/BUILD.gn
+@@ -160,6 +160,7 @@ source_set("impl") {
+   public_deps = [ ":performance_manager" ]
+ 
+   deps = [
++    "//crescent:keep_loaded",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/devtools",
+     "//chrome/browser/glic",
+diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
+index 8b6838e549..ede93fd9e9 100644
+--- a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
++++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
+@@ -71,6 +71,8 @@ const char* CannotDiscardReasonToString(CannotDiscardReason reason) {
+       return "Tab is currently shared with Gemini";
+     case CannotDiscardReason::kWebApp:
+       return "Tab is a web application";
++    case CannotDiscardReason::kKeptLoaded:
++      return "Tab is kept loaded";
+   }
+   NOTREACHED();
+ }
+diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.h b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
+index 91527dfe8d..c8fc2e83e5 100644
+--- a/chrome/browser/performance_manager/policies/cannot_discard_reason.h
++++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
+@@ -41,8 +41,10 @@ enum class CannotDiscardReason {
+   kUserEdits = 27,
+   kGlicShared = 28,
+   kWebApp = 29,
++  // Crescent: the user chose Keep Loaded for this tab.
++  kKeptLoaded = 30,
+ 
+-  kMaxValue = kWebApp,
++  kMaxValue = kKeptLoaded,
+ };
+ // LINT.ThenChange(//tools/metrics/histograms/enums.xml:CannotDiscardReason)
+ 
+diff --git a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
+index 2210d1a4ee..e2a323ba0e 100644
+--- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
++++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
+ 
++#include "crescent/keep_loaded.h"
++
+ #include "base/metrics/histogram_functions.h"
+ #include "base/strings/strcat.h"
+ #include "chrome/browser/glic/public/glic_keyed_service.h"
+@@ -246,6 +248,17 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+     return CanDiscardResult::kDisallowed;
+   }
+ 
++  // Crescent: Keep Loaded stops every discard the user did not ask for. Only
++  // an explicit (EXTERNAL) discard, such as the tab's own Unload command, goes
++  // through; crescent/residency.cc checks its protections first.
++  if (discard_reason != DiscardReason::EXTERNAL) {
++    if (const auto contents = page_node->GetWebContents();
++        crescent::IsKeptLoaded(contents.get())) {
++      add_reason(CannotDiscardReason::kKeptLoaded);
++      return CanDiscardResult::kDisallowed;
++    }
++  }
++
+   bool is_proactive_or_suggested;
+   switch (discard_reason) {
+     case DiscardReason::EXTERNAL:
+diff --git a/chrome/browser/picture_in_picture/BUILD.gn b/chrome/browser/picture_in_picture/BUILD.gn
+index 04ab831ceb..bc7650742b 100644
+--- a/chrome/browser/picture_in_picture/BUILD.gn
++++ b/chrome/browser/picture_in_picture/BUILD.gn
+@@ -97,6 +97,7 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//crescent:workspace_prefs",
+     ":picture_in_picture",
+     "//base",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
+index 3e5428108c..155a576b91 100644
+--- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
++++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
++#include "crescent/settings_features.h"
+ 
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -788,8 +789,12 @@ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+ }
+ 
+ bool AutoPictureInPictureTabHelper::MeetsVideoPlaybackConditions() const {
++  // Crescent: a muted tab keeps its players and audio focus (see
++  // MediaSessionImpl::OnWebContentsMutedStateChanged); upstream a muted tab
++  // never holds it here, so keep muted tabs out as before.
+   return has_audio_focus_ && is_playing_ && WasRecentlyAudible() &&
+-         has_safe_url_ && MeetsMediaEngagementConditions() &&
++         !web_contents()->IsAudioMuted() && has_safe_url_ &&
++         MeetsMediaEngagementConditions() &&
+          !web_contents()->IsBeingVisiblyCaptured();
+ }
+ 
+@@ -847,6 +852,8 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
+ }
+ 
+ ContentSetting AutoPictureInPictureTabHelper::GetCurrentContentSetting() const {
++  if (!crescent::AutomaticPiPEnabled(Profile::FromBrowserContext(web_contents()->GetBrowserContext())->GetPrefs()))
++    return CONTENT_SETTING_BLOCK;
+   GURL url = web_contents()->GetLastCommittedURL();
+   auto setting = host_content_settings_map_->GetContentSetting(
+       url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE);
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.cc b/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.cc
+index 93fc95328e..e2eb9c6ea8 100644
+--- a/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.cc
+@@ -369,12 +369,9 @@ void PictureInPictureOcclusionTracker::UpdateAllObserverStates() {
+   }
+ }
+ 
+-void PictureInPictureOcclusionTracker::UpdateObserverStateForWidget(
+-    views::Widget* widget,
+-    bool force_update) {
+-  base::WeakPtr<views::Widget> weak_widget = widget->GetWeakPtr();
+-  const gfx::Rect observer_bounds = widget->GetWindowBoundsInScreen();
+-  bool occluded = false;
++// Crescent: the loop of UpdateObserverStateForWidget, over any bounds.
++bool PictureInPictureOcclusionTracker::Occludes(const views::Widget* widget,
++                                                const gfx::Rect& bounds) const {
+   for (const auto& [picture_in_picture_widget, observed_widget_data] :
+        observed_widget_data_) {
+     // We only care about occlusions from picture-in-picture widgets.
+@@ -402,11 +399,18 @@ void PictureInPictureOcclusionTracker::UpdateObserverStateForWidget(
+ 
+     const gfx::Rect picture_in_picture_bounds =
+         picture_in_picture_widget->GetWindowBoundsInScreen();
+-    if (picture_in_picture_bounds.Intersects(observer_bounds)) {
+-      occluded = true;
+-      break;
++    if (picture_in_picture_bounds.Intersects(bounds)) {
++      return true;
+     }
+   }
++  return false;
++}
++
++void PictureInPictureOcclusionTracker::UpdateObserverStateForWidget(
++    views::Widget* widget,
++    bool force_update) {
++  base::WeakPtr<views::Widget> weak_widget = widget->GetWeakPtr();
++  bool occluded = Occludes(widget, widget->GetWindowBoundsInScreen());
+ 
+   auto iter = observed_widget_data_.find(widget);
+   CHECK(iter != observed_widget_data_.end());
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.h b/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.h
+index 3d7b09f0c0..ae5c547b05 100644
+--- a/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.h
++++ b/chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.h
+@@ -101,6 +101,11 @@ class PictureInPictureOcclusionTracker : public views::WidgetObserver {
+   // Stop observing occlusion state changes.
+   void RemoveObserver(PictureInPictureOcclusionTrackerObserver* observer);
+ 
++  // Crescent: whether a picture-in-picture widget lies over any of `bounds`, a
++  // rectangle on screen in `widget`'s window, for a window that protects only a
++  // part of itself (crescent/download_warning_views.h).
++  bool Occludes(const views::Widget* widget, const gfx::Rect& bounds) const;
++
+   // views::WidgetObserver:
+   void OnWidgetDestroying(views::Widget* widget) override;
+   void OnWidgetVisibilityChanged(views::Widget* widget,
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+index e7ccb24e0e..e22279a90b 100644
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -57,6 +57,12 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//crescent:config_service",
++    "//crescent:content_blocking_prefs",
++    "//crescent:workspace_prefs",
++    "//crescent:shortcut_prefs",
++    "//crescent:sidebar_commands",
++    "//crescent:keychain_namespace",
+     ":prefs",
+     ":util",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index 48ac8bb501..f66f30245a 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -3,6 +3,13 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/prefs/browser_prefs.h"
++#include "crescent/content_blocking_prefs.h"
++#include "crescent/workspace_prefs.h"
++#include "crescent/keychain_namespace.h"
++#include "crescent/settings_shortcuts.h"
++#include "crescent/space_row_order_policy.h"
++#include "crescent/tabs_left_tip_policy.h"
++#include "crescent/privacy_defaults.h"
+ 
+ #include <array>
+ #include <optional>
+@@ -1782,6 +1789,23 @@ std::string GetCountry() {
+ }
+ 
+ void RegisterLocalState(PrefRegistrySimple* registry) {
++  registry->RegisterIntegerPref(crescent::kAppIconStyle, 0);
++  // Crescent: blocking ads, trackers and cookie banners, one setting for the
++  // whole browser (crescent/content_blocking_prefs.h).
++  crescent::RegisterBlockingLocalStatePrefs(registry);
++  // Crescent: the keychain item's backup record (crescent/keychain_namespace.h).
++  registry->RegisterStringPref(crescent::keychain::kRecordPref, std::string());
++  registry->RegisterDictionaryPref(crescent::kShortcutOverrides);
++  registry->RegisterDictionaryPref(crescent::kShortcutOverridesBackup);
++  registry->RegisterBooleanPref(crescent::kShortcutOverridesMoved, false);
++  // Crescent: the "try tabs on the left" bubble shows once
++  // (crescent/tabs_left_tip.h).
++  registry->RegisterBooleanPref(crescent::kTabsLeftTipShownPref, false);
++  // Crescent: the order of the whole Space row in the sidebar's footer, across
++  // Profiles, kept on this computer (crescent/space_row_order_policy.h).
++  registry->RegisterListPref(crescent::kSpaceRowOrderPref);
++  // Crescent: a Space move that is not finished (crescent/space_menu.cc: RepairInterruptedSpaceMoves).
++  crescent::RegisterSetupAndMovePrefs(registry);
+   // Call outs to individual subsystems that register Local State (browser-wide)
+   // prefs en masse. See RegisterProfilePrefs for per-profile prefs. Please
+   // keep this list alphabetized.
+@@ -2112,6 +2136,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+                           const std::string& locale) {
+   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
++  crescent::RegisterWorkspacePrefs(registry);
++  // Crescent: the sites with blocking off (never synced).
++  crescent::RegisterBlockingProfilePrefs(registry);
++  registry->RegisterStringPref(crescent::keychain::kRecordPref, std::string());
+   // User prefs. Please keep this list alphabetized.
+   AccessibilityLabelsService::RegisterProfilePrefs(registry);
+   registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
+@@ -2656,6 +2684,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+   registry->RegisterBooleanPref(prefs::kStaticStorageQuotaEnabled, false);
++
++  // Crescent: privacy defaults for prefs registered above. Keep last.
++  crescent::RegisterPrivacyDefaults(registry);
+ }
+ 
+ void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -3143,6 +3174,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+   CdmPrefServiceHelper::MigrateObsoleteProfilePrefs(profile_prefs);
+ #endif  // BUILDFLAG(IS_WIN)
+ 
++  // Crescent, added 11/2026: preferences it no longer reads, and, once for
++  // each Profile, the themes' calmer defaults (crescent/workspace_prefs.h).
++  crescent::ClearObsoleteWorkspacePrefs(profile_prefs);
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Added 09/2026.
+   profile_prefs->ClearPref(kHatsBorealisGamesSurveyCycleEndTs);
+diff --git a/chrome/browser/prefs/chrome_pref_service_factory.cc b/chrome/browser/prefs/chrome_pref_service_factory.cc
+index 92ee1400dc..bd12a91ab5 100644
+--- a/chrome/browser/prefs/chrome_pref_service_factory.cc
++++ b/chrome/browser/prefs/chrome_pref_service_factory.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/prefs/chrome_pref_service_factory.h"
++#include "crescent/file_settings.h"
+ 
+ #include <stddef.h>
+ 
+@@ -473,6 +474,10 @@ std::unique_ptr<sync_preferences::PrefServiceSyncable> CreateProfilePrefs(
+     PrepareFactory(&factory, profile_path, policy_service, user_pref_store,
+                    std::move(extension_prefs), async, connector);
+   }
++  // Crescent: settings.toml is a layer above every Profile's own value of the settings it covers (crescent/file_settings.h). It takes the command-line
++  // store's slot and keeps that store's values.
++  factory.set_command_line_prefs(crescent::FileSettings::Get().WrapCommandLineStore(
++      base::MakeRefCounted<ChromeCommandLinePrefStore>(base::CommandLine::ForCurrentProcess())));
+ 
+ #if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
+   // Get raw pointers to the filters before moving user_pref_store.
+diff --git a/chrome/browser/prefs/session_startup_pref.cc b/chrome/browser/prefs/session_startup_pref.cc
+index ebf99a645d..f8df54ef25 100644
+--- a/chrome/browser/prefs/session_startup_pref.cc
++++ b/chrome/browser/prefs/session_startup_pref.cc
+@@ -66,14 +66,13 @@ void SessionStartupPref::RegisterProfilePrefs(
+ 
+ // static
+ SessionStartupPref::Type SessionStartupPref::GetDefaultStartupType() {
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_MAC)
++  // Crescent: like Arc, a restart brings back every window with its Today
++  // tabs (a setting can still open a new tab page instead).
+   return SessionStartupPref::LAST;
+ #else
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+-  if (features::kSetDefaultToContinueSession.Get()) {
+-    return SessionStartupPref::LAST;
+-  }
+-#elif BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_ANDROID)
+   // On Android desktop, restoring the last session is the default startup
+   // behavior when the restore-on-startup pref is synced.
+   if (base::android::device_info::is_desktop() &&
+diff --git a/chrome/browser/profiles/nuke_profile_directory_utils.cc b/chrome/browser/profiles/nuke_profile_directory_utils.cc
+index 4e57543269..d862233caf 100644
+--- a/chrome/browser/profiles/nuke_profile_directory_utils.cc
++++ b/chrome/browser/profiles/nuke_profile_directory_utils.cc
+@@ -56,6 +56,11 @@ enum class ProfileDeletionStage {
+   MARKED
+ };
+ 
++ProfileDeletionObserver*& DeletionObserver() {
++  static ProfileDeletionObserver* observer = nullptr;
++  return observer;
++}
++
+ using ProfileDeletionMap = std::map<base::FilePath, ProfileDeletionStage>;
+ ProfileDeletionMap& ProfilesToDelete() {
+   static base::NoDestructor<ProfileDeletionMap> profiles_to_delete;
+@@ -144,6 +149,9 @@ void CancelProfileDeletion(const base::FilePath& path) {
+         base::NotFatalUntil::M162);
+   ProfilesToDelete().erase(path);
+   ProfileMetrics::LogProfileDeleteUser(ProfileMetrics::DELETE_PROFILE_ABORTED);
++  if (DeletionObserver()) {
++    DeletionObserver()->OnProfileDeletionCalledOff(path);
++  }
+ }
+ 
+ // Schedule a profile for deletion if it isn't already scheduled.
+@@ -153,10 +161,18 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path) {
+     return false;
+   }
+   ProfilesToDelete()[path] = ProfileDeletionStage::SCHEDULING;
++  if (DeletionObserver()) {
++    DeletionObserver()->OnProfileDeletionScheduled(path);  // Crescent: the earliest point every deletion passes
++  }
+   return true;
+ }
+ 
+ void MarkProfileDirectoryForDeletion(const base::FilePath& path) {
++  // Crescent: the deletion is certain from here (nothing below can fail or be cancelled), and the observer is told BEFORE Chromium's own record of it is made, so that what it keeps
++  // durably (the list of deleted Profiles, whose text is then scrubbed) is on disk before this one can be: a crash in between leaves a list entry, never a deletion nobody knows of.
++  if (DeletionObserver()) {
++    DeletionObserver()->OnProfileDeletionCertain(path);
++  }
+   CHECK(!ProfilesToDelete().contains(path) ||
+             ProfilesToDelete()[path] == ProfileDeletionStage::SCHEDULING,
+         base::NotFatalUntil::M162);
+@@ -176,3 +192,7 @@ void MarkProfileDirectoryForDeletion(const base::FilePath& path) {
+     entry->SetIsOmitted(true);
+   }
+ }
++
++void SetProfileDeletionObserver(ProfileDeletionObserver* observer) {
++  DeletionObserver() = observer;
++}
+diff --git a/chrome/browser/profiles/nuke_profile_directory_utils.h b/chrome/browser/profiles/nuke_profile_directory_utils.h
+index 3719ad67a5..5b5a4d7ba9 100644
+--- a/chrome/browser/profiles/nuke_profile_directory_utils.h
++++ b/chrome/browser/profiles/nuke_profile_directory_utils.h
+@@ -34,4 +34,19 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path);
+ // `NukeDeletedProfilesFromDisk()` is called.
+ void MarkProfileDirectoryForDeletion(const base::FilePath& path);
+ 
++// Crescent: told when a profile deletion becomes certain (the profile is
++// marked, which nothing can cancel any more: every window has closed) and when
++// one is called off (a page answered "Leave site?" with Stay). One observer.
++class ProfileDeletionObserver {
++ public:
++  // Crescent: a deletion has just been scheduled, whoever asked (the person, an account policy, a failed sign-in): no Space may be moved into the Profile from here until it is called off or certain.
++  virtual void OnProfileDeletionScheduled(const base::FilePath& path) = 0;
++  virtual void OnProfileDeletionCertain(const base::FilePath& path) = 0;
++  virtual void OnProfileDeletionCalledOff(const base::FilePath& path) = 0;
++
++ protected:
++  ~ProfileDeletionObserver() = default;
++};
++void SetProfileDeletionObserver(ProfileDeletionObserver* observer);
++
+ #endif  // CHROME_BROWSER_PROFILES_NUKE_PROFILE_DIRECTORY_UTILS_H_
+diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
+index 4924fbbd62..2082973be5 100644
+--- a/chrome/browser/profiles/profiles_state.cc
++++ b/chrome/browser/profiles/profiles_state.cc
+@@ -164,8 +164,10 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
+   registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnforced, false);
+   registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, true);
+   registry->RegisterBooleanPref(prefs::kForceBrowserSignin, false);
++  // Crescent: one window that switches Profile in place (Arc); open the last
++  // used Profile at startup instead of the picker. Still a user choice.
+   registry->RegisterBooleanPref(prefs::kBrowserShowProfilePickerOnStartup,
+-                                true);
++                                false);
+   registry->RegisterIntegerPref(
+       prefs::kBrowserProfilePickerAvailabilityOnStartup,
+       static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
+diff --git a/chrome/browser/resources/extensions/keyboard_shortcuts.css b/chrome/browser/resources/extensions/keyboard_shortcuts.css
+index 075b92d90a..818f7d5e51 100644
+--- a/chrome/browser/resources/extensions/keyboard_shortcuts.css
++++ b/chrome/browser/resources/extensions/keyboard_shortcuts.css
+@@ -14,6 +14,18 @@
+   height: 100%;
+ }
+ 
++.page-title,
++.empty-state {
++  box-sizing: border-box;
++  margin: 0 auto 16px;
++  width: min(100%, var(--cr-toolbar-field-width));
++}
++
++.empty-state {
++  color: var(--cr-secondary-text-color);
++  padding: 16px 0;
++}
++
+ .shortcut-card {
+   background-color: var(--cr-card-background-color);
+   border-radius: var(--cr-card-border-radius);
+@@ -21,7 +33,7 @@
+   color: var(--cr-primary-text-color);
+   margin: 0 auto 16px auto;
+   padding-bottom: 8px;
+-  width: var(--cr-toolbar-field-width);
++  width: min(100%, var(--cr-toolbar-field-width));
+ }
+ 
+ .shortcut-card:last-of-type {
+@@ -31,7 +43,7 @@
+ #container {
+   box-sizing: border-box;
+   height: 100%;
+-  padding-top: 24px;
++  padding: 24px 16px 0;
+ }
+ 
+ /* Each extension command row is a horizontal flex container containing:
+@@ -103,3 +115,24 @@
+   margin-inline-end: 20px;
+   margin-inline-start: 60px;
+ }
++
++@media (max-width: 700px) {
++  .command-entry {
++    flex-wrap: wrap;
++    gap: 12px 0;
++  }
++
++  .command-name {
++    flex: 1 0 100%;
++    min-width: 0;
++  }
++
++  .shortcut-input-container {
++    flex: 1;
++    min-width: 0;
++  }
++
++  .shortcut-scope-container {
++    flex: 0 0 140px;
++  }
++}
+diff --git a/chrome/browser/resources/extensions/keyboard_shortcuts.html.ts b/chrome/browser/resources/extensions/keyboard_shortcuts.html.ts
+index aa1cc90074..d4c6629b84 100644
+--- a/chrome/browser/resources/extensions/keyboard_shortcuts.html.ts
++++ b/chrome/browser/resources/extensions/keyboard_shortcuts.html.ts
+@@ -9,6 +9,12 @@ import type {KeyboardShortcutsElement} from './keyboard_shortcuts.js';
+ export function getHtml(this: KeyboardShortcutsElement) {
+   // clang-format off
+   return html`<!--_html_template_start_--><div id="container">
++  <h2 class="page-title">Keyboard shortcuts</h2>
++  ${this.calculateShownItems_().length === 0 ? html`
++    <p id="empty-shortcuts" class="empty-state" role="status">
++      No extensions with keyboard shortcuts in this Profile.
++    </p>
++  ` : ''}
+   ${this.calculateShownItems_().map(item => html`
+     <div class="shortcut-card">
+       <div class="card-title cr-title-text">
+diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
+index 19048e96e0..a7069ccb46 100644
+--- a/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
+@@ -15,7 +15,15 @@ export function getHtml(this: SettingsSecurityPageElement) {
+     route-path="${this.routePath}">
+   <div id="safeBrowsingSection">
+     <h2 class="cr-title-text">$i18n{safeBrowsingSectionLabel}</h2>
++    ${!this.crescentSafeBrowsingAvailable_ ? html`
++      <div id="crescentSafeBrowsingUnavailable" class="cr-row first">
++        <div class="cr-secondary-text">
++          $i18n{crescentSafeBrowsingUnavailable}
++        </div>
++      </div>
++    ` : ''}
+     <settings-radio-group id="safeBrowsingRadioGroup" no-set-pref
++        ?hidden="${!this.crescentSafeBrowsingAvailable_}"
+         pref-key="generated.safe_browsing"
+         selectable-elements="cr-radio-button, settings-collapse-radio-button"
+         @change="${this.onSafeBrowsingRadioChange_}">
+diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
+index 37c912b671..42f8f27ccf 100644
+--- a/chrome/browser/resources/settings/privacy_page/security/security_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
+@@ -130,6 +130,7 @@ export class SettingsSecurityPageElement extends
+       enableSecurityKeysSubpage_: {type: Boolean},
+       enableHashPrefixRealTimeLookups_: {type: Boolean},
+       hideExtendedReportingRadioButton_: {type: Boolean},
++      crescentSafeBrowsingAvailable_: {type: Boolean},
+       showDisableSafebrowsingDialog_: {type: Boolean},
+ 
+       /**
+@@ -170,6 +171,9 @@ export class SettingsSecurityPageElement extends
+   protected accessor enableSecurityKeysSubpage_: boolean =
+       loadTimeData.getBoolean('enableSecurityKeysSubpage');
+   protected accessor showDisableSafebrowsingDialog_: boolean = false;
++  // Crescent: false when this build has no Safe Browsing list source.
++  protected accessor crescentSafeBrowsingAvailable_: boolean =
++      loadTimeData.getBoolean('crescentSafeBrowsingAvailable');
+   private accessor enableHashPrefixRealTimeLookups_: boolean =
+       loadTimeData.getBoolean('enableHashPrefixRealTimeLookups');
+   protected accessor httpsFirstModeUncheckedValues_: HttpsFirstModeSetting[] =
+diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
+index 92f67ab422..acb9fd1ae9 100644
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/search/search.h"
+ 
++#include "crescent/start_page.h"
++
+ #include <stddef.h>
+ 
+ #include <string>
+@@ -166,6 +168,15 @@ struct NewTabURLDetails {
+       : url(url), state(state) {}
+ 
+   static NewTabURLDetails ForProfile(Profile* profile) {
++    // Crescent: a new tab shows the empty page (the Space's colours, nothing else) in every window,
++    // private and Guest ones too; no setting brings back a page with a logo or a search field.
++    // A policy's or an extension's new tab page has already replaced chrome://newtab before this
++    // rewrite runs. Only the developer switch asks for Chromium's page (crescent/start_page.h).
++    if (!crescent::StockNewTabPageRequested()) {
++      // Not about:blank: publishing that as the new tab page would make every about:blank page one for
++      // Chromium's Instant checks.
++      return NewTabURLDetails(GURL(crescent::kStartPageBlankURL), NEW_TAB_URL_VALID);
++    }
+     // Incognito and Guest profiles have their own New Tab.
+     // This function may also be called by other off-the-record profiles that
+     // can exceptionally open a browser window.
+@@ -483,11 +494,16 @@ bool HandleNewTabURLReverseRewrite(GURL* url,
+     return false;
+   }
+ 
+-  // Do nothing in incognito.
++  // Do nothing in incognito, except for Crescent's Start Page, which private
++  // windows show for chrome://newtab too.
+   Profile* profile = Profile::FromBrowserContext(browser_context);
+   CHECK(profile, base::NotFatalUntil::M162);
+   if (profile->IsOffTheRecord()) {
+-    return false;
++    if (!crescent::IsStartPageURL(*url)) {
++      return false;
++    }
++    *url = chrome::ChromeUINewTabURLAsGURL();
++    return true;
+   }
+ 
+   if (IsInstantNTPURL(*url, profile)) {
+diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
+index d494db4d1f..eac4d394cf 100644
+--- a/chrome/browser/ui/webui/BUILD.gn
++++ b/chrome/browser/ui/webui/BUILD.gn
+@@ -42,6 +42,7 @@ source_set("configs") {
+   ]
+ 
+   deps = [
++    "//crescent:onboarding_public",
+     ":gcm_internals_ui",
+     ":net_export_ui",
+     ":ntp_tiles_internals_ui",
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 264349e1fb..292e9d4c55 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/webui/chrome_web_ui_configs.h"
+ 
++#include "crescent/onboarding.h"
++
+ #include "build/android_buildflags.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+@@ -267,6 +269,9 @@ void RegisterChromeWebUIConfigs() {
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   auto& map = content::WebUIConfigMap::GetInstance();
++  // Crescent: chrome://crescent-welcome (onboarding) and chrome://crescent-start
++  // (the Start Page).
++  crescent::RegisterCrescentWebUIConfigs(map);
+   map.AddWebUIConfig(std::make_unique<AccessibilityUIConfig>());
+   map.AddWebUIConfig(std::make_unique<AutofillInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<BluetoothInternalsUIConfig>());
+diff --git a/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc b/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
+index 8ac4d38a2b..20f35a89bb 100644
+--- a/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
++++ b/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
+@@ -716,7 +716,16 @@ void ContextualSearchboxHandler::UpdateTabListObservation(
+ void ContextualSearchboxHandler::OnTabAdded(TabListInterface& tab_list,
+                                             tabs::TabInterface* tab,
+                                             int index) {
+-  UpdateAllTabNavigationObservers();
++  // Crescent: observe only the new tab. Rebuilding every tab's observer on
++  // each insertion made adding N tabs cost O(N^2) (a window creating a few
++  // hundred imported pins spent most of its time here).
++  if (omnibox::IsTabDeselectionInComposeboxEnabled() && tab &&
++      tab->GetContents()) {
++    all_tab_nav_observers_.push_back(std::make_unique<AllTabNavigationObserver>(
++        tab->GetContents(),
++        base::BindRepeating(&ContextualSearchboxHandler::OnAnyTabNavigated,
++                            base::Unretained(this))));
++  }
+   page_->OnTabStripChanged();
+ }
+ 
+@@ -755,7 +764,11 @@ void ContextualSearchboxHandler::OnActiveTabNavigated() {
+ void ContextualSearchboxHandler::OnTabRemoved(TabListInterface& tab_list,
+                                               tabs::TabInterface* tab,
+                                               TabRemovedReason removed_reason) {
+-  UpdateAllTabNavigationObservers();
++  // Crescent: drop only that tab's observer (and any whose contents are gone).
++  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++  std::erase_if(all_tab_nav_observers_, [contents](const auto& observer) {
++    return !observer->web_contents() || observer->web_contents() == contents;
++  });
+   page_->OnTabStripChanged();
+ }
+ 
+diff --git a/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc b/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
+index 407d8f2a32..939a3aa118 100644
+--- a/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
++++ b/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
+@@ -125,33 +125,9 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
+ 
+ }  // namespace
+ 
+-bool IsNtpComposeboxEnabled(Profile* profile) {
+-  if (!profile) {
+-    return false;
+-  }
+-
+-  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
+-          profile->GetPrefs()) &&
+-      !base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
+-    return false;
+-  }
+-
+-  // The `AimEligibilityService` depends on the `TemplateURLService`. If the
+-  // `TemplateURLService` does not exist for this profile, then the
+-  // `AimEligibilityService` cannot be created.
+-  if (!TemplateURLServiceFactory::GetForProfile(profile)) {
+-    return false;
+-  }
+-
+-  AimEligibilityService* aim_eligibility_service =
+-      AimEligibilityServiceFactory::GetForProfile(profile);
+-  if (!aim_eligibility_service) {
+-    return false;
+-  }
+-
+-  return base::FeatureList::IsEnabled(kNtpComposebox) &&
+-         aim_eligibility_service->IsAimEligible() &&
+-         aim_eligibility_service->IsFuseboxEligible();
++bool IsNtpComposeboxEnabled(Profile*) {
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ std::unique_ptr<
+diff --git a/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc b/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
+index 32d583fd89..5f176e447c 100644
+--- a/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
++++ b/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
+@@ -805,6 +805,11 @@ base::DictValue BuildLoadTimeData(Profile* profile,
+                should_animate_wallpaper_search_button);
+   dict.Set("wallpaperSearchButtonHideCondition",
+            ntp_features::GetWallpaperSearchButtonHideCondition());
++  // Crescent keeps the ordinary search box and omits built-in AI entrypoints.
++  for (const char* key : {"searchboxShowComposeEntrypoint", "searchboxShowComposebox",
++       "ntpRealboxDynamicAiModeButton", "ntpRealboxDynamicAiModeButtonPreventEarlyPaint",
++       "dynamicAimFulfillmentEnabled", "wallpaperSearchButtonEnabled",
++       "wallpaperSearchButtonAnimationEnabled"}) dict.Set(key, false);
+ 
+   return dict;
+ }
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index 512321d12a..2c637b4552 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -203,6 +203,9 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//crescent:content_blocking_prefs",
++    "//crescent:profile_delete_public",
++    "//google_apis",
+     ":settings",
+     "//chrome/app:command_ids",
+     "//chrome/app:generated_resources",
+diff --git a/chrome/browser/ui/webui/settings/people_handler.cc b/chrome/browser/ui/webui/settings/people_handler.cc
+index 298cf85d96..75ee9aab29 100644
+--- a/chrome/browser/ui/webui/settings/people_handler.cc
++++ b/chrome/browser/ui/webui/settings/people_handler.cc
+@@ -86,6 +86,7 @@
+ #if !BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/ui/sync/sync_passphrase_dialog.h"
+ #include "chrome/browser/ui/webui/profile_helper.h"
++#include "crescent/profile_delete.h"
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+@@ -883,6 +884,7 @@ void PeopleHandler::HandleSignout(const base::ListValue& args) {
+ void PeopleHandler::HandleTurnOffSync(bool delete_profile,
+                                       bool is_clear_primary_account_allowed) {
+   base::FilePath profile_path = profile_->GetPath();
++  gfx::NativeWindow crescent_window = web_ui()->GetWebContents()->GetTopLevelNativeWindow();
+   bool delete_profile_allowed = signin_util::IsProfileDeletionAllowed(profile_);
+   DCHECK(!delete_profile || delete_profile_allowed)
+       << "Profile deletion is not allowed!";
+@@ -914,8 +916,8 @@ void PeopleHandler::HandleTurnOffSync(bool delete_profile,
+ 
+   // CAUTION: |this| may be deleted at this point.
+   if (delete_profile && delete_profile_allowed) {
+-    webui::DeleteProfileAtPath(profile_path,
+-                               ProfileMetrics::DELETE_PROFILE_SETTINGS);
++    // Crescent: one dialog for deleting a Profile (crescent/profile_delete.h).
++    crescent::ShowDeleteProfileDialog(crescent_window, profile_path);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/webui/settings/security_settings_provider.cc b/chrome/browser/ui/webui/settings/security_settings_provider.cc
+index 8e35b19caa..d82038d895 100644
+--- a/chrome/browser/ui/webui/settings/security_settings_provider.cc
++++ b/chrome/browser/ui/webui/settings/security_settings_provider.cc
+@@ -10,10 +10,16 @@
+ #include "components/safe_browsing/core/common/features.h"
+ #include "components/safe_browsing/core/common/hashprefix_realtime/hash_realtime_utils.h"
+ #include "content/public/browser/web_ui_data_source.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ namespace settings {
+ 
+ void AddSecurityData(content::WebUIDataSource* html_source) {
++  // Crescent: without a threat-list source the protection choices are hidden
++  // and the page says why.
++  html_source->AddBoolean("crescentSafeBrowsingAvailable",
++                          crescent::SafeBrowsingAvailable());
++
+   html_source->AddBoolean("enableHttpsFirstModeNewSettings",
+                           IsBalancedModeAvailable());
+ 
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index e404ed261d..f4eb0f9dad 100644
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -2803,6 +2803,8 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
+        IDS_SETTINGS_SAFEBROWSING_STANDARD_HELP_IMPROVE},
+       {"safeBrowsingNone", IDS_SETTINGS_SAFEBROWSING_NONE},
+       {"safeBrowsingNoneDesc", IDS_SETTINGS_SAFEBROWSING_NONE_DESC},
++      {"crescentSafeBrowsingUnavailable",
++       IDS_SETTINGS_CRESCENT_SAFEBROWSING_UNAVAILABLE},
+       {"safeBrowsingDisableDialog",
+        IDS_SETTINGS_SAFEBROWSING_DISABLE_DIALOG_TITLE},
+       {"safeBrowsingDisableDialogDesc",
+diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index 2833a021e3..7b1a65dd31 100644
+--- a/chrome/browser/ui/webui/settings/settings_ui.cc
++++ b/chrome/browser/ui/webui/settings/settings_ui.cc
+@@ -750,6 +750,17 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+       "showUniversalOptOutSettings",
+       settings_utils::ShouldShowUniversalOptOutSettings(profile));
+ 
++  // Crescent has no built-in AI surface. Apply product policy after upstream
++  // metadata so field trials cannot re-enable an omitted Settings control.
++  for (const char* key : {"showAiPage", "showAiPageAiFeatureSection",
++       "showGlicSettings", "showGeicSettings", "showOnDeviceAiSettings",
++       "showAutofillAiControl", "showComposeControl", "showHistorySearchControl",
++       "showPasswordChangeControl", "showAiSuggestionsControl", "showInlineCueMenuControl",
++       "showSkillsSettingPage", "showIndigoControl", "showGoogleSearchAiModeWorkspaceControl",
++       "showDictationControl", "enableAiModeSearchSetting", "showSuggestionsFromGeminiSettings",
++       "isAtMemoryEnabled", "isAtMemoryTriggerCustomizationAllowed", "isAtMemoryDoubleCtrlEnabled"})
++    html_source->AddBoolean(key, false);
++
+   ui::TrackedElementHandlerDocumentSingleton::Register(
+       this, std::vector<ui::ElementIdentifier>{
+                 kEnhancedProtectionSettingElementId,
+diff --git a/chrome/browser/ui/webui/settings/site_settings_handler.cc b/chrome/browser/ui/webui/settings/site_settings_handler.cc
+index d34797980b..459b348744 100644
+--- a/chrome/browser/ui/webui/settings/site_settings_handler.cc
++++ b/chrome/browser/ui/webui/settings/site_settings_handler.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "crescent/content_blocking_prefs.h"
+ #include "chrome/browser/ui/webui/settings/site_settings_handler.h"
+ 
+ #include <algorithm>
+@@ -446,6 +447,26 @@ std::string GetEtldPlusOne(const url::Origin& origin) {
+   return GetEtldPlusOneForHost(origin.host());
+ }
+ 
++// Crescent: a closure that takes the hosts a clear of data covers out of the list
++// of sites with blocking off, if the Profile is still there when it runs.
++// `GetEtldPlusOneForHost` is the function Site Settings groups hosts by.
++base::OnceClosure CrescentForgetBlockingSitesClosure(
++    base::WeakPtr<Profile> profile,
++    crescent::DataClear kind,
++    std::string name) {
++  return base::BindOnce(
++      [](base::WeakPtr<Profile> profile, crescent::DataClear kind,
++         std::string name) {
++        if (!profile || profile->IsOffTheRecord()) {
++          return;
++        }
++        crescent::ForgetBlockingSites(
++            profile->GetPrefs(), kind, name,
++            [](const std::string& host) { return GetEtldPlusOneForHost(host); });
++      },
++      std::move(profile), kind, std::move(name));
++}
++
+ // Resolves |origin| to the correct value for its site group if it is a
+ // placeholder origin.
+ url::Origin ResolveOriginInSiteGroup(const GroupingKey& grouping_key,
+@@ -989,12 +1010,21 @@ void SiteSettingsHandler::HandleClearUnpartitionedUsage(
+   if (browsing_data_model_) {
+     // The provided origin may be an IWA, or a regular site.
+     if (origin.GetURL().SchemeIsHTTPOrHTTPS()) {
+-      browsing_data_model_->RemoveUnpartitionedBrowsingData(origin.host(),
+-                                                            base::DoNothing());
++      // Crescent: once the data of this site is gone so is its entry in the
++      // list of sites with blocking off, and not before (and not if the data
++      // could not be deleted): crescent/content_blocking_policy.h.
++      browsing_data_model_->RemoveUnpartitionedBrowsingData(
++          origin.host(),
++          CrescentForgetBlockingSitesClosure(profile_->GetWeakPtr(),
++                                             crescent::DataClear::kHost,
++                                             origin.host()));
+     } else {
+       browsing_data_model_->RemoveUnpartitionedBrowsingData(origin,
+                                                             base::DoNothing());
+     }
++  } else {
++    LOG(WARNING) << "Crescent: site data was not deleted, the model was not "
++                    "ready; the list of sites with blocking off is kept.";
+   }
+ 
+   // The scheme for some sites detail page is http on
+@@ -2394,22 +2424,14 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
+   AllowJavascript();
+   // Retrieve all of the origin entries grouped under this group.
+   std::vector<url::Origin> affected_origins;
++  std::vector<std::string> partitioned_hosts;
+   for (const auto& origin_is_partitioned : all_sites_map_[grouping_key]) {
+     if (origin_is_partitioned.second) {
+       // Ensure that if the entry is partitioned, the partitioning site has
+       // been set.
+       CHECK(https_top_level_site.GetURL().is_valid());
+       CHECK(http_top_level_site.GetURL().is_valid());
+-
+-      // Partitioned entries must be removed from the browsing data model.
+-      if (browsing_data_model_) {
+-        browsing_data_model_->RemovePartitionedBrowsingData(
+-            origin_is_partitioned.first.host(), https_top_level_site,
+-            base::DoNothing());
+-        browsing_data_model_->RemovePartitionedBrowsingData(
+-            origin_is_partitioned.first.host(), http_top_level_site,
+-            base::DoNothing());
+-      }
++      partitioned_hosts.push_back(origin_is_partitioned.first.host());
+     } else {
+       affected_origins.emplace_back(
+           // A placeholder origin may have been created, in this case the
+@@ -2430,15 +2452,40 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
+   }
+ 
+   if (browsing_data_model_) {
++    // Crescent: the hosts of this group leave the list of sites with blocking
++    // off when every removal below has reported done (a clear of "Delete all
++    // data" sends this message for each group), and are kept if there was
++    // nothing to remove or no model to remove it with. How the hosts of the
++    // group are told from others is Site Settings' own grouping:
++    // crescent/content_blocking_policy.h.
++    std::optional<std::string> group_name = grouping_key.GetEtldPlusOne();
++    const size_t removals = partitioned_hosts.size() * 2 + affected_origins.size();
++    base::OnceClosure forget = base::DoNothing();
++    if (group_name && removals > 0) {
++      forget = CrescentForgetBlockingSitesClosure(
++          profile_->GetWeakPtr(), crescent::DataClear::kGroup, *group_name);
++    }
++    base::RepeatingClosure done =
++        removals > 0 ? base::BarrierClosure(removals, std::move(forget))
++                     : base::DoNothing();
++    for (const std::string& host : partitioned_hosts) {
++      // Partitioned entries must be removed from the browsing data model.
++      browsing_data_model_->RemovePartitionedBrowsingData(
++          host, https_top_level_site, done);
++      browsing_data_model_->RemovePartitionedBrowsingData(
++          host, http_top_level_site, done);
++    }
+     for (const auto& origin : affected_origins) {
+       if (origin.GetURL().SchemeIsHTTPOrHTTPS()) {
+-        browsing_data_model_->RemoveUnpartitionedBrowsingData(
+-            origin.host(), base::DoNothing());
++        browsing_data_model_->RemoveUnpartitionedBrowsingData(origin.host(),
++                                                              done);
+       } else {
+-        browsing_data_model_->RemoveUnpartitionedBrowsingData(
+-            origin, base::DoNothing());
++        browsing_data_model_->RemoveUnpartitionedBrowsingData(origin, done);
+       }
+     }
++  } else {
++    LOG(WARNING) << "Crescent: site data was not deleted, the model was not "
++                    "ready; the list of sites with blocking off is kept.";
+   }
+ 
+   RemoveNonModelData(affected_origins);
+diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
+index 551d564203..28b23d7992 100644
+--- a/chrome/browser/ui/webui/signin/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/BUILD.gn
+@@ -353,6 +353,7 @@ if (!is_chromeos) {
+     ]
+ 
+     deps = [
++      "//crescent:profile_delete_public",
+       ":profile",
+       ":signin_ui_error",
+       ":signin_utils",
+diff --git a/chrome/browser/ui/webui/signin/profile_picker_handler.cc b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+index 42c4cb21db..c7ea1abe2b 100644
+--- a/chrome/browser/ui/webui/signin/profile_picker_handler.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+@@ -50,6 +50,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/profiles/profile_management_types.h"
+ #include "chrome/browser/ui/webui/profile_helper.h"
++#include "crescent/profile_delete.h"
+ #include "chrome/browser/ui/webui/signin/signin_error_ui.h"
+ #include "chrome/browser/ui/webui/signin/signin_ui_error.h"
+ #include "chrome/browser/ui/webui/theme_source.h"
+@@ -753,8 +754,8 @@ void ProfilePickerHandler::HandleRemoveProfile(const base::ListValue& args) {
+   // profile being unloaded and reloaded.
+   std::unique_ptr<ScopedProfileKeepAlive> profile_statistics_keep_alive =
+       std::move(profile_statistics_keep_alive_);
+-  webui::DeleteProfileAtPath(*profile_path,
+-                             ProfileMetrics::DELETE_PROFILE_USER_MANAGER);
++  // Crescent: deleting a Profile is one dialog (the typed name, what goes with it, what happens to its Spaces), whoever asks for it: crescent/profile_delete.h.
++  crescent::ShowDeleteProfileDialog(web_ui()->GetWebContents()->GetTopLevelNativeWindow(), *profile_path);
+   // Do not use `this` after this point, it may be deleted.
+ }
+ 
+diff --git a/chrome/common/chrome_result_codes.h b/chrome/common/chrome_result_codes.h
+index 9b6caf700a..13d4acaafe 100644
+--- a/chrome/common/chrome_result_codes.h
++++ b/chrome/common/chrome_result_codes.h
+@@ -150,11 +150,20 @@ enum ResultCode {
+   // browser to the stub that a relaunch in the background should occur.
+   CHROME_RESULT_CODE_NORMAL_EXIT_RELAUNCH_BACKGROUND,
+ 
++  // Crescent: startup stopped before choosing the keychain item that holds
++  // this user-data directory's key (crescent/keychain_startup_mac.mm): its
++  // records disagree or can't be read; the directory was used but has no
++  // records; this build has no keychain names; a record couldn't be written.
++  CHROME_RESULT_CODE_KEYCHAIN_CONFLICT,
++  CHROME_RESULT_CODE_KEYCHAIN_UNRECORDED,
++  CHROME_RESULT_CODE_KEYCHAIN_UNKNOWN_BUILD,
++  CHROME_RESULT_CODE_KEYCHAIN_WRITE_FAILED,
++
+   // Last return code (keep this last).
+   CHROME_RESULT_CODE_CHROME_LAST_CODE
+ };
+ 
+-static_assert(CHROME_RESULT_CODE_CHROME_LAST_CODE == 43,
++static_assert(CHROME_RESULT_CODE_CHROME_LAST_CODE == 47,
+               "Please make sure the enum values are in sync with enums.xml");
+ 
+ // Returns true if the result code should be treated as a normal exit code i.e.
+diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
+index e5b851a44d..26f722e1b2 100644
+--- a/chrome/utility/BUILD.gn
++++ b/chrome/utility/BUILD.gn
+@@ -30,6 +30,8 @@ static_library("utility") {
+ 
+   public_deps = []
+   deps = [
++    "//crescent:browser_import_parser_service",
++    "//crescent:snapshot_pdf_service",
+     "//base",
+     "//build:chromeos_buildflags",
+     "//chrome:resources",
+diff --git a/chrome/utility/services.cc b/chrome/utility/services.cc
+index 648d54cb84..744e1f48e8 100644
+--- a/chrome/utility/services.cc
++++ b/chrome/utility/services.cc
+@@ -26,6 +26,8 @@
+ #include "components/user_data_importer/content/content_bookmark_parser_in_utility_process.h"
+ #include "components/user_data_importer/mojom/bookmark_html_parser.mojom.h"
+ #include "content/public/utility/utility_thread.h"
++#include "crescent/browser_import_parser_service.h"
++#include "crescent/snapshot_pdf_service.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "media/media_buildflags.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+@@ -254,6 +256,14 @@ auto RunSystemSignalsService(
+ }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
++auto RunCrescentImportParser(mojo::PendingReceiver<crescent::mojom::BrowserImportParser> receiver) {
++  return std::make_unique<crescent::BrowserImportParserService>(std::move(receiver));
++}
++
++auto RunCrescentSnapshotPdfReader(mojo::PendingReceiver<crescent::mojom::SnapshotPdfReader> receiver) {
++  return std::make_unique<crescent::SnapshotPdfService>(std::move(receiver));
++}
++
+ auto RunOakSessionService(
+     mojo::PendingReceiver<private_ai::mojom::OakSession> receiver) {
+   return std::make_unique<private_ai::OakSessionService>(std::move(receiver));
+@@ -513,6 +523,8 @@ void RegisterElevatedMainThreadServices(mojo::ServiceFactory& services) {
+ }
+ 
+ void RegisterMainThreadServices(mojo::ServiceFactory& services) {
++  services.Add(RunCrescentImportParser);
++  services.Add(RunCrescentSnapshotPdfReader);
+   services.Add(RunFilePatcher);
+   services.Add(RunUnzipper);
+   services.Add(RunCSVPasswordParser);
+diff --git a/components/component_updater/component_updater_command_line_config_policy.cc b/components/component_updater/component_updater_command_line_config_policy.cc
+index 4d598f6872..ff19998e0f 100644
+--- a/components/component_updater/component_updater_command_line_config_policy.cc
++++ b/components/component_updater/component_updater_command_line_config_policy.cc
+@@ -85,7 +85,11 @@ ComponentUpdaterCommandLineConfigPolicy::
+   deltas_enabled_ =
+       !std::ranges::contains(switch_values, kSwitchDisableDeltaUpdates);
+   fast_update_ = std::ranges::contains(switch_values, kSwitchFastUpdate);
+-  pings_enabled_ = !std::ranges::contains(switch_values, kSwitchDisablePings);
++  // Crescent: event pings (install and update results sent back to the update
++  // server) are off unless --component-updater=enable-pings. Update checks
++  // and downloads are unaffected.
++  pings_enabled_ = std::ranges::contains(switch_values, "enable-pings") &&
++                   !std::ranges::contains(switch_values, kSwitchDisablePings);
+   test_request_ = std::ranges::contains(switch_values, kSwitchTestRequestParam);
+ 
+   const std::string switch_url_source =
+diff --git a/components/contextual_tasks/public/features.cc b/components/contextual_tasks/public/features.cc
+index 5747045126..3c3ef9018f 100644
+--- a/components/contextual_tasks/public/features.cc
++++ b/components/contextual_tasks/public/features.cc
+@@ -1328,13 +1328,8 @@ bool IsContextualTasksFormFactorSupported() {
+ }
+ 
+ bool IsContextualTasksUIEnabled() {
+-  if (!IsContextualTasksFormFactorSupported()) {
+-    return false;
+-  }
+-  return base::FeatureList::IsEnabled(kContextualTasksSidePanel) ||
+-         base::FeatureList::IsEnabled(kContextualTasks) ||
+-         base::FeatureList::IsEnabled(kContextualTasksRearchitecture) ||
+-         base::FeatureList::IsEnabled(kContextualTasksSidePanelRearchitecture);
++  // Crescent excludes built-in AI; flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ namespace flag_descriptions {
+diff --git a/components/lens/lens_features.cc b/components/lens/lens_features.cc
+index 52a9a47bbc..8b136a8dca 100644
+--- a/components/lens/lens_features.cc
++++ b/components/lens/lens_features.cc
+@@ -16,7 +16,8 @@
+ 
+ namespace lens::features {
+ 
+-BASE_FEATURE(kLensStandalone, base::FEATURE_ENABLED_BY_DEFAULT);
++// Crescent: no "Search image with Google Lens" context-menu entry.
++BASE_FEATURE(kLensStandalone, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ BASE_FEATURE(kShowContextualTasksMenuIcon, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+@@ -651,7 +652,9 @@ bool GetShouldIssueProcessPrewarmingForLens() {
+ }
+ 
+ bool IsLensOverlayEnabled() {
+-  return base::FeatureList::IsEnabled(kLensOverlay);
++  // Crescent excludes built-in AI/Lens (the overlay sends page content to
++  // Google); flags and experiments cannot enable it.
++  return false;
+ }
+ 
+ std::string GetLensOverlayActivityURL() {
+diff --git a/components/omnibox/browser/aim_eligibility_service.cc b/components/omnibox/browser/aim_eligibility_service.cc
+index 1337973db0..3ffa9e4ece 100644
+--- a/components/omnibox/browser/aim_eligibility_service.cc
++++ b/components/omnibox/browser/aim_eligibility_service.cc
+@@ -51,6 +51,9 @@
+ #include "third_party/omnibox_proto/aim_eligibility_response.pb.h"
+ #include "url/gurl.h"
+ 
++// Crescent product policy: no built-in AI (see StartServerEligibilityRequest).
++constexpr bool kCrescentExcludesBuiltInAi = true;
++
+ namespace {
+ 
+ // UMA histograms:
+@@ -438,17 +441,9 @@ bool AimEligibilityService::IsAimAllowedByDse() const {
+ }
+ 
+ bool AimEligibilityService::IsAimAllowedByFeatureAndPolicy() const {
+-  // Kill switch: If AIM is completely disabled, return false.
+-  if (!base::FeatureList::IsEnabled(omnibox::kAimEnabled)) {
+-    return false;
+-  }
+-
+-  // Check Policy requirements.
+-  if (!IsAimAllowedByPolicy(&pref_service_.get())) {
+-    return false;
+-  }
+-
+-  return true;
++  // Crescent excludes built-in AI entrypoints, including omnibox AI Mode.
++  // A product gate keeps command-line flags/experiments from enabling them.
++  return false;
+ }
+ 
+ bool AimEligibilityService::IsAimAllowedByThirdPartyPolicy() const {
+@@ -1111,6 +1106,11 @@ void AimEligibilityService::ScheduleServerEligibilityRequest(
+ void AimEligibilityService::StartServerEligibilityRequest(
+     RequestSource request_source,
+     const std::string& locale) {
++  // Crescent excludes built-in AI; it never asks Google whether AI Mode is
++  // available, so eligibility stays at its default (not eligible).
++  if (kCrescentExcludesBuiltInAi) {
++    return;
++  }
+   if (IsManualOverrideActive() && request_source != RequestSource::kUser) {
+     return;
+   }
+diff --git a/components/os_crypt/common/BUILD.gn b/components/os_crypt/common/BUILD.gn
+index 10db068710..cbd9e58270 100644
+--- a/components/os_crypt/common/BUILD.gn
++++ b/components/os_crypt/common/BUILD.gn
+@@ -17,11 +17,19 @@ group("crypto_lib") {
+ }
+ 
+ if (is_apple) {
++  # Crescent: the keychain item's names are chosen at startup (crescent/
++  # keychain_startup_mac.mm). Every file including the header must agree on
++  # their type, hence a public config.
++  config("runtime_configurable_key_storage") {
++    defines = [ "ALLOW_RUNTIME_CONFIGURABLE_KEY_STORAGE" ]
++  }
++
+   source_set("keychain_password_mac") {
+     sources = [
+       "keychain_password_mac.h",
+       "keychain_password_mac.mm",
+     ]
++    public_configs = [ ":runtime_configurable_key_storage" ]
+     deps = [
+       "//base",
+       "//build:branding_buildflags",
+diff --git a/components/performance_manager/BUILD.gn b/components/performance_manager/BUILD.gn
+index 50ba1c997b..93fae9f595 100644
+--- a/components/performance_manager/BUILD.gn
++++ b/components/performance_manager/BUILD.gn
+@@ -316,6 +316,7 @@ static_library("performance_manager") {
+   ]
+ 
+   deps = [
++    "//crescent:keep_loaded",
+     "//components/content_settings/core/common",
+     "//components/guest_view/buildflags",
+     "//components/memory_pressure",
+diff --git a/components/performance_manager/freezing/freezing_policy.cc b/components/performance_manager/freezing/freezing_policy.cc
+index d294f87331..a7516fe2d9 100644
+--- a/components/performance_manager/freezing/freezing_policy.cc
++++ b/components/performance_manager/freezing/freezing_policy.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "components/performance_manager/freezing/freezing_policy.h"
+ 
++#include "crescent/keep_loaded.h"
++
+ #include <algorithm>
+ #include <set>
+ #include <string>
+@@ -429,6 +431,10 @@ FreezingPolicy::PageFreezingState& FreezingPolicy::GetFreezingState(
+   return state;
+ }
+ 
++void FreezingPolicy::UpdateFrozenStateForPage(const PageNode* page_node) {
++  UpdateFrozenState(page_node, base::LiveTicks::Now());
++}
++
+ void FreezingPolicy::UpdateFrozenState(
+     const PageNode* page_node,
+     base::LiveTicks now,
+@@ -450,8 +456,12 @@ void FreezingPolicy::UpdateFrozenState(
+   const double high_cpu_proportion = features::kFreezingHighCPUProportion.Get();
+ 
+   const bool is_periodic_unfreezing_active = IsPeriodicUnfreezingActive();
++  // Crescent: a page the user keeps loaded is never frozen, nor is anything
++  // connected to it. Read when deciding, so the flag needs no event.
++  bool kept_loaded = false;
+   for (const PageNode* visited_page : connected_pages) {
+     auto& page_freezing_state = GetFreezingState(visited_page);
++    kept_loaded |= crescent::IsKeptLoaded(visited_page->GetWebContents().get());
+ 
+     can_freeze_per_type_tracker.PopulateWithPageFreezingState(
+         page_freezing_state);
+@@ -495,6 +505,9 @@ void FreezingPolicy::UpdateFrozenState(
+                  InfiniteTabFreezingStatus::kInactive) {
+     should_be_frozen = true;
+   }
++  if (kept_loaded) {
++    should_be_frozen = false;
++  }
+ 
+   // Freeze/unfreeze connected pages as needed.
+   for (const PageNode* connected_page : connected_pages) {
+diff --git a/components/performance_manager/freezing/freezing_policy.h b/components/performance_manager/freezing/freezing_policy.h
+index 640c05ccb3..753de2290f 100644
+--- a/components/performance_manager/freezing/freezing_policy.h
++++ b/components/performance_manager/freezing/freezing_policy.h
+@@ -130,6 +130,10 @@ class FreezingPolicy : public PageNodeObserver,
+   void AddFreezeVote(PageNode* page_node);
+   void RemoveFreezeVote(PageNode* page_node);
+ 
++  // Crescent: decides again whether `page_node` should be frozen (for example
++  // after the user keeps it loaded).
++  void UpdateFrozenStateForPage(const PageNode* page_node);
++
+   // Returns details about whether a page can be frozen.
+   freezing::CanFreezeDetails GetCanFreezeDetails(const PageNode* page_node);
+ 
+diff --git a/components/safe_browsing/core/common/BUILD.gn b/components/safe_browsing/core/common/BUILD.gn
+index feaf04262e..8e6e6fecc8 100644
+--- a/components/safe_browsing/core/common/BUILD.gn
++++ b/components/safe_browsing/core/common/BUILD.gn
+@@ -16,6 +16,7 @@ static_library("safe_browsing_prefs") {
+     ":switches",
+     "//components/pref_registry",
+     "//components/prefs",
++    "//google_apis",
+     "//net",
+   ]
+ 
+diff --git a/components/safe_browsing/core/common/safe_browsing_prefs.cc b/components/safe_browsing/core/common/safe_browsing_prefs.cc
+index 71ef1f8222..26205b7adb 100644
+--- a/components/safe_browsing/core/common/safe_browsing_prefs.cc
++++ b/components/safe_browsing/core/common/safe_browsing_prefs.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+ 
++#include "crescent/safe_browsing_availability.h"
++
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+ #include "base/metrics/field_trial_params.h"
+@@ -131,7 +133,7 @@ void SetSecurityBundleSetting(PrefService& prefs,
+ SafeBrowsingState GetSafeBrowsingState(const PrefService& prefs) {
+   if (IsEnhancedProtectionEnabled(prefs)) {
+     return SafeBrowsingState::ENHANCED_PROTECTION;
+-  } else if (prefs.GetBoolean(prefs::kSafeBrowsingEnabled)) {
++  } else if (IsSafeBrowsingEnabled(prefs)) {
+     return SafeBrowsingState::STANDARD_PROTECTION;
+   } else {
+     return SafeBrowsingState::NO_SAFE_BROWSING;
+@@ -251,7 +253,9 @@ void SetSafeBrowsingState(PrefService* prefs,
+ }
+ 
+ bool IsSafeBrowsingEnabled(const PrefService& prefs) {
+-  return prefs.GetBoolean(prefs::kSafeBrowsingEnabled);
++  // Crescent: off whenever this build cannot protect (no API key).
++  return crescent::SafeBrowsingAvailable() &&
++         prefs.GetBoolean(prefs::kSafeBrowsingEnabled);
+ }
+ 
+ bool IsEnhancedProtectionEnabled(const PrefService& prefs) {
+diff --git a/components/safety_check/safety_check.cc b/components/safety_check/safety_check.cc
+index 2db533d45a..df6452af95 100644
+--- a/components/safety_check/safety_check.cc
++++ b/components/safety_check/safety_check.cc
+@@ -22,7 +22,8 @@ base::TimeDelta GetUnusedSitePermissionsRevocationCleanUpThreshold() {
+ SafeBrowsingStatus CheckSafeBrowsing(PrefService* pref_service) {
+   const PrefService::Preference* enabled_pref =
+       pref_service->FindPreference(prefs::kSafeBrowsingEnabled);
+-  bool is_sb_enabled = pref_service->GetBoolean(prefs::kSafeBrowsingEnabled);
++  // Crescent: the effective state, which is off when the build cannot protect.
++  bool is_sb_enabled = safe_browsing::IsSafeBrowsingEnabled(*pref_service);
+   bool is_sb_managed = enabled_pref->IsManaged();
+ 
+   if (is_sb_enabled && pref_service->GetBoolean(prefs::kSafeBrowsingEnhanced))
+diff --git a/extensions/browser/manifest_v2_handler.cc b/extensions/browser/manifest_v2_handler.cc
+index 5841d3dfbc..4907388cbf 100644
+--- a/extensions/browser/manifest_v2_handler.cc
++++ b/extensions/browser/manifest_v2_handler.cc
+@@ -114,7 +114,12 @@ bool ShouldDisableLegacyExtensions() {
+     return false;
+   }
+ 
+-  return true;
++  // Crescent keeps Manifest V2 extensions installable and running: Arc users'
++  // imported extensions (many still MV2) must keep working. Extensions that a
++  // previous run disabled for this reason are re-enabled at startup by
++  // CheckDisabledExtensions(). This needs re-checking on every Chromium pin, as
++  // upstream removes MV2 code paths.
++  return false;
+ }
+ 
+ }  // namespace
+@@ -151,7 +156,9 @@ BrowserContextKeyedServiceFactory* ManifestV2Handler::GetFactory() {
+ }
+ 
+ bool ManifestV2Handler::IsExtensionAffected(const Extension& extension) {
+-  return manifest_v2_util::IsExtensionAffected(extension);
++  // Crescent: no MV2 deprecation notices for extensions it keeps running.
++  return ShouldDisableLegacyExtensions() &&
++         manifest_v2_util::IsExtensionAffected(extension);
+ }
+ 
+ bool ManifestV2Handler::ShouldBlockExtensionInstallation(
+diff --git a/extensions/common/extension.cc b/extensions/common/extension.cc
+index 28a3cac375..2b161147e8 100644
+--- a/extensions/common/extension.cc
++++ b/extensions/common/extension.cc
+@@ -97,12 +97,8 @@ bool IsManifestSupported(int manifest_version,
+   // Supported versions are always safe.
+   if (manifest_version >= kMinimumSupportedManifestVersion &&
+       manifest_version <= kMaximumSupportedManifestVersion) {
+-    // Emit a warning for unpacked extensions on Manifest V2 warning that
+-    // MV2 is deprecated.
+-    if (type == Manifest::Type::kExtension && manifest_version == 2 &&
+-        Manifest::IsUnpackedLocation(location)) {
+-      *warning = errors::kManifestV2IsDeprecatedWarning;
+-    }
++    // Crescent supports Manifest V2, so unpacked MV2 extensions load without
++    // a deprecation warning.
+     return true;
+   }
+ 
+diff --git a/tools/metrics/histograms/metadata/stability/enums.xml b/tools/metrics/histograms/metadata/stability/enums.xml
+index 202abb66b4..82f8535915 100644
+--- a/tools/metrics/histograms/metadata/stability/enums.xml
++++ b/tools/metrics/histograms/metadata/stability/enums.xml
+@@ -1468,6 +1468,10 @@ Called by update_debug_scenarios.py.-->
+   <int value="40" label="chrome::RESULT_CODE_INVALID_ISOLATED_BROWSER_PROCESS"/>
+   <int value="41" label="chrome::RESULT_CODE_NORMAL_EXIT_RELAUNCH_REQUESTED"/>
+   <int value="42" label="chrome::RESULT_CODE_NORMAL_EXIT_RELAUNCH_BACKGROUND"/>
++  <int value="43" label="chrome::RESULT_CODE_KEYCHAIN_CONFLICT"/>
++  <int value="44" label="chrome::RESULT_CODE_KEYCHAIN_UNRECORDED"/>
++  <int value="45" label="chrome::RESULT_CODE_KEYCHAIN_UNKNOWN_BUILD"/>
++  <int value="46" label="chrome::RESULT_CODE_KEYCHAIN_WRITE_FAILED"/>
+   <int value="259" label="0x103 - STILL_ACTIVE."/>
+   <int value="1285" label="ERROR_DELAY_LOAD_FAILED"/>
+   <int value="1717" label="RPC_S_UNKNOWN_IF"/>

@@ -1,0 +1,54 @@
+{
+  "browser": "Zen",
+  "profiles": [
+    {
+      "key": "qa.default",
+      "name": "Zen QA",
+      "session": {
+        "spaces": [
+          {
+            "uuid": "space-qa",
+            "name": "QA Research"
+          }
+        ],
+        "folders": [
+          {
+            "id": "parent",
+            "name": "Topics",
+            "workspaceId": "space-qa"
+          },
+          {
+            "id": "child",
+            "parentId": "parent",
+            "name": "Nested",
+            "workspaceId": "space-qa"
+          }
+        ],
+        "tabs": [
+          {
+            "zenSyncId": "qa-tab",
+            "zenWorkspace": "space-qa",
+            "groupId": "child",
+            "pinned": true,
+            "index": 1,
+            "entries": [
+              {
+                "url": "https://example.com/zen",
+                "title": "Zen nested pin"
+              }
+            ],
+            "_zenPinnedInitialState": {
+              "entry": {
+                "url": "https://example.com/saved"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "empty.default",
+      "name": "Zen Empty"
+    }
+  ]
+}

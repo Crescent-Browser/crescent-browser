@@ -1,0 +1,136 @@
+{
+  "schema": "crescent-sidebar-creation-qa/v1",
+  "date": "2026-11-13",
+  "status": "selected native gates passed",
+  "latestPackage": "build/qa-create38/Crescent Browser.receipt.json",
+  "installedApp": "<home>/Applications/Crescent QA/Crescent Browser.app",
+  "featureScope": [
+    "bottom-right creation popup",
+    "New Space, Folder, Split and Tab actions",
+    "defer new-tab creation until command-bar acceptance",
+    "reuse existing tabs and pins",
+    "persistent empty Favorites drop row above folders"
+  ],
+  "ownerDecision": {
+    "Easel": "visible but disabled; editor deferred by owner",
+    "Boost": "visible but disabled; editor deferred by owner"
+  },
+  "automated": {
+    "sidebarHeaderAndFavoritesGeometry": 18,
+    "commandBarRanking": "passed",
+    "shortcutMappingAndUniqueness": "passed",
+    "themeTokenChecks": 4008,
+    "pinStateAndFavoritesUnread": "passed",
+    "workspaceAndFolderRegistry": "passed",
+    "chromeBuild": "passed",
+    "GNDependencies": [
+      "crescent",
+      "tabs/common",
+      "browser_command_controller"
+    ],
+    "patches": "export matches applied checkout; reverse-apply checks pass"
+  },
+  "nativeChecks": [
+    {
+      "build": "QA36",
+      "case": "Opening creation menu and selecting New Tab keep 3 page targets unchanged",
+      "pass": true
+    },
+    {
+      "build": "QA36",
+      "case": "Cancel leaves the same 3 targets; Enter creates exactly 1 Gamma target",
+      "pass": true
+    },
+    {
+      "build": "QA36",
+      "case": "Switch to ordinary tab and pinned tab reuse existing targets; total remains 4",
+      "pass": true
+    },
+    {
+      "build": "QA36",
+      "case": "Empty Favorites row is visible in an independent peer Profile with no pins",
+      "pass": true
+    },
+    {
+      "build": "QA36",
+      "case": "Removing the last Favorite restores the empty row without closing its page",
+      "pass": true
+    },
+    {
+      "build": "QA37",
+      "case": "Popup aligns above the bottom-right plus within the sidebar; Easel and Boost disabled",
+      "pass": true
+    },
+    {
+      "build": "QA37",
+      "case": "New Folder creates named folder and leaves 3 page targets unchanged",
+      "pass": true
+    },
+    {
+      "build": "QA37",
+      "case": "New Split opens one temporary pane; Escape restores 3 targets and original page",
+      "pass": true
+    },
+    {
+      "build": "QA37",
+      "case": "New Space creates its own initial tab, retaining the prior Space tabs",
+      "pass": true
+    },
+    {
+      "build": "QA38",
+      "case": "Favorites placeholder and populated Favorites precede folder rows",
+      "pass": true
+    },
+    {
+      "build": "QA38",
+      "case": "Native drag into empty Favorites row with an existing folder succeeds; 3 targets retained",
+      "pass": true
+    },
+    {
+      "build": "QA38",
+      "case": "Menu New Tab, cancellation, Enter and switching to an existing Favorite pass actual 3/4-target assertions",
+      "pass": true
+    },
+    {
+      "build": "QA38",
+      "case": "Normal browser exit has code 0, no signal and no CHECK/FATAL/crash markers",
+      "pass": true
+    },
+    {
+      "build": "QA38",
+      "case": "Fresh preview Profile is open on example.org, with bottom-right plus and empty Favorites row",
+      "pass": true
+    }
+  ],
+  "observationMethod": "Cua drives all native menu, dialog, keyboard and drag actions. A loopback-only observer asserts real page-target counts and visibility in freshly created disposable Profiles. No personal browser Profile is used.",
+  "issuesFixedDuringQA": [
+    "Assigned a valid Group accessibility role before naming the Favorites container, resolving QA35 startup DCHECK.",
+    "Aligned popup above plus rather than outside the sidebar.",
+    "Placed folders after Favorites and removed duplicate folder-panel/backdrop view IDs."
+  ],
+  "cleanShutdownBuilds": [
+    "QA36",
+    "QA37",
+    "QA38"
+  ],
+  "screenshots": [
+    "research/design/sidebar-create-parity/create-menu-final.png",
+    "research/design/sidebar-create-parity/drag-into-empty-favorites.png",
+    "research/design/sidebar-create-parity/empty-favorites.png",
+    "research/design/sidebar-create-parity/empty-peer-profile.png",
+    "research/design/sidebar-create-parity/empty-row-restored.png",
+    "research/design/sidebar-create-parity/favorites-above-folders.png",
+    "research/design/sidebar-create-parity/final-favorite-drag-with-folder.png",
+    "research/design/sidebar-create-parity/qa38-preview-menu.png",
+    "research/design/sidebar-create-parity/qa38-preview.png",
+    "research/design/sidebar-create-parity/switch-suggestion-full.png"
+  ],
+  "supersededEvidence": {
+    "qa36-menu-before-alignment.png": "Exploratory screenshot before popup alignment correction; not a final-layout claim."
+  },
+  "limits": [
+    "Native testing is macOS arm64 only.",
+    "Easel and Boost editors remain unavailable by explicit owner decision.",
+    "Only the listed UI and state assertions are claimed; this is not complete Arc parity or release certification."
+  ]
+}

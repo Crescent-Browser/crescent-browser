@@ -1,0 +1,419 @@
+{
+ "protocol": 2,
+ "description": "Transport v2 (SPEC section 10): request and response signatures, version negotiation, Bonjour, the error table, the hosted sweep bodies (8.8).",
+ "keys": {
+  "device": {
+   "privateKey": "cb4c6d702ae9ce03c5d16bfbffa75b7735b07d640b1e57a9cf755ff7ba685dbe",
+   "publicKey": "04a7fea1cb46b26339ed2686705af55ac917f17e770e76310407cd7d0d25d109082af39339a636e073fb9eda3d86f8a367fc361558ef2f814ed6e1692776148b61",
+   "device": "CQ5js6XHB-w1n_TE9O5WvQ"
+  },
+  "hub": {
+   "privateKey": "f9e7af862590753158e8a0650c339dd70a7389292459d544629756c8d5371fd3",
+   "publicKey": "04499aad47fdc525a72b13698a63255bc8874fae7597abed8ba9b00924ba0f4510063a9a4f44d7002cdad64496fb9fc984814a2ad61671dfc5bf406d8fbe40414c",
+   "device": "_uXUT1eQj44Ci8D_2PzCvA"
+  }
+ },
+ "requests": [
+  {
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ops",
+    "timestamp": 1800000000123,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   },
+   "signingBytesHex": "6372657363656e742f76322f726571756573740a504f53540a2f76322f6f70730a626261326433363636393030346133656631363736346230646665333730646663306332323236333937366466643364383936333730623366613339626530640a313830303030303030303132330a5977625761583167583574706d79737052492f6a57773d3d0a4351356a73365848422d77316e5f5445394f35577651",
+   "signature": "hn6fyn72lINzho46wqRn3aPEm2UBG948pwSjvZCfDHtnaEyFGS/+PmIfYnCHoDWydu8Ie8N08BdVk+9phmbtgA==",
+   "headers": {
+    "Crescent-Protocol": "2",
+    "Crescent-Device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "Crescent-Timestamp": "1800000000123",
+    "Crescent-Nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "Crescent-Signature": "hn6fyn72lINzho46wqRn3aPEm2UBG948pwSjvZCfDHtnaEyFGS/+PmIfYnCHoDWydu8Ie8N08BdVk+9phmbtgA=="
+   }
+  },
+  {
+   "parts": {
+    "method": "GET",
+    "path": "/v2/ops?after=12&limit=100&wait=25",
+    "timestamp": 1800000000456,
+    "nonce": "+MwJeDIqUSe6MCplFWOabQ==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": ""
+   },
+   "signingBytesHex": "6372657363656e742f76322f726571756573740a4745540a2f76322f6f70733f61667465723d3132266c696d69743d31303026776169743d32350a653362306334343239386663316331343961666266346338393936666239323432376165343165343634396239333463613439353939316237383532623835350a313830303030303030303435360a2b4d774a65444971555365364d43706c46574f6162513d3d0a4351356a73365848422d77316e5f5445394f35577651",
+   "signature": "K2YJjg/IPHSffwUP7MSfkUeZTqUSVLdi79+HkCJ3rA3W5+La+hOAKKEeZOFjIzgObnvCFqATBSZMbiX5lsN8jA==",
+   "headers": {
+    "Crescent-Protocol": "2",
+    "Crescent-Device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "Crescent-Timestamp": "1800000000456",
+    "Crescent-Nonce": "+MwJeDIqUSe6MCplFWOabQ==",
+    "Crescent-Signature": "K2YJjg/IPHSffwUP7MSfkUeZTqUSVLdi79+HkCJ3rA3W5+La+hOAKKEeZOFjIzgObnvCFqATBSZMbiX5lsN8jA=="
+   }
+  }
+ ],
+ "tamperedRequests": [
+  {
+   "name": "path",
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ack",
+    "timestamp": 1800000000123,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   }
+  },
+  {
+   "name": "body",
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ops",
+    "timestamp": 1800000000123,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b7d"
+   }
+  },
+  {
+   "name": "timestamp",
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ops",
+    "timestamp": 1800000000124,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   }
+  },
+  {
+   "name": "nonce",
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ops",
+    "timestamp": 1800000000123,
+    "nonce": "+MwJeDIqUSe6MCplFWOabQ==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   }
+  },
+  {
+   "name": "device",
+   "parts": {
+    "method": "POST",
+    "path": "/v2/ops",
+    "timestamp": 1800000000123,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "UKYYPO4poDnBr0QvXaWTiA",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   }
+  },
+  {
+   "name": "method",
+   "parts": {
+    "method": "PUT",
+    "path": "/v2/ops",
+    "timestamp": 1800000000123,
+    "nonce": "YwbWaX1gX5tpmyspRI/jWw==",
+    "device": "CQ5js6XHB-w1n_TE9O5WvQ",
+    "bodyHex": "7b226578616d706c65223a747275657d"
+   }
+  }
+ ],
+ "response": {
+  "requestSignature": "hn6fyn72lINzho46wqRn3aPEm2UBG948pwSjvZCfDHtnaEyFGS/+PmIfYnCHoDWydu8Ie8N08BdVk+9phmbtgA==",
+  "status": 200,
+  "bodyHex": "7b226475706c6963617465223a66616c73652c22736571223a31337d",
+  "signingBytesHex": "6372657363656e742f76322f726573706f6e73650a686e3666796e37326c494e7a686f34367771526e336150456d325542473934387077536a765a43664448746e6145794647532f2b506d4966596e43486f4457796475384965384e30384264566b2b3970686d627467413d3d0a3230300a38666562353631323034613633653864363937623930333765636163656434633636386537376432336534326165623661636361646565356462313633383430",
+  "signature": "l6LpEbJ/zzCiBUGQzvhEoj/6lntudgRjCpA5ILqV68yneaL9mRoxkWaoXjTl3zHVx8l4dlAe4JdSY8UQa90y+w=="
+ },
+ "negotiation": [
+  {
+   "client": {
+    "min": 2,
+    "max": 2
+   },
+   "hub": {
+    "min": 2,
+    "max": 2
+   },
+   "result": {
+    "ok": true,
+    "version": 2
+   }
+  },
+  {
+   "client": {
+    "min": 2,
+    "max": 5
+   },
+   "hub": {
+    "min": 2,
+    "max": 3
+   },
+   "result": {
+    "ok": true,
+    "version": 3
+   }
+  },
+  {
+   "client": {
+    "min": 3,
+    "max": 4
+   },
+   "hub": {
+    "min": 2,
+    "max": 2
+   },
+   "result": {
+    "ok": false,
+    "error": "VERSION_UNSUPPORTED",
+    "client": {
+     "min": 3,
+     "max": 4
+    },
+    "hub": {
+     "min": 2,
+     "max": 2
+    },
+    "hint": "update-hub"
+   }
+  },
+  {
+   "client": {
+    "min": 2,
+    "max": 2
+   },
+   "hub": {
+    "min": 3,
+    "max": 4
+   },
+   "result": {
+    "ok": false,
+    "error": "VERSION_UNSUPPORTED",
+    "client": {
+     "min": 2,
+     "max": 2
+    },
+    "hub": {
+     "min": 3,
+     "max": 4
+    },
+    "hint": "update-app"
+   }
+  },
+  {
+   "client": {
+    "min": 1,
+    "max": 2
+   },
+   "hub": {
+    "min": 2,
+    "max": 2
+   },
+   "result": {
+    "ok": true,
+    "version": 2
+   }
+  }
+ ],
+ "bonjour": {
+  "service": "_crescent-hub._tcp",
+  "txt": {
+   "v": "2",
+   "min": "2",
+   "max": "2",
+   "vh": "6c329b8048ddc536",
+   "h": "_uXUT1eQj44Ci8D_2PzCvA"
+  },
+  "hintOf": {
+   "vault": "4QhQnrL00IcF3MSlUu7gdA",
+   "vh": "6c329b8048ddc536"
+  }
+ },
+ "hello": {
+  "v": 2,
+  "protocol": {
+   "min": 2,
+   "max": 2
+  },
+  "hub": {
+   "device": "_uXUT1eQj44Ci8D_2PzCvA",
+   "publicKey": "BEmarUf9xSWnKxNpimMlW8iHT651l6vti6mwCSS6D0UQBjqaT0TXACza1kSW+5/JhIFKKtYWcd/Fv0Btj75AQUw=",
+   "software": "Crescent Browser 0.1"
+  },
+  "time": 1800000000000
+ },
+ "errors": {
+  "BAD_REQUEST": {
+   "status": 400,
+   "retry": false
+  },
+  "BAD_ENVELOPE": {
+   "status": 400,
+   "retry": false
+  },
+  "BAD_MEMBERSHIP": {
+   "status": 400,
+   "retry": false
+  },
+  "BAD_SNAPSHOT": {
+   "status": 400,
+   "retry": false
+  },
+  "BAD_HOSTING_TRANSFER": {
+   "status": 400,
+   "retry": false
+  },
+  "BAD_SIGNATURE": {
+   "status": 401,
+   "retry": false
+  },
+  "UNAUTHORIZED": {
+   "status": 401,
+   "retry": false
+  },
+  "DEVICE_REVOKED": {
+   "status": 403,
+   "retry": false
+  },
+  "RECOVERY_REQUIRED": {
+   "status": 403,
+   "retry": false
+  },
+  "ENTITLEMENT_INACTIVE": {
+   "status": 403,
+   "retry": false
+  },
+  "DEVICE_LIMIT": {
+   "status": 403,
+   "retry": false
+  },
+  "NOT_FOUND": {
+   "status": 404,
+   "retry": false
+  },
+  "COMMAND_REUSED": {
+   "status": 409,
+   "retry": false
+  },
+  "MOVE_IN_PROGRESS": {
+   "status": 409,
+   "retry": false
+  },
+  "MOVE_CANCELLED": {
+   "status": 409,
+   "retry": false
+  },
+  "NOT_READY": {
+   "status": 409,
+   "retry": false
+  },
+  "MOVING": {
+   "status": 409,
+   "retry": false
+  },
+  "CHANGED": {
+   "status": 409,
+   "retry": false
+  },
+  "NOT_DUE": {
+   "status": 409,
+   "retry": false
+  },
+  "NOT_SYNCED": {
+   "status": 409,
+   "retry": false
+  },
+  "DEVICE_SEQ_GAP": {
+   "status": 409,
+   "retry": false
+  },
+  "EPOCH_STALE": {
+   "status": 409,
+   "retry": false
+  },
+  "SNAPSHOT_REQUIRED": {
+   "status": 409,
+   "retry": false
+  },
+  "BLOB_MISMATCH": {
+   "status": 400,
+   "retry": false
+  },
+  "STALE_CURSOR": {
+   "status": 410,
+   "retry": false
+  },
+  "HUB_MOVED": {
+   "status": 410,
+   "retry": false
+  },
+  "TOO_LARGE": {
+   "status": 413,
+   "retry": false
+  },
+  "STORAGE_FULL": {
+   "status": 507,
+   "retry": false
+  },
+  "VERSION_UNSUPPORTED": {
+   "status": 426,
+   "retry": false
+  },
+  "RATE_LIMITED": {
+   "status": 429,
+   "retry": true
+  },
+  "UNAVAILABLE": {
+   "status": 503,
+   "retry": true
+  }
+ },
+ "clockSkewMs": 300000,
+ "bodyLimits": {
+  "default": 1048576,
+  "snapshotPut": 50331648,
+  "snapshotGet": 50331648,
+  "bootstrap": 50331648,
+  "blobPut": 12582912,
+  "blobGet": 12582912,
+  "sweepPost": 4194304,
+  "note": "bytes; a base64 snapshot of 24 MiB is 32 MiB, the chain comes on top; a file (8.8) is raw bytes, up to 12 MiB; a hosted sweep report (8.8) lists up to about 62,000 hashes"
+ },
+ "sweep": {
+  "description": "The hosted vault's sweep of unused files (SPEC 8.8): GET /v2/sweep answers `status` (`moving` while a move is under way: never due); a member level with `head` POSTs `report` (`since` = the status's `lastSweepHead`; `unnamed` = the stored files no node names at `head` and no entry after `since` named; a stored file not listed counts as named) and gets `result`.",
+  "status": {
+   "head": 42,
+   "compactedThrough": 40,
+   "lastSweepHead": 36,
+   "due": true,
+   "nextDueInMs": 0
+  },
+  "moving": {
+   "head": 42,
+   "compactedThrough": 40,
+   "lastSweepHead": 36,
+   "due": false,
+   "nextDueInMs": 0,
+   "moving": true
+  },
+  "report": {
+   "since": 36,
+   "head": 42,
+   "unnamed": [
+    "85bf5f070465272d385a7027ec38c25b6b670233d1fbecc58fd5eebf734a3b31"
+   ],
+   "touchedAll": false
+  },
+  "result": {
+   "stored": 3,
+   "named": 2,
+   "unnamed": 1,
+   "deleted": 0,
+   "head": 42,
+   "allNamed": false
+  }
+ }
+}

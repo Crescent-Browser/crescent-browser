@@ -1,0 +1,25 @@
+{
+  "pass": true,
+  "rows": [
+    {
+      "title": "Profile C Workspace",
+      "marker": "C",
+      "cookie": "library_marker=C"
+    },
+    {
+      "title": "Profile B Workspace",
+      "marker": "B",
+      "cookie": "library_marker=B"
+    },
+    {
+      "title": "Profile A Recovery",
+      "marker": "A",
+      "cookie": "library_marker=A"
+    },
+    {
+      "title": "Profile A Workspace",
+      "marker": "A",
+      "cookie": "library_marker=A"
+    }
+  ]
+}

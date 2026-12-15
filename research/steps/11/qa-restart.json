@@ -1,0 +1,66 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001320",
+      "diff_counts": {
+        "added": 13,
+        "changed": 0,
+        "removed": 1
+      },
+      "element_count": 44,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028bc"
+      ],
+      "pid": 73029,
+      "returned_element_count": 44,
+      "screenshot_file_path": "<repo>/research/steps/11/qa-restart.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000028bb",
+      "since_status": "diff",
+      "snapshot_id": "s000028bd",
+      "timeout_ms": 1000,
+      "total_element_count": 44,
+      "tree_diff": "since s000028bb: 13 added, 0 changed, 1 removed. Use element_tokens s000028bd:N for + and ~ rows and unchanged rows; - ids are from s000028bb.\n+ [16] AXHeading \"Create Space\"\n+ [17] AXStaticText = \"Spaces in this Profile: Home, Work QA 😄\"\n+ [18] AXStaticText = \"Name\"\n+ [19] AXTextField \"Space name\" [actions=[press]]\n+ [20] AXButton \"Cancel\" [actions=[press]]\n+ [21] AXButton \"Create\" [actions=[press]]\n+ [24] AXSheet \"Create Space\" [actions=[raise]]\n+ [25] AXHeading \"Create Space\"\n+ [26] AXStaticText = \"Spaces in this Profile: Home, Work QA 😄\"\n+ [27] AXStaticText = \"Name\"\n+ [28] AXTextField \"Space name\" [actions=[press]]\n+ [29] AXButton \"Cancel\" [actions=[press]]\n+ [30] AXButton \"Create\" [actions=[press]]\n- [17] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\nreindexed: [16-16] -> [22-22]\nreindexed: [18-18] -> [23-23]\nreindexed: [19-31] -> [31-43]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26601,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000028bb: 13 added, 0 changed, 1 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [3] AXButton \"Create Space\".",
+      "ok": true,
+      "target": {
+        "element": "[3] AXButton \"Create Space\"",
+        "window": {
+          "app": null,
+          "pid": 73029,
+          "title": null,
+          "window_id": 26601
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

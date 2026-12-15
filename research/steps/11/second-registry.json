@@ -1,0 +1,13 @@
+{
+  "spaces": [
+    {
+      "id": "786b5991-8ba1-4af2-a5fc-25313e02ac84",
+      "name": "Home"
+    },
+    {
+      "id": "866b3192-384b-4c72-ae57-431e13959459",
+      "name": "Personal QA"
+    }
+  ],
+  "version": 1
+}

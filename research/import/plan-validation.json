@@ -1,0 +1,27 @@
+{
+  "date": "2026-11-12",
+  "scope": "Planning artifact validation only; no product build, automated importer tests or live import executed",
+  "checks": [
+    "plan.html embedded JSON agrees",
+    "import-plan.html embedded JSON agrees",
+    "HTML internal links, unique IDs and inert embedded JSON passed",
+    "All import-plan table row widths match headers",
+    "Both full compressed REA records match their canonical evidence IDs and SHA-256",
+    "All 18 Fable review findings have a disposition",
+    "HTML renderer is deterministic",
+    "git diff --check passed"
+  ],
+  "artifactSha256": {
+    "import-plan.json": "a74142fa1242a423f6957fc147dfb3817244eca4982d72099c520dcb555f5d21",
+    "import-plan.html": "15d1f817ed1d791287f1707f058c9b34078365207f2cdb4fd19558128a3a71f3",
+    "research/import/fable-5.2-plan-review.json": "c18efbee2f9f78ce320e2aef2b6672d5fe2302e36f2bf3e2d7877166e79b91be",
+    "research/import/review-disposition.json": "cdefb1e4054827d458e8be2b63bfef7a5b42f8b8868ee23f45487515b48113ef"
+  },
+  "removedBeforePublication": {
+    "REA import findings ledger": "6ac35694201785eb699db756784b5b72050696072e02a4f370fd64e78f119c3f"
+  },
+  "productGates": "All new G01\u2013G17 acceptance gates remain planned, not passed.",
+  "artifactRevision": "8696922",
+  "status": "Historical validation of the reviewed planning revision, not the current implementation preview",
+  "supersededBy": "implementation-preview.json"
+}

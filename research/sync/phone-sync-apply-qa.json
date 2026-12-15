@@ -1,0 +1,73 @@
+{
+ "title": "Phone sync: a phone's changes applied in the browser (the apply side)",
+ "date": "2026-11-25",
+ "what": "A synthetic profile seeded with two Spaces (Home, Work) and a folder (Reading), phone sync turned on in Settings > Account, and crescent_fake_phone --script as the phone: each step one command, then a wait while the browser applies it and publishes, then the phone checks its tree.",
+ "app": "out/Crescent/Crescent Browser.app (a DCHECK build), launched with --user-data-dir (synthetic), --use-mock-keychain and --crescent-phone-sync-qa",
+ "checks": [
+  {
+   "step": "Turn On: the first publish sent 4 ops (the Profile, Home, Work, Reading), the next 0; Settings > Account shows: Your Spaces, folders and pins stay in step with your paired phones. Today tabs and split views stay on this Mac, and a Space deleted on a phone is kept here.",
+   "result": "pass"
+  },
+  {
+   "step": "Pairing: check numbers equal on both sides (726 194), Approve, the phone synced",
+   "result": "pass"
+  },
+  {
+   "step": "The phone made three pins (two in Home, one in Reading) with ids of its own (uppercase UUIDs): the browser applied 5 actions (3 pins made in every window, 2 lists ordered), all made; they show in the sidebar; the next publish sent 0 ops",
+   "result": "pass"
+  },
+  {
+   "step": "The phone renamed the folder (Reading List), renamed a pin (QA First), made a pin a Favorite and moved the folder's pin to the top of Home: 6 actions, all made; the sidebar shows them; the next publish sent 0 ops and the phone's tree kept every change",
+   "result": "pass"
+  },
+  {
+   "step": "The phone made a Space (Trips) with a folder (Japan) and a pin, in one command: made parents first, the footer shows three Spaces; the next publish sent 0 ops",
+   "result": "pass"
+  },
+  {
+   "step": "The phone deleted a pin and the Space Work: the pin was removed in every window (1 action); Work was kept (skipped as KEPT) and the next publish moved it out of the Trash in 1 op, then 0; the phone saw Work again",
+   "result": "pass"
+  },
+  {
+   "step": "The phone's ids are kept (Crescent Sync/ids.json, six entries): the Hub has one node per thing the phone made, under the phone's id, before and after a restart",
+   "result": "pass"
+  },
+  {
+   "step": "Quit and relaunch on the same profile: everything the phone made came back; the first publish sent 1 op, the Favorite's title (its page loaded at launch and gave its own title, as any pin without a name of its own does), then 0",
+   "result": "pass"
+  },
+  {
+   "step": "A second phone (paired after the restart, check numbers 915 452) renamed a pin, moved a pin from the Trips folder to the top of Home and renamed Trips to Travel: 4 actions, all made, the sidebar row shows the new name, the next publish sent 0 ops",
+   "result": "pass"
+  },
+  {
+   "step": "After the review fixes, on a fresh profile: the phone made a Space with an icon the browser has no picture for (airplane) and a theme (aurora), a pin at https://example.com (no path) with a 300-character title, and set a theme (dusk) on Work: 5 actions, all made; the next publish sent 0 ops, and the phone still has the icon, both themes, its address without the slash and the whole title",
+   "result": "pass"
+  },
+  {
+   "step": "After the third review's fixes (list order planned on a copy of the tab strip, adoption only of what was looked at), on a fresh profile, the whole first script again: pins made, renamed, made a Favorite, moved, a folder renamed, a Space with a folder and a pin, a pin and a Space deleted: every action made (5, 6, 6, 1), every following publish 0 ops (1 to bring the kept Space back)",
+   "result": "pass"
+  }
+ ],
+ "found_and_fixed_during_qa": [
+  "A pin renamed from a phone kept its old label in the sidebar until something else redrew it (the name itself was right: the next publish sent 0 ops). The executor now sets the name on every window's copy and tells each window's tab UI, as the pin's own Rename does."
+ ],
+ "not_verified": [
+  "A real phone and the iOS app (the fake phone speaks the same transport and core).",
+  "Several windows of one Profile, and several Profiles at once (the executor adds and orders a pin in every window; the planner's tests cover several Profiles).",
+  "A phone change made while the person changes the same thing on the desktop, in the real app (the browser's change wins; covered by the planner's tests, 500 random rounds per seed).",
+  "Pins an import has recorded and not made into tabs yet, moved or renamed from a phone (the executor reports them as not made, so they are tried again; removal works).",
+  "A pin that is one page of a split view, moved from a phone (not moved, by design, v1)."
+ ],
+ "known_limits": [
+  "A Space or Profile deleted on a phone is kept on the desktop and comes back on the phone (v1; the owner's decision is pending). One the phone also purged cannot come back on the phone.",
+  "A Profile's name and emoji changed on a phone are not taken (the browser's stay; the Hub keeps the phone's until the browser changes them).",
+  "A folder moved to another Space, or anything moved to another Profile, Today, an archive or a split on a phone, is left as the phone has it and not applied.",
+  "A pin's address changed on a phone is its new saved address; a copy that is open stays on its page (now away from its saved one), as Replace with Current URL leaves it.",
+  "The browser's form of a group taken from a phone is read at the publisher's next look (at least ten seconds later): a change the person makes to that same group in the browser in between is kept in the browser but taken for its form, and not sent until the next change."
+ ],
+ "found_and_fixed_during_review": [
+  "What the browser cannot hold of a phone's change (a Space's theme, an icon it has no picture for, an address it writes with a trailing slash, a name past 256 characters) was sent back over the phone's at the next publish. The record now keeps the browser's own form of a group taken from a phone (seen at the publisher's first look after the apply), and the publisher sends only the fields the browser changes from it, over the Hub's.",
+  "An order that would move a page of a split view moved the other pins first and then failed, leaving a half-made order that the publisher sent as the browser's. It is now refused before anything moves."
+ ]
+}

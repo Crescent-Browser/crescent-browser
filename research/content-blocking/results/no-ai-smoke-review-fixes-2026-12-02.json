@@ -1,0 +1,169 @@
+{
+  "pass": true,
+  "date": "2026-12-01T21:11:39.517Z",
+  "checks": [
+    "WEBMCP_OFF_BY_DEFAULT_PASS",
+    "WEB_AI_ABSENT_BY_DEFAULT_PASS",
+    "DEFAULT_AI_SURFACES_AND_COMPONENTS_OFF_PASS",
+    "WEBMCP_FORCED_PAGE_TOOL_CHANGES_NOTHING_PASS",
+    "WEB_AI_ABSENT_EVEN_WITH_THE_BLINK_FEATURES_FORCED_ON_PASS",
+    "FORCED_FLAGS_KEEP_AI_SURFACES_AND_COMPONENTS_OFF_PASS"
+  ],
+  "observations": [
+    {
+      "forced": false,
+      "url": "chrome://settings/",
+      "flags": {
+        "showAiPage": false,
+        "showAiPageAiFeatureSection": false,
+        "showGlicSettings": false,
+        "showGeicSettings": false,
+        "showOnDeviceAiSettings": false,
+        "showAutofillAiControl": false,
+        "showComposeControl": false,
+        "showHistorySearchControl": false,
+        "showPasswordChangeControl": false,
+        "showAiSuggestionsControl": false,
+        "showInlineCueMenuControl": false,
+        "showSkillsSettingPage": false,
+        "showIndigoControl": false,
+        "showGoogleSearchAiModeWorkspaceControl": false,
+        "showDictationControl": false,
+        "enableAiModeSearchSetting": false,
+        "showSuggestionsFromGeminiSettings": false,
+        "isAtMemoryEnabled": false
+      }
+    },
+    {
+      "forced": false,
+      "url": "chrome://new-tab-page/",
+      "flags": {
+        "searchboxShowComposeEntrypoint": false,
+        "searchboxShowComposebox": false,
+        "ntpRealboxDynamicAiModeButton": false,
+        "ntpRealboxDynamicAiModeButtonPreventEarlyPaint": false,
+        "dynamicAimFulfillmentEnabled": false,
+        "wallpaperSearchButtonEnabled": false,
+        "wallpaperSearchButtonAnimationEnabled": false
+      }
+    },
+    {
+      "forced": false,
+      "url": "chrome://omnibox-internals/aim-eligibility",
+      "flags": {
+        "isEligible": false,
+        "isEligibleByDse": true
+      }
+    },
+    {
+      "forced": false,
+      "url": "webmcp-probe",
+      "flags": {
+        "secure": true,
+        "document": "undefined",
+        "navigator": "undefined"
+      }
+    },
+    {
+      "forced": false,
+      "url": "web-ai-probe",
+      "offered": {
+        "LanguageModel": false,
+        "Summarizer": false,
+        "Writer": false,
+        "Rewriter": false,
+        "Proofreader": false,
+        "Translator": false,
+        "LanguageDetector": false,
+        "speechInstall": false,
+        "speechAvailable": false
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://settings/",
+      "flags": {
+        "showAiPage": false,
+        "showAiPageAiFeatureSection": false,
+        "showGlicSettings": false,
+        "showGeicSettings": false,
+        "showOnDeviceAiSettings": false,
+        "showAutofillAiControl": false,
+        "showComposeControl": false,
+        "showHistorySearchControl": false,
+        "showPasswordChangeControl": false,
+        "showAiSuggestionsControl": false,
+        "showInlineCueMenuControl": false,
+        "showSkillsSettingPage": false,
+        "showIndigoControl": false,
+        "showGoogleSearchAiModeWorkspaceControl": false,
+        "showDictationControl": false,
+        "enableAiModeSearchSetting": false,
+        "showSuggestionsFromGeminiSettings": false,
+        "isAtMemoryEnabled": false
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://new-tab-page/",
+      "flags": {
+        "searchboxShowComposeEntrypoint": false,
+        "searchboxShowComposebox": false,
+        "ntpRealboxDynamicAiModeButton": false,
+        "ntpRealboxDynamicAiModeButtonPreventEarlyPaint": false,
+        "dynamicAimFulfillmentEnabled": false,
+        "wallpaperSearchButtonEnabled": false,
+        "wallpaperSearchButtonAnimationEnabled": false
+      }
+    },
+    {
+      "forced": true,
+      "url": "chrome://omnibox-internals/aim-eligibility",
+      "flags": {
+        "isEligible": false,
+        "isEligibleByDse": true
+      }
+    },
+    {
+      "forced": true,
+      "url": "webmcp-probe",
+      "flags": {
+        "secure": true,
+        "document": "object",
+        "navigator": "undefined",
+        "methods": [
+          "constructor",
+          "executeTool",
+          "getTools",
+          "ontoolactivated",
+          "ontoolcancel",
+          "ontoolchange",
+          "registerTool"
+        ],
+        "initial": [],
+        "listed": [
+          "page_tool"
+        ],
+        "executed": "\"{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"ran in the page\\\"}]}\""
+      }
+    },
+    {
+      "forced": true,
+      "url": "web-ai-probe",
+      "offered": {
+        "LanguageModel": false,
+        "Summarizer": false,
+        "Writer": false,
+        "Rewriter": false,
+        "Proofreader": false,
+        "Translator": false,
+        "LanguageDetector": false,
+        "speechInstall": false,
+        "speechAvailable": false
+      }
+    }
+  ],
+  "app": "Crescent Browser.app (the build tree's out/Crescent)",
+  "root": "<tmp>/crescent-no-ai-rvabYz",
+  "scope": "Synthetic headless macOS UI/startup coverage, plus the WebMCP page API (document.modelContext): absent by default, and when forced on a page can register and run a tool of its own while the browser registers none and no window or tab changes. This does not claim that compiled Chromium ML libraries or website/extension-provided AI are absent."
+}

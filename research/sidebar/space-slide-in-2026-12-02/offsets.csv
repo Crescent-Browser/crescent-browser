@@ -1,0 +1,264 @@
+case,sample,elapsed_ms,today_layer_x_dip
+right,0,0.0,240
+right,1,17.208,191.454
+right,2,35.587,138.783
+right,3,55.861,86.4302
+right,4,74.22,52.2037
+right,5,98.534,26.5601
+right,6,115.69,16.7472
+right,7,135.735,9.87323
+right,8,154.061,6.05818
+right,9,175.541,3.34591
+right,10,198.527,1.6844
+right,11,215.788,0.949825
+right,12,237.124,0.420915
+right,13,255.648,0.177986
+right,14,272.639,0.0651262
+right,15,296.989,0.00669847
+right,16,319.807,7.78806e-09
+right,17,344.801,0
+right,18,344.872,0
+left,0,0.0,-240
+left,1,20.928,-180.776
+left,2,39.758,-127.223
+left,3,58.921,-79.67
+left,4,75.937,-49.7467
+left,5,92.601,-31.2209
+left,6,112.155,-18.3985
+left,7,129.364,-11.6703
+left,8,151.376,-6.50825
+left,9,169.304,-3.98723
+left,10,192.583,-2.02528
+left,11,217.562,-0.892458
+left,12,238.359,-0.399766
+left,13,255.295,-0.18137
+left,14,275.903,-0.0518784
+left,15,292.765,-0.0112735
+left,16,317.575,-7.72268e-06
+left,17,341.835,0
+left,18,341.917,0
+rapid reversal,0,0.0,240
+rapid reversal,1,18.919,186.523
+rapid reversal,2,39.843,126.967
+rapid reversal,3,61.673,0
+rapid reversal,4,65.753,-126.967
+rapid reversal,5,85.031,-72.2859
+rapid reversal,6,101.749,-32.9291
+rapid reversal,7,120.988,-12.0157
+rapid reversal,8,138.947,-4.88505
+rapid reversal,9,160.552,-1.59832
+rapid reversal,10,178.265,-0.561642
+rapid reversal,11,195.45,-0.157287
+rapid reversal,12,217.358,-0.011429
+rapid reversal,13,235.069,-8.03027e-10
+rapid reversal,14,257.458,0
+rapid reversal,15,257.539,0
+open another Profile,0,0.0,240
+open another Profile,1,16.837,192.635
+open another Profile,2,34.002,143.352
+open another Profile,3,50.746,98.5943
+open another Profile,4,74.749,51.4806
+open another Profile,5,94.976,29.2953
+open another Profile,6,112.324,18.3343
+open another Profile,7,134.052,10.3214
+open another Profile,8,152.825,6.26663
+open another Profile,9,172.437,3.65767
+open another Profile,10,192.264,2.04617
+open another Profile,11,209.889,1.16448
+open another Profile,12,227.136,0.627785
+open another Profile,13,245.815,0.288065
+open another Profile,14,263.505,0.115952
+open another Profile,15,281.561,0.033534
+open another Profile,16,301.629,0.00335503
+open another Profile,17,318.863,9.04597e-07
+open another Profile,18,336.579,0
+open another Profile,19,336.675,0
+return to original Profile,0,0.0,-240
+return to original Profile,1,19.343,-185.417
+return to original Profile,2,37.84,-132.561
+return to original Profile,3,54.721,-89.028
+return to original Profile,4,78.959,-45.695
+return to original Profile,5,103.955,-22.9348
+return to original Profile,6,121.098,-14.5147
+return to original Profile,7,138.499,-9.17295
+return to original Profile,8,155.24,-5.87031
+return to original Profile,9,178.958,-3.03484
+return to original Profile,10,203.951,-1.41682
+return to original Profile,11,221.099,-0.786136
+return to original Profile,12,239.961,-0.373192
+return to original Profile,13,257.676,-0.160142
+return to original Profile,14,280.219,-0.0373579
+return to original Profile,15,303.924,-0.00222023
+return to original Profile,16,325.621,0
+return to original Profile,17,325.687,0
+Space in loaded Profile,0,0.0,240
+Space in loaded Profile,1,16.922,192.35
+Space in loaded Profile,2,34.927,140.619
+Space in loaded Profile,3,51.692,96.1188
+Space in loaded Profile,4,70.177,58.4696
+Space in loaded Profile,5,89.077,34.454
+Space in loaded Profile,6,107.397,20.9077
+Space in loaded Profile,7,125.341,12.984
+Space in loaded Profile,8,144.843,7.75306
+Space in loaded Profile,9,165.229,4.46676
+Space in loaded Profile,10,190.211,2.1773
+Space in loaded Profile,11,207.356,1.26581
+Space in loaded Profile,12,241.771,0.344885
+Space in loaded Profile,13,258.636,0.152007
+Space in loaded Profile,14,275.687,0.052527
+Space in loaded Profile,15,295.478,0.00812784
+Space in loaded Profile,16,320.561,0
+Space in loaded Profile,17,320.657,0
+sidebar resize,0,0.0,240
+sidebar resize,1,18.8,186.932
+sidebar resize,2,36.318,136.735
+sidebar resize,3,58.243,0
+frame strip (10x),0,0.0,240
+frame strip (10x),1,24.48,233.2
+frame strip (10x),2,41.665,228.392
+frame strip (10x),3,66.14,221.499
+frame strip (10x),4,88.509,215.169
+frame strip (10x),5,106.052,210.186
+frame strip (10x),6,124.982,204.79
+frame strip (10x),7,143.32,199.545
+frame strip (10x),8,165.528,193.175
+frame strip (10x),9,190.502,185.993
+frame strip (10x),10,213.421,179.39
+frame strip (10x),11,232.799,173.798
+frame strip (10x),12,257.818,166.594
+frame strip (10x),13,275.053,161.636
+frame strip (10x),14,293.932,156.213
+frame strip (10x),15,318.936,149.072
+frame strip (10x),16,341.124,142.767
+frame strip (10x),17,368.844,134.976
+frame strip (10x),18,391.668,128.649
+frame strip (10x),19,413.961,122.558
+frame strip (10x),20,435.905,116.65
+frame strip (10x),21,457.902,110.859
+frame strip (10x),22,482.812,104.457
+frame strip (10x),23,503.811,99.2078
+frame strip (10x),24,524.479,94.1956
+frame strip (10x),25,546.784,88.9614
+frame strip (10x),26,568.676,84.0138
+frame strip (10x),27,591.166,79.137
+frame strip (10x),28,616.004,74.0025
+frame strip (10x),29,638.185,69.647
+frame strip (10x),30,658.317,65.881
+frame strip (10x),31,683.323,61.4577
+frame strip (10x),32,707.798,57.3893
+frame strip (10x),33,732.027,53.6163
+frame strip (10x),34,759.684,49.6024
+frame strip (10x),35,778.28,47.0783
+frame strip (10x),36,800.242,44.262
+frame strip (10x),37,824.488,41.3503
+frame strip (10x),38,841.628,39.4123
+frame strip (10x),39,860.186,37.426
+frame strip (10x),40,882.887,35.1356
+frame strip (10x),41,907.888,32.7842
+frame strip (10x),42,929.898,30.8532
+frame strip (10x),43,953.385,28.9254
+frame strip (10x),44,974.984,27.2663
+frame strip (10x),45,996.202,25.736
+frame strip (10x),46,1018.397,24.2315
+frame strip (10x),47,1041.196,22.7847
+frame strip (10x),48,1066.148,21.3038
+frame strip (10x),49,1087.353,20.1266
+frame strip (10x),50,1107.798,19.0554
+frame strip (10x),51,1130.312,17.9462
+frame strip (10x),52,1148.475,17.0998
+frame strip (10x),53,1169.933,16.1536
+frame strip (10x),54,1191.163,15.2704
+frame strip (10x),55,1212.642,14.4275
+frame strip (10x),56,1232.83,13.6784
+frame strip (10x),57,1250.514,13.0545
+frame strip (10x),58,1274.471,12.2554
+frame strip (10x),59,1291.14,11.7281
+frame strip (10x),60,1310.917,11.1332
+frame strip (10x),61,1332.813,10.5086
+frame strip (10x),62,1357.821,9.83804
+frame strip (10x),63,1377.093,9.35061
+frame strip (10x),64,1396.789,8.87623
+frame strip (10x),65,1419.175,8.36525
+frame strip (10x),66,1441.68,7.88055
+frame strip (10x),67,1464.634,7.41367
+frame strip (10x),68,1486.679,6.99037
+frame strip (10x),69,1505.288,6.65095
+frame strip (10x),70,1524.499,6.3168
+frame strip (10x),71,1541.689,6.03149
+frame strip (10x),72,1566.674,5.63767
+frame strip (10x),73,1591.186,5.27469
+frame strip (10x),74,1608.362,5.03332
+frame strip (10x),75,1633.347,4.70019
+frame strip (10x),76,1662.538,4.33616
+frame strip (10x),77,1687.35,4.04753
+frame strip (10x),78,1708.364,3.81637
+frame strip (10x),79,1732.057,3.56972
+frame strip (10x),80,1750.515,3.38744
+frame strip (10x),81,1775.029,3.15843
+frame strip (10x),82,1797.748,2.95817
+frame strip (10x),83,1822.742,2.75074
+frame strip (10x),84,1841.681,2.60202
+frame strip (10x),85,1860.431,2.46184
+frame strip (10x),86,1878.376,2.33337
+frame strip (10x),87,1895.707,2.21501
+frame strip (10x),88,1917.732,2.07209
+frame strip (10x),89,1941.68,1.92557
+frame strip (10x),90,1961.577,1.81045
+frame strip (10x),91,1981.822,1.69927
+frame strip (10x),92,2000.242,1.60315
+frame strip (10x),93,2024.487,1.48352
+frame strip (10x),94,2041.169,1.40559
+frame strip (10x),95,2061.684,1.31437
+frame strip (10x),96,2080.02,1.23692
+frame strip (10x),97,2101.506,1.15101
+frame strip (10x),98,2124.474,1.06455
+frame strip (10x),99,2141.707,1.0032
+frame strip (10x),100,2163.072,0.93105
+frame strip (10x),101,2181.601,0.871866
+frame strip (10x),102,2198.594,0.820325
+frame strip (10x),103,2222.937,0.750773
+frame strip (10x),104,2245.754,0.689769
+frame strip (10x),105,2270.749,0.627518
+frame strip (10x),106,2291.138,0.580103
+frame strip (10x),107,2309.437,0.539916
+frame strip (10x),108,2332.801,0.491807
+frame strip (10x),109,2361.073,0.438077
+frame strip (10x),110,2383.232,0.399241
+frame strip (10x),111,2402.72,0.367277
+frame strip (10x),112,2424.455,0.333935
+frame strip (10x),113,2445.214,0.30431
+frame strip (10x),114,2467.841,0.274357
+frame strip (10x),115,2491.167,0.245828
+frame strip (10x),116,2511.834,0.222431
+frame strip (10x),117,2536.858,0.196398
+frame strip (10x),118,2557.851,0.176385
+frame strip (10x),119,2578.183,0.158449
+frame strip (10x),120,2600.846,0.140092
+frame strip (10x),121,2624.467,0.122651
+frame strip (10x),122,2644.747,0.109012
+frame strip (10x),123,2666.785,0.0954533
+frame strip (10x),124,2691.642,0.0816941
+frame strip (10x),125,2712.207,0.0714337
+frame strip (10x),126,2734.348,0.0614682
+frame strip (10x),127,2758.358,0.0518444
+frame strip (10x),128,2782.822,0.0431684
+frame strip (10x),129,2807.814,0.0354368
+frame strip (10x),130,2832.626,0.0287815
+frame strip (10x),131,2852.436,0.0241452
+frame strip (10x),132,2876.673,0.0192171
+frame strip (10x),133,2897.415,0.0155965
+frame strip (10x),134,2916.153,0.0127636
+frame strip (10x),135,2941.153,0.00957213
+frame strip (10x),136,2966.141,0.00697939
+frame strip (10x),137,2991.135,0.00491689
+frame strip (10x),138,3017.193,0.00331691
+frame strip (10x),139,3034.803,0.00238649
+frame strip (10x),140,3057.832,0.00150593
+frame strip (10x),141,3082.802,0.000834526
+frame strip (10x),142,3101.491,0.000491647
+frame strip (10x),143,3124.475,0.000219551
+frame strip (10x),144,3148.067,7.07407e-05
+frame strip (10x),145,3173.05,9.80753e-06
+frame strip (10x),146,3198.0,4.26087e-09
+frame strip (10x),147,3218.355,0
+frame strip (10x),148,3218.426,0

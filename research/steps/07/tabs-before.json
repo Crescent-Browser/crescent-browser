@@ -1,0 +1,34 @@
+[
+  {
+    "time": "2026-11-10T21:49:02.051Z",
+    "tabs": [
+      {
+        "id": 2144848333,
+        "url": "http://127.0.0.1:56589/away",
+        "title": "Navigated page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 2144848334,
+        "url": "http://127.0.0.1:56589/companion",
+        "title": "127.0.0.1:56589/companion",
+        "pinned": true,
+        "active": false,
+        "discarded": true,
+        "splitViewId": -1
+      },
+      {
+        "id": 2144848335,
+        "url": "chrome://settings/onStartup",
+        "title": "Settings - On startup",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  }
+]

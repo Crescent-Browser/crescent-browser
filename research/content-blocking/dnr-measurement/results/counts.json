@@ -1,0 +1,133 @@
+{
+ "ads": {
+  "cosmeticSelectorBytes": {
+   "generic": 193941,
+   "per-site": 475666
+  },
+  "merged": {
+   "bytes": 1481157,
+   "regex": 19,
+   "requestDomainsEntries": 47706,
+   "rules": 3800,
+   "unsafe": 3
+  },
+  "naive": {
+   "bytes": 5388570,
+   "regex": 19,
+   "requestDomainsEntries": 0,
+   "rules": 51356,
+   "unsafe": 3
+  },
+  "stats": {
+   "comment": 278,
+   "drop:csp-exception": 1,
+   "drop:option-rewrite": 7,
+   "drop:popup-only": 2745,
+   "kept:allow": 537,
+   "kept:allowAllRequests": 4,
+   "kept:block": 50812,
+   "kept:modifyHeaders": 3,
+   "merged:duplicates": 0,
+   "merged:host-filters": 47706,
+   "merged:host-rules": 152,
+   "network": 54276,
+   "not-dnr:cosmetic-scope-exception": 167,
+   "not-dnr:hide-exception": 340,
+   "not-dnr:hide-generic": 13636,
+   "not-dnr:hide-per-site": 10599,
+   "not-dnr:other-cosmetic": 292
+  }
+ },
+ "cookie-banners": {
+  "cosmeticSelectorBytes": {
+   "generic": 274703,
+   "per-site": 408326
+  },
+  "merged": {
+   "bytes": 267966,
+   "regex": 1,
+   "requestDomainsEntries": 366,
+   "rules": 1794,
+   "unsafe": 0
+  },
+  "naive": {
+   "bytes": 297208,
+   "regex": 1,
+   "requestDomainsEntries": 0,
+   "rules": 2115,
+   "unsafe": 0
+  },
+  "stats": {
+   "comment": 816,
+   "drop:only-entity-domains": 1,
+   "kept:allow": 428,
+   "kept:block": 1687,
+   "merged:duplicates": 0,
+   "merged:host-filters": 366,
+   "merged:host-rules": 46,
+   "network": 2118,
+   "not-dnr:cosmetic-scope-exception": 2,
+   "not-dnr:hide-exception": 316,
+   "not-dnr:hide-generic": 15274,
+   "not-dnr:hide-per-site": 7659,
+   "not-dnr:other-cosmetic": 59,
+   "note:entity-or-regex-domain-entry-dropped": 4
+  }
+ },
+ "total": {
+  "merged": {
+   "bytes": 3918238,
+   "regex": 27,
+   "requestDomainsEntries": 95790,
+   "rules": 14904,
+   "unsafe": 5
+  },
+  "naive": {
+   "bytes": 11808577,
+   "regex": 27,
+   "requestDomainsEntries": 0,
+   "rules": 110316,
+   "unsafe": 5
+  }
+ },
+ "trackers": {
+  "cosmeticSelectorBytes": {
+   "generic": 48,
+   "per-site": 322
+  },
+  "merged": {
+   "bytes": 2169115,
+   "regex": 7,
+   "requestDomainsEntries": 47718,
+   "rules": 9310,
+   "unsafe": 2
+  },
+  "naive": {
+   "bytes": 6122799,
+   "regex": 7,
+   "requestDomainsEntries": 0,
+   "rules": 56845,
+   "unsafe": 2
+  },
+  "stats": {
+   "comment": 778,
+   "drop:badfilter": 1,
+   "drop:option-rewrite": 1,
+   "drop:redirect-rule-or-exception": 1,
+   "drop:too-broad": 1,
+   "kept:allow": 857,
+   "kept:block": 55986,
+   "kept:modifyHeaders": 2,
+   "merged:duplicates": 4,
+   "merged:host-filters": 47718,
+   "merged:host-rules": 193,
+   "network": 56849,
+   "not-dnr:hide-generic": 2,
+   "not-dnr:hide-per-site": 4,
+   "not-dnr:other-cosmetic": 1,
+   "not-dnr:scriptlet": 36,
+   "note:entity-or-regex-domain-entry-dropped": 1,
+   "note:redirect-written-as-block": 29
+  }
+ }
+}

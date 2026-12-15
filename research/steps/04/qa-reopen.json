@@ -1,0 +1,163 @@
+{
+  "executed": 8,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 35,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002793"
+      ],
+      "pid": 95739,
+      "returned_element_count": 35,
+      "since": "s0000278a",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s00002794",
+      "timeout_ms": 1000,
+      "total_element_count": 35,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Settings - On startup - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXPopUpButton \"Crescent\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"chrome://settings/onStartup\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"You\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [10] AXWebArea \"Settings - On startup\"\n    - [11] AXButton \"Main menu\" [help=\"Main menu\" actions=[press]]\n    - [12] AXHeading \"Settings\"\n    - [14] AXButton \"Search settings\" [actions=[press]]\n    - [15] AXHeading \"On startup\"\n    - [17] AXRadioGroup \"On startup\" [actions=[press]]\n      - [18] AXRadioButton \"Open the New Tab page\"\n      - [19] AXStaticText = \"Open the New Tab page\"\n      - [20] AXRadioButton \"Continue where you left off\"\n      - [21] AXStaticText = \"Continue where you left off\"\n      - [22] AXRadioButton \"Open a specific page or set of pages\"\n      - [23] AXStaticText = \"Open a specific page or set of pages\"\n    - [24] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [25] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [26] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [27] AXRadioButton \"Launch notes - Pinned\" [actions=[press]]\n    - [28] AXRadioButton \"Companion tab\" [actions=[press]]\n    - [29] AXRadioButton \"Settings - On startup\" [actions=[press]]\n      - [30] AXButton \"Close\" [actions=[press]]\n    - [31] AXButton \"New tab\" [actions=[press]]\n    - [32] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [33] AXButton [actions=[press]]\n  - [34] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 100 node(s) (4 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=100 (4 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26175,
+      "window_title": "Settings - On startup"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [24] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Saved starting page - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [43] AXMenuItem \"Rename Pinned Tab…\".",
+      "ok": true,
+      "target": {
+        "element": "[43] AXMenuItem \"Rename Pinned Tab…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Set AXValue on [32] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[32] AXTextField \"Pinned tab name\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "index": 3,
+      "message": "✅ Performed AXPress on [34] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[34] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+          "ok": true,
+          "waited_ms": 190
+        }
+      ],
+      "index": 4,
+      "message": "✅ Performed AXPress on [24] AXRadioButton \"Launch notes - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Launch notes - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 5,
+      "message": "✅ Performed AXPress on [26] AXButton \"New tab\".",
+      "ok": true,
+      "target": {
+        "element": "[26] AXButton \"New tab\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 6,
+      "message": "✅ Set AXValue on [4] AXTextField. A net-zero key edit (space, backspace) was sent so the document registers the change and saves it; an accessibility write alone does not.",
+      "ok": true,
+      "target": {
+        "element": "[4] AXTextField \"Address and search bar\" value=\"Search Google or type a URL. Press up or down arrow for auto…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "index": 7,
+      "message": "✅ Pressed return on pid 95739.",
+      "ok": true,
+      "target": {
+        "element": "[4] AXTextField \"Address and search bar\" value=\"chrome://settings/onStartup\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "press_key"
+    }
+  ],
+  "total": 8
+}

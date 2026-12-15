@@ -1,0 +1,38 @@
+[
+ {
+  "rule": "a Profile with no window shows its open tabs (0)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL with no window open the pins are the kept ones"
+ },
+ {
+  "rule": "the last Profile can be deleted",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL the last Profile is never deleted"
+ },
+ {
+  "rule": "phone sync that did not start is silent",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL turned on and it did not start: a send that failed, at once"
+ },
+ {
+  "rule": "phone sync that is starting is not waited for",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL starting: the send waits for it"
+ },
+ {
+  "rule": "an interrupted move is never taken back",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL a Space in both registries after an interrupted move is taken back from the receiving Profile"
+ },
+ {
+  "rule": "a step-0 send that keeps failing blocks the delete",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "first": "FAIL after the tries the delete goes on, and the person is told phone sync is behind"
+ }
+]

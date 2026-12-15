@@ -1,0 +1,56 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Hooks: your own scripts, run by Crescent Browser when something happens.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. It is only a note: it is never run, and Crescent ships no hooks. Nothing
+# runs until you put a hook of your own in your config folder (Settings > Advanced > Open config folder).
+#
+# Where a hook goes, in your config folder:
+#
+#   hooks/<event>        one executable file
+#   hooks/<event>.d/*    every executable file in the folder, one after another in the order of their names (after hooks/<event>)
+#
+# The events, and the arguments each hook gets:
+#
+#   space-switched      <space name> <space id>
+#   theme-changed       <theme name> <colour mode>
+#   download-finished   <full path of the finished file>
+#   profile-switched    <profile name>
+#   post-update         <previous version> <new version>
+#
+# space-switched, theme-changed and profile-switched describe the window in front: the normal window you used last, never a private or guest one. They run when
+# what it shows changes, whether you switch inside it or bring another window to the front. Private and guest windows never run a hook.
+#
+# If one of those three happens again within half a second, only the last one runs (a steady stream still runs every two seconds). One run of each is under way
+# at a time, and only the latest waits. Every finished download runs its hooks. Nothing runs for what a start does by itself: the first event after a start is
+# the first change. A hook that mirrors state (a status bar, say) can read the current state when it first runs.
+#
+# post-update runs at the first start of a newer version. The last version seen is kept in each browser data folder, so a second data folder that uses the same
+# config folder runs the hook once too.
+#
+# A hook is run directly, with no shell: start a script with "#!" and make it executable (chmod +x). It must be yours (a link may point to a program of the
+# system's), and nobody else may be able to write to it or to any folder above it, up to /. A name that starts with a dot, or ends in ~, .bak, .swp or
+# .disabled, is skipped. A linked hook is run as the file it points to. These checks guard against other users and accounts of this computer, not against
+# programs already running as you, which can edit your hooks anyway.
+#
+# Arguments are text you do not control (download names come from websites). Always quote "$1"; never eval it or paste it into sh -c or osascript -e.
+#
+# A hook runs in your config folder with nothing on its input. Its environment holds only HOME, PATH, LANG, LC_ALL, LC_CTYPE, USER, LOGNAME, SHELL, TMPDIR (those
+# the browser has; on Linux also XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS, DISPLAY, WAYLAND_DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and
+# HYPRLAND_INSTANCE_SIGNATURE), CRESCENT_CONFIG_DIR and CRESCENT_EVENT. A Crescent started from the Dock may have a short PATH: use full paths, or set PATH in
+# the script.
+#
+# On macOS a hook has none of the permissions you gave Crescent (camera, microphone, screen, files). If it reads or moves a file in a protected folder such as
+# Downloads, Documents or Desktop, macOS asks you about the script's own program, and the hook waits for your answer.
+#
+# After 30 seconds a hook is stopped. At most four run at once, and 32 more downloads' hooks wait. Quitting Crescent stops hooks that are still running.
+#
+# A hook that fails changes nothing in the browser. What was found, what was skipped and why, and how each hook last ended are in config-status.json in the
+# browser's data folder; Settings > Advanced shows a line when one failed or was skipped.
+#
+# Hooks run on macOS and Linux for now.
+#
+# Example: hooks/download-finished
+#
+#   #!/bin/sh
+#   echo "$(date) $1" >> "$HOME/downloads.log"

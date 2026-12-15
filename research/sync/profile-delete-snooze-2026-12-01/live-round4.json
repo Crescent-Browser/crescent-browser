@@ -1,0 +1,15 @@
+{
+ "build": "chrome built from the clean branch at 357ebff + the trace line, packaged .dev copy, mock Keychain, scratch directories, synthetic Profiles, the fake phone",
+ "L8_file_pin_carried": "the pinned local file page arrives in the moved Home Space of the receiving Profile; Personal folder deleted; Work registry has both Spaces",
+ "L9_unwritable_destination": [
+  "before: Personal [Home, Reading] | Work [Work Home]",
+  "after the delete was pressed: Personal folder still there, Personal registry unchanged on disk, Work registry on disk unchanged, journal empty",
+  "\"The Profile was not deleted\" shown; after quit the same"
+ ],
+ "L6_delete_with_phone": [
+  "Spaces under Work on disk at once; journal []; Personal folder gone; deleted list written; events published 2, published 0, forgot",
+  "phone view: Personal in the Trash; Home and Reading under Work; the phone pins inside Reading"
+ ],
+ "L2_repair_with_collision": "the moved copy taken out by its adopted id, Work's own Space stays, journal [], on disk within 4 s, a second start unchanged",
+ "L10_picker": "Work deleted and forgotten; the first run found the early list entry covered as gone (the step-0 send trashed the Profile before the deletion); fixed with the waiting mark; the step-0 snapshot still had a visible Personal window, so the no-window branch was not reached"
+}

@@ -1,0 +1,58 @@
+{
+  "flag": "--host-resolver-rules=MAP mapped-probe.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+  "loopbackPort": 49807,
+  "pageResults": [
+    "http://escape-probe-one.example/escape failed",
+    "http://escape-probe-two.example:8080/escape failed",
+    "http://mapped-probe.test:49807/mapped reached"
+  ],
+  "loopbackServerLog": [
+    {
+      "host": "mapped-probe.test:49807",
+      "path": "/"
+    },
+    {
+      "host": "mapped-probe.test:49807",
+      "path": "/mapped"
+    },
+    {
+      "host": "mapped-probe.test:49807",
+      "path": "/favicon.ico"
+    }
+  ],
+  "resolverEventsForEscapeNames": [],
+  "resolverEventsForTheSentinelAsAHostName": [
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "https://~notfound"
+    },
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "https://~notfound"
+    },
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "https://~notfound"
+    },
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "https://~notfound"
+    },
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "http://~notfound"
+    },
+    {
+      "type": "HOST_RESOLVER_MANAGER_REQUEST",
+      "host": "http://~notfound:8080"
+    }
+  ],
+  "resolverEventsInAll": 16,
+  "resolverHostsInAll": [
+    "",
+    "http://127.0.0.1:49807",
+    "http://~notfound",
+    "http://~notfound:8080",
+    "https://~notfound"
+  ]
+}

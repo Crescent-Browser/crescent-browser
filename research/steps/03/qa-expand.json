@@ -1,0 +1,99 @@
+{
+  "executed": 3,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 3,
+        "changed": 0,
+        "removed": 2
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002728"
+      ],
+      "pid": 81166,
+      "returned_element_count": 45,
+      "since": "s00002723",
+      "since_status": "diff",
+      "snapshot_id": "s00002729",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s00002723: 3 added, 0 changed, 2 removed. Use element_tokens s00002729:N for + and ~ rows and unchanged rows; - ids are from s00002723.\n+ [22] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n+ [26] AXRadioButton \"Companion tab - Pinned\" [actions=[press]]\n+ [28] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n- [22] AXButton \"Expand Tabs (⇧⌘L)\" [actions=[press]]\n- [26] AXRadioButton \"Companion tab\" [actions=[press]]\nreindexed: [28-43] -> [29-44]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26058,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s00002723: 3 added, 0 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"后台笔记 🌙 - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"后台笔记 🌙 - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 186
+        }
+      ],
+      "index": 0,
+      "message": "✅ Performed AXPress on [22] AXButton \"Expand Tabs (⇧⌘L)\".",
+      "ok": true,
+      "target": {
+        "element": "[22] AXButton \"Expand Tabs (⇧⌘L)\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "Right-clicked [26] AXRadioButton \"Companion tab\" at element center (142, 162) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[26] AXRadioButton \"Companion tab\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Companion tab - Pinned\" is shown",
+          "observed": "[26] AXRadioButton \"Companion tab - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 209
+        }
+      ],
+      "index": 2,
+      "message": "✅ Performed AXPress on [42] AXMenuItem \"Pin\".",
+      "ok": true,
+      "target": {
+        "element": "[42] AXMenuItem \"Pin\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 3
+}

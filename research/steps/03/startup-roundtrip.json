@@ -1,0 +1,25 @@
+{
+  "pass": true,
+  "headless": true,
+  "mockKeychain": true,
+  "checks": [
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.pin_name.v1": "Final notes 🌙",
+        "url": "http://127.0.0.1:56589/saved"
+      }
+    },
+    {
+      "pass": true,
+      "cleanExit": true,
+      "unpinnedSentinelNotRestored": true,
+      "pin": {
+        "crescent.pin_name.v1": "Final notes 🌙",
+        "url": "http://127.0.0.1:56589/saved"
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+[
+ {
+  "trigger": {
+   "url-filter": ".*"
+  },
+  "action": {
+   "type": "css-display-none",
+   "selector": "#onetrust-banner-sdk, #onetrust-consent-sdk, #CybotCookiebotDialog, #CybotCookiebotDialogBodyUnderlay, .cc-window, .cc-banner, #cookie-law-info-bar, #cookieNotice, .cookie-notice, .cookie-banner, #cookie-banner, #cookieConsent, .cookie-consent, #gdpr-cookie-notice, .gdpr-banner, #didomi-host, .didomi-popup-container, #truste-consent-track, #usercentrics-root, [id^='sp_message_container'], #qc-cmp2-container, .qc-cmp2-container, #cmpbox, #cmpbox2, .fc-consent-root, #CookieBoxSaveButton, #cookiescript_injected, #hs-eu-cookie-confirmation, #moove_gdpr_cookie_info_bar, .osano-cm-window, #axeptio_overlay, .termsfeed-com---nb, #iubenda-cs-banner, #cookiefirst-root, #cmp-app-container, #cookiebanner, [aria-label='cookieconsent']"
+  }
+ }
+]

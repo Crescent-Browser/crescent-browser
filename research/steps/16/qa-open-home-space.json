@@ -1,0 +1,53 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 5,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 55,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002a4e"
+      ],
+      "pid": 55922,
+      "returned_element_count": 55,
+      "since": "s00002a4d",
+      "since_status": "diff",
+      "snapshot_id": "s00002a4f",
+      "timeout_ms": 1000,
+      "total_element_count": 55,
+      "tree_diff": "since s00002a4d: 5 added, 0 changed, 0 removed. Use element_tokens s00002a4f:N for + and ~ rows and unchanged rows; - ids are from s00002a4d.\n+ [34] AXMenuItem \"Home\" [actions=[press]]\n+ [35] AXMenuItem \"Renamed QA 🚀\" [actions=[press]]\n+ [36] AXMenuItem \"Focus final\" [actions=[press]]\n+ [37] AXMenuItem \"Create Space…\" [actions=[press]]\n+ [38] AXMenuItem \"Rename Space…\" [actions=[press]]\nreindexed: [34-49] -> [39-54]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 27138,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s00002a4d: 5 added, 0 changed, 0 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [6] AXButton \"Spaces: Renamed QA 🚀\".",
+      "ok": true,
+      "target": {
+        "element": "[6] AXButton \"Spaces: Renamed QA 🚀\"",
+        "window": {
+          "app": null,
+          "pid": 55922,
+          "title": null,
+          "window_id": 27138
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

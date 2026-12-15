@@ -1,0 +1,12 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# The config core's library: included by this directory's CMakeLists.txt and, when the sync core is built on its own, by native/core/sync/CMakeLists.txt.
+# C++20, standard library only. Compiled without exceptions on GCC and Clang, like Chromium.
+set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
+set(CRESCENT_NO_EXCEPTIONS $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>)
+set(CRESCENT_CONFIG_SOURCES value.cc numeric.cc parser.cc serialize.cc editor.cc folder.cc layers.cc status.cc write.cc settings_map.cc links_map.cc jsonc.cc commands_map.cc hooks.cc reset.cc migrations.cc theme_files.cc theme_palette.cc theme_save.cc command_registry.cc keybindings_map.cc keybindings_edit.cc)
+list(TRANSFORM CRESCENT_CONFIG_SOURCES PREPEND ${CMAKE_CURRENT_LIST_DIR}/)
+add_library(crescent_config_core STATIC ${CRESCENT_CONFIG_SOURCES})
+get_filename_component(CRESCENT_CONFIG_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
+target_include_directories(crescent_config_core PUBLIC ${CRESCENT_CONFIG_ROOT})
+target_compile_features(crescent_config_core PUBLIC cxx_std_20)
+target_compile_options(crescent_config_core PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})

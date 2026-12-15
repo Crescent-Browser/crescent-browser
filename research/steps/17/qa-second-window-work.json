@@ -1,0 +1,59 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 4 window(s).",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 2,
+      "detail": "window 27777 of pid 1652",
+      "line": 5,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window 27777 of pid 1652",
+      "line": 6,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 4,
+      "detail": "window_id=27777 pid=1652 size=170x181 elements=227 snapshot_id=s00002b4d",
+      "line": null,
+      "ms": 212,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 5,
+      "detail": "Background input refused (window_not_found): WindowServer has no record of window 27777 (closed or stale); re-enumerate windows and re-target",
+      "line": 12,
+      "ms": 853,
+      "ok": false,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 5,
+  "elapsed_ms": 1076,
+  "error": {
+    "call": 5,
+    "code": "window_not_found",
+    "kind": "exception",
+    "line": 12,
+    "message": "click failed: Background input refused (window_not_found): WindowServer has no record of window 27777 (closed or stale); re-enumerate windows and re-target",
+    "op": "click"
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

@@ -1,0 +1,25 @@
+{
+  "pass": true,
+  "app": "<repo>/.cache/chromium/src/out/Crescent/Chromium.app/Contents/MacOS/Chromium",
+  "dataDirectory": "<repo>/.cache/chromium-profiles-In2eGu",
+  "results": [
+    {
+      "case": "first-default",
+      "pass": true,
+      "profile": "Default"
+    },
+    {
+      "case": "second-profile",
+      "pass": true,
+      "profile": "Profile 1"
+    },
+    {
+      "case": "reopened-default",
+      "pass": true,
+      "profile": "Default"
+    }
+  ],
+  "date": "2026-11-10T14:07:04.755Z",
+  "sourceRevision": "653674df293788cf4932c40d914e9e15b41a2d31",
+  "patchesApplied": []
+}

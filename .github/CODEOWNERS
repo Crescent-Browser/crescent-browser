@@ -1,0 +1,8 @@
+# Reviews for changes to the browser engine, security-sensitive code and release
+# tooling. CODEOWNERS only requests reviews; branch protection decides enforcement.
+*                                   @lxf82dev
+/chromium/patches/                  @lxf82dev
+/chromium/crescent/browser_import*  @lxf82dev
+/tools/release/                     @lxf82dev
+/.github/                           @lxf82dev
+/SECURITY.md                        @lxf82dev

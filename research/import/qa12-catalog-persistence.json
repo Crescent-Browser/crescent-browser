@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "scope": "Actual durable output after native pagination, removal, retry and orderly shutdown.",
+  "savedTabs": 601,
+  "catalogNodes": 603,
+  "nativePins": 1,
+  "openedItemIdentityPreserved": true,
+  "removedProfilesUnregistered": true,
+  "removedDirectoriesAbsent": true,
+  "removedReceiptRetired": true,
+  "sourceHashesUnchanged": true,
+  "pass": true,
+  "limits": "Does not automate the CUA interactions or certify larger/per-platform performance."
+}

@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crescent Themes</title>
+<meta name="description" content="Crescent theme proposal v0.3 (draft, not approved): Prism plus three new whole-window themes, including Afterglow, the closest to Arc.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#06070b; --panel:#0e1018; --panel-2:#151925; --line:rgba(255,255,255,.09);
+  --ink-0:#f4f3ef; --ink-1:#cfd2dc; --ink-2:#979cab;
+  --serif:"Instrument Serif","New York",Georgia,serif;
+  --sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  --mono:"Geist Mono","SF Mono",ui-monospace,Menlo,monospace;
+  --sys:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+  --hair:linear-gradient(90deg,#ffe2b8,#ff9ab0 30%,#c08cff 60%,#46d9ff);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink-0);font:15px/1.55 var(--sans)}
+.page{max-width:1240px;margin:0 auto;padding:28px 16px 90px}
+.eyebrow{font:500 11.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2)}
+h1{font:400 clamp(40px,6vw,72px)/1 var(--serif);letter-spacing:-.02em;margin:10px 0 0}
+h2{font:400 clamp(28px,3.6vw,40px)/1.05 var(--serif);margin:8px 0 10px}
+h3{font:600 15px/1.3 var(--sans);margin:0 0 6px}
+p{margin:0}
+.lede{color:var(--ink-1);font-size:17px;max-width:68ch;margin-top:12px}
+.muted{color:var(--ink-2)} .small{font-size:13px}
+.hairline{height:2px;background:var(--hair);border-radius:2px;margin:22px 0 26px}
+section{margin-top:56px}
+.badge{display:inline-flex;gap:6px;align-items:center;font:500 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:7px 10px;border-radius:999px;background:#1b1f2c;color:var(--ink-1)}
+.badge i{width:7px;height:7px;border-radius:50%;background:#ffb547;display:block}
+
+/* ---------- controls ---------- */
+.controls{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:flex-end;margin:22px 0 14px}
+.ctl{display:flex;flex-direction:column;gap:7px}
+.ctl>span{font:500 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2)}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{all:unset;cursor:pointer;padding:7px 12px;border-radius:7px;font:500 13px/1 var(--sans);color:var(--ink-1)}
+.seg button[aria-pressed="true"]{background:#262b3a;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.seg button:focus-visible{outline:2px solid #8b6cff;outline-offset:1px}
+.swatches{display:flex;gap:8px}
+.swatches button{all:unset;cursor:pointer;width:26px;height:26px;border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.18) inset}
+.swatches button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px #fff}
+.ctl[hidden]{display:none}
+.custom{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.custom label{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-1);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:4px 9px}
+.custom input[type=color]{width:24px;height:24px;border:0;padding:0;background:none;border-radius:6px;cursor:pointer}
+.custom input[type=range]{width:96px;accent-color:#8b6cff}
+
+/* ---------- stage (scaled window mock) ---------- */
+.stage{position:relative;width:100%;border-radius:16px;overflow:hidden;background:
+  radial-gradient(120% 90% at 20% 0%,#2a2f45 0%,#11131c 55%,#07080c 100%)}
+.stage .scaler{position:absolute;left:0;top:0;transform-origin:0 0}
+.stage.small{border-radius:12px}
+
+/* ---------- window mock ---------- */
+.win{--sbw:248px;width:1180px;height:720px;position:relative;display:flex;border-radius:12px;overflow:hidden;
+  font:13px/1.35 var(--sys);color:var(--t0);background:var(--win);box-shadow:0 30px 80px rgba(0,0,0,.5),0 0 0 1px var(--frame)}
+.sb{width:var(--sbw);flex:none;position:relative;display:flex;flex-direction:column;padding:10px 10px 10px;background:var(--sb);overflow:hidden}
+.sb::before{content:"";position:absolute;inset:0;background:var(--sb-overlay,none);pointer-events:none}
+.sb::after{content:"";position:absolute;inset:0;background:var(--grain-img,none);opacity:var(--grain-o,0);mix-blend-mode:overlay;pointer-events:none}
+.sb>*{position:relative;z-index:1}
+.sbtop{display:flex;align-items:center;gap:8px;height:28px;padding:0 4px}
+.lights{display:flex;gap:8px;margin-right:6px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block;background:var(--light-off)}
+.win[data-active="true"] .lights i:nth-child(1){background:#ff5f57}
+.win[data-active="true"] .lights i:nth-child(2){background:#febc2e}
+.win[data-active="true"] .lights i:nth-child(3){background:#28c840}
+.ico{width:16px;height:16px;flex:none;color:var(--t1)}
+.sbnav{display:flex;gap:10px;align-items:center;margin-left:auto}
+.urlpill{margin:10px 2px 6px;height:34px;border-radius:9px;display:flex;align-items:center;padding:0 12px;background:var(--pill);color:var(--t1);font-size:13px;box-shadow:var(--pill-shadow,none)}
+.pins{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 2px 4px}
+.pin{height:44px;border-radius:10px;background:var(--tile);display:grid;place-items:center;box-shadow:var(--tile-shadow,none)}
+.pin b,.fav{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font:700 9px/1 var(--sys);color:#fff}
+.space{display:flex;align-items:center;gap:8px;margin:12px 6px 6px;font-weight:600;color:var(--t1);font-size:12.5px}
+.space .dot{width:14px;height:14px;border-radius:4px;background:var(--space-chip)}
+.sep{height:1px;background:var(--sep);margin:6px 6px}
+.row{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--t0);white-space:nowrap;overflow:hidden;position:relative}
+.row.newtab{color:var(--t2)}
+.row.sel{background:var(--sel);box-shadow:var(--sel-shadow,none);color:var(--sel-ink,var(--t0));font-weight:var(--sel-weight,500)}
+.row.sel::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:var(--sel-bar,0);border-radius:2px;background:var(--accent)}
+.row.sel::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--sel-glow,none);pointer-events:none}
+.row .x{margin-left:auto;color:var(--t2);font-size:14px;opacity:.8}
+.tabs{display:flex;flex-direction:column;gap:2px;margin-top:2px}
+.splitrow{display:flex;gap:4px}
+.splitrow .row{flex:1;padding:0 8px}
+.sbfoot{margin-top:auto;display:flex;align-items:center;gap:14px;padding:8px 8px 2px;color:var(--t2)}
+.sbfoot .sd{width:16px;height:16px;border-radius:50%;border:1.5px solid currentColor;opacity:.6}
+.sbfoot .sd.on{opacity:1;background:var(--space-chip);border-color:transparent}
+.sbfoot .plus{margin-left:auto;font-size:18px;line-height:1}
+.facetsb{background-size:cover}
+
+.main{flex:1;position:relative;display:flex;flex-direction:column;min-width:0;background:var(--main)}
+.tb{height:44px;flex:none;display:flex;align-items:center;gap:14px;padding:0 14px;background:var(--tb);border-bottom:1px solid var(--tb-line);color:var(--t1)}
+.omni{flex:1;height:30px;border-radius:var(--omni-r,8px);background:var(--omni);display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--t1);font:var(--omni-font,13px var(--sys))}
+.omni .host{color:var(--t0)}
+.chip{font:600 11px/1 var(--sys);padding:4px 7px;border-radius:5px;background:var(--chip);color:var(--chip-ink)}
+.content{flex:1;display:flex;gap:var(--gap,0);padding:var(--inset,0);min-height:0}
+.card{flex:1;position:relative;background:var(--paper);border-radius:var(--card-r,0);box-shadow:var(--card-shadow,none);overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.card .mini{display:none;height:30px;flex:none;align-items:center;justify-content:center;gap:8px;color:#8a8f99;font-size:12px;border-bottom:1px solid rgba(0,0,0,.06);position:relative}
+.win[data-split="true"] .card .mini{display:flex}
+.card .mini .l{position:absolute;left:12px;display:flex;gap:10px}
+.card.second{display:none}
+.win[data-split="true"] .card.second{display:flex}
+.win[data-split="true"] .card.active{box-shadow:var(--card-shadow,none),0 0 0 2px var(--active-ring,var(--accent))}
+.doc{padding:44px 56px;color:#1d1f24;font:15px/1.6 Georgia,serif;overflow:hidden}
+.doc h4{font:600 30px/1.15 var(--sys);margin:0 0 14px;letter-spacing:-.01em}
+.doc .ln{height:10px;border-radius:5px;background:#e7e8ec;margin:11px 0}
+.doc .img{height:150px;border-radius:10px;background:linear-gradient(135deg,#dfe7f5,#efe6f6);margin:22px 0}
+
+/* command bar + toast */
+.cmd{position:absolute;left:50%;top:150px;width:600px;transform:translateX(-50%);display:none;flex-direction:column;background:var(--cmd);border-radius:var(--cmd-r,14px);box-shadow:0 24px 60px rgba(0,0,0,.45),0 0 0 1px var(--cmd-line);overflow:hidden;color:var(--cmd-ink);clip-path:var(--cmd-clip,none)}
+.win[data-cmd="true"] .cmd{display:flex}
+.cmd .hl{height:2px;background:var(--cmd-hair,transparent)}
+.cmd .q{height:56px;display:flex;align-items:center;gap:12px;padding:0 18px;font-size:18px;border-bottom:1px solid var(--cmd-line)}
+.cmd .q .caret{width:2px;height:20px;background:var(--accent);margin-left:-8px}
+.cmd .r{height:46px;display:flex;align-items:center;gap:12px;padding:0 18px;margin:3px 6px;border-radius:var(--cmd-row-r,9px);font-size:14px}
+.cmd .r small{display:block;color:var(--cmd-dim);font-size:11.5px}
+.cmd .r.on{background:var(--cmd-sel);color:var(--cmd-sel-ink,inherit)}
+.cmd .r.on small{color:var(--cmd-sel-dim,var(--cmd-dim))}
+.cmd .r kbd{margin-left:auto;font:500 11.5px/1 var(--sys);color:var(--cmd-dim)}
+.cmd .foot{height:8px}
+.toast{position:absolute;right:16px;top:var(--toast-top,56px);display:none;align-items:center;gap:10px;padding:9px 10px 9px 14px;border-radius:var(--toast-r,10px);background:var(--cmd);color:var(--cmd-ink);box-shadow:0 12px 30px rgba(0,0,0,.35),0 0 0 1px var(--cmd-line);font-size:13px;clip-path:var(--toast-clip,none)}
+.win[data-toast="true"] .toast{display:flex}
+.toast .gem{width:10px;height:10px;transform:rotate(45deg);background:var(--accent);border-radius:var(--gem-r,1px)}
+.toast .act{padding:5px 9px;border-radius:6px;background:var(--toast-btn);font-size:12px;font-weight:600}
+
+/* ---------- THEMES ---------- */
+/* Prism (current, approved v0.2) */
+.win[data-theme="prism"]{--win:#06070b;--frame:rgba(255,255,255,.08);--t0:#f4f3ef;--t1:#cfd2dc;--t2:#8b90a0;--light-off:#3a3f50;
+  --sb:#0b0d14 var(--facets) center/cover;--sb-overlay:linear-gradient(180deg,rgba(6,7,11,.35),rgba(6,7,11,.75));
+  --pill:rgba(255,255,255,.06);--tile:rgba(255,255,255,.06);--sep:rgba(255,255,255,.08);--space-chip:var(--accent);
+  --sel:linear-gradient(100deg,rgba(255,255,255,.14) 0 62%,rgba(255,255,255,.06) 62%);--sel-shadow:inset 1px 1px 0 rgba(255,255,255,.14);
+  --main:#0b0d14;--tb:#0b0d14;--tb-line:rgba(255,255,255,.07);--omni:#151925;--chip:#232838;--chip-ink:#e6e8ef;
+  --paper:#ffffff;--cmd:#0e1018;--cmd-line:rgba(255,255,255,.1);--cmd-ink:#f4f3ef;--cmd-dim:#8b90a0;--cmd-hair:var(--hair);
+  --cmd-sel:linear-gradient(100deg,var(--accent-soft) 0 52%,rgba(255,255,255,.04) 52%);--cmd-r:0;--cmd-clip:polygon(18px 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%,0 18px);
+  --toast-r:0;--toast-clip:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);--toast-btn:#222736;--cmd-row-r:0}
+.win[data-theme="prism"][data-variant="spectrum"]{--facets:var(--facets-spectrum);--accent:#8b6cff;--accent-soft:rgba(139,108,255,.55);--hair:linear-gradient(90deg,#ffe2b8,#ff9ab0 30%,#c08cff 60%,#46d9ff)}
+.win[data-theme="prism"][data-variant="mono"]{--facets:var(--facets-mono);--accent:#c4ccd8;--accent-soft:rgba(196,204,216,.32);--hair:linear-gradient(90deg,#f2f4f7,#9aa3af 50%,#e8eef6)}
+
+/* Afterglow (closest to Arc) */
+.win[data-theme="afterglow"]{--frame:rgba(0,0,0,.18);--light-off:rgba(0,0,0,.18);
+  --sb:linear-gradient(165deg,var(--g1) 0%,var(--g2) 100%);
+  --sb-overlay:radial-gradient(120% 45% at 50% 108%,var(--glow) 0%,transparent 70%);
+  --grain-img:var(--noise);
+  --win:var(--g2);--main:transparent;--inset:8px 8px 8px 0;--gap:8px;--card-r:9px;
+  --card-shadow:0 0 0 1px rgba(0,0,0,.06),0 1px 3px rgba(0,0,0,.10),0 8px 24px rgba(0,0,0,.08);
+  --paper:#ffffff;--space-chip:var(--accent);
+  --sel-bar:0;--cmd-r:14px;--toast-r:12px;--toast-top:16px;--gem-r:50% 50% 50% 0}
+.win[data-theme="afterglow"] .tb{display:none}
+.win[data-theme="afterglow"] .sb{--sbw:252px;padding-right:8px}
+.win[data-theme="afterglow"][data-scheme="light"]{--t0:#1b1d22;--t1:rgba(27,29,34,.72);--t2:rgba(27,29,34,.5);
+  --pill:rgba(255,255,255,.42);--tile:rgba(255,255,255,.38);--sep:rgba(0,0,0,.08);
+  --sel:rgba(255,255,255,.82);--sel-shadow:inset 3px 0 0 var(--accent),0 1px 2px rgba(0,0,0,.08),0 0 0 .5px rgba(0,0,0,.04);
+  --sel-glow:radial-gradient(60% 140% at 0% 50%,var(--accent-glow) 0%,transparent 60%);
+  --cmd:rgba(30,31,36,.94);--cmd-line:rgba(255,255,255,.08);--cmd-ink:#f5f5f7;--cmd-dim:rgba(245,245,247,.55);
+  --cmd-sel:var(--accent-deep);--cmd-sel-ink:#fff;--cmd-sel-dim:rgba(255,255,255,.7);--toast-btn:rgba(255,255,255,.12)}
+.win[data-theme="afterglow"][data-scheme="dark"][data-variant]{--accent:color-mix(in oklab,var(--accent-l) 58%,#a7adbb);--accent-deep:color-mix(in oklab,var(--accent-l) 42%,#3a3d46);
+  --accent-glow:color-mix(in srgb,var(--accent-l) 16%,transparent);--glow:color-mix(in srgb,var(--g1l) 14%,transparent);--active-ring:rgba(255,255,255,.22);--t0:#f2f2f4;--t1:rgba(242,242,244,.74);--t2:rgba(242,242,244,.5);
+  --pill:rgba(255,255,255,.08);--tile:rgba(255,255,255,.07);--sep:rgba(255,255,255,.08);
+  --sel:rgba(255,255,255,.13);--sel-shadow:inset 3px 0 0 var(--accent),inset 0 .5px 0 rgba(255,255,255,.12);
+  --sel-glow:radial-gradient(60% 140% at 0% 50%,var(--accent-glow) 0%,transparent 60%);
+  --paper:#1c1d21;--cmd:rgba(36,37,42,.96);--cmd-line:rgba(255,255,255,.08);--cmd-ink:#f5f5f7;--cmd-dim:rgba(245,245,247,.55);
+  --cmd-sel:var(--accent-deep);--cmd-sel-ink:#fff;--toast-btn:rgba(255,255,255,.12)}
+.win[data-theme="afterglow"][data-scheme="dark"] .doc{color:#e7e8ec}
+.win[data-theme="afterglow"][data-scheme="dark"] .doc .ln{background:#2c2e34}
+.win[data-theme="afterglow"][data-scheme="dark"] .doc .img{background:linear-gradient(135deg,#2a3142,#3a2f45)}
+.win[data-theme="afterglow"][data-scheme="dark"] .card .mini{border-color:rgba(255,255,255,.06)}
+.win[data-theme="afterglow"][data-variant="sage"]{--g1l:#d6e5c6;--g2l:#d9c8ec;--accent-l:#6f8f4e;--accent:#6f8f4e;--accent-deep:#5d7a3f;--accent-glow:rgba(140,190,90,.28);--glow:rgba(255,196,150,.55)}
+.win[data-theme="afterglow"][data-variant="dusk"]{--g1l:#f6d6c4;--g2l:#e9c3d8;--accent-l:#c4602f;--accent:#c4602f;--accent-deep:#b25728;--accent-glow:rgba(240,140,90,.30);--glow:rgba(255,170,120,.6)}
+.win[data-theme="afterglow"][data-variant="tide"]{--g1l:#c9e1f2;--g2l:#d1d6f4;--accent-l:#3b78c4;--accent:#3b78c4;--accent-deep:#336bb0;--accent-glow:rgba(80,150,230,.26);--glow:rgba(255,205,170,.45)}
+.win[data-theme="afterglow"][data-variant="rose"]{--g1l:#f3cfd9;--g2l:#e4cdf0;--accent-l:#b8467a;--accent:#b8467a;--accent-deep:#a63f6e;--accent-glow:rgba(225,110,160,.28);--glow:rgba(255,190,150,.5)}
+.win[data-theme="afterglow"][data-variant="graphite"]{--g1l:#dadbdf;--g2l:#c9cbd2;--accent-l:#55596a;--accent:#55596a;--accent-deep:#4a4e5d;--accent-glow:rgba(120,125,145,.22);--glow:rgba(255,215,185,.35)}
+.win[data-theme="afterglow"][data-scheme="light"]{--g1:var(--g1l);--g2:var(--g2l)}
+.win[data-theme="afterglow"][data-scheme="dark"]{--g1:color-mix(in oklab,var(--g1l) 26%,#141418);--g2:color-mix(in oklab,var(--g2l) 22%,#101013)}
+.win[data-theme="afterglow"]{--grain-o:calc(var(--grain,55) / 100)}
+.win[data-theme="afterglow"] .sb::before{opacity:calc(var(--glow-k,60) / 60)}
+
+/* Lumen (light, native, calm) */
+.win[data-theme="lumen"]{--win:#f6f6f7;--frame:rgba(0,0,0,.2);--t0:#1d1d1f;--t1:#4a4b50;--t2:#8a8b91;--light-off:#d5d5d8;
+  --sb:linear-gradient(180deg,#ececee,#e6e6e9);--pill:#fff;--tile:#fff;--tile-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.05);--sep:rgba(0,0,0,.08);--space-chip:var(--accent);
+  --sel:var(--accent);--sel-ink:#fff;--sel-weight:500;
+  --main:#fff;--tb:#f6f6f7;--tb-line:rgba(0,0,0,.09);--omni:#fff;--omni-r:7px;--chip:#e9eaee;--chip-ink:#3a3b40;
+  --paper:#fff;--cmd:rgba(250,250,252,.97);--cmd-line:rgba(0,0,0,.12);--cmd-ink:#1d1d1f;--cmd-dim:#86868b;
+  --cmd-sel:var(--accent);--cmd-sel-ink:#fff;--cmd-sel-dim:rgba(255,255,255,.75);--toast-btn:#e9eaee;--cmd-r:12px;--gem-r:50%}
+.win[data-theme="lumen"] .omni{box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 1px 1.5px rgba(0,0,0,.05)}
+.win[data-theme="lumen"] .row.sel .x{color:rgba(255,255,255,.8)}
+.win[data-theme="lumen"][data-variant="blue"]{--accent:#0a72e8}
+.win[data-theme="lumen"][data-variant="green"]{--accent:#2f9a52}
+.win[data-theme="lumen"][data-variant="purple"]{--accent:#8a4fd6}
+.win[data-theme="lumen"][data-variant="amber"]{--accent:#d58a00}
+
+/* Eclipse (true black, minimal, dense) */
+.win[data-theme="eclipse"]{--win:#000;--frame:rgba(255,255,255,.1);--t0:#e8e8e8;--t1:#a7a7a7;--t2:#5f5f5f;--light-off:#2a2a2a;
+  --sb:#000;--pill:#0d0d0d;--tile:#0d0d0d;--tile-shadow:inset 0 0 0 1px #1c1c1c;--sep:#1a1a1a;--space-chip:var(--accent);
+  --sel:#111;--sel-shadow:inset 0 0 0 1px #222;--sel-bar:2px;
+  --main:#000;--tb:#000;--tb-line:#161616;--omni:#0d0d0d;--omni-r:6px;--omni-font:12.5px var(--mono);--chip:#161616;--chip-ink:#bdbdbd;
+  --paper:#ffffff;--cmd:#050505;--cmd-line:#1f1f1f;--cmd-ink:#ededed;--cmd-dim:#6a6a6a;--cmd-hair:var(--accent);
+  --cmd-sel:#121212;--cmd-r:10px;--cmd-row-r:6px;--toast-r:8px;--toast-btn:#161616;--gem-r:50%}
+.win[data-theme="eclipse"] .row{height:30px}
+.win[data-theme="eclipse"] .cmd .r.on{box-shadow:inset 2px 0 0 var(--accent)}
+.win[data-theme="eclipse"][data-variant="ice"]{--accent:#7fd4ff}
+.win[data-theme="eclipse"][data-variant="amber"]{--accent:#ffb547}
+.win[data-theme="eclipse"][data-variant="lime"]{--accent:#b6f36a}
+.win[data-theme="eclipse"][data-variant="white"]{--accent:#f2f2f2}
+
+/* Meridian (Dia-inspired: tinted glass sidebar, breadcrumb bar, card content) */
+.win[data-theme="meridian"]{--sbw:216px;--inset:0 8px 8px 0;--card-r:10px;--space-chip:var(--accent);--sel-bar:0;
+  --sb:linear-gradient(180deg,var(--m1),var(--m2));--win:var(--m2);--main:transparent;--tb:transparent;--tb-line:transparent;
+  --cmd-r:16px;--toast-r:12px;--gem-r:50%;--toast-top:52px}
+.win[data-theme="meridian"][data-scheme="dark"]{--m1:color-mix(in oklab,var(--tint) 46%,#1a1d22);--m2:color-mix(in oklab,var(--tint) 34%,#121418);
+  --t0:#eef0f3;--t1:rgba(238,240,243,.72);--t2:rgba(238,240,243,.48);--light-off:rgba(255,255,255,.16);--frame:rgba(255,255,255,.08);
+  --pill:rgba(255,255,255,.08);--tile:rgba(255,255,255,.09);--sep:rgba(255,255,255,.08);
+  --sel:rgba(8,10,14,.55);--sel-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);--sel-ink:#fff;
+  --paper:#16171a;--card-shadow:0 0 0 1px rgba(255,255,255,.06);
+  --cmd:rgba(28,30,35,.97);--cmd-line:rgba(255,255,255,.09);--cmd-ink:#f2f3f5;--cmd-dim:rgba(242,243,245,.55);--cmd-sel:rgba(255,255,255,.1);--toast-btn:rgba(255,255,255,.12)}
+.win[data-theme="meridian"][data-scheme="light"]{--m1:color-mix(in oklab,var(--tint) 16%,#f3f4f6);--m2:color-mix(in oklab,var(--tint) 20%,#e9ebef);
+  --t0:#17181b;--t1:rgba(23,24,27,.7);--t2:rgba(23,24,27,.46);--light-off:rgba(0,0,0,.15);--frame:rgba(0,0,0,.16);
+  --pill:rgba(255,255,255,.6);--tile:rgba(255,255,255,.66);--sep:rgba(0,0,0,.07);
+  --sel:#ffffff;--sel-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 .5px rgba(0,0,0,.05);
+  --paper:#fff;--card-shadow:0 0 0 1px rgba(0,0,0,.06),0 2px 10px rgba(0,0,0,.05);
+  --cmd:rgba(252,252,253,.98);--cmd-line:rgba(0,0,0,.1);--cmd-ink:#17181b;--cmd-dim:#80838b;--cmd-sel:color-mix(in oklab,var(--accent) 14%,#fff);--toast-btn:#eceef2}
+.win[data-theme="meridian"][data-scheme="dark"] .doc{color:#e7e8ec}
+.win[data-theme="meridian"][data-scheme="dark"] .doc .ln{background:#2a2c31}
+.win[data-theme="meridian"][data-scheme="dark"] .doc .img{background:linear-gradient(135deg,#283040,#352c40)}
+.win[data-theme="meridian"][data-variant="slate"]{--tint:#5f7894;--accent:#5b8fd6}
+.win[data-theme="meridian"][data-variant="fog"]{--tint:#8c8f96;--accent:#6b7380}
+.win[data-theme="meridian"][data-variant="moss"]{--tint:#6f8a6a;--accent:#5d9a5a}
+.win[data-theme="meridian"][data-variant="plum"]{--tint:#85698f;--accent:#9a6bc0}
+.win[data-theme="meridian"] .pins{grid-template-columns:repeat(2,1fr)}
+.win[data-theme="meridian"] .pin{height:38px}
+.win[data-theme="meridian"] .space::after{content:"⌄";margin-left:4px;opacity:.6}
+.win[data-theme="meridian"] .sbfoot .sd,.win[data-theme="meridian"] .sbfoot .plus{display:none}
+.win[data-theme="meridian"] .sbfoot::before{content:"◐  Profiles";font-size:12px}
+.win[data-theme="meridian"] .tb{height:40px;padding-left:10px}
+.win[data-theme="meridian"] .omni,.win[data-theme="meridian"] .tb .star{display:none}
+.crumb,.tbact{display:none}
+.win[data-theme="meridian"] .crumb{display:flex;gap:6px;flex:1;color:var(--t2);font-size:12.5px}
+.win[data-theme="meridian"] .crumb b{color:var(--t0);font-weight:500}
+.win[data-theme="meridian"] .tbact{display:flex;gap:6px}
+.tbact span{font-size:12px;font-weight:600;padding:6px 10px;border-radius:8px;background:var(--pill);color:var(--t0)}
+.tbact span.p{background:var(--t0);color:var(--paper)}
+.win[data-theme="meridian"] .sb .lights{margin-right:auto}
+
+/* only Afterglow keeps nav + URL in the sidebar (Arc layout) */
+.win:not([data-theme="afterglow"]) .urlpill,.win:not([data-theme="afterglow"]) .sbnav .nav{display:none}
+
+/* ---------- theme cards ---------- */
+.cards{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.tcard{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:10px;padding:10px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.tcard[aria-pressed="true"]{border-color:#8b6cff;box-shadow:0 0 0 1px #8b6cff}
+.tcard:focus-visible{outline:2px solid #8b6cff;outline-offset:2px}
+.tcard .meta{padding:2px 4px 4px}
+.tcard .meta b{font:400 24px/1 var(--serif)}
+.tcard .meta .muted{display:block;margin-top:4px;font-size:13px}
+
+/* ---------- specs ---------- */
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;min-width:820px;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid var(--line)}
+th{font:500 11px/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);background:var(--panel)}
+td:first-child{color:var(--ink-2);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.box ul{margin:8px 0 0;padding-left:18px;color:var(--ink-1)} .box li{margin:5px 0}
+
+/* settings mock */
+.settings{max-width:700px;background:#262626;border-radius:12px;border:1px solid rgba(255,255,255,.08);font:13px/1.4 var(--sys);color:#e8e8e8;overflow:hidden}
+.settings .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;color:#bbb;font-weight:600}
+.settings .bar i{width:12px;height:12px;border-radius:50%;background:#ff5f57;display:block}
+.settings .bar i:nth-child(2){background:#febc2e}.settings .bar i:nth-child(3){background:#28c840;margin-right:8px}
+.settings .body{padding:16px 22px 22px}
+.settings .lbl{font-weight:600;margin:6px 0 10px}
+.settings .group{background:#2e2e2e;border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:14px}
+.tpick{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.tpick button{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:7px;align-items:center;font-size:12px;color:#ccc}
+.tpick .th{width:100%;aspect-ratio:1.45;border-radius:8px;overflow:hidden;display:flex;box-shadow:0 0 0 1px rgba(255,255,255,.1)}
+.tpick button[aria-pressed="true"] .th{box-shadow:0 0 0 2px #262626,0 0 0 4px #0a84ff}
+.tpick button[aria-pressed="true"]{color:#fff}
+.th .s{width:34%}.th .m{flex:1;padding:6px}.th .m div{height:100%;border-radius:4px;background:#fff}
+.subrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.07)}
+.subrow .seg{background:#1f1f1f}
+.subrow[hidden]{display:none}
+@media (max-width:640px){.tpick{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main class="page">
+  <span class="badge"><i></i>v0.3 · Afterglow, Lumen, Eclipse approved 2026-11-13 · Meridian and Afterglow dark revised</span>
+  <h1>Themes for the <span style="font-style:italic">whole</span> window</h1>
+  <p class="lede">Prism stays the default. Four themes join it, and each one styles the entire main window: the sidebar, the toolbar (or no toolbar), web content framing, the command bar and toasts. Every Profile picks its own theme and customizes it. <b>Afterglow</b> is the Arc-closest one and <b>Meridian</b> the Dia-closest one, each with Crescent's own touches and names.</p>
+  <div class="hairline"></div>
+
+  <section style="margin-top:0" aria-labelledby="live">
+    <span class="eyebrow">Live preview</span>
+    <h2 id="live">Try each theme</h2>
+    <div class="controls">
+      <div class="ctl"><span>Theme</span><div class="seg" id="themeSeg"></div></div>
+      <div class="ctl" id="variantCtl"><span id="variantLabel">Colour</span><div class="swatches" id="variantSw"></div></div>
+      <div class="ctl" id="schemeCtl"><span>Appearance</span><div class="seg" id="schemeSeg"></div></div>
+      <div class="ctl" id="customCtl"><span>Customize</span><div class="custom" id="customBox"></div></div>
+      <div class="ctl"><span>Show</span><div class="seg" id="showSeg"></div></div>
+    </div>
+    <div class="stage" id="mainStage"></div>
+    <p class="muted small" style="margin-top:10px" id="themeNote"></p>
+  </section>
+
+  <section aria-labelledby="all">
+    <span class="eyebrow">Side by side</span>
+    <h2 id="all">Five themes, one browser</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section aria-labelledby="ag">
+    <span class="eyebrow">Afterglow</span>
+    <h2 id="ag">As close to Arc as we can get, and still ours</h2>
+    <div class="two">
+      <div class="box"><h3>Matches Arc</h3><ul>
+        <li>No toolbar. Traffic lights, sidebar toggle, back, forward and reload sit on the sidebar's top row; the URL lives in a pill under them.</li>
+        <li>Each Space has its own two-colour gradient with film grain, in light or dark.</li>
+        <li>Pinned sites as a grid of tiles, then the Space name, New Tab, and today's tabs.</li>
+        <li>White "pill" for the selected tab; split tabs share one row.</li>
+        <li>Web content sits in a rounded card inset 8px from the window, with a soft shadow. In split view each pane gets a slim header with its own URL and buttons.</li>
+        <li>Space switcher icons and + at the bottom; dark, rounded command bar tinted with the Space colour.</li>
+      </ul></div>
+      <div class="box"><h3>Crescent's own touches</h3><ul>
+        <li><b>The afterglow:</b> a warm horizon glow rises from the bottom of the sidebar, like light after sunset. It follows the Space colour and is stronger in dark mode.</li>
+        <li><b>Crescent selection:</b> the selected tab catches a crescent of Space colour along its left edge instead of a flat fill.</li>
+        <li><b>Moon toast:</b> the copied-URL toast drops in at the window's top-right corner with a crescent-cut gem, not over the toolbar.</li>
+        <li>Crescent's own icons, wording and Space palettes (Sage, Dusk, Tide, Rose, Graphite). No Arc logo, name, icons or artwork.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="spec">
+    <span class="eyebrow">Spec</span>
+    <h2 id="spec">What changes per theme</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th></th><th>Prism (current)</th><th>Afterglow</th><th>Lumen</th><th>Eclipse</th><th>Meridian</th></tr></thead>
+      <tbody>
+        <tr><td>For</td><td>The Crescent look</td><td>Arc people</td><td>A calm, native Mac feel</td><td>Night work, OLED, focus</td><td>Dia people</td></tr>
+        <tr><td>Options</td><td>Spectrum · Mono</td><td>Space colour · Light / Dark / Auto</td><td>Accent · Light only</td><td>Accent</td><td>Tint · Light / Dark / Auto</td></tr>
+        <tr><td>Sidebar</td><td>Faceted crystal field, dark</td><td>Space gradient + grain + afterglow</td><td>Light grey vibrancy</td><td>Pure black, hairlines</td><td>Tinted glass, 2-column pins, folding groups</td></tr>
+        <tr><td>Toolbar</td><td>Yes</td><td>None (URL pill in sidebar)</td><td>Yes, Safari-like</td><td>Yes, compact, mono URL</td><td>Slim page-title bar + Share</td></tr>
+        <tr><td>Web content</td><td>Flush</td><td>Rounded card, 8px inset, shadow</td><td>Flush</td><td>Flush</td><td>Rounded card, 8px inset</td></tr>
+        <tr><td>Selected tab</td><td>Facet-split fill</td><td>White pill + crescent edge</td><td>Accent fill</td><td>2px accent bar</td><td>Dark pill (light: white)</td></tr>
+        <tr><td>Command bar</td><td>Chamfered, spectral hairline</td><td>Rounded, Space-coloured row</td><td>Light, accent row</td><td>Black, accent hairline</td><td>Soft, rounder, tinted row</td></tr>
+        <tr><td>Toast</td><td>Chamfered, diamond</td><td>Rounded, crescent gem</td><td>Rounded, dot</td><td>Square-ish, dot</td><td>Rounded, dot</td></tr>
+        <tr><td>Customize</td><td>—</td><td>Two colours, grain, glow</td><td>Custom accent</td><td>Custom accent</td><td>Custom tint</td></tr>
+        <tr><td>Import default</td><td>Everyone else</td><td>Arc</td><td>—</td><td>—</td><td>Dia</td></tr>
+        <tr><td>Density</td><td>Standard</td><td>Standard</td><td>Standard</td><td>Compact</td><td>Standard</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="set">
+    <span class="eyebrow">Settings › Appearance</span>
+    <h2 id="set">Where people pick it</h2>
+    <p class="lede" style="margin-bottom:16px">A Theme row replaces "Colour mode", and each Profile keeps its own theme and customizations. The old Spectrum/Mono choice becomes Prism's own option. Onboarding's Look step offers the same five: importing from Arc preselects Afterglow and importing from Dia preselects Meridian.</p>
+    <div class="settings" role="img" aria-label="Mock of Settings, Appearance, with a theme picker">
+      <div class="bar"><i></i><i></i><i></i>Appearance</div>
+      <div class="body">
+        <div class="lbl">Theme</div>
+        <div class="group">
+          <div class="tpick" id="tpick"></div>
+          <div class="subrow"><span id="subLabel">Space colour</span><span class="muted small" id="subValue"></span></div>
+          <div class="subrow" id="customRow"><span>Customize</span><span class="muted small" id="customValue"></span></div>
+          <div class="subrow" id="apprRow"><span>Appearance</span><div class="seg"><button aria-pressed="false" tabindex="-1">Light</button><button aria-pressed="false" tabindex="-1">Dark</button><button aria-pressed="true" tabindex="-1">Auto</button></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="plan">
+    <span class="eyebrow">If approved</span>
+    <h2 id="plan">How it would be built</h2>
+    <div class="two">
+      <div class="box"><h3>1 · Theme engine</h3><ul>
+        <li>One <code>theme</code> pref per Profile (prism, afterglow, lumen, eclipse) plus its option, replacing the colour-mode pref; existing Mono users map to Prism · Mono.</li>
+        <li>A token table per theme in <code>appearance.h</code>, read by the sidebar, toolbar, command bar, toasts and frame through Chromium's colour mixers, so stock surfaces (menus, bubbles, find bar) follow too.</li>
+      </ul></div>
+      <div class="box"><h3>2 · Afterglow layout</h3><ul>
+        <li>Toolbar hidden; back, forward, reload and the URL pill move into the sidebar header (the URL pill opens the ⌘L command bar).</li>
+        <li>Rounded, inset content card and per-pane split headers; Space gradients, grain and the afterglow painted natively.</li>
+        <li>This is the largest change and gets its own foreground test round.</li>
+      </ul></div>
+      <div class="box"><h3>3 · Everything else follows</h3><ul>
+        <li>Onboarding, Settings previews, New Tab page and the Dock icon pick up the theme.</li>
+        <li>Lumen and Eclipse are mostly token swaps on the existing layout, so they land first.</li>
+      </ul></div>
+      <div class="box"><h3>Decided 2026-11-13</h3><ul>
+        <li>All of Afterglow, Lumen and Eclipse ship now; Meridian joins them.</li>
+        <li>The theme is per Profile, with Arc-style customizing.</li>
+        <li>Importing from Arc preselects Afterglow; importing from Dia preselects Meridian.</li>
+        <li>Afterglow dark keeps the Space hue quiet: muted accent, faint glow, neutral pane outline.</li>
+      </ul></div>
+    </div>
+  </section>
+</main>
+
+<template id="winTpl">
+  <div class="win" data-active="true">
+    <aside class="sb">
+      <div class="sbtop">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M6 2.5v11"/></svg>
+        <div class="sbnav">
+          <svg class="ico nav" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 3 5 8l5 5"/></svg>
+          <svg class="ico nav" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="opacity:.45"><path d="m6 3 5 5-5 5"/></svg>
+          <svg class="ico nav" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></svg>
+        </div>
+      </div>
+      <div class="urlpill">notes.example.org</div>
+      <div class="pins">
+        <div class="pin"><b style="background:#e8534a">M</b></div><div class="pin"><b style="background:#2f7de1">C</b></div>
+        <div class="pin"><b style="background:#1f9d6a">D</b></div><div class="pin"><b style="background:#8b5cf6">F</b></div>
+      </div>
+      <div class="space"><span class="dot"></span>Studio</div>
+      <div class="row"><span class="fav" style="background:#5b6475">≡</span>Reading list</div>
+      <div class="row" style="padding-left:28px"><span class="fav" style="background:#d9822b">A</span>Article draft</div>
+      <div class="sep"></div>
+      <div class="row newtab">＋&nbsp; New Tab</div>
+      <div class="tabs">
+        <div class="row sel"><span class="fav" style="background:#344155">N</span>Field notes — moonrise<span class="x">×</span></div>
+        <div class="row"><span class="fav" style="background:#c2410c">R</span>Recipes for winter</div>
+        <div class="splitrow"><div class="row"><span class="fav" style="background:#0e7490">K</span>Kanban</div><div class="row"><span class="fav" style="background:#7c3aed">P</span>Plan</div></div>
+        <div class="row"><span class="fav" style="background:#15803d">S</span>Sheet — budget</div>
+        <div class="row"><span class="fav" style="background:#be185d">V</span>Video call notes</div>
+      </div>
+      <div class="sbfoot"><span class="sd on"></span><span class="sd"></span><span class="sd"></span><span class="plus">+</span></div>
+    </aside>
+    <div class="main">
+      <div class="tb">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 3 5 8l5 5"/></svg>
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="opacity:.45"><path d="m6 3 5 5-5 5"/></svg>
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></svg>
+        <div class="omni"><span class="chip">Crescent</span><span class="host">notes.example.org</span><span>/moonrise</span></div>
+        <div class="crumb">notes.example.org <span>/</span> <b>Field notes — moonrise</b></div>
+        <div class="tbact"><span>Share</span><span class="p">Copy link</span></div>
+        <svg class="ico star" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="m8 1.8 1.9 3.9 4.2.6-3 3 .7 4.2L8 11.5l-3.8 2 .7-4.2-3-3 4.2-.6z"/></svg>
+      </div>
+      <div class="content">
+        <div class="card active">
+          <div class="mini"><span class="l">‹ ›</span>notes.example.org</div>
+          <div class="doc"><h4>Field notes — moonrise</h4><div class="ln" style="width:92%"></div><div class="ln" style="width:86%"></div><div class="ln" style="width:94%"></div><div class="ln" style="width:60%"></div><div class="img"></div><div class="ln" style="width:90%"></div><div class="ln" style="width:83%"></div><div class="ln" style="width:70%"></div></div>
+        </div>
+        <div class="card second">
+          <div class="mini"><span class="l">‹ ›</span>plan.example.org</div>
+          <div class="doc"><h4>Plan</h4><div class="ln" style="width:80%"></div><div class="ln" style="width:92%"></div><div class="ln" style="width:66%"></div><div class="img" style="height:110px"></div><div class="ln" style="width:88%"></div></div>
+        </div>
+      </div>
+      <div class="cmd" aria-hidden="true">
+        <div class="hl"></div>
+        <div class="q"><span class="caret"></span><span style="opacity:.55">Search or Enter URL…</span></div>
+        <div class="r on"><span class="fav" style="background:#344155">N</span><span>Field notes — moonrise<small>Switch to Tab</small></span><kbd>↩</kbd></div>
+        <div class="r"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M8 2.5v11"/></svg><span>Add Right Split<small>Action</small></span><kbd>⇧⌘E</kbd></div>
+        <div class="r"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="4.5" y="4.5" width="9" height="9" rx="1.5"/><path d="M11 4.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h1.5"/></svg><span>Copy URL<small>Action</small></span><kbd>⇧⌘C</kbd></div>
+        <div class="foot"></div>
+      </div>
+      <div class="toast" aria-hidden="true"><span class="gem"></span>Copied Current URL<span class="act">Share</span></div>
+    </div>
+  </div>
+</template>
+
+<script>
+(() => {
+  const THEMES = {
+    prism:{name:'Prism',sub:'The current Crescent look: faceted crystal, dark.',variants:[['spectrum','Spectrum','linear-gradient(135deg,#ff9ab0,#8b6cff,#46d9ff)'],['mono','Mono','linear-gradient(135deg,#f2f4f7,#8a93a1)']],vlabel:'Colour mode',schemes:null},
+    afterglow:{name:'Afterglow',sub:'Closest to Arc: Space gradients, no toolbar, content in a card.',variants:[['sage','Sage','linear-gradient(135deg,#d6e5c6,#d9c8ec)'],['dusk','Dusk','linear-gradient(135deg,#f6d6c4,#e9c3d8)'],['tide','Tide','linear-gradient(135deg,#c9e1f2,#d1d6f4)'],['rose','Rose','linear-gradient(135deg,#f3cfd9,#e4cdf0)'],['graphite','Graphite','linear-gradient(135deg,#dadbdf,#c9cbd2)']],vlabel:'Space colour',schemes:['light','dark']},
+    lumen:{name:'Lumen',sub:'Light and calm, like a native Mac app.',variants:[['blue','Blue','#0a72e8'],['green','Green','#2f9a52'],['purple','Purple','#8a4fd6'],['amber','Amber','#d58a00']],vlabel:'Accent',schemes:null},
+    eclipse:{name:'Eclipse',sub:'True black, compact, one accent.',variants:[['ice','Ice','#7fd4ff'],['amber','Amber','#ffb547'],['lime','Lime','#b6f36a'],['white','White','#f2f2f2']],vlabel:'Accent',schemes:null},
+    meridian:{name:'Meridian',sub:'Closest to Dia: tinted glass sidebar, page-title bar, content in a card.',variants:[['slate','Slate','#5f7894'],['fog','Fog','#8c8f96'],['moss','Moss','#6f8a6a'],['plum','Plum','#85698f']],vlabel:'Tint',schemes:['light','dark']},
+  };
+  // Arc-style customizing: colour pickers and sliders per theme (per Profile).
+  const CUSTOM = {
+    prism:[],
+    afterglow:[{kind:'color',key:'c1',label:'Colour 1',init:'#d6e5c6'},{kind:'color',key:'c2',label:'Colour 2',init:'#d9c8ec'},{kind:'range',key:'grain',label:'Grain',init:55},{kind:'range',key:'glow',label:'Afterglow',init:60}],
+    lumen:[{kind:'color',key:'accent',label:'Custom accent',init:'#0a72e8'}],
+    eclipse:[{kind:'color',key:'accent',label:'Custom accent',init:'#7fd4ff'}],
+    meridian:[{kind:'color',key:'tint',label:'Custom tint',init:'#5f7894'}],
+  };
+  const custom = {};
+  const hexMix = (a, b, t) => '#' + [0,2,4].map(i => Math.round(parseInt(a.substr(i+1,2),16)*(1-t) + parseInt(b.substr(i+1,2),16)*t).toString(16).padStart(2,'0')).join('');
+  function customVars(theme){
+    const c = custom[theme] || {}, v = {};
+    if (theme === 'afterglow') {
+      if (c.c1 || c.c2) { const c1 = c.c1 || '#d6e5c6', c2 = c.c2 || '#d9c8ec';
+        Object.assign(v, {'--g1l':c1,'--g2l':c2,'--accent-l':hexMix(c1,'#000000',.45),'--accent':hexMix(c1,'#000000',.45),'--accent-deep':hexMix(c1,'#000000',.52),'--accent-glow':hexMix(c1,'#ffffff',.2)+'55'}); }
+      if (c.grain != null) v['--grain'] = c.grain;
+      if (c.glow != null) v['--glow-k'] = c.glow;
+    }
+    if ((theme === 'lumen' || theme === 'eclipse') && c.accent) v['--accent'] = c.accent;
+    if (theme === 'meridian' && c.tint) Object.assign(v, {'--tint':c.tint,'--accent':hexMix(c.tint,'#3b82f6',.35)});
+    return v;
+  }
+  const NOTES = {
+    prism:'Prism is unchanged from the approved v0.2 design.',
+    afterglow:'Afterglow hides the toolbar. Click Split to see Arc-style pane headers; the toast lands in the corner instead of over a toolbar.',
+    lumen:'Lumen keeps the toolbar and uses the accent for selection, like Finder and Mail.',
+    eclipse:'Eclipse is denser (30px rows) and uses one accent for the selected tab, caret and command bar hairline.',
+    meridian:'Meridian swaps the URL field for a page-title bar (click it for the ⌘L command bar), groups tabs under folding headers and frames content in a card.',
+  };
+  const state = {theme:'afterglow', variant:{prism:'spectrum',afterglow:'sage',lumen:'blue',eclipse:'ice',meridian:'slate'}, scheme:'light', show:{cmd:false,toast:false,split:false}};
+
+  // --- procedural textures (low-poly facets for Prism, film grain for Afterglow) ---
+  function rand(seed){return () => (seed = (seed*16807) % 2147483647) / 2147483647;}
+  function facets(stops, seed){
+    const r = rand(seed), W = 260, H = 720, cols = 6, rows = 16, pts = [];
+    for (let y = 0; y <= rows; y++) for (let x = 0; x <= cols; x++) {
+      const edge = x === 0 || y === 0 || x === cols || y === rows;
+      pts.push([x*W/cols + (edge ? 0 : (r()-.5)*W/cols*.8), y*H/rows + (edge ? 0 : (r()-.5)*H/rows*.8)]);
+    }
+    const mix = (a,b,t) => a.map((v,i) => Math.round(v + (b[i]-v)*t));
+    const at = t => { t = Math.max(0, Math.min(.999, t)); const i = Math.floor(t*(stops.length-1)), f = t*(stops.length-1) - i; return mix(stops[i], stops[i+1], f); };
+    let polys = '';
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const p = (i,j) => pts[j*(cols+1)+i];
+      for (const tri of [[p(x,y),p(x+1,y),p(x,y+1)],[p(x+1,y),p(x+1,y+1),p(x,y+1)]]) {
+        const cx = (tri[0][0]+tri[1][0]+tri[2][0])/3, cy = (tri[0][1]+tri[1][1]+tri[2][1])/3;
+        const c = at(cy/H*.85 + cx/W*.15), l = (r()-.5)*34;
+        polys += `<polygon points="${tri.map(q=>q.map(v=>v.toFixed(1)).join(',')).join(' ')}" fill="rgb(${c.map(v=>Math.max(0,Math.min(255,v+l))).join(',')})"/>`;
+      }
+    }
+    return `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${W} ${H}' preserveAspectRatio='none'>${polys}</svg>`)}")`;
+  }
+  const noise = `url("data:image/svg+xml;utf8,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>")}")`;
+  const root = document.documentElement.style;
+  root.setProperty('--facets-spectrum', facets([[52,40,110],[86,62,150],[48,84,140],[28,96,110],[20,60,70]], 7));
+  root.setProperty('--facets-mono', facets([[58,62,72],[44,48,58],[66,70,80],[38,41,50],[24,26,32]], 11));
+  root.setProperty('--noise', noise);
+
+  // --- window instances ---
+  const tpl = document.getElementById('winTpl');
+  function makeStage(host, small){
+    const stage = host.classList.contains('stage') ? host : host.appendChild(Object.assign(document.createElement('div'), {className:'stage' + (small ? ' small' : '')}));
+    const scaler = stage.appendChild(Object.assign(document.createElement('div'), {className:'scaler'}));
+    const win = tpl.content.firstElementChild.cloneNode(true);
+    scaler.appendChild(win);
+    const pad = small ? 14 : 34;
+    const fit = () => {
+      const s = (stage.clientWidth - pad*2) / 1180;
+      scaler.style.transform = `translate(${pad}px,${pad}px) scale(${s})`;
+      stage.style.height = (720*s + pad*2) + 'px';
+    };
+    new ResizeObserver(fit).observe(stage); fit();
+    return win;
+  }
+  function apply(win, theme, opts = {}){
+    win.dataset.theme = theme;
+    win.dataset.variant = opts.variant || state.variant[theme];
+    win.dataset.scheme = opts.scheme || state.scheme;
+    win.dataset.cmd = opts.cmd ?? state.show.cmd;
+    win.dataset.toast = opts.toast ?? state.show.toast;
+    win.dataset.split = opts.split ?? state.show.split;
+    for (const p of ['--g1l','--g2l','--accent-l','--accent','--accent-deep','--accent-glow','--grain','--glow-k','--tint']) win.style.removeProperty(p);
+    if (!opts.plain) for (const [k, val] of Object.entries(customVars(theme))) win.style.setProperty(k, val);
+  }
+  const mainWin = makeStage(document.getElementById('mainStage'));
+  const cardsHost = document.getElementById('cards');
+  const cardWins = {};
+  for (const [id, t] of Object.entries(THEMES)) {
+    const b = document.createElement('button');
+    b.className = 'tcard'; b.setAttribute('aria-pressed', 'false');
+    b.setAttribute('aria-label', `Preview ${t.name}`);
+    cardsHost.appendChild(b);
+    cardWins[id] = makeStage(b, true);
+    const meta = document.createElement('div'); meta.className = 'meta';
+    meta.innerHTML = `<b>${t.name}</b><span class="muted">${t.sub}</span>`;
+    b.appendChild(meta);
+    b.addEventListener('click', () => { state.theme = id; render(); document.getElementById('live').scrollIntoView({behavior:'smooth'}); });
+  }
+
+  // --- controls ---
+  function seg(host, items, isOn, onPick){
+    host.replaceChildren(...items.map(([v, label]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.setAttribute('aria-pressed', String(isOn(v)));
+      b.addEventListener('click', () => { onPick(v); render(); });
+      return b;
+    }));
+  }
+  function render(){
+    const t = THEMES[state.theme];
+    seg(document.getElementById('themeSeg'), Object.entries(THEMES).map(([k,v]) => [k, v.name]), v => v === state.theme, v => state.theme = v);
+    document.getElementById('variantLabel').textContent = t.vlabel;
+    const sw = document.getElementById('variantSw');
+    sw.replaceChildren(...t.variants.map(([v, label, bg]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.style.background = bg; b.title = label;
+      b.setAttribute('aria-label', `${t.vlabel}: ${label}`);
+      b.setAttribute('aria-pressed', String(state.variant[state.theme] === v));
+      b.addEventListener('click', () => { state.variant[state.theme] = v; render(); });
+      return b;
+    }));
+    const sc = document.getElementById('schemeCtl'); sc.hidden = !t.schemes;
+    if (t.schemes) seg(document.getElementById('schemeSeg'), [['light','Light'],['dark','Dark']], v => v === state.scheme, v => state.scheme = v);
+    seg(document.getElementById('showSeg'), [['cmd','Command bar'],['toast','Toast'],['split','Split']], v => state.show[v], v => state.show[v] = !state.show[v]);
+    apply(mainWin, state.theme);
+    const cc = document.getElementById('customCtl'), box = document.getElementById('customBox');
+    cc.hidden = !CUSTOM[state.theme].length;
+    box.replaceChildren(...CUSTOM[state.theme].map(ctl => {
+      const l = document.createElement('label'); l.append(ctl.label);
+      const i = document.createElement('input'); i.type = ctl.kind;
+      if (ctl.kind === 'range') { i.min = 0; i.max = 100; }
+      i.value = (custom[state.theme] || {})[ctl.key] ?? ctl.init;
+      i.setAttribute('aria-label', ctl.label);
+      i.addEventListener('input', () => { (custom[state.theme] ||= {})[ctl.key] = ctl.kind === 'range' ? +i.value : i.value; apply(mainWin, state.theme); });
+      l.append(i); return l;
+    }));
+    document.getElementById('themeNote').textContent = NOTES[state.theme];
+    for (const [id, w] of Object.entries(cardWins)) {
+      apply(w, id, {cmd:false, toast:false, split:false, plain:true, scheme: id === 'meridian' ? 'dark' : 'light'});
+      w.closest('.tcard').setAttribute('aria-pressed', String(id === state.theme));
+    }
+    // settings mock
+    const tp = document.getElementById('tpick');
+    const thumbs = {prism:['#14172a','#0b0d14'], afterglow:['linear-gradient(165deg,#d6e5c6,#d9c8ec)','linear-gradient(165deg,#d6e5c6,#d9c8ec)'], lumen:['#e8e8eb','#f6f6f7'], eclipse:['#000','#000'], meridian:['linear-gradient(180deg,#39465a,#2a323f)','#2a323f']};
+    tp.replaceChildren(...Object.entries(THEMES).map(([id, th]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(id === state.theme));
+      const [s, m] = thumbs[id];
+      b.innerHTML = `<span class="th"><span class="s" style="background:${id === 'prism' ? 'var(--facets-spectrum) center/cover' : s}"></span><span class="m" style="background:${m}"><div${id === 'eclipse' ? ' style="background:#1a1a1a"' : id === 'meridian' ? ' style="background:#16171a"' : ''}></div></span></span>${th.name}`;
+      b.addEventListener('click', () => { state.theme = id; render(); });
+      return b;
+    }));
+    document.getElementById('subLabel').textContent = t.vlabel;
+    document.getElementById('apprRow').hidden = !t.schemes;
+    document.getElementById('customRow').hidden = !CUSTOM[state.theme].length;
+    document.getElementById('customValue').textContent = CUSTOM[state.theme].map(c => c.label).join(' · ');
+    document.getElementById('subValue').textContent = t.variants.find(([v]) => v === state.variant[state.theme])[1];
+  }
+  render();
+})();
+</script>
+</body>
+</html>

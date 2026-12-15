@@ -1,0 +1,232 @@
+{
+  "title": "Browser state published to the Hub: a real browser build with a fake phone",
+  "date": "2026-11-24",
+  "what": "A build of the browser with phone sync on, driven through the macOS accessibility tree, and crescent_fake_phone as the phone (the same transport the iOS app uses). Synthetic Profiles under a scratch directory, a loopback page served from the same machine, --use-mock-keychain, --crescent-phone-sync-qa for the events file. The record is Crescent Sync/published.json in the Profile's data directory.",
+  "app": "out/Crescent/Crescent Browser.app (a DCHECK build), launched with --user-data-dir, --use-mock-keychain and --crescent-phone-sync-qa",
+  "checks": [
+    {
+      "step": "Turn On on a fresh Profile, save the Recovery Kit: the first publish sent 2 ops (the Profile, and a made-up Home Space, the Profile having no Space yet); the next pass sent 0",
+      "result": "pass"
+    },
+    {
+      "step": "The browser process held one TCP listener (the Hub's port, on every interface) and no connection and no UDP socket",
+      "result": "pass"
+    },
+    {
+      "step": "Settings > Account shows: Your Spaces, folders and pins are sent to your paired phones. Changes made on a phone don't reach this browser yet.",
+      "result": "pass"
+    },
+    {
+      "step": "A page served from loopback was opened and pinned with Cmd+D: the record gained the pin with its title and address, under Home",
+      "result": "pass"
+    },
+    {
+      "step": "A pin on about:blank (made before the page had loaded) was skipped and reported as skipped, not published",
+      "result": "pass"
+    },
+    {
+      "step": "A fake phone paired after the publish (check numbers equal, Approve) saw the Profile, Home and the pin with its address, and exited 0 with --expect 'QA Pin Page'",
+      "result": "pass"
+    },
+    {
+      "step": "Unpin with Cmd+D: one op; a second fake phone saw the pin in the Trash; the record shows it as dropped",
+      "result": "pass"
+    },
+    {
+      "step": "Pin the same page again: one op, a move out of the Trash (not a create); the record shows it live again",
+      "result": "pass"
+    },
+    {
+      "step": "Quit and relaunch on the same Profile: the Hub came back on the same port, the first collection sent 0 ops, the pin stayed live (nothing trashed while the window was restored)",
+      "result": "pass"
+    },
+    {
+      "step": "Close the last window: no publish, the record unchanged",
+      "result": "pass"
+    },
+    {
+      "step": "With the app closed, the Profile's prefs were given two real Spaces (Home, Work with an icon) and one folder; relaunched: 5 ops (the two Spaces and the folder made, the pin moved into the real Home, the made-up Home trashed), then 0",
+      "result": "pass"
+    },
+    {
+      "step": "A third fake phone saw: Profile, the made-up Home in the Trash, Home and Work (icon briefcase), folder Reading in Home, the pin in Home; exit 0",
+      "result": "pass"
+    },
+    {
+      "step": "With the app closed, the Space registry was replaced by a newer-version one (present, not valid) and the app relaunched: nothing was published for 50 seconds and the record is unchanged (none of the published Spaces, the folder or the pin trashed)",
+      "result": "pass"
+    },
+    {
+      "step": "After the review fixes, a fresh Profile given two real Spaces and a folder in its prefs: the ids in the record are the Profile's id, an underscore and the Space's or folder's own id; 4 ops, then 0",
+      "result": "pass"
+    },
+    {
+      "step": "A page whose title changes every 1.5 seconds was pinned: it was sent 6 seconds later (its title kept changing; the structure had held still)",
+      "result": "pass"
+    },
+    {
+      "step": "With that title still changing, a second, static page was pinned: it was in the record 9 seconds later (before the fix the changing title kept resetting the wait, so nothing could be sent)",
+      "result": "pass"
+    },
+    {
+      "step": "With the app closed, crescent.sidebar_folders was replaced by a string (the wrong type, which the pref service reads as the empty default) and the app relaunched: nothing was published for 50 seconds and the record is unchanged (the folder and both pins stay live)",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a Profile whose prefs hold an import library with a second Space (not the active one) holding two saved tabs, not yet made into tabs: both were published under that Space (Imported Pending One and Two), and the app did not make them into tabs",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, two windows of one Profile: the pinned window and a window holding only a Today tab torn off with Tab > Move Tab to New Window (no pins); the pinned window was closed: the Hub's four pins all stayed live (the one op sent was a title change); before the retained pins were used the pinless window would have read as unpinning everything",
+      "result": "pass"
+    },
+    {
+      "step": "A page was pinned (title 'QA Pin Page') and the app restarted, so the pin came back unloaded: the first collection sent 0 ops and the Hub kept 'QA Pin Page' (the first attempt, with an empty title as 'not known', sent 1 op and replaced it with the address: the browser's title for an unloaded page is its address without the scheme, which is now recognised as not a title)",
+      "result": "pass"
+    },
+    {
+      "step": "A page opened as http://alice:secret@127.0.0.1:18765/pin.html was pinned: the record has http://127.0.0.1:18765/pin.html, and neither 'secret' nor 'alice' is anywhere in published.json",
+      "result": "pass"
+    },
+    {
+      "step": "A page whose title changes every 1.5 seconds was pinned and left open: the published title advanced with it (Tick 17, 34, 51 at 22, 50 and 78 seconds) through the kept pins, with the live copy's title laid over the kept one",
+      "result": "pass"
+    },
+    {
+      "step": "With the app closed, crescent.imported_library was replaced by a newer-version one (present, not valid) and the app relaunched: nothing was published for 50 seconds, and the imported pins that were not tabs stayed live on the Hub",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a Profile with two real Spaces (Home, Work) and a folder Reading in Home, one pin in Work, one in Home and one in Reading: Work was deleted (Space options > Delete Space, confirmed): the record shows Work and its pin as dropped (one op: Work trashed, its pin hidden under it), and the pin was not moved into Home (before the fix the kept pin's Space had gone and it was moved into the first Space, so the pin would have stayed on the phones); the pins in Home and in Reading stayed live. Repeated on the final build after the choice of pins was moved into window_pins_policy.h: the same",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a page opened at http://127.0.0.1:18765/pin.html?q=a%20b and pinned (title 'QA Pin Page'): published with that title; after a restart (the pin comes back unloaded, and the browser's title for it is its address formatted for display, 127.0.0.1:18765/pin.html?q=a b, with the space unescaped) the first collection sent 0 ops and the Hub kept 'QA Pin Page'. The unloaded title is recognised by formatting the address the way the browser does (url_formatter::FormatUrl with the flags GetTitleForDisplay uses), not by stripping the scheme; I did not re-run the older build to see it send the address",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a Profile whose import library holds a saved tab at https://example.com\\@other.test/one (a backslash, which a browser reads as a slash) not yet made into a tab: published at https://example.com/@other.test/one (the address the browser would open; the host stays example.com), a second pending pin unchanged, then 0 ops",
+      "result": "pass"
+    },
+    {
+      "step": "Real build after the round-6 changes (every deliberate close of a pin forgets it, the folders of an import are worked out only while pins are pending): a Space with a pin was deleted again: the Space and its pin are dropped, none moved into Home",
+      "result": "pass"
+    },
+    {
+      "step": "Real build after the round-7 changes (every pass delivers what the Hub still holds): a fresh Profile published (2 ops, then 0), a pin made with Cmd+D published (1 op, then 0), and a restart sent 0 ops on the same port",
+      "result": "pass"
+    },
+    {
+      "step": "Real build with the publish timing moved into PublishGate: a fresh Profile published (2 ops, then 0); a pin made with Cmd+D (1 op); unpinned (1 op, the pin dropped in the record); pinned again (1 op, live again); a restart sent 0 ops",
+      "result": "pass"
+    },
+    {
+      "step": "Real build after the round-9 changes: a page whose title changes every 1.5 seconds was pinned: the published title advanced (Tick 22, 38, 55) at 25-second looks, and none of the 11 publish passes reported an error (the Hub's delivery says complete)",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a fresh Profile with no Space yet and two windows holding different pins (one pinned in the first window, the other page moved to a window of its own with Tab > Move Tab to New Window and pinned there, so neither window holds the other's pin): both pins are in the record under the made-up Home, as two separate sends of one op each. I did not run the build from before this change to see the second pin missing",
+      "result": "pass"
+    },
+    {
+      "step": "Real build, a fresh Profile with no Space yet, two windows holding different pins (the second page moved to a window of its own and pinned there): both pins are in the record; then the second window was closed: 60 seconds later nothing had been sent and both pins were still live on the Hub (the pin of the closed window is kept by the Profile, not trashed)",
+      "result": "pass"
+    },
+    {
+      "step": "Real build after the round-12 change (a window's own copy of a pin is used for a Profile with no Space yet): a fresh Profile, a pin made (1 op, then 0), a restart sent 0 ops",
+      "result": "pass"
+    },
+    {
+      "step": "Final review fixes, real build, fresh profile with Home and Work: a page with a beforeunload handler (typed into, so it may ask) pinned in Work and published under Work; Work deleted; the page's own \"Leave site?\" dialog left open for 45 s",
+      "result": "pass: Work and its pin went to the Trash on the Hub in one op; the pin was not moved to Home (on the build before the second fix it was: see found_and_fixed)"
+    },
+    {
+      "step": "Same, then Cancel (stay on the page)",
+      "result": "pass: the tab, still pinned and now shown in Home, is a pin again: moved out of the Trash under Home (1 op)"
+    },
+    {
+      "step": "First build of the fix: the same dialog answered Leave",
+      "result": "pass: the page gone, the pin went to the Trash (1 op) and stayed there"
+    },
+    {
+      "step": "A second Profile opened (Profile 1) and published; the browser closed; Profile 1 taken out of Local State (info_cache, profiles_order, last_active_profiles, last_used) and its folder moved away, as a deletion leaves them; restarted",
+      "result": "pass: profiles.json held both ids with their folders; after the restart Profile 1 and its Home went to the Trash (1 op, then 0)"
+    },
+    {
+      "step": "A third Profile (Profile 2) opened and published, then only its window closed",
+      "result": "pass: 0 ops: a Profile that still exists with no window open is not trashed (also after the next restart)"
+    },
+    {
+      "step": "A page whose title changes every 1.5 s pinned; sends timed for 100 s",
+      "result": "pass: one send every 15 s exactly (6 sends, 1 op each), the Hub's title following the page's"
+    },
+    {
+      "step": "Restart after all of the above",
+      "result": "pass: same port, 0 ops"
+    },
+    {
+      "step": "After the second review's fixes: two windows of one Profile both holding the \"Leave test\" pin in Work (window 1's copy typed into, window 2's not); Work deleted from window 1; window 1's \"Leave site?\" dialog left open 45 s",
+      "result": "pass: Work and the pin went to the Trash (1 op); window 2's copy closed and no new copy was made in it"
+    },
+    {
+      "step": "Same, then Cancel (stay)",
+      "result": "pass: the pin is back on the Hub (1 op, out of the Trash, under Home) and window 2 holds a copy of it again (\"In another window\")"
+    }
+  ],
+  "found_and_fixed_during_qa": [
+    "Found reading the design before QA: a Space registry that is present but not valid was read as no Spaces, which would have had the Hub's Spaces trashed; the Profile is now left out of the snapshot (live test: the last check above).",
+    "One look at a held-still snapshot was thin for windows that restore their pins in batches; two looks now, and at least fifteen seconds between sends of what has changed, so a page title that keeps changing does not send for ever.",
+    "The new smoke printed its name before its counts, which the suite runner does not accept; it prints the counts only, like the others.",
+    "Review: the same Space, folder and pin ids, imported from one source into two Profiles, would have had the second copy skipped as a duplicate; every id is now made from the Profile's id and its own (the Profile and the Favorites list aside).",
+    "Review: folders and pins of one list were emitted folders first; they are now in the sidebar's order (before_pin and slot, with OrderOutlineList), so a folder placed between pins stays between them on a phone.",
+    "Review: a page title that changed at every look reset the wait for the snapshot to hold still, so nothing else could be sent; the wait is on the structure (page titles left out), and a title alone waits the fifteen-second gap.",
+    "Review: a wrong-type saved value of a folders or registry pref is read by the pref service as the empty default, which looked like no folders; the saved value is checked first and such a Profile is left out.",
+    "Review round 2: a window that closes, or a Today tab torn off into a window of its own, left a window with no pins, which read as the person having unpinned everything; the pins are now what window_pins.cc keeps for the Profile (one pin at a time, never shrunk by a window that lacks some), with the tab strip only when none is kept yet.",
+    "Review round 2: pins an import has recorded but not yet made into tabs (they are made as each Space is opened and each folder expanded) were not sent; they are merged in by identity after the pins that exist.",
+    "Review round 2: the Profiles were visited in window-activation order, so switching windows reordered them on the phone and reset the wait; they are in a fixed order now (Default first, then by name).",
+    "Found in the live run after those fixes: pins that were unloaded after a restart have no page title yet, and were published with their address as the title, overwriting good titles. An unknown title is now empty, and the planner keeps the title the Hub was last given (else the address). The first version of this fix did not work in the app: the browser's title for an unloaded page is not empty but its address without the scheme (127.0.0.1:18765/pin.html), which has to be recognised as not a title; it is, and a restart now sends nothing.",
+    "Review round 3: an address with a user name and password in it (https://alice:secret@host/) would have been sent to phones and written to published.json, against the SPEC (no passwords). The planner now leaves the user name and password out of every pin address, whatever host sends it; the live run found none on disk.",
+    "Review round 3: an import library that is there and cannot be read (newer version, wrong type) left out the pins it holds that are not tabs yet, which would have trashed them; such a Profile is now left out, as for the Space registry and folders.",
+    "Review round 3: the kept pins have the titles they had when last changed, and a page's title changes without that; the title of a loaded copy (at its saved address) is laid over the kept one.",
+    "Review round 4: deleting a Space (or a folder) closes its pins on purpose, which window_pins.cc does not count as unpinning, so the Profile kept them and the sync read them as pins whose Space had gone and moved them into another Space instead of trashing them; the deletion now makes the Profile forget those pins (ForgetRetainedPins; which pins go with a Space or folders is PinsGoneWith in window_pins_policy.h, checked in sidebar_policy_smoke with the folder match mutated to see the check fail).",
+    "Review round 5: a title that is only the address formatted for display (an escaped space unescaped, 'www.' and the scheme left off, a host in its own script) was not recognised by stripping the scheme and slashes; the collector now formats the pin's address the way the browser does for a page without a title and treats an equal title as not known, for the kept pins, the loaded copies and the tab strip.",
+    "Review round 5: with several windows, the window used last could be an unloaded copy (a placeholder or one that has to reload), whose restored title then took the place of the loaded copy's newer one; only copies that have really loaded their page (not stashed, not needing a reload, not discarded) give a live title now. Several windows were not run live.",
+    "Review round 5: deleting a Space forgot its Favorites too, though a Favorite belongs to the Profile and stays open (SpaceTabs leaves it out); PinsGoneWith now takes no Favorite with a Space (checked in sidebar_policy_smoke).",
+    "Review round 6: moving a Space to another Profile closes its pins in the source, and a live folder's expired feed items close theirs, neither of which told the Profile's kept pins: the moved pins reappeared in the source's first Space and the expired ones stayed on phones. Every deliberate close of a pin (CloseTabs in space_menu.cc, which the deletions and the move use, and the feed's) now forgets the pin (ForgetRetainedPin). Moving a Space and a feed item leaving a folder were not run live.",
+    "Review round 6: the folders an import puts its pins in were worked out on the UI thread every five seconds, quadratic in the splits of a big library, though every pin of an import is normally made; it is now only worked out while some pin is not made yet, and kept until the library changes.",
+    "Review round 6: the planner took only a slash, a question mark or a hash to end an address's authority, so https://example.com\\@other.test/ read as credentials for other.test and was published as https://other.test/; a backslash ends it too (an http or https address, as in a browser), and the collector gives a pending imported pin the address the browser would open (GURL's) as a pin that exists has.",
+    "Review round 7: the Hub keeps a change in its outbox when it cannot deliver it (its store refuses) and DesktopHub's command still answers ok with a syncError; a pass that then found nothing to do would have called the state delivered, and the change would have waited for the next write. PublishNow now delivers (the Hub's sync action) at the end of every pass and reports SYNC_FAILED:<code> when it cannot, so the host retries after its back-off; the record is kept. Checked in publisher_test with a Hub that refuses the delivery (the real store refusing was not run).",
+    "Review round 7: an expired live-folder item that only the kept pins held (the windows held some of the folder's items) was not forgotten; every item that left the feed is forgotten now, whether or not a window holds it. A live folder was not run.",
+    "Review round 8: while a send's confirming pass was still to come, the cached 'in step' snapshot was still the one before it, so a browser that went back to that one (an undo) was taken for being in step and the Hub kept the newer state until the next change or a restart. The timing is now a pure class, PublishGate (phone_sync_gate.h), in which no snapshot counts as sent while a send is under way or between its passes; its sequences (hold still, the gap, the passes, the back-off, the undo, Reset) are checked in phone_sync_collect_smoke (31 checks; the undo check fails when the fix is taken out). A failure also starts the passes again from none.",
+    "Review round 9: the Hub answers its sync ok with complete: false when something is left (a send it did not accept, a journal entry it cannot read); PublishNow took that for delivered, and once the next pass had no ops the gate stopped retrying. It is SYNC_FAILED:INCOMPLETE now, retried after the back-off (checked in publisher_test with a Hub that answers so).",
+    "Review round 9: when a page's title had changed after the Profile kept the pin's title and the window showing it closed, the older kept title (not empty) came back and replaced the newer one on phones; the title a loaded copy shows is now stored as the Profile's title for the pin (UpdateRetainedPinTitle). The window closing was not run live.",
+    "Review round 10: a Profile with no Space yet keeps no pin under a Space, and a window that lacks a kept pin does not replace the kept set, so a pin made in a second window that did not hold the first window's pins was never in the kept set and was left out of what was sent while visibly pinned. Pins a window holds that the kept set lacks are now added after the kept ones (the window with the most pins first).",
+    "Review round 11: a pin that only a window held (published through the collector's own look at the windows) would have been trashed on phones when that window closed, though closing a window is not unpinning; the Profile keeps such a pin from then on (RetainPin). And moving a Space to another Profile left the kept pins of no window in the source (the move's cleanup only had the open tabs): ForgetRetainedPins is called for the Space there too. The move was not run live.",
+    "Review round 12: in a Profile with no Space yet (no Space to keep a pin under) a rename or a changed address of a pin kept by the Profile was never updated, the windows holding different pins not replacing the kept ones; for such pins what a window holds is used now. Not run live (the sanity run: a pin published and a restart sending nothing).",
+    "Independent final review (7 findings, all fixed): (1) a pin closed on purpose whose page asks \"Leave site?\" stayed pinned in its window and was kept again, so it was moved into another Space on the Hub and kept the pin order from being refreshed: ForgetPinWhenClosed marks the tab, forgets the pin now and again when the page is gone, and Stay makes it a pin again; (2) a deleted Profile was never covered again, so it stayed on phones: profiles.json keeps the folder of every Profile read, and a Profile whose folder is no longer the browser's is covered with nothing in it; (3) confirming passes skipped the 15 s gap for any snapshot, so a title that changes at every look was sent three times every 25 s: only the snapshot just sent skips it; (4) an unknown title kept the title the Hub had even when the address had changed: only for the same address; (5) credentials after extra slashes or backslashes following the scheme (an imported address the browser could not read) passed through: they are skipped as a browser skips them, and imported addresses the browser cannot read are left out; (6) a test claimed to check a title kept from the Trash and did not; (7) the failed-delivery test had nothing waiting to deliver: the Hub's own store now refuses writes, the outbox is checked before and after.",
+    "Found live on the first build of fix (1): with the dialog open the pin was still published, moved to Home: deleting the Space moved the window to Home and the per-window pin bookkeeping (window_pins.cc: RefreshSnapshot and the pin-change upsert) kept the still-pinned tab again under Home. A closing pin is now left out of both, and the collector leaves out a kept pin whose tab is closing. Run again live: pass.",
+    "Second independent review of the fix (2 findings, fixed): (1) with two windows, the pin sync between windows made a fresh, unmarked copy of a closing pin in the other window, which kept it for good: a note for a pin whose tab (or any copy) is closing is now left alone entirely, and the collector also skips window copies of a closing pin; (2) choosing Stay left the pin forgotten by the Profile (with phone sync off, nothing kept it again): Stay now sends a pin note, so the Profile and its other windows take it back. Also: a tab that cannot be found is no longer marked as closing. Both run live with two windows: pass."
+  ],
+  "not_verified": [
+    "A Profile with several windows (the window with the most pins is the one read), and several Profiles at once.",
+    "Folder-in-folder and pins in folders in the real app (the choices are covered by phone_sync_collect_smoke and the planner's own tests; the app was run with one folder).",
+    "What arrives from a phone is not applied to the tabs and pins yet.",
+    "A real phone and the iOS app.",
+    "The fifteen-second gap itself (the changing-title run shows the structure wait is no longer reset; the gap is by code).",
+    "The order of several Profiles (a fixed sort, by code; only one Profile was run).",
+    "The imported pins' folders (the run had Space-level pending pins only).",
+    "Deleting a folder that holds pins, in the real app: the folder's options button only exists while the pointer is over its row and the accessibility driver could not reach it; the choice (PinsGoneWith) is checked in sidebar_policy_smoke and the Space deletion, which calls the same function, was run live.",
+    "A Favorite when its Space is deleted, and the loaded-copy choice with several windows, in the real app (the first is checked in sidebar_policy_smoke, the second is by code).",
+    "Moving a Space to another Profile, and a live folder's feed item leaving it, with their pins closing, in the real app (by code: the same forgetting call as the deletions).",
+    "The undo during a confirming pass in the real app (the window for it is a few seconds); checked in phone_sync_collect_smoke.",
+    "A loaded window closing after its page's title changed, in the real app (by code: the title is stored in the kept pin each look).",
+    "Moving a Space to another Profile in the real app (the kept pins of a window that has closed leave with it: by code).",
+    "Deleting a Profile through the browser's own Profile menu: the run removed it from Local State and moved its folder away, which is what the check reads; Chromium's deletion also marks the folder (checked through IsProfileDirectoryMarkedForDeletion), not run."
+  ],
+  "known_limits": [
+    "Pins live in each window (window_pins.cc keeps a copy in the windows of a Profile, and the last set a window had when every window of a Profile is closed); the sync publishes what the browser has, so what the browser itself does not keep is not published either: pins that only a closed window held do not survive a restart with another window restored (the browser loses them too), and do not move with their Space to another Profile (the move carries the open tabs and the imports not made yet).",
+    "Closing a window while another window of the Profile remains keeps the pins the Profile has kept; a Profile with several windows that hold different pins keeps what was seen, not a reconciliation of the windows.",
+    "A custom name cleared after a restart while its pin is not loaded stays on phones until the pin is opened: the browser cannot tell a title it does not know from a name that was cleared.",
+    "A Profile deleted before this build, or while Crescent Sync/profiles.json was missing or unreadable, is not known to the browser and stays on phones."
+  ]
+}

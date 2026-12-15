@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/hub-move.json",
+ "title": "Hub move record (SPEC 8.9)",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["v", "type", "vault", "index", "prev", "from", "to", "toPublicKey", "membershipIndex", "membershipHead", "upTo", "epoch", "moveId", "signer", "signature"],
+ "properties": {
+  "v": { "const": 2 },
+  "type": { "const": "hub.move" },
+  "vault": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+  "index": { "type": "integer", "minimum": 1 },
+  "prev": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+  "from": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+  "to": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+  "toPublicKey": { "type": "string", "pattern": "^[A-Za-z0-9+/]{87}=$" },
+  "membershipIndex": { "type": "integer", "minimum": 1 },
+  "membershipHead": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+  "upTo": { "type": "integer", "minimum": 0 },
+  "epoch": { "type": "integer", "minimum": 1 },
+  "moveId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+  "signer": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+  "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$" }
+ }
+}

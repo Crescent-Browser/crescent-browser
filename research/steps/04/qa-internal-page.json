@@ -1,0 +1,143 @@
+{
+  "executed": 6,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012e8",
+      "diff_counts": {
+        "added": 2,
+        "changed": 0,
+        "removed": 3
+      },
+      "element_count": 39,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000279b"
+      ],
+      "pid": 95739,
+      "returned_element_count": 39,
+      "screenshot_file_path": "<repo>/research/steps/04/qa-internal-page.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002795",
+      "since_status": "diff",
+      "snapshot_id": "s0000279c",
+      "timeout_ms": 1000,
+      "total_element_count": 39,
+      "tree_diff": "since s00002795: 2 added, 0 changed, 3 removed. Use element_tokens s0000279c:N for + and ~ rows and unchanged rows; - ids are from s00002795.\n+ [0] AXWindow \"Settings - On startup - Pinned - Crescent\" [actions=[raise]]\n+ [28] AXRadioButton \"Settings - On startup - Pinned\" [actions=[press]]\n- [0] AXWindow \"Settings - On startup - Crescent\" [actions=[raise]]\n- [29] AXRadioButton \"Settings - On startup\" [actions=[press]]\n- [30] AXButton \"Close\" [actions=[press]]\nreindexed: [28-28] -> [29-29]\nreindexed: [31-39] -> [30-38]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=105 (9 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26175,
+      "window_title": "Settings - On startup"
+    },
+    "summary": "changed since s00002795: 2 added, 0 changed, 3 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [29] AXRadioButton \"Settings - On startup\" at element center (142, 194) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[29] AXRadioButton \"Settings - On startup\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [46] AXMenuItem \"Pin\".",
+      "ok": true,
+      "target": {
+        "element": "[46] AXMenuItem \"Pin\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "Right-clicked [28] AXRadioButton \"Settings - On startup - Pinned\" at element center (142, 159) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[28] AXRadioButton \"Settings - On startup - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 3,
+      "message": "✅ Performed AXPress on [48] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[48] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 4,
+      "message": "✅ Set AXValue on [35] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[35] AXTextField \"Pinned tab emoji\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "index": 5,
+      "message": "✅ Performed AXPress on [37] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[37] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 6
+}

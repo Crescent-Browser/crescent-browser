@@ -1,0 +1,7 @@
+{
+  "pass": true,
+  "matchingComponentLibraries": 518,
+  "chromeLibrarySha256": "ee11c578b73b6aa7486db3c8f44882838223fd53fbff6d1328b0bc9cae05ff8f",
+  "source": "build/qa-step20-final/Crescent Browser.app",
+  "installedBundleId": "org.crescent.browser.qa.next20"
+}

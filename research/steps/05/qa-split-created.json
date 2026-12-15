@@ -1,0 +1,78 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012ed",
+      "element_count": 60,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027e4"
+      ],
+      "pid": 5132,
+      "returned_element_count": 60,
+      "screenshot_file_path": "<repo>/research/steps/05/qa-split.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027e2",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s000027e5",
+      "timeout_ms": 1000,
+      "total_element_count": 60,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Right view - Pinned - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - right view active\" [help=\"Arrange split view - right view active\" actions=[press]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"You\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [10] AXWebArea \"Saved starting page\"\n    - [11] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [12] AXHeading \"Saved starting page\"\n    - [14] AXStaticText = \"Fixture extension active\"\n    - [15] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [17] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [19] AXLink \"Return to original starting page\" [actions=[press]]\n    - [21] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [22] AXStaticText = \"127.0.0.1:56589\"\n  - [23] AXButton \"Close This View\" [actions=[press]]\n    - [24] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [25] AXWebArea \"Companion tab\"\n    - [26] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [27] AXHeading \"Companion tab\"\n    - [29] AXStaticText = \"Fixture extension active\"\n    - [30] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [32] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [34] AXLink \"Return to original starting page\" [actions=[press]]\n    - [36] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [37] AXButton \"Close This View\" [actions=[press]]\n    - [38] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [39] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [40] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [41] AXRadioButton \"Launch notes - Left view - Pinned\" [actions=[press]]\n    - [42] AXRadioButton \"Companion tab - Right view - Pinned\" [actions=[press]]\n    - [43] AXRadioButton \"Settings - On startup\" [actions=[press]]\n    - [44] AXButton \"New tab\" [actions=[press]]\n    - [45] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [46] AXButton [actions=[press]]\n  - [47] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [48] AXButton [actions=[press]]\n  - [49] AXMenu [actions=[cancel]]\n    - [50] AXMenuItem \"New Tab Below\" [id=itemSelected: actions=[cancel,press,pick]]\n    - [51] AXMenuItem \"Arrange Split View\" [actions=[cancel,press,pick]]\n      - [52] AXMenu [actions=[cancel]]\n        - [53] AXMenuItem \"Separate Views\" [id=itemSelected: actions=[cancel,press,pick]]\n        - [54] AXMenuItem \"Close Left View\" [id=itemSelected: actions=[cancel,press,pick]]\n        - [55] AXMenuItem \"Close Right View\" [id=itemSelected: actions=[cancel,press,pick]]\n        - [56] AXMenuItem \"Show Stacked\" [id=itemSelected: actions=[cancel,press,pick]]\n        - [57] AXMenuItem \"Reverse Views\" [id=itemSelected: actions=[cancel,press,pick]]\n    - [58] AXMenuItem \"Add Tabs to New Group\" [id=itemSelected: actions=[cancel,press,pick]]\n    - [59] AXMenuItem \"Move Tabs to New Window\" [id=itemSelected: actions=[cancel,press,pick]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (16 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (16 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26274,
+      "window_title": "Companion tab"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [28] AXStaticText \"\".",
+      "ok": true,
+      "target": {
+        "element": "[28] AXStaticText \"Companion tab 127.0.0.1 11 mins ago Open Tab\" selected",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "Right-clicked [41] AXRadioButton \"Launch notes - Left view - Pinned\" at element center (88, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[41] AXRadioButton \"Launch notes - Left view - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "right_click"
+    }
+  ],
+  "total": 2
+}

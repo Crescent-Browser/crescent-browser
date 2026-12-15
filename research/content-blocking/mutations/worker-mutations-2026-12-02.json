@@ -1,0 +1,383 @@
+{
+ "mutations": 44,
+ "caught": 44,
+ "results": [
+  {
+   "mutation": "the record is believed without looking at what is installed (the bug that was found)",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a new browser start: ads and trackers switched off, then on again",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: ads and trackers switched off, then on again",
+    "the case that was found: the rules changed, the record did not (stopped right after updateDynamicRules), then the switch came back on",
+    "what is installed is compared with what is required, not only counted: a rule swapped for another of the same list is put right"
+   ]
+  },
+  {
+   "mutation": "the fingerprint is only a count (a swapped rule goes unnoticed)",
+   "caught": true,
+   "failingTests": [
+    "what is installed is compared with what is required, not only counted: a rule swapped for another of the same list is put right",
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "the fingerprint ignores which ids",
+   "caught": true,
+   "failingTests": [
+    "what is installed is compared with what is required, not only counted: a rule swapped for another of the same list is put right",
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "a rule outside every range is kept",
+   "caught": true,
+   "failingTests": [
+    "a rule outside every range is not ours to keep, and an off list that is still installed is removed"
+   ]
+  },
+  {
+   "mutation": "an off list that is still installed is left",
+   "caught": true,
+   "failingTests": [
+    "switches: each list follows its switch, ads and trackers together",
+    "interrupted at every call, before it and just after it, then a new browser start: switched off, interrupted, stays off",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: switched off, interrupted, stays off",
+    "a switch change or a new list always has its pass, in the same browser session too"
+   ]
+  },
+  {
+   "mutation": "a list that is not in place is added without removing what is left of it",
+   "caught": true,
+   "failingTests": [
+    "what is installed is compared with what is required, not only counted: a rule swapped for another of the same list is put right",
+    "a new version of the lists with the same ids and the same count replaces the old rules",
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "the record of another version of the lists is believed",
+   "caught": true,
+   "failingTests": [
+    "a new version of the lists with the same ids and the same count replaces the old rules"
+   ]
+  },
+  {
+   "mutation": "the per-site rules are compared by count only",
+   "caught": true,
+   "failingTests": [
+    "a site rule that is not what the list says is replaced"
+   ]
+  },
+  {
+   "mutation": "the per-site rules are never replaced",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off, interrupted",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off, interrupted",
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes"
+   ]
+  },
+  {
+   "mutation": "a pass that changes nothing counts zero left-out regular expressions (the counts are not kept)",
+   "caught": true,
+   "failingTests": [
+    "a new Profile gets every list its switches want, and the regular expression Chromium cannot run is left out and counted",
+    "switches: each list follows its switch, ads and trackers together",
+    "a pass that changes nothing makes no call that changes anything, and keeps what an earlier pass counted",
+    "a pass that ran to its end replaces the error of an earlier one, and a read that failed is run again by the next start"
+   ]
+  },
+  {
+   "mutation": "the record is written before the rules are changed",
+   "caught": true,
+   "failingTests": [
+    "the case that was found: the rules changed, the record did not (stopped right after updateDynamicRules), then the switch came back on"
+   ]
+  },
+  {
+   "mutation": "a repair is not counted",
+   "caught": true,
+   "failingTests": [
+    "a repair is counted, an ordinary switch is not",
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "the whole call is not retried without the rule Chromium names",
+   "caught": true,
+   "failingTests": [
+    "a rule Chromium refuses is left out and counted, the rest of the list goes in, and a later pass keeps the count"
+   ]
+  },
+  {
+   "mutation": "ads and trackers follow different switches",
+   "caught": true,
+   "failingTests": [
+    "switches: each list follows its switch, ads and trackers together",
+    "a switch change or a new list always has its pass, in the same browser session too",
+    "the case that was found: the rules changed, the record did not (stopped right after updateDynamicRules), then the switch came back on",
+    "a rule outside every range is not ours to keep, and an off list that is still installed is removed"
+   ]
+  },
+  {
+   "mutation": "the regular expression Chromium cannot run is installed",
+   "caught": true,
+   "failingTests": [
+    "a new Profile gets every list its switches want, and the regular expression Chromium cannot run is left out and counted",
+    "switches: each list follows its switch, ads and trackers together",
+    "sites: a site turned off is one rule, turned on again it is gone, and the rules of the lists stay",
+    "a pass that changes nothing makes no call that changes anything, and keeps what an earlier pass counted"
+   ]
+  },
+  {
+   "mutation": "the verified flag is not cleared when a pass begins (a stopped pass leaves the word of an earlier one)",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: ads and trackers switched off, then on again",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a broken session storage and an unreadable report, interrupted, then turned back on"
+   ]
+  },
+  {
+   "mutation": "a worker that wakes never reads the rules back",
+   "caught": true,
+   "failingTests": [
+    "a new Profile gets every list its switches want, and the regular expression Chromium cannot run is left out and counted",
+    "a pass that changes nothing makes no call that changes anything, and keeps what an earlier pass counted",
+    "interrupted at every call, before it and just after it, then a new browser start: ads and trackers switched off, then on again",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: ads and trackers switched off, then on again"
+   ]
+  },
+  {
+   "mutation": "a change the last pass did not apply is not looked for on a wake",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: ads and trackers switched off, then on again",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: switched off, interrupted, stays off",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: switched on again, interrupted",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off, interrupted"
+   ]
+  },
+  {
+   "mutation": "a pass that ran to its end does not say so (every wake reads the rules back)",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "a worker that wakes in the same browser session after a pass that ran to its end reads nothing back; the next browser start does",
+    "a change of the sites alone is applied with one call and no read of the installed rules, and is acknowledged with the state it applied"
+   ]
+  },
+  {
+   "mutation": "the switches the last pass applied are not compared (only the sites)",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: ads and trackers switched off, then on again",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: switched off, interrupted, stays off",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: switched on again, interrupted"
+   ]
+  },
+  {
+   "mutation": "a change of the sites is never applied alone (the full read-back for every change, as before)",
+   "caught": true,
+   "failingTests": [
+    "a change of the sites alone is applied with one call and no read of the installed rules, and is acknowledged with the state it applied",
+    "turning blocking back on for a site: its exception is gone before the acknowledgment, even while the read of the installed rules is held"
+   ]
+  },
+  {
+   "mutation": "the acknowledgment is written before the rules are changed",
+   "caught": true,
+   "failingTests": [
+    "a change of the sites alone is applied with one call and no read of the installed rules, and is acknowledged with the state it applied",
+    "turning blocking back on for a site: its exception is gone before the acknowledgment, even while the read of the installed rules is held",
+    "a change reversed while the first is still pending converges, and acknowledgments never name a state the rules do not match",
+    "a change that could not be applied is not acknowledged and says what failed (counts and a line, nothing else)"
+   ]
+  },
+  {
+   "mutation": "the acknowledgment names an older state",
+   "caught": true,
+   "failingTests": [
+    "a change of the sites alone is applied with one call and no read of the installed rules, and is acknowledged with the state it applied",
+    "turning blocking back on for a site: its exception is gone before the acknowledgment, even while the read of the installed rules is held",
+    "when the rules must be read first (a pass that vouches is missing), the acknowledgment still comes only after the rules changed",
+    "a change reversed while the first is still pending converges, and acknowledgments never name a state the rules do not match"
+   ]
+  },
+  {
+   "mutation": "a change of a switch is applied as if only the sites changed",
+   "caught": true,
+   "failingTests": [
+    "switches: each list follows its switch, ads and trackers together",
+    "a switch change or a new list always has its pass, in the same browser session too",
+    "the case that was found: the rules changed, the record did not (stopped right after updateDynamicRules), then the switch came back on",
+    "a failed pass is remembered by the worker that ran it, even if the mark cannot be written anywhere"
+   ]
+  },
+  {
+   "mutation": "a change is applied alone although no pass vouches for the rules",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on"
+   ]
+  },
+  {
+   "mutation": "the same sites are replaced all the same (a call for a write that changed nothing)",
+   "caught": true,
+   "failingTests": [
+    "a pass that changes nothing makes no call that changes anything, and keeps what an earlier pass counted"
+   ]
+  },
+  {
+   "mutation": "a change reversed while the first is pending is forgotten",
+   "caught": true,
+   "failingTests": [
+    "a change reversed while the first is still pending converges, and acknowledgments never name a state the rules do not match"
+   ]
+  },
+  {
+   "mutation": "the fingerprint covers ids only",
+   "caught": true,
+   "failingTests": [
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "the fingerprint ignores the action of a rule",
+   "caught": true,
+   "failingTests": [
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "the fingerprint ignores the condition of a rule",
+   "caught": true,
+   "failingTests": [
+    "a block replaced by an allow under the same rule id is put right at the next start (the fingerprint covers what a rule does, not only its id)"
+   ]
+  },
+  {
+   "mutation": "an error of an earlier pass stays in the counts",
+   "caught": true,
+   "failingTests": [
+    "switches: each list follows its switch, ads and trackers together",
+    "a repair is counted, an ordinary switch is not",
+    "a change that could not be applied is not acknowledged and says what failed (counts and a line, nothing else)",
+    "a pass that ran to its end replaces the error of an earlier one, and a read that failed is run again by the next start"
+   ]
+  },
+  {
+   "mutation": "a flag that cannot be cleared is not logged",
+   "caught": true,
+   "failingTests": [
+    "a verification flag that cannot be cleared is logged, and the pass does not vouch",
+    "a flag that cannot be cleared (the session storage failing) does not leave an earlier pass's word standing: the sites-only pass marks itself unverified, and the next wake reads the rules back"
+   ]
+  },
+  {
+   "mutation": "the sites-only pass does not clear the flag before it changes the rules",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on",
+    "the sites-only pass clears the flag before it changes the rules and sets it only after the record and the acknowledgment",
+    "a flag that cannot be cleared (the session storage failing) does not leave an earlier pass's word standing: the sites-only pass marks itself unverified, and the next wake reads the rules back"
+   ]
+  },
+  {
+   "mutation": "the sites-only pass sets the flag again before the record is written",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, then turned back on before a worker wakes",
+    "the sites-only pass clears the flag before it changes the rules and sets it only after the record and the acknowledgment"
+   ]
+  },
+  {
+   "mutation": "the unverified mark of the report is not read by the check of the flag",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a broken session storage and an unreadable report, interrupted, then turned back on",
+    "a flag that cannot be cleared (the session storage failing) does not leave an earlier pass's word standing: the sites-only pass marks itself unverified, and the next wake reads the rules back"
+   ]
+  },
+  {
+   "mutation": "a worker that could not clear the flag still believes it",
+   "caught": true,
+   "failingTests": [
+    "a worker that could not clear the flag remembers it even if the mark in the report is rewritten",
+    "a failed pass is remembered by the worker that ran it, even if the mark cannot be written anywhere",
+    "a worker whose pass failed remembers it even if the mark in the report is rewritten"
+   ]
+  },
+  {
+   "mutation": "a pass that cannot clear the flag does not say it is unverified",
+   "caught": true,
+   "failingTests": [
+    "a flag that cannot be cleared (the session storage failing) does not leave an earlier pass's word standing: the sites-only pass marks itself unverified, and the next wake reads the rules back"
+   ]
+  },
+  {
+   "mutation": "a flag that cannot be cleared still vouches (the pass does not say so, the worker forgets)",
+   "caught": true,
+   "failingTests": [
+    "a worker that could not clear the flag remembers it even if the mark in the report is rewritten"
+   ]
+  },
+  {
+   "mutation": "the mark of an unverified pass is never written to the report",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a session storage that cannot be written, interrupted, then turned back on",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a broken session storage and an unreadable report, interrupted, then turned back on",
+    "a change that could not be applied is not acknowledged and says what failed (counts and a line, nothing else)",
+    "a pass that ran to its end replaces the error of an earlier one, and a read that failed is run again by the next start"
+   ]
+  },
+  {
+   "mutation": "a change that failed is acknowledged all the same",
+   "caught": true,
+   "failingTests": [
+    "a change that could not be applied is not acknowledged and says what failed (counts and a line, nothing else)"
+   ]
+  },
+  {
+   "mutation": "a failed pass leaves an error report without the unverified mark",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a broken session storage and an unreadable report, interrupted, then turned back on",
+    "a pass that fails, with the flag and the record unwritable and the report unreadable, leaves \"unverified\" next to its error, and a restarted worker does not believe the flag",
+    "a worker whose pass failed remembers it even if the mark in the report is rewritten"
+   ]
+  },
+  {
+   "mutation": "a failed pass is not remembered by the worker that ran it",
+   "caught": true,
+   "failingTests": [
+    "a worker whose pass failed remembers it even if the mark in the report is rewritten"
+   ]
+  },
+  {
+   "mutation": "a pass that finds its rules installed does not rewrite the record (the recovery vouches with a stale record)",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a new browser start: a site turned off (applied alone), interrupted, a worker recovers, then it is turned back on",
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone), interrupted, a worker recovers, then it is turned back on"
+   ]
+  },
+  {
+   "mutation": "the mark is not written when the report cannot be read",
+   "caught": true,
+   "failingTests": [
+    "interrupted at every call, before it and just after it, then a wake in the same browser session: a site turned off (applied alone) with a broken session storage and an unreadable report, interrupted, then turned back on",
+    "a pass that fails, with the flag and the record unwritable and the report unreadable, leaves \"unverified\" next to its error, and a restarted worker does not believe the flag"
+   ]
+  }
+ ]
+}

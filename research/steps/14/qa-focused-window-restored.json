@@ -1,0 +1,198 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26908 of pid 12501",
+      "line": 1,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "✅ Performed AXPress on [33] AXButton \"\".",
+      "line": 1,
+      "ms": 1434,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 3,
+      "detail": "Found 1 window(s).",
+      "line": 2,
+      "ms": 3,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 4,
+      "detail": "window 26911 of pid 12501",
+      "line": 5,
+      "ms": 7,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 5,
+      "detail": "window 26911 of pid 12501",
+      "line": 5,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=26911 pid=12501 size=1200x1006 elements=187 snapshot_id=s00002987",
+      "line": null,
+      "ms": 254,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "cmd+shift+t is the key equivalent of File > Reopen Closed Tab. Key events do not reach a background app's menus, so no k…",
+      "line": 5,
+      "ms": 411,
+      "ok": true,
+      "op": "hotkey"
+    },
+    {
+      "call": 8,
+      "detail": "Found 1 window(s).",
+      "line": 8,
+      "ms": 137,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 9,
+      "detail": "Found 2 window(s).",
+      "line": 8,
+      "ms": 8,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 10,
+      "detail": "window 26931 of pid 12501",
+      "line": 12,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 11,
+      "detail": "{\"observed\":\"[29] AXButton \\\"Unfocus\\\"\",\"ok\":true,\"waited_ms\":164}",
+      "line": 12,
+      "ms": 164,
+      "ok": true,
+      "op": "wait_for"
+    },
+    {
+      "call": 12,
+      "detail": "window 26931 of pid 12501",
+      "line": 13,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 13,
+      "detail": "window_id=26931 pid=12501 size=1200x1006 elements=317 snapshot_id=s00002989",
+      "line": null,
+      "ms": 220,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 14,
+      "detail": "window 26931 of pid 12501",
+      "line": 13,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 15,
+      "detail": "window_id=26931 pid=12501 size=1200x1006 elements=317 snapshot_id=s0000298a",
+      "line": null,
+      "ms": 173,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 15,
+  "elapsed_ms": 2935,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "focused": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000137f",
+      "element_count": 317,
+      "elements_complete": false,
+      "filtered_element_count": 3,
+      "invalidated_snapshot_ids": [
+        "s00002988"
+      ],
+      "pid": 12501,
+      "returned_element_count": 3,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s00002989",
+      "text": "window_id=26931 pid=12501 size=1200x1006 elements=317 snapshot_id=s00002989\nelement_token for row [N] = s00002989:N (row [12] is \"s00002989:12\")\n\n- [0] AXWindow \"Companion tab - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n  - [12] AXWebArea \"Companion tab\"\n    - [27] AXButton \"Unfocus\" [actions=[press]]\n\nInvalidated snapshots s00002988: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 317,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n  - [12] AXWebArea \"Companion tab\"\n    - [27] AXButton \"Unfocus\" [actions=[press]]\n",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 26931,
+      "window_title": "Companion tab"
+    },
+    "restoredWindow": 26931,
+    "space": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001380",
+      "element_count": 317,
+      "elements_complete": false,
+      "filtered_element_count": 2,
+      "invalidated_snapshot_ids": [
+        "s00002989"
+      ],
+      "pid": 12501,
+      "returned_element_count": 2,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 1200,
+      "snapshot_id": "s0000298a",
+      "text": "window_id=26931 pid=12501 size=1200x1006 elements=317 snapshot_id=s0000298a\nelement_token for row [N] = s0000298a:N (row [5] is \"s0000298a:5\")\n\n- [0] AXWindow \"Companion tab - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n    - [5] AXButton \"Spaces: Home\" [actions=[press]]\n\nInvalidated snapshots s00002989: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 317,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Part of unnamed group - Crescent - Your Chromium\" [actions=[raise]]\n    - [5] AXButton \"Spaces: Home\" [actions=[press]]\n",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 1200,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 26931,
+      "window_title": "Companion tab"
+    }
+  }
+}

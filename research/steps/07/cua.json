@@ -1,0 +1,30 @@
+{
+  "pass": true,
+  "date": "2026-11-10T21:50:20.711758+00:00",
+  "pid": 42379,
+  "windowId": 26473,
+  "checks": [
+    "Toolbar hide removes sidebar controls and reclaims page width.",
+    "Caption controls remain fully visible in the hidden state.",
+    "Native Cmd+S menu equivalent restores both pin rows.",
+    "Hide/show preserves compact and expanded sidebar states.",
+    "Extension telemetry retains identical tab IDs, URLs, active, pinned, discarded and split states.",
+    "Fixture extension remains active and current URL unchanged."
+  ],
+  "limits": [
+    "Native macOS synthetic Profile and mock keychain only; Windows/Linux and PWA runtime remain unverified.",
+    "Cmd+S ran its native menu key equivalent in the background; physical HID delivery is not certified.",
+    "Fullscreen transition runtime remains unverified; reviewed orientation-based parenting fix is included.",
+    "Sidebar visibility is local to the current window and does not persist across restart."
+  ],
+  "receipts": [
+    "qa-shown.json",
+    "qa-hide.json",
+    "qa-shortcut.json",
+    "qa-compact-roundtrip.json",
+    "qa-expanded.json",
+    "qa-quit.json",
+    "tabs-before.json",
+    "tabs-after.json"
+  ]
+}

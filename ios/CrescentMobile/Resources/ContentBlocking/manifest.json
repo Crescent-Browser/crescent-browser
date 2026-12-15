@@ -1,0 +1,79 @@
+{
+  "converterVersion": "2",
+  "credit": "The EasyList authors (https://easylist.to/)",
+  "licence": "CC-BY-SA-4.0",
+  "lists": [
+    {
+      "bytes": 7020364,
+      "dropped": {
+        "bad-domain": 205,
+        "option-csp": 4,
+        "option-popup": 2753,
+        "option-rewrite": 7,
+        "page-exception-with-other-options": 3,
+        "ping-only": 1,
+        "procedural-or-unsafe-selector": 1046,
+        "regex-unsupported": 17,
+        "too-broad": 2
+      },
+      "name": "ads",
+      "rules": 57002,
+      "sha256": "cd62ff855975e08301f19397967bf27d65cf2d6641b4b21bff9d82fa3e67c586",
+      "source": "https://easylist.to/easylist/easylist.txt",
+      "sourceLastModified": "28 Nov 2026 04:50 UTC",
+      "sourceLines": 79421,
+      "sourceSha256": "3de6bbdd38fffc902cd8a2cf06cc95fab41adfee3109ebc1b12fe607fc19ef66",
+      "sourceVersion": "202611280450",
+      "title": "EasyList"
+    },
+    {
+      "bytes": 6160252,
+      "dropped": {
+        "bad-domain-option": 1,
+        "badfilter": 1,
+        "badfiltered": 1,
+        "html-filter": 1,
+        "option-csp": 2,
+        "option-method": 1,
+        "option-redirect": 29,
+        "option-redirect-rule": 1,
+        "option-rewrite": 1,
+        "ping-only": 56,
+        "procedural-or-unsafe-selector": 4,
+        "regex-unsupported": 7,
+        "scriptlet": 36,
+        "too-broad": 1,
+        "~document": 1
+      },
+      "name": "trackers",
+      "rules": 56757,
+      "sha256": "34e53b6265c37a395b9a4aa00f6ddb7faf9013a23d0efec6325b89b032525ab3",
+      "source": "https://easylist.to/easylist/easyprivacy.txt",
+      "sourceLastModified": "28 Nov 2026 05:03 UTC",
+      "sourceLines": 57670,
+      "sourceSha256": "c2c73939a7cef670223ffc9f15ea7e7519c8ad94ec4403f983c2d0022d90cf2b",
+      "sourceVersion": "202611280503",
+      "title": "EasyPrivacy"
+    },
+    {
+      "bytes": 1760273,
+      "commit": "a232f8f4baf1abdccb38de17702ad831d86d95ac",
+      "dropped": {
+        "bad-domain": 31,
+        "bad-domain-option": 4,
+        "css-injection": 1,
+        "procedural-or-unsafe-selector": 122
+      },
+      "name": "cookie-banners",
+      "rules": 9417,
+      "sha256": "401dc1bc6a9fdee0328fa3648cc4f2c2ec85377c7654e1fcb322cc117376949e",
+      "source": "https://github.com/easylist/easylist/blob/a232f8f4baf1abdccb38de17702ad831d86d95ac/easylist-cookie.template",
+      "sourceLastModified": "pinned at a232f8f4baf1",
+      "sourceLines": 26242,
+      "sourceSha256": "db65cfd6dde7cb9d13b0e9eb2d4630bdc720feb5d96cc40a5ff124eabd089119",
+      "title": "EasyList Cookie List"
+    }
+  ],
+  "totalBytes": 14940889,
+  "totalRules": 123176
+}

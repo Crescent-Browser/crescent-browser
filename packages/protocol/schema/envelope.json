@@ -1,0 +1,67 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/envelope.json",
+ "title": "Envelope v2: one sealed command",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "v",
+  "vault",
+  "device",
+  "deviceSeq",
+  "commandId",
+  "keyEpoch",
+  "baseSeq",
+  "minReaderVersion",
+  "nonce",
+  "ciphertext",
+  "signature"
+ ],
+ "properties": {
+  "v": {
+   "const": 2
+  },
+  "vault": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{22}$"
+  },
+  "device": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{22}$"
+  },
+  "deviceSeq": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "commandId": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{1,128}$"
+  },
+  "keyEpoch": {
+   "type": "integer",
+   "minimum": 1
+  },
+  "baseSeq": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "minReaderVersion": {
+   "type": "integer",
+   "minimum": 2
+  },
+  "nonce": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{16}$"
+  },
+  "ciphertext": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+   "minLength": 24,
+   "maxLength": 174784
+  },
+  "signature": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9+/]{86}==$"
+  }
+ }
+}

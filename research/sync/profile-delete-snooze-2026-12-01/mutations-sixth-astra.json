@@ -1,0 +1,168 @@
+[
+ {
+  "rule": "R: a file is garbage whatever consumes it",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the first move stopping leaves the file: the other move still plans it"
+ },
+ {
+  "rule": "R: the unlink does not look at the index",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the creator rolling back finds the list entry (and, as a restart would not, needs no pin in sight): the file stays"
+ },
+ {
+  "rule": "R: the unlink does not look at what the viewer asked for since it was posted",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a request that came after the unlink was posted keeps the file"
+ },
+ {
+  "rule": "R: an index that cannot be read counts as not listing the file",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL (and the unlink leaves a file it cannot judge)"
+ },
+ {
+  "rule": "R: the addresses of pins and windows name no snapshot",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a pin that shows it is a consumer, with or without its live page"
+ },
+ {
+  "rule": "R: another entry plans the file whatever Profile it is for",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an entry that plans the same id for another Profile does not keep this Profile's copy"
+ },
+ {
+  "rule": "R: the entry itself keeps its own file",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL and the second stopping too leaves no consumer: the file is removed"
+ },
+ {
+  "rule": "R: the plan names a file already in the receiving folder",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the plan names the file the carry may make: in the old folder and not in the new one (not the one already there, not the one with no file)"
+ },
+ {
+  "rule": "R: a move that is final enters no file in the receiving Profile's list",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the old Profile's own entry goes with the file that has one"
+ },
+ {
+  "rule": "R: the start's sweep takes files out on an index that cannot be read",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an index that cannot be read takes nothing out, and says nothing of any file"
+ },
+ {
+  "rule": "8: a move taken back closes every tab of the Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of the Space the move added are the ones whose identity it carried: a pin the person made meanwhile is not"
+ },
+ {
+  "rule": "8: a move taken back forgets every kept pin of the Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL nor is a kept pin the person made in the Space while the move waited forgotten"
+ },
+ {
+  "rule": "9: the dead list drops its oldest after 64",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL no id is ever dropped: after 200 rollbacks the oldest Space is still dead (a tab restored from it is still closed)"
+ },
+ {
+  "rule": "10: the journal's list may hold what is not text",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an element that is not text, or a list that is not one, is an error: the entry is not found"
+ },
+ {
+  "rule": "10: a \"snapshots\" that is not a list is taken as an empty one",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an entry with no snapshots is not an entry whose \"snapshots\" is a number or text: a list that is not one is not an empty list",
+  "note": "caught once a test had an entry with an empty list against a \"snapshots\" that is a number or text (the first run did not exercise it)"
+ }
+]

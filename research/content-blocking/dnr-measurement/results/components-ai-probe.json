@@ -1,0 +1,334 @@
+{
+ "off": {
+  "features": [
+   "SubresourceFilter",
+   "OptimizationHints",
+   "OmniboxOnDeviceHeadProviderIncognito",
+   "OmniboxOnDeviceHeadProviderNonIncognito",
+   "PermissionOnDeviceGeolocationPredictions",
+   "PermissionOnDeviceNotificationPredictions",
+   "ScreenAIOCREnabled",
+   "OnDeviceWebSpeech"
+  ],
+  "blink": [
+   "AIPromptAPI",
+   "AIPromptAPIMultimodalInput",
+   "AISummarizationAPI",
+   "AIWriterAPI",
+   "AIRewriterAPI",
+   "AIProofreadingAPI",
+   "AIEmbeddingsAPI",
+   "TranslationAPI",
+   "LanguageDetectionAPI",
+   "InstallOnDeviceSpeechRecognition",
+   "OnDeviceWebSpeechAvailable"
+  ]
+ },
+ "variants": [
+  {
+   "name": "as-built",
+   "switches": [],
+   "componentsAtStart": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "OnDeviceHeadSuggest",
+    "Optimization Guide Geolocation Permission Predictions",
+    "Optimization Guide On DeviceModels Manifest",
+    "Optimization Hints",
+    "Origin Trials",
+    "PKI Metadata",
+    "Safety Tips",
+    "Subresource Filter Rules",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "secureContext": true,
+   "apis": {
+    "LanguageModel": {
+     "exposed": true,
+     "availability": "unavailable",
+     "create": "NotSupportedError: The feature flag gating model execution was disabled."
+    },
+    "Summarizer": {
+     "exposed": true,
+     "availability": "unavailable",
+     "create": "NotSupportedError: The feature flag gating model execution was disabled."
+    },
+    "Writer": {
+     "exposed": false
+    },
+    "Rewriter": {
+     "exposed": false
+    },
+    "Proofreader": {
+     "exposed": false
+    },
+    "Translator": {
+     "exposed": true,
+     "availability": "downloadable",
+     "create": "still waiting after 15 s"
+    },
+    "LanguageDetector": {
+     "exposed": true,
+     "availability": "downloadable",
+     "create": "still waiting after 15 s"
+    }
+   },
+   "speech": {
+    "exposed": true,
+    "available": true,
+    "install": true,
+    "availability": "downloadable",
+    "installAnswer": "resolved false"
+   },
+   "componentsAfterPage": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Chrome TranslateKit",
+    "Chrome TranslateKit en-es",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "OnDeviceHeadSuggest",
+    "Optimization Guide Geolocation Permission Predictions",
+    "Optimization Guide On DeviceModels Manifest",
+    "Optimization Hints",
+    "Origin Trials",
+    "PKI Metadata",
+    "SODA Library",
+    "SODA en-US Models",
+    "Safety Tips",
+    "Subresource Filter Rules",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "registeredByPage": [
+    "Chrome TranslateKit",
+    "Chrome TranslateKit en-es",
+    "SODA Library",
+    "SODA en-US Models"
+   ],
+   "componentsAfterPdf": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Chrome TranslateKit",
+    "Chrome TranslateKit en-es",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "OnDeviceHeadSuggest",
+    "Optimization Guide Geolocation Permission Predictions",
+    "Optimization Guide On DeviceModels Manifest",
+    "Optimization Hints",
+    "Origin Trials",
+    "PKI Metadata",
+    "SODA Library",
+    "SODA en-US Models",
+    "Safety Tips",
+    "ScreenAI Library",
+    "Subresource Filter Rules",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "registeredByPdf": [
+    "ScreenAI Library"
+   ],
+   "onDeviceState": {
+    "embedding_api_model_download_eligible": false,
+    "last_version": "160.0.8171.0",
+    "model_crash_count": 0
+   },
+   "netlogOutside": [],
+   "updateChecks": [
+    {
+     "apps": [
+      "ceofaddefefcbblgcgnibnonglccbfja"
+     ],
+     "onDemand": [
+      "ceofaddefefcbblgcgnibnonglccbfja"
+     ]
+    },
+    {
+     "apps": [
+      "ceofaddefefcbblgcgnibnonglccbfja",
+      "kpfeefaldebcckpkaeelpiecbjfpbmle",
+      "obedbbhbpmojnkanicioggnmelmoomoc",
+      "ninodabcejpeglfjbkhdplaoglpcbffj",
+      "lmelglejhemejginpboagddgdfbepgmp",
+      "kiabhabjdbkjdpjbpigfodbdjmbglcoo",
+      "giekcmmlnklenlaomppkphknjmnnpneh",
+      "gcmjkmgdlgnkkcocmoeiminaijmmjnii",
+      "hfnkpimlhhgieaddgfemjhofmfblmnib",
+      "ggkkehgbnfjpeggfpleeakpidbkibbmn",
+      "efniojlnjndmcbiieegkicadnoecjjef",
+      "laoigpblnllgcgjnjnllmfolckpjlhki",
+      "ojhpjlocmbogdgmfpkhlaaeamibhnphh",
+      "llkgjffcdpffmhiakmfcdcblohccpfmo",
+      "khaoiebndkojlmppeemjhbpbandiljpe",
+      "jflookgnkcckhobaglndicnbbgbonegd",
+      "bjbcblmdcnggnibecjikpoljcgkbgphl",
+      "hajigopbbjhghbfimgkfmpenfkclmohk",
+      "pficcddpglkpaaihklmahepgjmefdnom"
+     ],
+     "onDemand": []
+    },
+    {
+     "apps": [
+      "lbimbicckdokpoicboneldipejkhjgdg"
+     ],
+     "onDemand": [
+      "lbimbicckdokpoicboneldipejkhjgdg"
+     ]
+    },
+    {
+     "apps": [
+      "gdlnbajieokkmdlodloaihlkadfnhngo"
+     ],
+     "onDemand": [
+      "gdlnbajieokkmdlodloaihlkadfnhngo"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "proposed-switches",
+   "switches": [
+    "--disable-blink-features=AIPromptAPI,AIPromptAPIMultimodalInput,AISummarizationAPI,AIWriterAPI,AIRewriterAPI,AIProofreadingAPI,AIEmbeddingsAPI,TranslationAPI,LanguageDetectionAPI,InstallOnDeviceSpeechRecognition,OnDeviceWebSpeechAvailable",
+    "--disable-features+=SubresourceFilter,OptimizationHints,OmniboxOnDeviceHeadProviderIncognito,OmniboxOnDeviceHeadProviderNonIncognito,PermissionOnDeviceGeolocationPredictions,PermissionOnDeviceNotificationPredictions,ScreenAIOCREnabled,OnDeviceWebSpeech"
+   ],
+   "componentsAtStart": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "Optimization Guide On DeviceModels Manifest",
+    "Origin Trials",
+    "PKI Metadata",
+    "Safety Tips",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "secureContext": true,
+   "apis": {
+    "LanguageModel": {
+     "exposed": false
+    },
+    "Summarizer": {
+     "exposed": false
+    },
+    "Writer": {
+     "exposed": false
+    },
+    "Rewriter": {
+     "exposed": false
+    },
+    "Proofreader": {
+     "exposed": false
+    },
+    "Translator": {
+     "exposed": false
+    },
+    "LanguageDetector": {
+     "exposed": false
+    }
+   },
+   "speech": {
+    "exposed": true,
+    "available": false,
+    "install": false
+   },
+   "componentsAfterPage": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "Optimization Guide On DeviceModels Manifest",
+    "Origin Trials",
+    "PKI Metadata",
+    "Safety Tips",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "registeredByPage": [],
+   "componentsAfterPdf": [
+    "Actor Safety Lists",
+    "Amount Extraction Heuristic Regexes",
+    "CRLSet",
+    "Captcha Providers",
+    "Certificate Error Assistant",
+    "Crowd Deny",
+    "File Type Policies",
+    "MEI Preload",
+    "Optimization Guide On DeviceModels Manifest",
+    "Origin Trials",
+    "PKI Metadata",
+    "Safety Tips",
+    "Trust Token Key Commitments",
+    "WASM TTS Engine",
+    "Zxcvbn Data Dictionaries"
+   ],
+   "registeredByPdf": [],
+   "onDeviceState": {
+    "embedding_api_model_download_eligible": false,
+    "last_version": "160.0.8171.0",
+    "model_crash_count": 0
+   },
+   "netlogOutside": [],
+   "updateChecks": [
+    {
+     "apps": [
+      "ceofaddefefcbblgcgnibnonglccbfja"
+     ],
+     "onDemand": [
+      "ceofaddefefcbblgcgnibnonglccbfja"
+     ]
+    },
+    {
+     "apps": [
+      "ceofaddefefcbblgcgnibnonglccbfja",
+      "kiabhabjdbkjdpjbpigfodbdjmbglcoo",
+      "ninodabcejpeglfjbkhdplaoglpcbffj",
+      "khaoiebndkojlmppeemjhbpbandiljpe",
+      "giekcmmlnklenlaomppkphknjmnnpneh",
+      "hfnkpimlhhgieaddgfemjhofmfblmnib",
+      "ggkkehgbnfjpeggfpleeakpidbkibbmn",
+      "llkgjffcdpffmhiakmfcdcblohccpfmo",
+      "efniojlnjndmcbiieegkicadnoecjjef",
+      "laoigpblnllgcgjnjnllmfolckpjlhki",
+      "jflookgnkcckhobaglndicnbbgbonegd",
+      "ojhpjlocmbogdgmfpkhlaaeamibhnphh",
+      "hajigopbbjhghbfimgkfmpenfkclmohk",
+      "bjbcblmdcnggnibecjikpoljcgkbgphl",
+      "pficcddpglkpaaihklmahepgjmefdnom"
+     ],
+     "onDemand": []
+    }
+   ]
+  }
+ ]
+}

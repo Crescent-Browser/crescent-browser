@@ -1,0 +1,116 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 2 window(s).",
+      "line": 1,
+      "ms": 42,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 2,
+      "detail": "window 27106 of pid 38063",
+      "line": 4,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window 27106 of pid 38063",
+      "line": 5,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 4,
+      "detail": "window_id=27106 pid=38063 size=1200x1006 elements=174 snapshot_id=s00002a00",
+      "line": null,
+      "ms": 324,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 5,
+      "detail": "window 27106 of pid 38063",
+      "line": 6,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=27106 pid=38063 size=1200x1006 elements=174 snapshot_id=s00002a01",
+      "line": null,
+      "ms": 152,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "window 27109 of pid 38063",
+      "line": 4,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 8,
+      "detail": "window 27109 of pid 38063",
+      "line": 5,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=27109 pid=38063 size=1200x1006 elements=181 snapshot_id=s00002a02",
+      "line": null,
+      "ms": 169,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 10,
+      "detail": "window 27109 of pid 38063",
+      "line": 6,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 11,
+      "detail": "window_id=27109 pid=38063 size=1200x1006 elements=181 snapshot_id=s00002a03",
+      "line": null,
+      "ms": 151,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 11,
+  "elapsed_ms": 858,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "pass": true,
+    "windows": [
+      {
+        "header": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [2] AXButton \"Spaces: Renamed QA 🚀\" [actions=[press]]\n",
+        "tabs": "- [0] AXWindow \"New saved page - Pinned - Crescent - Your Chromium\" [actions=[raise]]\n    - [12] AXRadioButton \"Voyager QA - Pinned\" [actions=[press]]\n",
+        "title": "New saved page",
+        "window": 27106
+      },
+      {
+        "header": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [3] AXButton \"Spaces: Home\" [actions=[press]]\n",
+        "tabs": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n  - [10] AXButton \"Close This View\" [actions=[press]]\n    - [11] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [12] AXButton \"Close This View\" [actions=[press]]\n    - [16] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n    - [18] AXRadioButton \"New Tab - Right view\" [actions=[press]]",
+        "title": "Companion tab",
+        "window": 27109
+      }
+    ]
+  }
+}

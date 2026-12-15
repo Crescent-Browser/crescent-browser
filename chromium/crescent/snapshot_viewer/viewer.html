@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+<!-- chrome://crescent-snapshot-viewer/<id>: the snapshot bar, and the saved copy below it in a frame from chrome-untrusted://crescent-snapshot/
+     (no script, no network). docs/page-snapshots.md section 5. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Snapshot</title>
+<link rel="icon" href="snapshot.svg">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header id="bar" role="banner">
+  <img class="mark" src="snapshot.svg" alt="">
+  <p id="what"><strong>Snapshot</strong><span id="where"></span></p>
+  <button id="live" type="button">Open Live Page</button>
+</header>
+<main id="main">
+  <section id="message" hidden>
+    <img class="mark big" src="snapshot.svg" alt="">
+    <h1 id="message-title"></h1>
+    <p id="message-text"></p>
+    <button id="message-live" type="button">Open Live Page</button>
+  </section>
+</main>
+<script src="viewer.js"></script>
+</body>
+</html>

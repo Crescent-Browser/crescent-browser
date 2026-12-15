@@ -1,0 +1,55 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 0,
+        "changed": 1,
+        "removed": 0
+      },
+      "element_count": 41,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002906"
+      ],
+      "pid": 93176,
+      "returned_element_count": 41,
+      "since": "s00002905",
+      "since_status": "diff",
+      "snapshot_id": "s00002907",
+      "timeout_ms": 1000,
+      "total_element_count": 41,
+      "tree_diff": "since s00002905: 0 added, 1 changed, 0 removed. Use element_tokens s00002907:N for + and ~ rows and unchanged rows; - ids are from s00002905.\n~ [19] AXTextArea = \"Ask Google\" [actions=[press]]",
+      "tree_format": "markdown",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (12 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26731,
+      "window_title": "New Tab"
+    },
+    "summary": "changed since s00002905: 0 added, 1 changed, 0 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [40] AXButton \"Close\".",
+      "ok": true,
+      "target": {
+        "element": "[40] AXButton \"Close\"",
+        "window": {
+          "app": null,
+          "pid": 93176,
+          "title": null,
+          "window_id": 26731
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

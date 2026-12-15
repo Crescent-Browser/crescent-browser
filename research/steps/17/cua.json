@@ -1,0 +1,17 @@
+{
+  "pass": true,
+  "date": "2026-11-11T03:30:55.956215+00:00",
+  "librarySha256": "4afab43d892588975e67e0670826dc101412cef4e6da3efa534d6f388be050e3",
+  "checks": [
+    "Native three-level folder hierarchy: Research / Launch Notes / Reference",
+    "Detach Launch Notes to top level and re-nest; child folder and customized pin stay attached",
+    "Current-Space folder filtering retained; Home control window has separate folder",
+    "Final signed QA app relaunch restores nested layout and assigned pin; source/installed library hashes agree"
+  ],
+  "limits": [
+    "Synthetic macOS QA only; Windows/Linux and physical HID untested",
+    "Cross-window stale modal stress unverified because background popup disappeared; current-graph policy regression passes",
+    "Background native popups intermittently dismissed or refused ownership; successful fresh-state retries recorded",
+    "Folders retain Part16 limitations for split assignment, drag/drop and multiselection; full Arc parity unclaimed"
+  ]
+}

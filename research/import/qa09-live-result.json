@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "qaBundle": "org.crescent.browser.qa.import09",
+  "fullRequestedMilestoneComplete": false,
+  "checks": [
+    {
+      "name": "Dia source preview and publication into two isolated Profiles with temporary sign-in Profiles excluded",
+      "pass": true
+    },
+    {
+      "name": "Four-Profile review list keeps the Import button within the dialog bounds",
+      "pass": true
+    },
+    {
+      "name": "Dia-created bookmark folder and child URL written through native BookmarkModel",
+      "pass": true
+    },
+    {
+      "name": "All 14 Dia intake source file hashes unchanged",
+      "pass": true
+    },
+    {
+      "name": "Live bookmark manager opens the Dia-created folder and shows its child title and exact test URL",
+      "pass": true
+    },
+    {
+      "name": "Zen actual disposable session preview and isolated Profile publication",
+      "pass": true
+    },
+    {
+      "name": "Arc source publication through isolated parser creates populated and empty Profiles",
+      "pass": true
+    },
+    {
+      "name": "Arc saved split graph retains both source pane relationships through orderly shutdown",
+      "pass": true
+    },
+    {
+      "name": "After process restart, saved Arc split opens again as native two-page split with source right-pane focus",
+      "pass": true
+    },
+    {
+      "name": "Native Tab menu exposes duplicate pane occurrences in the old non-session startup path",
+      "pass": true,
+      "meaning": "Negative regression observation, not successful deduplication."
+    }
+  ],
+  "status": "Bounded native tests completed; duplicate pin identity regression recorded for QA10 retest",
+  "regressionFoundLater": {
+    "symptom": "Two native Tab-menu entries per split pane after default (non-session) startup plus Open split",
+    "cause": "PinnedTabCodec and StartupTab restored labels/folders but omitted Crescent logical tab identity",
+    "fix": "Serialize and restore the validated logical identity before pin observers run",
+    "retest": "QA10 pending"
+  }
+}

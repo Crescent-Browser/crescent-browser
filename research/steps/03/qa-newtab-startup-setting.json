@@ -1,0 +1,107 @@
+{
+  "executed": 4,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002739"
+      ],
+      "pid": 81166,
+      "returned_element_count": 46,
+      "since": "s00002733",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s0000273a",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n      - AXButton \"Forward\"\n      - [3] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"You\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [10] AXWebArea \"Saved starting page\"\n    - [11] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [12] AXHeading \"Saved starting page\"\n    - [14] AXStaticText = \"Fixture extension active\"\n    - [15] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [17] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [19] AXLink \"Return to original starting page\" [actions=[press]]\n    - [21] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [22] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [23] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [24] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [25] AXRadioButton \"后台笔记 🌙 - Pinned\" [actions=[press]]\n    - [26] AXRadioButton \"Companion tab - Pinned\" [actions=[press]]\n    - [27] AXRadioButton \"New saved page - Pinned\" [actions=[press]]\n    - [28] AXButton \"New tab\" [actions=[press]]\n    - [29] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [30] AXButton [actions=[press]]\n  - [31] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [32] AXButton [actions=[press]]\n- [33] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [34] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [36] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [37] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [38] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [39] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [40] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [41] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [42] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [43] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [44] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [45] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+      "truncated": false,
+      "window_id": 26058,
+      "window_title": "Saved starting page"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [17] AXRadioButton \"Open the New Tab page\".",
+      "ok": true,
+      "target": {
+        "element": "[17] AXRadioButton \"Open the New Tab page\" value=\"1\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "Right-clicked [29] AXRadioButton \"Settings - On startup\" at element center (142, 234) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[29] AXRadioButton \"Settings - On startup\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Performed AXPress on [49] AXMenuItem \"Close\".",
+      "ok": true,
+      "target": {
+        "element": "[49] AXMenuItem \"Close\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+          "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+          "ok": true,
+          "waited_ms": 192
+        },
+        {
+          "check": "element with text \"Fixture extension active\" is shown",
+          "observed": "- [14] AXStaticText = \"Fixture extension active\"",
+          "ok": true,
+          "waited_ms": 116
+        }
+      ],
+      "index": 3,
+      "message": "✅ Performed AXPress on [24] AXRadioButton \"后台笔记 🌙 - Pinned\".",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"后台笔记 🌙 - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 4
+}

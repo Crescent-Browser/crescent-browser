@@ -1,0 +1,355 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/theme_files.h"
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "base/files/file.h"
+#include "base/files/file_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "build/build_config.h"
+#include "crescent/read_regular_file.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
+#else
+#include "base/files/file_enumerator.h"
+#endif
+
+namespace crescent {
+
+namespace {
+
+void Warn(config::ThemeStatus* status, std::string line) {
+  if (status->warnings.size() < config::kMaxThemeWarnings) {
+    status->warnings.push_back(std::move(line));
+  } else {
+    ++status->more_warnings;
+  }
+}
+
+const char* WhyNotRead(ReadOutcome read) {
+  switch (read) {
+    case ReadOutcome::kAbsent: return "its file is missing";
+    case ReadOutcome::kTooLarge: return "its file is larger than 64 KiB";
+    case ReadOutcome::kNotRegular:
+    case ReadOutcome::kFailed:
+    case ReadOutcome::kOk: break;
+  }
+  return "its file cannot be read";
+}
+
+// Turns what the file says into the theme's data. `data` holds the theme as nothing says, whose name and label stay where the file has none.
+void Fill(const config::ThemeFile& file, ThemeDefinition* data) {
+  data->loaded = true;
+  if (!file.name.empty()) data->name = base::UTF8ToUTF16(file.name);
+  data->summary = base::UTF8ToUTF16(file.summary);
+  if (!file.shade_label.empty()) data->shade_label = base::UTF8ToUTF16(file.shade_label);
+  if (!file.scheme.empty()) data->scheme = ParseThemeScheme(file.scheme);
+  if (!file.texture.empty()) data->texture = ParseSidebarTexture(file.texture);
+  if (file.grain) data->grain = *file.grain;
+  if (file.glow) data->glow = *file.glow;
+  for (const config::ThemeShade& shade : file.shades) {
+    data->presets.push_back({shade.id, base::UTF8ToUTF16(shade.name), shade.primary.value_or(0), shade.secondary.value_or(0), shade.accent.value_or(0),
+                             shade.shipped == ThemeId(Theme::kEclipse) && shade.id == "pixel", shade.tertiary.value_or(0)});
+  }
+  data->default_preset = file.default_shade;
+  data->tokens = file.tokens;
+  data->dark_tokens = file.dark_tokens;
+  data->light_tokens = file.light_tokens;
+}
+
+// What a shipped file may not leave out or write.
+void CheckShipped(const config::ThemeFile& file, Theme theme, config::ThemeStatus* status) {
+  if (!file.base.empty() || !file.base_error.empty()) Warn(status, "base is not supported in the themes that come with Crescent and is ignored; the rule set is written as rules");
+  if (file.name.empty()) Warn(status, "there is no name");
+  if (file.shades.empty() && theme != Theme::kPrism) Warn(status, "there are no shades");
+  if (!file.default_shade.empty() &&
+      std::none_of(file.shades.begin(), file.shades.end(), [&](const config::ThemeShade& shade) { return shade.id == file.default_shade; })) {
+    Warn(status, "default_shade names no shade");
+  }
+}
+
+// A theme as ResolveUserThemes gave it, which loaded.
+UserTheme ToUserTheme(const config::UserThemeResult& resolved) {
+  UserTheme theme;
+  theme.id = resolved.status.id;
+  theme.rules = ParseThemeRules(resolved.theme.rules).value_or(Theme::kPrism);
+  // The picker label, where the files give none. The palette rules have no theme of their own in the catalog.
+  theme.data = theme.rules == Theme::kPalette ? ThemeData(theme.rules) : UnreadThemeCatalog()[static_cast<size_t>(theme.rules)];
+  Fill(resolved.theme, &theme.data);
+  theme.data.palette = resolved.palette;
+  return theme;
+}
+
+const UserTheme* FindIn(const std::vector<UserTheme>& themes, const std::string& id) {
+  for (const UserTheme& theme : themes)
+    if (theme.id == id) return &theme;
+  return nullptr;
+}
+
+// `status` is of a theme that did not load: where it did before, that version stays in use.
+void KeepLastGood(const LoadedThemes& before, config::ThemeStatus* status, LoadedThemes* now) {
+  const UserTheme* good = FindIn(before.themes, status->id);
+  if (!good) return;
+  status->kept = true;
+  status->name = base::UTF16ToUTF8(good->data.name);
+  now->themes.push_back(*good);
+}
+
+// Which folder is there now: a theme that was swapped for another is another.
+std::string FolderIdentity(const base::FilePath& folder) {
+#if BUILDFLAG(IS_POSIX)
+  base::stat_wrapper_t info;
+  if (base::File::Stat(folder, &info) != 0) return std::string();
+  return std::to_string(static_cast<uint64_t>(info.st_dev)) + ":" + std::to_string(static_cast<uint64_t>(info.st_ino));
+#else
+  base::File::Info info;
+  if (!base::GetFileInfo(folder, &info)) return std::string();
+  return std::to_string(info.creation_time.ToDeltaSinceWindowsEpoch().InMicroseconds());
+#endif
+}
+
+// Follow Omarchy, added to `now`.
+void LoadOmarchy(const base::FilePath& omarchy_folder, const std::map<std::string, config::ThemeFile, std::less<>>& shipped, const LoadedThemes& before,
+                 bool wait_for_swap, LoadedThemes* now) {
+  if (omarchy_folder.empty() || !base::DirectoryExists(omarchy_folder)) return;
+  const base::FilePath current = omarchy_folder.AppendASCII("current");
+  const base::FilePath theme_folder = current.AppendASCII("theme");
+  auto generation = [&current] {
+    std::string token;
+    if (ReadRegularFile(current.AppendASCII("theme.generation"), 256, &token) != ReadOutcome::kOk) token.clear();
+    return token;
+  };
+  config::ThemeSource source;
+  source.id = config::kOmarchyThemeId;
+  source.text = config::kOmarchyThemeFile;
+  const std::string token = generation();
+  const std::string folder = FolderIdentity(theme_folder);
+  std::string colors;
+  const ReadOutcome read = ReadRegularFile(theme_folder.AppendASCII(config::kThemePaletteFileName), config::kMaxThemeFileBytes, &colors);
+  source.light_mode_file = base::PathExists(theme_folder.AppendASCII(config::kLightModeFileName));
+  // With no colours and none from before, there is nothing to offer and nothing to complain of: the watcher says when they appear.
+  if (read == ReadOutcome::kAbsent && !FindIn(before.themes, source.id)) return;
+  if (generation() != token || FolderIdentity(theme_folder) != folder || (read == ReadOutcome::kAbsent && wait_for_swap)) {
+    now->swapping = true;
+    if (const UserTheme* good = FindIn(before.themes, source.id)) now->themes.push_back(*good);
+    for (const config::ThemeStatus& status : before.statuses) {
+      if (status.followed) now->statuses.push_back(status);
+    }
+    return;
+  }
+  config::ThemeStatus status;
+  if (read == ReadOutcome::kAbsent) {
+    status.id = source.id;
+    status.name = "Follow Omarchy";
+    status.error = "its colors.toml is missing";
+  } else {
+    if (read == ReadOutcome::kOk) source.palette = std::move(colors);
+    else source.palette_error = read == ReadOutcome::kTooLarge ? "larger than 64 KiB" : "it cannot be read";
+    config::UserThemeResult resolved = std::move(config::ResolveUserThemes({source}, shipped).front());
+    if (resolved.status.error.empty()) now->themes.push_back(ToUserTheme(resolved));
+    status = std::move(resolved.status);
+    status.name = "Follow Omarchy";
+  }
+  status.user = false;
+  status.followed = true;
+  if (!status.error.empty()) KeepLastGood(before, &status, now);
+  now->statuses.push_back(std::move(status));
+}
+
+}  // namespace
+
+// The names of the folders in `themes` (a link to a folder is one, as in the rest of the config folder), looking at no more than kMaxThemeFolderEntries entries;
+// `cut_short` where there are more, `unreadable` where the folder is there and cannot be listed, `dangling` where an entry is a link that points nowhere.
+// The Windows branch, and LinkedThemeTargets below, need checking with the Windows port (#264).
+std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable, bool* dangling) {
+  std::vector<std::string> names;
+  size_t entries = 0;
+#if BUILDFLAG(IS_POSIX)
+  // Not base::FileEnumerator, which reads and stats a whole folder before it gives the first name.
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const std::unique_ptr<DIR, int (*)(DIR*)> folder(opendir(themes.value().c_str()), &closedir);
+  if (!folder) {
+    // Not there is "no themes"; anything else, a link to nowhere included, cannot be told from a folder that holds some.
+    if (unreadable) *unreadable = (errno != ENOENT && errno != ENOTDIR) || base::IsLink(themes);
+    return names;
+  }
+  while (const dirent* entry = readdir(folder.get())) {
+    const std::string name(entry->d_name);
+    if (name == "." || name == "..") continue;
+    if (++entries > config::kMaxThemeFolderEntries) {
+      *cut_short = true;
+      break;
+    }
+    if (base::DirectoryExists(themes.Append(name))) {
+      names.push_back(name);
+    } else if (dangling && base::IsLink(themes.Append(name)) && !base::PathExists(themes.Append(name))) {
+      *dangling = true;
+    }
+  }
+#else
+  base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = folder.Next(); !path.empty(); path = folder.Next()) {
+    if (++entries > config::kMaxThemeFolderEntries) {
+      *cut_short = true;
+      break;
+    }
+    if (folder.GetInfo().IsDirectory()) names.push_back(path.BaseName().AsUTF8Unsafe());
+  }
+#endif
+  return names;
+}
+
+ShippedThemes ReadShippedThemes(const base::FilePath& defaults_folder) {
+  ShippedThemes result;
+  result.catalog = UnreadThemeCatalog();
+  const base::FilePath themes = defaults_folder.empty() ? base::FilePath() : defaults_folder.AppendASCII(config::kThemesFolderName);
+  for (Theme theme : kAllThemes) {
+    ThemeDefinition& data = result.catalog[static_cast<size_t>(theme)];
+    config::ThemeStatus status;
+    status.id = ThemeId(theme);
+    status.name = base::UTF16ToUTF8(data.name);
+    std::string text;
+    const ReadOutcome read = themes.empty() ? ReadOutcome::kAbsent
+                                            : ReadRegularFile(themes.AppendASCII(status.id).AppendASCII(config::kThemeFileName), config::kMaxThemeFileBytes, &text);
+    if (read != ReadOutcome::kOk) {
+      status.error = WhyNotRead(read);
+    } else {
+      config::ThemeFile file = config::ReadThemeFile(text);
+      status.warnings = file.warnings;
+      status.more_warnings = file.more_warnings;
+      if (!file.ok) {
+        status.error = file.error;
+      } else if (file.rules != status.id) {
+        // A built-in theme is its rule set: a file that names another is not this theme's.
+        status.error = "its rules must be \"" + status.id + "\"";
+      } else {
+        // A shipped file is right or it is not used: a part of it left out would drop the shades people have chosen. (A person's own themes warn and go on.)
+        CheckShipped(file, theme, &status);
+        if (status.warnings.empty()) {
+          for (config::ThemeShade& shade : file.shades) shade.shipped = status.id;
+          Fill(file, &data);
+          result.files.emplace(status.id, std::move(file));
+        } else {
+          status.error = "its file has a mistake (" + status.warnings.front() + ")";
+        }
+      }
+    }
+    result.statuses.push_back(std::move(status));
+  }
+  return result;
+}
+
+size_t CountThemeFolders(const base::FilePath& config_folder) {
+  if (config_folder.empty()) return 0;
+  bool cut_short = false;
+  std::vector<std::string> names = ListThemeFolders(config_folder.AppendASCII(config::kThemesFolderName), &cut_short);
+  const config::ThemeFolders folders = config::SelectThemeFolders(std::move(names), cut_short);
+  return folders.read.size() + folders.over.size();
+}
+
+UserThemeFiles ReadUserThemes(const base::FilePath& config_folder, const std::map<std::string, config::ThemeFile, std::less<>>& shipped) {
+  UserThemeFiles result;
+  if (config_folder.empty()) return result;
+  const base::FilePath themes = config_folder.AppendASCII(config::kThemesFolderName);
+  bool cut_short = false;
+  std::vector<std::string> names = ListThemeFolders(themes, &cut_short, &result.unreadable);
+  // The config folder itself may be the link that leads nowhere.
+  result.unreadable = result.unreadable || (base::IsLink(config_folder) && !base::DirectoryExists(config_folder));
+  config::ThemeFolders chosen = config::SelectThemeFolders(std::move(names), cut_short);
+
+  std::vector<config::ThemeSource> sources;
+  for (const std::string& id : chosen.read) {
+    config::ThemeSource source;
+    source.id = id;
+    const base::FilePath folder = themes.AppendASCII(id);
+    const ReadOutcome read = ReadRegularFile(folder.AppendASCII(config::kThemeFileName), config::kMaxThemeFileBytes, &source.text);
+    std::string colors;
+    const ReadOutcome palette = ReadRegularFile(folder.AppendASCII(config::kThemePaletteFileName), config::kMaxThemeFileBytes, &colors);
+    if (palette == ReadOutcome::kOk) {
+      source.palette = std::move(colors);
+      source.light_mode_file = base::PathExists(folder.AppendASCII(config::kLightModeFileName));
+    } else if (palette != ReadOutcome::kAbsent) {
+      source.palette_error = palette == ReadOutcome::kTooLarge ? "larger than 64 KiB" : "it cannot be read";
+    }
+    // A colors.toml may stand alone.
+    if (read != ReadOutcome::kOk && (read != ReadOutcome::kAbsent || palette == ReadOutcome::kAbsent)) {
+      source.error = WhyNotRead(read);
+    }
+    if (read != ReadOutcome::kOk) source.text.clear();
+    sources.push_back(std::move(source));
+  }
+  for (config::UserThemeResult& resolved : config::ResolveUserThemes(sources, shipped, chosen.over)) {
+    if (resolved.status.error.empty()) result.themes.push_back(ToUserTheme(resolved));
+    result.statuses.push_back(std::move(resolved.status));
+  }
+  for (config::ThemeStatus& skipped : chosen.skipped) result.statuses.push_back(std::move(skipped));
+  std::sort(result.statuses.begin(), result.statuses.end(), [](const config::ThemeStatus& a, const config::ThemeStatus& b) { return a.id < b.id; });
+  return result;
+}
+
+LoadedThemes LoadThemes(const base::FilePath& config_folder, const base::FilePath& omarchy_folder,
+                        const std::map<std::string, config::ThemeFile, std::less<>>& shipped, const LoadedThemes& before, bool wait_for_swap) {
+  LoadedThemes now;
+  UserThemeFiles own = ReadUserThemes(config_folder, shipped);
+  if (own.unreadable) {
+    // Nothing says these were removed.
+    for (const UserTheme& theme : before.themes) {
+      if (theme.id == config::kOmarchyThemeId) continue;
+      config::ThemeStatus status;
+      status.id = theme.id;
+      status.user = true;
+      status.error = "your themes folder can't be read";
+      KeepLastGood(before, &status, &now);
+      now.statuses.push_back(std::move(status));
+    }
+  } else {
+    now.themes = std::move(own.themes);
+    for (config::ThemeStatus& status : own.statuses) {
+      if (!status.error.empty() && !status.skipped) KeepLastGood(before, &status, &now);
+      now.statuses.push_back(std::move(status));
+    }
+  }
+  LoadOmarchy(omarchy_folder, shipped, before, wait_for_swap, &now);
+  std::sort(now.themes.begin(), now.themes.end(), [](const UserTheme& a, const UserTheme& b) { return a.id < b.id; });
+  return now;
+}
+
+std::vector<base::FilePath> LinkedThemeTargets(const base::FilePath& config_folder, bool* dangling) {
+  std::vector<base::FilePath> targets;
+  if (config_folder.empty()) return targets;
+  auto add = [&targets, dangling](const base::FilePath& link) {
+    if (!base::IsLink(link)) return;
+    const base::FilePath target = base::MakeAbsoluteFilePath(link);
+    // Only folders and regular files: a watcher opens what it watches, and a pipe would hold it for ever.
+    if (target.empty()) {
+      *dangling = true;
+      return;
+    }
+#if BUILDFLAG(IS_POSIX)
+    base::stat_wrapper_t info;
+    if (base::File::Stat(target, &info) != 0 || (!S_ISDIR(info.st_mode) && !S_ISREG(info.st_mode))) return;
+#endif
+    if (std::find(targets.begin(), targets.end(), target) == targets.end()) targets.push_back(target);
+  };
+  const base::FilePath themes = config_folder.AppendASCII(config::kThemesFolderName);
+  add(themes);
+  bool cut_short = false;
+  std::vector<std::string> names = ListThemeFolders(themes, &cut_short, /*unreadable=*/nullptr, dangling);
+  for (const std::string& id : config::SelectThemeFolders(std::move(names), cut_short).read) {
+    const base::FilePath folder = themes.AppendASCII(id);
+    add(folder);
+    add(folder.AppendASCII(config::kThemeFileName));
+    add(folder.AppendASCII(config::kThemePaletteFileName));
+  }
+  return targets;
+}
+
+}  // namespace crescent

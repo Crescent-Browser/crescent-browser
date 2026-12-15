@@ -1,0 +1,64 @@
+{
+  "pass": true,
+  "date": "2026-11-10T18:03:14.962489+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/pin_state_smoke"
+      ],
+      "exitCode": 0,
+      "output": "PIN_STATE_REPLACEMENT_PASS\nPIN_STATE_RESET_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tests/build_manifest_test.py"
+      ],
+      "exitCode": 0,
+      "testsPassed": 13,
+      "evidence": "Executed in this feature gate; tool result reported Ran 13 tests, OK."
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "state": "finished",
+        "phase": "compile",
+        "exitCode": 0,
+        "reason": null,
+        "target": "chrome",
+        "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+        "updatedAt": "2026-11-10T18:03:49Z"
+      }
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/extension_import_smoke"
+      ],
+      "exitCode": 0,
+      "output": "EXTENSION_IMPORT_PLAN_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/import_smoke",
+        "fixtures/arc-sidebar.json"
+      ],
+      "exitCode": 0,
+      "output": "CHROMIUM_IMPORT_PASS\n"
+    }
+  ],
+  "invocationErrors": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/import_smoke"
+      ],
+      "exitCode": 2,
+      "output": "Expected the synthetic arc-sidebar.json fixture path\n"
+    }
+  ]
+}

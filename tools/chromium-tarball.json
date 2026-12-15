@@ -1,0 +1,11 @@
+{
+  "version": "157.0.8103.51",
+  "file": "chromium-157.0.8103.51-lite.tar.xz",
+  "url": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-157.0.8103.51-lite.tar.xz",
+  "hashesUrl": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-157.0.8103.51-lite.tar.xz.hashes",
+  "sha256": "c66efa0eb499713d018493e1973155a057576435a7e5d5ed0e5ca131b2ae3019",
+  "size": 2079590576,
+  "topDirectory": "chromium-157.0.8103.51",
+  "retrieved": "2026-11-23",
+  "note": "Hash and size are Google's own published values for this file (the .hashes file next to it, and the HTTP length); they are the only source of this pin, so a change of the file at that address fails the check, but a change made before 2026-11-23 would not. Verify the pin against the git checkout's tag when the tarball is first extracted (tools/fetch_chromium_tarball.py --compare-tree)."
+}

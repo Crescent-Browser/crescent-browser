@@ -1,0 +1,966 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 8b7977f105..b54a088a02 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -3,6 +3,14 @@
+ // found in the LICENSE file.
+ 
+ #import "chrome/browser/app_controller_mac.h"
++#include "crescent/first_pull_gate.h"
++#include "crescent/default_keys.h"
++#include "crescent/window_pins.h"
++#include "crescent/settings_shortcuts.h"
++#include "crescent/sidebar_commands.h"
++#include "crescent/workspace_commands.h"
++#include "crescent/quick_window.h"
++#include "base/functional/callback_helpers.h"
+ 
+ #include <AppKit/AppKit.h>
+ #include <dispatch/dispatch.h>
+@@ -1126,6 +1134,7 @@
+ }
+ 
+ - (void)windowDidBecomeMain:(NSNotification*)notify {
++  [self updateMenuItemKeyEquivalents];
+   BrowserWindowInterface* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(
+           gfx::NativeWindow([notify object]));
+@@ -1620,6 +1629,8 @@
+         // current tab should not open if there's a window- or app-modal dialog.
+         case IDC_OPEN_FILE:
+         case IDC_NEW_TAB:
++        case crescent::kCommandBarCommand:
++        case crescent::kCommandBarCurrentURLCommand:
+         case IDC_FOCUS_LOCATION:
+         case IDC_FOCUS_SEARCH:
+         case IDC_SHOW_HISTORY:
+@@ -1681,6 +1692,20 @@
+     return;
+   }
+ 
++  // Crescent: while a Mac's first pull holds the browser's windows, a menu
++  // command makes none (New Tab and New Window wait for the reveal). This is
++  // first, before a command is forwarded to a window that exists hidden.
++  if (crescent::FirstPullSwallowCommand(static_cast<int>(
++          [sender respondsToSelector:@selector(tag)] ? [sender tag] : 0))) {
++    return;
++  }
++
++  // Crescent: Extensions shows its key in the menu for the browser windows'
++  // sake, which run it themselves. Reached by that key here, it does nothing.
++  if (crescent::IsShownOnlyKeyPress(sender, NSApp.currentEvent)) {
++    return;
++  }
++
+   // Handle the case where we're dispatching a command from a sender that's in a
+   // browser window. This means that the command came from a background window
+   // and is getting here because the foreground window is not a browser window.
+@@ -1745,23 +1770,42 @@
+   }
+ 
+   NSInteger tag = [sender tag];
++  if (ProfilePicker::IsFirstRunOpen() && (GetBrowserWindows().count == 0 || crescent::FirstPullPending())) return;
+ 
+   switch (tag) {
++    case crescent::kCommandBarCommand:
+     case IDC_NEW_TAB:
+       // Create a new tab in an existing browser window (which we activate) if
+-      // possible.
++      // possible. Crescent: Cmd+T opens that window's command bar; with no
++      // window, a new window opens as before.
+       if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
+-        chrome::ExecuteCommand(browser, IDC_NEW_TAB);
++        if (tag == crescent::kCommandBarCommand &&
++            chrome::IsCommandEnabled(browser, crescent::kCommandBarCommand)) {
++          chrome::ExecuteCommand(browser, crescent::kCommandBarCommand);
++        } else {
++          chrome::ExecuteCommand(browser, IDC_NEW_TAB);
++        }
+         break;
+       }
+       [[fallthrough]];  // To create new window.
+     case IDC_NEW_WINDOW:
++      // Crescent: the person asked for it; it starts with the Profile's pins.
++      crescent::RequestWindowPins(profile->GetOriginalProfile());
+       CreateBrowser(profile->GetOriginalProfile());
+       break;
+     case IDC_FOCUS_LOCATION:
+       chrome::ExecuteCommand(ActivateOrCreateBrowser(profile),
+                              IDC_FOCUS_LOCATION);
+       break;
++    case crescent::kCommandBarCurrentURLCommand: {
++      BrowserWindowInterface* browser = ActivateOrCreateBrowser(profile);
++      chrome::ExecuteCommand(browser,
++                             chrome::IsCommandEnabled(
++                                 browser, crescent::kCommandBarCurrentURLCommand)
++                                 ? crescent::kCommandBarCurrentURLCommand
++                                 : IDC_FOCUS_LOCATION);
++      break;
++    }
+     case IDC_FOCUS_SEARCH:
+       chrome::ExecuteCommand(ActivateOrCreateBrowser(profile),
+                              IDC_FOCUS_SEARCH);
+@@ -1858,6 +1902,12 @@
+                     hasVisibleWindows:(BOOL)hasVisibleWindows {
+   // If the browser is currently trying to quit, don't do anything and return NO
+   // to prevent AppKit from doing anything.
++  // Crescent: while a Mac's first pull runs, the windows of its Profiles exist hidden; they are not "windows" to bring back.
++  // Crescent: while a Mac's first pull holds the browser's windows (they exist
++  // hidden), the Dock click does nothing: NO, so AppKit's own handling never
++  // brings one back.
++  if (crescent::FirstPullSwallowActivation()) return NO;
++  if (ProfilePicker::IsFirstRunOpen() && GetBrowserWindows().count == 0) return YES;
+   if (browser_shutdown::IsTryingToQuit())
+     return NO;
+ 
+@@ -1925,6 +1975,9 @@
+           if (!profile) {
+             return;
+           }
++          // Crescent: a window opened from the Dock after every window was
++          // closed starts with the Profile's pins (crescent/window_pins.h).
++          crescent::RequestWindowPins(profile->GetOriginalProfile());
+           CreateBrowser(profile);
+         }),
+         app_controller_mac::kShowProfilePickerOnFailure);
+@@ -1945,6 +1998,8 @@
+   _menuState->UpdateCommandEnabled(IDC_CLEAR_BROWSING_DATA, true);
+   _menuState->UpdateCommandEnabled(IDC_RESTORE_TAB, false);
+   _menuState->UpdateCommandEnabled(IDC_FOCUS_LOCATION, true);
++  _menuState->UpdateCommandEnabled(crescent::kCommandBarCommand, true);
++  _menuState->UpdateCommandEnabled(crescent::kCommandBarCurrentURLCommand, true);
+   _menuState->UpdateCommandEnabled(IDC_FOCUS_SEARCH, true);
+   _menuState->UpdateCommandEnabled(IDC_SHOW_BOOKMARK_MANAGER, true);
+   _menuState->UpdateCommandEnabled(IDC_SHOW_HISTORY, true);
+@@ -2422,6 +2477,9 @@
+ 
+ // Updates menu items in the File menu to match the main window.
+ - (void)updateMenuItemKeyEquivalents {
++  crescent::RestoreMacShortcutMenus();
++  base::ScopedClosureRunner crescent_menu_update(
++      base::BindOnce(&crescent::ApplyMacShortcutMenus));
+   // If the browser window has tabs, assign ⇧⌘W to "Close Window"
+   // and ⌘W to "Close Tab", otherwise hide the "Close Tab" item and
+   // assign ⌘W to "Close Window".
+@@ -2646,8 +2704,17 @@
+   [AppController.sharedController setLastProfile:profile];
+ }
+ 
+-void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
++void OpenStartupTabsInBrowserWithProfile(const StartupTabs& all_tabs,
+                                          Profile* profile) {
++  // Crescent: while a Mac's first pull holds the browser's windows, a link or
++  // file from another app (a Quick Window, a new tab, a new window) waits for
++  // the reveal and is delivered then, once (crescent/first_pull_gate.h).
++  if (crescent::FirstPullHoldsWindows()) {
++    for (const auto& tab : all_tabs) {
++      crescent::FirstPullQueueUrl(tab.url, tab.is_untrusted_launch, profile);
++    }
++    return;
++  }
+   if (!profile)
+     return;  // No suitable profile to open the URLs, do nothing.
+   // Prefer a regular (non-incognito) profile
+@@ -2655,6 +2722,18 @@
+     profile = ProfileManager::MaybeForceOffTheRecordMode(
+         profile->GetOriginalProfile());
+   }
++  // Crescent: a web link from another app goes to its link routing Space or
++  // a Quick Window (crescent/quick_window.h); the others open as before.
++  StartupTabs tabs;
++  for (const auto& tab : all_tabs) {
++    if (!crescent::MaybeOpenExternalLink(profile, tab.url,
++                                         tab.is_untrusted_launch)) {
++      tabs.push_back(tab);
++    }
++  }
++  if (tabs.empty()) {
++    return;
++  }
+   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
+   // window, not in PWA/app windows which cannot accept new tabs.
+   BrowserWindowInterface* browser =
+@@ -2835,7 +2914,9 @@
+   if (session_id.is_valid()) {
+     service->RestoreEntryById(context, session_id,
+                               ui::mojom::WindowOpenDisposition::kUnknown);
+-  } else {
++  } else if (!browser || !crescent::ReopenClosedHere(browser)) {
++    // Crescent: with a window open, Reopen Closed Tab brings back what it would
++    // from that window (crescent/archive_policy.h).
+     service->RestoreMostRecentEntry(context);
+   }
+ }
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.h b/chrome/browser/global_keyboard_shortcuts_mac.h
+index e8801d1471..55da7dca49 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.h
++++ b/chrome/browser/global_keyboard_shortcuts_mac.h
+@@ -38,6 +38,9 @@ struct CommandForKeyEventResult {
+   // Whether the command was from a mapping in the main menu. Only relevant if
+   // command != NO_COMMAND.
+   bool from_main_menu;
++
++  // Let the focused page handle a former binding, then suppress menu fallback.
++  bool crescent_suppressed = false;
+ };
+ 
+ #if defined(__OBJC__)
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 4e41528d09..94bc1dadf8 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
++#include "crescent/default_keys.h"
++#include "crescent/settings_shortcuts.h"
+ 
+ #import <AppKit/AppKit.h>
+ #include <Carbon/Carbon.h>
+@@ -174,6 +176,10 @@ const std::vector<KeyboardShortcutData>& GetShortcutsNotPresentInMainMenu() {
+                       IDC_DEBUG_PRINT_VIEW_TREE_DETAILS});
+     }
+ 
++    // Crescent: the default keys come from its command registry.
++    crescent::UseRegistryHiddenShortcuts(
++        keys, GetDelayedShortcutsNotPresentInMainMenu());
++
+     return keys;
+   }());
+   return *keys;
+@@ -203,13 +209,14 @@ const std::vector<NSMenuItem*>& GetMenuItemsNotPresentInMainMenu() {
+   return *menu_items;
+ }
+ 
+-CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
++static CommandForKeyEventResult DefaultCommandForKeyEvent(NSEvent* event) {
+   CHECK(event, base::NotFatalUntil::M162);
+   if ([event type] != NSEventTypeKeyDown)
+     return NoCommand();
+ 
+   int cmdNum = MenuCommandForKeyEvent(event);
+-  if (cmdNum != NO_COMMAND)
++  // Crescent: some menu items only show their key; the shortcuts below run it.
++  if (cmdNum != NO_COMMAND && !crescent::IsShownOnlyKeyPress([[NSApp mainMenu] cr_menuItemForKeyEquivalentEvent:event], event))
+     return MainMenuCommand(cmdNum);
+ 
+   // Scan through keycodes and see if it corresponds to one of the non-menu
+@@ -222,7 +229,14 @@ CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
+   return NoCommand();
+ }
+ 
+-int DelayedWebContentsCommandForKeyEvent(NSEvent* event) {
++CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
++  auto result = DefaultCommandForKeyEvent(event);
++  const auto custom = crescent::ResolveMacShortcut(event, result.chrome_command);
++  if (!custom.customized) return result;
++  return {custom.command.value_or(NO_COMMAND), false, !custom.command.has_value()};
++}
++
++static int DefaultDelayedWebContentsCommandForKeyEvent(NSEvent* event) {
+   CHECK(event, base::NotFatalUntil::M162);
+   if ([event type] != NSEventTypeKeyDown)
+     return NO_COMMAND;
+@@ -247,6 +261,12 @@ int DelayedWebContentsCommandForKeyEvent(NSEvent* event) {
+   return NO_COMMAND;
+ }
+ 
++int DelayedWebContentsCommandForKeyEvent(NSEvent* event) {
++  const int command = DefaultDelayedWebContentsCommandForKeyEvent(event);
++  const auto custom = crescent::ResolveMacShortcut(event, command);
++  return custom.customized ? custom.command.value_or(NO_COMMAND) : command;
++}
++
+ // AppKit sends an event via performKeyEquivalent: if it has at least one of the
+ // command or control modifiers, and is an NSEventTypeKeyDown event.
+ // CommandDispatcher supplements this by also sending event with the option
+@@ -258,6 +278,13 @@ bool EventUsesPerformKeyEquivalent(NSEvent* event) {
+ 
+ bool GetDefaultMacAcceleratorForCommandId(int command_id,
+                                           ui::Accelerator* accelerator) {
++  // Crescent: a command with a menu key shows that one everywhere; its other
++  // keys are among the shortcuts below.
++  if (crescent::ShownMenuKey(AcceleratorsCocoa::GetInstance(), command_id,
++                             accelerator)) {
++    return true;
++  }
++
+   // See if it corresponds to one of the non-menu shortcuts.
+   for (const auto& shortcut : GetShortcutsNotPresentInMainMenu()) {
+     if (shortcut.chrome_command == command_id) {
+diff --git a/chrome/browser/mac/code_sign_clone_manager.mm b/chrome/browser/mac/code_sign_clone_manager.mm
+index 5d6d0a2025..8d686c635e 100644
+--- a/chrome/browser/mac/code_sign_clone_manager.mm
++++ b/chrome/browser/mac/code_sign_clone_manager.mm
+@@ -22,6 +22,7 @@
+ #include <vector>
+ 
+ #include "base/apple/foundation_util.h"
++#include "base/command_line.h"
+ #include "base/containers/fixed_flat_set.h"
+ #include "base/feature_list.h"
+ #include "base/files/file_enumerator.h"
+@@ -341,6 +342,17 @@ void DeleteUniqueTempDirRecursivelyFromHelperProcess(
+       CodeSignCloneCleanupTypeArg(),
+       UniqueTempDirSuffixArg(unique_suffix),
+   };
++  // Crescent: a browser started with --user-data-dir (QA and test runs) keeps
++  // its helper on that directory too, so the helper never initializes state
++  // in the default data directory.
++  const base::CommandLine& browser_command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (browser_command_line.HasSwitch(switches::kUserDataDir)) {
++    code_sign_clone_cleanup_args.push_back(base::StrCat(
++        {"--", switches::kUserDataDir, "=",
++         browser_command_line.GetSwitchValuePath(switches::kUserDataDir)
++             .value()}));
++  }
+ 
+   // The child helper process should outlive its parent.
+   base::LaunchOptions options;
+diff --git a/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc b/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
+index ee9fb1381d..823f49190e 100644
+--- a/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
++++ b/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
+@@ -4,11 +4,16 @@
+ 
+ #include "chrome/browser/notifications/mac/notification_dispatcher_mojo.h"
+ 
++#include <CoreFoundation/CoreFoundation.h>
++
+ #include <algorithm>
+ #include <set>
+ #include <utility>
+ #include <vector>
+ 
++#include "base/no_destructor.h"
++#include "crescent/mac_notifications.h"
++
+ #include "base/cancelable_callback.h"
+ #include "base/containers/flat_set.h"
+ #include "base/functional/bind.h"
+@@ -39,6 +44,34 @@ constexpr base::TimeDelta kMaximumServiceRestartTimerDelay = base::Seconds(256);
+ // |kInitialServiceRestartTimerDelay|.
+ constexpr base::TimeDelta kServiceRestartTimerResetDelay = base::Seconds(10);
+ 
++// Crescent: remember (per app bundle identity) that a macOS notification has
++// been shown, so startup only reconnects to Notification Center when a previous
++// session could have left notifications there. Until then the notification
++// service is not started, so macOS does not show its authorization prompt at
++// launch; it is asked for only when a site-granted notification is displayed.
++bool CrescentMacNotificationsPreviouslyUsed() {
++  Boolean valid = false;
++  const Boolean value = CFPreferencesGetAppBooleanValue(
++      CFSTR("CrescentMacNotificationsUsed"), kCFPreferencesCurrentApplication,
++      &valid);
++  return valid && value;
++}
++
++void CrescentMarkMacNotificationsUsed() {
++  static bool marked = false;
++  if (marked) {
++    return;
++  }
++  marked = true;
++  CFPreferencesSetAppValue(CFSTR("CrescentMacNotificationsUsed"),
++                           kCFBooleanTrue, kCFPreferencesCurrentApplication);
++}
++
++std::set<NotificationDispatcherMojo*>& CrescentDispatchers() {
++  static base::NoDestructor<std::set<NotificationDispatcherMojo*>> dispatchers;
++  return *dispatchers;
++}
++
+ // Wraps `callback` so that if it is destroyed without being run (e.g. when the
+ // `MacNotificationService` Mojo pipe disconnects or is reset), `callback` is
+ // posted asynchronously to the current task runner with `default_args` rather
+@@ -63,13 +96,24 @@ NotificationDispatcherMojo::NotificationDispatcherMojo(
+     std::unique_ptr<MacNotificationProviderFactory> provider_factory)
+     : provider_factory_(std::move(provider_factory)),
+       next_service_restart_timer_delay_(kInitialServiceRestartTimerDelay) {
+-  // Force start the notification service once so we show the permission request
+-  // to users on the first start of Chrome.
+-  // TODO(crbug.com/40149365): Find a better time to ask for permissions.
+-  CheckIfServiceCanBeTerminated();
++  // Crescent: upstream force-starts the service here so macOS asks for
++  // notification authorization on first launch. Do not touch Notification
++  // Center at startup unless notifications were displayed before.
++  if (CrescentMacNotificationsPreviouslyUsed()) {
++    CheckIfServiceCanBeTerminated();
++  }
++  CrescentDispatchers().insert(this);
+ }
+ 
+-NotificationDispatcherMojo::~NotificationDispatcherMojo() = default;
++NotificationDispatcherMojo::~NotificationDispatcherMojo() {
++  CrescentDispatchers().erase(this);
++}
++
++void NotificationDispatcherMojo::CrescentStartServiceForAuthorization() {
++  // Starting the service registers with Notification Center (the upstream
++  // first-launch behaviour), then idles out when nothing is displayed.
++  CheckIfServiceCanBeTerminated();
++}
+ 
+ void NotificationDispatcherMojo::DisplayNotification(
+     NotificationHandler::Type notification_type,
+@@ -77,6 +121,7 @@ void NotificationDispatcherMojo::DisplayNotification(
+     const message_center::Notification& notification,
+     DisplayNotificationCallback callback) {
+   no_notifications_checker_.Cancel();
++  CrescentMarkMacNotificationsUsed();
+   GetOrCreateService()->DisplayNotification(
+       CreateMacNotification(notification_type, profile, notification),
+       WrapCallbackWithAsyncDefaultInvokeIfNotRun(
+@@ -398,3 +443,18 @@ void NotificationDispatcherMojo::DispatchGetAllNotificationsReply(
+       std::move(notification_ids));
+   std::move(callback).Run(std::move(identifiers));
+ }
++
++namespace crescent {
++size_t RequestMacNotificationAuthorization() {
++  size_t started = 0;
++  for (auto* dispatcher : CrescentDispatchers()) {
++    dispatcher->CrescentStartServiceForAuthorization();
++    ++started;
++  }
++  if (started) {
++    // Later launches reconnect, as after a displayed notification.
++    CrescentMarkMacNotificationsUsed();
++  }
++  return started;
++}
++}  // namespace crescent
+diff --git a/chrome/browser/notifications/mac/notification_dispatcher_mojo.h b/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
+index 4b25446f54..a4bba6fb8b 100644
+--- a/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
++++ b/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
+@@ -63,6 +63,10 @@ class NotificationDispatcherMojo
+   void OnNotificationAction(
+       mac_notifications::mojom::NotificationActionInfoPtr info) override;
+ 
++  // Crescent: starts the notification service now (for example when the user
++  // opts in during onboarding), so macOS shows its authorization prompt.
++  void CrescentStartServiceForAuthorization();
++
+  private:
+   enum ShutdownType {
+     // The service was shutdown because Chrome no longer needed it to alive.
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index 2282c9cddf..bedfee3940 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -118,6 +118,8 @@ source_set("cocoa") {
+   public_deps = [ "//chrome/browser/ui:browser_live_tab_context" ]
+ 
+   deps = [
++    "//crescent:default_keys",
++    "//crescent:sidebar_commands",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+     "//chrome/browser:app_controller_mac",
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index f097095ce6..96f77e21de 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/cocoa/accelerators_cocoa.h"
+ 
++#include "crescent/default_keys.h"
++
+ #import <Cocoa/Cocoa.h>
+ #include <stddef.h>
+ 
+@@ -150,6 +152,9 @@ AcceleratorsCocoa::AcceleratorsCocoa() {
+       std::make_pair(IDC_FULLSCREEN, AcceleratorForEnterFullscreen()));
+   CHECK(result.second, base::NotFatalUntil::M162);
+ 
++  // Crescent: the default menu keys come from its command registry.
++  crescent::UseRegistryMenuKeys(accelerators_, is_for_pwa);
++
+   if (!base::i18n::IsRTL()) {
+     return;
+   }
+@@ -172,6 +177,7 @@ void AcceleratorsCocoa::CreateForPWA(bool flag) {
+   if (singleton_exists) {
+     GetInstance()->accelerators_[IDC_CLOSE_WINDOW] =
+         AcceleratorForCloseWindow();
++    crescent::UseRegistryWebAppMenuKeys(GetInstance()->accelerators_, flag);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
+index d60c0876ab..0f77b2793d 100644
+--- a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
++++ b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
+@@ -8,6 +8,7 @@
+ #include "base/check.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
++#include "crescent/sidebar_commands.h"
+ #include "components/input/native_web_keyboard_event.h"
+ #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
+ #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
+@@ -99,6 +100,9 @@
+   // Ignore new tab/window events if |event| is a key repeat to prevent
+   // users from accidentally opening too many empty tabs or windows.
+   if (event.isARepeat && (result.chrome_command == IDC_NEW_TAB ||
++                          result.chrome_command == crescent::kCommandBarCommand ||
++                          result.chrome_command == crescent::kBlankWindowCommand ||
++                          result.chrome_command == crescent::kSplitRightCommandBarCommand ||
+                           result.chrome_command == IDC_NEW_WINDOW ||
+                           result.chrome_command == IDC_NEW_INCOGNITO_WINDOW)) {
+     return ui::PerformKeyEquivalentResult::kDrop;
+@@ -152,6 +156,10 @@
+ 
+   CommandForKeyEventResult result = CommandForKeyEvent(event);
+ 
++  if (result.crescent_suppressed) {
++    return ui::PerformKeyEquivalentResult::kHandled;
++  }
++
+   if (!result.found() && isRedispatch) {
+     result.chrome_command = DelayedWebContentsCommandForKeyEvent(event);
+     result.from_main_menu = false;
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 5e507eb268..dde3d506b3 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -6,6 +6,9 @@
+ 
+ #include <AvailabilityVersions.h>
+ 
++#include "crescent/default_keys.h"
++#include "crescent/sidebar_commands.h"
++
+ #include "base/feature_list.h"
+ #include "base/i18n/rtl.h"
+ #include "base/mac/mac_util.h"
+@@ -120,8 +123,10 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+       Item(IDS_FILE_MENU_MAC)
+           .tag(IDC_FILE_MENU)
+           .submenu({
++              Item(IDS_NEW_TAB_MAC).command_id(crescent::kNewDocumentCommand).remove_if(is_pwa),
++              // Crescent: "New Tab" (Cmd+T) opens the command bar.
+               Item(IDS_NEW_TAB_MAC)
+-                  .command_id(IDC_NEW_TAB)
++                  .command_id(crescent::kCommandBarCommand)
+                   .remove_if(is_pwa),
+               Item(IDS_NEW_WINDOW_MAC)
+                   .command_id(IDC_NEW_WINDOW),
+@@ -138,7 +143,7 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+                   .command_id(IDC_OPEN_FILE)
+                   .remove_if(is_pwa),
+               Item(IDS_OPEN_LOCATION_MAC)
+-                  .command_id(IDC_FOCUS_LOCATION)
++                  .command_id(crescent::kCommandBarCurrentURLCommand)
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_CLOSE_WINDOW_MAC)
+@@ -154,6 +159,16 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+                   .remove_if(is_pwa),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(IDC_SAVE_PAGE),
++              // Crescent: Capture Page (crescent/page_capture.h). Titles are
++              // set below; Capture Area shows Shift+Cmd+2, and the global
++              // shortcut table runs it (a shifted digit doesn't match as a menu
++              // equivalent).
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(IDC_SHARING_HUB_SCREENSHOT),
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(crescent::kCopyFullPageCaptureCommand),
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(crescent::kCapturePortraitCommand),
+               Item().is_separator()
+                   .remove_if(is_pwa),
+               Item(IDS_SHARE_MAC)
+@@ -169,6 +184,14 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+           .Build();
+   // clang-format on
+ 
++  if (NSMenuItem* create = [item.submenu itemWithTag:crescent::kNewDocumentCommand])
++    create.title = @"New Document";
++  if (NSMenuItem* area = [item.submenu itemWithTag:IDC_SHARING_HUB_SCREENSHOT])
++    area.title = @"Capture Area";
++  if (NSMenuItem* page = [item.submenu itemWithTag:crescent::kCopyFullPageCaptureCommand])
++    page.title = @"Copy Full-Page Capture";
++  if (NSMenuItem* portrait = [item.submenu itemWithTag:crescent::kCapturePortraitCommand])
++    portrait.title = @"Capture in Portrait Mode";
+   return item;
+ }
+ 
+@@ -192,6 +215,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+               Item(IDS_CUT_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_CUT)
+                   .action(@selector(cut:)),
++              Item(IDS_COPY_MAC)
++                  .command_id(crescent::kCopyQuoteCommand),
++              Item(IDS_COPY_MAC)
++                  .command_id(crescent::kCopyMarkdownLinkCommand),
++              Item(IDS_COPY_MAC)
++                  .command_id(crescent::kCopyCleanURLCommand),
+               Item(IDS_COPY_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_COPY)
+                   .action(@selector(copy:)),
+@@ -225,9 +254,9 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+                           .command_id(IDC_FIND_NEXT),
+                       Item(IDS_EDIT_FIND_PREVIOUS_MAC)
+                           .command_id(IDC_FIND_PREVIOUS),
++                      // Crescent: Cmd+E opens Extensions (Arc parity).
+                       Item(IDS_EDIT_USE_SELECTION_MAC)
+-                          .action(@selector(copyToFindPboard:))
+-                          .key_equivalent(@"e", NSEventModifierFlagCommand),
++                          .action(@selector(copyToFindPboard:)),
+                       Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
+                           .action(@selector(centerSelectionInVisibleArea:))
+                           .key_equivalent(@"j", NSEventModifierFlagCommand),
+@@ -280,6 +309,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+           })
+           .Build();
+   // clang-format on
++  if (NSMenuItem* copy = [item.submenu itemWithTag:crescent::kCopyCleanURLCommand])
++    copy.title = @"Copy Clean URL";
++  if (NSMenuItem* quote = [item.submenu itemWithTag:crescent::kCopyQuoteCommand])
++    quote.title = @"Copy URL as Quote";
++  if (NSMenuItem* markdown = [item.submenu itemWithTag:crescent::kCopyMarkdownLinkCommand])
++    markdown.title = @"Copy Clean Link as Markdown";
+   return item;
+ }
+ 
+@@ -302,14 +337,23 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
+                   .command_id(IDC_SHOW_FULL_URLS),
+               Item(IDS_CONTEXT_MENU_SHOW_GOOGLE_LENS_SHORTCUT)
+                   .command_id(IDC_SHOW_GOOGLE_LENS_SHORTCUT),
+-               Item(IDS_AI_MODE_ENTRYPOINT_CONTEXT_MENU_SHOW)
+-                   .string_format_1(
+-                       l10n_util::GetStringUTF16(IDS_AI_MODE_ENTRYPOINT_LABEL))
+-                   .command_id(IDC_SHOW_AI_MODE_OMNIBOX_BUTTON),
++              // Crescent excludes the built-in AI Mode entrypoint.
+               Item(IDS_CONTEXT_MENU_SHOW_SEARCH_TOOLS)
+                   .command_id(IDC_SHOW_SEARCH_TOOLS),
+                Item(IDS_SWITCH_TO_VERTICAL_TAB_MAC)
+                    .command_id(IDC_TOGGLE_VERTICAL_TABS),
++              Item(IDS_NEW_TAB_MAC)
++                  .command_id(crescent::kRenameSpaceCommand)
++                  .remove_if(is_pwa),
++              Item(IDS_NEW_TAB_MAC)
++                  .command_id(crescent::kCreateSpaceCommand)
++                  .remove_if(is_pwa),
++              Item(IDS_CLOSE_TAB_MAC)
++                  .command_id(crescent::kClearTodayCommand)
++                  .remove_if(is_pwa),
++              Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
++                  .command_id(crescent::kToggleSidebarCommand)
++                  .remove_if(is_pwa),
+               Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+                   .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+                   .key_equivalent(@"L", NSEventModifierFlagCommand),
+@@ -361,6 +405,14 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
+         })
+         .Build();
+   // clang-format on
++  if (NSMenuItem* toggle = [item.submenu itemWithTag:crescent::kToggleSidebarCommand])
++    toggle.title = @"Toggle Sidebar";
++  if (NSMenuItem* clear = [item.submenu itemWithTag:crescent::kClearTodayCommand])
++    clear.title = @"Clear Today";
++  if (NSMenuItem* create = [item.submenu itemWithTag:crescent::kCreateSpaceCommand])
++    create.title = @"Create Space…";
++  if (NSMenuItem* rename = [item.submenu itemWithTag:crescent::kRenameSpaceCommand])
++    rename.title = @"Rename Space…";
+   return item;
+ }
+ 
+@@ -542,6 +594,8 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
+                   .key_equivalent(@"", NSEventModifierFlagOption),
+               Item(IDS_PIN_TAB_MAC)
+                   .command_id(IDC_WINDOW_PIN_TAB),
++              Item(IDS_PIN_TAB_MAC)
++                  .command_id(crescent::kToggleFavoriteCommand),
+               Item(IDS_PIN_TARGET_TAB_MAC)
+                   .command_id(IDC_PIN_TARGET_TAB)
+                   .is_alternate()
+@@ -567,9 +621,22 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
+               Item(IDS_SEARCH_TABS)
+                   .command_id(IDC_TAB_SEARCH),
+               Item().is_separator(),
++              // Crescent: Snapshots (crescent/snapshot_capture.h). Titles
++              // are set below.
++              Item(IDS_PIN_TAB_MAC)
++                  .command_id(crescent::kTakeSnapshotCommand),
++              Item(IDS_PIN_TAB_MAC)
++                  .command_id(crescent::kOpenLivePageCommand),
+           })
+           .Build();
+   // clang-format on
++  // Crescent: Arc-style Favorites (the icon grid at the top of the sidebar).
++  if (NSMenuItem* favorite = [item.submenu itemWithTag:crescent::kToggleFavoriteCommand])
++    favorite.title = @"Add or Remove Favorite";
++  if (NSMenuItem* snapshot = [item.submenu itemWithTag:crescent::kTakeSnapshotCommand])
++    snapshot.title = @"Take Snapshot";
++  if (NSMenuItem* live = [item.submenu itemWithTag:crescent::kOpenLivePageCommand])
++    live.title = @"Open Live Page";
+   return item;
+ }
+ 
+@@ -637,6 +704,9 @@ NSMenu* BuildMainMenu(NSApplication* nsapp,
+     }
+   }
+ 
++  // Crescent: a shifted digit is written as macOS shows it.
++  crescent::ShowDigitsInMenu(main_menu);
++
+   nsapp.mainMenu = main_menu;
+ 
+   return main_menu;
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 261d990252..75b49eaa95 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -43,6 +43,11 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
++#include "crescent/peek.h"
++#include "crescent/workspace_commands.h"
++#include "crescent/use_both.h"
++#include "ui/content_accelerators/accelerator_util.h"
++#include "base/apple/owned_objc.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/ui/views/frame/glass_frame_service.h"
+@@ -420,6 +425,26 @@ void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
+ 
+   // Generate return value (enabled state).
+   result->enable = chrome::IsCommandEnabled(browser, tag);
++  // Crescent: "Close Other Tabs" and "Close Tabs Below" say "Archive" where
++  // they archive, as the tab menu's do (crescent/split_row.h).
++  if (tag == IDC_WINDOW_CLOSE_OTHER_TABS ||
++      tag == IDC_WINDOW_CLOSE_TABS_TO_RIGHT) {
++    const bool others = tag == IDC_WINDOW_CLOSE_OTHER_TABS;
++    auto* const vertical =
++        tabs::VerticalTabStripStateController::From(browser);
++    const bool vertical_tabs =
++        vertical && vertical->ShouldDisplayVerticalTabs();
++    const char16_t* words = crescent::ArchiveOthersTitle(
++        browser, browser->GetTabStripModel()->GetActiveTab(), others,
++        vertical_tabs);
++    result->new_title =
++        words ? std::u16string(words)
++              : l10n_util::GetStringUTF16(
++                    others ? IDS_TAB_CXMENU_CLOSEOTHERTABS
++                    : vertical_tabs ? IDS_TAB_CXMENU_CLOSETABSBELOW
++                    : base::i18n::IsRTL() ? IDS_TAB_CXMENU_CLOSETABSTOLEFT
++                                          : IDS_TAB_CXMENU_CLOSETABSTORIGHT);
++  }
+   switch (tag) {
+     case IDC_CLOSE_TAB:
+       // Disable "close tab" if the receiving window is not tabbed.
+@@ -667,7 +692,28 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
+     int32_t command,
+     ui::mojom::WindowOpenDisposition window_open_disposition,
+     bool is_before_first_responder) {
+-  if (!WillExecuteCommand(command, window_open_disposition,
++  // Crescent: while a Peek shows, its ⌘W closes it and its ⌘O makes it a tab
++  // (crescent/peek.h). Only the key, before the page: a menu item, or a
++  // command run by another one, keeps its meaning.
++  if (is_before_first_responder && browser_view_ &&
++      crescent::PeekHandlesCommand(browser_view_->browser(), command)) {
++    return true;
++  }
++  // Crescent: before the page sees a "Use Both" key, record the first press
++  // (it still goes to the page) or run the command on a second press.
++  bool crescent_second_press = false;
++  if (is_before_first_responder && browser_view_) {
++    NSEvent* event = NSApp.currentEvent;
++    if (event.type == NSEventTypeKeyDown) {
++      const input::NativeWebKeyboardEvent key_event(
++          (base::apple::OwnedNSEvent(event)));
++      crescent_second_press = browser_view_->crescent_use_both()->BeforePage(
++          command, ui::GetAcceleratorFromNativeWebKeyboardEvent(key_event),
++          key_event.TimeStamp(), event.isARepeat);
++    }
++  }
++  if (!crescent_second_press &&
++      !WillExecuteCommand(command, window_open_disposition,
+                           is_before_first_responder)) {
+     return false;
+   }
+diff --git a/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm b/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
+index 34b52a6fd0..ed9dbf2c40 100644
+--- a/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
++++ b/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
+@@ -38,6 +38,13 @@
+ 
+ namespace {
+ 
++// Fullscreen parenting follows orientation even when Crescent hides the sidebar.
++// A vertical strip must never be moved into the horizontal tab overlay.
++bool HasVerticalTabOrientation(const BrowserView* view) {
++  const auto* controller = tabs::VerticalTabStripStateController::From(view->browser());
++  return controller && controller->ShouldDisplayVerticalTabs();
++}
++
+ // This FocusSearch connects BrowserView, the overlay widget and the tab
+ // overlay widget to form a complete focus traversal cycle. It finds the
+ // next focusable view from another widget when the FocusManager cannot
+@@ -103,7 +110,7 @@ void ImmersiveModeControllerMac::SetEnabled(bool enabled) {
+   if (enabled) {
+     // Vertical tab strip should stay visible and will not be reparented to the
+     // tab overlay.
+-    if (separate_tab_strip_ && !browser_view_->ShouldDrawVerticalTabStrip()) {
++    if (separate_tab_strip_ && !HasVerticalTabOrientation(&*browser_view_)) {
+       tab_widget_height_ = browser_view_->tab_strip_view()->height();
+       tab_widget_height_ += static_cast<BrowserFrameViewMac*>(
+                                 browser_view_->browser_widget()->GetFrameView())
+@@ -369,7 +376,7 @@ void ImmersiveModeControllerMac::OnViewBoundsChanged(
+   // OnViewBoundsChanged does not get called.
+   // tab_overlay_widget size should only be set if we aren't drawing the
+   // vertical tabstrip.
+-  if (separate_tab_strip_ && !browser_view_->ShouldDrawVerticalTabStrip()) {
++  if (separate_tab_strip_ && !HasVerticalTabOrientation(&*browser_view_)) {
+     gfx::Size new_size(bounds.width(), tab_widget_height_);
+     browser_view_->tab_overlay_widget()->SetSize(new_size);
+     browser_view_->tab_overlay_view()->SetSize(new_size);
+diff --git a/ui/base/clipboard/clipboard_mac.mm b/ui/base/clipboard/clipboard_mac.mm
+index d977c5ed36..dccd8cb39a 100644
+--- a/ui/base/clipboard/clipboard_mac.mm
++++ b/ui/base/clipboard/clipboard_mac.mm
+@@ -32,6 +32,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/threading/thread_restrictions.h"
+ #include "base/types/optional_util.h"
++#include "crescent/url_display.h"
+ #include "net/base/filename_util.h"
+ #include "skia/ext/skia_utils_base.h"
+ #include "skia/ext/skia_utils_mac.h"
+@@ -558,8 +559,13 @@ void ClipboardMac::WritePortableAndPlatformRepresentationsInternal(
+   }
+ 
+   if (data_src && data_src->IsUrlType()) {
+-    [pasteboard setString:base::SysUTF8ToNSString(data_src->GetURL()->spec())
+-                  forType:kUTTypeChromiumSourceUrl];
++    // Crescent: the page a copy came from is named without its user name and
++    // password, in this representation too (the one place it is written).
++    const std::string source = crescent::DisplaySpec(*data_src->GetURL());
++    if (!source.empty()) {
++      [pasteboard setString:base::SysUTF8ToNSString(source)
++                    forType:kUTTypeChromiumSourceUrl];
++    }
+   }
+ 
+   // If not actively monitoring, notify immediately. Otherwise, when monitoring,
+diff --git a/chrome/browser/notifications/notification_common.cc b/chrome/browser/notifications/notification_common.cc
+--- a/chrome/browser/notifications/notification_common.cc
++++ b/chrome/browser/notifications/notification_common.cc
+@@ -10,6 +10,9 @@
+ #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
+ #include "content/public/browser/browser_context.h"
+ #include "ui/message_center/public/cpp/notifier_id.h"
++#if BUILDFLAG(IS_MAC)
++#include "crescent/first_pull_gate.h"
++#endif
+ 
+ NotificationCommon::Metadata::~Metadata() = default;
+ 
+@@ -56,6 +59,13 @@
+   // through the tray's setting panel.
+   NOTREACHED();
+ #else
++#if BUILDFLAG(IS_MAC)
++  // Crescent: while a Mac's first pull holds the browser's windows, this must
++  // not show one: the settings page waits for the reveal (first_pull_gate.h).
++  if (crescent::FirstPullQueueNotificationSettings()) {
++    return;
++  }
++#endif
+   chrome::ScopedTabbedBrowserDisplayer browser_displayer(profile);
+   chrome::ShowContentSettingsExceptions(
+       browser_displayer.browser_window_interface(),
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -39,6 +39,9 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "crescent/first_pull_gate.h"
++#endif
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
+@@ -530,6 +533,14 @@
+                               chrome::startup::IsFirstRun is_first_run,
+                               bool proceed) {
+   if (!proceed) {
++#if BUILDFLAG(IS_MAC)
++    // Crescent: a Mac whose first pull ends with its prepared window revealed
++    // ends the flow without this continuation (an abandoned flow). What it was
++    // going to open (the command line's pages and files, the first-run pages)
++    // is kept and delivered once into that window (crescent/first_pull_gate.h).
++    crescent::FirstPullKeepStartup(command_line, cur_dir, profile,
++                                   first_run_urls);
++#endif
+     return;
+   }
+ 
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -66,6 +66,9 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "crescent/first_pull_gate.h"
++#endif
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+@@ -1709,6 +1712,14 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Crescent: while a Mac's first pull holds the browser's windows, none shows
++  // or comes to the front (crescent/first_pull_gate.h).
++  if (crescent::FirstPullHoldsWindow(browser())) {
++    return;
++  }
++#endif
++
+   if (auto* manager = InitialWebUIManager::From(browser())) {
+     if (manager->RequestDeferShow(base::BindOnce(
+             &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
+@@ -1774,6 +1785,14 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Crescent: while a Mac's first pull holds the browser's windows, none shows
++  // or comes to the front (crescent/first_pull_gate.h).
++  if (crescent::FirstPullHoldsWindow(browser())) {
++    return;
++  }
++#endif
++
+   if (auto* manager = InitialWebUIManager::From(browser())) {
+     if (manager->RequestDeferShow(base::BindOnce(
+             &BrowserView::ShowInactive, weak_ptr_factory_.GetWeakPtr()))) {
+@@ -1835,6 +1854,14 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Crescent: while a Mac's first pull holds the browser's windows, none shows
++  // or comes to the front (crescent/first_pull_gate.h).
++  if (crescent::FirstPullHoldsWindow(browser())) {
++    return;
++  }
++#endif
++
+   if (auto* manager = InitialWebUIManager::From(browser())) {
+     if (manager->RequestDeferShow(base::BindOnce(
+             &BrowserView::Activate, weak_ptr_factory_.GetWeakPtr()))) {

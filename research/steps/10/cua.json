@@ -1,0 +1,28 @@
+{
+  "pass": true,
+  "date": "2026-11-10T22:36:56.025368+00:00",
+  "pid": 65265,
+  "windowId": 26565,
+  "installedLibrarySha256": "a58fb3014114de4a4da76e0a33150a8698e408389d0ff654643f2b75906712b6",
+  "checks": [
+    "Native Cmd+Shift+Option+C dispatches Copy Clean Link as Markdown.",
+    "Actual clipboard output parses to one literal page title with brackets, emphasis-like text, ampersand and emoji.",
+    "Clean destination preserves encoded functional values and fragment.",
+    "An untitled page uses the clean URL in both label and destination; tracking keys do not return in fallback text.",
+    "All fixture URLs, titles and clipboard values are synthetic."
+  ],
+  "limits": [
+    "Native macOS synthetic Profile only; shortcut used the native menu equivalent. Physical HID, Windows/Linux and PWA runtime remain unverified.",
+    "Markdown label uses the committed page title; a custom pin display name is not substituted.",
+    "Private clipboard protections are shared with Part 9 in compiled code; OS clipboard-history/cloud exclusion is not runtime-certified.",
+    "CommonMark roundtrips use pinned Python commonmark 0.9.1; other Markdown dialects are not separately certified."
+  ],
+  "receipts": [
+    "qa-before.json",
+    "qa-copy.json",
+    "clipboard-title.json",
+    "qa-untitled-before.json",
+    "qa-copy-untitled.json",
+    "clipboard-untitled.json"
+  ]
+}

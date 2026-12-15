@@ -1,0 +1,62 @@
+{
+  "pass": true,
+  "retainedIDs": [
+    1617961591,
+    1617961606,
+    1617961607,
+    1617961608
+  ],
+  "removedWorkTodayIDs": [
+    1617961604
+  ],
+  "after": {
+    "time": "2026-11-11T00:03:48.372Z",
+    "tabs": [
+      {
+        "id": 1617961591,
+        "url": "http://127.0.0.1:56589/saved",
+        "title": "Saved starting page",
+        "pinned": true,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1617961606,
+        "url": "http://127.0.0.1:56589/repinned",
+        "title": "New saved page",
+        "pinned": true,
+        "active": true,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1617961607,
+        "url": "http://127.0.0.1:56589/companion",
+        "title": "Companion tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1617961608,
+        "url": "http://127.0.0.1:56589/away",
+        "title": "Navigated page",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      },
+      {
+        "id": 1617961609,
+        "url": "chrome://newtab/",
+        "title": "New Tab",
+        "pinned": false,
+        "active": false,
+        "discarded": false,
+        "splitViewId": -1
+      }
+    ]
+  }
+}

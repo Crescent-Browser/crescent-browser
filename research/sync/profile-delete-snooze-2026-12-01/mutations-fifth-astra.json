@@ -1,0 +1,79 @@
+[
+ {
+  "rule": "F1: a failed move takes out files another move or a pin uses",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the first move failing while another move or a pin uses the file leaves it"
+ },
+ {
+  "rule": "F1: the copy lists a file it found there as one it made",
+  "file": "snapshot_carry.h",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the report lists what the carry made, as planned"
+ },
+ {
+  "rule": "F2: the sweep closes the tabs of a Space the registry has again",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of a dead Space are closed; those of a Space the registry has again, of Home, and with no Space are not"
+ },
+ {
+  "rule": "F2: the sweep closes tabs of Spaces that are not dead",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the tabs of a dead Space are closed; those of a Space the registry has again, of Home, and with no Space are not"
+ },
+ {
+  "rule": "d: the entry is verified without its Hub binding",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the same folders and ids with another Hub binding or other snapshot files is not this entry (a start acts on those)"
+ },
+ {
+  "rule": "d: the entry is verified without its snapshot files",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the same folders and ids with another Hub binding or other snapshot files is not this entry (a start acts on those)"
+ },
+ {
+  "rule": "d: a file that is not a JSON object is readable",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a file is readable when it is a JSON object: any other text is unreadable, not 'without the entry'"
+ }
+]

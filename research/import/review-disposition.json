@@ -1,0 +1,129 @@
+{
+  "schema": "crescent-import-review-disposition/v1",
+  "date": "2026-11-12",
+  "reviewedDraft": "1.0-draft",
+  "revisedPlan": "1.1-reviewed",
+  "reviewModel": "Claude Fable 5.2",
+  "executedModel": "claude-fable-5-2",
+  "reviewStatus": "completed",
+  "reviewEvidence": "fable-5.2-plan-review.json",
+  "parentVerification": "Parent checked named native store, split, Profile lifecycle, sandbox, name and Store-fetch code. The API-key-required claim and empty-pin-name minimum were corrected. Original review retained unchanged. No second Fable review claimed.",
+  "implementationStatus": "Planning only; no application changes, builds or live imports.",
+  "dispositions": [
+    {
+      "id": "F01",
+      "reviewerSeverity": "critical",
+      "status": "accepted",
+      "resolution": "Choose a new authoritative Profile-level saved-item store; native Preferences/session/pinned-tab state become projections with crash-recovery gates. Added P0b and G17."
+    },
+    {
+      "id": "F02",
+      "reviewerSeverity": "critical",
+      "status": "accepted with correction",
+      "resolution": "Ordinary bookmarks stay in BookmarkModel. Add measured saved-item budgets, Profile-wide folder cap, safe reported name normalization and retained original labels. Pin custom names may be empty to reset; the reviewer’s 1-unit minimum applies to Space/folder names, not pin overrides."
+    },
+    {
+      "id": "F03",
+      "reviewerSeverity": "critical",
+      "status": "partly accepted; API-key subclaim rejected",
+      "resolution": "webstore_data_fetcher.cc:113–118 explicitly says the endpoint needs no API key and adds one only under GOOGLE_CHROME_BRANDING. No local diff modifies it. Keep live unbranded metadata/CRX/update feasibility and pre-activation containment as gates; no claim a key is required. Store success is not established by the comment."
+    },
+    {
+      "id": "F04",
+      "reviewerSeverity": "high",
+      "status": "accepted; no automatic lossy downgrade",
+      "resolution": "Document current two-pane limits and require 3–4-pane/nested/unloaded split destination work for requested fidelity. Preserve unsupported layouts inertly; optional user-selected ordered tabs are a reported downgrade, never full import."
+    },
+    {
+      "id": "F05",
+      "reviewerSeverity": "high",
+      "status": "accepted",
+      "resolution": "Profile-wide Favorites becomes a destination prerequisite. Add default/custom Arc Favorites and setting-dependent Zen Essentials fixtures."
+    },
+    {
+      "id": "F06",
+      "reviewerSeverity": "high",
+      "status": "accepted",
+      "resolution": "Verified Dia engine directory defines destination Profile identity. Unproven UI Profile mapping remains needs action; do not duplicate or arbitrarily assign shared stores."
+    },
+    {
+      "id": "F07",
+      "reviewerSeverity": "high",
+      "status": "problem accepted; suggested automatic pooled default rejected",
+      "resolution": "No implicit pooling of Gecko public-container identities. Shared engine data imports once into a base Profile; activation of container tabs requires explicit partition choice or future faithful container support. No membership copies; mixed layouts remain blocked. This is a proposal, not an owner-approved behavior choice."
+    },
+    {
+      "id": "F08",
+      "reviewerSeverity": "high",
+      "status": "accepted as planned work, code unchanged",
+      "resolution": "Add bounded per-Profile/subtree salvage and issue identity/counts, unified URL policy and malformed/non-web split tests. The current parser remains unchanged."
+    },
+    {
+      "id": "F09",
+      "reviewerSeverity": "high",
+      "status": "accepted",
+      "resolution": "Add durable UUID/provenance in canonical store and both startup codecs; journal-independent deduplication. First-release Undo removes only a whole import-created Profile through confirmation; later edits block automatic Undo. Define Home handling."
+    },
+    {
+      "id": "F10",
+      "reviewerSeverity": "high",
+      "status": "accepted with explicit API ordering",
+      "resolution": "Resume reconstructs a lost unpublished ephemeral Profile from normalized data. Publish omitted=false before ephemeral=false, flush Local State, reconcile ownership tokens. Force-ephemeral policy blocks publication. No path-based Profile deletion."
+    },
+    {
+      "id": "F11",
+      "reviewerSeverity": "high",
+      "status": "accepted",
+      "resolution": "Do not use stock unsandboxed import host or source lock writer. Build new sandboxed source readers and reuse target writers selectively; all mutating readers operate on allowed staging copies."
+    },
+    {
+      "id": "F12",
+      "reviewerSeverity": "high",
+      "status": "accepted with category-specific raw-data policy",
+      "resolution": "Add file/field allowlist, denied sensitive stores, no raw mixed Preferences/sidebar sync envelopes in staging, short-lived permitted session/DB copies, projected noncredential output, keyed journal hashes and OS-keystore-encrypted retained normalized snapshots."
+    },
+    {
+      "id": "F13",
+      "reviewerSeverity": "medium",
+      "status": "accepted as a new capability proposal",
+      "resolution": "Verified-package consolidated consent with individual exceptions; classify themes/apps/custom update URLs; signed reviewed Gecko mapping; preserve host restrictions. No assertion that stock prompts support this UI."
+    },
+    {
+      "id": "F14",
+      "reviewerSeverity": "medium",
+      "status": "accepted",
+      "resolution": "Lazy Today/split materialization and both startup paths become prerequisite capabilities; G10 counts navigations/renderers. No eager session restore masquerading as unloaded import."
+    },
+    {
+      "id": "F15",
+      "reviewerSeverity": "medium",
+      "status": "accepted and reconciled",
+      "resolution": "Main plan importMap/IMPORT-2 now distinguishes fidelity requirements from missing target capabilities, grace periods, optional encryption paths and inert Boost preservation. Review provenance is linked."
+    },
+    {
+      "id": "F16",
+      "reviewerSeverity": "medium",
+      "status": "accepted",
+      "resolution": "Expand P0 with real synthetic multi-Profile Arc/Favorites/current-URL fixtures and device-origin rules. Static selector names and prior default-only schema are explicitly limited evidence."
+    },
+    {
+      "id": "F17",
+      "reviewerSeverity": "medium",
+      "status": "accepted gap; restat-only coherence not accepted",
+      "resolution": "Default requires quiescence or a proven export/snapshot API. Never open original DBs in place. Restat/digest/reference checks detect changes but cannot certify a coherent live snapshot; test main/WAL handling per OS."
+    },
+    {
+      "id": "F18",
+      "reviewerSeverity": "low",
+      "status": "accepted as planned work, code unchanged",
+      "resolution": "Bound allocation/counts; distinguish cross-Space occurrence identities and alias errors; invalid extension IDs produce per-entry issues. Version all location/disable-reason schemas. No parser/planner fix made during planning."
+    }
+  ],
+  "remainingGates": [
+    "Build and test a durable saved-item destination with lazy materialization/Favorites/full required split support.",
+    "Determine source-format/version and identity mappings with synthetic Arc, Dia, Zen and Chrome fixtures.",
+    "Prove real Store installation, consent, activation containment and updates on Crescent.",
+    "Approve explicit Gecko container partition UX; no silent pooling while unresolved.",
+    "Run all planned automated and native platform gates before claiming import support."
+  ]
+}

@@ -1,0 +1,349 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The browser's config folder (issue #279): plain-text files a person or their agent edits (settings.toml, keybindings.toml, links.toml, commands.jsonc), read as the shipped
+// default plus the user's file, reloaded while the browser runs, and changed by the browser only one key at a time.
+//
+// ONE service for the whole browser: the folder belongs to the person, not to a Profile (it is "~/.config/crescent" or the Windows equivalent, see
+// native/core/config/loader.h), so wiping a Profile or pointing --user-data-dir elsewhere never touches it.
+//
+// Threading. Everything that touches the disk (reads, the watcher, the debounce timer, writes, config-status.json) runs on one blocking-allowed sequence of
+// the thread pool. Results come back to the UI thread (the sequence the service was made on): observers, Subscribe callbacks, the accessors below and the
+// reply of WriteValue/RemoveValue all run there, and the accessors are UI-thread only.
+//
+// Shutdown. That sequence BLOCK_SHUTDOWN: a write that was asked for finishes (whole, old file or new, never half) even when the browser quits right after.
+// The thread pool treats a delayed task of such a sequence as skip-on-shutdown, so the debounce and retry timers never hold a quit back. A reload that is
+// running at that moment finishes too; it only reads.
+//
+// The hooks folder (hooks/, crescent/hook_events.h) is watched with the rest: the service lists each event's hooks, with why one is skipped and how its last
+// run went, in config-status.json and for Settings. It never runs one itself.
+//
+// Files that are not regular files (a pipe, a socket, a device) are never opened for reading or writing: opening a pipe can wait for ever. They show as
+// "unreadable" (the shipped defaults: a broken build) and a write to one is refused. A file that cannot be told from "deleted" (a permission error, a config
+// folder that is a symbolic link to an unmounted volume) is "unreadable" too, and keeps the last good values; only a file that is plainly absent from a folder
+// that is there, or a folder that is not made yet, is "missing".
+//
+// The themes folder is watched with the rest (a linked themes folder, theme folder or theme file through its target), and Omarchy's current theme where Omarchy
+// is installed: a change is read after the same quiet moment and installed (SetUserThemes, crescent/themes.h), so the windows repaint without a restart. A theme
+// that stops loading keeps its last good version (crescent/theme_files.h, LoadThemes).
+//
+// The user's folder is never written by anything except WriteValue/RemoveValue, ChangeKeybindings, CopyExample, ResetFile and SaveTheme (each asked for by the
+// person), MoveShortcuts (the one-time move of the shortcuts Settings saved before), the removal of temporary files its own writes left, the
+// migrations of a new version (native/core/config/migrations.h, by their rules) and OpenFolder's creation of the empty folder: not by the loader, not by the
+// installation of an update (which replaces only the shipped defaults folder, read-only here).
+#ifndef CRESCENT_CONFIG_SERVICE_H_
+#define CRESCENT_CONFIG_SERVICE_H_
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/files/file_path.h"
+#include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "base/observer_list.h"
+#include "base/observer_list_types.h"
+#include "base/sequence_checker.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/threading/sequence_bound.h"
+#include "base/time/time.h"
+#include "crescent/theme_files.h"
+#include <native/core/config/commands_map.h>
+#include <native/core/config/hooks.h>
+#include <native/core/config/keybindings_edit.h>
+#include <native/core/config/keybindings_map.h>
+#include <native/core/config/links_map.h>
+#include <native/core/config/loader.h>
+#include <native/core/config/theme_files.h>
+#include <native/core/config/theme_save.h>
+#include <native/core/config/toml.h>
+
+namespace crescent {
+
+// The command-line switch and the environment variable that move the folder (test copies use them): an absolute path. An empty value, the root of the file
+// system and the home folder itself are refused like a relative one (there is then no folder; nothing is read or written).
+inline constexpr char kConfigDirSwitch[] = "crescent-config-dir";
+inline constexpr char kConfigDirEnvironment[] = "CRESCENT_CONFIG_DIR";
+// The command-line switch that replaces Omarchy's state folder (tests use it): an absolute path, refused like the config folder's.
+inline constexpr char kOmarchyStateDirSwitch[] = "omarchy-state-dir";
+// The status document in the user data directory.
+inline constexpr char kConfigStatusFileName[] = "config-status.json";
+// The record of the one-time move of the shortcuts Settings saved before, in the user data directory (config::ShortcutsMoveRecord).
+inline constexpr char kShortcutsMoveFileName[] = "Shortcuts Move.json";
+// The folder in the user data directory with one "<migration>.done" marker for each migration that is not to run again, and the folder of the shipped
+// migrations inside the defaults folder.
+inline constexpr char kConfigMigrationMarkersName[] = "config-migrations";
+inline constexpr char kShippedMigrationsName[] = "migrations";
+
+class ConfigObserver : public base::CheckedObserver {
+ public:
+  // `file` was (re)loaded and is different from before: its merged value (shipped default overlaid by the user's file) and its state. Called once per file with
+  // its first state when the service starts, then only when the merged value or the state changed. UI thread.
+  virtual void OnConfigFileChanged(const std::string& file, const config::Value& merged, const config::FileStatus& status) = 0;
+
+ protected:
+  ~ConfigObserver() override = default;
+};
+
+struct ConfigWriteResult {
+  config::WriteStatus status = config::WriteStatus::kIoError;
+  std::string message;  // a plain reason for a refusal or a failure, empty on success
+  bool replaced = false;  // the file took the new text, even when reading it back then failed
+  bool ok() const { return status == config::WriteStatus::kOk || status == config::WriteStatus::kUnchanged; }
+};
+using ConfigWriteCallback = base::OnceCallback<void(ConfigWriteResult)>;
+
+using ConfigKeybindingsCallback = base::OnceCallback<void(config::KeybindingsSaved)>;  // ChangeKeybindings' and MoveShortcuts' reply
+// One text of keybindings.toml in a few characters; "none" for no file.
+std::string KeybindingsHash(const std::optional<std::string>& text);
+
+// What CopyExample or ResetFile did.
+struct ConfigExampleResult {
+  enum class Status {
+    kDone,            // the example is in place
+    kAlreadyExample,  // Reset: the file is the shipped example already; nothing was written and no backup is kept
+    kExists,          // CopyExample: the file is there; nothing was copied
+    kLinked,          // Reset: a link, a hard link or a linked folder; Crescent does not change it
+    kRefused,         // no such file, read-only, not a regular file, too large, or changed while it was being replaced
+    kFailed,          // reading or writing failed
+  };
+  Status status = Status::kFailed;
+  std::string message;  // a plain sentence for Settings
+  std::string backup;   // Reset: the backup's name in the config folder
+  config::LineDiff diff;  // Reset: from the old file to the example
+};
+using ConfigExampleCallback = base::OnceCallback<void(ConfigExampleResult)>;
+
+// What SaveTheme did.
+struct ConfigThemeResult {
+  bool ok = false;
+  std::string message;  // why not, as a sentence for the person
+  std::string id;       // the new theme's folder name
+};
+using ConfigThemeCallback = base::OnceCallback<void(ConfigThemeResult)>;
+
+struct ConfigServiceOptions {
+  // The user's config folder; empty when none could be chosen (then `folder_error` says why, and only the shipped defaults apply).
+  base::FilePath config_folder;
+  std::string folder_error;
+  // The read-only shipped defaults folder (may be empty or missing: there are then no defaults).
+  base::FilePath defaults_folder;
+  // Where config-status.json is written; empty: not written.
+  base::FilePath status_file;
+  // Where MoveShortcuts keeps its record; empty: it moves nothing.
+  base::FilePath shortcuts_move_file;
+  // The person's home folder: a symbolic link between it and the config folder (a dotfile manager's ~/.config) makes that a linked folder, as the config folder
+  // being a link does.
+  base::FilePath home_folder;
+  // Where the migration markers are kept (the user data directory's kConfigMigrationMarkersName); empty: no migration runs.
+  base::FilePath migration_markers;
+  // What this start's migrations did (RunMigrations), for config-status.json and Settings.
+  std::vector<config::MigrationResult> migrations;
+  // The themes as this start read them, shipped and the person's own (crescent/theme_files.h), for config-status.json and Settings.
+  std::vector<config::ThemeStatus> themes;
+  // The person's themes as this start installed them: what a theme that stops loading falls back to.
+  std::vector<UserTheme> user_themes;
+  // Omarchy's state folder, which "Follow Omarchy" reads; empty: not followed. Nothing is ever written there.
+  base::FilePath omarchy_folder;
+  // Whether SaveTheme, ChangeKeybindings and MoveShortcuts may write: not for a run with a data directory of its own (--user-data-dir) and the person's default config folder.
+  bool may_save_themes = true;
+  // Edits wait this long for a quiet moment before files are read again.
+  base::TimeDelta debounce = base::Milliseconds(300);
+  // The first wait before a theme's link that points nowhere is looked at again (LinkRetryWaits, crescent/theme_files.h).
+  base::TimeDelta first_link_wait = kFirstLinkWait;
+  // Tests only. Runs on the file sequence inside WriteValue, RemoveValue and ChangeKeybindings: with 1 after the backup is written (an existing file only has one)
+  // and before the new text is, with 2 when the new text is on disk and before the last look at the file, and with 5 after that look, before the new file takes
+  // the name. A test uses it to be the editor that saves in that window. ResetFile and a
+  // migration run it with 3 in the same window: after their backup, before the file is looked at again. SaveTheme runs it with 4 after it has read the themes
+  // and before it reads everything again.
+  base::RepeatingCallback<void(int phase)> before_replace_for_testing;
+  // Tests only: runs on the file sequence inside MoveShortcuts once it has read the file, before the write reads it again.
+  base::RepeatingClosure before_move_write_for_testing;
+  // Tests only: the config folder is on a volume that cannot create a file without replacing.
+  bool cannot_create_for_testing = false;
+};
+
+class ConfigService {
+ public:
+  explicit ConfigService(ConfigServiceOptions options);
+  ConfigService(const ConfigService&) = delete;
+  ConfigService& operator=(const ConfigService&) = delete;
+  ~ConfigService();
+
+  // ---- The browser's one service ----
+  // Chooses the folder (switch > environment > default, native/core/config/loader.h), finds the shipped defaults folder, and starts the service. Called once from
+  // the browser's startup, on the UI thread, with the user data directory (where config-status.json goes). A second call does nothing.
+  static void StartBrowserService(const base::FilePath& user_data_dir);
+  // Stops it at shutdown: the watcher and timer are cancelled on their sequence, and a write that was already asked for finishes first (it is atomic either way).
+  static void StopBrowserService();
+  // The browser's service; null before StartBrowserService and after StopBrowserService.
+  static ConfigService* Get();
+  // The folder the browser would use for these inputs, from the process's command line and environment (shared by Start and the tests of it).
+  static config::FolderResult ResolveFolderFromProcess();
+  static base::FilePath DefaultsFolderForApp();
+  // Omarchy's state folder from the command line and environment (config::ResolveOmarchyFolder); empty when there is none to look at.
+  static base::FilePath OmarchyFolderFromProcess();
+  // Tests only: how often any service has read the folders again (a watcher's event, a timer, ReloadAll or a write).
+  static int ReloadsForTesting();
+  // Tests only: while held, the watchers of the folder, the themes and the hooks are not heard from, as when macOS holds a new watcher's events back; what they would
+  // report is dropped.
+  static void HoldBackWatchersForTesting(bool held);
+  // Tests only: no watcher of any service is still unheard from (macOS), so nothing is read in a watcher's place; and how many of ReloadsForTesting were.
+  static bool AllWatchersHeardForTesting();
+  static int UnheardReloadsForTesting();
+  // Tests only: DefaultsFolderForApp gives this folder (empty: the app's own again).
+  static void SetDefaultsFolderForTesting(const base::FilePath& folder);
+
+  // The shipped migrations that have not run for this data directory, applied to the person's files at once, on the calling thread (which may block): startup
+  // calls it before anything is read. Does nothing without `migration_markers`, a config folder or a shipped migrations folder. Returns what each one did.
+  static std::vector<config::MigrationResult> RunMigrations(const ConfigServiceOptions& options);
+
+  // Reads everything and starts watching. Idempotent.
+  void Start();
+  // Reads every file again (the shipped defaults too), without waiting for the watcher.
+  void ReloadAll();
+
+  void AddObserver(ConfigObserver* observer);
+  void RemoveObserver(ConfigObserver* observer);
+  // For an observer that may outlive the service: the service tells nobody that it is going (its observers may be gone first).
+  base::WeakPtr<ConfigService> AsWeakPtr() { return weak_factory_.GetWeakPtr(); }
+  // `callback` runs after any file's state, the folder, or the folder's existence changed. For a view that shows the status line.
+  base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);
+
+  // What the UI thread has been told so far (empty before the first load finishes).
+  const base::FilePath& config_folder() const { return options_.config_folder; }
+  const base::FilePath& defaults_folder() const { return options_.defaults_folder; }
+  // Whether this run may write themes into the config folder (ConfigServiceOptions::may_save_themes).
+  bool may_save_themes() const { return options_.may_save_themes; }
+  // The same rule, for keybindings.toml.
+  bool may_change_files() const { return options_.may_save_themes; }
+  // The sequence everything that reads or writes the config folder runs on: theme sync's files too (crescent/theme_sync_host.h).
+  scoped_refptr<base::SequencedTaskRunner> file_runner() const { return file_runner_; }
+  // What config-status.json says of theme sync; none while it is off.
+  void SetThemeSyncReport(std::optional<config::ThemeSyncReport> report);
+  const std::string& folder_error() const { return options_.folder_error; }
+  bool folder_exists() const { return folder_exists_; }
+  bool loaded() const { return loaded_; }
+  const std::vector<config::FileStatus>& statuses() const { return statuses_; }
+  const config::FileStatus* status(const std::string& file) const;
+  // The merged value of a file (the shipped default alone when there is no user file); null for an unknown file or before the first load.
+  const config::Value* merged(const std::string& file) const;
+  config::StatusLine status_line() const { return config::SummarizeStatus(statuses_, options_.themes); }
+  const std::vector<config::ThemeStatus>& themes() const { return options_.themes; }
+
+  // Creates the (empty) config folder if it is missing, on the file sequence, and replies on the UI thread whether it now exists. The one thing besides the writes
+  // below that makes something in the user's area; nothing is put inside it. Settings calls it right before it reveals the folder.
+  void EnsureFolderExists(base::OnceCallback<void(bool)> callback);
+
+  // ---- Changing one key (Settings calls these through FileSettings::Write, crescent/file_settings.h) ----
+  // Both run on the file sequence and reply on the UI thread. They create the folder and the file when missing (a new file starts with a short comment header),
+  // keep the file as it was as "<file>.bak" (one backup, overwritten each time), change only that key's bytes, write whole files only, read the file back and
+  // check it.
+  // Refused, with the reason in the result: a symbolic link (a dotfile manager's), a read-only file, a file over 1 MiB, a file that does not parse, a file that is
+  // not a regular file, an unknown file, and a file whose mode, owner, group, access list or extended attributes the new file could not be given.
+  // The steps: the backup is written as a copy of the bytes the change was made from; the new text goes into a file beside the target with the old file's
+  // metadata, and is flushed to disk; the target is looked at again and compared with what it looked like when it was read (link or not, size, modification and
+  // change time, inode, and its bytes), and where it differs the write stops with WriteStatus::kFileChanged ("try again"); then one rename gives the new file
+  // the name. Nothing else ever renames over or away from the target, and nothing is taken back. A missing file is created by one rename that replaces nothing;
+  // on a volume that cannot do that, it is not created. A save that lands between the last look and the rename is overwritten (as between any two editors). A
+  // temporary file that a crash left (for one of the config files or their backups, in a plain folder of this user's) is removed at the next start or write.
+  void WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback);
+  void RemoveValue(const std::string& file, config::Path path, ConfigWriteCallback callback);
+
+  // ---- Settings > Shortcuts (native/core/config/keybindings_edit.h) ----
+  // Reads keybindings.toml, makes the change on its text and writes it as WriteValue does (the same refusals, backup, check for an editor's save in the middle
+  // and read-back), then reads the file again. A hard link, a linked config folder and a file or folder of another user are refused too, as by ResetFile. The
+  // reply runs on the UI thread, and not at all once the service is gone.
+  void ChangeKeybindings(config::KeybindingsChange change, ConfigKeybindingsCallback callback);
+  // The one-time move of the shortcuts Settings saved before (`change` is Kind::kMoveSaved), by config::RunShortcutsMove with `shortcuts_move_file` as its
+  // record. ok: done, now or before, and recorded. What was left out, or why it failed, is listed in config-status.json. The reply as above.
+  void MoveShortcuts(config::KeybindingsChange change, ConfigKeybindingsCallback callback);
+  // Tests only: the clean-up of temporary files, as a write beside this one would make it.
+  static void RemoveLeftoversForTesting(const base::FilePath& folder);
+
+  // ---- Copy example and Reset (config::kExampleFiles) ----
+  // Both run on the file sequence and reply on the UI thread, and the file is read again at once, as after a write.
+  // CopyExample puts the person's copy of the shipped example (config::UserExample) in a config folder that does not hold the file (0600; the folder is made, 0700, if needed). It never replaces anything.
+  void CopyExample(const std::string& file, ConfigExampleCallback callback);
+  // ResetFile keeps the file as "<file>.bak.<unix seconds>" (never over an older backup) and puts the shipped example in its place. A link, a hard link, a file
+  // in a linked folder and a read-only file are never changed. The replacement is a new file with the old one's mode, owner, group, access list and extended
+  // attributes (tags are among them); where one of those cannot be kept, nothing is changed.
+  void ResetFile(const std::string& file, ConfigExampleCallback callback);
+  // ---- Save as theme ----
+  // Writes `theme` as a new folder under themes/ (config::BuildSavedThemeFile; 0700 and 0600), named from its name and numbered where that is taken; nothing
+  // that is there is ever replaced. Refused where this run may not write the folder, where the config folder or its themes folder is a link, for a name a theme
+  // already has (ignoring case and spaces around it), and where the themes folder already has as many themes as are read. On success the
+  // person's themes are read again and installed (SetUserThemes) before the reply, and Subscribe callbacks run. Runs on the file sequence.
+  void SaveTheme(config::SavedTheme theme, ConfigThemeCallback callback);
+
+  // The config folder, or a folder between the home folder and it, is a symbolic link.
+  bool folder_linked() const { return folder_linked_; }
+  // A new file can be made in the config folder (or the folder made).
+  bool folder_writable() const { return !folder_read_only_; }
+  const std::vector<config::MigrationResult>& migrations() const { return options_.migrations; }
+
+  // Every Profile's name as Profiles shows it (empty: not known). The file sequence checks links.toml's rules against it, once the file is read and again whenever
+  // the list changes: a rule whose `profile` names no Profile becomes a warning in links.toml's entry of config-status.json, and only there (it does not change the
+  // file's status or what observers are told). Safe to call before the first load; the first document then already holds the warnings.
+  void SetProfileNames(std::vector<std::string> names);
+
+  // keybindings.toml as the file sequence resolved it for this system (config::ResolveKeybindings, once for each change of the file or of commands.jsonc), from
+  // the last text that parsed. Null before the first load.
+  const config::KeybindingsResolved* keybindings_resolved() const { return keys_.has_value() ? &*keys_ : nullptr; }
+  // The choices Settings > Shortcuts has saved. Where one keeps a line of keybindings.toml from doing anything, that is a warning in the file's entry of
+  // config-status.json, and only there. Safe to call before the first load.
+  void SetShortcutOverrides(std::vector<config::SettingsKey> overrides);
+
+  // ---- Hooks ----
+  // What the hooks folder holds, with each hook's last run; empty before the first load. UI thread.
+  const config::HooksStatus& hooks_status() const { return hooks_; }
+  // A hook ended (`path` under hooks/), or one was skipped (`path` empty): the folder is looked at again and the status written.
+  void ReportHookRun(const std::string& path, const config::HookRun& run);
+
+  // links.toml as the file sequence resolved it (config::ResolveLinks, once for each change of the file), delivered with the file's value: the UI thread never
+  // resolves it again. Null before the first load.
+  const config::LinksResolved* links_resolved() const { return links_.has_value() ? &*links_ : nullptr; }
+
+  // commands.jsonc as the file sequence resolved it (config::ResolveCommands, once for each change of the file), delivered with the file's value: the UI thread never
+  // resolves it again. Null before the first load.
+  const config::CommandsResolved* commands_resolved() const { return commands_.has_value() ? &*commands_ : nullptr; }
+
+  // Tests only: the platform watcher on the target of this file's symbolic link reports an error, as the system can. The folder's watcher must go on, and the
+  // target's is made again by the next reload.
+  void SimulateTargetWatcherErrorForTesting(const std::string& file);
+
+ private:
+  class Worker;
+  struct FileUpdate;
+  struct UpdateBatch;
+  struct ThemeSaved;
+
+  void ApplyThemes(LoadedThemes themes);
+  void OnUpdates(UpdateBatch batch);
+  void OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved);
+  void OnKeybindingsChanged(ConfigKeybindingsCallback callback, config::KeybindingsSaved result);
+
+  ConfigServiceOptions options_;
+  scoped_refptr<base::SequencedTaskRunner> file_runner_;
+  base::SequenceBound<Worker> worker_;
+  bool started_ = false;
+  bool loaded_ = false;
+  bool folder_exists_ = false;
+  bool folder_linked_ = false;
+  bool folder_read_only_ = false;
+  std::vector<config::FileStatus> statuses_;
+  std::map<std::string, config::Value> merged_;
+  std::optional<config::LinksResolved> links_;
+  std::optional<config::CommandsResolved> commands_;
+  std::optional<config::KeybindingsResolved> keys_;
+  config::HooksStatus hooks_;
+  base::ObserverList<ConfigObserver> observers_;
+  base::RepeatingClosureList subscribers_;
+  SEQUENCE_CHECKER(sequence_checker_);
+  base::WeakPtrFactory<ConfigService> weak_factory_{this};
+};
+
+}  // namespace crescent
+
+#endif  // CRESCENT_CONFIG_SERVICE_H_

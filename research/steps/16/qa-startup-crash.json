@@ -1,0 +1,218 @@
+{
+  "header": {
+    "app_name": "Crescent Browser",
+    "timestamp": "2026-11-11 10:25:31.00 +0800",
+    "app_version": "157.0.8103.51",
+    "build_version": "8103.51",
+    "bundleID": "org.crescent.browser.qa.next20"
+  },
+  "exception": {
+    "codes": "0x0000000000000000, 0x0000000000000000",
+    "rawCodes": [
+      0,
+      0
+    ],
+    "type": "EXC_CRASH",
+    "signal": "SIGABRT"
+  },
+  "termination": null,
+  "asi": {
+    "libsystem_c.dylib": [
+      "abort() called"
+    ]
+  },
+  "frames": [
+    {
+      "imageOffset": 37688,
+      "symbol": "__pthread_kill",
+      "symbolLocation": 8,
+      "imageIndex": 514
+    },
+    {
+      "imageOffset": 26396,
+      "symbol": "pthread_kill",
+      "symbolLocation": 276,
+      "imageIndex": 515
+    },
+    {
+      "imageOffset": 501056,
+      "symbol": "abort",
+      "symbolLocation": 148,
+      "imageIndex": 516
+    },
+    {
+      "imageOffset": 182364,
+      "symbol": "logging::LogMessage::HandleFatal(unsigned long, std::__Cr::basic_string<char, std::__Cr::char_traits<char>, std::__Cr::allocator<char>> const&) const",
+      "symbolLocation": 456,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 180908,
+      "symbol": "logging::LogMessage::Flush()",
+      "symbolLocation": 1708,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 179004,
+      "symbol": "logging::LogMessage::~LogMessage()",
+      "symbolLocation": 36,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 30804,
+      "symbol": "logging::(anonymous namespace)::DCheckLogMessage::~DCheckLogMessage()",
+      "symbolLocation": 76,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 28820,
+      "symbol": "logging::CheckError::~CheckError()",
+      "symbolLocation": 44,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 28916,
+      "symbol": "logging::CheckError::~CheckError()",
+      "symbolLocation": 12,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 584812,
+      "symbol": "views::Label::PaintText(gfx::Canvas*)",
+      "symbolLocation": 236,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1339248,
+      "symbol": "views::View::Paint(views::PaintInfo const&)",
+      "symbolLocation": 1828,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355428,
+      "symbol": "views::View::RecursivePaintHelper(void (views::View::*)(views::PaintInfo const&), views::PaintInfo const&)",
+      "symbolLocation": 124,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355228,
+      "symbol": "views::View::PaintChildren(views::PaintInfo const&)",
+      "symbolLocation": 96,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1339296,
+      "symbol": "views::View::Paint(views::PaintInfo const&)",
+      "symbolLocation": 1876,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355428,
+      "symbol": "views::View::RecursivePaintHelper(void (views::View::*)(views::PaintInfo const&), views::PaintInfo const&)",
+      "symbolLocation": 124,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355228,
+      "symbol": "views::View::PaintChildren(views::PaintInfo const&)",
+      "symbolLocation": 96,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1339296,
+      "symbol": "views::View::Paint(views::PaintInfo const&)",
+      "symbolLocation": 1876,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355428,
+      "symbol": "views::View::RecursivePaintHelper(void (views::View::*)(views::PaintInfo const&), views::PaintInfo const&)",
+      "symbolLocation": 124,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1355228,
+      "symbol": "views::View::PaintChildren(views::PaintInfo const&)",
+      "symbolLocation": 96,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1339296,
+      "symbol": "views::View::Paint(views::PaintInfo const&)",
+      "symbolLocation": 1876,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 1358956,
+      "symbol": "views::View::PaintFromPaintRoot(ui::PaintContext const&)",
+      "symbolLocation": 100,
+      "imageIndex": 280
+    },
+    {
+      "imageOffset": 230944,
+      "symbol": "ui::LayerTextured::PaintContentsToDisplayList()",
+      "symbolLocation": 220,
+      "imageIndex": 284
+    },
+    {
+      "imageOffset": 441812,
+      "symbol": "cc::RecordingSource::Update(gfx::Size const&, float, cc::ContentLayerClient&, cc::Region&, int)",
+      "symbolLocation": 140,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 373216,
+      "symbol": "cc::PictureLayer::Update()",
+      "symbolLocation": 1196,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 1427216,
+      "symbol": "cc::LayerTreeHost::PaintContent(std::__Cr::vector<scoped_refptr<cc::Layer>, std::__Cr::allocator<scoped_refptr<cc::Layer>>> const&)",
+      "symbolLocation": 168,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 1421552,
+      "symbol": "cc::LayerTreeHost::DoUpdateLayers()",
+      "symbolLocation": 584,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 1420380,
+      "symbol": "cc::LayerTreeHost::UpdateLayers()",
+      "symbolLocation": 404,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 1908436,
+      "symbol": "cc::SingleThreadProxy::DoPainting()",
+      "symbolLocation": 28,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 1912628,
+      "symbol": "cc::SingleThreadProxy::BeginMainFrame(viz::BeginFrameArgs const&)",
+      "symbolLocation": 408,
+      "imageIndex": 175
+    },
+    {
+      "imageOffset": 81556,
+      "symbol": "base::OnceCallback<void ()>::Run() &&",
+      "symbolLocation": 108,
+      "imageIndex": 445
+    },
+    {
+      "imageOffset": 9184,
+      "symbol": "base::OnceCallback<void ()>::Run() &&",
+      "symbolLocation": 108,
+      "imageIndex": 4
+    },
+    {
+      "imageOffset": 769084,
+      "symbol": "base::TaskAnnotator::RunTaskImpl(base::PendingTask&)",
+      "symbolLocation": 276,
+      "imageIndex": 4
+    }
+  ]
+}

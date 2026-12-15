@@ -1,0 +1,247 @@
+{
+  "_note": "Prefer `elements` — `tree_markdown` will continue to work but new fields will only be added to the structured side. Issue #22865: use `max_elements` / `max_depth` to bound the AX walk on apps with very large trees.",
+  "app_name": "Crescent Browser",
+  "background_input": {
+    "exact_window": {
+      "pid": 79386,
+      "status": "matched",
+      "window_id": 28410
+    },
+    "observation": {
+      "frame_freshness": "unknown",
+      "one_shot_capture": "available"
+    },
+    "routes": [
+      {
+        "route": "accessibility",
+        "status": "available"
+      },
+      {
+        "route": "window_pointer",
+        "status": "available"
+      },
+      {
+        "route": "pid_keyboard",
+        "status": "available"
+      }
+    ]
+  },
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001565",
+  "element_count": 284,
+  "elements": [
+    {
+      "actions": [
+        "AXRaise"
+      ],
+      "depth": 0,
+      "element_index": 0,
+      "element_token": "s00002dec:0",
+      "frame": {
+        "h": 1006.0,
+        "w": 910.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "label": "Saved starting page - Left view - Crescent - Your Chromium",
+      "role": "AXWindow",
+      "screenshot_frame": {
+        "h": 1006,
+        "w": 910,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "actions": [
+        "AXShowMenu",
+        "AXScrollToVisible"
+      ],
+      "depth": 1,
+      "element_index": 27,
+      "element_token": "s00002dec:27",
+      "enabled": true,
+      "frame": {
+        "h": 942.0,
+        "w": 312.0,
+        "x": 607.0,
+        "y": 103.0
+      },
+      "in_web_content": true,
+      "label": "Choose a tab",
+      "parent_index": 0,
+      "role": "AXWebArea",
+      "screenshot_frame": {
+        "h": 942,
+        "w": 312,
+        "x": 585,
+        "y": 51
+      },
+      "selected": false
+    },
+    {
+      "actions": [
+        "AXShowMenu",
+        "AXScrollToVisible"
+      ],
+      "depth": 2,
+      "element_index": 29,
+      "element_token": "s00002dec:29",
+      "enabled": true,
+      "frame": {
+        "h": 264.0,
+        "w": 280.0,
+        "x": 623.0,
+        "y": 203.0
+      },
+      "in_web_content": true,
+      "parent_index": 27,
+      "role": "AXList",
+      "screenshot_frame": {
+        "h": 264,
+        "w": 280,
+        "x": 601,
+        "y": 151
+      },
+      "selected": false
+    },
+    {
+      "actions": [
+        "AXPress",
+        "AXShowMenu",
+        "AXScrollToVisible"
+      ],
+      "depth": 3,
+      "element_index": 30,
+      "element_token": "s00002dec:30",
+      "enabled": true,
+      "frame": {
+        "h": 66.0,
+        "w": 272.0,
+        "x": 623.0,
+        "y": 203.0
+      },
+      "in_web_content": true,
+      "label": "Navigated page 127.0.0.1 0 secs ago Open Tab",
+      "parent_index": 29,
+      "role": "AXStaticText",
+      "screenshot_frame": {
+        "h": 66,
+        "w": 272,
+        "x": 601,
+        "y": 151
+      },
+      "selected": true,
+      "value": "Navigated page 127.0.0.1 0 secs ago Open Tab"
+    },
+    {
+      "actions": [
+        "AXPress",
+        "AXShowMenu",
+        "AXScrollToVisible"
+      ],
+      "depth": 3,
+      "element_index": 32,
+      "element_token": "s00002dec:32",
+      "enabled": true,
+      "frame": {
+        "h": 66.0,
+        "w": 272.0,
+        "x": 623.0,
+        "y": 335.0
+      },
+      "in_web_content": true,
+      "label": "Navigated page 127.0.0.1 2 hours ago Open Tab",
+      "parent_index": 29,
+      "role": "AXStaticText",
+      "screenshot_frame": {
+        "h": 66,
+        "w": 272,
+        "x": 601,
+        "y": 283
+      },
+      "selected": false,
+      "value": "Navigated page 127.0.0.1 2 hours ago Open Tab"
+    },
+    {
+      "actions": [
+        "AXPress"
+      ],
+      "depth": 1,
+      "element_index": 35,
+      "element_token": "s00002dec:35",
+      "enabled": true,
+      "frame": {
+        "h": 22.0,
+        "w": 22.0,
+        "x": 901.0,
+        "y": 1027.0
+      },
+      "label": "Close This View",
+      "parent_index": 0,
+      "role": "AXButton",
+      "screenshot_frame": {
+        "h": 22,
+        "w": 22,
+        "x": 879,
+        "y": 975
+      },
+      "selected": false
+    },
+    {
+      "actions": [
+        "AXPress",
+        "AXShowMenu"
+      ],
+      "depth": 2,
+      "element_index": 52,
+      "element_token": "s00002dec:52",
+      "enabled": true,
+      "frame": {
+        "h": 30.0,
+        "w": 216.0,
+        "x": 34.0,
+        "y": 323.0
+      },
+      "label": "Navigated page",
+      "parent_index": 0,
+      "role": "AXRadioButton",
+      "screenshot_frame": {
+        "h": 30,
+        "w": 216,
+        "x": 12,
+        "y": 271
+      },
+      "selected": false,
+      "value": "0"
+    }
+  ],
+  "elements_complete": false,
+  "filtered_element_count": 30,
+  "invalidated_snapshot_ids": [
+    "s00002deb"
+  ],
+  "nodes_pending": 0,
+  "nodes_visited": 542,
+  "pid": 79386,
+  "returned_element_count": 30,
+  "screenshot_file_path": "<repo>/research/steps/20/qa-chooser-pointer-target.png",
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 910,
+  "snapshot_id": "s00002dec",
+  "timeout_ms": 1000,
+  "total_element_count": 284,
+  "tree_format": "elements",
+  "truncated": false,
+  "walk_elapsed_ms": 162,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 910.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 28410,
+  "window_title": "Saved starting page"
+}

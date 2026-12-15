@@ -1,0 +1,1519 @@
+{
+ "allowedHosts": [
+  "update.googleapis.com",
+  "edgedl.me.gvt1.com"
+ ],
+ "seconds": 900,
+ "timeline": [
+  {
+   "afterSeconds": 15,
+   "profileMiB": 8,
+   "folders": [
+    "OptimizationGuideModelsManifest"
+   ]
+  },
+  {
+   "afterSeconds": 60,
+   "profileMiB": 24.8,
+   "folders": [
+    "OnDeviceHeadSuggestModel",
+    "OptGuidePredictionModels",
+    "OptimizationGuideModelsManifest",
+    "OptimizationHints",
+    "Subresource Filter"
+   ]
+  },
+  {
+   "afterSeconds": 75,
+   "profileMiB": 99.1,
+   "folders": [
+    "ActorSafetyLists",
+    "AmountExtractionHeuristicRegexes",
+    "CaptchaProviders",
+    "CertificateRevocation",
+    "Crowd Deny",
+    "FileTypePolicies",
+    "MEIPreload",
+    "OnDeviceHeadSuggestModel",
+    "OptGuidePredictionModels",
+    "OptimizationGuideModelsManifest",
+    "OptimizationHints",
+    "PKIMetadata",
+    "SSLErrorAssistant",
+    "SafetyTips",
+    "Subresource Filter",
+    "TrustTokenKeyCommitments",
+    "WasmTtsEngine",
+    "ZxcvbnData"
+   ]
+  }
+ ],
+ "atStart": [
+  "Actor Safety Lists - Version: 0.0.0.0 Status - New Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 0.0.0.0 Status - New Check for update",
+  "Captcha Providers - Version: 0.0.0.0 Status - New Check for update",
+  "Certificate Error Assistant - Version: 0.0.0.0 Status - New Check for update",
+  "CRLSet - Version: 0.0.0.0 Status - New Check for update",
+  "Crowd Deny - Version: 0.0.0.0 Status - New Check for update",
+  "File Type Policies - Version: 0.0.0.0 Status - New Check for update",
+  "MEI Preload - Version: 1.0.7.1652906823 Status - New Check for update",
+  "OnDeviceHeadSuggest - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 0.0.0.0 Status - New Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 0.0.0.0 Status - Downloading Check for update",
+  "Optimization Hints - Version: 0.0.0.0 Status - New Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - New Check for update",
+  "PKI Metadata - Version: 0.0.0.0 Status - New Check for update",
+  "Safety Tips - Version: 0.0.0.0 Status - New Check for update",
+  "Subresource Filter Rules - Version: 0.0.0.0 Status - New Check for update",
+  "Trust Token Key Commitments - Version: 0.0.0.0 Status - New Check for update",
+  "WASM TTS Engine - Version: 0.0.0.0 Status - New Check for update",
+  "Zxcvbn Data Dictionaries - Version: 0.0.0.0 Status - New Check for update"
+ ],
+ "atEnd": [
+  "Actor Safety Lists - Version: 9.8200.9609 Status - Updated Check for update",
+  "Amount Extraction Heuristic Regexes - Version: 4 Status - Updated Check for update",
+  "Captcha Providers - Version: 8.5419.4434 Status - Updated Check for update",
+  "Certificate Error Assistant - Version: 7 Status - Updated Check for update",
+  "CRLSet - Version: 10947 Status - Updated Check for update",
+  "Crowd Deny - Version: 2026.11.16.121 Status - Updated Check for update",
+  "File Type Policies - Version: 159.0.8152.0 Status - Updated Check for update",
+  "MEI Preload - Version: 1.1.0.3 Status - Updated Check for update",
+  "OnDeviceHeadSuggest - Version: 20251024.824731831.14 Status - Updated Check for update",
+  "Optimization Guide Geolocation Permission Predictions - Version: 2026.11.18.1620 Status - Updated Check for update",
+  "Optimization Guide On DeviceModels Manifest - Version: 1.20261112.1 Status - Up-to-date Check for update",
+  "Optimization Hints - Version: 786 Status - Updated Check for update",
+  "Origin Trials - Version: 0.0.0.0 Status - Up-to-date Check for update",
+  "PKI Metadata - Version: 1849 Status - Updated Check for update",
+  "Safety Tips - Version: 3092 Status - Updated Check for update",
+  "Subresource Filter Rules - Version: 9.74.0 Status - Updated Check for update",
+  "Trust Token Key Commitments - Version: 2026.10.12.1 Status - Updated Check for update",
+  "WASM TTS Engine - Version: 20261110.1 Status - Updated Check for update",
+  "Zxcvbn Data Dictionaries - Version: 3 Status - Updated Check for update"
+ ],
+ "profileMiB": 103.1,
+ "files": {
+  "ActorSafetyLists/9.8200.9609/_metadata/verified_contents.json": {
+   "bytes": 1766,
+   "sha256": "70e6ea57b6cc9d05b3ce1525cec1a17b746d0c0e2714ac93f60311a83a95ba6b"
+  },
+  "ActorSafetyLists/9.8200.9609/listdata.json": {
+   "bytes": 2635245,
+   "sha256": "246c7c41b38463721c0476e2659f7fda73bca7c9408ab244be2fbbc716db00d2"
+  },
+  "ActorSafetyLists/9.8200.9609/manifest.json": {
+   "bytes": 82,
+   "sha256": "10068caf4ca65248f2479f859c264e77ef420877065374278bea00269f2ab551"
+  },
+  "AmountExtractionHeuristicRegexes/4/_metadata/verified_contents.json": {
+   "bytes": 1770,
+   "sha256": "7b6a0e35b924a1a8ec78a59d4d5ead7cb73fcfe03d946c3a4a70ba17f81ade03"
+  },
+  "AmountExtractionHeuristicRegexes/4/heuristic_regexes.binarypb": {
+   "bytes": 633,
+   "sha256": "a10f65d7e0d56702d6f08850c8bee9bd51af17f4be051900ff2b88c9217e425f"
+  },
+  "AmountExtractionHeuristicRegexes/4/manifest.json": {
+   "bytes": 94,
+   "sha256": "95a2b0748baee70740ff2d5da78f98b5a29950562f989591f0b0b5bf13354b85"
+  },
+  "CaptchaProviders/8.5419.4434/_metadata/verified_contents.json": {
+   "bytes": 1778,
+   "sha256": "54c040ee0e23c3878308a505e28a6c616a321adae3690695b37af7b86a1a0e3c"
+  },
+  "CaptchaProviders/8.5419.4434/captcha_providers.json": {
+   "bytes": 414,
+   "sha256": "9e389af6a5bbbdaf1d162eb8f54f6db6fcd33e070b3958c4330b185152847281"
+  },
+  "CaptchaProviders/8.5419.4434/manifest.json": {
+   "bytes": 91,
+   "sha256": "738bc3a347d6ffbcaad9fc9db10a11059993886d214c56025cc978207e759cde"
+  },
+  "CertificateRevocation/10947/LICENSE": {
+   "bytes": 1558,
+   "sha256": "3dbd2c90050b652d63656481c3e5871c52261575292db77d4ea63419f187a55b"
+  },
+  "CertificateRevocation/10947/_metadata/verified_contents.json": {
+   "bytes": 1512,
+   "sha256": "a9a531fa54d1d95db00ff7daec01a7261ce19131dacd2972e8a2ea5f8844f8cf"
+  },
+  "CertificateRevocation/10947/crl-set": {
+   "bytes": 9782558,
+   "sha256": "5e7f0c865707f11f614d102a29293ca3f033781a144921a262013af2f5937129"
+  },
+  "CertificateRevocation/10947/manifest.json": {
+   "bytes": 95,
+   "sha256": "733c17cd34ebc4de8d67846946d7d7da75b79261a51603dcbfd64480d2ec48a9"
+  },
+  "Crowd Deny/2026.11.16.121/Preload Data": {
+   "bytes": 241729,
+   "sha256": "baee4ba3f96cbe263fd46713cfeebcb3f22648dc6ab4d723a379a98e70e34454"
+  },
+  "Crowd Deny/2026.11.16.121/_metadata/verified_contents.json": {
+   "bytes": 1769,
+   "sha256": "0df5bc3cc2639ccd7abad9b96f9e39a416a5be8acfa87a9040d69267970fe2a2"
+  },
+  "Crowd Deny/2026.11.16.121/manifest.json": {
+   "bytes": 110,
+   "sha256": "e87c5ca9428e04dc91965318feee5092230e11b308f8086ce4bea8ba7ea26840"
+  },
+  "FileTypePolicies/159.0.8152.0/_metadata/verified_contents.json": {
+   "bytes": 1439,
+   "sha256": "458b170313ed54cadad3b98c498a334766f807677ac6e3ca74630dc65604c42e"
+  },
+  "FileTypePolicies/159.0.8152.0/download_file_types.pb": {
+   "bytes": 8079,
+   "sha256": "6e2347c2df96627fefd2d9cb7d85d9b7f43f03fb86b4fe0a8382ed0c5aa5230f"
+  },
+  "FileTypePolicies/159.0.8152.0/manifest.json": {
+   "bytes": 86,
+   "sha256": "93290e8a28aac0c0c025bb667a534a74dfb7132507627d1087d063f961034ade"
+  },
+  "MEIPreload/1.1.0.3/_metadata/verified_contents.json": {
+   "bytes": 1766,
+   "sha256": "48264eccb505f5c0eb1e0d8ddabf79e4fd664018dce8f65642e0052fbeeba6ad"
+  },
+  "MEIPreload/1.1.0.3/manifest.json": {
+   "bytes": 202,
+   "sha256": "8bd59f33a6e286c7e7352dfaebc9b03cea4e0e959a8ebb2f04b69bd92e107dc1"
+  },
+  "MEIPreload/1.1.0.3/preloaded_data.pb": {
+   "bytes": 8219,
+   "sha256": "9b32ba9222d44bebc479ffa9704d2a9abccae153982838a3b9a79846b80877a3"
+  },
+  "OnDeviceHeadSuggestModel/20251024.824731831.14/_metadata/verified_contents.json": {
+   "bytes": 1796,
+   "sha256": "646324657105f33e237f623c957bfc66cb76e8ca69f3424ceb4aabb7f653f7ad"
+  },
+  "OnDeviceHeadSuggestModel/20251024.824731831.14/cr_en-us_500000_index.bin": {
+   "bytes": 7928141,
+   "sha256": "a9a64007e07df44303f9df08ede0d7eaa1aa3f2c5783d631bd969f1e8a709f91"
+  },
+  "OnDeviceHeadSuggestModel/20251024.824731831.14/manifest.json": {
+   "bytes": 108,
+   "sha256": "ba6fcb8964f3dd492fec803586a6cf000789745e0f6dee9a89f7eb1ab9d470be"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/_metadata/verified_contents.json": {
+   "bytes": 1543,
+   "sha256": "4ae36770f8b8d1ae8dee32bf2796330420e5940d20ed7d624968de3be2089d50"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/manifest.json": {
+   "bytes": 113,
+   "sha256": "3966ff0448b4f54b6d8a56672d6fe88ad3b20273af320c73850895dd6b17ab71"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/model-info.pb": {
+   "bytes": 165,
+   "sha256": "b48419e986b5fed0efe0d520998620548b683c0a0c5fa7f96b749cb25f639483"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/model.tflite": {
+   "bytes": 31520,
+   "sha256": "9f2a1930de1d0e5ca917447e4d2acde87a0913db9a3119f0f34d3f7a468dbc85"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/model_info.pb.txt": {
+   "bytes": 490,
+   "sha256": "202f1b49e547448878a3c48b7081d7bfaeaa872e3e37333ac4e71772e67837c4"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/_metadata/verified_contents.json": {
+   "bytes": 4382,
+   "sha256": "f8c48be034d1f47310ad3517b03a0fd32152879d4498e578f3563569c8a82442"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/laya_solution_config.binarypb": {
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/manifest.binarypb": {
+   "bytes": 11978,
+   "sha256": "29af88b6817631e7529580c243450f34700328599129fe63906ad81389bea5fb"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/manifest.json": {
+   "bytes": 84,
+   "sha256": "ccecc60b3327c308bfaa7cc946fe72037b5fa8ffe2959492f935b72761ea2981"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/prompt_gemma4_12b_solution_config.binarypb": {
+   "bytes": 970,
+   "sha256": "bd41bc4a9cd2ba0aabd36a2f56e5d8d396cb9b9c735469130005a9f8f6c7fc33"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/prompt_gemma4_4b_solution_config.binarypb": {
+   "bytes": 970,
+   "sha256": "bd41bc4a9cd2ba0aabd36a2f56e5d8d396cb9b9c735469130005a9f8f6c7fc33"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/prompt_gemma4_solution_config.binarypb": {
+   "bytes": 970,
+   "sha256": "bd41bc4a9cd2ba0aabd36a2f56e5d8d396cb9b9c735469130005a9f8f6c7fc33"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/prompt_solution_config.binarypb": {
+   "bytes": 970,
+   "sha256": "bd41bc4a9cd2ba0aabd36a2f56e5d8d396cb9b9c735469130005a9f8f6c7fc33"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/proofreader_small_expert_model_solution_config.binarypb": {
+   "bytes": 498,
+   "sha256": "4fcf7a99bc9d8ef1e94cedc734fe3ffaac142faeae6526e3ce698b4c9b5841e2"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/scam_detection_solution_config.binarypb": {
+   "bytes": 1010,
+   "sha256": "3adff134a5dce3a061cdeee052a4a61b6cbb2e3ec4ea76063fc858f61a6e5b44"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/speech_recognition_small_expert_model_solution_config.binarypb": {
+   "bytes": 12,
+   "sha256": "4fa54d5929befd5dcdd3b368a40ec9ff027e6ea2dd2383f39d53b2abce5eef54"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/summarizer_gemma4_12b_solution_config.binarypb": {
+   "bytes": 15298,
+   "sha256": "0a2101e272b2e14cbe3704975200f33fbb2a2482929484ab231061e728e48002"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/summarizer_gemma4_4b_solution_config.binarypb": {
+   "bytes": 15298,
+   "sha256": "0a2101e272b2e14cbe3704975200f33fbb2a2482929484ab231061e728e48002"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/summarizer_gemma4_solution_config.binarypb": {
+   "bytes": 15298,
+   "sha256": "0a2101e272b2e14cbe3704975200f33fbb2a2482929484ab231061e728e48002"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/summarizer_nano_v3_solution_config.binarypb": {
+   "bytes": 15294,
+   "sha256": "6fe373c4aa273fc929931216fa8a670342e0d3475b10617d21ccc59c78499308"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/summarizer_small_expert_model_solution_config.binarypb": {
+   "bytes": 1415,
+   "sha256": "f6f8d80cfce4937741f8f9f4061740715063f7048fb55081db2b00d3930ca9c3"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/writing_assistance_gemma4_12b_solution_config.binarypb": {
+   "bytes": 11670,
+   "sha256": "814d2ed5e8eaadfaa6471f43ca8a024498ada20e2a6ab04fe2d21f0e0099af8c"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/writing_assistance_gemma4_4b_solution_config.binarypb": {
+   "bytes": 11670,
+   "sha256": "814d2ed5e8eaadfaa6471f43ca8a024498ada20e2a6ab04fe2d21f0e0099af8c"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/writing_assistance_gemma4_solution_config.binarypb": {
+   "bytes": 11670,
+   "sha256": "814d2ed5e8eaadfaa6471f43ca8a024498ada20e2a6ab04fe2d21f0e0099af8c"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/writing_assistance_solution_config.binarypb": {
+   "bytes": 11670,
+   "sha256": "814d2ed5e8eaadfaa6471f43ca8a024498ada20e2a6ab04fe2d21f0e0099af8c"
+  },
+  "OptimizationHints/786/_metadata/verified_contents.json": {
+   "bytes": 1766,
+   "sha256": "d9a837d3f926f779448d3a7fb5091dcff13d8599d9a8c49d8281714a955fc058"
+  },
+  "OptimizationHints/786/manifest.json": {
+   "bytes": 108,
+   "sha256": "f60ee235ea3bf6be89f11fb53af207e1209f34c26fe60a35c312887205e1f53b"
+  },
+  "OptimizationHints/786/optimization-hints.pb": {
+   "bytes": 567934,
+   "sha256": "6e7410c2e9064147b8b2da34c01e87d61ba8045ea2b005c6434d0cb437394c0e"
+  },
+  "PKIMetadata/1849/_metadata/verified_contents.json": {
+   "bytes": 2080,
+   "sha256": "4966d72006b079e22d4b1196b157c8b2f402cb152b010b1df5a541d468b04631"
+  },
+  "PKIMetadata/1849/crs.pb": {
+   "bytes": 344073,
+   "sha256": "65e3dff3ec3099d3dcbdeb87704d148345f7831feccffc826d8fd12ae8efee6e"
+  },
+  "PKIMetadata/1849/ct_config.pb": {
+   "bytes": 70331,
+   "sha256": "1867927d0573e68edc75261c3508d821cd706871cb53ddc36660a14749acd63d"
+  },
+  "PKIMetadata/1849/kp_pinslist.pb": {
+   "bytes": 8046,
+   "sha256": "a850983d17d0770d9dfd6b7f5c8f1ddda74ac8b66c66b92b49dcd78c9bc5c02b"
+  },
+  "PKIMetadata/1849/manifest.json": {
+   "bytes": 73,
+   "sha256": "59c818615bc22377f9402347adf491be2a79289413688b30c71607f816fb8b76"
+  },
+  "PKIMetadata/1849/mtc_config.pb": {
+   "bytes": 15163,
+   "sha256": "ce90b23f0bf812a757c2145927f7f83ab598995e1243619d94edb5d2ecb64fa9"
+  },
+  "SSLErrorAssistant/7/_metadata/verified_contents.json": {
+   "bytes": 1765,
+   "sha256": "a0bc246e8e160a9bb32fa60f4e7a04d148a17125f426509466031e07731fdf81"
+  },
+  "SSLErrorAssistant/7/manifest.json": {
+   "bytes": 76,
+   "sha256": "20b91160e2611d3159ad82857323febc906457756678ab73f305c3a1e399d18d"
+  },
+  "SSLErrorAssistant/7/ssl_error_assistant.pb": {
+   "bytes": 2816,
+   "sha256": "ac354a4723aaa4f06bec385ddde4a4d0983ad51456f52b31a8068ec97d5b5ea7"
+  },
+  "SafetyTips/3092/_metadata/verified_contents.json": {
+   "bytes": 1758,
+   "sha256": "dbe2b9633a846ea9cc53415961df61c97e3c0b39fa92c4374dba9437e48c6947"
+  },
+  "SafetyTips/3092/manifest.json": {
+   "bytes": 72,
+   "sha256": "a408d874f731da9fd242aca690324d2fa05a2b80ee0744e49543dd514a1cb07f"
+  },
+  "SafetyTips/3092/safety_tips.pb": {
+   "bytes": 178473,
+   "sha256": "a711ed1b1f043797d9518081fd03212a4ae704963a96d053d795ab84bb344759"
+  },
+  "Subresource Filter/Indexed Rules/38/9.74.0/Ruleset Data": {
+   "bytes": 252224,
+   "sha256": "8a766471e9b5cc7f47a0d5f246ca59eddb5dd53420c59cba7eb8ccc07bc90d8c"
+  },
+  "Subresource Filter/Unindexed Rules/9.74.0/Filtering Rules": {
+   "bytes": 158532,
+   "sha256": "1f15c54066072486e72c1968e7535c6a647cdfc2784fbe4b9b600e624f83bca7"
+  },
+  "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt": {
+   "bytes": 24623,
+   "sha256": "1d4ff95ce9c6e21fe4a4ff3b41e7a0df88638dd449d909a7b46974d3dfab7311"
+  },
+  "Subresource Filter/Unindexed Rules/9.74.0/_metadata/verified_contents.json": {
+   "bytes": 1529,
+   "sha256": "202523db816ad0ae2bae8b907c6bdb2b4f5baf08e188794229d392c99f8c18cb"
+  },
+  "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": {
+   "bytes": 114,
+   "sha256": "117bae838c4346480bb1cefd639670f66694a8c7fea1edd904dcf76f9b9e3b2f"
+  },
+  "TrustTokenKeyCommitments/2026.10.12.1/LICENSE": {
+   "bytes": 1558,
+   "sha256": "3dbd2c90050b652d63656481c3e5871c52261575292db77d4ea63419f187a55b"
+  },
+  "TrustTokenKeyCommitments/2026.10.12.1/_metadata/verified_contents.json": {
+   "bytes": 1865,
+   "sha256": "c9e76a313bb06d9d761611d7cb8c2ab8de59eb9959b77458138630dacebaeb0e"
+  },
+  "TrustTokenKeyCommitments/2026.10.12.1/keys.json": {
+   "bytes": 3590,
+   "sha256": "b0724d5592e6441a840c6622d7ad51caad2564a3746e563ce1f1bbde30944b2b"
+  },
+  "TrustTokenKeyCommitments/2026.10.12.1/manifest.json": {
+   "bytes": 80,
+   "sha256": "abe933f0db95b1a75786da21de82feb5270ffa7ae072270923da2437710d93ba"
+  },
+  "WasmTtsEngine/20261110.1/_metadata/verified_contents.json": {
+   "bytes": 2610,
+   "sha256": "a5cb659c8501f8196fde66531ae1119b3f8dc36bf2fb194538265b7601f707db"
+  },
+  "WasmTtsEngine/20261110.1/background_compiled.js": {
+   "bytes": 19864,
+   "sha256": "25c4dc4a4942f071a2baa9a789d3cb4c21ca175c0e9f32036ad37c8a01f6811a"
+  },
+  "WasmTtsEngine/20261110.1/bindings_main.js": {
+   "bytes": 255991,
+   "sha256": "a44c5e2f2f514fc76d15bf6b1502534986e1c8786b43902acf459d825ee052d5"
+  },
+  "WasmTtsEngine/20261110.1/bindings_main.wasm": {
+   "bytes": 23914044,
+   "sha256": "8af12df15be0dcf84345dcbb52e8d18bb327ee8cbd620ecb3c404fabe278f947"
+  },
+  "WasmTtsEngine/20261110.1/manifest.json": {
+   "bytes": 83,
+   "sha256": "02e98c1116be9c77d239c339b7b9baab298ac2035db21629772a490dadafb6c9"
+  },
+  "WasmTtsEngine/20261110.1/offscreen.html": {
+   "bytes": 115,
+   "sha256": "90c94c10674d45fcf96eae555b55ab4c0250519850794d990d0e5a316596a1ec"
+  },
+  "WasmTtsEngine/20261110.1/offscreen_compiled.js": {
+   "bytes": 66725,
+   "sha256": "61d36d7d05f4c4d871914c473008632593c155aabeda3e96d99b6918856777bb"
+  },
+  "WasmTtsEngine/20261110.1/streaming_worklet_processor.js": {
+   "bytes": 2352,
+   "sha256": "aa543f45b3440d4fd1ec8bb5eaf5d165574e353848a7d3b32909d1e9e29ef61c"
+  },
+  "WasmTtsEngine/20261110.1/voices.json": {
+   "bytes": 49913,
+   "sha256": "3e9718474eb197a5e4d7228c6fa72919713c11b7bc7352dbae48b0ebd32f7852"
+  },
+  "WasmTtsEngine/20261110.1/wasm_tts_manifest_v3.json": {
+   "bytes": 1151,
+   "sha256": "32d7cfed6df3f0dd9d561c43f3cca697bc3399f3024a43a603d6e97801eb87e0"
+  },
+  "ZxcvbnData/3/_metadata/verified_contents.json": {
+   "bytes": 2437,
+   "sha256": "5d6bcb37f239a11bcdeebf2960594eb2c26af18244572c07412f7af4a975c168"
+  },
+  "ZxcvbnData/3/english_wikipedia.txt": {
+   "bytes": 277015,
+   "sha256": "b29af10c62218f948eb299e0c68b176ab1c5ecdfe9813bd957bf2c434e90813e"
+  },
+  "ZxcvbnData/3/female_names.txt": {
+   "bytes": 26708,
+   "sha256": "08346ad80d8d829fda1064485420da1e0771ba1e0dcd954252d43b61c5116aaf"
+  },
+  "ZxcvbnData/3/male_names.txt": {
+   "bytes": 6672,
+   "sha256": "34519e42ef61ea5eae6b9f74a735926c86ed8d1c19d21726da1af6039a66c688"
+  },
+  "ZxcvbnData/3/manifest.json": {
+   "bytes": 69,
+   "sha256": "aeb364b60303212808fac02eb490ee5b054ae843ce084376e5981ef8767e5198"
+  },
+  "ZxcvbnData/3/passwords.txt": {
+   "bytes": 241951,
+   "sha256": "f65b16793f0d335c87bf5bb4b19bcfc457462396169080b8c11a7c6f1d8b3731"
+  },
+  "ZxcvbnData/3/ranked_dicts": {
+   "bytes": 886570,
+   "sha256": "5820d0bf9cfc363ff929492b1eb6df430039f4ac0e212a5b5411f7c2614f79d0"
+  },
+  "ZxcvbnData/3/surnames.txt": {
+   "bytes": 76077,
+   "sha256": "3362648c77af4ee84a6383800fb5a5cb0493703d4bfc1557e05f315fc41b2699"
+  },
+  "ZxcvbnData/3/us_tv_and_film.txt": {
+   "bytes": 164290,
+   "sha256": "f146e15ecba3f37adcd7aa4fb23797555d1ab55489fbb0b989c60073f638aaa0"
+  }
+ },
+ "manifests": {
+  "ActorSafetyLists/9.8200.9609/manifest.json": {
+   "manifest_version": 2,
+   "name": "listdata.json",
+   "version": "9.8200.9609"
+  },
+  "AmountExtractionHeuristicRegexes/4/manifest.json": {
+   "manifest_version": 2,
+   "name": "Amount Extraction Heuristic Regexes",
+   "version": "4"
+  },
+  "CaptchaProviders/8.5419.4434/manifest.json": {
+   "manifest_version": 2,
+   "name": "captcha_providers.json",
+   "version": "8.5419.4434"
+  },
+  "CertificateRevocation/10947/manifest.json": {
+   "manifest_version": 2,
+   "name": "crl-set-9292448676332689349.data",
+   "version": "10947"
+  },
+  "Crowd Deny/2026.11.16.121/manifest.json": {
+   "manifest_version": 2,
+   "name": "Crowd Deny",
+   "preload_data_format": 1,
+   "version": "2026.11.16.121"
+  },
+  "FileTypePolicies/159.0.8152.0/manifest.json": {
+   "manifest_version": 2,
+   "name": "fileTypePolicies",
+   "version": "159.0.8152.0"
+  },
+  "MEIPreload/1.1.0.3/manifest.json": {
+   "manifest_version": 2,
+   "name": "MEI Preload",
+   "version": "1.1.0.3",
+   "description": "Preloaded Media Engagement Index data.",
+   "update_url": "https://clients2.google.com/service/update2/crx"
+  },
+  "OnDeviceHeadSuggestModel/20251024.824731831.14/manifest.json": {
+   "manifest_version": 2,
+   "name": "OnDeviceHeadSuggestENUS500000",
+   "version": "20251024.824731831.14"
+  },
+  "OptGuidePredictionModels/GeolocationPermissions/2026.11.18.1620/manifest.json": {
+   "manifest_version": 2,
+   "name": "Geolocation Permission Predictions Model",
+   "version": "2026.11.18.1620"
+  },
+  "OptimizationGuideModelsManifest/1.20261112.1/manifest.json": {
+   "manifest_version": 2,
+   "name": "Model Manifest",
+   "version": "1.20261112.1"
+  },
+  "OptimizationHints/786/manifest.json": {
+   "manifest_version": 2,
+   "name": "Optimization Hints",
+   "version": "786",
+   "ruleset_format": "1.0.0"
+  },
+  "PKIMetadata/1849/manifest.json": {
+   "manifest_version": 2,
+   "name": "pkiMetadata",
+   "version": "1849"
+  },
+  "SSLErrorAssistant/7/manifest.json": {
+   "manifest_version": 2,
+   "name": "sslErrorAssistant",
+   "version": "7"
+  },
+  "SafetyTips/3092/manifest.json": {
+   "manifest_version": 2,
+   "name": "safetyTips",
+   "version": "3092"
+  },
+  "Subresource Filter/Unindexed Rules/9.74.0/manifest.json": {
+   "manifest_version": 2,
+   "name": "Subresource Filtering Rules",
+   "ruleset_format": 1,
+   "version": "9.74.0"
+  },
+  "TrustTokenKeyCommitments/2026.10.12.1/manifest.json": {
+   "manifest_version": 2,
+   "name": "trustToken",
+   "version": "2026.10.12.1"
+  },
+  "WasmTtsEngine/20261110.1/manifest.json": {
+   "manifest_version": 2,
+   "name": "WASM TTS Engine",
+   "version": "20261110.1"
+  },
+  "ZxcvbnData/3/manifest.json": {
+   "manifest_version": 2,
+   "name": "zxcvbnData",
+   "version": "3"
+  }
+ },
+ "localState": {
+  "componentIds": [
+   "bjbcblmdcnggnibecjikpoljcgkbgphl",
+   "ceofaddefefcbblgcgnibnonglccbfja",
+   "efniojlnjndmcbiieegkicadnoecjjef",
+   "gcmjkmgdlgnkkcocmoeiminaijmmjnii",
+   "ggkkehgbnfjpeggfpleeakpidbkibbmn",
+   "giekcmmlnklenlaomppkphknjmnnpneh",
+   "hajigopbbjhghbfimgkfmpenfkclmohk",
+   "hfnkpimlhhgieaddgfemjhofmfblmnib",
+   "jflookgnkcckhobaglndicnbbgbonegd",
+   "khaoiebndkojlmppeemjhbpbandiljpe",
+   "kiabhabjdbkjdpjbpigfodbdjmbglcoo",
+   "kpfeefaldebcckpkaeelpiecbjfpbmle",
+   "laoigpblnllgcgjnjnllmfolckpjlhki",
+   "llkgjffcdpffmhiakmfcdcblohccpfmo",
+   "lmelglejhemejginpboagddgdfbepgmp",
+   "ninodabcejpeglfjbkhdplaoglpcbffj",
+   "obedbbhbpmojnkanicioggnmelmoomoc",
+   "ojhpjlocmbogdgmfpkhlaaeamibhnphh",
+   "pficcddpglkpaaihklmahepgjmefdnom"
+  ],
+  "onDeviceAi": {
+   "model_execution": {
+    "last_usage_by_feature": {}
+   },
+   "model_store_metadata": {},
+   "on_device": {
+    "embedding_api_model_download_eligible": false,
+    "last_version": "160.0.8171.0",
+    "model_crash_count": 0,
+    "performance_class": 8,
+    "performance_class_gpu_id": "0:0:",
+    "performance_class_version": "160.0.8171.0",
+    "vram_mb": "0"
+   }
+  }
+ },
+ "downloads": [
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 14364
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 23534
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 58540
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 481516
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 4623756
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 6995
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj/d48966c8ee65ceba51749b9e0942a1b4beb68f7ef3b1626c9c1a7d39c5a1f5b5",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 263620
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 4948
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 5183
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 9283927
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd/0cf1155b4d9e26e773c8df0faebeb0ee9de1b0a54a9715191b7f2b78c48c1acd",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 66492
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 305135
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 81820
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 878374
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 10822
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 4018
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl/5c24d8a022d86a097526b5dd8cfcfefa68aa1e2a38c356136215d78742340cd2",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 4513936
+  },
+  {
+   "url": "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+   "method": "GET",
+   "status": "HTTP/1.1 200 OK",
+   "bytes": 3727
+  }
+ ],
+ "updateAnswers": [
+  {
+   "protocol": "4.0",
+   "apps": [
+    {
+     "appid": "ceofaddefefcbblgcgnibnonglccbfja",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "1.20261112.1",
+      "pipelines": [
+       {
+        "id": "1:xz:8946417e3462097961312e7ed3739311db8204f5c5e90a891a98a36ae2c493a6:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 14364,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+           "http://dl.google.com/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+           "https://dl.google.com/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+           "http://www.google.com/dl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e",
+           "https://www.google.com/dl/diffgen-puffin/ceofaddefefcbblgcgnibnonglccbfja/b9d9186db46014257a4df57916cf0261f0bb7d6f16dba90c6938a040222f7c9e"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 136257,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:8946417e3462097961312e7ed3739311db8204f5c5e90a891a98a36ae2c493a6:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 136257,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3",
+           "http://dl.google.com/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3",
+           "https://dl.google.com/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3",
+           "http://www.google.com/dl/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3",
+           "https://www.google.com/dl/release2/chrome_component/ada4jxxmzh2vk3uy4snv27rmlk5q_1.20261112.1/ceofaddefefcbblgcgnibnonglccbfja_1.20261112.1_all_adppxfatmlmx2zdpehqiohdck4ea.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 136257,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "protocol": "4.0",
+   "apps": [
+    {
+     "appid": "ceofaddefefcbblgcgnibnonglccbfja",
+     "status": "ok",
+     "updatecheck": {
+      "status": "noupdate",
+      "pipelines": []
+     }
+    },
+    {
+     "appid": "kpfeefaldebcckpkaeelpiecbjfpbmle",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "2026.11.18.1620",
+      "pipelines": [
+       {
+        "id": "1:full:6678a232cf50ac03958552ba76242d5a95e44655f38d1f663bbdeee2a2d7465c:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 23534,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+           "http://dl.google.com/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+           "https://dl.google.com/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+           "http://www.google.com/dl/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3",
+           "https://www.google.com/dl/release2/chrome_component/adcqu4wgs4nw46c4q5rkr56fhjyq_2026.11.18.1620/kpfeefaldebcckpkaeelpiecbjfpbmle_2026.11.18.1620_all_jhq377kbfpuowac3n2imwqxsmi.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 23534,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "gcmjkmgdlgnkkcocmoeiminaijmmjnii",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "9.74.0",
+      "pipelines": [
+       {
+        "id": "1:xz:da0ec1e23edf5e2f0e9a16325209ec17dbe122425a3b9d38ea6ce9d6d54a6c75:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 58540,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+           "http://dl.google.com/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf",
+           "https://dl.google.com/diffgen-puffin/gcmjkmgdlgnkkcocmoeiminaijmmjnii/a6e9575c5e7f088beab6d591b3d12d74dd41188d08404c11e63229baa5ccccbf"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 186684,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:da0ec1e23edf5e2f0e9a16325209ec17dbe122425a3b9d38ea6ce9d6d54a6c75:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 186684,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3",
+           "http://dl.google.com/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3",
+           "https://dl.google.com/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3",
+           "http://www.google.com/dl/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3",
+           "https://www.google.com/dl/release2/chrome_component/mevay4kzkxgmspmhaxyowbfyqm_9.74.0/gcmjkmgdlgnkkcocmoeiminaijmmjnii_9.74.0_all_achrt3cszwof6mz5yhud6bfrsdsa.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 186684,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "lmelglejhemejginpboagddgdfbepgmp",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "786",
+      "pipelines": [
+       {
+        "id": "1:full:6e86ed91db7216dd7551fb372782b6301eca9117e74b91eca5dc3a364c814cf1:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 572479,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+           "http://dl.google.com/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+           "https://dl.google.com/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+           "http://www.google.com/dl/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3",
+           "https://www.google.com/dl/release2/chrome_component/adeau3cgfcuxof3i67fdt7z5v6ka_786/lmelglejhemejginpboagddgdfbepgmp_786_all_ZZ_plzpyckfsdztpaorxf2cx3akqy.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 572479,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "obedbbhbpmojnkanicioggnmelmoomoc",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "20251024.824731831.14",
+      "pipelines": [
+       {
+        "id": "1:xz:23759e3f6d0119a00038b963cec9fb7abafd7b65a35a7e83c7697511db59e6e7:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 4623756,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4",
+           "http://dl.google.com/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4",
+           "https://dl.google.com/diffgen-puffin/obedbbhbpmojnkanicioggnmelmoomoc/e40bb820d29fb9a9bf8935fa5fbe77b363cf9c553cd0c1993bf0a9bec48686e4"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 7932363,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:23759e3f6d0119a00038b963cec9fb7abafd7b65a35a7e83c7697511db59e6e7:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 7932363,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3",
+           "http://dl.google.com/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3",
+           "https://dl.google.com/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3",
+           "http://www.google.com/dl/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3",
+           "https://www.google.com/dl/release2/chrome_component/acl5xxtkzzfyki2lvq3i2acybumq_20251024.824731831.14/obedbbhbpmojnkanicioggnmelmoomoc_20251024.824731831.14_all_ENUS500000_pvfnv4psgpsyzcf3aznhkmdrk4.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 7932363,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "kiabhabjdbkjdpjbpigfodbdjmbglcoo",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "2026.10.12.1",
+      "pipelines": [
+       {
+        "id": "1:full:d3d7173b45515677b8bdc6bb426086249f99d9e7dbd40987f76709589d5ba687:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 9470,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+           "http://dl.google.com/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+           "https://dl.google.com/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+           "http://www.google.com/dl/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3",
+           "https://www.google.com/dl/release2/chrome_component/adhr77yzjz2qlqkv6thtqq2efneq_2026.10.12.1/kiabhabjdbkjdpjbpigfodbdjmbglcoo_2026.10.12.01_all_lsi7smbwpj4ae6vfevv2lbxwhe.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 9470,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "ninodabcejpeglfjbkhdplaoglpcbffj",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "9.8200.9609",
+      "pipelines": [
+       {
+        "id": "1:xz:c1d06372335775cfd1512f62e8a0464d08f5058a6a622904f2357fb2c3aa6b09:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 263620,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj/d48966c8ee65ceba51749b9e0942a1b4beb68f7ef3b1626c9c1a7d39c5a1f5b5",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj/d48966c8ee65ceba51749b9e0942a1b4beb68f7ef3b1626c9c1a7d39c5a1f5b5",
+           "http://dl.google.com/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj/d48966c8ee65ceba51749b9e0942a1b4beb68f7ef3b1626c9c1a7d39c5a1f5b5",
+           "https://dl.google.com/diffgen-puffin/ninodabcejpeglfjbkhdplaoglpcbffj/d48966c8ee65ceba51749b9e0942a1b4beb68f7ef3b1626c9c1a7d39c5a1f5b5"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 2639389,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:c1d06372335775cfd1512f62e8a0464d08f5058a6a622904f2357fb2c3aa6b09:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 2639389,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3",
+           "http://dl.google.com/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3",
+           "https://dl.google.com/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3",
+           "http://www.google.com/dl/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3",
+           "https://www.google.com/dl/release2/chrome_component/mrhg5zmkssc24jb5rjg26bw4kq_9.8200.9609/ninodabcejpeglfjbkhdplaoglpcbffj_9.8200.9609_all_h45lbohl3ouevw2ypqmktnptte.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 2639389,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "khaoiebndkojlmppeemjhbpbandiljpe",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "159.0.8152.0",
+      "pipelines": [
+       {
+        "id": "1:xz:6d5706977d3f8746c13edad440ebab18f776334209e896bbe3e4d882a19d8141:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 4948,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a",
+           "http://dl.google.com/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a",
+           "https://dl.google.com/diffgen-puffin/khaoiebndkojlmppeemjhbpbandiljpe/b46e2765966cc50d1181c8c28b14707d3f5d256f08fc95c7b077c7f40a26960a"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 11405,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:6d5706977d3f8746c13edad440ebab18f776334209e896bbe3e4d882a19d8141:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 11405,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3",
+           "http://dl.google.com/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3",
+           "https://dl.google.com/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3",
+           "http://www.google.com/dl/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3",
+           "https://www.google.com/dl/release2/chrome_component/ac56ouz45cqxruv3la6grgavg2ea_159.0.8152.0/khaoiebndkojlmppeemjhbpbandiljpe_159.0.8152.0_mac_nvaihmfjf74vgic5dv5cx2l56a.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 11405,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "giekcmmlnklenlaomppkphknjmnnpneh",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "7",
+      "pipelines": [
+       {
+        "id": "1:full:3eb16d6c28b502ac4cfee8f4a148df05f4d93229fa36a71db8b08d06329ff18a:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 5407,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "http://redirector.gvt1.com/edgedl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "https://redirector.gvt1.com/edgedl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "http://dl.google.com/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "https://dl.google.com/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "http://www.google.com/dl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3",
+           "https://www.google.com/dl/release2/chrome_component/V3P1l2hLvLw_7/7_all_sslErrorAssistant.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 5407,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "llkgjffcdpffmhiakmfcdcblohccpfmo",
+     "status": "ok",
+     "updatecheck": {
+      "status": "noupdate",
+      "pipelines": []
+     }
+    },
+    {
+     "appid": "hfnkpimlhhgieaddgfemjhofmfblmnib",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "10947",
+      "pipelines": [
+       {
+        "id": "1:full:60094bdd6cc4d884dd309edbde63d21ae0fe80112443ae1f6c5f46e7c785d36d:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 9787583,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+           "http://dl.google.com/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+           "https://dl.google.com/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+           "http://www.google.com/dl/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3",
+           "https://www.google.com/dl/release2/chrome_component/adzxldsp5ykvb3l36dd6dkxf5nqq_10947/hfnkpimlhhgieaddgfemjhofmfblmnib_10947_all_brynh63w3tlkeosxdiwt27sh3m.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 9787583,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "jflookgnkcckhobaglndicnbbgbonegd",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "3092",
+      "pipelines": [
+       {
+        "id": "1:xz:3b1293b1cd2b0b9ebc8c64bf5c6a0407ffad78a0364bbac71c5fe7d3e1bd7657:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 66492,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd/0cf1155b4d9e26e773c8df0faebeb0ee9de1b0a54a9715191b7f2b78c48c1acd",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd/0cf1155b4d9e26e773c8df0faebeb0ee9de1b0a54a9715191b7f2b78c48c1acd",
+           "http://dl.google.com/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd/0cf1155b4d9e26e773c8df0faebeb0ee9de1b0a54a9715191b7f2b78c48c1acd",
+           "https://dl.google.com/diffgen-puffin/jflookgnkcckhobaglndicnbbgbonegd/0cf1155b4d9e26e773c8df0faebeb0ee9de1b0a54a9715191b7f2b78c48c1acd"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 182599,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:3b1293b1cd2b0b9ebc8c64bf5c6a0407ffad78a0364bbac71c5fe7d3e1bd7657:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 182599,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3",
+           "http://dl.google.com/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3",
+           "https://dl.google.com/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3",
+           "http://www.google.com/dl/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3",
+           "https://www.google.com/dl/release2/chrome_component/acocdnltoq3fiz5amdnaq2i5j5ca_3092/jflookgnkcckhobaglndicnbbgbonegd_3092_all_ahxh6jruqhhwu3ei5bavmdcw44.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 182599,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "efniojlnjndmcbiieegkicadnoecjjef",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "1849",
+      "pipelines": [
+       {
+        "id": "1:full:6c2f27466219e1f9ede8d30cb7176bf7c04ac43d3461738c4a2ed41575499738:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 442982,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+           "http://dl.google.com/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+           "https://dl.google.com/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+           "http://www.google.com/dl/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3",
+           "https://www.google.com/dl/release2/chrome_component/iewbjrsuelsddstse5nq2unkyu_1849/efniojlnjndmcbiieegkicadnoecjjef_1849_all_dr7afyqdbbkwkv6dtbzmutqsdu.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 442982,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "ggkkehgbnfjpeggfpleeakpidbkibbmn",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "2026.11.16.121",
+      "pipelines": [
+       {
+        "id": "1:xz:1036cf7860d3032d132d98a5f7840d476a668830e52096dc00a7d7d57b79430b:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 81820,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+           "http://dl.google.com/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+           "https://dl.google.com/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+           "http://www.google.com/dl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba",
+           "https://www.google.com/dl/diffgen-puffin/ggkkehgbnfjpeggfpleeakpidbkibbmn/4cd85ff2fe3a0f5aa1044ba1b5f08218aa476fddbf1aceca29ccc36ac68fc7ba"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 245901,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:1036cf7860d3032d132d98a5f7840d476a668830e52096dc00a7d7d57b79430b:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 245901,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3",
+           "http://dl.google.com/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3",
+           "https://dl.google.com/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3",
+           "http://www.google.com/dl/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3",
+           "https://www.google.com/dl/release2/chrome_component/huk3qng2aqiqaclfp6bmbrktba_2026.11.16.121/ggkkehgbnfjpeggfpleeakpidbkibbmn_2026.11.16.121_all_nfm25armhiesqmmbo23tjnvvui.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 245901,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "ojhpjlocmbogdgmfpkhlaaeamibhnphh",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "3",
+      "pipelines": [
+       {
+        "id": "1:full:545666a4efd056351597bb386aea1368105ededc976ed5650d8682daab9f37ff:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 878447,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+           "http://dl.google.com/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+           "https://dl.google.com/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+           "http://www.google.com/dl/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3",
+           "https://www.google.com/dl/release2/chrome_component/j2hxfei2occ5siitujtlwgp6xi_3/ojhpjlocmbogdgmfpkhlaaeamibhnphh_3_all_gplutbkdljxxbjolk3siq7kive.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 878447,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "laoigpblnllgcgjnjnllmfolckpjlhki",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "1.1.0.3",
+      "pipelines": [
+       {
+        "id": "1:full:7b05c14dba04ed522210b733f004cb0e74d7679a653b19bd029f9bc0e6b19903:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 12491,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+           "http://dl.google.com/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+           "https://dl.google.com/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+           "http://www.google.com/dl/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3",
+           "https://www.google.com/dl/release2/chrome_component/acrx7ouhu6es4mtakecyfqbyef2q_1.1.0.3/laoigpblnllgcgjnjnllmfolckpjlhki_1.1.0.3_all_adwgvw4jdcarox4vlsm7t4gq257a.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 12491,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "hajigopbbjhghbfimgkfmpenfkclmohk",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "4",
+      "pipelines": [
+       {
+        "id": "1:full:abd93867c038d4d17c101ace2226d7e21303d984d7097271392bae6be478495b:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 4817,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+           "http://dl.google.com/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+           "https://dl.google.com/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+           "http://www.google.com/dl/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3",
+           "https://www.google.com/dl/release2/chrome_component/ac55zopqc7vere3bm2pinwvz3d6q_4/hajigopbbjhghbfimgkfmpenfkclmohk_4_all_gjbna5ieot3u4sywv4o74naely.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 4817,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "bjbcblmdcnggnibecjikpoljcgkbgphl",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "20261110.1",
+      "pipelines": [
+       {
+        "id": "1:xz:da8f8e65aab6802421f5bfc3140a74e45e21d8c39b302ac03edba1a511b7649f:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 4513936,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl/5c24d8a022d86a097526b5dd8cfcfefa68aa1e2a38c356136215d78742340cd2",
+           "https://edgedl.me.gvt1.com/edgedl/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl/5c24d8a022d86a097526b5dd8cfcfefa68aa1e2a38c356136215d78742340cd2",
+           "http://dl.google.com/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl/5c24d8a022d86a097526b5dd8cfcfefa68aa1e2a38c356136215d78742340cd2",
+           "https://dl.google.com/diffgen-puffin/bjbcblmdcnggnibecjikpoljcgkbgphl/5c24d8a022d86a097526b5dd8cfcfefa68aa1e2a38c356136215d78742340cd2"
+          ]
+         },
+         {
+          "type": "xz",
+          "urls": []
+         },
+         {
+          "type": "crx3",
+          "size": 24315963,
+          "urls": []
+         }
+        ]
+       },
+       {
+        "id": "1:full:da8f8e65aab6802421f5bfc3140a74e45e21d8c39b302ac03edba1a511b7649f:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 24315963,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3",
+           "http://dl.google.com/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3",
+           "https://dl.google.com/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3",
+           "http://www.google.com/dl/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3",
+           "https://www.google.com/dl/release2/chrome_component/nsgouq43be5ar5r7baqobcsdcq_20261110.1/bjbcblmdcnggnibecjikpoljcgkbgphl_20261110.1_all_p7pxxkpznfcx466d6ubz5l4a3e.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 24315963,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "appid": "pficcddpglkpaaihklmahepgjmefdnom",
+     "status": "ok",
+     "updatecheck": {
+      "status": "ok",
+      "nextversion": "8.5419.4434",
+      "pipelines": [
+       {
+        "id": "1:full:ae216724654f3e52d3c502328caf83f773e66cc5818c38850165864005a35169:any",
+        "operations": [
+         {
+          "type": "download",
+          "size": 4596,
+          "urls": [
+           "http://edgedl.me.gvt1.com/edgedl/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+           "https://edgedl.me.gvt1.com/edgedl/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+           "http://dl.google.com/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+           "https://dl.google.com/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+           "http://www.google.com/dl/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3",
+           "https://www.google.com/dl/release2/chrome_component/l5vix5qkshcvl7bpliorcru2xm_8.5419.4434/pficcddpglkpaaihklmahepgjmefdnom_8.5419.4434_all_hi3zzp46veqwuwjivvcwsbhcne.crx3"
+          ]
+         },
+         {
+          "type": "crx3",
+          "size": 4596,
+          "urls": []
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "netlogOutside": [
+  "edgedl.me.gvt1.com",
+  "update.googleapis.com"
+ ]
+}

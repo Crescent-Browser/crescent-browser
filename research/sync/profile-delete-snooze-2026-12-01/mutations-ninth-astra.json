@@ -1,0 +1,90 @@
+[
+ {
+  "rule": "S1-1: the final check ignores a page opened in another window during the send",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Today page opened in another window while the send waited arrived: the delete is called off (the count of tabs 1 to 2 is not a thing the person confirmed)"
+ },
+ {
+  "rule": "S1-2: after every move an open page that is left is not something that stayed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL after every Space moved, an open page that is left (opened during the wait) is something that stayed"
+ },
+ {
+  "rule": "S1-3: the final check compares the number of open pages, not which",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a page closed and another opened is one that arrived (by identity, not by count)"
+ },
+ {
+  "rule": "S2-1: a rollback re-homes the kept pins the move added",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a kept pin is re-homed when it is in the removed Space and the move did not add it"
+ },
+ {
+  "rule": "S2-2: a rollback re-homes the kept pins of every Space",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a kept pin is re-homed when it is in the removed Space and the move did not add it"
+ },
+ {
+  "rule": "S3-1: the verification needs an explicit `adopted` (a legacy entry written is not found)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL an entry of an earlier build (no `adopted`) is verified as the Space under its own id: a failed clear write is not reported as cleared"
+ },
+ {
+  "rule": "S3-2: the verification finds an entry by its Space alone",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a text without it, or with another's, or damaged, does not"
+ },
+ {
+  "rule": "S4-1: the note for a pinned page that cannot be carried says another thing",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the note for a pinned page that cannot be carried is our own words"
+ }
+]

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A document in a component</title></head><body>
+<x-article></x-article>
+<script>
+  const root = document.querySelector('x-article').attachShadow({ mode: 'open' });
+  let html = '<h1>A document in a component</h1><p>';
+  for (let i = 0; i < 16000; i++) html += '<span>word </span>';
+  root.innerHTML = html + '</p>';
+</script>
+</body></html>

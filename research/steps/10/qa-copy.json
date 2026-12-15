@@ -1,0 +1,60 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001319",
+      "element_count": 31,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028a7"
+      ],
+      "pid": 65265,
+      "returned_element_count": 31,
+      "screenshot_file_path": "<repo>/research/steps/10/qa-copy.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "latest",
+      "since_status": "no_baseline",
+      "snapshot_id": "s000028a8",
+      "timeout_ms": 1000,
+      "total_element_count": 31,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"[Docs] *literal* & things 😄 - Crescent\" [actions=[raise]]\n    - [1] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [2] AXButton \"Clear Today\" [actions=[press]]\n    - [3] AXPopUpButton \"View site information\" [actions=[press]]\n    - [4] AXTextField \"Address and search bar\" = \"127.0.0.1:64179/docs?utm_source=qa&id=a%2Fb&value=%26copy%3B#part\" [actions=[press]]\n    - [5] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [6] AXButton \"You\" [actions=[press]]\n    - [7] AXPopUpButton \"Chromium\" [actions=[press]]\n    - [8] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [9] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [10] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [11] AXRadioButton \"[Docs] *literal* & things 😄\" [actions=[press]]\n      - [12] AXButton \"Close\" [actions=[press]]\n    - [13] AXButton \"New tab\" [actions=[press]]\n    - [14] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [15] AXButton [actions=[press]]\n  - [16] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [17] AXButton [actions=[press]]\n- [18] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [19] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [20] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [21] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [22] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [23] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [24] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [25] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [26] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [27] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [28] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [29] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [30] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26565,
+      "window_title": "[Docs] *literal* & things 😄"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "cmd+shift+alt+c is the key equivalent of Edit > Copy Clean Link as Markdown. Key events do not reach a background app's menus, so no keys were sent. Invoked Edit > Copy Clean Link as Markdown through accessibility with the app in the background (not activated); verify the command's semantic effect f...",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 65265,
+          "title": null,
+          "window_id": 26565
+        }
+      },
+      "tool": "hotkey"
+    }
+  ],
+  "total": 1
+}

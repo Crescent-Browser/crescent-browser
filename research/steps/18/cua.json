@@ -1,0 +1,16 @@
+{
+  "pass": true,
+  "date": "2026-11-11T03:38:44.739464+00:00",
+  "librarySha256": "db3b624f49fd518ea7358eee53cfcd206e39f3460a1794cf9adce727851977d1",
+  "checks": [
+    "Native Unicode rename saves on nested folder; Cancel leaves child name unchanged",
+    "Blank name is rejected with dialog retained; valid child rename succeeds",
+    "Closed Profile differs only in intended folder names; UUID graph and protected pin metadata identical",
+    "Final signed QA restart shows both renamed folders and customized pin; source/installed library hashes agree"
+  ],
+  "limits": [
+    "Synthetic macOS QA only; Windows/Linux and hardware shortcuts untested",
+    "Stale dialog/window closure and simultaneous preference-change UI stress remain unverified",
+    "Part16 split assignment, drag/drop and multiselection limits remain; no full Arc parity"
+  ]
+}

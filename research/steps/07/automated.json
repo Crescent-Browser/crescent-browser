@@ -1,0 +1,48 @@
+{
+  "pass": true,
+  "date": "2026-11-10T21:03:16.807105+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke",
+        "--pwa-first"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tests/build_manifest_test.py"
+      ],
+      "exitCode": 0,
+      "tests": 13
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "exitCode": 0,
+        "target": "chrome",
+        "buildManifestSha256": "bcb025903f4c1b6f24198673c507027f00b8b7f9d7a71b7d073af9ef5816af17",
+        "completedAt": "2026-11-10T21:43:33Z"
+      }
+    },
+    {
+      "check": "Per-window shortcut routing for normal, app and unrelated commands",
+      "result": "compiled assertions passed in both native-map test modes"
+    }
+  ]
+}

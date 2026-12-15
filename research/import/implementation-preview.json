@@ -1,0 +1,336 @@
+{
+  "schema": "crescent-import-implementation-checkpoint/v1",
+  "date": "2026-11-12",
+  "status": "experimental implementation in progress",
+  "fullRequestedMilestoneComplete": false,
+  "baselineCommit": "40a7268",
+  "featureFlag": "--enable-features=CrescentBrowserImportPreview",
+  "defaultEnabled": false,
+  "implemented": [
+    "Bounded Arc sidebar and Chromium bookmark normalization",
+    "Stable per-source/Profile graph identities, isolated target-Profile creation/publication code and retry ownership checks",
+    "Local imported library with lazy URL opening and nested folder display",
+    "Bounded Mozilla JSONLZ4 session decoder and initial Zen/Firefox organization reader",
+    "Source lock checks including read-only fcntl query, descriptor-based no-symlink POSIX reads and source mutation checks",
+    "Per-Profile Store restoration UI using Chromium package verification/permission flow; pre-registration quarantine guard for internal extensions",
+    "Dedicated kUtility sandboxed parser service for source JSON, compressed Mozilla sessions and Chromium SNSS replay, with browser-side revalidation and failure timeout",
+    "Native BookmarkModel target writer with UUID provenance and acknowledged disk writes before publication",
+    "Imported saved-item revisions/tombstones, native pin mutation binding, folder rename/removal UI and source-layout two-pane opening",
+    "Explicit source choices, per-Profile selection, snapshot digest checks and guarded whole-Profile removal UI",
+    "50-item imported catalog pagination, Profile-removal result/receipt invalidation and ownership revalidation before opening",
+    "Interrupted extension receipt reconciliation preserves existing native enabled/disabled choices; browser revalidation rejects malformed extension inventory",
+    "Review hardening: pre-registration quarantine on every reinstall, verified destination preference persistence, parser diagnostic validation, nonblocking regular-file capture and explicit link rejection",
+    "Removing an imported saved subtree unpins occurrences across same-Profile windows; reopening an existing split restores saved focus"
+  ],
+  "automated": {
+    "scope": "Automated synthetic reader/converter checks only; no native UI or Store installation result",
+    "cases": [
+      {
+        "browser": "Arc",
+        "case": "graph, identity, mutation, quarantine and compressed-input invariants",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "read-only real folder layout and source hash equality",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "active lock and linked-root rejection",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "linked Profile rejected without silently importing an empty replacement",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "linked Arc User Data root rejected",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "linked source leaf rejected",
+        "pass": true
+      },
+      {
+        "browser": "Arc",
+        "case": "dangling input, linked Sessions and blocking FIFO rejected",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "graph, identity, mutation, quarantine and compressed-input invariants",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "read-only real folder layout and source hash equality",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "active lock and linked-root rejection",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "linked Profile rejected without silently importing an empty replacement",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "linked source leaf rejected",
+        "pass": true
+      },
+      {
+        "browser": "Chrome",
+        "case": "dangling input, linked Sessions and blocking FIFO rejected",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "graph, identity, mutation, quarantine and compressed-input invariants",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "read-only real folder layout and source hash equality",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "opaque native organization explicitly reports unknown coverage without being read",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "active lock and linked-root rejection",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "linked Profile rejected without silently importing an empty replacement",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "linked source leaf rejected",
+        "pass": true
+      },
+      {
+        "browser": "Dia",
+        "case": "dangling input, linked Sessions and blocking FIFO rejected",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "graph, identity, mutation, quarantine and compressed-input invariants",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "read-only real folder layout and source hash equality",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "active lock and linked-root rejection",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "linked Profile rejected without silently importing an empty replacement",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "held fcntl lock rejected; unlocked persistent file accepted unchanged",
+        "pass": true
+      },
+      {
+        "browser": "Zen",
+        "case": "dangling compressed session rejected",
+        "pass": true
+      }
+    ],
+    "pass": true
+  },
+  "additionalAutomated": [
+    {
+      "case": "Reader against disposable Profile produced by Chrome 157.0.8103.79",
+      "result": "BROWSER_IMPORT_PASS",
+      "scope": "closed Profile, one bookmark created through CUA; not native Crescent import"
+    },
+    {
+      "case": "Reader against disposable Profile produced by Zen 1.24.1b",
+      "result": "BROWSER_IMPORT_PASS",
+      "scope": "closed Profile with onboarding session; not native Crescent import"
+    },
+    {
+      "case": "Existing Python regression suite",
+      "result": "14 tests passed"
+    },
+    {
+      "case": "Full chrome build",
+      "result": "passed"
+    },
+    {
+      "case": "QA03 ad-hoc packaging and strict verification",
+      "result": "passed"
+    }
+  ],
+  "nativeCUA": {
+    "builds": [
+      "QA06",
+      "QA08",
+      "QA09",
+      "QA10",
+      "QA11",
+      "QA12",
+      "QA13",
+      "QA14",
+      "QA15"
+    ],
+    "directImportExecuted": true,
+    "targetProfilePublicationVerified": true,
+    "storeInstallVerified": true,
+    "reached": [
+      "Arc synthetic populated and empty Profiles published",
+      "Chrome disposable native source published through isolated parser",
+      "Dia-created Work and Crescent Synthetic Work imported; temporary sign-in Profiles excluded",
+      "Dia-created nested bookmark inspected in native bookmark manager",
+      "Zen disposable session published",
+      "Arc native folder rename, physical Cmd+D unpin/close and unchanged-source retry without duplicate Profiles",
+      "Arc split opens with source geometry and focused pane after restart; corrected native startup preserves two original identities",
+      "Synthetic source-disabled Google Translate inventory restored through real native Store permission approval; package 2.0.18 stays Off before/after normal restart",
+      "603-item catalog navigated through every page; item 600 opens lazily with source URL and retains one identity after restart",
+      "Empty imported Profile cancel/removal, missing-Profile retry and stale-control/receipt regression retested in QA12",
+      "Lost extension completion receipt reconciles to already_present without reinstalling; native Off state and package hashes remain unchanged",
+      "Injected origin preference write failure withholds publication; corrected final build publishes both synthetic Profiles",
+      "Existing imported split retains saved left focus; saved subtree removal unpins matching occurrences in both same-Profile windows",
+      "Actual Store uninstall/reinstall rearms quarantine and stays Off through normal restart"
+    ],
+    "evidence": [
+      "research/import/qa06-live-result.json",
+      "research/import/qa08-live-result.json",
+      "research/import/qa09-live-result.json",
+      "research/import/qa10-live-result.json",
+      "research/import/qa10-startup-persistence.json",
+      "research/import/qa11-12-live-result.json",
+      "research/import/qa12-catalog-persistence.json",
+      "research/import/qa13-live-result.json",
+      "research/import/qa13-extension-retry-persistence.json",
+      "research/import/qa15-live-result.json"
+    ],
+    "limits": [
+      "Synthetic/disposable source data only; personal Arc data was not imported.",
+      "Only the documented source versions and categories were tested.",
+      "One source-disabled Store install/reinstall/restart path verified; first-activation instrumentation, enabled/update/failure cases, crash gaps, complete fidelity and larger splits remain unverified.",
+      "Native automation reports a desktop lock flag unreliably; results above require observed UI and/or durable-state assertions."
+    ]
+  },
+  "latestQA": "build/import-qa15/Crescent Browser.app",
+  "latestQALiveTested": true,
+  "sourceApps": {
+    "Chrome": {
+      "version": "157.0.8103.79",
+      "bundleId": "com.google.Chrome",
+      "signatureVerified": false
+    },
+    "Zen": {
+      "version": "1.24.1b",
+      "bundleId": "app.zen-browser.zen",
+      "signatureVerified": false
+    },
+    "Dia": {
+      "version": "1.56.2",
+      "bundleId": "company.thebrowser.dia",
+      "signatureVerified": true
+    }
+  },
+  "sourceAppSignatureChecks": {
+    "Google Chrome.app": {
+      "pass": false,
+      "error": "build/import-source-apps/Google Chrome.app: resource fork, Finder information, or similar detritus not allowed\nIn subcomponent: <repo>/build/import-source-apps/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/Current/Helpers/Google Chrome Helper (Aperitif Renderer).app"
+    },
+    "Zen.app": {
+      "pass": false,
+      "error": "build/import-source-apps/Zen.app: resource fork, Finder information, or similar detritus not allowed\nIn subcomponent: <repo>/build/import-source-apps/Zen.app/Contents/MacOS/libgkcodecs.dylib"
+    },
+    "Dia.app": {
+      "pass": true,
+      "error": ""
+    }
+  },
+  "sourceAppSignatureNote": "Official downloads were copied into the workspace. Host verification accepts Dia; Chrome/Zen copies report Finder/resource-fork metadata. Attribute cleanup was denied by macOS. Their code/signatures were not re-signed, and quarantine was not changed. A user-authorized disposable Dia test account was created during onboarding. Its email/password screens are excluded from committed screenshots.",
+  "remaining": [
+    "Complete Dia-specific native organization coverage; opaque tabs.db is detected and reported with unknown total, never decrypted using source keys",
+    "Complete Arc version/device/current-URL joining, Favorites fixtures and per-component loss accounting",
+    "Gecko bookmarks/groups/splits, container isolation choices and verified extension counterpart mapping",
+    "3–4-pane and nested split rendering plus migration of existing Crescent organization to authoritative saved storage",
+    "Per-file malformed-input salvage, coherent capture proof, durable normalized recovery snapshots and journal-loss reconciliation",
+    "Every crash/publication gap, edited/open-Profile removal and cancellation tests and concurrent ownership",
+    "Additional Chrome Web Store failure/first-activation/update/source-enabled tests and complete permission portability",
+    "Heavy-library search and per-source/platform performance and fidelity gates",
+    "Native bookmark edits and all existing Crescent folder moves still need authoritative-store integration"
+  ],
+  "testPrivacy": "Only disposable source Profiles and authored synthetic snapshots were used. The current personal Arc Profile was not imported or modified. No passwords, cookies, site storage, source encryption keys or extension private settings are imported by the preview.",
+  "currentArtifactHashes": {
+    "note": "QA15 hashes and successful-build binding are recorded in the package receipt.",
+    "receipt": "build/import-qa15/Crescent Browser.receipt.json"
+  },
+  "implementationDelegatedReview": "Not run; previous Fable 5.2 review covers the planning draft only.",
+  "artifactValidation": [
+    "Both HTML embedded JSON payloads agree with their standalone JSON",
+    "Import-plan links and unique IDs pass",
+    "git diff --check passed"
+  ],
+  "latestQAArguments": [
+    "--user-data-dir=/private/tmp/crescent-import10-target",
+    "--profile-directory=Profile 3",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--use-mock-keychain",
+    "--disable-background-networking",
+    "--enable-features=CrescentBrowserImportPreview"
+  ],
+  "additionalEvidence": [
+    "research/import/qa06-live-result.json",
+    "research/import/qa08-live-result.json",
+    "research/import/qa09-live-result.json",
+    "Dia ledger onboarding/observations.json (not distributed)",
+    "research/import/dia-public-automation-candidate.json",
+    "research/import/qa10-live-result.json",
+    "research/import/qa10-startup-persistence.json",
+    "research/import/qa15-live-result.json"
+  ],
+  "latestQALiveTestStatus": "Selected native startup and import regression gates passed; full requested milestone remains incomplete.",
+  "nativeCUAPrevious": {
+    "build": "QA01",
+    "bundleId": "org.crescent.browser.qa.import01",
+    "reached": [
+      "Settings has Import from Browser button",
+      "Import sheet opens",
+      "Source folder picker opens"
+    ],
+    "directImportExecuted": false,
+    "targetProfilePublicationVerified": false,
+    "storeInstallVerified": false,
+    "limits": [
+      "Modal sheet is exposed in the parent browser AX tree; its separate WindowServer ID returns empty AX and black capture",
+      "macOS showed a Downloads-access prompt for Crescent Browser; no system permission was changed by automation",
+      "The CUA session reported desktop_unlocked=false when restarted; foreground keystrokes were not relied upon as proof",
+      "Dia starts at sign-in; no native Dia-created fake content was captured"
+    ]
+  },
+  "codeReview": {
+    "scope": "40a7268^..da31ecf",
+    "model": "gpt-6-astra",
+    "findings": 7,
+    "status": "fixed with automated and selected native regression tests",
+    "evidence": "research/reviews/import-40a7268-review.json"
+  }
+}

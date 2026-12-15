@@ -1,0 +1,53 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 14,
+        "changed": 0,
+        "removed": 9
+      },
+      "element_count": 53,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002b5b"
+      ],
+      "pid": 1652,
+      "returned_element_count": 53,
+      "since": "s00002b5a",
+      "since_status": "diff",
+      "snapshot_id": "s00002b5c",
+      "timeout_ms": 1000,
+      "total_element_count": 53,
+      "tree_diff": "since s00002b5a: 14 added, 0 changed, 9 removed. Use element_tokens s00002b5c:N for + and ~ rows and unchanged rows; - ids are from s00002b5a.\n+ [38] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n+ [40] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n+ [41] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n+ [42] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n+ [43] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n+ [44] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n+ [45] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n+ [46] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n+ [47] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n+ [48] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n+ [49] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n+ [50] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n+ [51] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n+ [52] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n- [37] AXHeading \"Move Folder\"\n- [38] AXStaticText = \"Move the folder and everything inside it.\"\n- [39] AXStaticText = \"Inside\"\n- [40] AXPopUpButton \"Parent folder\" = \"Research\" [actions=[press]]\n- [41] AXButton \"Cancel\" [actions=[press]]\n- [42] AXButton \"Move\" [actions=[press]]\n- [45] AXSheet \"Move Folder\" [actions=[raise]]\n- [46] AXHeading \"Move Folder\"\n- [47] AXStaticText = \"Move the folder and everything inside it.\"\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (3 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.\nreindexed: [43-43] -> [37-37]\nreindexed: [44-44] -> [39-39]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 27698,
+      "window_title": "New saved page"
+    },
+    "summary": "changed since s00002b5a: 14 added, 0 changed, 9 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [41] AXButton \"Cancel\".",
+      "ok": true,
+      "target": {
+        "element": "[41] AXButton \"Cancel\"",
+        "window": {
+          "app": null,
+          "pid": 1652,
+          "title": null,
+          "window_id": 27698
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

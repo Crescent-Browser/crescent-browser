@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Shadow</title></head><body>
+<h1>Components</h1>
+<x-card><span slot="title">Slotted title text</span></x-card>
+<script>
+customElements.define('x-card', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({mode: 'open'});
+  r.innerHTML = '<h2><slot name="title"></slot></h2><p>Paragraph inside an open shadow root, which the extractor walks like the rest of the page.</p>'; } });
+</script>
+</body></html>

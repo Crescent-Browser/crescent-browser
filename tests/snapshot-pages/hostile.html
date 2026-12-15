@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en&quot; onload=&quot;x"><head><meta charset="utf-8"><title>&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;</title></head><body>
+<h1>Hostile page</h1>
+<p>Text with &lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt; and "quotes" and &amp; signs, long enough to be a paragraph.</p>
+<p><a href="javascript:alert(1)">js link</a> <a href="data:text/html,x">data link</a> <a href="https://ok.example/a&quot;b">quoted</a></p>
+<p id="surrogates"></p>
+<math><mi weird-attr="1" mathvariant="bold&quot;x">x</mi><mtext><b>bold in math</b></mtext></math>
+<div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div>deep text</div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>
+<pre data-lang="&#xD800;"><code>echo hi</code></pre>
+<svg id="far" width="100" height="100" style="transform: translateY(1000000000000000000000px)"><rect width="100" height="100" fill="red"/></svg>
+<script>document.getElementById('surrogates').textContent = 'lone \uD800 surrogate and \uDC00 another';</script>
+</body></html>

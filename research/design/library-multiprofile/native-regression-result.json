@@ -1,0 +1,472 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 7661 of pid 24968",
+      "line": 4,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 7661 of pid 24968",
+      "line": 5,
+      "ms": 10,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=7661 pid=24968 elements=307 snapshot_id=s000009b7",
+      "line": null,
+      "ms": 184,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [13] AXButton \"Archived Tabs\"",
+      "line": 7,
+      "ms": 1215,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "window 7661 of pid 24968",
+      "line": 11,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 6,
+      "detail": "window_id=7661 pid=24968 elements=315 snapshot_id=s000009b9",
+      "line": null,
+      "ms": 201,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 7,
+      "detail": "on [11] AXButton \"Downloads\"",
+      "line": 14,
+      "ms": 1235,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 7661 of pid 24968",
+      "line": 15,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window_id=7661 pid=24968 elements=291 snapshot_id=s000009bb",
+      "line": null,
+      "ms": 155,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 10,
+      "detail": "on [10] AXButton \"Media\"",
+      "line": 21,
+      "ms": 1201,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 11,
+      "detail": "window 7661 of pid 24968",
+      "line": 22,
+      "ms": 9,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 12,
+      "detail": "window_id=7661 pid=24968 elements=285 snapshot_id=s000009bd",
+      "line": null,
+      "ms": 154,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 13,
+      "detail": "on [12] AXButton \"Spaces\"",
+      "line": 25,
+      "ms": 1196,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 14,
+      "detail": "window 7661 of pid 24968",
+      "line": 26,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 15,
+      "detail": "window_id=7661 pid=24968 elements=307 snapshot_id=s000009bf",
+      "line": null,
+      "ms": 211,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 16,
+      "detail": "window 7661 of pid 24968",
+      "line": 30,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 17,
+      "detail": "window_id=7661 pid=24968 elements=56 snapshot_id=s000009c0",
+      "line": null,
+      "ms": 34,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 18,
+      "detail": "on [14] AXButton \"Back to Browser\"",
+      "line": 35,
+      "ms": 1296,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 19,
+      "detail": "window 7670 of pid 24968",
+      "line": 4,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 20,
+      "detail": "window 7670 of pid 24968",
+      "line": 5,
+      "ms": 9,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 21,
+      "detail": "window_id=7670 pid=24968 elements=313 snapshot_id=s000009c2",
+      "line": null,
+      "ms": 178,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 22,
+      "detail": "on [19] AXButton \"Archived Tabs\"",
+      "line": 7,
+      "ms": 1195,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 23,
+      "detail": "window 7670 of pid 24968",
+      "line": 11,
+      "ms": 10,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 24,
+      "detail": "window_id=7670 pid=24968 elements=292 snapshot_id=s000009c4",
+      "line": null,
+      "ms": 171,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 25,
+      "detail": "on [17] AXButton \"Downloads\"",
+      "line": 14,
+      "ms": 1194,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 26,
+      "detail": "window 7670 of pid 24968",
+      "line": 15,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 27,
+      "detail": "window_id=7670 pid=24968 elements=291 snapshot_id=s000009c6",
+      "line": null,
+      "ms": 196,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 28,
+      "detail": "on [16] AXButton \"Media\"",
+      "line": 21,
+      "ms": 1215,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 29,
+      "detail": "window 7670 of pid 24968",
+      "line": 22,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 30,
+      "detail": "window_id=7670 pid=24968 elements=290 snapshot_id=s000009c8",
+      "line": null,
+      "ms": 177,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 31,
+      "detail": "on [18] AXButton \"Spaces\"",
+      "line": 25,
+      "ms": 1216,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 32,
+      "detail": "window 7670 of pid 24968",
+      "line": 26,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 33,
+      "detail": "window_id=7670 pid=24968 elements=313 snapshot_id=s000009ca",
+      "line": null,
+      "ms": 187,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 34,
+      "detail": "window 7670 of pid 24968",
+      "line": 30,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 35,
+      "detail": "window_id=7670 pid=24968 elements=62 snapshot_id=s000009cb",
+      "line": null,
+      "ms": 43,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 36,
+      "detail": "on [20] AXButton \"Back to Browser\"",
+      "line": 35,
+      "ms": 1496,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 37,
+      "detail": "window 7703 of pid 24968",
+      "line": 4,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 38,
+      "detail": "window 7703 of pid 24968",
+      "line": 5,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 39,
+      "detail": "window_id=7703 pid=24968 elements=295",
+      "line": null,
+      "ms": 162,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 40,
+      "detail": "on [19] AXButton \"Library\"",
+      "line": 9,
+      "ms": 1463,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 41,
+      "detail": "window 7703 of pid 24968",
+      "line": 11,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 42,
+      "detail": "window_id=7703 pid=24968 elements=290 snapshot_id=s000009cf",
+      "line": null,
+      "ms": 168,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 43,
+      "detail": "on [15] AXButton \"Downloads\"",
+      "line": 14,
+      "ms": 1214,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 44,
+      "detail": "window 7703 of pid 24968",
+      "line": 15,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 45,
+      "detail": "window_id=7703 pid=24968 elements=290 snapshot_id=s000009d1",
+      "line": null,
+      "ms": 165,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 46,
+      "detail": "on [14] AXButton \"Media\"",
+      "line": 21,
+      "ms": 1231,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 47,
+      "detail": "window 7703 of pid 24968",
+      "line": 22,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 48,
+      "detail": "window_id=7703 pid=24968 elements=288 snapshot_id=s000009d3",
+      "line": null,
+      "ms": 170,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 49,
+      "detail": "on [16] AXButton \"Spaces\"",
+      "line": 25,
+      "ms": 1223,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 50,
+      "detail": "window 7703 of pid 24968",
+      "line": 26,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 51,
+      "detail": "window_id=7703 pid=24968 elements=311 snapshot_id=s000009d5",
+      "line": null,
+      "ms": 170,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 52,
+      "detail": "window 7703 of pid 24968",
+      "line": 30,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 53,
+      "detail": "window_id=7703 pid=24968 elements=60 snapshot_id=s000009d6",
+      "line": null,
+      "ms": 50,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 54,
+      "detail": "on [18] AXButton \"Back to Browser\"",
+      "line": 35,
+      "ms": 1271,
+      "ok": true,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 54,
+  "elapsed_ms": 21764,
+  "max_calls": 90,
+  "ok": true,
+  "value": {
+    "build": "QA57",
+    "cases": [
+      {
+        "archiveIsolation": true,
+        "deferredEditorsDisabled": true,
+        "downloadIsolation": true,
+        "imageCount": 2,
+        "peerSpaceVisible": true,
+        "profile": "A"
+      },
+      {
+        "archiveIsolation": true,
+        "deferredEditorsDisabled": true,
+        "downloadIsolation": true,
+        "imageCount": 0,
+        "peerSpaceVisible": true,
+        "profile": "B"
+      },
+      {
+        "archiveIsolation": true,
+        "deferredEditorsDisabled": true,
+        "downloadIsolation": true,
+        "imageCount": 0,
+        "peerSpaceVisible": true,
+        "profile": "C"
+      }
+    ],
+    "pass": true
+  }
+}

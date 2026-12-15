@@ -1,0 +1,30 @@
+{
+  "pass": true,
+  "date": "2026-11-10T23:07:26.942409+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--incremental-only"
+      ],
+      "result": {
+        "state": "finished",
+        "phase": "compile",
+        "exitCode": 0,
+        "reason": null,
+        "target": "chrome",
+        "revision": "653674df293788cf4932c40d914e9e15b41a2d31",
+        "updatedAt": "2026-11-10T23:06:14Z"
+      }
+    }
+  ]
+}

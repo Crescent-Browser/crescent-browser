@@ -1,0 +1,157 @@
+{
+  "executed": 6,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012f5",
+      "diff_counts": {
+        "added": 1,
+        "changed": 0,
+        "removed": 1
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s0000282b"
+      ],
+      "pid": 23507,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/06/qa-final-rename.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002823",
+      "since_status": "diff",
+      "snapshot_id": "s0000282c",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s00002823: 1 added, 0 changed, 1 removed. Use element_tokens s0000282c:N for + and ~ rows and unchanged rows; - ids are from s00002823.\n+ [25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" [actions=[press]]\n- [25] AXRadioButton \"Deferred notes - Unloaded pin - Pinned\" [actions=[press]]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26402,
+      "window_title": "Navigated page"
+    },
+    "summary": "changed since s00002823: 1 added, 0 changed, 1 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [25] AXRadioButton \"Deferred notes - Unloaded pin - Pinned\" at element center (142, 159) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[25] AXRadioButton \"Deferred notes - Unloaded pin - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [43] AXMenuItem \"Rename Pinned Tab…\".",
+      "ok": true,
+      "target": {
+        "element": "[43] AXMenuItem \"Rename Pinned Tab…\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Set AXValue on [32] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[32] AXTextField \"Pinned tab name\" value=\"Deferred notes\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Deferred QA - Unloaded pin - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 199
+        }
+      ],
+      "index": 3,
+      "message": "✅ Performed AXPress on [34] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[34] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 4,
+      "message": "✅ Performed AXPress on [21] AXButton \"Collapse Tabs (⇧⌘L)\".",
+      "ok": true,
+      "target": {
+        "element": "[21] AXButton \"Collapse Tabs (⇧⌘L)\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Deferred QA - Unloaded pin - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Deferred QA - Unloaded pin - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 204
+        }
+      ],
+      "index": 5,
+      "message": "✅ Performed AXPress on [21] AXButton \"Expand Tabs (⇧⌘L)\".",
+      "ok": true,
+      "target": {
+        "element": "[21] AXButton \"Expand Tabs (⇧⌘L)\"",
+        "window": {
+          "app": null,
+          "pid": 23507,
+          "title": null,
+          "window_id": 26402
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 6
+}

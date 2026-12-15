@@ -1,0 +1,42 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// What phone sync's QA switches record. Neither is set in normal use.
+//
+//   --crescent-phone-sync-qa=<file>          The trace: one JSON line for each thing that happens, with the event's name, counts and the service's codes, and nothing
+//                                            else (IsQaTraceField): no Recovery Kit, no pairing code, no device's id, name or check number, and no address, title or name of a tab or of this computer (only how many tabs, and whether they are shared).
+//   --crescent-phone-sync-qa-secrets=<file>  The Recovery Kit and the pairing codes, for the test that plays the phone: {"event":"kit","code":…} and
+//                                            {"event":"pairing-url","url":…}, in a file only its owner can read. Only on a Mac, never in an official (release) build, and
+//                                            only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+#ifndef CRESCENT_PHONE_SYNC_QA_H_
+#define CRESCENT_PHONE_SYNC_QA_H_
+
+#include <initializer_list>
+#include <optional>
+#include <string_view>
+
+namespace crescent::phone_sync {
+
+// Whether a field of an event may be written to the trace. Anything not listed here is left out, whatever the caller passes.
+constexpr bool IsQaTraceField(std::string_view key) {
+  for (const char* field : {"event", "port", "state", "advertising", "bonjourError", "error", "ops", "skipped", "actions", "made", "refused", "reached", "reason", "beforeDelete", "recordChanged", "replaced", "tabs", "sharing", "unpinned", "forgot", "deleted", "unnamed"}) {
+    if (key == field) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a node of the collector's snapshot may be written to the joined computer's trace with its address, title and name (mac_sync.cc, QaState). An open tab (a row of Today) is
+// never one: what a person has open is not something a test trace holds; only how many there are, and whether they are shared, is traced.
+constexpr bool IsQaTracedNode(std::string_view type) {
+  return type != "tab";
+}
+
+// The "sharing" of the joined computer's "state" event: whether this computer shares its open tabs, as the person's setting says (ShareStore, once its file has been read). Until then there is no
+// answer to give, and the field is left out of the event: a fresh collector snapshot says "off" for every snapshot (its `open_tabs` is only set where a send or a look sets it), which is not the setting.
+constexpr std::optional<bool> QaSharing(bool setting_loaded, bool shares_open_tabs) {
+  return setting_loaded ? std::optional<bool>(shares_open_tabs) : std::nullopt;
+}
+
+}  // namespace crescent::phone_sync
+
+#endif  // CRESCENT_PHONE_SYNC_QA_H_

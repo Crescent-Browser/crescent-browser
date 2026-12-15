@@ -1,0 +1,5 @@
+# The library sources of the snapshot core, relative to this directory, for the iOS package (CrescentCore) and CMake. The writer needs the sync
+# core's json.cc; webp.cc and crescent_snapshot.cc need libwebp. The desktop builds snapshot.cc alone (chromium/crescent/BUILD.gn) and encodes with Skia.
+snapshot.cc
+webp.cc
+crescent_snapshot.cc

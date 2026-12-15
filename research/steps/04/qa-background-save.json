@@ -1,0 +1,128 @@
+{
+  "executed": 4,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012e7",
+      "diff_counts": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "focused_element": "[9] AXWebArea \"Companion tab\"",
+      "invalidated_snapshot_ids": [
+        "s00002788"
+      ],
+      "pid": 95739,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/04/qa-background.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002782",
+      "since_status": "no_change",
+      "snapshot_id": "s00002789",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "no change since s00002782; focused element is [9] AXWebArea \"Companion tab\". Rows and indices are as before; use snapshot_id s00002789 in element_tokens (s00002789:N).",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26175,
+      "window_title": "Companion tab"
+    },
+    "summary": "no change since s00002782",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [24] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Saved starting page - Pinned\" value=\"0\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Pinned tab emoji\" is shown, value \"🇸🇬\"",
+          "observed": "[32] AXTextField \"Pinned tab emoji\" value=\"🇸🇬\"",
+          "ok": true,
+          "waited_ms": 484
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [44] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[44] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Set AXValue on [32] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[32] AXTextField \"Pinned tab emoji\" value=\"🇸🇬\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/companion\"",
+          "ok": true,
+          "waited_ms": 189
+        }
+      ],
+      "index": 3,
+      "message": "✅ Performed AXPress on [34] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[34] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 4
+}

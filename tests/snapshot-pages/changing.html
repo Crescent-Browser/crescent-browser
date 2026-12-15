@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Ticker</title></head><body>
+<h1>Live prices</h1>
+<p id="p0">Value 0: 0</p>
+<p id="p1">Value 1: 0</p>
+<p id="p2">Value 2: 0</p>
+<p id="p3">Value 3: 0</p>
+<p id="p4">Value 4: 0</p>
+<p id="p5">Value 5: 0</p>
+<p id="p6">Value 6: 0</p>
+<p id="p7">Value 7: 0</p>
+<p id="p8">Value 8: 0</p>
+<p id="p9">Value 9: 0</p>
+<p id="p10">Value 10: 0</p>
+<p id="p11">Value 11: 0</p>
+<p id="p12">Value 12: 0</p>
+<p id="p13">Value 13: 0</p>
+<p id="p14">Value 14: 0</p>
+<p id="p15">Value 15: 0</p>
+<p id="p16">Value 16: 0</p>
+<p id="p17">Value 17: 0</p>
+<p id="p18">Value 18: 0</p>
+<p id="p19">Value 19: 0</p>
+<script>let n = 0; setInterval(() => { n++; for (let i = 0; i < 20; i++) document.getElementById('p' + i).textContent = 'Value ' + i + ': ' + (n * 7 + i * 13); }, 300);</script>
+</body></html>

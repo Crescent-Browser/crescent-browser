@@ -1,0 +1,62 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/command.json",
+ "title": "The plaintext inside an envelope",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "v",
+  "id",
+  "actor",
+  "cause",
+  "ops"
+ ],
+ "properties": {
+  "v": {
+   "const": 2
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{1,128}$"
+  },
+  "actor": {
+   "type": "object",
+   "required": [
+    "type"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "type": {
+     "enum": [
+      "user",
+      "import",
+      "sync",
+      "script",
+      "agent"
+     ]
+    },
+    "name": {
+     "type": "string",
+     "maxLength": 64,
+     "x-maxBytes": 64
+    }
+   }
+  },
+  "cause": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{1,128}$"
+  },
+  "at": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "ops": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 256,
+   "items": {
+    "$ref": "common.json#/$defs/op"
+   }
+  }
+ }
+}

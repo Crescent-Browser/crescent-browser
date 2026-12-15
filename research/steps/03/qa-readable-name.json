@@ -1,0 +1,155 @@
+{
+  "executed": 6,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012da",
+      "diff_counts": {
+        "added": 14,
+        "changed": 0,
+        "removed": 3
+      },
+      "element_count": 44,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002704"
+      ],
+      "pid": 81166,
+      "returned_element_count": 44,
+      "screenshot_file_path": "<repo>/research/steps/03/readable-name.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000026fc",
+      "since_status": "diff",
+      "snapshot_id": "s00002705",
+      "timeout_ms": 1000,
+      "total_element_count": 44,
+      "tree_diff": "since s000026fc: 14 added, 0 changed, 3 removed. Use element_tokens s00002705:N for + and ~ rows and unchanged rows; - ids are from s000026fc.\n+ [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n+ [1] AXToolbar\n+ AXButton \"Back\"\n+ AXButton \"Forward\"\n+ [2] AXButton \"Reload\" [help=\"Reload this page\"]\n+ [9] AXWebArea \"Saved starting page\"\n+ [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n+ [11] AXHeading \"Saved starting page\"\n+ [13] AXStaticText = \"Fixture extension active\"\n+ [14] AXLink \"Navigate away from saved page\"\n+ [16] AXLink \"Open a new page to pin\"\n+ [18] AXLink \"Return to original starting page\"\n+ [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n+ [24] AXRadioButton \"工作 🌙 - Pinned\" [actions=[press]]\n- [0] AXWindow \"Saved starting page - Crescent\" [actions=[raise]]\n- [10] AXRadioButton \"Saved starting page\" [actions=[press]]\n- [11] AXButton \"Close\" [actions=[press]]\nreindexed: [1-6] -> [3-8]\nreindexed: [7-9] -> [21-23]\nreindexed: [12-30] -> [25-43]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26058,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000026fc: 14 added, 0 changed, 3 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [10] AXRadioButton \"Saved starting page\" at element center (142, 122) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[10] AXRadioButton \"Saved starting page\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [28] AXMenuItem \"Pin\".",
+      "ok": true,
+      "target": {
+        "element": "[28] AXMenuItem \"Pin\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "Right-clicked [24] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Saved starting page - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 3,
+      "message": "✅ Performed AXPress on [43] AXMenuItem \"Rename Pinned Tab…\".",
+      "ok": true,
+      "target": {
+        "element": "[43] AXMenuItem \"Rename Pinned Tab…\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 4,
+      "message": "✅ Set AXValue on [31] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[31] AXTextField \"Pinned tab name\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"工作 🌙 - Pinned\" is shown",
+          "observed": "[24] AXRadioButton \"工作 🌙 - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 169
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/saved\"",
+          "ok": true,
+          "waited_ms": 116
+        }
+      ],
+      "index": 5,
+      "message": "✅ Performed AXPress on [33] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[33] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 81166,
+          "title": null,
+          "window_id": 26058
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 6
+}

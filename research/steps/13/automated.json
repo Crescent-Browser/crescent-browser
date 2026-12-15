@@ -1,0 +1,165 @@
+{
+  "pass": true,
+  "date": "2026-11-10T23:35:50.964157+00:00",
+  "checks": [
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "[1111/073550.914466:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/073550.916949:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/073550.917061:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/073550.917157:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/pin_state_smoke"
+      ],
+      "exitCode": 0,
+      "output": "PIN_STATE_REPLACEMENT_PASS\nPIN_STATE_RESET_PASS\nPIN_STATE_NAME_PASS\nPIN_STATE_EMOJI_PASS\nPIN_STATE_LOCATION_PASS\nPIN_STATE_UNLOADED_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\nCLEAR_TODAY_ORCHESTRATION_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/link_copy_smoke"
+      ],
+      "exitCode": 0,
+      "output": "CLEAN_COPY_URL_PASS\nMARKDOWN_COPY_POLICY_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/import_smoke",
+        "fixtures/arc-sidebar.json"
+      ],
+      "exitCode": 0,
+      "output": "CHROMIUM_IMPORT_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/extension_import_smoke"
+      ],
+      "exitCode": 0,
+      "output": "EXTENSION_IMPORT_PLAN_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--target",
+        "chrome",
+        "--incremental-only"
+      ],
+      "result": {
+        "exitCode": 0,
+        "manifest": "out/Crescent/crescent-chrome-build.json",
+        "plannedActions": 41
+      }
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "[1111/074736.786368:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/074736.788953:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/074736.789114:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/074736.789220:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n",
+      "phase": "after review fixes"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--target",
+        "chrome",
+        "--incremental-only"
+      ],
+      "phase": "after all initial review fixes",
+      "exitCode": 0,
+      "plannedActions": 35,
+      "buildManifestSha256": "dcc754e77808d6da03d9504a5c706db1385744b585d374e9c86012c2dafb5ec7"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "phase": "after recheck fixes",
+      "exitCode": 0,
+      "output": "[1111/075416.332607:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/075416.333956:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/075416.334007:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/075416.334052:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "final native source",
+      "output": "SPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n[1111/081709.851074:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/081709.853637:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/081709.853711:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/081709.853762:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/pin_state_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "final native source",
+      "output": "PIN_STATE_REPLACEMENT_PASS\nPIN_STATE_RESET_PASS\nPIN_STATE_NAME_PASS\nPIN_STATE_EMOJI_PASS\nPIN_STATE_LOCATION_PASS\nPIN_STATE_UNLOADED_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/sidebar_shortcut_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "final native source",
+      "output": "SIDEBAR_SHORTCUT_MAPPING_PASS\nCLEAR_TODAY_ORCHESTRATION_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/link_copy_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "final native source",
+      "output": "CLEAN_COPY_URL_PASS\nMARKDOWN_COPY_POLICY_PASS\n"
+    },
+    {
+      "command": [
+        ".cache/chromium/src/out/Crescent/extension_import_smoke"
+      ],
+      "exitCode": 0,
+      "phase": "final native source",
+      "output": "EXTENSION_IMPORT_PLAN_PASS\n"
+    },
+    {
+      "command": [
+        "python3",
+        "-B",
+        "tools/build-chromium.py",
+        "--target",
+        "chrome",
+        "--incremental-only"
+      ],
+      "exitCode": 0,
+      "phase": "saved-group restore fix",
+      "plannedActions": 35,
+      "buildManifestSha256": "9112a3b76e1da85f35eb91fd14214f15a634bdc27108e74857b7e311ce09b886"
+    },
+    {
+      "command": [
+        "node",
+        "tools/chromium-pin-startup-smoke.mjs",
+        "<closed synthetic Default Profile>",
+        "<compiled Crescent browser>",
+        "research/steps/13/pin-startup-roundtrip.json"
+      ],
+      "exitCode": 0,
+      "result": "PIN_METADATA_STARTUP_ROUNDTRIP_PASS",
+      "checks": 2,
+      "pinsPerRoundTrip": 2,
+      "membershipVerified": true
+    }
+  ],
+  "notes": [
+    "An initial manual import-smoke invocation omitted its required fixture argument and exited 2; the recorded invocation supplies the synthetic fixture and passes."
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012f0",
+      "diff_counts": {
+        "added": 14,
+        "changed": 1,
+        "removed": 2
+      },
+      "element_count": 45,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000027f4"
+      ],
+      "pid": 10561,
+      "returned_element_count": 45,
+      "screenshot_file_path": "<repo>/research/steps/06/qa-unloaded.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s000027ef",
+      "since_status": "diff",
+      "snapshot_id": "s000027f5",
+      "timeout_ms": 1000,
+      "total_element_count": 45,
+      "tree_diff": "since s000027ef: 14 added, 1 changed, 2 removed. Use element_tokens s000027f5:N for + and ~ rows and unchanged rows; - ids are from s000027ef.\n+ [0] AXWindow \"Companion tab - Pinned - Crescent\" [actions=[raise]]\n+ [1] AXToolbar\n+ AXButton \"Back\"\n+ AXButton \"Forward\"\n+ [2] AXButton \"Reload\" [help=\"Reload this page\"]\n+ [9] AXWebArea \"Companion tab\"\n+ [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n+ [11] AXHeading \"Companion tab\"\n+ [13] AXStaticText = \"Fixture extension active\"\n+ [14] AXLink \"Navigate away from saved page\"\n+ [16] AXLink \"Open a new page to pin\"\n+ [18] AXLink \"Return to original starting page\"\n+ [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n+ [24] AXRadioButton \"Launch notes - Unloaded pin - Pinned\" [actions=[press]]\n~ [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n- [10] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" [actions=[press]]\nreindexed: [1-6] -> [3-8]\nreindexed: [7-30] -> [21-44]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26321,
+      "window_title": "Companion tab"
+    },
+    "summary": "changed since s000027ef: 14 added, 1 changed, 2 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [10] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[10] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Unloaded pin - Pinned\" is shown",
+          "observed": "[24] AXRadioButton \"Launch notes - Unloaded pin - Pinned\" value=\"0\"",
+          "ok": true,
+          "waited_ms": 634
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+          "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/companion\"",
+          "ok": true,
+          "waited_ms": 109
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [36] AXMenuItem \"Close\".",
+      "ok": true,
+      "target": {
+        "element": "[36] AXMenuItem \"Close\"",
+        "window": {
+          "app": null,
+          "pid": 10561,
+          "title": null,
+          "window_id": 26321
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

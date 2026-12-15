@@ -1,0 +1,60 @@
+{
+ "app": "Crescent Browser.app",
+ "bundles": [
+  "Contents/Frameworks/Crescent Browser Framework.framework",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Alerts).app",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (GPU).app",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Renderer).app",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper.app"
+ ],
+ "macho": [
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Crescent Browser Framework",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Alerts).app/Contents/MacOS/Crescent Browser Helper (Alerts)",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (GPU).app/Contents/MacOS/Crescent Browser Helper (GPU)",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Renderer).app/Contents/MacOS/Crescent Browser Helper (Renderer)",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper.app/Contents/MacOS/Crescent Browser Helper",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/app_mode_loader",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/chrome_crashpad_handler",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/web_app_shortcut_copier",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libaperitif.dylib",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libvk_swiftshader.dylib",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Libraries/libvulkan.dylib",
+  "Contents/MacOS/Crescent Browser"
+ ],
+ "symlinks": {
+  "Contents/Frameworks/Crescent Browser Framework.framework/Crescent Browser Framework": "Versions/Current/Crescent Browser Framework",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Helpers": "Versions/Current/Helpers",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Libraries": "Versions/Current/Libraries",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Resources": "Versions/Current/Resources",
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/Current": "160.0.8171.0"
+ },
+ "plists": {
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Alerts).app/Contents/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser Helper (Alerts)",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev.framework.AlertNotificationService"
+  },
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (GPU).app/Contents/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser Helper (GPU)",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev.helper"
+  },
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper (Renderer).app/Contents/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser Helper (Renderer)",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev.helper.renderer"
+  },
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Helpers/Crescent Browser Helper.app/Contents/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser Helper",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev.helper"
+  },
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Resources/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser Framework",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev.framework"
+  },
+  "Contents/Info.plist": {
+   "CFBundleExecutable": "Crescent Browser",
+   "CFBundleIdentifier": "com.crescentbrowser.macos.dev"
+  }
+ },
+ "scripts": [
+  "Contents/Frameworks/Crescent Browser Framework.framework/Versions/160.0.8171.0/Resources/install.sh"
+ ]
+}

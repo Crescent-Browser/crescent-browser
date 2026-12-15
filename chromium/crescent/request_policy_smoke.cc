@@ -1,0 +1,98 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Allow/deny fixtures for crescent/request_policy.h, without a network.
+#include <iostream>
+
+#include "base/check.h"
+#include "base/check_op.h"
+#include "crescent/request_policy.h"
+#include "url/gurl.h"
+
+namespace {
+
+using crescent::AnnotationHash;
+using crescent::DecideRequest;
+using crescent::RequestDecision;
+
+bool Allowed(const char* annotation, const char* url, bool from_renderer = false) {
+  return DecideRequest(AnnotationHash(annotation), GURL(url), from_renderer) == RequestDecision::kAllow;
+}
+
+void Hashes() {
+  // Values from tools/traffic_annotation/summary/annotations.xml, as seen in
+  // NetLog "traffic_annotation" fields.
+  CHECK_EQ(AnnotationHash("update_client"), 54845618);
+  CHECK_EQ(AnnotationHash("network_time_component"), 46188932);
+  CHECK_EQ(AnnotationHash("gaia_auth_list_accounts"), 35565745);
+  CHECK_EQ(AnnotationHash("aim_eligibility_fetch"), 109231476);
+  std::cout << "ANNOTATION_HASH_PASS\n";
+}
+
+void GoogleHosts() {
+  for (const char* host : {"google.com", "www.google.com", "www.google.co.uk", "accounts.google.de",
+                           "update.googleapis.com", "edgedl.me.gvt1.com", "fonts.gstatic.com",
+                           "lh3.googleusercontent.com", "stats.g.doubleclick.net", "i.ytimg.com", "dns.google",
+                           "pki.goog"})
+    CHECK(crescent::IsGoogleOwnedHost(host)) << host;
+  for (const char* host : {"example.com", "notgoogle.com", "google.com.evil.example", "googlez.com",
+                           "github.com", "localhost", "127.0.0.1", ""})
+    CHECK(!crescent::IsGoogleOwnedHost(host)) << host;
+  std::cout << "GOOGLE_HOSTS_PASS\n";
+}
+
+void Decisions() {
+  // Pages are never restricted.
+  CHECK(Allowed("blink_resource_loader", "https://www.google.com/async/x", /*from_renderer=*/true));
+  CHECK(Allowed("missing", "https://www.gstatic.com/x.js", /*from_renderer=*/true));
+  // What the user asked for.
+  CHECK(Allowed("navigation_url_loader", "https://www.google.com/search?q=x"));
+  CHECK(Allowed("omnibox_suggest", "https://www.google.com/complete/search?q=x"));
+  CHECK(Allowed("download_manager_resume", "https://dl.google.com/x.dmg"));
+  CHECK(Allowed("dns_over_https", "https://dns.google/dns-query"));
+  CHECK(Allowed("certificate_verifier_url_loader", "http://pki.goog/x.crt"));
+  // Reviewed services.
+  CHECK(Allowed("update_client", "https://update.googleapis.com/service/update2/json"));
+  CHECK(Allowed("update_client", "https://edgedl.me.gvt1.com/edgedl/x.crx3"));
+  CHECK(Allowed("extension_crx_fetcher", "https://clients2.googleusercontent.com/crx/blobs/x"));
+  CHECK(Allowed("gcm_checkin", "https://android.clients.google.com/checkin"));
+  // Background traffic seen in the idle NetLog, and unknown future traffic.
+  CHECK(!Allowed("network_time_component", "https://clients2.google.com/time/1/current"));
+  CHECK(!Allowed("gaia_auth_list_accounts", "https://accounts.google.com/ListAccounts"));
+  CHECK(!Allowed("aim_eligibility_fetch", "https://www.google.com/async/folae"));
+  CHECK(!Allowed("safe_browsing_extended_reporting", "https://safebrowsing.google.com/x"));
+  CHECK(!Allowed("some_future_feature", "https://www.google.co.jp/x"));
+  CHECK(!Allowed("some_future_feature", "wss://www.google.com/x"));
+  // Other sites and non-web schemes are not this policy's business.
+  CHECK(Allowed("some_future_feature", "https://example.com/x"));
+  CHECK(Allowed("crescent_live_folder", "https://api.github.com/x"));
+  CHECK(Allowed("some_future_feature", "data:text/plain,x"));
+  std::cout << "REQUEST_POLICY_ALLOW_DENY_PASS\n";
+}
+
+// Crescent Cloud accounts requests carry an account token: the accounts
+// service only, never another host, whatever the scheme says.
+void FirstPartyAccounts() {
+  CHECK(Allowed("crescent_cloud_accounts", "https://accounts.crescentbrowser.com/api/auth/device/code"));
+  CHECK(Allowed("crescent_cloud_accounts", "https://accounts-dev.crescentbrowser.com/api/auth/get-session"));
+  CHECK(Allowed("crescent_cloud_accounts", "http://localhost:8790/api/auth/device/token"));
+  CHECK(Allowed("crescent_cloud_accounts", "http://127.0.0.1:8790/api/auth/sign-out"));
+  CHECK(!Allowed("crescent_cloud_accounts", "http://accounts.crescentbrowser.com/api/auth/get-session"));
+  CHECK(!Allowed("crescent_cloud_accounts", "https://crescentbrowser.com/api/auth/get-session"));
+  CHECK(!Allowed("crescent_cloud_accounts", "https://evil.example/api/auth/get-session"));
+  CHECK(!Allowed("crescent_cloud_accounts", "https://accounts.google.com/x"));
+  // Pages are still never restricted, and the Google rules are unchanged.
+  CHECK(crescent::DecideRequest(crescent::AnnotationHash("crescent_cloud_accounts"),
+                                GURL("https://evil.example/x"), /*from_renderer=*/true) ==
+        crescent::RequestDecision::kAllow);
+  CHECK(!Allowed("gaia_auth_list_accounts", "https://accounts.google.com/ListAccounts"));
+  std::cout << "FIRST_PARTY_ACCOUNTS_ENDPOINT_PASS\n";
+}
+
+}  // namespace
+
+int main() {
+  Hashes();
+  GoogleHosts();
+  Decisions();
+  FirstPartyAccounts();
+  return 0;
+}

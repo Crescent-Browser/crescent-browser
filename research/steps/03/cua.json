@@ -1,0 +1,71 @@
+{
+  "pass": true,
+  "step": 3,
+  "feature": "Persistent pinned-tab names",
+  "date": "2026-11-10T19:27:40.354731+00:00",
+  "method": "Cua Driver native actions and AX assertions; synthetic observer for discarded state",
+  "finalPackage": "research/steps/03/package.json",
+  "finalBinaryChecks": [
+    "qa-session-restore-clear.json",
+    "startup-roundtrip.json"
+  ],
+  "checks": [
+    {
+      "check": "Unicode names update visible and accessible labels immediately",
+      "evidence": "research/steps/03/qa-readable-name.json"
+    },
+    {
+      "check": "Cancel and navigation retain the name; background editor appears for an unloaded pin",
+      "evidence": "research/steps/03/qa-background-editor.json"
+    },
+    {
+      "check": "Background save keeps the companion active",
+      "evidence": "research/steps/03/qa-background-save.json"
+    },
+    {
+      "check": "Unloaded pin remains discarded during background rename",
+      "evidence": "research/steps/03/background-unloaded-observer.json"
+    },
+    {
+      "check": "Close/reopen and collapsed sidebar retain the name",
+      "evidence": "research/steps/03/qa-collapse.json"
+    },
+    {
+      "check": "Expanded sidebar shows readable pin rows",
+      "evidence": "research/steps/03/qa-expand.json"
+    },
+    {
+      "check": "Ordinary startup retains the custom name",
+      "evidence": "research/steps/03/qa-normal-startup.json"
+    },
+    {
+      "check": "Final package session restore, clear and save keep the saved URL and active extension",
+      "evidence": "research/steps/03/qa-session-restore-clear.json"
+    }
+  ],
+  "earlierReviewedPackage": {
+    "app": "<repo>/build/qa-step03-verified/Crescent Browser.app",
+    "bundleId": "org.crescent.browser.qa",
+    "version": "157.0.8103.51",
+    "componentLibraries": 518,
+    "signedMachFiles": 534,
+    "signing": "local ad-hoc; strict verification passed; not notarized",
+    "sourceRevision": "653674df293788cf4932c40d914e9e15b41a2d31",
+    "patches": {
+      "0001-native-vertical-tabs-and-pin-shortcut.patch": "d72a9329efd0acc90866f7fa56cdd8cbe4d5ae192e3101ffc94f5374772acb53",
+      "0002-macos-crescent-brand-and-data-directory.patch": "64f11741fe3111d381593b2d65a9b2198553bbc1d7219a901e10df6e763b0e49",
+      "0003-crescent-product-strings.patch": "56f6f26ffc0750ec328c006917dfb5758f43a2997742723eaec424ed85c962c6",
+      "0004-pinned-stash-lifecycle.patch": "9cd9aec7d446fa92b37923a05852f67646a4a9ec5e7bcfaf7d9a07649e13cdf2"
+    },
+    "buildCompletedAt": "2026-11-10T18:44:16Z",
+    "buildManifestSha256": "808d41da0db3ecb7c90fcbb4c1880d7460764cd3bd18fc2174d0875b91dd1a52",
+    "qaIdentity": true,
+    "scope": "Development packaging only; no production update channel or release certification."
+  },
+  "limits": [
+    "Background Cua drag gestures produced no reordering. Vertical drag hit testing is fixed in code; physical drag behavior remains unverified.",
+    "Mixed split pins, narrow-width/overflow behavior, beforeunload and closed/moved modal targets are not certified at runtime.",
+    "Names on nonsavable URLs are restored independently in code; that edge path has not had native runtime QA.",
+    "Synthetic Profiles and mock keychain only; macOS preview scope."
+  ]
+}

@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"Crescent runtime compatibility probe","version":"0.0.1","permissions":["storage"],"content_scripts":[{"matches":["http://127.0.0.1/*"],"js":["probe.js"],"run_at":"document_end"}]}

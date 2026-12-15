@@ -1,0 +1,154 @@
+{
+  "date": "2026-11-13",
+  "scope": "Live QA of the import rework on a disposable Crescent data folder, importing the owner's real Arc install while Arc was running. Counts only: no titles, URLs, names or screenshots of personal pages are recorded.",
+  "build": "feature/import-rework, dev build of out/Crescent and QA app import62",
+  "source": {
+    "browser": "Arc",
+    "running": true,
+    "profiles": 1,
+    "spaces": 3,
+    "tabs": 1630,
+    "folders": 111,
+    "splits": 9,
+    "easels": 3
+  },
+  "before": "Committed importer: Space roots in newContainerIDs rejected, so pinned pages were dropped; imported pages lived in a paged catalog, and the source had to be quit.",
+  "preview": {
+    "profiles": 1,
+    "items": 1750,
+    "issues": {
+      "arc-easel-not-supported": 3,
+      "unsupported-url-retained-inert": 3
+    }
+  },
+  "created": {
+    "profile": "new Crescent Profile with the Arc Profile name",
+    "spaces": 3,
+    "spacesWithIcon": 3,
+    "spacesWithColour": 2,
+    "folders": 120,
+    "foldersNote": "111 folders + 9 splits (splits become folders), imported collapsed",
+    "nativePinnedTabs": 1624,
+    "pinsInFolders": 624,
+    "pinsWithTitle": 1624,
+    "notCreated": {
+      "inertNonWebPages": 3,
+      "todayTabs": 3
+    }
+  },
+  "behaviour": {
+    "openedInSameWindow": true,
+    "pinsUnloaded": "11 renderer processes right after import (two Profiles), 3 after relaunch; pins load when opened",
+    "relaunch": "all 1,624 pins restored unloaded with titles, Spaces and folders; nothing pending",
+    "crashes": 0
+  },
+  "budgets": {
+    "materializeSeconds": 88,
+    "materializeTarget": 5,
+    "browserRssMBAfterRelaunch": 1351,
+    "rssTargetExtraMB": 400,
+    "status": "Open: 377 active-Space pins in 2.9 s (target 5 s met); memory about 544 MB over baseline for those pins (target 400 MB not met)."
+  },
+  "rerun2026-11-14": {
+    "source": {
+      "arcProfiles": 1,
+      "spaces": 4,
+      "note": "The owner added a Space intended for a new Arc Profile; Arc had saved it under its Default Profile and wrote no second Profile folder, so it imports as a fourth Space."
+    },
+    "perSpace": [
+      {
+        "pinned": 549,
+        "folders": 45,
+        "icon": true,
+        "colour": true
+      },
+      {
+        "pinned": 582,
+        "folders": 28,
+        "icon": true,
+        "colour": false,
+        "colourNote": "no theme in Arc"
+      },
+      {
+        "pinned": 1,
+        "folders": 0,
+        "icon": true,
+        "colour": true
+      },
+      {
+        "pinned": 496,
+        "folders": 47,
+        "icon": true,
+        "colour": true
+      }
+    ],
+    "perSpaceMatchesSource": true,
+    "open": {
+      "seconds": 8,
+      "pinsCreatedAtOpen": 377,
+      "browserRssMB": 916,
+      "baselineRssMB": 295,
+      "note": "pins are created per Space on first visit and per folder on first expand"
+    },
+    "afterglowFollowsSpaceColour": true
+  },
+  "rerun2026-11-14b": {
+    "build": "feature/import-rework after the Space menu, Create a Space and restart work (QA app spaceqa7, relaunch checks on spaceqa8)",
+    "destination": "a new disposable Crescent data folder; the earlier import folder was not touched",
+    "source": {
+      "browser": "Arc",
+      "running": true,
+      "profiles": 1,
+      "spaces": 4,
+      "items": 1751,
+      "issues": {
+        "arc-easel-not-supported": 3,
+        "unsupported-url-retained-inert": 3
+      }
+    },
+    "created": {
+      "profiles": 1,
+      "spaces": 4,
+      "spacesWithIcon": 4,
+      "spacesWithColour": 3,
+      "folders": 119,
+      "foldersNote": "120 source folders and splits; one in the second Space holds no saved pages (Today tabs only) and stays in the imported list, as intended since the review fixes",
+      "perSpace": [
+        {
+          "saved": 549,
+          "today": 1,
+          "folders": 45
+        },
+        {
+          "saved": 582,
+          "today": 2,
+          "folders": 27
+        },
+        {
+          "saved": 1,
+          "folders": 0
+        },
+        {
+          "saved": 496,
+          "folders": 47
+        }
+      ],
+      "perSpaceMatchesPreviousRun": true,
+      "pinsCreatedAfterVisitingEverySpace": 1001,
+      "notCreated": {
+        "inertNonWebPages": 3,
+        "todayTabs": 3
+      }
+    },
+    "relaunch": {
+      "startup": "continue where you left off (new default)",
+      "windows": "the imported Profile's window shown; the onboarding window, hidden by the Profile switch, restored hidden",
+      "importedPagesLoaded": 0,
+      "importedPagesUnloaded": 1001,
+      "openedPinBeforeRestart": "came back unloaded",
+      "secondsUntilWindowShown": "20 to 35",
+      "rendererProcesses": "8 to 12, browser UI pages (toolbars, address-bar popups, New Tab pages, onboarding); no imported page",
+      "crashes": 0
+    }
+  }
+}

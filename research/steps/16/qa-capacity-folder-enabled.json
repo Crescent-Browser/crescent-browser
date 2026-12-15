@@ -1,0 +1,76 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000013f2",
+  "element_count": 175,
+  "elements": [
+    {
+      "actions": [
+        "AXRaise"
+      ],
+      "depth": 0,
+      "element_index": 0,
+      "element_token": "s00002a8e:0",
+      "frame": {
+        "h": 1006.0,
+        "w": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "label": "Saved starting page - Crescent",
+      "role": "AXWindow",
+      "screenshot_frame": {
+        "h": 1006,
+        "w": 1200,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "actions": [
+        "AXPress"
+      ],
+      "depth": 2,
+      "element_index": 12,
+      "element_token": "s00002a8e:12",
+      "enabled": true,
+      "frame": {
+        "h": 26.0,
+        "w": 224.0,
+        "x": 30.0,
+        "y": 100.0
+      },
+      "label": "New Folder",
+      "parent_index": 0,
+      "role": "AXButton",
+      "screenshot_frame": {
+        "h": 26,
+        "w": 224,
+        "x": 8,
+        "y": 48
+      },
+      "selected": false
+    }
+  ],
+  "elements_complete": false,
+  "filtered_element_count": 2,
+  "pid": 67116,
+  "returned_element_count": 2,
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s00002a8e",
+  "timeout_ms": 1000,
+  "total_element_count": 175,
+  "tree_format": "elements",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 27278,
+  "window_title": "Saved starting page"
+}

@@ -1,0 +1,7 @@
+{
+  "pass": true,
+  "markdown": "[\\[Docs\\] \\*literal\\* \\& things 😄](<http://127.0.0.1:64179/docs?id=a%2Fb\\&value=%26copy%3B#part>)",
+  "expectedLabel": "[Docs] *literal* & things 😄",
+  "expectedTarget": "http://127.0.0.1:64179/docs?id=a%2Fb&value=%26copy%3B#part",
+  "parser": "commonmark 0.9.1"
+}

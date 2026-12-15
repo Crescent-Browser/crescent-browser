@@ -1,0 +1,9 @@
+{
+  "implementation": "Original Crescent flat folder model and native Views presentation; one folder registry per Profile, each folder bound to a Space; pins retain native tab identity and context menu",
+  "provenance": "Existing static REA Zen research informed the separation of folder hierarchy and pinned tabs. No Zen implementation source copied. No new REA analysis, private browser data inspection or native binary analysis performed.",
+  "scope": "Create and assign single pins in flat folders. Nesting, renaming and persisted collapse are Parts17\u201319.",
+  "fallbacks": [
+    "Unknown folder IDs, malformed folder prefs, unsupported split assignments or horizontal orientation keep pins in the native strip.",
+    "Unpin and explicit Space moves clear the old folder assignment."
+  ]
+}

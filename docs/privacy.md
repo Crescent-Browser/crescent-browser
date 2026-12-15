@@ -1,0 +1,272 @@
+# Crescent privacy contract
+
+What Crescent sends over the network on its own, and what it changes from
+Chromium's defaults, plus what the optional Crescent Cloud account sends. "On
+its own" means requests the browser makes without the user asking for a page.
+Pages, extensions and searches you run are not listed.
+
+This document only promises what has been checked. Each row says whether it was
+verified, and how. Anything marked *not verified* is a design statement, not a
+measured fact. PR 7 of the port plan (`research/crest/port-plan.md`) observes
+the real traffic with NetLog and turns this inventory into an enforced allowlist.
+
+## Build settings
+
+Set in `tools/chromium-args.gn` (see `docs/chromium-build.md`):
+
+| Setting | Effect |
+| --- | --- |
+| `disable_fieldtrial_testing_config = true` | Feature defaults are Chromium's shipping defaults, not the testing config's ~670 experimental features. |
+| `use_official_google_api_keys = false`, empty key and client args | No Google API key or OAuth client is compiled in. Services that need one cannot authenticate. |
+| `enable_hangout_services_extension = false` | No hidden component extension that gives Google Meet sites access to WebRTC logs and CPU data. |
+
+The build has no field-trial server (variations) seed. Unbranded Chromium does
+not fetch one.
+
+## Safe Browsing
+
+Safe Browsing needs a Google API key for list updates, real-time lookups and
+download checks. Crescent builds carry none, so `crescent::SafeBrowsingAvailable()`
+is false. In that case:
+
+- `IsSafeBrowsingEnabled()` and `GetSafeBrowsingState()` report off. The Safe
+  Browsing service, download protection pings, SCT auditing, the generated
+  settings pref and Safety Check all see the real state. Nothing is sent to a
+  Safe Browsing service.
+- Settings > Privacy and Security > Security hides the Standard and Enhanced
+  choices and explains why.
+- The stored `safebrowsing.enabled` value is not changed. If a key is supplied at
+  run time (`GOOGLE_API_KEY`), protection follows the user's choice again.
+- Local download warnings for risky file types still apply. They come from the
+  file type policy that ships with the browser.
+
+Status: verified on the packaged QA app (see Verification).
+
+## Preference defaults
+
+Applied in `chromium/crescent/privacy_defaults.h` at the end of
+`RegisterProfilePrefs()`. These are defaults only: a value the user chose, or a
+policy, still wins. Profiles that never changed a setting get the new default.
+
+| Preference | Chromium | Crescent | Cost |
+| --- | --- | --- | --- |
+| `enable_a_ping` (hyperlink auditing) | on | off | Sites that count clicks with `<a ping>` lose that count. |
+| Alternate error pages | on | off | Network error pages no longer suggest a corrected address from Google. |
+| Related Website Sets | on | off | Only matters when third-party cookies are blocked (Incognito, or by choice). Sites that share sign-in across a declared set may ask you to sign in again. |
+| `canMakePayment` | on | off | Sites can't probe for saved payment methods, so some checkouts show a generic button. Payment Request itself still works. |
+
+Kept as Chromium has them, deliberately:
+
+- **Search suggestions:** on, like Arc. They go to the default search engine.
+- **Preloading:** Chromium's standard preloading stays on for speed. It only
+  fetches pages a search engine or the page itself asked for. To be revisited
+  with the PR 7 traffic observation.
+- **Password manager and autofill:** on, like Arc. Crescent has native prompts.
+- **WebRTC IP handling:** Chromium's default, which hides local addresses behind mDNS names.
+
+## Search and visited icons on Crescent Mobile
+
+Settings › Search Engine offers **Search suggestions** and **Also in Private Browsing**. The first setting
+defaults on. The second defaults off and depends on the first. After 300 ms without an edit, the app may send
+eligible typed search terms to the selected built-in engine (Google, DuckDuckGo, Bing, Brave Search, Ecosia or
+Kagi). The selected provider receives the text, the connection IP and timing. Requests omit cookies, account
+and installation identifiers, authorization, device-language values, browsing history and the referring page.
+The suggestion session is ephemeral and rejects redirects. Addresses, local names, credentials, pairing
+material and pasted text are held back from live suggestions. Choosing Search sends the selected terms as a
+regular navigation, including when the person explicitly searches for an address.
+
+Earlier searches stay on this device, up to 200 distinct searches per Profile in each data set. Private
+Browsing never uses or records earlier searches or visited icons. A successful ordinary page visit can
+capture a declared icon from the page. At visit time Crescent may make one same-origin image request
+without credentials or a referrer. Typing an address uses only the local icon cache. The cache keeps a
+salted digest of the exact address and the icon for up to 30 days. The two stores are excluded from backups
+and sync. **Clear Earlier Searches** erases the selected Profiles’ searches. **Clear Browsing Data** for a
+Profile and removal of a Profile clear both stores.
+
+Before the next TestFlight or store build, the owner must confirm the App Store privacy answers and each
+enabled provider’s retention, including its handling of IP addresses and query text.
+
+## Site icons that travel with sync
+
+Pinned pages and Favorites on a Mac that joined the Hub show their site icons before the pages are opened. For that, a Mac sends the icon it already holds for a page it keeps, to your own Hub, and the
+other Macs store it in their own icon store. The design is `docs/plans/sync-favicons.md`, the records are SPEC 6.12 (`packages/protocol/SPEC.md`).
+
+| | |
+| --- | --- |
+| What travels | For each pin in a Space or folder, each pin of a split under them, and each Favorite: a record `iconpage.<page>` (32 hex digits, a hash of the Profile's sync id and the page's address without its fragment, user name and password) that names a picture, and a record `icon.<img>` (a 32 × 32 pixel PNG of at most 3,051 bytes, the same picture stored once for every page that shows it). Both are in the `settings` collection and sealed like every other record: the Hub keeps ciphertext it cannot read; your Macs can read them, and so can your phones, which ignore them. |
+| What does not | Today tabs, the Archive and the Trash. Pictures from the network: a Mac sends only an icon its own icon store already has for that exact page in that Profile, never fetches one for this, and never changes a mapping another Mac wrote because it has a newer picture. Cookies, site storage, history and page titles are not part of it. The address itself travels as it always has, in the pin. The key is a hash of the address, not a new copy of it. |
+| Who sends | Any Mac that holds an icon for a page the vault has none for (or a broken record for), as puts only: a joined Mac's guard refuses any other op, checked when the command is queued and again before it is sent. Only the Hub Mac deletes: once a day at most, records whose page nothing keeps any more (not in a Space, folder, split or Favorites of a live Profile, nor under the Archive or the Trash), seven days after it first saw them unreferenced. |
+| Limits | 2,048 pages, 1,024 pictures and 3 MiB of pictures in a vault; a command of at most 256 ops and 124 KiB; never past the synced state's 16 MiB budget. |
+| On the receiving Mac | A picture is read only if the record has exactly the expected shape, canonical base64, a hash equal to its key and a 32 × 32 PNG header. It is then decoded in the sandboxed parser (the same process the importer uses for icons), which checks the size before it allocates anything, and encoded again from its pixels. It is stored in that Profile's icon store for pages that have no icon there, under the made-up address `crescent-sync-icon://<hash>`, which the page's own icon replaces on its next visit. An icon the Mac already has is never overwritten. |
+| Network | None of its own: the records travel in the Hub's ordinary journal. No request is made to any site for an icon. |
+| Phones | Crescent Mobile for iOS keeps its own visited-icon cache (section above) and ignores these records. |
+
+## Background services
+
+One commit per service. Defaults are set in `chromium/crescent/feature_defaults.h`
+(feature overrides: an explicit `--enable-features` or `--disable-features`
+still wins), except where noted.
+
+| Service | Crescent | Cost |
+| --- | --- | --- |
+| Certificate Transparency | Enforced, as in Google Chrome | Sites with certificates that were never logged fail. The CT log list must stay under 70 days old, so the PKI metadata component must keep updating. |
+| SCT auditing ("hashdance" lookups) | Off, even if a Safe Browsing key is supplied | No reports of unlogged certificates to Google. |
+| Network time queries | Off | Clock-error pages rely on the system clock and the build date. |
+| Autofill server (form signatures, field predictions) | Off | Local heuristics only, so unusual forms may be recognised less well. |
+| Component updater event pings | Off unless `--component-updater=enable-pings` (in `component_updater_command_line_config_policy.cc`) | Google's update server no longer learns install and update results. Update checks still carry per-component roll-call data; not yet changed. |
+| AI Mode eligibility (`www.google.com/async/folae`) | Never requested (hard gate in `aim_eligibility_service.cc`, like Crescent's other built-in AI gates) | None: Crescent has no AI Mode. |
+| Intranet redirect detector | Already off upstream since M97 | None. |
+| Gaia `ListAccounts` | Blocked by the network policy below; the caller itself is unchanged until its callers are audited | Chromium-level Google sign-in (not signing in on web pages) can't list accounts. It retries with backoff. |
+
+## Network policy
+
+`chromium/crescent/request_policy.{h,cc}`, applied in the network service
+(`NetworkServiceNetworkDelegate::OnBeforeURLRequest`, which also sees every
+redirect):
+
+- Requests made by pages (renderer processes) are never restricted.
+- The browser's own requests to Google-owned sites (by registrable name:
+  google, gstatic, googleapis, gvt1, googleusercontent, doubleclick, youtube,
+  and others, in every country domain, plus the .google and .goog top-level
+  domains) fail closed with `ERR_BLOCKED_BY_CLIENT`. They pass only if their
+  traffic annotation is either:
+  - directed: navigation, downloads, DevTools, DNS over HTTPS, certificate
+    fetches, service workers, prefetch, search suggestions, favicons, payment
+    manifests, translation, Live Folders; or
+  - a reviewed service: component updates, extension updates and Web Store
+    installs, content verification, push messaging, spellcheck dictionaries,
+    and Safe Browsing lists (which only run when a key is configured).
+- Crescent's own first-party endpoint is pinned the other way round: requests
+  with the `crescent_cloud_accounts` annotation carry an account token, so they
+  pass only to the Crescent Cloud accounts service (see Crescent Cloud account
+  below) and are blocked to any other host.
+- Requests to other sites are unchanged.
+- Blocked requests are logged at `VLOG(1)`. `--disable-features=CrescentRequestPolicy`
+  turns the policy off for debugging.
+
+Allow and deny fixtures live in `request_policy_smoke`. On each Chromium pin
+change, `tools/chromium-annotation-diff.py OLD_REV NEW_REV` lists new
+annotations, which are blocked for Google sites until classified. It also lists
+allowed annotations that no longer exist, and names Crescent's own
+annotations (`crescent_live_folder`, `crescent_cloud_accounts`), which are
+defined in Crescent code rather than upstream. `tools/chromium-network-observe.mjs`
+records what an idle build contacts.
+
+## Crescent Cloud account
+
+An account is optional. Browsing, import and the self-hosted Hub work the same
+without one. Connecting Crescent Mobile does not: since 2026-12-02 a phone pairs
+only through the account (no QR code or typed code), so it needs a free account,
+signed in on the phone and in one Profile here. To ask to be linked, the phone tells
+the accounts service its model (for example "iPhone 12 Pro Max", or just "iPhone" or
+"iPad") and the platform, so the approval can say which phone it is; a name typed in
+Settings > Sync, or the name the person gave the phone, goes only to their own
+computer, in the pairing request, and never to the accounts service. A phone already paired keeps
+syncing if either side signs out. Sync encryption keys never go to the accounts service. A phone
+signed in to the same account as a Profile here links itself to this browser's
+phone sync (owner decision 2026-11-25: the same account is the same person):
+the accounts service carries a one-time pairing code between them, so whoever
+controls the account, or the service, can add a device. The Phone sync card
+says which phone joined, with Remove.
+
+| | |
+| --- | --- |
+| Endpoint | `https://accounts.crescentbrowser.com/api/auth/*` and `/api/link`, plus `/api/hub-setup` for signed-in Mac setup (dev and local origins only with `--crescent-accounts-origin`) |
+| Annotation | `crescent_cloud_accounts`, pinned to the accounts hosts by the network policy |
+| When | When the user acts: Sign in to Crescent Cloud (one code request, then a poll every 5 s or slower until they allow or deny, at most 10 minutes), opening Settings > Account while signed in (a session check, at most once a minute), and Sign Out. And, only while a Profile is signed in **and phone sync is on**, a look for phones of the same account asking to be linked: `GET /api/link` every 15 s for ten minutes after the browser starts or signs in, then every minute; a request is answered once with `PUT /api/link/<id>/code`. Nothing else at startup or in the background. |
+| Sent | The public client ID `crescent-desktop`, the device code while signing in, then the access token as a Bearer credential. To link a phone: a one-time pairing code of the Hub (its public key, a one-time secret, the vault ID and this computer's private network or tailnet addresses), which ends after three minutes or its first use. No cookies (credentials are omitted), no Origin header, no browsing or sync data. Redirects are refused, so the token can't follow one elsewhere. |
+| Stored | The access token, sealed with OSCrypt (the key is in the macOS Keychain) in `<Profile>/Crescent Cloud/session`, readable only by the user. Never in prefs, Export Data, logs, crash keys, URLs or sync data. The device code is kept in memory only. Incognito and Guest windows can't sign in. |
+| Telemetry | None. |
+
+Signed-in Mac setup registers one hosting choice per account. The service stores the account ID,
+hosting type, opaque relationship ID, a hash of the personal host’s installation identifier,
+and flags for Hub readiness and initial setup completion. The browser stores its installation
+identifier in Local State. Signing in on another Mac starts a short-lived device-link request
+to the registered personal Hub. Import contents stay on the computers. Account deletion removes
+the registration. Managed hosting is reserved for Crescent Cloud and is unavailable in this build.
+
+Sign Out revokes this device's session on the server and always deletes the
+local token, even when offline. Implementation: `chromium/crescent/cloud_account*`
+and `cloud_session_store.*`; the protocol is the device authorization grant
+(RFC 8628), as documented by the Crescent Cloud accounts service.
+
+## Components
+
+Components update over the component updater (update checks to Google's update server). The owner's decision of 2026-11-30, from
+`research/content-blocking/components-review-2026-11-30.md` and built on 2026-12-02: of the 19 components a fresh Profile fetched, the nine that protect the person
+stay and the rest are not registered, so they are never asked about or downloaded; no AI is offered to web pages; and files an earlier start downloaded are deleted
+when the browser starts. `--disable-component-update` is not used (it would freeze the certificate data). `tools/chromium-components-smoke.mjs` points the updater at a
+loopback server and checks the update check names exactly the kept ones, that no Google download host is reached, that the old folders are gone and that opening a scanned
+PDF raises nothing.
+
+| Component | Purpose | Decision |
+| --- | --- | --- |
+| CRLSet | Certificate revocation | Keep (security) |
+| PKI metadata (CT log list, pinning) | CT enforcement | Keep (security; required by CT) |
+| Certificate error assistant | Better certificate-error pages | Keep (security) |
+| Safety tips | Look-alike address warnings | Keep (anti-phishing) |
+| File type policies | Download danger levels | Keep (used without Safe Browsing) |
+| Origin trials | Google's switch for experimental web features | Keep (safety) |
+| Zxcvbn data | Local password strength | Keep |
+| Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |
+| Media engagement preload | Autoplay defaults | Keep |
+| Subresource filter | Google's abusive-ad list (never applied without Safe Browsing) | **Off**; Crescent's blocking uses EasyList, shipped in the app |
+| Optimization guide models manifest, geolocation permission predictions, actor safety lists, optimization hints | Google AI and Google-service data | **Off** |
+| On-device head suggest, crowd deny, captcha providers, amount extraction regexes | Google services that do nothing here | **Off** |
+| WASM TTS voices, ScreenAI, Translate Kit and language packs | Google's on-device speech synthesis, text recognition and translator | **Off** (Live Caption's own speech component stays, and is fetched only when Live Caption is switched on) |
+| Widevine | Protected video | Owner decision (not built into this build) |
+| Prompt, Summarizer, Writer, Rewriter, Proofreader, Translator, Language Detector, on-device speech install | AI offered to web pages | **Removed**, whatever a command line asks for |
+
+## Verification
+
+What has been verified, and how, is recorded in the PR that changed it, and
+summarised here when checked:
+
+- CT enforcement: NetLog shows SCT and CT-compliance checks on HTTPS loads by
+  default, and none with `--disable-features=CertificateTransparencyAskBeforeEnabling`.
+  Checked on the packaged QA app (PR 2).
+- Build settings: generated build flags confirm the testing config and the
+  Hangouts extension are off (PR 4).
+- PR 6, on a fresh synthetic Profile in the packaged QA app:
+  - `chrome://prefs-internals` shows `enable_a_ping`, `alternate_error_pages.enabled`,
+    `privacy_sandbox.first_party_sets_enabled` and `payments.can_make_payment_enabled`
+    all false by default. `safebrowsing.enabled` stays stored as true (untouched),
+    and `search.suggest_enabled` stays on.
+  - Settings > Security shows the "isn't available" notice, and the protection
+    choices are hidden.
+  - 45 idle seconds on about:blank, before and after (NetLog, counts only):
+    - Before: update checks (8), component downloads (4), Google's time server
+      (4), `ListAccounts` (4), AI Mode eligibility (8), `www.google.com/` (6).
+    - After: update checks (4), component downloads (4), `ListAccounts` (4),
+      `www.google.com/` (6).
+    - The time server and the AI Mode eligibility requests are gone. No Safe
+      Browsing host appears in either run.
+  - The `www.google.com/` entries are connections to the default search engine.
+    `ListAccounts` and the update checks are classified in PR 7.
+- PR 7, packaged QA app, 60 idle seconds on a fresh synthetic Profile
+  (`tools/chromium-network-observe.mjs`):
+  - Remaining traffic: update checks, component downloads, and connections to
+    the default search engine.
+  - `ListAccounts` is blocked (`ERR_BLOCKED_BY_CLIENT`); its retries were
+    blocked too.
+  - A Google search page loads the same with the policy on and off; only
+    `ListAccounts` was blocked during the load.
+  - Regression suites and the CT check pass.
+  - Web Store installs could not be exercised live: the Chrome Web Store shows
+    Crescent "Switch to Chrome to install extensions and themes" and no Add
+    button (it checks the browser's identity), so no install request is made.
+    This is a store-side gate, not the network policy.
+- Native messaging (PR 8), packaged QA app: an extension's
+  `sendNativeMessage` reached a synthetic host registered in Crescent's
+  user-level `NativeMessagingHosts` folder and got its echo back; an
+  unregistered name failed with "host not found". The Chrome and Arc fallback
+  folders were then exercised under a temporary home folder
+  (`CFFIXED_USER_HOME`; the real Chrome and Arc folders were not read or
+  written): a host only in the Chrome folder and one only in the Arc folder
+  answered; with the same host in Crescent's and Chrome's folders, Crescent's
+  answered; with Chrome's and Arc's, Chrome's answered; an invalid manifest in
+  the Chrome folder was refused ("forbidden") rather than falling through to a
+  valid one in the Arc folder.
+- Certificate Transparency against a public certificate with no SCTs was not
+  checked: badssl.com's `no-sct` certificate expired on 22 December 2025, so
+  any browser refuses it as expired before CT applies.

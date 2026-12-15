@@ -1,0 +1,114 @@
+{
+  "schema": "crescent-library-redesign-qa/v1",
+  "date": "2026-11-13",
+  "status": "Selected automated and native macOS gates passed in QA53; complete Arc parity is not claimed",
+  "reference": "Owner-provided Arc screenshots; personal content not copied into test artifacts",
+  "automated": {
+    "workspaceRegistrySmoke": "passed; 30 allowed icon choices, identity preservation and invalid-value rejection; existing Archive/auto-archive guards",
+    "downloadNames": "DOWNLOAD_NAME_CONTENT_AND_COLLISION_PASS",
+    "cancelPartialFile": "CANCELLED_DOWNLOAD_PARTIAL_FILE_CLEANUP_PASS",
+    "cancelHistory": "CANCELLED_DOWNLOAD_HISTORY_REMOVAL_PASS; stopped synthetic SQLite history has no cancelled entry",
+    "chromeBuild": "passed",
+    "GNHeaderDependencies": "Header dependency check OK",
+    "signing": "strict local ad-hoc verification passed",
+    "iconPersistence": "PROFILE_AND_SPACE_ICON_PERSISTENCE_ISOLATION_PASS",
+    "archiveRestore": "LIBRARY_TAB_STATE_PASS /gamma after native restore",
+    "planParity": "PLAN_JSON_HTML_PARITY_PASS"
+  },
+  "fixesFoundByQA": [
+    "Hide internal LabelButton children when using custom category/archive-row layout",
+    "Remove excessive emoji padding",
+    "Set native icon picker window modality",
+    "Fallback to a concrete view anchor during hidden-toolbar startup recovery",
+    "Guard Spaces refresh by actual view type, not numeric ID alone",
+    "Use content preferred sizes for the horizontal footer scroll view after wide Library layout",
+    "Equal-width Media columns including an odd last tile",
+    "Observe registry changes for live Spaces card creation",
+    "Hide hover bubble when its footer disappears; suppress automatic text recoloring on dark tooltip"
+  ],
+  "nativeChecks": [
+    {
+      "build": "QA45",
+      "case": "Visible active-download cancel removes row and partial file",
+      "pass": true
+    },
+    {
+      "build": "QA46",
+      "case": "Library rail labels visible; footer aligned and emoji from unloaded Profile displayed",
+      "pass": true
+    },
+    {
+      "build": "QA48",
+      "case": "Crash recovery prompt appears after prior failed session and restores pages; no startup loop",
+      "pass": true
+    },
+    {
+      "build": "QA48–QA53",
+      "case": "Profile and Space icon pickers open, apply choices and preserve them across normal quit/relaunch",
+      "pass": true
+    },
+    {
+      "build": "QA48",
+      "case": "Peer Profile opens from footer with separate empty Downloads history; its icon stays unchanged",
+      "pass": true
+    },
+    {
+      "build": "QA48",
+      "case": "Downloads Images filter excludes non-images; Archive Auto-Closed filter excludes manually closed fixtures",
+      "pass": true
+    },
+    {
+      "build": "QA51",
+      "case": "Creating a Space immediately adds its card without navigating away",
+      "pass": true
+    },
+    {
+      "build": "QA53",
+      "case": "Icon picker from footer leaves browser view intact; returning from wide Spaces restores visible centered emoji row",
+      "pass": true
+    },
+    {
+      "build": "QA53",
+      "case": "Two image previews occupy equal Media columns with white frames; folders and pins appear in Space cards",
+      "pass": true
+    },
+    {
+      "build": "QA53",
+      "case": "Hover label uses readable white text and Profile badge; it disappears when Library opens",
+      "pass": true
+    },
+    {
+      "build": "QA53",
+      "case": "Visible Cancel removes active download from UI and its partial file; Archive click restores synthetic Gamma page",
+      "pass": true
+    },
+    {
+      "build": "QA53",
+      "case": "Library hover button has visible highlight and opens recent-download popup; opening Library dismisses it",
+      "pass": true
+    }
+  ],
+  "limits": [
+    "Easel/Boost editors remain disabled by prior owner decision",
+    "No cloud/offline-page library",
+    "Long-idle auto-archive runtime soak remains unverified",
+    "Spaces cards cover loaded Profiles with open browser windows; card reordering and unopened-Profile full card enumeration are not implemented.",
+    "Video entries use a generic icon rather than frame thumbnails; hover shortcut chips and complete pixel parity remain unfinished."
+  ],
+  "latestPackage": "build/qa-library53/Crescent Browser.receipt.json",
+  "buildManifestSha256": "caa6450655b92688d4681ef09536b744d33fd628e4d1929132a0a7a10277af16",
+  "installedApp": "<home>/Applications/Crescent QA/Crescent Browser.app",
+  "screenshots": [
+    "footer-hover.png",
+    "spaces.png",
+    "downloads.png",
+    "download-cancel.png",
+    "media.png",
+    "archive.png",
+    "library-hover.png"
+  ],
+  "preview": {
+    "receipt": "build/crescent-library-qa-fixture.json",
+    "scope": "Only task-created synthetic Profiles, pages and downloads; QA53 left running."
+  }
+}

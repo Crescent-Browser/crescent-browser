@@ -1,0 +1,460 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// "On your other computers" in the sidebar (crescent/other_computers.h). The rules are crescent/other_computers_policy.h; this file only draws them and opens a page.
+#include "crescent/other_computers.h"
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/functional/bind.h"
+#include "base/i18n/time_formatting.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "crescent/page_icon.h"
+#include "crescent/phone_sync_collector.h"
+#include "crescent/sidebar_keys.h"
+#include "crescent/subtle_scroll.h"
+#include "crescent/tab_appearance.h"
+#include "crescent/url_display.h"
+#include "crescent/workspace_commands.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/menus/simple_menu_model.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/compositor/layer.h"
+#include "ui/gfx/font_list.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/context_menu_controller.h"
+#include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/menu/menu_runner.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/view_utils.h"
+#include "url/gurl.h"
+
+namespace crescent {
+namespace {
+
+using other_computers::Group;
+using other_computers::Row;
+using other_computers::Section;
+using other_computers::Sections;
+
+// What the Hub's computers last read, per source (a computer hosts the Hub or joined one: each fills its own). Every window's section looks here; there is one per browser, as the Hub is.
+class Store {
+ public:
+  static Store& Get() {
+    static base::NoDestructor<Store> store;
+    return *store;
+  }
+  const Sections& sections() const { return merged_; }
+  void Set(OtherComputersSource source, Sections sections) {
+    Sections& mine = by_source_[source];
+    if (sections == mine) return;
+    mine = std::move(sections);
+    Sections merged;
+    for (const auto& [unused, one] : by_source_) {
+      for (const auto& [key, section] : one) merged.emplace(key, section);  // (a computer is one or the other: the keys do not meet)
+    }
+    if (merged == merged_) return;
+    merged_ = std::move(merged);
+    changed_.Notify();
+  }
+  base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return changed_.Add(std::move(callback)); }
+
+ private:
+  friend class base::NoDestructor<Store>;
+  Store() = default;
+  std::map<OtherComputersSource, Sections> by_source_;
+  Sections merged_;
+  base::RepeatingClosureList changed_;
+};
+
+// What the window shows now: the section of its Profile's active Space, or none. Looked up in the store as it is at this moment.
+const Section* SectionOf(BrowserWindowInterface* window) {
+  if (!window || !window->GetProfile()->IsRegularProfile()) return nullptr;
+  const auto& sections = Store::Get().sections();
+  if (sections.empty()) return nullptr;
+  const std::string space = ActiveSpace(window);
+  if (space.empty()) return nullptr;
+  const auto found = sections.find({phone_sync::ProfileSyncIdOf(window->GetProfile()->GetPrefs()), space});
+  if (found == sections.end() || found->second.groups.empty()) return nullptr;
+  // A joined computer's rows are for the folders linked to the Hub's Profile: the window's Profile must be one of them, whatever its prefs and Spaces say.
+  if (!other_computers::FolderMayShow(found->second, window->GetProfile()->GetPath().BaseName().AsUTF8Unsafe())) return nullptr;
+  return &found->second;
+}
+
+// Whether the row the person acted on is still offered: a computer, and a tab of it, that the window's section has now. A menu or a click can outlive what it was made from (the computer was
+// removed, the tab closed, the window's Space or Profile changed): nothing is then opened, pinned or copied.
+bool StillOffered(BrowserWindowInterface* window, const std::string& device, const std::string& id, const std::string& url) {
+  if (!other_computers::IsOpenable(url)) return false;  // the predicate a row is listed by, asked again of the address that is acted on
+  const Section* section = SectionOf(window);
+  if (!section) return false;
+  for (const Group& group : section->groups) {
+    if (group.device != device) continue;
+    for (const Row& row : group.rows) {
+      if (row.id == id && row.url == url) return true;
+    }
+  }
+  return false;
+}
+
+// A page of another computer, opened here: a new Today tab (never a move of the other device's row). `pin` makes it a new pin, as Cmd+D would. `url` is the row's canonical address
+// (other_computers::CanonicalUrl: a web page, no user name or password); anything else opens nothing.
+void OpenHere(base::WeakPtr<BrowserWindowInterface> window, const std::string& url, bool pin) {
+  const GURL address(url);
+  if (!window || !other_computers::IsOpenable(url) || !address.is_valid() || !address.SchemeIsHTTPOrHTTPS() || address.has_username() || address.has_password()) return;
+  NavigateParams params(window.get(), address, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  Navigate(&params);
+  if (!pin || !window || !params.navigated_or_inserted_contents) return;
+  auto* model = window->GetTabStripModel();
+  const int index = model->GetIndexOfWebContents(params.navigated_or_inserted_contents);
+  if (index != TabStripModel::kNoTab) model->SetTabPinned(index, true);
+}
+
+void CopyLink(const std::string& url) {
+  const GURL address(url);
+  if (!other_computers::IsOpenable(url) || !address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return;
+  // The address as the sidebar shows it elsewhere: never with a user name or a password.
+  ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(DisplaySpec(address)));
+}
+
+void Grayscale(views::View* view) {
+  if (auto* label = views::AsViewClass<views::Label>(view)) label->SetSubpixelRenderingEnabled(false);
+  if (auto* button = views::AsViewClass<views::LabelButton>(view)) button->SetTextSubpixelRenderingEnabled(false);
+  for (views::View* child : view->children()) Grayscale(child);
+}
+
+// One page of another computer: grey, with its icon and title. Return opens none (the sidebar's rows, crescent/sidebar_keys.h). Its menu: Open, Copy Link, Pin.
+class OtherComputerRow : public views::LabelButton, public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
+  METADATA_HEADER(OtherComputerRow, views::LabelButton)
+
+ public:
+  // `menus` counts the open menus of the section (a menu is balanced once, whether it ended, never started, or was reset); `balanced` tells the section a menu was balanced.
+  OtherComputerRow(BrowserWindowInterface* window, std::string device, std::string id, std::string url, const std::u16string& title, const std::string& label,
+                   std::shared_ptr<other_computers::MenuTally> menus, base::RepeatingClosure balanced)
+      : LabelButton(views::Button::PressedCallback(), title),
+        window_(window->GetWeakPtr()),
+        device_(std::move(device)),
+        id_(std::move(id)),
+        url_(std::move(url)),
+        menu_(this),
+        menus_(std::move(menus)),
+        balanced_(std::move(balanced)) {
+    SetCallback(base::BindRepeating(&OtherComputerRow::Run, base::Unretained(this), /*pin=*/false));
+    set_context_menu_controller(this);
+    menu_.AddItem(kOpen, u"Open");
+    menu_.AddItem(kCopyLink, u"Copy Link");
+    menu_.AddItem(kPin, u"Pin");
+    MarkSidebarTabRow(this);
+    SetTextSubpixelRenderingEnabled(false);
+    SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, 0, 3, 0)));
+    SetMinSize(gfx::Size(0, SidebarRowHeight()));  // As the sidebar's other rows (Settings > Appearance > Tab size).
+    // Another device's tab: dimmed, as a page that is not loaded is.
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    layer()->SetOpacity(other_computers::kRowOpacity);
+    // The page's address without a user name or password.
+    SetTooltipText(base::UTF8ToUTF16(DisplaySpec(GURL(url_))));
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::RowAccessibleName(base::UTF16ToUTF8(title), label)));
+    if (window_) LoadPageIcon(this, window_->GetProfile(), nullptr, GURL(url_), &icon_tasks_);
+  }
+
+  ~OtherComputerRow() override { EndMenu(); }
+
+  KeyClickAction GetKeyClickActionForEvent(const ui::KeyEvent& event) override {
+    const KeyClickAction action = views::LabelButton::GetKeyClickActionForEvent(event);
+    return SidebarRowKeyPresses(event.key_code() == ui::VKEY_RETURN, action != KeyClickAction::kNone) ? action : KeyClickAction::kNone;
+  }
+
+  // The section has to hide while this row's menu is open (the row is not offered any more): the menu goes, and its closed callback tells the section.
+  void DismissMenu() {
+    if (runner_ && runner_->IsRunning()) runner_->Cancel();
+  }
+
+  // ui::SimpleMenuModel::Delegate:
+  bool IsCommandIdEnabled(int command) const override { return window_ && other_computers::IsOpenable(url_) && (command == kOpen || command == kCopyLink || command == kPin); }
+  void ExecuteCommand(int command, int) override {
+    if (!IsCommandIdEnabled(command)) return;
+    if (command == kCopyLink) {
+      if (StillThere()) CopyLink(url_);
+    } else {
+      Run(command == kPin);
+    }
+  }
+
+  // views::ContextMenuController:
+  void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point, ui::mojom::MenuSourceType source) override {
+    if (!window_ || !GetWidget()) return;
+    // A menu this row still holds open is balanced first: a runner that is reset while it runs never says it closed.
+    EndMenu();
+    runner_.reset();
+    const uint64_t token = menus_->Opened();
+    token_ = token;
+    runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::HAS_MNEMONICS, base::BindRepeating(&BalanceMenu, menus_, balanced_, token));
+    const base::WeakPtr<OtherComputerRow> self = weak_.GetWeakPtr();
+    const std::shared_ptr<other_computers::MenuTally> menus = menus_;
+    const base::RepeatingClosure balanced = balanced_;
+    runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()), views::MenuAnchorPosition::kTopLeft, source);
+    // Chromium may decline to start the menu (it cancels one that is already active and returns): that runner never says it closed. A menu that did start and has ended has said so already, and
+    // the second close is ignored (MenuTally::Closed): each open is balanced exactly once. (If the row has gone, its destructor balanced it.)
+    if (self && self->runner_ && !self->runner_->IsRunning()) BalanceMenu(menus, balanced, token);
+  }
+
+ private:
+  static constexpr int kOpen = 1, kCopyLink = 2, kPin = 3;
+  // Balances a menu once (a token that is not open is ignored) and tells the section when one was.
+  static void BalanceMenu(const std::shared_ptr<other_computers::MenuTally>& menus, const base::RepeatingClosure& balanced, uint64_t token) {
+    if (menus->Closed(token)) balanced.Run();
+  }
+  // Balances the menu this row opened, if it has not been balanced yet (idempotent).
+  void EndMenu() {
+    if (token_ == 0) return;
+    const uint64_t token = token_;
+    token_ = 0;
+    BalanceMenu(menus_, balanced_, token);
+  }
+  // The row may have outlived what it showed (a menu stays open while the store changes): it is looked up again, against the store, the window's Profile and its Space, at the moment of the act.
+  bool StillThere() const { return window_ && StillOffered(window_.get(), device_, id_, url_); }
+  void Run(bool pin) {
+    if (StillThere()) OpenHere(window_, url_, pin);
+  }
+  base::WeakPtr<BrowserWindowInterface> window_;
+  std::string device_, id_, url_;
+  ui::SimpleMenuModel menu_;
+  std::shared_ptr<other_computers::MenuTally> menus_;
+  base::RepeatingClosure balanced_;
+  uint64_t token_ = 0;  // the open menu of this row that has not been balanced, 0 for none
+  base::CancelableTaskTracker icon_tasks_;
+  std::unique_ptr<views::MenuRunner> runner_;
+  base::WeakPtrFactory<OtherComputerRow> weak_{this};
+};
+BEGIN_METADATA(OtherComputerRow)
+END_METADATA
+
+// The section: a header that folds it (closed until the person opens it, and the window remembers), and under it the computers' tabs, in a list that scrolls past kMaxVisibleRows.
+class OtherComputersSection : public views::View {
+  METADATA_HEADER(OtherComputersSection, views::View)
+
+ public:
+  explicit OtherComputersSection(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) {
+    SetID(kOtherComputersViewId);
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(0, 8), SidebarRowGap()));
+    subscription_ = Store::Get().Subscribe(base::BindRepeating(&OtherComputersSection::ScheduleUpdate, base::Unretained(this)));
+    SetVisible(false);
+  }
+
+  // Looks again after what is under way has returned: a row's press or a Space's change must not remove the row it runs from. Calls that come before it runs are one.
+  void ScheduleUpdate() {
+    if (scheduled_) return;
+    scheduled_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&OtherComputersSection::Update, weak_.GetWeakPtr()));
+  }
+
+  void Update() {
+    scheduled_ = false;
+    const Section* section = Find();
+    std::string signature;
+    bool differs;
+    if (section) {
+      signature = SignatureOf(*section);
+      differs = signature != signature_ || !GetVisible();
+    } else {
+      differs = GetVisible() || !children().empty();
+    }
+    switch (other_computers::RefreshOf(menus_->AnyOpen(), differs)) {
+      case other_computers::MenuRefresh::kNothing:
+        return;
+      case other_computers::MenuRefresh::kHideAndDismissMenu:
+        // A menu belongs to a row, so no row is removed under it. But what is no longer to be shown (a computer that was removed, a pairing that closed, another Space) is not left on screen
+        // until the menu closes: the section is hidden now, and the menu dismissed; it is built again from MenuBalanced, after the menu's own callback has returned.
+        dirty_ = true;
+        signature_.clear();
+        SetVisible(false);
+        PreferredSizeChanged();
+        DismissMenus(this);
+        return;
+      case other_computers::MenuRefresh::kRedraw:
+        break;
+    }
+    dirty_ = false;
+    if (!section) {
+      RemoveAllChildViews();
+      signature_.clear();
+      SetVisible(false);
+      PreferredSizeChanged();
+      return;
+    }
+    signature_ = std::move(signature);
+    Build(*section);
+  }
+
+ private:
+  const Section* Find() const { return SectionOf(window_.get()); }
+
+  // What the section would draw, as text: the open state, the row metrics, and every group and row.
+  std::string SignatureOf(const Section& section) const {
+    std::string signature = open_ ? "o" : "c";
+    signature += std::to_string(SidebarRowHeight()) + "/" + std::to_string(SidebarRowGap());
+    for (const Group& group : section.groups) {
+      signature += "|" + group.device + "|" + group.label + (group.stale ? "s" : "") + std::to_string(group.updated_at);
+      for (const Row& row : group.rows) signature += "\n" + row.id + "\t" + row.url + "\t" + row.title;
+    }
+    return signature;
+  }
+
+  static void DismissMenus(views::View* view) {
+    if (auto* row = views::AsViewClass<OtherComputerRow>(view)) row->DismissMenu();
+    for (views::View* child : view->children()) DismissMenus(child);
+  }
+
+  void Build(const Section& section) {
+    RemoveAllChildViews();
+    if (auto* layout = static_cast<views::BoxLayout*>(GetLayoutManager())) layout->set_between_child_spacing(SidebarRowGap());
+    const size_t count = section.count();
+    auto* header = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&OtherComputersSection::Toggle, base::Unretained(this)),
+                                                                     base::UTF8ToUTF16(other_computers::HeaderText(open_, count))));
+    header->SetTextSubpixelRenderingEnabled(false);
+    header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    header->SetMinSize(gfx::Size(0, 28));
+    header->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::SectionAccessibleName(open_, count)));
+    if (open_) {
+      auto scroll = std::make_unique<views::ScrollView>();
+      UseSubtleScrollBars(scroll.get());
+      scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+      scroll->SetDrawOverflowIndicator(false);
+      scroll->SetBackgroundColor(std::nullopt);
+      scroll->ClipHeightTo(0, other_computers::kMaxVisibleRows * (SidebarRowHeight() + SidebarRowGap()));
+      auto list = std::make_unique<views::View>();
+      list->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), SidebarRowGap()));
+      for (const Group& group : section.groups) {
+        std::u16string heading = base::UTF8ToUTF16(group.label);
+        std::string date;
+        if (group.stale && group.updated_at > 0) {
+          date = base::UTF16ToUTF8(base::TimeFormatShortDate(base::Time::FromMillisecondsSinceUnixEpoch(group.updated_at)));
+          heading += u"  ·  " + base::UTF8ToUTF16(other_computers::StaleNote(date));
+        }
+        auto* label = list->AddChildView(std::make_unique<views::Label>(heading));
+        label->SetFontList(gfx::FontList().DeriveWithSizeDelta(-1));
+        label->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
+        label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+        label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(4, 8, 0, 0)));
+        label->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::GroupAccessibleName(group.label, group.rows.size(), group.stale, date)));
+        for (const Row& row : group.rows) {
+          const std::string title = other_computers::RowTitle(row.title, row.url);
+          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, base::UTF8ToUTF16(title), group.label,
+                                                                menus_, base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr())));
+        }
+      }
+      scroll->SetContents(std::move(list));
+      AddChildView(std::move(scroll));
+    }
+    Grayscale(this);
+    SetVisible(true);
+    PreferredSizeChanged();
+  }
+
+  void Toggle() {
+    open_ = !open_;
+    signature_.clear();  // the open state is in it, but a click must always redraw
+    ScheduleUpdate();
+  }
+  // A menu was balanced (it ended, or it never started).
+  void MenuBalanced() {
+    if (!menus_->AnyOpen() && dirty_) {
+      ScheduleUpdate();  // after the menu's own callback has returned: its row goes
+    }
+  }
+
+  base::WeakPtr<BrowserWindowInterface> window_;
+  bool open_ = false;  // closed until the person opens it; the window keeps it
+  bool dirty_ = false;
+  bool scheduled_ = false;
+  std::shared_ptr<other_computers::MenuTally> menus_ = std::make_shared<other_computers::MenuTally>();  // the row menus that are really open (never a count of "asked to open")
+  std::string signature_;
+  base::CallbackListSubscription subscription_;
+  base::WeakPtrFactory<OtherComputersSection> weak_{this};
+};
+BEGIN_METADATA(OtherComputersSection)
+END_METADATA
+
+}  // namespace
+
+void SetOtherComputerTabs(OtherComputersSource source, Sections sections) {
+  Store::Get().Set(source, std::move(sections));
+}
+
+OtherComputersFeed::OtherComputersFeed(OtherComputersSource source, MappingFn mapping) : source_(source), mapping_(std::move(mapping)) {}
+
+OtherComputersFeed::~OtherComputersFeed() = default;
+
+void OtherComputersFeed::Read(std::vector<crescent::sync::OtherSpaceTabs> tabs, std::optional<std::set<std::string>> members) {
+  tabs_ = std::move(tabs);
+  members_ = std::move(members);
+}
+
+void OtherComputersFeed::SetMembers(std::optional<std::set<std::string>> members) {
+  if (members == members_) return;
+  members_ = std::move(members);
+  Project();
+}
+
+void OtherComputersFeed::Project() {
+  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  const OtherComputersMapping mapping = mapping_.Run();
+  if (!mapping.ready) {
+    SetOtherComputerTabs(source_, {});
+    timer_.Stop();
+    return;
+  }
+  SetOtherComputerTabs(source_, other_computers::Build(tabs_, mapping.ids, members_, now, mapping.links ? &*mapping.links : nullptr));
+  // The next day a shown device turns "last updated" or is hidden changes what is shown with no read at all: wake then, on a clock that runs through sleep.
+  if (const std::optional<int64_t> next = other_computers::NextAgeChange(tabs_, members_, now)) {
+    timer_.Start(FROM_HERE, base::Time::FromMillisecondsSinceUnixEpoch(*next), base::BindOnce(&OtherComputersFeed::Project, base::Unretained(this)));
+  } else {
+    timer_.Stop();
+  }
+}
+
+void OtherComputersFeed::Clear() {
+  tabs_.clear();
+  members_.reset();
+  timer_.Stop();
+  SetOtherComputerTabs(source_, {});
+}
+
+std::unique_ptr<views::View> CreateOtherComputersSection(BrowserWindowInterface* browser) {
+  // It shows nothing until the first refresh of the window's Spaces (RefreshFoldersPanel), when the window's Space is known.
+  return std::make_unique<OtherComputersSection>(browser);
+}
+
+void RefreshOtherComputers(BrowserWindowInterface* browser) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!view) return;
+  if (auto* section = views::AsViewClass<OtherComputersSection>(view->GetViewByID(kOtherComputersViewId))) section->ScheduleUpdate();
+}
+
+}  // namespace crescent

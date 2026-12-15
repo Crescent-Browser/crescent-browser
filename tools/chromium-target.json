@@ -1,0 +1,12 @@
+{
+  "version": "160.0.8171.0",
+  "revision": "96c4a2734b92dc38701c139d3e5a720c44528e91",
+  "repository": "https://chromium.googlesource.com/chromium/src.git",
+  "releaseFeed": "https://chromiumdash.appspot.com/fetch_releases?channel=Dev&platform=Mac&num=1",
+  "verifiedOn": "2026-11-26",
+  "depotToolsRevision": "c4cdaeebba9b9ed92d041997317ffdbd042158ac",
+  "status": "pinned from the Dev channel on 2026-11-26; checkout, hooks and build verified on 2026-11-27; the performance gate waits for an official 160 build",
+  "milestone": 160,
+  "channel": "Dev",
+  "track": "extended"
+}

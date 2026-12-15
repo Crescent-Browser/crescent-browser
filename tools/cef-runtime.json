@@ -1,0 +1,9 @@
+{
+  "version": "156.0.27+ga10dae3+chromium-156.0.8078.88",
+  "platform": "macosarm64",
+  "filename": "cef_binary_156.0.27+ga10dae3+chromium-156.0.8078.88_macosarm64.tar.bz2",
+  "sha256": "b7defe200787caa2d8ed36d72453a8e15345a4216a455ad8347ac9c081a4d0eb",
+  "upstreamSha1": "e6328f1ab1c36113a03ac9f43755bf94a748c14c",
+  "source": "https://cef-builds.spotifycdn.com/index.json",
+  "status": "development experiment only; fails production extension/split requirements"
+}

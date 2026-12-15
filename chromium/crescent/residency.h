@@ -1,0 +1,33 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Keep Loaded and Unload for a tab (port plan U3). Defined in residency.cc,
+// compiled into //chrome/browser/ui/views/frame:browser_view.
+#pragma once
+
+#include <optional>
+
+#include "crescent/residency_policy.h"
+
+namespace content { class WebContents; }
+namespace tabs { class TabInterface; }
+
+namespace crescent {
+
+// Sets the Keep Loaded flag (crescent/keep_loaded.h) and saves it with the
+// tab's session data. Defined in chrome/browser/ui/tabs/crescent_stash.cc.
+void SetKeepLoaded(content::WebContents* contents, bool kept);
+
+// The facts the residency rules need, read from the live tab.
+ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab);
+
+// Keep Loaded: persisted with the tab, honoured by automatic discards,
+// freezing and closing a pin. Turning it on also unfreezes the page.
+bool IsTabKeptLoaded(tabs::TabInterface* tab);
+void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept);
+
+// Why the user's Unload can't run on this tab, if it can't.
+std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);
+
+// Releases the page and keeps the tab. Returns false if it is protected.
+bool UnloadTab(tabs::TabInterface* tab);
+
+}  // namespace crescent

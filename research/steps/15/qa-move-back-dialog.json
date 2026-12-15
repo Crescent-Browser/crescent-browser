@@ -1,0 +1,51 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 26989 of pid 30354",
+      "line": 1,
+      "ms": 5,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 26989 of pid 30354",
+      "line": 2,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=26989 pid=30354 size=1200x1006 elements=307",
+      "line": null,
+      "ms": 205,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "no radio \"🚀 Voyager QA - Pinned\" in window 26989; nearest matches omitted",
+      "line": 3,
+      "ms": 3166,
+      "ok": false,
+      "op": "right_click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 4,
+  "elapsed_ms": 3379,
+  "error": {
+    "call": 4,
+    "code": "not_found",
+    "kind": "exception",
+    "line": 3,
+    "message": "right_click failed: no radio \"🚀 Voyager QA - Pinned\" in window 26989; nearest matches omitted",
+    "op": "right_click"
+  },
+  "max_calls": 100,
+  "ok": false,
+  "screenshot_mime_type": "image/png"
+}

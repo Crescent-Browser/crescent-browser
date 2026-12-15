@@ -1,0 +1,71 @@
+[
+ {
+  "rule": "R1 a Space switch may bring a pin that sleeps to the front",
+  "file": "space_switch_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 9,
+  "first": "FAIL a Space switch shows the awake tab, not the pin that sleeps before it"
+ },
+ {
+  "rule": "R1 the tab shown last is not looked for",
+  "file": "space_switch_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the tab shown last in the Space, when it is awake and still there"
+ },
+ {
+  "rule": "R3 Unpin acts on a tab that is no longer pinned",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL a tab that is no longer pinned is left as it is, not pinned again"
+ },
+ {
+  "rule": "R4 a sleeping row is not marked as a tab row",
+  "file": "all_snoozed_policy.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 6,
+  "first": "FAIL Down from the control above the list goes past the rows, not onto the first one"
+ },
+ {
+  "rule": "R5 the catalog entry is renamed",
+  "file": "settings_shortcut_catalog.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the catalog's entry is named View All Snoozed"
+ },
+ {
+  "rule": "R5 the title is renamed",
+  "file": "all_snoozed_title.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 2,
+  "first": "FAIL the catalog's entry is named View All Snoozed"
+ },
+ {
+  "rule": "R5 the command has the id of Copy Full-Page Capture",
+  "file": "sidebar_commands.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 5,
+  "first": "FAIL the shortcut catalog has the All Snoozed command once (found 2, of 72)"
+ },
+ {
+  "rule": "R5 the command is not run as a parity command",
+  "file": "sidebar_commands.h",
+  "caught": true,
+  "exit": 1,
+  "failed_checks": 1,
+  "first": "FAIL the command is one the window runs as the keyboard-parity commands run"
+ },
+ {
+  "rule": "(restored)",
+  "restored_hashes_equal": true,
+  "final_run": "ALL_SNOOZED_POLICY_PASS (69 checks)"
+ }
+]

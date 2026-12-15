@@ -1,0 +1,20 @@
+{
+  "pass": true,
+  "librarySha256": "4e69edb6fbf51de90f631e85996d1e6c140b0a394aeda45d65e6fbbc9e781c8d",
+  "checks": [
+    "Native pin moves Work to Home and back; custom name, emoji and saved URL retained",
+    "Saved-group deletion confirmation appears; Cancel preserves group and subsequent accept completes move",
+    "Sole grouped split moves together, retains both tab IDs, split ID and divider geometry, activates captured pane",
+    "Native quit/restart preserves Work pin and Home split membership and selected Spaces"
+  ],
+  "routeNotes": [
+    "Cua setValue argument shape was corrected; synthetic pin name restored before validation",
+    "Emoji is a favicon override, not part of native accessible tab name",
+    "Split creation uses a layout submenu; its choice was reached in the parent AX tree after the popup refused background input"
+  ],
+  "limits": [
+    "Synthetic macOS arm64 QA only; no Windows/Linux or physical HID shortcut coverage",
+    "Non-default split ratios, dialog target closure/movement and registry races not runtime exercised",
+    "Folders not implemented by this step"
+  ]
+}

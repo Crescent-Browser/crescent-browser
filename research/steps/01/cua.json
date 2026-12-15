@@ -1,0 +1,217 @@
+{
+  "pass": true,
+  "feature": "Replace pinned URL with current page",
+  "step": 1,
+  "date": "2026-11-10T16:09:15.035Z",
+  "method": "Cua Driver native menu actions with AX value and fixture content-script assertions",
+  "app": "build/qa-step01/Crescent Browser.app",
+  "nativeBundleId": "org.crescent.browser.qa.next20",
+  "checks": [
+    "Command is visible on the clicked pin",
+    "Saved destination changed from /saved to /away",
+    "After navigation to /repinned, close/reopen restores /away",
+    "After quit/session restore, close/reopen still restores /away",
+    "Fixture extension active after each reopen"
+  ],
+  "limits": [
+    "macOS native menu route only; other platforms and stale-target runtime stress are not certified"
+  ],
+  "replacement": {
+    "executed": 1,
+    "failed_step": null,
+    "observation": {
+      "ok": true,
+      "state": {
+        "app_name": "Crescent Browser",
+        "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012cd",
+        "diff_counts": {
+          "added": 4,
+          "changed": 2,
+          "removed": 5
+        },
+        "element_count": 45,
+        "elements_complete": false,
+        "invalidated_snapshot_ids": [
+          "s0000262d"
+        ],
+        "pid": 11060,
+        "returned_element_count": 45,
+        "screenshot_file_path": "<repo>/research/steps/01/replacement.png",
+        "screenshot_frame_valid": true,
+        "screenshot_height": 1006,
+        "screenshot_mime_type": "image/png",
+        "screenshot_scale": 1,
+        "screenshot_width": 1200,
+        "since": "s0000262a",
+        "since_status": "diff",
+        "snapshot_id": "s0000262e",
+        "timeout_ms": 1000,
+        "total_element_count": 45,
+        "tree_diff": "since s0000262a: 4 added, 2 changed, 5 removed. Use element_tokens s0000262e:N for + and ~ rows and unchanged rows; - ids are from s0000262a.\n+ [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Navigated page\"\n+ [12] AXHeading \"Navigated page\"\n+ [25] AXRadioButton \"Navigated page - Pinned\" [actions=[press]]\n~ [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:63154/away\" [actions=[press]]\n- [0] AXWindow \"Companion tab - Crescent\" [actions=[raise]]\n- [9] AXWebArea \"Companion tab\"\n- [11] AXHeading \"Companion tab\"\n- [24] AXRadioButton \"New saved page - Pinned\" [actions=[press]]\n- [26] AXButton \"Close\" [actions=[press]]\nreindexed: [2-25] -> [3-26]",
+        "tree_format": "markdown",
+        "truncated": false,
+        "window_bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "window_id": 25800,
+        "window_title": "Navigated page"
+      },
+      "summary": "changed since s0000262a: 4 added, 2 changed, 5 removed",
+      "tool": "get_window_state"
+    },
+    "ok": true,
+    "steps": [
+      {
+        "expect": [
+          {
+            "check": "textfield \"Address and search bar\" is shown, value contains \"/away\"",
+            "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:63154/away\"",
+            "ok": true,
+            "waited_ms": 181
+          },
+          {
+            "check": "element with text \"Fixture extension active\" is shown",
+            "observed": "- [14] AXStaticText = \"Fixture extension active\"",
+            "ok": true,
+            "waited_ms": 110
+          }
+        ],
+        "index": 0,
+        "message": "✅ Performed AXPress on [24] AXRadioButton \"New saved page - Pinned\".",
+        "ok": true,
+        "target": {
+          "element": "[24] AXRadioButton \"New saved page - Pinned\" value=\"0\"",
+          "window": {
+            "app": null,
+            "pid": 11060,
+            "title": null,
+            "window_id": 25800
+          }
+        },
+        "tool": "click"
+      }
+    ],
+    "total": 1
+  },
+  "restart": {
+    "executed": 3,
+    "failed_step": null,
+    "observation": {
+      "ok": true,
+      "state": {
+        "app_name": "Crescent Browser",
+        "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012ce",
+        "diff_counts": {
+          "added": 4,
+          "changed": 1,
+          "removed": 4
+        },
+        "element_count": 45,
+        "elements_complete": false,
+        "invalidated_snapshot_ids": [
+          "s00002639"
+        ],
+        "pid": 12782,
+        "returned_element_count": 45,
+        "screenshot_file_path": "<repo>/research/steps/01/restart.png",
+        "screenshot_frame_valid": true,
+        "screenshot_height": 1006,
+        "screenshot_mime_type": "image/png",
+        "screenshot_scale": 1,
+        "screenshot_width": 1200,
+        "since": "s00002633",
+        "since_status": "diff",
+        "snapshot_id": "s0000263a",
+        "timeout_ms": 1000,
+        "total_element_count": 45,
+        "tree_diff": "since s00002633: 4 added, 1 changed, 4 removed. Use element_tokens s0000263a:N for + and ~ rows and unchanged rows; - ids are from s00002633.\n+ [0] AXWindow \"Navigated page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Navigated page\"\n+ [12] AXHeading \"Navigated page\"\n+ [25] AXRadioButton \"Navigated page - Pinned\" [actions=[press]]\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:63154/away\" [actions=[press]]\n- [0] AXWindow \"New saved page - Pinned - Crescent\" [actions=[raise]]\n- [10] AXWebArea \"New saved page\"\n- [12] AXHeading \"New saved page\"\n- [25] AXRadioButton \"New saved page - Pinned\" [actions=[press]]",
+        "tree_format": "markdown",
+        "truncated": false,
+        "window_bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "window_id": 25820,
+        "window_title": "Navigated page"
+      },
+      "summary": "changed since s00002633: 4 added, 1 changed, 4 removed",
+      "tool": "get_window_state"
+    },
+    "ok": true,
+    "steps": [
+      {
+        "index": 0,
+        "message": "Right-clicked [25] AXRadioButton \"New saved page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+        "ok": true,
+        "target": {
+          "element": "[25] AXRadioButton \"New saved page - Pinned\" value=\"1\" selected",
+          "window": {
+            "app": null,
+            "pid": 12782,
+            "title": null,
+            "window_id": 25820
+          }
+        },
+        "tool": "right_click"
+      },
+      {
+        "expect": [
+          {
+            "check": "textfield \"Address and search bar\" is shown, value contains \"/companion\"",
+            "observed": "[4] AXTextField \"Address and search bar\" value=\"127.0.0.1:63154/companion\"",
+            "ok": true,
+            "waited_ms": 206
+          }
+        ],
+        "index": 1,
+        "message": "✅ Performed AXPress on [47] AXMenuItem \"Close\".",
+        "ok": true,
+        "target": {
+          "element": "[47] AXMenuItem \"Close\"",
+          "window": {
+            "app": null,
+            "pid": 12782,
+            "title": null,
+            "window_id": 25820
+          }
+        },
+        "tool": "click"
+      },
+      {
+        "expect": [
+          {
+            "check": "textfield \"Address and search bar\" is shown, value contains \"/away\"",
+            "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:63154/away\"",
+            "ok": true,
+            "waited_ms": 188
+          },
+          {
+            "check": "element with text \"Fixture extension active\" is shown",
+            "observed": "- [14] AXStaticText = \"Fixture extension active\"",
+            "ok": true,
+            "waited_ms": 114
+          }
+        ],
+        "index": 2,
+        "message": "✅ Performed AXPress on [24] AXRadioButton \"New saved page - Pinned\".",
+        "ok": true,
+        "target": {
+          "element": "[24] AXRadioButton \"New saved page - Pinned\" value=\"0\"",
+          "window": {
+            "app": null,
+            "pid": 12782,
+            "title": null,
+            "window_id": 25820
+          }
+        },
+        "tool": "click"
+      }
+    ],
+    "total": 3
+  }
+}

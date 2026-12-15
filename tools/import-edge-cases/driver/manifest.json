@@ -1,0 +1,4 @@
+{"manifest_version": 3, "name": "Crescent import QA driver", "version": "1.0",
+ "description": "Synthetic QA only: replays one scripted user's bookmarks, windows and tabs.",
+ "permissions": ["bookmarks", "tabs", "tabGroups", "storage"],
+ "background": {"service_worker": "sw.js"}}

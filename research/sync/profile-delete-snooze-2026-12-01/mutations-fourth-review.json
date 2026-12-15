@@ -1,0 +1,138 @@
+[
+ {
+  "rule": "A1: a retained-only pin with no pin address is carried (not stopped)",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a retained-only data: pin (which the Profile accepts to keep, and the Space's removal forgets) stops the move: it is not lost"
+ },
+ {
+  "rule": "A1: a Favorite is judged by its address",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a Favorite stays with its Profile, whatever its address"
+ },
+ {
+  "rule": "A2: a replay overwrites the destination with what the old Profile has now",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a move's Hub ids replayed] applied again, the destination still has the phone's id, never the fallback"
+ },
+ {
+  "rule": "A3a: a pin snoozed after the copy is not seen",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a pin snoozed after the copy was made is a change"
+ },
+ {
+  "rule": "A3a: a pin renamed after the copy is not seen",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a pin renamed after the copy was made is a change"
+ },
+ {
+  "rule": "A3b/A4a: the delete starts although its list was not saved",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a Profile the record knows whose folder is gone] the delete starts only when its list entry was saved and nothing arrived since"
+ },
+ {
+  "rule": "A3b: the delete starts although something arrived",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a Profile the record knows whose folder is gone] the delete starts only when its list entry was saved and nothing arrived since"
+ },
+ {
+  "rule": "A4b: a start waits for the folders before it settles the list",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL phone sync off, the folders not read: the list is settled all the same, the folders are loaded, and what needs them waits"
+ },
+ {
+  "rule": "A4c: a Profile the record knows whose folder is gone is not found",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke",
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL a Profile the record knows whose folder is gone is found as deleted, whoever deleted it"
+ },
+ {
+  "rule": "A5: a temporary Profile is published",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [what is published and what is read] a regular Profile that is not restoring, marked for deletion or temporary is published; no other"
+ },
+ {
+  "rule": "A6: the purge writes its record before the marker",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL the marker before the record: no crash point loses the truncation"
+ },
+ {
+  "rule": "A6: the logs are not truncated at the first look of a start",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL the logs are truncated once at every start, when a purged Profile waits (after a failure's wait), and whenever a purge removed one"
+ },
+ {
+  "rule": "settling: a move taken back does not take the receiving Profile's copy out",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "by": [
+   "profile_delete_smoke"
+  ],
+  "first": "FAIL a commit that fails with its callback, at every step of every sequence, the receiving Profile does not have the id: nothing lost, in both, removed or left"
+ },
+ {
+  "rule": "A2: the ids file counts as holding the move without being read back as such",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [a move's Hub ids replayed] the file before the write does not hold the move; the file after it does"
+ },
+ {
+  "rule": "A7: a read is always claimed (what was read is not what was added)",
+  "file": "phone_sync_collect.cc",
+  "caught": true,
+  "by": [
+   "phone_sync_delete_smoke"
+  ],
+  "first": "FAIL [what is published and what is read] no Profile is read when every window is closed"
+ }
+]

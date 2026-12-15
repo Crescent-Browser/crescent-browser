@@ -1,0 +1,146 @@
+{
+ "protocol": 2,
+ "description": "Canonical JSON (SPEC section 2). encode: parse input strictly, write the canonical text; sha256 is over its UTF-8 bytes. reject: parse must fail (an entry with inputHex gives the input as bytes, which a reader decodes as UTF-8 without dropping a byte-order mark).",
+ "encode": [
+  {
+   "name": "key order",
+   "input": "{\"b\":1,\"a\":2}",
+   "canonical": "{\"a\":2,\"b\":1}",
+   "sha256": "d3626ac30a87e6f7a6428233b3c68299976865fa5508e4267c5415c76af7a772"
+  },
+  {
+   "name": "whitespace dropped",
+   "input": "{ \"a\" : [ 1 , 2 , { \"c\" : null } ] }",
+   "canonical": "{\"a\":[1,2,{\"c\":null}]}",
+   "sha256": "6bc33736c5217cf236a4d9910302a48b4ed3c8c21e156138d2d52b5720e03c52"
+  },
+  {
+   "name": "empty containers",
+   "input": "{\"a\":{},\"b\":[]}",
+   "canonical": "{\"a\":{},\"b\":[]}",
+   "sha256": "aeeba1e56a144077f89e26c930dad7cf933e9383cfb8e33ddff618233b29be76"
+  },
+  {
+   "name": "integers",
+   "input": "{\"zero\":0,\"neg\":-12,\"big\":9007199254740991,\"small\":-9007199254740991}",
+   "canonical": "{\"big\":9007199254740991,\"neg\":-12,\"small\":-9007199254740991,\"zero\":0}",
+   "sha256": "a4930aabeacec24ec656e091882841c0c4473d8803f6e06168764868bfe861c6"
+  },
+  {
+   "name": "booleans and null",
+   "input": "[true,false,null]",
+   "canonical": "[true,false,null]",
+   "sha256": "4d0f18de2133118249c26acc481838d4f6bb6bc1de882d99abbd19ae9397e8df"
+  },
+  {
+   "name": "string escapes",
+   "input": "{\"s\":\"quote \\\" backslash \\\\ slash \\/ tab \\t newline \\n cr \\r bs \\b ff \\f\"}",
+   "canonical": "{\"s\":\"quote \\\" backslash \\\\ slash / tab \\t newline \\n cr \\r bs \\b ff \\f\"}",
+   "sha256": "627127f323eafc368c8b9da96ce0d1ca9a99a1784c443e8f5ffe2857ee192618"
+  },
+  {
+   "name": "control characters",
+   "input": "{\"s\":\"\\u0001\\u001f\\u007f\"}",
+   "canonical": "{\"s\":\"\\u0001\\u001f\"}",
+   "sha256": "fbc5cb1d6c96c2f4624018cbfa1a5c9062f52fe687ffa2a398a2e3380aa17dd1"
+  },
+  {
+   "name": "non-ASCII is literal",
+   "input": "{\"s\":\"héllo ✓ 日本語 😀\"}",
+   "canonical": "{\"s\":\"héllo ✓ 日本語 😀\"}",
+   "sha256": "abad91e3aee005ff90a8b0d1449dd8b1031bfd4551e8ed71bc8873a4f4b2f814"
+  },
+  {
+   "name": "escaped non-ASCII is literal after canonicalization",
+   "input": "{\"s\":\"\\u00e9\\ud83d\\ude00\"}",
+   "canonical": "{\"s\":\"é😀\"}",
+   "sha256": "ce17ae588f9a47bf4913d0bbf9801f86a4fb8d0075248878b9f4d9a3dfe3fd58"
+  },
+  {
+   "name": "nested key order",
+   "input": "{\"z\":{\"b\":1,\"a\":{\"y\":1,\"x\":2}},\"a\":[{\"d\":1,\"c\":2}]}",
+   "canonical": "{\"a\":[{\"c\":2,\"d\":1}],\"z\":{\"a\":{\"x\":2,\"y\":1},\"b\":1}}",
+   "sha256": "4aa70d59df3e08fbbeb351cd219d950a5bfe133312482c0ab2ec4cf8bcfbae7f"
+  },
+  {
+   "name": "keys with punctuation",
+   "input": "{\"a.b\":1,\"a:b\":2,\"a-b\":3,\"a_b\":4,\"A\":5}",
+   "canonical": "{\"A\":5,\"a-b\":3,\"a.b\":1,\"a:b\":2,\"a_b\":4}",
+   "sha256": "d7bbae8213369a4ad07e04fec8292cc8b9cc01432a75f685b300df1b029ef74e"
+  }
+ ],
+ "reject": [
+  {
+   "name": "float",
+   "input": "{\"a\":1.5}"
+  },
+  {
+   "name": "exponent",
+   "input": "{\"a\":1e3}"
+  },
+  {
+   "name": "integer above 2^53-1",
+   "input": "{\"a\":9007199254740992}"
+  },
+  {
+   "name": "negative zero",
+   "input": "{\"a\":-0}"
+  },
+  {
+   "name": "leading zero",
+   "input": "{\"a\":01}"
+  },
+  {
+   "name": "duplicate key",
+   "input": "{\"a\":1,\"a\":2}"
+  },
+  {
+   "name": "key with a space",
+   "input": "{\"a b\":1}"
+  },
+  {
+   "name": "key too long",
+   "input": "{\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\":1}"
+  },
+  {
+   "name": "empty key",
+   "input": "{\"\":1}"
+  },
+  {
+   "name": "UTF-8 byte-order mark",
+   "inputHex": "efbbbf7b7d"
+  },
+  {
+   "name": "non-ASCII key",
+   "input": "{\"é\":1}"
+  },
+  {
+   "name": "lone surrogate escape",
+   "input": "{\"a\":\"\\ud800\"}"
+  },
+  {
+   "name": "trailing comma",
+   "input": "[1,2,]"
+  },
+  {
+   "name": "trailing garbage",
+   "input": "{\"a\":1} x"
+  },
+  {
+   "name": "single quotes",
+   "input": "{'a':1}"
+  },
+  {
+   "name": "bare word",
+   "input": "{\"a\":nope}"
+  },
+  {
+   "name": "NaN",
+   "input": "{\"a\":NaN}"
+  },
+  {
+   "name": "unterminated string",
+   "input": "{\"a\":\"x"
+  }
+ ]
+}

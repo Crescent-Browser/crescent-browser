@@ -1,0 +1,284 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "window 28568 of pid 91665",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 2,
+      "detail": "window 28568 of pid 91665",
+      "line": 1,
+      "ms": 7,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window_id=28568 pid=91665 size=950x1006 elements=71 snapshot_id=s00002e08",
+      "line": null,
+      "ms": 160,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 4,
+      "detail": "on [45] AXButton \"Archive\"",
+      "line": 1,
+      "ms": 1527,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 5,
+      "detail": "{\"observed\":\"[14] AXStaticText \\\"CRESCENT · SYNTHETIC QA\\\"\",\"ok\":true,\"waited_ms\":192}",
+      "line": 1,
+      "ms": 192,
+      "ok": true,
+      "op": "wait_for"
+    },
+    {
+      "call": 6,
+      "detail": "on [59] AXButton \"Done\"",
+      "line": 1,
+      "ms": 1807,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 7,
+      "detail": "on [5] AXButton \"Clear Today\"",
+      "line": 1,
+      "ms": 1720,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 8,
+      "detail": "window 28565 of pid 91665",
+      "line": 1,
+      "ms": 4,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 9,
+      "detail": "window 28565 of pid 91665",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 10,
+      "detail": "window_id=28565 pid=91665 size=910x1006 elements=254 snapshot_id=s00002e0d",
+      "line": null,
+      "ms": 314,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 11,
+      "detail": "on [28] AXButton \"Archive\"",
+      "line": 1,
+      "ms": 2291,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 12,
+      "detail": "window 28565 of pid 91665",
+      "line": 1,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 13,
+      "detail": "window_id=28565 pid=91665 size=910x1006 elements=329",
+      "line": null,
+      "ms": 253,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 14,
+      "detail": "on [42] AXButton \"Done\"",
+      "line": 1,
+      "ms": 1774,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 15,
+      "detail": "window 28568 of pid 91665",
+      "line": 1,
+      "ms": 3,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 16,
+      "detail": "window_id=28568 pid=91665 size=950x1006 elements=344 snapshot_id=s00002e11",
+      "line": null,
+      "ms": 252,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 17,
+      "detail": "on [49] AXButton \"Archive\"",
+      "line": 1,
+      "ms": 1581,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 18,
+      "detail": "{\"observed\":\"[59] AXButton \\\"Restore: Companion tab (2 tabs)\\\"\",\"ok\":true,\"waited_ms\":194}",
+      "line": 1,
+      "ms": 194,
+      "ok": true,
+      "op": "wait_for"
+    },
+    {
+      "call": 19,
+      "detail": "on [59] AXButton \"Restore: Companion tab (2 tabs)\"",
+      "line": 1,
+      "ms": 2450,
+      "ok": true,
+      "op": "click"
+    },
+    {
+      "call": 20,
+      "detail": "{\"observed\":\"[51] AXRadioButton \\\"Saved starting page - Right view\\\" value=\\\"1\\\" selected\",\"ok\":true,\"waited_ms\":193}",
+      "line": 1,
+      "ms": 193,
+      "ok": true,
+      "op": "wait_for"
+    },
+    {
+      "call": 21,
+      "detail": "window 28568 of pid 91665",
+      "line": 1,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 22,
+      "detail": "window_id=28568 pid=91665 size=950x1006 elements=71 snapshot_id=s00002e16",
+      "line": null,
+      "ms": 112,
+      "ok": true,
+      "op": "get_window_state"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 22,
+  "elapsed_ms": 14858,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "home": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001578",
+      "element_count": 71,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002e15"
+      ],
+      "pid": 91665,
+      "returned_element_count": 71,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 950,
+      "snapshot_id": "s00002e16",
+      "text": "window_id=28568 pid=91665 size=950x1006 elements=71 snapshot_id=s00002e16\nelement_token for row [N] = s00002e16:N (row [1] is \"s00002e16:1\")\n\n- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"Saved starting page\"\n    - [28] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [29] AXHeading \"Saved starting page\"\n    - [31] AXStaticText = \"Fixture extension active\"\n    - [32] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [34] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [36] AXLink \"Return to original starting page\" [actions=[press]]\n    - [38] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [39] AXStaticText = \"127.0.0.1:56589\"\n  - [40] AXButton \"Close This View\" [actions=[press]]\n    - [41] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [42] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [43] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [44] AXButton \"New Folder\" [actions=[press]]\n    - [45] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [46] AXButton \"Collapse folder: Home Notes\" [actions=[press]]\n      - [47] AXButton \"Folder options: Home Notes\" [actions=[press]]\n    - [48] AXRadioButton \"New Tab\" [actions=[press]]\n    - [49] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXRadioButton \"Saved starting page - Right view\" [actions=[press]]\n      - [52] AXButton \"Close\" [actions=[press]]\n    - [53] AXButton \"New tab\" [actions=[press]]\n    - [54] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [55] AXButton [actions=[press]]\n  - [56] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [57] AXButton [actions=[press]]",
+      "timeout_ms": 1000,
+      "total_element_count": 71,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"Saved starting page\"\n    - [28] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [29] AXHeading \"Saved starting page\"\n    - [31] AXStaticText = \"Fixture extension active\"\n    - [32] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [34] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [36] AXLink \"Return to original starting page\" [actions=[press]]\n    - [38] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [39] AXStaticText = \"127.0.0.1:56589\"\n  - [40] AXButton \"Close This View\" [actions=[press]]\n    - [41] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [42] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [43] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [44] AXButton \"New Folder\" [actions=[press]]\n    - [45] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [46] AXButton \"Collapse folder: Home Notes\" [actions=[press]]\n      - [47] AXButton \"Folder options: Home Notes\" [actions=[press]]\n    - [48] AXRadioButton \"New Tab\" [actions=[press]]\n    - [49] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXRadioButton \"Saved starting page - Right view\" [actions=[press]]\n      - [52] AXButton \"Close\" [actions=[press]]\n    - [53] AXButton \"New tab\" [actions=[press]]\n    - [54] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [55] AXButton [actions=[press]]\n  - [56] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [57] AXButton [actions=[press]]",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 950,
+        "x": 808,
+        "y": 52
+      },
+      "window_id": 28568,
+      "window_title": "Companion tab"
+    },
+    "loaded": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001574",
+      "element_count": 71,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002e07"
+      ],
+      "pid": 91665,
+      "returned_element_count": 71,
+      "screenshot_file_path": "<repo>/research/steps/20/qa-loaded-restored-split.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 950,
+      "snapshot_id": "s00002e08",
+      "text": "window_id=28568 pid=91665 size=950x1006 elements=71 snapshot_id=s00002e08\nelement_token for row [N] = s00002e08:N (row [1] is \"s00002e08:1\")\n\n- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"Saved starting page\"\n    - [28] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [29] AXHeading \"Saved starting page\"\n    - [31] AXStaticText = \"Fixture extension active\"\n    - [32] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [34] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [36] AXLink \"Return to original starting page\" [actions=[press]]\n    - [38] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [39] AXStaticText = \"127.0.0.1:56589\"\n  - [40] AXButton \"Close This View\" [actions=[press]]\n    - [41] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [42] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [43] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [44] AXButton \"New Folder\" [actions=[press]]\n    - [45] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [46] AXButton \"Collapse folder: Home Notes\" [actions=[press]]\n      - [47] AXButton \"Folder options: Home Notes\" [actions=[press]]\n    - [48] AXRadioButton \"New Tab\" [actions=[press]]\n    - [49] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXRadioButton \"Saved starting page - Right view\" [actions=[press]]\n      - [52] AXButton \"Close\" [actions=[press]]\n    - [53] AXButton \"New tab\" [actions=[press]]\n    - [54] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [55] AXButton [actions=[press]]\n  - [56] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [57] AXButton [actions=[press]]",
+      "timeout_ms": 1000,
+      "total_element_count": 71,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Companion tab - Left view - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n      - [3] AXPopUpButton \"Arrange split view - left view active\" [help=\"Arrange split view - left view active\" actions=[press]]\n    - [4] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [5] AXButton \"Clear Today\" [actions=[press]]\n    - [6] AXButton \"Spaces: Home\" [actions=[press]]\n    - [7] AXPopUpButton \"View site information\" [actions=[press]]\n    - [8] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/companion\" [actions=[press]]\n    - [9] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [10] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [11] AXButton \"Your Chromium\" [actions=[press]]\n    - [12] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [13] AXWebArea \"Companion tab\"\n    - [14] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [15] AXHeading \"Companion tab\"\n    - [17] AXStaticText = \"Fixture extension active\"\n    - [18] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [20] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [22] AXLink \"Return to original starting page\" [actions=[press]]\n    - [24] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [25] AXButton \"Close This View\" [actions=[press]]\n    - [26] AXSlider \"Split View Resize Handle (draggable)\" [actions=[decrement,increment]]\n  - [27] AXWebArea \"Saved starting page\"\n    - [28] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [29] AXHeading \"Saved starting page\"\n    - [31] AXStaticText = \"Fixture extension active\"\n    - [32] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [34] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [36] AXLink \"Return to original starting page\" [actions=[press]]\n    - [38] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n  - [39] AXStaticText = \"127.0.0.1:56589\"\n  - [40] AXButton \"Close This View\" [actions=[press]]\n    - [41] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [42] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [43] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [44] AXButton \"New Folder\" [actions=[press]]\n    - [45] AXButton \"Archive\" [actions=[press]]\n    - AXTabGroup \"Pinned tabs in folders\"\n      - [46] AXButton \"Collapse folder: Home Notes\" [actions=[press]]\n      - [47] AXButton \"Folder options: Home Notes\" [actions=[press]]\n    - [48] AXRadioButton \"New Tab\" [actions=[press]]\n    - [49] AXRadioButton \"Companion tab - Left view\" [actions=[press]]\n      - [50] AXButton \"Close\" [actions=[press]]\n    - [51] AXRadioButton \"Saved starting page - Right view\" [actions=[press]]\n      - [52] AXButton \"Close\" [actions=[press]]\n    - [53] AXButton \"New tab\" [actions=[press]]\n    - [54] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [55] AXButton [actions=[press]]\n  - [56] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [57] AXButton [actions=[press]]",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 950,
+        "x": 808,
+        "y": 52
+      },
+      "window_id": 28568,
+      "window_title": "Companion tab"
+    },
+    "workArchive": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001576",
+      "element_count": 329,
+      "elements_complete": false,
+      "filtered_element_count": 0,
+      "invalidated_snapshot_ids": [
+        "s00002e0e"
+      ],
+      "pid": 91665,
+      "returned_element_count": 0,
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1,
+      "screenshot_width": 910,
+      "snapshot_id": "s00002e0f",
+      "text": "window_id=28565 pid=91665 size=910x1006 elements=329\n\n\nInvalidated snapshots s00002e0e: their element_tokens are stale.",
+      "timeout_ms": 1000,
+      "total_element_count": 329,
+      "tree_format": "markdown",
+      "tree_markdown": "",
+      "truncated": false,
+      "window_bounds": {
+        "height": 1006,
+        "width": 910,
+        "x": 22,
+        "y": 52
+      },
+      "window_id": 28565,
+      "window_title": "New saved page"
+    }
+  }
+}

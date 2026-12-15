@@ -1,0 +1,28 @@
+{
+  "pass": true,
+  "step": 5,
+  "feature": "Navigated-away pin indicator",
+  "date": "2026-11-10T20:13:23.682281+00:00",
+  "method": "Native Cua actions, AX assertions and visual screenshots on the final reviewed package",
+  "finalPackage": "research/steps/05/package.json",
+  "checks": [
+    "qa-away.json",
+    "qa-fragment.json",
+    "qa-replace.json",
+    "qa-reset.json",
+    "qa-split-created.json",
+    "qa-split-separated.json",
+    "qa-restart.json"
+  ],
+  "observed": [
+    "A visual slash and explicit accessible away label follow committed URL changes, including a fragment.",
+    "Returning, resetting and replacing clear the marker; replace clears immediately without navigation.",
+    "The slash disappears in a pinned split and returns on separation without another navigation.",
+    "The away state is recomputed after native session restore."
+  ],
+  "limits": [
+    "Native macOS synthetic QA and mock keychain only.",
+    "Split contents swapping, redirect/error-page races and stale menu targets remain unverified at runtime.",
+    "Physical shortcut delivery is not certified by the background menu route."
+  ]
+}

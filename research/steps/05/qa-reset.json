@@ -1,0 +1,106 @@
+{
+  "executed": 3,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0
+      },
+      "element_count": 46,
+      "elements_complete": false,
+      "focused_element": "[10] AXWebArea \"Navigated page\"",
+      "invalidated_snapshot_ids": [
+        "s000027d9"
+      ],
+      "pid": 5132,
+      "returned_element_count": 46,
+      "since": "s000027d3",
+      "since_status": "no_change",
+      "snapshot_id": "s000027da",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_diff": "no change since s000027d3; focused element is [10] AXWebArea \"Navigated page\". Rows and indices are as before; use snapshot_id s000027da in element_tokens (s000027da:N).",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26274,
+      "window_title": "Navigated page"
+    },
+    "summary": "no change since s000027d3",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Away from saved URL - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 195
+        }
+      ],
+      "index": 0,
+      "message": "✅ Performed AXPress on [19] AXLink \"Return to original starting page\".",
+      "ok": true,
+      "target": {
+        "element": "[19] AXLink \"Return to original starting page\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 1,
+      "message": "Right-clicked [25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[25] AXRadioButton \"Launch notes - Away from saved URL - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"Launch notes - Pinned\" is shown",
+          "observed": "[25] AXRadioButton \"Launch notes - Pinned\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 191
+        },
+        {
+          "check": "textfield \"Address and search bar\" is shown, value contains \"/away\"",
+          "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:56589/away\"",
+          "ok": true,
+          "waited_ms": 128
+        }
+      ],
+      "index": 2,
+      "message": "✅ Performed AXPress on [45] AXMenuItem \"Reset to Saved URL\".",
+      "ok": true,
+      "target": {
+        "element": "[45] AXMenuItem \"Reset to Saved URL\"",
+        "window": {
+          "app": null,
+          "pid": 5132,
+          "title": null,
+          "window_id": 26274
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 3
+}

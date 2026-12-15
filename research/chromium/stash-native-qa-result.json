@@ -1,0 +1,210 @@
+{
+  "pass": true,
+  "scope": "Single pinned-tab stash milestone; not complete Arc parity",
+  "date": "2026-11-10T15:33:49.590Z",
+  "sourceRevision": "653674df293788cf4932c40d914e9e15b41a2d31",
+  "package": "build/qa/Crescent Browser.app",
+  "packageReceipt": "build/qa/Crescent Browser.receipt.json",
+  "launchLocation": "Local task-owned Applications copy; identical signed component library verified against the package",
+  "driver": "Cua Driver 0.36.0; native accessibility, context-menu actions and screenshot checkpoints",
+  "checks": [
+    "Native pin/unpin works through tab context menu",
+    "Closing a single pin retains its sidebar item and discards its page",
+    "Reopening a navigated pin restores its saved starting URL",
+    "Unpinning and repinning captures a new starting URL (pre-shutdown-fix pass)",
+    "Final corrected build preserves the saved URL through quit/session restore and subsequent close/reopen",
+    "Fixture content script is active after reopening the restored saved URL",
+    "An unpinned tab is removed normally",
+    "Closing the last live pin retains it and opens a new tab",
+    "Owned QA app quits normally after final tests"
+  ],
+  "foundAndFixed": [
+    "Initial native Cmd+W path showed Chromium's destructive pinned-tab confirmation; source now bypasses it for a single retained pin",
+    "Session shutdown detached pinned tabs and cleared Crescent metadata; explicit unpin is now separate from collection removal. Initial restart failed, final restart URL assertion passed."
+  ],
+  "limits": [
+    "Cmd+D/Cmd+W physical-key delivery is not certified: injected events sometimes did nothing; the driver once resolved Cmd+W to Close Window. Final behavior assertions use native context-menu actions.",
+    "Saved and / title markers are implemented but were not visible in the observed native pinned layout; styling/accessibility presentation remains unfinished.",
+    "Split pins, bulk close, beforeunload cancellation, window moves, crash/power-loss recovery, and other operating systems are unverified.",
+    "Ad-hoc development signing, not notarized; Downloads native launch had macOS access/helper problems, so native tests used Applications."
+  ],
+  "screenshots": [
+    "images/stash-unloaded.png",
+    "images/stash-restart-restored.png",
+    "images/stash-last-pin.png",
+    "images/stash-repinned.png"
+  ],
+  "telemetry": [
+    "stash-fixed-unload-telemetry.json",
+    "stash-last-pin-telemetry.json",
+    "stash-unload-telemetry.json"
+  ],
+  "finalRestart": {
+    "executed": 1,
+    "failed_step": null,
+    "observation": {
+      "ok": true,
+      "state": {
+        "app_name": "Crescent Browser",
+        "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012c7",
+        "diff_counts": {
+          "added": 4,
+          "changed": 2,
+          "removed": 5
+        },
+        "element_count": 45,
+        "elements_complete": false,
+        "invalidated_snapshot_ids": [
+          "s000025fa"
+        ],
+        "pid": 77816,
+        "returned_element_count": 45,
+        "screenshot_file_path": "<repo>/research/chromium/images/stash-restart-restored.png",
+        "screenshot_frame_valid": true,
+        "screenshot_height": 1006,
+        "screenshot_mime_type": "image/png",
+        "screenshot_scale": 1,
+        "screenshot_width": 1200,
+        "since": "s000025f7",
+        "since_status": "diff",
+        "snapshot_id": "s000025fb",
+        "timeout_ms": 1000,
+        "total_element_count": 45,
+        "tree_diff": "since s000025f7: 4 added, 2 changed, 5 removed. Use element_tokens s000025fb:N for + and ~ rows and unchanged rows; - ids are from s000025f7.\n+ [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n+ [10] AXWebArea \"Saved starting page\"\n+ [12] AXHeading \"Saved starting page\"\n+ [25] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n~ [2] AXButton \"Back\" [help=\"Click to go back, hold to see history\" actions=[press]]\n~ [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56845/saved\" [actions=[press]]\n- [0] AXWindow \"Companion tab - Crescent\" [actions=[raise]]\n- [9] AXWebArea \"Companion tab\"\n- [11] AXHeading \"Companion tab\"\n- [24] AXRadioButton \"Navigated page - Pinned\" [actions=[press]]\n- [26] AXButton \"Close\" [actions=[press]]\nreindexed: [2-25] -> [3-26]",
+        "tree_format": "markdown",
+        "truncated": false,
+        "window_bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "window_id": 25686,
+        "window_title": "Saved starting page"
+      },
+      "summary": "changed since s000025f7: 4 added, 2 changed, 5 removed",
+      "tool": "get_window_state"
+    },
+    "ok": true,
+    "steps": [
+      {
+        "expect": [
+          {
+            "check": "textfield \"Address and search bar\" is shown, value contains \"/saved\"",
+            "observed": "[5] AXTextField \"Address and search bar\" value=\"127.0.0.1:56845/saved\"",
+            "ok": true,
+            "waited_ms": 175
+          },
+          {
+            "check": "element with text \"Fixture extension active\" is shown",
+            "observed": "- [14] AXStaticText = \"Fixture extension active\"",
+            "ok": true,
+            "waited_ms": 108
+          }
+        ],
+        "index": 0,
+        "message": "\u2705 Performed AXPress on [24] AXRadioButton \"Navigated page - Pinned\".",
+        "ok": true,
+        "target": {
+          "element": "[24] AXRadioButton \"Navigated page - Pinned\" value=\"0\"",
+          "window": {
+            "app": null,
+            "pid": 77816,
+            "title": null,
+            "window_id": 25686
+          }
+        },
+        "tool": "click"
+      }
+    ],
+    "total": 1
+  },
+  "lastPin": {
+    "executed": 2,
+    "failed_step": null,
+    "observation": {
+      "ok": true,
+      "state": {
+        "app_name": "Crescent Browser",
+        "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_00000000000012c9",
+        "diff_counts": {
+          "added": 5,
+          "changed": 3,
+          "removed": 12
+        },
+        "element_count": 32,
+        "elements_complete": false,
+        "invalidated_snapshot_ids": [
+          "s00002605"
+        ],
+        "pid": 77816,
+        "returned_element_count": 32,
+        "screenshot_file_path": "<repo>/research/chromium/images/stash-last-pin.png",
+        "screenshot_frame_valid": true,
+        "screenshot_height": 1006,
+        "screenshot_mime_type": "image/png",
+        "screenshot_scale": 1,
+        "screenshot_width": 1200,
+        "since": "s00002602",
+        "since_status": "diff",
+        "snapshot_id": "s00002606",
+        "timeout_ms": 1000,
+        "total_element_count": 32,
+        "tree_diff": "since s00002602: 5 added, 3 changed, 12 removed. Use element_tokens s00002606:N for + and ~ rows and unchanged rows; - ids are from s00002602.\n+ [0] AXWindow \"New Tab - Crescent\" [actions=[raise]]\n+ [3] AXImage \"Search icon\" [actions=[press]]\n+ [5] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n+ [12] AXRadioButton \"New Tab\" [actions=[press]]\n+ [13] AXButton \"Close\" [actions=[press]]\n~ AXButton \"Back\"\n~ [2] AXButton \"Reload\" [help=\"Stop loading this page\" actions=[press]]\n~ [4] AXTextField \"Address and search bar\" = \"Search Google or type a URL\" [actions=[press]]\n- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n- [4] AXPopUpButton \"View site information\" [actions=[press]]\n- [6] AXButton \"Bookmark this tab\" [actions=[press]]\n- [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n- [10] AXWebArea \"Saved starting page\"\n- [11] AXStaticText = \"CRESCENT \u00b7 SYNTHETIC QA\"\n- [12] AXHeading \"Saved starting page\"\n- [14] AXStaticText = \"Fixture extension active\"\n- [15] AXLink \"Navigate away from saved page\" [actions=[press]]\n- [17] AXLink \"Open a new page to pin\" [actions=[press]]\n- [19] AXLink \"Return to original starting page\" [actions=[press]]\n- [21] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\nreindexed: [8-9] -> [6-7]\nreindexed: [22-25] -> [8-11]\nreindexed: [26-43] -> [14-31]",
+        "tree_format": "markdown",
+        "truncated": false,
+        "window_bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "window_id": 25686,
+        "window_title": "New Tab"
+      },
+      "summary": "changed since s00002602: 5 added, 3 changed, 12 removed",
+      "tool": "get_window_state"
+    },
+    "ok": true,
+    "steps": [
+      {
+        "index": 0,
+        "message": "Right-clicked [25] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+        "ok": true,
+        "target": {
+          "element": "[25] AXRadioButton \"Saved starting page - Pinned\" value=\"1\" selected",
+          "window": {
+            "app": null,
+            "pid": 77816,
+            "title": null,
+            "window_id": 25686
+          }
+        },
+        "tool": "right_click"
+      },
+      {
+        "index": 1,
+        "message": "\u2705 Performed AXPress on [44] AXMenuItem \"Close\".",
+        "ok": true,
+        "target": {
+          "element": "[44] AXMenuItem \"Close\"",
+          "window": {
+            "app": null,
+            "pid": 77816,
+            "title": null,
+            "window_id": 25686
+          }
+        },
+        "tool": "click"
+      }
+    ],
+    "total": 2
+  },
+  "nativeApp": "<home>/Applications/Crescent QA jspq_fd1/Crescent Browser.app",
+  "supplementalResults": [
+    "stash-runtime-result.json",
+    "stash-profile-runtime-result.json",
+    "stash-build.json",
+    "stash-package.json"
+  ]
+}

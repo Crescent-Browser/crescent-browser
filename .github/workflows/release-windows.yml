@@ -1,0 +1,108 @@
+name: Release build (Windows)
+# Crescent Browser for Windows x64, built on GitHub-hosted runners (release-chromium.yml). Chromium's mini_installer is
+# the installer.
+#
+# Called by release.yml for a release: the official build, its installer signed with Authenticode and staged as the
+# artifact installer-windows-x64. It never makes a GitHub Release itself; release.yml does that once, from every platform.
+# Signing needs a code-signing certificate, which Crescent does not have yet: until it is added to the browser-release
+# environment, a release that includes Windows stops here, before anything is published.
+#
+# Run on its own ("Run workflow", any branch), it makes an unsigned test build of that branch, uploaded as
+# chromium-build-windows. No secret is used and nothing is released.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/release-chromium.yml
+    with:
+      platform: windows
+      runner: ${{ vars.RELEASE_RUNNER_WINDOWS || 'windows-2025' }}
+      commit: ${{ inputs.commit || github.sha }}
+      release: ${{ inputs.tag != '' }}
+      version: ${{ inputs.version }}
+
+  package:
+    name: Sign and stage
+    needs: build
+    if: inputs.tag != ''
+    runs-on: windows-2025
+    environment: browser-release
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chromium-build-windows
+          path: build-product
+      - name: Check that the build is of this release
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python tools/release/assemble.py check-build --target windows-x64 --product-dir build-product --tag "$TAG" \
+            --commit "$COMMIT"
+      - name: Sign the installer
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+        run: |
+          if (-not $env:PFX_BASE64 -or -not $env:PFX_PASSWORD -or -not $env:EXPECTED_SIGNER) {
+            throw 'Windows signing is not set up: add WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PFX_PASSWORD to the browser-release environment and the WINDOWS_SIGNER_SHA256 variable (docs/releases.md).'
+          }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe was not found on the runner.' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr $env:TIMESTAMP_URL /f $pfx /p $env:PFX_PASSWORD build-product\mini_installer.exe
+            if ($LASTEXITCODE -ne 0) { throw 'signtool sign failed.' }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfx
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath build-product\mini_installer.exe
+          if ($signature.Status -ne 'Valid') { throw "The signature is $($signature.Status)." }
+          $signer = $signature.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+          if ($signer -ne $env:EXPECTED_SIGNER) { throw "Signed by $signer, not the expected certificate." }
+      - name: Stage
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python tools/release/assemble.py fragment --target windows-x64 --installer build-product/mini_installer.exe \
+            --tag "$TAG" --commit "$COMMIT" --build-args build-product/args.gn --build-record build-product/build.json \
+            --out-dir staged
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-windows-x64
+          path: staged
+          if-no-files-found: error
+          overwrite: true

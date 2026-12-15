@@ -1,0 +1,27 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Migrations of your config files. This folder belongs to Crescent Browser and is replaced every time Crescent is updated. Crescent ships no migration yet.
+#
+# A migration is a small data file, never a program, named <UTC yyyymmddHHMMSS>-<name>.toml. A later version uses one when a setting in settings.toml, links.toml
+# or commands.jsonc is renamed or removed. Each runs once for a browser data folder, in the order of the timestamps, when the browser starts:
+#
+#   file = "settings.toml"
+#   stock = ["<sha256 of an example>"]            # a file that is still exactly that is replaced with the current example
+#   [[rename]]                                    # otherwise these edits, after a backup, keeping your comments (TOML files only)
+#   from = "appearance.mode"
+#   to = "appearance.colour_mode"
+#   [[remove]]
+#   key = "sidebar.old_switch"
+#   [[revalue]]
+#   key = "appearance.mode"
+#   from = "spectrum"
+#   to = "prism"
+#
+# Updates keep your changes. A file you have not created is left alone; a link, a hard link, a file in a linked folder and a read-only file are never changed; and a
+# file with a mistake in it is not edited: its migrations wait until it reads cleanly. A setting written in a way Crescent does not edit (a table where a single
+# value was expected, say) stays as you wrote it. What happened is in config-status.json, and Settings > Advanced shows a line when one was skipped or failed.
+#
+# The example a `stock` hash names is your copy of it, with your header, as "Copy example" writes it: not the bytes of the file in this folder's parent.
+#
+# For Crescent's developers: add each new file to the crescent_default_migrations list in chromium/crescent/BUILD.gn (a test checks that), and see
+# native/core/config/README.md, "Migrations".

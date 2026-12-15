@@ -1,0 +1,55 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 2 window(s).",
+      "line": 1,
+      "ms": 2,
+      "ok": true,
+      "op": "list_windows"
+    },
+    {
+      "call": 2,
+      "detail": "window 26775 of pid 93176",
+      "line": 5,
+      "ms": 1,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 3,
+      "detail": "window 26775 of pid 93176",
+      "line": 6,
+      "ms": 2,
+      "ok": true,
+      "op": "get_app"
+    },
+    {
+      "call": 4,
+      "detail": "window_id=26775 pid=93176 size=170x181 elements=255 snapshot_id=s00002927",
+      "line": null,
+      "ms": 217,
+      "ok": true,
+      "op": "get_window_state"
+    },
+    {
+      "call": 5,
+      "detail": "✅ Performed AXPress on [2] AXMenuItem \"Renamed QA 🚀\".",
+      "line": 12,
+      "ms": 1216,
+      "ok": true,
+      "op": "click"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 5,
+  "elapsed_ms": 1442,
+  "max_calls": 100,
+  "ok": true,
+  "screenshot_mime_type": "image/png",
+  "value": {
+    "popupWindow": 26775,
+    "selected": "Renamed QA 🚀"
+  }
+}

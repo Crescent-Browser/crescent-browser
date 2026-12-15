@@ -1,0 +1,53 @@
+{
+  "executed": 1,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 11,
+        "changed": 0,
+        "removed": 1
+      },
+      "element_count": 43,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002a88"
+      ],
+      "pid": 65807,
+      "returned_element_count": 43,
+      "since": "s00002a87",
+      "since_status": "diff",
+      "snapshot_id": "s00002a89",
+      "timeout_ms": 1000,
+      "total_element_count": 43,
+      "tree_diff": "since s00002a87: 11 added, 0 changed, 1 removed. Use element_tokens s00002a89:N for + and ~ rows and unchanged rows; - ids are from s00002a87.\n+ [17] AXHeading \"New Folder\"\n+ [18] AXStaticText = \"Name\"\n+ [19] AXTextField \"Folder name\" [actions=[press]]\n+ [20] AXButton \"Cancel\" [actions=[press]]\n+ [21] AXButton \"Create\" [actions=[press]]\n+ [24] AXSheet \"New Folder\" [actions=[raise]]\n+ [25] AXHeading \"New Folder\"\n+ [26] AXStaticText = \"Name\"\n+ [27] AXTextField \"Folder name\" [actions=[press]]\n+ [28] AXButton \"Cancel\" [actions=[press]]\n+ [29] AXButton \"Create\" [actions=[press]]\n- [18] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\nreindexed: [17-17] -> [22-22]\nreindexed: [19-19] -> [23-23]\nreindexed: [20-32] -> [30-42]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 27262,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s00002a87: 11 added, 0 changed, 1 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [12] AXButton \"New Folder\".",
+      "ok": true,
+      "target": {
+        "element": "[12] AXButton \"New Folder\"",
+        "window": {
+          "app": null,
+          "pid": 65807,
+          "title": null,
+          "window_id": 27262
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 1
+}

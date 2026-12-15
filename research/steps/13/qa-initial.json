@@ -1,0 +1,28 @@
+{
+  "app_name": "Crescent Browser",
+  "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_0000000000001336",
+  "element_count": 33,
+  "elements_complete": false,
+  "pid": 90273,
+  "returned_element_count": 33,
+  "screenshot_file_path": "<repo>/research/steps/13/qa-initial.png",
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1006,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 1.0,
+  "screenshot_width": 1200,
+  "snapshot_id": "s000028fd",
+  "timeout_ms": 1000,
+  "total_element_count": 33,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"Saved starting page - Crescent - Your Chromium\" [actions=[raise]]\n    - [1] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [2] AXButton \"Clear Today\" [actions=[press]]\n    - [3] AXButton \"Spaces: Home\" [actions=[press]]\n    - [4] AXPopUpButton \"View site information\" [actions=[press]]\n    - [5] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [6] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"Your Chromium\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n    - [10] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [11] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [12] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [13] AXRadioButton \"Saved starting page\" [actions=[press]]\n      - [14] AXButton \"Close\" [actions=[press]]\n    - [15] AXButton \"New tab\" [actions=[press]]\n    - [16] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [17] AXButton [actions=[press]]\n  - [18] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [19] AXButton [actions=[press]]\n- [20] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [21] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [22] AXMenuBarItem \"Crescent\" [actions=[cancel,press,pick]]\n  - [23] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [24] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [25] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [26] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n  - [27] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n  - [28] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n  - [29] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n  - [30] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [31] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n  - [32] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n",
+  "truncated": false,
+  "window_bounds": {
+    "height": 1006.0,
+    "width": 1200.0,
+    "x": 22.0,
+    "y": 52.0
+  },
+  "window_id": 26714,
+  "window_title": "Saved starting page"
+}

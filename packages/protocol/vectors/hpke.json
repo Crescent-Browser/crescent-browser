@@ -1,0 +1,44 @@
+{
+ "protocol": 2,
+ "description": "Vault key wrap (SPEC section 4.3): HPKE RFC 9180 base mode, DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM. wrap = enc(65 bytes) || ciphertext(plaintext + 16-byte tag). info = \"crescent/v2/wrap\" 0x00 canonical({vault, epoch, device}); aad is empty. The ephemeral key is fixed only so this vector is reproducible; real wraps use a fresh one.",
+ "recipient": {
+  "privateKey": "f8a9cd3802ac44cdce6a98784b3a2e0fb8ef5386833b5580933e0db01ef33f94",
+  "publicKey": "045b7942eb3825221d88a39f6b766b79b32d99190841d3314aa21f9145e3fc8d52e66f80b6180653d722aa908ee73f00f1cf6dc98baad022583aad55f5a2f84141",
+  "device": "UKYYPO4poDnBr0QvXaWTiA"
+ },
+ "vault": "4QhQnrL00IcF3MSlUu7gdA",
+ "epoch": 1,
+ "infoHex": "6372657363656e742f76322f77726170007b22646576696365223a22554b5959504f34706f446e4272305176586157546941222c2265706f6368223a312c227661756c74223a22345168516e724c3030496346334d536c557537676441227d",
+ "ephemeral": {
+  "privateKey": "bbeadb9db944d95cd5faa8cd640bedbbd9672236c1493a1ed898ebdf8ec6a6a5",
+  "publicKey": "04c2ae677804b13831cbbaceabdebcc2f80e89053f1b87ad9830fcd94d051fe990b076efbbe7872f623a9994521baa487fb0458dd1222d2bf2643b10489a61b7a7"
+ },
+ "plaintextHex": "b531ed28c9c2503362a8f738a61d108fa861b1fd057c69c649f376e3e2700027",
+ "wrap": "BMKuZ3gEsTgxy7rOq968wvgOiQU/G4etmDD82U0FH+mQsHbvu+eHL2I6mZRSG6pIf7BFjdEiLSvyZDsQSJpht6fgRyOgBWoPEYiC9gQtUEqzTX+JCZQ/VqvCc28Razby/tU5CxtVIn4gUkM/RJcJFJw=",
+ "wrapHex": "04c2ae677804b13831cbbaceabdebcc2f80e89053f1b87ad9830fcd94d051fe990b076efbbe7872f623a9994521baa487fb0458dd1222d2bf2643b10489a61b7a7e04723a0056a0f118882f6042d504ab34d7f8909943f56abc2736f116b36f2fed5390b1b55227e2052433f449709149c",
+ "wrongInfo": [
+  {
+   "name": "other epoch",
+   "epoch": 2
+  },
+  {
+   "name": "other device",
+   "device": "AAAAAAAAAAAAAAAAAAAAAA"
+  }
+ ],
+ "rfc9180": {
+  "description": "The RFC 9180 test vector for this suite. hpkeSeal with skE as the ephemeral key must give enc ‖ ct; shared secret, key and base nonce are the intermediate values.",
+  "source": "RFC 9180 Appendix A.3.1",
+  "info": "4f6465206f6e2061204772656369616e2055726e",
+  "skE": "4995788ef4b9d6132b249ce59a77281493eb39af373d236a1fe415cb0c2d7beb",
+  "skR": "f3ce7fdae57e1a310d87f1ebbde6f328be0a99cdbcadf4d6589cf29de4b8ffd2",
+  "enc": "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac98536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4",
+  "pkR": "04fe8c19ce0905191ebc298a9245792531f26f0cece2460639e8bc39cb7f706a826a779b4cf969b8a0e539c7f62fb3d30ad6aa8f80e30f1d128aafd68a2ce72ea0",
+  "sharedSecret": "c0d26aeab536609a572b07695d933b589dcf363ff9d93c93adea537aeabb8cb8",
+  "key": "868c066ef58aae6dc589b6cfdd18f97e",
+  "baseNonce": "4e0bc5018beba4bf004cca59",
+  "pt": "4265617574792069732074727574682c20747275746820626561757479",
+  "aad": "436f756e742d30",
+  "ct": "5ad590bb8baa577f8619db35a36311226a896e7342a6d836d8b7bcd2f20b6c7f9076ac232e3ab2523f39513434"
+ }
+}

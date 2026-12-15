@@ -1,0 +1,83 @@
+{
+  "schema": "crescent-header-qa/v1",
+  "date": "2026-11-13",
+  "status": "passed selected macOS native checks",
+  "qaApp": "<home>/Applications/Crescent QA/Crescent Browser.app",
+  "package": "build/qa-header34/Crescent Browser.receipt.json",
+  "bundleId": "org.crescent.browser.qa",
+  "sourceReference": "Arc ledger header-reference.png (not distributed)",
+  "automated": {
+    "addressPresentationCases": 9,
+    "sidebarShortcutMapping": "passed, including normal-window Cmd+S and PWA Save Page fallback",
+    "chromeBuild": "passed",
+    "GNDependencies": [
+      "crescent passed",
+      "vertical tabs passed",
+      "toolbar passed"
+    ],
+    "patchExport": "all patches reverse-apply",
+    "diffWhitespace": "passed"
+  },
+  "nativeChecks": [
+    {
+      "name": "Compact header: sidebar toggle, Back, Forward and Reload beside the traffic lights",
+      "pass": true
+    },
+    {
+      "name": "Wide address field below the controls, above Favorites; no tab-group/search/collapse duplicates",
+      "pass": true
+    },
+    {
+      "name": "New Folder, Archive and Spaces relocated to the sidebar footer; Spaces menu opens",
+      "pass": true
+    },
+    {
+      "name": "Button fully hides the sidebar and fallback Show Sidebar button restores it",
+      "pass": true
+    },
+    {
+      "name": "Actual foreground pointer click hits the titlebar sidebar button",
+      "pass": true
+    },
+    {
+      "name": "Physical Cmd+S hides and restores the sidebar from a focused webpage input",
+      "pass": true
+    },
+    {
+      "name": "Back and Forward navigate between First and Second synthetic pages",
+      "pass": true
+    },
+    {
+      "name": "Reload increments the synthetic page load counter to 3",
+      "pass": true
+    },
+    {
+      "name": "Clicking the address field opens current-URL command bar with full source URL; editing navigates to example.org",
+      "pass": true
+    },
+    {
+      "name": "Common header remains visible after switching through Prism, Lumen, Eclipse, Meridian and Afterglow",
+      "pass": true
+    },
+    {
+      "name": "Normal quit/relaunch retains Afterglow and header layout; prior browser process exits",
+      "pass": true
+    }
+  ],
+  "screenshots": [
+    "research/design/arc-header-parity/after-restart.png",
+    "research/design/arc-header-parity/hidden-cmd-s.png",
+    "research/design/arc-header-parity/shown-after-restore-button.png",
+    "research/design/arc-header-parity/theme-afterglow.png",
+    "research/design/arc-header-parity/theme-eclipse.png",
+    "research/design/arc-header-parity/theme-lumen.png",
+    "research/design/arc-header-parity/theme-meridian.png",
+    "research/design/arc-header-parity/theme-prism.png"
+  ],
+  "testData": "New disposable /private/tmp/crescent-header-qa Profile, loopback synthetic pages and example.org. Only header crop retained from Arc. Loopback server stopped after testing.",
+  "limits": [
+    "Native testing covers macOS arm64 only.",
+    "Arc-style normal-window header and explicit show/hide are covered; transient hover-to-reveal behavior is outside this change.",
+    "Existing themes/Favorites work predates this task and remains present in the working tree."
+  ]
+}

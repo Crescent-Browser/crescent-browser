@@ -1,0 +1,417 @@
+{
+ "converterSha256": "f2e54dd459fd30875e5fe5991ed0c5a110a7b87f93bf0bcc49dcda70e02368c0",
+ "mutations": 45,
+ "caught": 45,
+ "results": [
+  {
+   "mutation": "ceiling not checked (the total may exceed 30,000)",
+   "caught": true,
+   "failingTests": [
+    "test_30001_rules_fail_even_with_no_room_kept",
+    "test_the_command_line_fails_and_writes_nothing_above_a_ceiling",
+    "test_the_rules_of_all_lists_and_the_room_for_sites_must_fit_30000"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "ceiling forgets the room kept for per-site rules",
+   "caught": true,
+   "failingTests": [
+    "test_the_rules_of_all_lists_and_the_room_for_sites_must_fit_30000"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "regular-expression limit not checked",
+   "caught": true,
+   "failingTests": [
+    "test_the_regular_expressions_of_the_lists_and_of_the_sites_together_fit_1000"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "regular-expression limit forgets the per-site rules, which are regular expressions too",
+   "caught": true,
+   "failingTests": [
+    "test_the_regular_expressions_of_the_lists_and_of_the_sites_together_fit_1000"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "entity domains (vinted.*) are left out again, as the first build did",
+   "caught": true,
+   "failingTests": [
+    "test_entity_domains_are_written_out_under_the_bounded_suffixes",
+    "test_a_filter_that_names_only_an_entity_is_kept",
+    "test_a_negated_entity_domain_is_excluded_under_the_same_suffixes",
+    "test_the_other_domain_options_take_entities_too",
+    "test_an_entity_domain_is_written_out_under_the_bounded_suffixes",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 8
+  },
+  {
+   "mutation": "an entity domain is written out under one suffix only",
+   "caught": true,
+   "failingTests": [
+    "test_entity_domains_are_written_out_under_the_bounded_suffixes",
+    "test_a_filter_that_names_only_an_entity_is_kept",
+    "test_a_negated_entity_domain_is_excluded_under_the_same_suffixes",
+    "test_an_entity_domain_is_written_out_under_the_bounded_suffixes",
+    "test_the_other_domain_options_take_entities_too",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 7
+  },
+  {
+   "mutation": "a negated entity domain (~sony.*) is included instead of excluded",
+   "caught": true,
+   "failingTests": [
+    "test_a_negated_entity_domain_is_excluded_under_the_same_suffixes"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "the entity expansion has no bound",
+   "caught": true,
+   "failingTests": [
+    "test_the_entity_expansion_has_a_bound"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "an exception that cannot be written is not counted",
+   "caught": true,
+   "failingTests": [
+    "test_an_exception_that_cannot_be_written_is_counted_with_its_reason",
+    "test_the_committed_files_are_what_the_sources_convert_to",
+    "test_the_report_counts_the_entity_names_and_every_exception_that_was_dropped"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "an exception that loses a domain entry is not counted (network filters)",
+   "caught": true,
+   "failingTests": [
+    "test_a_regular_expression_domain_is_still_left_out_and_an_exception_that_loses_one_is_counted"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "an element-hiding exception that loses a domain entry is not counted",
+   "caught": true,
+   "failingTests": [
+    "test_a_hiding_exception_that_loses_a_domain_is_counted"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "a page-scope exception that cannot be applied (a path, a domain= option) is not counted",
+   "caught": true,
+   "failingTests": [
+    "test_a_page_scope_exception_that_cannot_be_applied_is_counted_with_its_reason",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "a page-scope exception is taken for applied whatever it names",
+   "caught": true,
+   "failingTests": [
+    "test_a_page_scope_exception_that_cannot_be_applied_is_counted_with_its_reason",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "a bare-host $specifichide exception is taken for applied (no rule, no data, no count)",
+   "caught": true,
+   "failingTests": [
+    "test_a_page_scope_exception_that_cannot_be_applied_is_counted_with_its_reason"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "an element-hiding exception with no domain left is not counted",
+   "caught": true,
+   "failingTests": [
+    "test_a_hiding_exception_that_loses_a_domain_is_counted"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "a list may outgrow its range of ids",
+   "caught": true,
+   "failingTests": [
+    "test_a_list_cannot_outgrow_its_range_of_ids"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "output order depends on memory addresses",
+   "caught": true,
+   "failingTests": [
+    "test_the_committed_files_are_what_the_sources_convert_to",
+    "test_the_output_is_the_same_twice"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "exceptions no longer beat blocks",
+   "caught": true,
+   "failingTests": [
+    "test_important_wins_over_exceptions_and_exceptions_over_blocks",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "important no longer beats exceptions",
+   "caught": true,
+   "failingTests": [
+    "test_important_wins_over_exceptions_and_exceptions_over_blocks",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "a document exception no longer lifts everything",
+   "caught": true,
+   "failingTests": [
+    "test_a_document_exception_lifts_everything_a_page_loads",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "popup-only filters are kept",
+   "caught": true,
+   "failingTests": [
+    "test_an_exception_that_cannot_be_written_is_counted_with_its_reason",
+    "test_what_cannot_be_said_is_dropped_and_counted",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "$redirect filters are kept as plain blocks",
+   "caught": true,
+   "failingTests": [
+    "test_what_cannot_be_said_is_dropped_and_counted",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "$csp filters are kept as plain blocks",
+   "caught": true,
+   "failingTests": [
+    "test_an_exception_that_cannot_be_written_is_counted_with_its_reason",
+    "test_what_cannot_be_said_is_dropped_and_counted",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "a negated type may match the page itself",
+   "caught": true,
+   "failingTests": [
+    "test_a_negated_type_excludes_it_and_never_the_page_itself",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "~third-party means third party",
+   "caught": true,
+   "failingTests": [
+    "test_types_party_and_domains",
+    "test_the_committed_files_are_what_the_sources_convert_to",
+    "test_the_two_shipped_exceptions_with_a_wildcard_suffix_keep_their_domain"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "merging ignores every other condition of a host filter",
+   "caught": true,
+   "failingTests": [
+    "test_host_filters_that_differ_only_in_the_host_share_a_rule",
+    "test_merging_does_not_change_what_the_rules_do",
+    "test_the_committed_files_are_what_the_sources_convert_to",
+    "test_the_two_shipped_exceptions_with_a_wildcard_suffix_keep_their_domain"
+   ],
+   "failingCount": 4
+  },
+  {
+   "mutation": "merging joins initiator domains of different rules",
+   "caught": true,
+   "failingTests": [
+    "test_rules_that_differ_in_more_than_the_initiators_are_not_joined",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "a case-sensitive host filter is merged",
+   "caught": true,
+   "failingTests": [
+    "test_a_case_sensitive_filter_is_not_merged"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "a filter with no address and no site is kept",
+   "caught": true,
+   "failingTests": [
+    "test_what_cannot_be_said_is_dropped_and_counted",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "regular expressions with look-around are kept",
+   "caught": true,
+   "failingTests": [
+    "test_what_cannot_be_said_is_dropped_and_counted"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "a regular expression Chromium leaves out is kept",
+   "caught": true,
+   "failingTests": [
+    "test_a_counted_repetition_that_chromium_can_run_is_kept",
+    "test_what_cannot_be_said_is_dropped_and_counted",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "the repetition limit is one too high",
+   "caught": true,
+   "failingTests": [
+    "test_a_counted_repetition_that_chromium_can_run_is_kept",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "a regular expression Chromium refuses is kept",
+   "caught": true,
+   "failingTests": [
+    "test_a_regular_expression_chromium_has_been_seen_to_refuse_is_dropped_and_counted",
+    "test_every_regular_expression_chromium_refuses_is_dropped_and_each_listed_one_is_still_in_the_lists",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "non-ASCII patterns are kept",
+   "caught": true,
+   "failingTests": [
+    "test_what_cannot_be_said_is_dropped_and_counted"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "a filter switched off by $badfilter stays on",
+   "caught": true,
+   "failingTests": [
+    "test_badfilter_lines_switch_off_the_filter_they_name",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "every list starts its rule ids at 1",
+   "caught": true,
+   "failingTests": [
+    "test_ids_come_from_each_lists_own_range",
+    "test_ids_are_unique_and_inside_each_lists_range",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "procedural selectors are kept in the hiding data",
+   "caught": true,
+   "failingTests": [
+    "test_procedural_and_unsafe_selectors_and_scriptlets_are_dropped",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "selector exceptions (#@#) are forgotten",
+   "caught": true,
+   "failingTests": [
+    "test_entity_domains_are_written_out_under_the_bounded_suffixes",
+    "test_generic_site_and_excepted_selectors",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 3
+  },
+  {
+   "mutation": "a selector excluded for a site (~site##) is hidden there",
+   "caught": true,
+   "failingTests": [
+    "test_generic_site_and_excepted_selectors"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "generic selectors are never indexed by id or class",
+   "caught": true,
+   "failingTests": [
+    "test_a_generic_selector_is_indexed_by_the_id_or_class_its_element_must_have",
+    "test_a_selector_list_is_split_where_the_commas_are_outside_brackets",
+    "test_generic_site_and_excepted_selectors",
+    "test_procedural_and_unsafe_selectors_and_scriptlets_are_dropped",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 5
+  },
+  {
+   "mutation": "a selector list is not split at its commas",
+   "caught": true,
+   "failingTests": [
+    "test_a_selector_list_is_split_where_the_commas_are_outside_brackets",
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "the id or class inside :not() is taken for the element's own",
+   "caught": true,
+   "failingTests": [
+    "test_a_generic_selector_is_indexed_by_the_id_or_class_its_element_must_have",
+    "test_procedural_and_unsafe_selectors_and_scriptlets_are_dropped"
+   ],
+   "failingCount": 2
+  },
+  {
+   "mutation": "the notice still says WebKit",
+   "caught": true,
+   "failingTests": [
+    "test_the_committed_files_are_what_the_sources_convert_to"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "the licence of the lists is not copied",
+   "caught": true,
+   "failingTests": [
+    "test_the_command_line_writes_the_licence_and_the_notice_beside_the_data"
+   ],
+   "failingCount": 1
+  },
+  {
+   "mutation": "the converter writes files even above the ceiling",
+   "caught": true,
+   "failingTests": [
+    "test_the_command_line_fails_and_writes_nothing_above_a_ceiling"
+   ],
+   "failingCount": 1
+  }
+ ]
+}

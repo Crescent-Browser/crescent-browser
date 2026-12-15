@@ -1,0 +1,92 @@
+{
+  "date": "2026-11-11T05:01:33.809650+00:00",
+  "baseline": "ff20fc1",
+  "status": "five review findings fixed and verified",
+  "build": {
+    "target": "chrome",
+    "exitCode": 0,
+    "incrementalActions": 58,
+    "completedAt": "2026-11-11T04:44:30Z",
+    "patchSha256": "07a96fe535c48f80f79aa8541284e8302b315bbef447962e4594061f25434205",
+    "qaApp": "build/qa-review-fixes/Crescent Browser.app",
+    "qaIdentity": "org.crescent.browser.qa.reviewfixes",
+    "matchingInstalledComponentLibraries": 518,
+    "codesign": "deep strict verification passed"
+  },
+  "automated": {
+    "pythonBuildManifest": {
+      "passed": 13
+    },
+    "hub": {
+      "passed": 3
+    },
+    "core": {
+      "passed": 2
+    },
+    "chromiumSmokes": [
+      "workspace_registry_smoke (rebuilt, includes SPACE_CLOSE_FALLBACK_PASS and FOLDER_PRESENTATION_SNAPSHOT_PASS)",
+      "pin_state_smoke",
+      "link_copy_smoke",
+      "import_smoke",
+      "extension_import_smoke",
+      "sidebar_shortcut_smoke"
+    ],
+    "runtimeExtensionAndSplit": "passed on rebuilt installed QA app",
+    "profileIsolationAndReopen": "all three cases passed"
+  },
+  "nativeCua": [
+    {
+      "finding": 1,
+      "pass": true,
+      "method": "Existing Home split; native Move to Space put incoming tab in Work; navigated active Home pane to Chromium split chooser; Cua selected Incoming Work.",
+      "observed": "Incoming Work replaced the active Home pane; Home right remained in the same split and Spaces button stayed Home. Switching to Work showed only Work keep.",
+      "supplement": "Automated extension assertion checked both surviving tab IDs, split ID and removal of replaced pane."
+    },
+    {
+      "finding": 2,
+      "pass": true,
+      "method": "Saved A pin navigated to B; native Swap with Left View moved it into an unpinned split; separated views, pinned B again, navigated to C, then native Reset to Saved URL.",
+      "observed": "Reset returned to B, not old A.",
+      "supplement": "Automated extension assertions checked unpinned state after swap and B URL after reset."
+    },
+    {
+      "finding": 3,
+      "pass": true,
+      "method": "Saved A pin navigated to B; extension discarded the background pin; Cua invoked its native Close menu and clicked the retained pin.",
+      "observed": "Retained row became an unloaded pin; clicking it showed Saved A and its URL, not B.",
+      "supplement": "Extension confirmed discarded=true before native Close. Native accessibility provided unload/reopen proof."
+    },
+    {
+      "finding": 4,
+      "pass": true,
+      "method": "Physical tab order: collapsed Work group, active ungrouped Work tab, hidden Home split. Cua invoked Close on the active Work tab.",
+      "observed": "Work survivor became active, its group expanded, and Spaces stayed Work.",
+      "supplement": "Automated extension assertion checked closing tab removal and exact surviving active tab ID."
+    },
+    {
+      "finding": 5,
+      "pass": true,
+      "method": "Moved a Home pin to QA folder, collapsed and expanded its folder through native controls.",
+      "observed": "Pin appeared only in folder; collapse hid it without leaking into native list; expand restored it once.",
+      "supplement": "Production registry snapshot regression checks and isolated validation benchmark passed."
+    }
+  ],
+  "folderValidationBenchmark": {
+    "folders": 500,
+    "pins": 300,
+    "spaces": 5,
+    "previousValidationMs": 309.074,
+    "snapshotValidationMs": 0.517292,
+    "scope": "Single synthetic microbenchmark of production validation/index helpers; excludes full browser layout; component development build, not a release benchmark."
+  },
+  "cleanup": {
+    "qaBrowserClosed": true,
+    "newCrescentCrashReportsDuringQA": 0,
+    "personalBrowserDataUsed": false
+  },
+  "limits": [
+    "macOS arm64 synthetic QA only; Windows/Linux remain untested.",
+    "Existing beforeunload, saved-group teardown and full Arc parity/release gates remain separate.",
+    "Test fixture uses a fresh Profile and localhost extension APIs for setup/assertions; native actions and UI postconditions used Cua."
+  ]
+}

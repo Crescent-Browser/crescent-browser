@@ -1,0 +1,3 @@
+! Crescent's own exceptions to the lists, in Adblock Plus syntax (MIT, like the rest of the converter). They are appended to every list, because a WebKit
+! rule list can only lift rules that are in the same list. Add a line here only for a breakage that has been confirmed on a real site, with a comment saying which.
+! (none yet)

@@ -1,0 +1,3064 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/subtle_scroll.h"
+#include "crescent/content_blocking_site.h"
+#include "crescent/command_bar.h"
+#include "crescent/last_tab_navigation.h"
+
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "ui/gfx/color_utils.h"
+#include "third_party/skia/include/core/SkRRect.h"
+#include "base/no_destructor.h"
+#include "crescent/prism_views.h"
+#include "crescent/themes.h"
+#include "crescent/window_pins.h"
+#include "crescent/appearance.h"
+#include "crescent/onboarding.h"
+#include "crescent/prism_mark.h"
+#include "ui/gfx/geometry/skia_conversions.h"
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/location.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ptr_exclusion.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "base/strings/escape.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "build/build_config.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
+#include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
+#include "chrome/browser/autocomplete/shortcuts_backend_factory.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tab_ui_helper.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/contents_container_view.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/common/webui_url_constants.h"
+#include "components/favicon/core/favicon_service.h"
+#include "components/favicon_base/favicon_callback.h"
+#include "components/favicon_base/favicon_types.h"
+#include "components/keyed_service/core/service_access_type.h"
+#include "components/omnibox/browser/autocomplete_controller.h"
+#include "components/omnibox/browser/autocomplete_controller_config.h"
+#include "components/omnibox/browser/autocomplete_enums.h"
+#include "components/omnibox/browser/autocomplete_input.h"
+#include "components/omnibox/browser/omnibox_pref_names.h"
+#include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_match_type.h"
+#include "components/omnibox/browser/autocomplete_provider.h"
+#include "components/omnibox/browser/autocomplete_result.h"
+#include "components/omnibox/browser/shortcuts_backend.h"
+#include "components/omnibox/common/omnibox_features.h"
+#include "components/prefs/pref_service.h"
+#include "components/search_engines/template_url.h"
+#include "components/search_engines/template_url_service.h"
+#include "components/search_engines/template_url_starter_pack_data.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "components/tabs/public/split_tab_data.h"
+#include "components/tabs/public/tab_interface.h"
+#include "components/url_formatter/url_formatter.h"
+#include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "content/public/common/url_constants.h"
+#include "crescent/command_bar_placement.h"
+#include "crescent/command_bar_rank.h"
+#include "crescent/command_bar_scope.h"
+#include "crescent/command_file_entries.h"
+#include "crescent/folder_registry.h"
+#include "crescent/page_bar_policy.h"
+#include "crescent/settings_shortcut_catalog.h"
+#include "crescent/settings_shortcuts.h"
+#include "crescent/sidebar_commands.h"
+#include "crescent/split_layout.h"
+#include "crescent/space_create_policy.h"
+#include "crescent/space_menu.h"
+#include "crescent/split_row_policy.h"
+#include "chrome/browser/ui/tabs/split_tab_util.h"
+#include "crescent/split_widths.h"
+#include "crescent/start_page_policy.h"
+#include "crescent/workspace_commands.h"
+#include "crescent/workspace_registry.h"
+#include "third_party/metrics_proto/omnibox_event.pb.h"
+#include "third_party/metrics_proto/omnibox_focus_type.pb.h"
+#include "third_party/metrics_proto/omnibox_input_type.pb.h"
+#include "ui/accessibility/ax_action_data.h"
+#include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "ui/base/base_window.h"
+#include "ui/base/class_property.h"
+#include "ui/base/l10n/time_format.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/image_model.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/color/color_provider_key.h"
+#include "ui/display/display_observer.h"
+#include "ui/display/screen.h"
+#include "ui/events/event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/font.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/image/image.h"
+#include "ui/gfx/range/range.h"
+#include "ui/gfx/text_constants.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
+#include "ui/views/border.h"
+#include "ui/views/bubble/bubble_border.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/image_view.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/view_class_properties.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_types.h"
+#include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
+#include "url/gurl.h"
+#include "url/url_constants.h"
+
+namespace crescent {
+namespace {
+
+// Prism styling (design system v0.2, design/tokens.json, rounded since
+// 2026-11-25): a rounded void panel with a fine outline and a 1.5 px spectral
+// (Spectrum) or titanium (Mono) hairline along its top, and a soft rounded
+// selection in the mode accent.
+struct CommandBarStyle {
+  SkColor panel = prism::kPanel;
+  SkColor outline = SkColorSetA(SK_ColorWHITE, 0x29);       // .16 white: the panel's fine edge
+  SkColor separator = prism::kLine;                         // .09 white
+  SkColor title = prism::kInk0;
+  SkColor detail = prism::kInk2;  // ink-2 keeps AA contrast on the void panel
+  SkColor hint = prism::kInk2;
+  SkColor hint_selected = prism::kInk0;
+  SkColor icon = prism::kInk1;
+  SkAlpha selected_alpha = 0x40;  // accent 25%
+  SkAlpha hover_alpha = 0x1A;
+  int row_radius = 10;
+  float hairline = 1.5f;
+  // The Start Page shares these field dimensions (start_page_policy.h).
+  int width = kCommandBarWidth;
+  int min_width = kCommandBarMinWidth;
+  int edge = kCommandBarEdge;  // Minimum gap to the screen's work-area edges.
+  int padding = kCommandBarPadding;
+  int field_height = kCommandBarFieldHeight;
+  int field_inset = 18;
+  int field_font = 20;
+  int row_inset = 12;
+  int icon_size = 16;
+  int title_font = 14;
+  int detail_font = 12;
+};
+constexpr CommandBarStyle kStyle{};
+
+// Colours and shape from the Profile's theme. Every theme draws a rounded
+// panel; Prism adds its spectral hairline and a translucent accent selection,
+// the others a solid selected row. Set when a bar is created (one bar is open
+// at a time).
+struct CommandBarPalette {
+  bool prism = true;
+  bool dark = true;
+  bool accent_hairline = false;  // Eclipse
+  bool selection_bar = false;    // Eclipse's 2 px accent edge
+  int radius = 0;
+  AppearanceMode mode = AppearanceMode::kSpectrum;
+  SkColor panel = prism::kPanel;
+  SkColor line = prism::kLine;
+  SkColor title = prism::kInk0;
+  SkColor detail = prism::kInk2;
+  SkColor hint = prism::kInk2;
+  SkColor hint_selected = prism::kInk0;
+  SkColor icon = prism::kInk1;
+  SkColor accent = prism::kSpectrumAccent;
+  SkColor selected = prism::kSpectrumAccent;
+  SkColor selected_text = prism::kInk0;
+};
+CommandBarPalette& Palette() {
+  static CommandBarPalette palette;
+  return palette;
+}
+
+constexpr char16_t kPlaceholder[] = u"Search or Enter URL…";
+constexpr char16_t kSwitchHint[] = u"Switch to Tab";
+constexpr char16_t kOpenHint[] = u"Open";
+
+enum class Mode {
+  kNewTab,         // Cmd+T: Enter opens a new foreground tab.
+  kCurrentURL,     // Cmd+L: prefilled; Enter navigates the active tab/pane.
+  kSplitPane,      // Shift+Cmd+E: Enter navigates the new blank pane.
+  kNeighbourPane,  // Shift+Cmd+E inside a split: Enter replaces the neighbour.
+  kBlankWindow,    // Ctrl+Cmd+N, the Start Page: Enter navigates the target tab.
+};
+
+enum class RowKind { kMatch, kTab, kPin, kAction, kSpace, kFolder, kScope, kPendingSplit };
+
+struct Row {
+  RowKind kind = RowKind::kMatch;
+  std::u16string title;
+  std::u16string detail;
+  std::u16string hint;
+  ui::ImageModel icon;
+  GURL favicon_url;  // Looked up asynchronously for autocomplete rows.
+  AutocompleteMatch match;
+  base::WeakPtr<tabs::TabInterface> tab;
+  int command = 0;
+  bool left = false;
+  std::string space_id;   // kSpace, kFolder
+  std::string folder_id;  // kFolder; kPendingSplit: the saved split view's id in the import
+  std::u16string keyword; // kScope: the scope it enters
+  std::string user_id;       // kAction from commands.jsonc: the entry's id
+  std::u16string user_text;  // ... and, for a template, the text typed after its alias
+  bool runnable = true;      // ... false: Return does nothing (a template with no text yet)
+  // A split view is one result (crescent/split_row_policy.h): each page's icon and title, side by side; `title` joins the titles.
+  std::vector<ui::ImageModel> split_icons;
+  std::vector<std::u16string> split_titles;
+  std::vector<GURL> split_favicon_urls;  // kPendingSplit: each page's address, looked up asynchronously for its own icon (the generic one stands until it arrives)
+};
+
+struct ActionSpec {
+  int command;
+  std::u16string_view name;
+  std::array<std::u16string_view, 3> aliases;
+  // Points at a generated static icon; this table is a static constant.
+  RAW_PTR_EXCLUSION const gfx::VectorIcon* icon;
+  bool left;
+  bool featured;  // Offered with empty input.
+};
+
+// Not browser commands: open chrome://crescent-welcome and Getting Started
+// (handled here).
+constexpr int kWelcomeAction = -2150;
+constexpr int kGuideAction = -2151;
+// An entry of the person's commands.jsonc (crescent/command_file_entries.h): opens a page; the row names the entry.
+constexpr int kUserCommandAction = -2152;
+
+const std::array<ActionSpec, 12>& Actions() {
+  static const std::array<ActionSpec, 12> actions{{
+      {kSplitRightCommandBarCommand, u"Add Right Split",
+       {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
+      {kSplitRightCommandBarCommand, u"Add Left Split",
+       {u"split left", u"", u""}, &kSplitSceneLeftIcon, true, false},
+      {kCreateSpaceCommand, u"Create Space", {u"new space", u"add space", u""},
+       &kAddIcon, false, false},
+      {kClearTodayCommand, u"Clear Today", {u"archive today", u"close today", u""},
+       &kDeleteIcon, false, false},
+      {kCopyCleanURLCommand, u"Copy URL", {u"copy link", u"copy current url", u""},
+       &vector_icons::kContentCopyIcon, false, true},
+      {kToggleSidebarCommand, u"Toggle Sidebar",
+       {u"hide sidebar", u"show sidebar", u"sidebar"}, &kDockToLeftIcon, false, false},
+      // Snapshots (crescent/snapshot_capture.h); Open Live Page only on a snapshot tab.
+      // Blocking ads, trackers and cookie banners on this page's site (crescent/content_blocking_site.h); the row's title names what it will do.
+      {kToggleSiteBlockingCommand, u"Blocking on This Site", {u"turn off blocking", u"turn on blocking", u"block ads"},
+       &vector_icons::kShieldIcon, false, false},
+      {kTakeSnapshotCommand, u"Take Snapshot", {u"snapshot", u"save page", u"save a copy"},
+       &kScreenshotRegionIcon, false, false},
+      {kOpenLivePageCommand, u"Open Live Page", {u"live page", u"original page", u""},
+       &kOpenInNewIcon, false, true},
+      {IDC_OPTIONS, u"Settings", {u"preferences", u"options", u""},
+       &vector_icons::kSettingsIcon, false, false},
+      {kWelcomeAction, u"Welcome to Crescent Browser", {u"onboarding", u"import browser", u""},
+       &vector_icons::kCelebrationIcon, false, false},
+      {kGuideAction, u"Getting Started", {u"tutorial", u"learn crescent", u"guide"},
+       &vector_icons::kLightbulbIcon, false, false},
+  }};
+  return actions;
+}
+
+bool IsNormalWindow(BrowserWindowInterface* browser) {
+  return browser &&
+         browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+         browser->GetTabStripModel() &&
+         !browser->GetTabStripModel()->closing_all() &&
+         BrowserView::GetBrowserViewForBrowser(browser);
+}
+
+bool IsInWindow(BrowserWindowInterface* browser, const tabs::TabInterface* tab) {
+  return browser && tab && tab->GetBrowserWindowInterface() == browser &&
+         browser->GetTabStripModel()->GetIndexOfTab(tab) != TabStripModel::kNoTab;
+}
+
+// Stashed pins can be discarded or unloaded: their identity is the saved URL.
+GURL PageURL(tabs::TabInterface* tab) {
+  auto* contents = tab->GetContents();
+  if (tab->IsPinned()) {
+    const GURL saved = SavedURL(contents);
+    if (saved.is_valid() && (IsStashed(contents) || IsPinUnloaded(tab)))
+      return saved;
+  }
+  GURL url = contents->GetLastCommittedURL();
+  if (url.is_empty()) url = contents->GetVisibleURL();
+  if (url.is_empty() && tab->IsPinned()) url = SavedURL(contents);
+  return url;
+}
+
+bool SameURL(const GURL& a, const GURL& b) {
+  return a.is_valid() && b.is_valid() && a.GetWithoutRef() == b.GetWithoutRef();
+}
+
+bool IsNewTabLike(const GURL& url) {
+  return url.is_empty() || url.IsAboutBlank() || IsNewTabPageURL(url);
+}
+
+}  // namespace
+
+bool IsSpaceFiller(const tabs::TabInterface* tab) {
+  if (!tab || tab->IsPinned() || tab->IsSplit()) return false;
+  auto* contents = tab->GetContents();
+  if (!contents) return false;
+  auto& controller = contents->GetController();
+  if (controller.GetEntryCount() > 1) return false;
+  // A page on its way in (Enter in the bar, a link on the Start Page) makes it a tab of its own.
+  if (const auto* pending = controller.GetPendingEntry()) {
+    if (!IsNewTabPageURL(pending->GetURL())) return false;
+    // A second Close Tab can arrive before the last-tab blank commits.
+    if (controller.IsInitialBlankNavigation() && IsBlankStartPageURL(pending->GetURL())) return true;
+  }
+  // The page's own address: the tab's (virtual) one reads chrome://newtab for an extension's or a policy's
+  // new tab page too, which is a page of its own, not an empty state.
+  if (const GURL& page = contents->GetPrimaryMainFrame()->GetLastCommittedURL(); !page.is_empty())
+    return IsNewTabPageURL(page);
+  // Not committed yet (a new tab's first page on its way in): what it is about to show.
+  return IsNewTabPageURL(contents->GetVisibleURL());
+}
+
+namespace {
+
+// An untouched new-tab page is not worth a "Switch to Tab" suggestion.
+bool IsUntouchedNewTab(tabs::TabInterface* tab) {
+  auto& controller = tab->GetContents()->GetController();
+  const auto* pending = controller.GetPendingEntry();
+  return !tab->IsPinned() && controller.GetEntryCount() <= 1 &&
+         !(pending && !IsNewTabLike(pending->GetURL())) && IsNewTabLike(PageURL(tab));
+}
+
+const base::ListValue* SpaceRecords(BrowserWindowInterface* browser) {
+  if (!CanUseSpaces(browser)) return nullptr;
+  return browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces");
+}
+
+const base::DictValue* SpaceRecord(BrowserWindowInterface* browser, std::string_view id) {
+  if (const auto* spaces = SpaceRecords(browser)) {
+    for (const auto& value : *spaces) {
+      const auto* record = value.GetIfDict();
+      const auto* record_id = record ? record->FindString("id") : nullptr;
+      if (record_id && *record_id == id) return record;
+    }
+  }
+  return nullptr;
+}
+
+// Space names are shown only when this Profile has more than one Space.
+std::u16string SpaceLabel(BrowserWindowInterface* browser, const tabs::TabInterface* tab) {
+  const auto* spaces = SpaceRecords(browser);
+  if (!spaces || spaces->size() < 2) return {};
+  const auto* record = SpaceRecord(browser, SpaceForTab(browser, tab));
+  const auto* name = record ? record->FindString("name") : nullptr;
+  return name ? base::UTF8ToUTF16(*name) : std::u16string();
+}
+
+// A Space may carry an "accent" ("#RRGGBB"); the registry has none today, so
+// Spectrum falls back to #8B6CFF. Mono always uses titanium #C4CCD8.
+std::optional<SkColor> SpaceAccentColor(BrowserWindowInterface* browser) {
+  if (const auto* record = SpaceRecord(browser, ActiveSpace(browser))) {
+    for (const char* key : {"accent", "color"}) {
+      const auto* hex = record->FindString(key);
+      uint32_t rgb = 0;
+      if (hex && hex->size() == 7 && (*hex)[0] == '#' &&
+          base::HexStringToUInt(std::string_view(*hex).substr(1), &rgb)) {
+        return SkColorSetA(static_cast<SkColor>(rgb), 0xFF);
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+AppearanceMode ModeFor(BrowserWindowInterface* browser) {
+  return ReadAppearanceMode(browser ? browser->GetProfile()->GetPrefs() : nullptr);
+}
+
+SkColor SpaceAccent(BrowserWindowInterface* browser) {
+  return AppearanceAccent(ModeFor(browser), SpaceAccentColor(browser));
+}
+
+CommandBarPalette MakePalette(BrowserWindowInterface* browser) {
+  CommandBarPalette p;
+  if (!browser) return p;
+  const ThemeTokens t = CurrentThemeTokens(browser->GetProfile());
+  p.prism = t.theme == Theme::kPrism;
+  p.mode = ModeFor(browser);
+  p.dark = themecolor::Luminance(t.panel) < 0.35;
+  p.accent_hairline = t.theme == Theme::kEclipse;
+  p.selection_bar = t.theme == Theme::kEclipse;
+  p.radius = t.panel_radius;
+  p.panel = SkColor(t.panel);
+  p.line = p.prism ? SkColor(prism::kLine) : SkColor(t.panel_line);
+  p.title = SkColor(t.panel_text);
+  p.detail = SkColor(t.panel_dim);
+  p.hint = SkColor(t.panel_dim);
+  p.hint_selected = SkColor(t.panel_selected_text);
+  p.icon = p.prism ? SkColor(prism::kInk1) : SkColor(t.panel_dim);
+  // Prism's Spectrum follows the active Space's accent.
+  p.accent = p.prism ? SpaceAccent(browser) : SkColor(t.accent);
+  p.selected = SkColor(t.panel_selected);
+  p.selected_text = SkColor(t.panel_selected_text);
+  return p;
+}
+
+std::u16string Joined(std::u16string a, std::u16string_view b) {
+  if (a.empty()) return std::u16string(b);
+  if (!b.empty()) a += u" · " + std::u16string(b);
+  return a;
+}
+
+std::u16string Ago(base::Time time) {
+  const base::TimeDelta delta = base::Time::Now() - time;
+  if (time.is_null() || delta < base::Minutes(1)) return u"Just now";
+  return ui::TimeFormat::Simple(ui::TimeFormat::FORMAT_ELAPSED,
+                                ui::TimeFormat::LENGTH_LONG, delta);
+}
+
+std::u16string DisplayURL(const GURL& url) {
+  // Without a user name or password, as Chromium's own address bar omits them (crescent/url_display.h).
+  // An invalid address has no text (FormatUrl would show it as written, sign-in and all).
+  const GURL shown = WithoutUserInfo(url);
+  if (!shown.is_valid()) return std::u16string();
+  return url_formatter::FormatUrl(shown, url_formatter::kFormatUrlOmitNothing,
+                                  base::UnescapeRule::SPACES, nullptr, nullptr,
+                                  nullptr);
+}
+
+std::u16string HostLabel(const GURL& url) {
+  std::string host(url.host());
+  if (host.starts_with("www.")) host = host.substr(4);
+  return host.empty() ? DisplayURL(url) : base::UTF8ToUTF16(host);
+}
+
+// The effective binding, including Settings remaps and keybindings.toml, as shown in Settings.
+std::u16string ShortcutText(BrowserWindowInterface* browser, int command, bool left) {
+  if (left) return {};
+  ui::Accelerator accelerator;
+  if (const auto chosen = ChosenShortcut(g_browser_process->local_state(), command)) {
+    return *chosen ? (*chosen)->GetShortcutText() : std::u16string();
+  }
+#if BUILDFLAG(IS_MAC)
+  if (GetMacSettingsShortcut(command, &accelerator)) return accelerator.GetShortcutText();
+  // Hidden-table shortcut (global_keyboard_shortcuts_mac.mm): the registry's first key.
+  if (command == kSplitRightCommandBarCommand) {
+    if (const auto keys = DefaultKeysFor(command); !keys.empty()) return keys.front().GetShortcutText();
+  }
+#endif
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (view && view->GetAccelerator(command, &accelerator)) return accelerator.GetShortcutText();
+  return {};
+}
+
+gfx::FontList Font(int size, gfx::Font::Weight weight = gfx::Font::Weight::NORMAL) {
+  const gfx::FontList base;
+  return base.DeriveWithSizeDelta(size - base.GetFontSize()).DeriveWithWeight(weight);
+}
+
+ui::ImageModel Icon(const gfx::VectorIcon& icon) {
+  return ui::ImageModel::FromVectorIcon(icon, Palette().icon, kStyle.icon_size);
+}
+
+ui::ImageModel TabIcon(tabs::TabInterface* tab) {
+  if (auto* helper = TabUIHelper::From(tab)) {
+    auto favicon = helper->GetFavicon();
+    if (!favicon.IsEmpty()) return favicon;
+  }
+  return Icon(tab->IsPinned() ? kKeepIcon : kTabIcon);
+}
+
+std::u16string TabTitle(tabs::TabInterface* tab) {
+  if (auto name = PinName(tab->GetContents()); !name.empty()) return name;
+  if (auto* helper = TabUIHelper::From(tab)) {
+    auto title = helper->GetTitle();
+    if (!title.empty()) return title;
+  }
+  return DisplayURL(PageURL(tab));
+}
+
+// The pages of the split view `tab` is a page of, in order; just `tab` when it is in none.
+std::vector<tabs::TabInterface*> SplitPages(tabs::TabInterface* tab) {
+  auto* window = tab->GetBrowserWindowInterface();
+  const auto split = tab->GetSplit();
+  if (!window || !split || !window->GetTabStripModel()->ContainsSplit(*split)) return {tab};
+  return window->GetTabStripModel()->GetSplitData(*split)->ListTabs();
+}
+
+// What a split view's one result stands for: the page it showed last, as a press on its row in the sidebar opens it. A tab in no split
+// view stands for itself.
+tabs::TabInterface* SplitRepresentative(tabs::TabInterface* tab) {
+  auto* window = tab->GetBrowserWindowInterface();
+  const auto split = tab->GetSplit();
+  if (!window || !split || !window->GetTabStripModel()->ContainsSplit(*split)) return tab;
+  auto* model = window->GetTabStripModel();
+  const int index = split_tabs::GetIndexOfLastActiveTab(model, *split);
+  return index >= 0 && index < model->count() ? model->GetTabAtIndex(index) : tab;
+}
+
+// `list` with each split view's pages as its one representative, the others dropped (order kept).
+void CollapseSplitPages(std::vector<tabs::TabInterface*>* list) {
+  std::vector<tabs::TabInterface*> out;
+  for (auto* tab : *list) {
+    auto* representative = SplitRepresentative(tab);
+    if (std::ranges::find(out, representative) == out.end()) out.push_back(representative);
+  }
+  *list = std::move(out);
+}
+
+// Excluded: AI/"ask" engines, page-scoped search, and match types this bar
+// cannot present or open.
+bool IsPresentable(const AutocompleteMatch& match, TemplateURLService* service) {
+  using Type = AutocompleteMatch::Type;
+  switch (match.type) {
+    case Type::kNullResultMessage:
+    case Type::kPedal:
+    case Type::kHistoryEmbeddings:
+    case Type::kHistoryEmbeddingsAnswer:
+    case Type::kHistoryCluster:
+    case Type::kDocumentSuggestion:
+    case Type::kFeaturedEnterpriseSearch:
+    case Type::kTileSuggestion:
+    case Type::kTileNavsuggest:
+    case Type::kTileMostVisitedSite:
+    case Type::kTileRepeatableQuery:
+    case Type::kTabGroup:
+    case Type::kCrossDeviceTab:
+    case Type::kClipboardUrl:
+    case Type::kClipboardText:
+    case Type::kClipboardImage:
+    case Type::kVoiceSuggest:
+      return false;
+    default:
+      break;
+  }
+  // "@tabs Search tabs": only the scopes the bar offers (no AI ones).
+  if (match.type == Type::kStarterPack) {
+    const auto* turl = service ? match.GetTemplateURL(service) : nullptr;
+    using Id = template_url_starter_pack_data::StarterPackId;
+    return turl && (turl->starter_pack_id() == Id::kBookmarks || turl->starter_pack_id() == Id::kHistory ||
+                    turl->starter_pack_id() == Id::kTabs);
+  }
+  if (!match.destination_url.is_valid()) return false;
+  if (const auto* turl = service ? match.GetTemplateURL(service) : nullptr) {
+    if (turl->is_ask_type() ||
+        turl->starter_pack_id() == template_url_starter_pack_data::StarterPackId::kPage)
+      return false;
+  }
+  return true;
+}
+
+class CommandBar;
+
+// ---------------------------------------------------------------------------
+// Views.
+
+class CommandBarField : public views::Textfield {
+  METADATA_HEADER(CommandBarField, views::Textfield)
+
+ public:
+  explicit CommandBarField(base::RepeatingClosure value_set)
+      : value_set_(std::move(value_set)) {}
+  // Assistive technology can set the value; refresh suggestions as typing
+  // would (Textfield::SetText does not notify its controller).
+  bool HandleAccessibleAction(const ui::AXActionData& action_data) override {
+    const bool edit = action_data.action == ax::mojom::Action::kSetValue ||
+                      action_data.action == ax::mojom::Action::kReplaceSelectedText;
+    const bool handled = views::Textfield::HandleAccessibleAction(action_data);
+    if (edit && handled) value_set_.Run();
+    return handled;
+  }
+  // Keep bar navigation keys away from focus traversal and dialog accelerators.
+  bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
+    switch (event.key_code()) {
+      case ui::VKEY_TAB:
+      case ui::VKEY_ESCAPE:
+      case ui::VKEY_RETURN:
+      case ui::VKEY_UP:
+      case ui::VKEY_DOWN:
+        return true;
+      default:
+        return views::Textfield::SkipDefaultKeyEventProcessing(event);
+    }
+  }
+
+ private:
+  base::RepeatingClosure value_set_;
+};
+BEGIN_METADATA(CommandBarField)
+END_METADATA
+
+class CommandBarRowView : public views::View {
+  METADATA_HEADER(CommandBarRowView, views::View)
+
+ public:
+  using Callback = base::RepeatingCallback<void(CommandBarRowView*)>;
+  CommandBarRowView(const Row& row, SkColor accent, Callback hover, Callback activate)
+      : accent_(accent), hover_(std::move(hover)), activate_(std::move(activate)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal,
+        gfx::Insets::VH(0, kStyle.row_inset), kStyle.row_inset));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    if (row.split_icons.empty()) {
+      icon_ = AddChildView(std::make_unique<views::ImageView>());
+      icon_->SetImageSize(gfx::Size(kStyle.icon_size, kStyle.icon_size));
+      icon_->SetImage(row.icon);
+      icon_->GetViewAccessibility().SetIsIgnored(true);
+    } else {
+      // A split view: each page's icon, side by side.
+      auto* icons = AddChildView(std::make_unique<views::View>());
+      icons->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 3))
+          ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+      icons->GetViewAccessibility().SetIsIgnored(true);
+      for (const ui::ImageModel& image : row.split_icons) {
+        auto* page_icon = icons->AddChildView(std::make_unique<views::ImageView>());
+        page_icon->SetImageSize(gfx::Size(kStyle.icon_size, kStyle.icon_size));
+        page_icon->SetImage(image);
+        page_icon->GetViewAccessibility().SetIsIgnored(true);
+        split_icon_views_.push_back(page_icon);
+      }
+    }
+    auto* text = AddChildView(std::make_unique<views::View>());
+    text->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 1));
+    layout->SetFlexForView(text, 1);
+    if (row.split_titles.empty()) {
+      title_ = AddLabel(text, row.title, kStyle.title_font, gfx::Font::Weight::MEDIUM, Palette().title);
+      title_labels_.push_back(title_);
+    } else {
+      // The pages' titles side by side, as Arc writes them: "Coiled | Compute Engine": the first title, a thin bar, the second, each as wide as
+      // its text and elided only when the row is too narrow for both (then each gives up room in proportion to its length).
+      auto* titles = text->AddChildView(std::make_unique<views::View>());
+      auto* title_layout = titles->SetLayoutManager(std::make_unique<views::FlexLayout>());
+      title_layout->SetOrientation(views::LayoutOrientation::kHorizontal).SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
+      titles->GetViewAccessibility().SetIsIgnored(true);
+      for (size_t i = 0; i < row.split_titles.size(); ++i) {
+        if (i > 0) {
+          auto* divider = titles->AddChildView(std::make_unique<views::View>());
+          divider->SetPreferredSize(gfx::Size(1, kStyle.title_font));
+          divider->SetBackground(views::CreateSolidBackground(SkColorSetA(Palette().detail, 0xA0)));
+          divider->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, 7));
+          divider->GetViewAccessibility().SetIsIgnored(true);
+        }
+        auto* label = AddLabel(titles, row.split_titles[i], kStyle.title_font, gfx::Font::Weight::MEDIUM, Palette().title);
+        label->SetProperty(views::kFlexBehaviorKey,
+                           views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero, views::MaximumFlexSizeRule::kPreferred)
+                               .WithWeight(std::max<int>(1, static_cast<int>(row.split_titles[i].size()))));
+        title_labels_.push_back(label);
+      }
+      title_ = title_labels_.front();
+    }
+    if (!row.detail.empty())
+      detail_ = AddLabel(text, row.detail, kStyle.detail_font, gfx::Font::Weight::NORMAL, Palette().detail);
+    if (!row.hint.empty()) {
+      hint_ = AddLabel(this, row.hint, kStyle.detail_font, gfx::Font::Weight::NORMAL, Palette().hint);
+      hint_->SetHorizontalAlignment(gfx::ALIGN_RIGHT);
+    }
+    SetPreferredSize(gfx::Size(kStyle.width, kCommandBarRowHeight));
+    GetViewAccessibility().SetRole(ax::mojom::Role::kListBoxOption);
+    GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kSelect);
+    GetViewAccessibility().SetName(row.title);
+    GetViewAccessibility().SetDescription(Joined(row.detail, row.hint));
+    GetViewAccessibility().SetIsSelected(false);
+  }
+
+  // Replaces the hint, for example "Open in Background" while Cmd is held.
+  void SetHint(const std::u16string& hint, const std::u16string& detail) {
+    if (!hint_) return;
+    hint_->SetText(hint);
+    GetViewAccessibility().SetDescription(Joined(detail, hint));
+  }
+
+  void SetSelected(bool selected) {
+    if (selected_ == selected) return;
+    selected_ = selected;
+    GetViewAccessibility().SetIsSelected(selected);
+    const CommandBarPalette& p = Palette();
+    if (hint_) hint_->SetEnabledColor(selected ? p.hint_selected : p.hint);
+    // Solid selections (not Prism's translucent facets) recolour the text.
+    if (!p.prism) {
+      for (auto& label : title_labels_) label->SetEnabledColor(selected ? p.selected_text : p.title);
+      if (detail_) detail_->SetEnabledColor(selected ? color_utils::AlphaBlend(p.selected_text, p.selected, 0.72f) : p.detail);
+    }
+    SchedulePaint();
+  }
+  bool selected() const { return selected_; }
+  void SetIcon(const ui::ImageModel& icon) {
+    if (icon_) icon_->SetImage(icon);  // (a split view's result has its pages' own icons)
+  }
+  void SetSplitIcon(size_t pane, const ui::ImageModel& icon) {
+    if (pane < split_icon_views_.size()) split_icon_views_[pane]->SetImage(icon);
+  }
+
+  // Assistive technology "press"/default action runs the option.
+  bool HandleAccessibleAction(const ui::AXActionData& action_data) override {
+    if (action_data.action != ax::mojom::Action::kDoDefault)
+      return views::View::HandleAccessibleAction(action_data);
+    activate_.Run(this);
+    return true;
+  }
+
+  // views::View:
+  void OnPaintBackground(gfx::Canvas* canvas) override {
+    if (!selected_ && !hovered_) return;
+    const gfx::RectF bounds(GetLocalBounds());
+    const CommandBarPalette& p = Palette();
+    if (!p.prism) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(selected_ ? p.selected : SkColorSetA(p.selected, 0x40));
+      gfx::RectF row = bounds;
+      row.Inset(gfx::InsetsF::VH(0, 2));
+      canvas->DrawRoundRect(row, 8, flags);
+      if (selected_ && p.selection_bar)
+        FillPrismRect(canvas, gfx::RectF(row.x(), row.y() + 8, 2, row.height() - 16), p.accent);
+      return;
+    }
+    // A soft rounded plate in the Space's accent, inset from the panel's edges.
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(accent_, selected_ ? kStyle.selected_alpha : kStyle.hover_alpha));
+    gfx::RectF row = bounds;
+    row.Inset(gfx::InsetsF::VH(1, 6));
+    canvas->DrawRoundRect(row, kStyle.row_radius, flags);
+  }
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    return event.IsOnlyLeftMouseButton();
+  }
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    if (event.IsOnlyLeftMouseButton() && HitTestPoint(event.location()))
+      activate_.Run(this);
+  }
+  // Selection follows real pointer movement, not rows rebuilt under a still
+  // pointer while typing.
+  void OnMouseMoved(const ui::MouseEvent& event) override {
+    if (!hovered_) {
+      hovered_ = true;
+      SchedulePaint();
+    }
+    if (!selected_) hover_.Run(this);
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    hovered_ = false;
+    SchedulePaint();
+  }
+
+ private:
+  static views::Label* AddLabel(views::View* parent, const std::u16string& text,
+                                int size, gfx::Font::Weight weight, SkColor color) {
+    auto* label = parent->AddChildView(std::make_unique<views::Label>(text));
+    label->SetFontList(Font(size, weight));
+    label->SetEnabledColor(color);
+    label->SetAutoColorReadabilityEnabled(false);
+    label->SetSubpixelRenderingEnabled(false);
+    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    label->SetElideBehavior(gfx::ELIDE_TAIL);
+    label->GetViewAccessibility().SetIsIgnored(true);
+    return label;
+  }
+
+  const SkColor accent_;
+  Callback hover_;
+  Callback activate_;
+  raw_ptr<views::ImageView> icon_ = nullptr;
+  std::vector<raw_ptr<views::ImageView>> split_icon_views_;
+  raw_ptr<views::Label> title_ = nullptr;
+  std::vector<raw_ptr<views::Label>> title_labels_;  // title_, or each page's title of a split view
+  raw_ptr<views::Label> detail_ = nullptr;
+  raw_ptr<views::Label> hint_ = nullptr;
+  bool selected_ = false;
+  bool hovered_ = false;
+};
+BEGIN_METADATA(CommandBarRowView)
+END_METADATA
+
+class CommandBarContents : public views::View {
+  METADATA_HEADER(CommandBarContents, views::View)
+
+ public:
+  explicit CommandBarContents(AppearanceMode mode) : mode_(mode) {
+    SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(kStyle.padding)));
+  }
+  void SetPanelWidth(int width) {
+    if (width == width_) return;
+    width_ = width;
+    PreferredSizeChanged();
+  }
+
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
+    return gfx::Size(width_, CommandBarPanelHeight(kStyle.field_height, kStyle.padding));
+  }
+  // The bubble frame is transparent; this view paints the whole faceted panel.
+  void OnPaintBackground(gfx::Canvas* canvas) override {
+    const gfx::RectF bounds(GetLocalBounds());
+    const CommandBarPalette& p = Palette();
+    if (!p.prism) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(p.panel);
+      canvas->DrawRoundRect(bounds, p.radius, flags);
+      canvas->Save();
+      canvas->ClipPath(Shape(bounds), true);
+      if (p.accent_hairline)
+        FillPrismRect(canvas, gfx::RectF(0, 0, bounds.width(), kStyle.hairline), p.accent);
+      canvas->Restore();
+      flags.setStyle(cc::PaintFlags::kStroke_Style);
+      flags.setStrokeWidth(1);
+      flags.setColor(p.line);
+      gfx::RectF stroke = bounds;
+      stroke.Inset(0.5f);
+      canvas->DrawRoundRect(stroke, p.radius, flags);
+      return;
+    }
+    // A rounded plane: the fill, the spectral hairline along the top (it follows the curve of the corners), and a fine light outline.
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(p.panel);
+    canvas->DrawRoundRect(bounds, p.radius, flags);
+    canvas->Save();
+    canvas->ClipPath(Shape(bounds), true);
+    PaintPrismHairline(canvas, gfx::RectF(0, 0, bounds.width(), kStyle.hairline), mode_);
+    canvas->Restore();
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1);
+    flags.setColor(kStyle.outline);
+    gfx::RectF stroke = bounds;
+    stroke.Inset(0.5f);
+    canvas->DrawRoundRect(stroke, p.radius - 0.5f, flags);
+  }
+  // Rows and the field are clipped to the panel shape.
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    SetClipPath(Shape(gfx::RectF(GetLocalBounds())));
+  }
+  static SkPath Shape(const gfx::RectF& bounds) {
+    const CommandBarPalette& p = Palette();
+    return SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), p.radius, p.radius));
+  }
+
+ private:
+  const AppearanceMode mode_;
+  int width_ = kStyle.width;
+};
+BEGIN_METADATA(CommandBarContents)
+END_METADATA
+
+// Bubble frame and placement; contents and behaviour belong to CommandBar.
+class CommandBarBubble : public views::BubbleDialogDelegate, public display::DisplayObserver {
+ public:
+  CommandBarBubble(views::View* anchor, base::RepeatingClosure anchor_changed)
+      : views::BubbleDialogDelegate(anchor, views::BubbleBorder::FLOAT,
+                                    views::BubbleBorder::NO_SHADOW),
+        anchor_changed_(std::move(anchor_changed)) {
+    SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+    set_margins(gfx::Insets());
+    SetShowCloseButton(false);
+    SetShowTitle(false);
+    SetTitle(u"Command Bar");
+    SetAccessibleTitle(u"Command Bar");
+    // The frame draws nothing and the contents paint the rounded panel.
+    // Without a views shadow, macOS gives this translucent window a native
+    // shadow that follows the painted shape.
+    set_corner_radius(0);
+    set_shadow(views::BubbleBorder::NO_SHADOW);
+    SetBackgroundColor(SK_ColorTRANSPARENT);
+    set_border_style({.draw_border_stroke = false});
+    set_adjust_if_offscreen(false);
+    set_highlight_button_when_shown(false);
+    set_focus_traversable_from_anchor_view(false);
+    set_close_on_deactivate(true);
+  }
+
+  gfx::Rect GetBubbleBounds() override {
+    const gfx::Rect bounds = views::BubbleDialogDelegate::GetBubbleBounds();
+    const gfx::Rect anchor = GetAnchorRect();
+    if (!anchor_widget() || anchor.IsEmpty()) return bounds;
+    const gfx::Rect window = anchor_widget()->GetWindowBoundsInScreen();
+    return PlaceCommandBar(window, anchor.CenterPoint().x(), bounds.size(),
+                           display::Screen::Get()->GetDisplayMatching(window).work_area(),
+                           kStyle.edge);
+  }
+
+  // Window moves and resizes already reach OnAnchorBoundsChanged. The work
+  // area can also change around a stationary window, e.g. when the dock moves.
+  void OnDisplayMetricsChanged(const display::Display& display, uint32_t changed) override {
+    if (!(changed & (DISPLAY_METRIC_WORK_AREA | DISPLAY_METRIC_BOUNDS)) || !anchor_widget()) return;
+    const gfx::Rect window = anchor_widget()->GetWindowBoundsInScreen();
+    if (display.id() == display::Screen::Get()->GetDisplayMatching(window).id())
+      OnAnchorBoundsChanged();
+  }
+
+  void OnAnchorBoundsChanged() override {
+    anchor_changed_.Run();
+    views::BubbleDialogDelegate::OnAnchorBoundsChanged();
+  }
+
+ private:
+  base::RepeatingClosure anchor_changed_;
+  display::ScopedDisplayObserver display_observation_{this};
+};
+
+// ---------------------------------------------------------------------------
+// One open command bar.
+
+class CommandBarHost;
+
+class CommandBar : public AutocompleteController::Observer,
+                   public views::TextfieldController,
+                   public views::WidgetObserver {
+ public:
+  struct Targets {
+    base::WeakPtr<tabs::TabInterface> target;      // Navigated on Enter.
+    base::WeakPtr<tabs::TabInterface> blank_pane;  // Discarded if untouched.
+    base::WeakPtr<tabs::TabInterface> origin;      // Re-activated on discard.
+  };
+
+  // `typed` is text typed or pasted before the bar opened (on the Start
+  // Page); pasted text isn't completed inline.
+  CommandBar(CommandBarHost* host, BrowserWindowInterface* browser, Mode mode, Targets targets,
+             std::u16string typed = {}, bool pasted = false);
+  ~CommandBar() override;
+  CommandBar(const CommandBar&) = delete;
+  CommandBar& operator=(const CommandBar&) = delete;
+
+  bool Show();
+  // Closes without committing (Esc, click away, mode switch) or after commit.
+  void Close(bool committed);
+  Mode mode() const { return mode_; }
+  bool closing() const { return closing_; }
+  tabs::TabInterface* target() const { return targets_.target.get(); }
+  // Adds text typed or pasted elsewhere (the Start Page, before the bar had
+  // the keyboard) to what the bar holds.
+  void Type(const std::u16string& text, bool pasted);
+
+  // AutocompleteController::Observer:
+  void OnResultChanged(AutocompleteController* controller, bool default_match_changed) override;
+  // views::TextfieldController:
+  void ContentsChanged(views::Textfield* sender, const std::u16string& new_contents) override;
+  bool HandleKeyEvent(views::Textfield* sender, const ui::KeyEvent& event) override;
+  void OnAfterPaste() override;
+  // views::WidgetObserver: the parent window can destroy the bubble's native
+  // widget (and its views) before this object; forget them first.
+  void OnWidgetDestroying(views::Widget* widget) override;
+
+ private:
+  bool NavigatesTarget() const { return mode_ != Mode::kNewTab; }
+  bool NewTabContext() const { return mode_ != Mode::kCurrentURL; }
+  // In keyword mode the bar always searches (even with nothing typed yet).
+  bool IsZeroState() const {
+    return scope_ == BarScope::kNone && (user_text_.empty() || (!edited_ && user_text_ == prefill_));
+  }
+  // Keyword search (crescent/command_bar_scope.h).
+  struct KeywordChoice {
+    BarScope scope = BarScope::kNone;
+    std::u16string keyword, label, placeholder;
+  };
+  std::optional<KeywordChoice> KeywordFor(std::u16string_view word) const;
+  bool KeywordSpaceTriggering() const;
+  void EnterKeyword(const KeywordChoice& choice, std::u16string rest);
+  void LeaveKeyword(bool restore_keyword);
+  void UpdateKeywordHint();
+  bool IsExcluded(const tabs::TabInterface* tab) const;
+  metrics::OmniboxEventProto::PageClassification PageClassification() const;
+  views::View* AnchorView();
+  void UpdateWidth();
+  void StartQuery(bool prevent_inline);
+  void BuildRows();
+  void AppendZeroStateRows(std::vector<Row>* rows);
+  void AppendTypedRows(std::vector<Row>* rows);
+  Row MatchRow(const AutocompleteMatch& match) const;
+  Row TabRow(tabs::TabInterface* tab, bool zero_state) const;
+  std::vector<Row> ActionRows(std::u16string_view query, size_t limit,
+                              std::vector<int>* scores) const;
+  // Spaces and folders whose name matches `query`.
+  std::vector<Row> PlaceRows(std::u16string_view query, size_t limit,
+                             std::vector<int>* scores) const;
+  void OpenPlace(const std::string& space, const std::string& folder);
+  void OpenPendingSplit(const std::string& split);
+  // The entries of commands.jsonc that `query` (the field's text, folded) finds, as rows of ActionRows.
+  void AppendUserCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
+  void RunUserCommand(const Row& row);
+  // commands.jsonc changed (or was read) while the bar is open: the rows are made again from the entries as they are now.
+  void OnCommandEntriesChanged();
+  void RebuildRowViews();
+  void MaybeInlineAutocomplete();
+  bool AcceptInline();
+  void Select(int index, bool announce);
+  void Move(int delta);
+  int IndexOf(const CommandBarRowView* row) const;
+  void OnRowHovered(CommandBarRowView* row);
+  void OnRowActivated(CommandBarRowView* row);
+  void RunRow(int index);
+  void RunVerbatim();
+  // `learn`: remember that the typed text led to `match` (false for an entry of commands.jsonc, whose text is not a search).
+  void Navigate(const AutocompleteMatch& match,
+                CommandBarDestination destination = CommandBarDestination::kDefault, bool learn = true);
+  // Where Enter opens a page now, given the held modifiers and the mode.
+  CommandBarDestination Destination() const;
+  void UpdateDestinationHints();
+  // Remembers that the typed text led to `match` (the omnibox shortcuts
+  // store: this Profile only, never in Incognito, cleared with history).
+  void Learn(const AutocompleteMatch& match);
+  void SwitchToTab(base::WeakPtr<tabs::TabInterface> tab);
+  void RunAction(int command, bool left);
+  void DiscardBlankPane();
+  void OnWidgetClosed(views::Widget::ClosedReason reason);
+  void OnFavicon(int generation, size_t index, const favicon_base::FaviconImageResult& result);
+  void OnSplitFavicon(int generation, size_t index, size_t pane, const favicon_base::FaviconImageResult& result);
+
+  const raw_ptr<CommandBarHost> host_;
+  const base::WeakPtr<BrowserWindowInterface> browser_;
+  const Mode mode_;
+  const Targets targets_;
+  const SkColor accent_;
+  std::u16string prefill_;
+  std::u16string user_text_;
+  std::u16string inline_;
+  // The engine or scope the bar searches alone (shown as the pill), and the
+  // text it is searched with is `keyword_` + " " + `user_text_`.
+  BarScope scope_ = BarScope::kNone;
+  std::u16string keyword_;
+  raw_ptr<views::Label> pill_ = nullptr;
+  raw_ptr<views::Label> hint_ = nullptr;  // "Tab: Search YouTube"
+  bool edited_ = false;
+  bool prevent_inline_ = true;
+  // The first text came from a paste: no inline completion for it.
+  bool pasted_ = false;
+  // The change being reported is a paste into the field (cleared by the next
+  // change or key press).
+  bool pasting_ = false;
+  bool user_moved_ = false;
+  bool committed_ = false;
+  bool closing_ = false;
+  bool widget_destroying_ = false;
+  int selected_ = -1;
+  // Modifiers held (from the last key event), for open-with destinations.
+  int modifier_flags_ = 0;
+  std::u16string active_descendant_key_;  // selected row last exposed to a11y
+  int generation_ = 0;
+  size_t max_rows_ = kCommandBarMaxResults;
+  std::vector<Row> rows_;
+  std::vector<raw_ptr<CommandBarRowView>> row_views_;
+
+  ChromeAutocompleteSchemeClassifier scheme_classifier_;
+  std::unique_ptr<AutocompleteController> autocomplete_;
+  AutocompleteInput input_;
+  base::CancelableTaskTracker favicon_tracker_;
+
+  raw_ptr<CommandBarContents> contents_ = nullptr;
+  raw_ptr<CommandBarField> field_ = nullptr;
+  raw_ptr<views::View> separator_ = nullptr;
+  raw_ptr<views::ScrollView> scroll_ = nullptr;
+  raw_ptr<views::View> list_ = nullptr;
+  // The delegate must outlive the widget it creates.
+  std::unique_ptr<CommandBarBubble> delegate_;
+  std::unique_ptr<views::Widget> widget_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
+  base::CallbackListSubscription entries_subscription_;
+  base::WeakPtrFactory<CommandBar> weak_{this};
+};
+
+// Per-window owner: one bar at a time; closed bars are destroyed on a later
+// task so no widget or view is deleted while its own event handler runs.
+class CommandBarHost {
+ public:
+  explicit CommandBarHost(BrowserWindowInterface* browser) : browser_(browser) {}
+  ~CommandBarHost() = default;
+  CommandBarHost(const CommandBarHost&) = delete;
+  CommandBarHost& operator=(const CommandBarHost&) = delete;
+
+  CommandBar* bar() { return bar_ && !bar_->closing() ? bar_.get() : nullptr; }
+
+  void Open(Mode mode, CommandBar::Targets targets, std::u16string typed = {},
+            bool pasted = false) {
+    if (auto* open = bar()) open->Close(false);
+    bar_ = std::make_unique<CommandBar>(this, browser_, mode, std::move(targets), std::move(typed),
+                                        pasted);
+    // Show() can close the bubble, which retires bar_ into retired_.
+    auto* bar = bar_.get();
+    if (!bar->Show() && !bar->closing()) bar->Close(false);
+  }
+
+  void Retire(CommandBar* bar) {
+    if (bar_.get() != bar) return;
+    retired_.push_back(std::move(bar_));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&CommandBarHost::DeleteRetired, weak_.GetWeakPtr()));
+  }
+
+ private:
+  void DeleteRetired() { retired_.clear(); }
+
+  const raw_ptr<BrowserWindowInterface> browser_;
+  std::unique_ptr<CommandBar> bar_;
+  std::vector<std::unique_ptr<CommandBar>> retired_;
+  base::WeakPtrFactory<CommandBarHost> weak_{this};
+};
+
+void OpenSplitPane(BrowserWindowInterface* browser, bool left);
+
+CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
+                       Mode mode, Targets targets, std::u16string typed, bool pasted)
+    : host_(host),
+      browser_(browser->GetWeakPtr()),
+      mode_(mode),
+      targets_(std::move(targets)),
+      accent_((Palette() = MakePalette(browser)).accent),
+      scheme_classifier_(browser->GetProfile()) {
+  if (mode_ == Mode::kCurrentURL && targets_.target) {
+    const GURL url = PageURL(targets_.target.get());
+    if (!IsNewTabLike(url)) prefill_ = DisplayURL(url);
+  }
+  user_text_ = prefill_;
+  entries_subscription_ = CommandFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
+  if (!typed.empty()) {
+    user_text_ = std::move(typed);
+    edited_ = true;
+    pasted_ = pasted;
+  }
+  AutocompleteControllerConfig config;
+  // Explicit, AI-free provider set (no embeddings, contextual search,
+  // documents, enterprise aggregator, AIM or default-provider expansion).
+  // Unscoped open-tab suggestions stay off: this window's tabs are ranked
+  // as Crescent rows; the provider still serves the @tabs keyword.
+  // RecentlyClosedTabs is omitted: in 157 it is an unfinished placeholder
+  // that returns https://google.com at relevance 2000 for every input.
+  using Type = AutocompleteProvider::Type;
+  config.provider_types =
+      static_cast<int>(Type::kHistoryQuick) | static_cast<int>(Type::kHistoryUrl) |
+      static_cast<int>(Type::kBookmark) | static_cast<int>(Type::kShortcuts) |
+      static_cast<int>(Type::kOpenTab) | static_cast<int>(Type::kSearch) |
+      static_cast<int>(Type::kKeyword) | static_cast<int>(Type::kBuiltin) |
+      // "@" offers the scopes (@tabs, @history, @bookmarks; AI ones are
+      // filtered out by IsPresentable).
+      static_cast<int>(Type::kFeaturedSearch) |
+      // No remote zero-suggest: the empty bar shows local tabs, pins and
+      // history only, and Cmd+L never sends the current URL to the engine.
+      static_cast<int>(Type::kZeroSuggestLocalHistory);
+  config.unscoped_open_tab_suggestions = false;
+  config.disable_ml = true;
+  config.show_iph_matches = false;
+  autocomplete_ = std::make_unique<AutocompleteController>(
+      std::make_unique<ChromeAutocompleteProviderClient>(browser->GetProfile()), config);
+  autocomplete_->AddObserver(this);
+}
+
+CommandBar::~CommandBar() {
+  widget_observation_.Reset();
+  favicon_tracker_.TryCancelAll();
+  if (autocomplete_) {
+    autocomplete_->RemoveObserver(this);
+    autocomplete_->Stop(AutocompleteStopReason::kClobbered);
+  }
+  if (field_) field_->SetController(nullptr);
+  row_views_.clear();
+  field_ = nullptr;
+  pill_ = nullptr;
+  hint_ = nullptr;
+  separator_ = nullptr;
+  list_ = nullptr;
+  scroll_ = nullptr;
+  contents_ = nullptr;
+  widget_.reset();
+  delegate_.reset();
+}
+
+bool CommandBar::IsExcluded(const tabs::TabInterface* tab) const {
+  const auto is_excluded = [&](const tabs::TabInterface* page) {
+    return page == targets_.target.get() || page == targets_.blank_pane.get() ||
+           (browser_ && page == browser_->GetTabStripModel()->GetActiveTab());
+  };
+  if (is_excluded(tab)) return true;
+  // The split view the bar was opened over is not offered either: any of its pages is that split view.
+  if (tab->IsSplit())
+    for (auto* page : SplitPages(const_cast<tabs::TabInterface*>(tab)))
+      if (is_excluded(page)) return true;
+  return false;
+}
+
+metrics::OmniboxEventProto::PageClassification CommandBar::PageClassification() const {
+  // New tab, split pane and blank window are new-page contexts; Cmd+L edits
+  // the current page's URL.
+  return NewTabContext() || prefill_.empty()
+             ? metrics::OmniboxEventProto::INSTANT_NTP_WITH_OMNIBOX_AS_STARTING_FOCUS
+             : metrics::OmniboxEventProto::OTHER;
+}
+
+views::View* CommandBar::AnchorView() {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser_.get());
+  if (!view) return nullptr;
+  // Pane-targeting modes sit over that pane when it is part of a split. A
+  // split created just now has not been laid out yet; lay out the split
+  // container first so the new pane has its real bounds.
+  if (mode_ != Mode::kNewTab && targets_.target && targets_.target->IsSplit()) {
+    if (auto* multi = view->multi_contents_view()) multi->DeprecatedLayoutImmediately();
+    if (views::View* pane = view->GetContentsContainerViewFor(targets_.target->GetContents());
+        pane && pane->GetVisible() && pane->width() >= kStyle.min_width / 2) {
+      return pane;
+    }
+  }
+  return view->contents_container();
+}
+
+bool CommandBar::Show() {
+  if (!IsNormalWindow(browser_.get())) return false;
+  views::View* anchor = AnchorView();
+  if (!anchor || !anchor->GetWidget()) return false;
+  delegate_ = std::make_unique<CommandBarBubble>(
+      anchor, base::BindRepeating(&CommandBar::UpdateWidth, weak_.GetWeakPtr()));
+
+  const AppearanceMode mode = ModeFor(browser_.get());
+  auto contents = std::make_unique<CommandBarContents>(mode);
+  auto field = std::make_unique<CommandBarField>(base::BindRepeating(
+      [](base::WeakPtr<CommandBar> bar) {
+        if (bar && bar->field_)
+          bar->ContentsChanged(bar->field_, std::u16string(bar->field_->GetText()));
+      },
+      weak_.GetWeakPtr()));
+  field->SetController(this);
+  field->SetPlaceholderText(kPlaceholder);
+  field->SetFontList(Font(kStyle.field_font));
+  field->set_placeholder_font_list(Font(kStyle.field_font));
+  field->SetBackgroundColor(SK_ColorTRANSPARENT);
+  // Text colours follow the panel's own light/dark override (Afterglow light
+  // pairs a light window with a dark command bar); Crescent's mixer sets the
+  // omnibox ids per mode.
+  field->SetTextColorId(kColorOmniboxText);
+  field->SetPlaceholderTextColorId(kColorOmniboxTextDimmed);
+  field->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, kStyle.field_inset)));
+  field->SetPreferredSize(gfx::Size(kStyle.width, kStyle.field_height));
+  field->GetViewAccessibility().SetName(u"Search or Enter URL");
+  field->GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kListbox);
+  field->SetText(user_text_);
+  // The field's row: the keyword pill, the field, the "Tab to search" hint.
+  auto* field_row = contents->AddChildView(std::make_unique<views::View>());
+  auto* field_layout = field_row->SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 0));
+  field_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  pill_ = field_row->AddChildView(std::make_unique<views::Label>());
+  pill_->SetFontList(Font(kStyle.field_font - 2));
+  pill_->SetEnabledColor(SK_ColorWHITE);
+  pill_->SetAutoColorReadabilityEnabled(false);
+  pill_->SetSubpixelRenderingEnabled(false);
+  pill_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(3, 8)));
+  pill_->SetBackground(views::CreateRoundedRectBackground(accent_, 6));
+  pill_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, kStyle.field_inset, 0, 0));
+  pill_->SetVisible(false);
+  field->SetPreferredSize(gfx::Size(1, kStyle.field_height));
+  field_ = field_row->AddChildView(std::move(field));
+  field_layout->SetFlexForView(field_, 1);
+  views::FocusRing::Remove(field_);
+  hint_ = field_row->AddChildView(std::make_unique<views::Label>());
+  hint_->SetFontList(Font(kStyle.field_font - 4));
+  hint_->SetEnabledColor(kColorOmniboxTextDimmed);
+  hint_->SetSubpixelRenderingEnabled(false);
+  hint_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 0, kStyle.field_inset));
+  hint_->SetVisible(false);
+  UpdateKeywordHint();
+
+  separator_ = contents->AddChildView(std::make_unique<views::View>());
+  separator_->SetBackground(views::CreateSolidBackground(Palette().line));
+  separator_->SetPreferredSize(gfx::Size(1, kCommandBarSeparatorHeight));
+  separator_->SetVisible(false);
+
+  scroll_ = contents->AddChildView(std::make_unique<views::ScrollView>());
+  UseSubtleScrollBars(scroll_, SkColor(Palette().title));
+  scroll_->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+  scroll_->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
+  scroll_->SetBackgroundColor(std::nullopt);
+  scroll_->SetDrawOverflowIndicator(false);
+  scroll_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(kStyle.padding, 0, 0, 0));
+  scroll_->ClipHeightTo(kCommandBarListHeight, kCommandBarListHeight);
+  list_ = scroll_->SetContents(std::make_unique<views::View>());
+  list_->SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kVertical, gfx::Insets(), kCommandBarRowSpacing));
+  list_->GetViewAccessibility().SetRole(ax::mojom::Role::kListBox);
+  list_->GetViewAccessibility().SetName(u"Command Bar suggestions");
+  scroll_->SetVisible(false);
+
+  contents_ = delegate_->SetContentsView(std::move(contents));
+  delegate_->SetInitiallyFocusedView(field_);
+  UpdateWidth();
+
+  widget_ = views::BubbleDialogDelegate::CreateBubble(
+      delegate_.get(), base::BindOnce(&CommandBar::OnWidgetClosed, weak_.GetWeakPtr()));
+  if (!widget_) return false;
+  widget_observation_.Observe(widget_.get());
+  // Arc-style dark glass in both system themes: themed controls (text,
+  // caret, placeholder, selection) resolve against the dark palette.
+  widget_->SetColorModeOverride(Palette().dark ? ui::ColorProviderKey::ColorMode::kDark
+                                               : ui::ColorProviderKey::ColorMode::kLight);
+  // Text typed on the Start Page completes inline, as typing in the bar
+  // does. The first pass can add the completion at once, so the caret goes
+  // after the typed text first.
+  if (edited_) field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  StartQuery(/*prevent_inline=*/!edited_ || pasted_);
+  widget_->Show();
+  if (!field_ || closing_) return !closing_;
+  field_->RequestFocus();
+  if (edited_) {
+    // The completion stays selected, so the next key replaces it.
+    field_->SetSelectedRange(gfx::Range(user_text_.size(), user_text_.size() + inline_.size()));
+  } else if (!prefill_.empty()) {
+    field_->SelectAll(false);
+  }
+  return true;
+}
+
+void CommandBar::Type(const std::u16string& text, bool pasted) {
+  if (!field_ || closing_ || text.empty()) return;
+  // Replaces an inline completion, as a key typed in the field would.
+  const std::u16string next = user_text_ + text;
+  field_->SetText(next);
+  field_->SetSelectedRange(gfx::Range(next.size()));
+  if (!pasted) {
+    ContentsChanged(field_, next);
+    return;
+  }
+  // A paste is never completed inline, as in the address bar.
+  edited_ = true;
+  inline_.clear();
+  user_text_ = next;
+  user_moved_ = false;
+  StartQuery(/*prevent_inline=*/true);
+}
+
+void CommandBar::UpdateWidth() {
+  if (!contents_ || !delegate_) return;
+  views::View* anchor = delegate_->GetAnchorView();
+  // The Start Page draws its field this wide too (start_page_policy.h).
+  contents_->SetPanelWidth(anchor ? CommandBarWidthFor(anchor->width()) : kStyle.width);
+  if (anchor) {
+    // Retain up to eight results, fewer in short page areas. The viewport
+    // always reserves five rows and scrolls to expose the rest.
+    const int room = static_cast<int>(anchor->height() * (1 - kCommandBarCenterFraction)) -
+                     kStyle.field_height - 2 * kStyle.padding - kStyle.edge;
+    max_rows_ = std::clamp(room / (kCommandBarRowHeight + kCommandBarRowSpacing),
+                           3, kCommandBarMaxResults);
+  }
+}
+
+void CommandBar::StartQuery(bool prevent_inline) {
+  if (!autocomplete_ || closing_) return;
+  prevent_inline_ = prevent_inline;
+  const auto page = PageClassification();
+  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions) {
+    autocomplete_->Stop(AutocompleteStopReason::kClobbered);
+    BuildRows();
+    return;
+  }
+  if (scope_ != BarScope::kNone) {
+    // As Chromium's omnibox: "<keyword> <text>" in keyword mode.
+    const std::u16string text = keyword_ + u" " + user_text_;
+    input_ = AutocompleteInput(text, text.size(), page, scheme_classifier_,
+                               base::FeatureList::IsEnabled(omnibox::kDefaultTypedNavigationsToHttps));
+    input_.set_in_keyword_mode(true);
+    input_.set_allow_exact_keyword_match(true);
+    input_.set_prevent_inline_autocomplete(true);
+    prevent_inline_ = true;
+    autocomplete_->Start(input_);
+    return;
+  }
+  if (IsZeroState()) {
+    // On-focus (zero-suggest) request; text is the unchanged URL for Cmd+L.
+    input_ = AutocompleteInput(user_text_, page, scheme_classifier_);
+    input_.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
+  } else {
+    input_ = AutocompleteInput(
+        user_text_, user_text_.size(), page, scheme_classifier_,
+        base::FeatureList::IsEnabled(omnibox::kDefaultTypedNavigationsToHttps));
+    input_.set_prevent_inline_autocomplete(prevent_inline);
+    // As Chromium's omnibox outside keyword mode: a typed keyword ("@tabs",
+    // "yt cats") isn't searched with until Tab enters it. (With exact keyword
+    // matches allowed, the keyword and featured-search providers both offer
+    // "@tabs", which Chromium's controller refuses with a CHECK.)
+    input_.set_allow_exact_keyword_match(false);
+  }
+  if (mode_ == Mode::kCurrentURL && targets_.target) {
+    input_.set_current_url(PageURL(targets_.target.get()));
+    input_.set_current_title(TabTitle(targets_.target.get()));
+  }
+  autocomplete_->Start(input_);
+}
+
+void CommandBar::OnResultChanged(AutocompleteController* controller, bool) {
+  if (closing_ || !field_) return;
+  BuildRows();
+  MaybeInlineAutocomplete();
+}
+
+Row CommandBar::MatchRow(const AutocompleteMatch& match) const {
+  Row row;
+  row.kind = RowKind::kMatch;
+  row.match = match;
+  row.hint = kOpenHint;
+  if (AutocompleteMatch::IsSearchType(match.type)) {
+    row.title = match.contents;
+    row.detail = match.description.empty() ? u"Search" : match.description;
+    row.icon = Icon(match.GetVectorIcon(false));
+  } else {
+    row.title = match.description.empty() ? match.contents : match.description;
+    row.detail = match.description.empty() ? std::u16string() : match.contents;
+    if (row.detail.empty() && match.destination_url.is_valid())
+      row.detail = DisplayURL(match.destination_url);
+    row.icon = Icon(match.GetVectorIcon(false));
+    row.favicon_url = match.destination_url;
+  }
+  return row;
+}
+
+Row CommandBar::TabRow(tabs::TabInterface* tab, bool zero_state) const {
+  // A split view is one result, standing for the page it showed last.
+  tab = SplitRepresentative(tab);
+  Row row;
+  row.kind = tab->IsPinned() ? RowKind::kPin : RowKind::kTab;
+  row.tab = tab->GetWeakPtr();
+  row.title = TabTitle(tab);
+  row.icon = TabIcon(tab);
+  const auto space = SpaceLabel(browser_.get(), tab);
+  if (tab->IsPinned()) {
+    const bool stashed = IsStashed(tab->GetContents()) || IsPinUnloaded(tab);
+    row.detail = stashed ? Joined(u"Stashed", space) : (space.empty() ? HostLabel(PageURL(tab)) : space);
+    row.hint = stashed ? kOpenHint : kSwitchHint;
+  } else {
+    row.detail = zero_state ? Joined(space, Ago(tab->GetContents()->GetLastActiveTime()))
+                            : Joined(space, HostLabel(PageURL(tab)));
+    row.hint = kSwitchHint;
+  }
+  // Both pages' icons side by side and their titles joined by a thin bar, "Switch to Split View" (an unloaded pinned split view
+  // opens as the sidebar's row does).
+  if (tab->IsSplit()) {
+    const auto pages = SplitPages(tab);
+    if (pages.size() > 1) {
+      for (auto* page : pages) {
+        row.split_icons.push_back(TabIcon(page));
+        row.split_titles.push_back(TabTitle(page));
+      }
+      row.title = JoinSplitTitles(row.split_titles);
+      row.hint = kSwitchToSplitHint;
+    }
+  }
+  return row;
+}
+
+// Keeps the `limit` best rows (stable on ties) and their scores.
+std::vector<Row> BestRows(std::vector<Row> rows, std::vector<int> found, size_t limit,
+                          std::vector<int>* scores) {
+  std::vector<Row> best;
+  for (size_t index : CommandBarMergeOrder(found, limit)) {
+    best.push_back(std::move(rows[index]));
+    if (scores) scores->push_back(found[index]);
+  }
+  return best;
+}
+
+std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
+                                        std::vector<int>* scores) const {
+  std::vector<Row> rows;
+  std::vector<int> found;
+  auto* browser = browser_.get();
+  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  for (const auto& spec : Actions()) {
+    if (query.empty() && rows.size() >= limit) break;
+    if (spec.command == kSplitRightCommandBarCommand) {
+      // Pins stay out of splits; a split pane bar already is a split.
+      if (mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane || !active ||
+          active->IsPinned() || active->IsSplit() ||
+          !chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB))
+        continue;
+    } else if (spec.command == kWelcomeAction || spec.command == kGuideAction) {
+      if (browser->GetProfile()->IsOffTheRecord()) continue;
+    } else if (!chrome::IsCommandEnabled(browser, spec.command)) {
+      continue;
+    }
+    int score = 0;
+    if (query.empty() && !spec.featured) continue;
+    if (!query.empty()) {
+      score = CommandBarActionScore(query, spec.name,
+                                    {spec.aliases[0], spec.aliases[1], spec.aliases[2]});
+      if (!score) continue;
+    }
+    Row row;
+    row.kind = RowKind::kAction;
+    row.command = spec.command;
+    row.left = spec.left;
+    row.title = spec.command == kToggleSiteBlockingCommand ? SiteBlockingCommandName(browser) : std::u16string(spec.name);
+    row.detail = u"Action";
+    row.hint = ShortcutText(browser, spec.command, spec.left);
+    row.icon = Icon(*spec.icon);
+    rows.push_back(std::move(row));
+    found.push_back(score);
+  }
+  // Typed text also finds every command in the shortcut catalog that can run
+  // here and now (so the bar and Settings never drift apart).
+  if (!query.empty() && (mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL)) {
+    for (const auto& item : kSettingsShortcutCommands) {
+      const int command = item.id;
+      // Already offered above, the bar itself, or a Space (found by name).
+      if (std::ranges::any_of(Actions(), [command](const auto& spec) {
+            return spec.command == command;
+          }) ||
+          IsCommandBarCommand(command) ||
+          (command >= kGoToSpaceFirstCommand && command <= kGoToSpaceLastCommand) ||
+          !chrome::IsCommandEnabled(browser, command)) {
+        continue;
+      }
+      const int score = CommandBarActionScore(query, item.label, {});
+      if (!score) continue;
+      Row row;
+      row.kind = RowKind::kAction;
+      row.command = command;
+      row.title = std::u16string(item.label);
+      row.detail = u"Command";
+      row.hint = ShortcutText(browser, command, false);
+      row.icon = Icon(vector_icons::kKeyboardIcon);
+      rows.push_back(std::move(row));
+      found.push_back(score);
+    }
+  }
+  const size_t built_in = rows.size();
+  AppendUserCommandRows(query, &rows, &found);
+  // @actions lists every entry of commands.jsonc that is offered here and that the text finds; the bar's list scrolls, so they are not cut to the rows that fit.
+  const size_t from_file = rows.size() - built_in;
+  return BestRows(std::move(rows), std::move(found), scope_ == BarScope::kActions ? limit + from_file : limit, scores);
+}
+
+// commands.jsonc: one row for each entry the typed text finds (all of them for @actions with nothing typed). A template with text after its alias leads; one
+// without text says what to type and runs nothing. Not in a split pane's bar, which has no place for a new tab. What is offered is decided in
+// crescent/command_file_entries.h (CommandBarEntryRows), which the smoke tests.
+void CommandBar::AppendUserCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const {
+  const auto& entries = CommandFileEntries::Get().entries();
+  if (entries.empty()) return;
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  const CommandBarEntryContext context{.pane = mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane,
+                                       .off_the_record = browser_->GetProfile()->IsOffTheRecord(),
+                                       .actions_scope = scope_ == BarScope::kActions};
+  for (CommandEntryMatch& match : CommandBarEntryRows(entries, context, query.empty() ? std::u16string() : user_text_, active ? PageURL(active) : GURL())) {
+    Row row;
+    row.kind = RowKind::kAction;
+    row.command = kUserCommandAction;
+    row.user_id = std::move(match.id);
+    row.user_text = std::move(match.text);
+    row.runnable = match.runnable;
+    row.title = std::move(match.title);
+    row.detail = u"Action";
+    row.icon = Icon(match.is_template ? vector_icons::kSearchIcon : kOpenInNewIcon);
+    rows->push_back(std::move(row));
+    found->push_back(match.score);
+  }
+}
+
+std::vector<Row> CommandBar::PlaceRows(std::u16string_view query, size_t limit,
+                                       std::vector<int>* scores) const {
+  std::vector<Row> rows;
+  std::vector<int> found;
+  auto* browser = browser_.get();
+  const auto* spaces = SpaceRecords(browser);
+  // In @spaces, nothing typed lists them all.
+  const bool all = query.empty() && scope_ == BarScope::kSpaces;
+  if ((query.empty() && !all) || !spaces ||
+      !(mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL)) {
+    return rows;
+  }
+  const std::string active = ActiveSpace(browser);
+  std::map<std::string, std::u16string> space_names;
+  size_t listed = 0;  // the Spaces that are not drafts: names show, and Switch to Space is offered, only with more than one
+  for (const auto& value : *spaces) {
+    const auto* record = value.GetIfDict();
+    if (record && SpaceListedInRow(record->FindBool(kSpaceDraftKey).value_or(false))) ++listed;
+  }
+  for (const auto& value : *spaces) {
+    const auto* record = value.GetIfDict();
+    const auto* id = record ? record->FindString("id") : nullptr;
+    const auto* name = record ? record->FindString("name") : nullptr;
+    if (!id || !name) continue;
+    const std::u16string title = base::UTF8ToUTF16(*name);
+    space_names[*id] = title;
+    // A Space still being made (the Create a Space panel is open) is no place to switch to.
+    if (!SpaceListedInRow(record->FindBool(kSpaceDraftKey).value_or(false))) continue;
+    if (listed < 2 || *id == active) continue;
+    const int score = all ? 1 : CommandBarPlaceScore(query, title);
+    if (!score) continue;
+    Row row;
+    row.kind = RowKind::kSpace;
+    row.space_id = *id;
+    row.title = title;
+    row.detail = u"Space";
+    row.hint = u"Switch to Space";
+    row.icon = Icon(kTabGroupOldIcon);
+    rows.push_back(std::move(row));
+    found.push_back(score);
+  }
+  // Folders, in every Space. Choosing one opens its Space and expands it.
+  auto* profile = browser->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  const auto& folders = prefs->GetDict(kSidebarFoldersPref);
+  if (!profile->IsOffTheRecord() && HasWritableSidebarFolders(prefs) &&
+      IsValidSidebarFolders(folders, prefs->GetDict(kWorkspaceRegistryPref))) {
+    const auto index = IndexSidebarFolders(folders);
+    for (const auto& [id, record] : index) {
+      const auto* name = record->FindString("name");
+      const auto* space = record->FindString("space_id");
+      if (!name || !space || !space_names.contains(*space)) continue;
+      const std::u16string title = base::UTF8ToUTF16(*name);
+      const int score = all ? 1 : CommandBarPlaceScore(query, title);
+      if (!score) continue;
+      Row row;
+      row.kind = RowKind::kFolder;
+      row.space_id = *space;
+      row.folder_id = id;
+      row.title = title;
+      const std::u16string path = SidebarFolderPath(index, id);
+      row.detail = Joined(u"Folder", spaces->size() > 1 ? space_names[*space] : std::u16string());
+      if (path.size() > title.size()) row.detail = Joined(row.detail, path);
+      row.hint = u"Show";
+      row.icon = Icon(vector_icons::kFolderFlippableIcon);
+      rows.push_back(std::move(row));
+      found.push_back(score);
+    }
+  }
+  return BestRows(std::move(rows), std::move(found), limit, scores);
+}
+
+void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
+  auto* model = browser_->GetTabStripModel();
+  // 1. Recent and open tabs, most recently active first.
+  std::vector<tabs::TabInterface*> recent;
+  for (auto* tab : *model) {
+    if (!tab->IsPinned() && !IsExcluded(tab) && !IsUntouchedNewTab(tab)) recent.push_back(tab);
+  }
+  CollapseSplitPages(&recent);  // a split view is one entry
+  std::stable_sort(recent.begin(), recent.end(), [](auto* a, auto* b) {
+    return a->GetContents()->GetLastActiveTime() > b->GetContents()->GetLastActiveTime();
+  });
+  for (size_t i = 0; i < recent.size() && i < 4; ++i) rows->push_back(TabRow(recent[i], true));
+  // 2. Zero-suggest (recent searches / on-focus suggestions), at most two.
+  size_t suggestions = 0;
+  auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
+  for (const auto& match : autocomplete_->result()) {
+    if (suggestions >= 2) break;
+    if (!IsPresentable(match, service)) continue;
+    if (mode_ == Mode::kCurrentURL && targets_.target &&
+        SameURL(match.destination_url, PageURL(targets_.target.get())))
+      continue;
+    // A page of a split view is offered as that split view (its entry above), not also as a page to open beside it.
+    bool split_page = false;
+    for (auto* tab : *model) {
+      if (tab->IsSplit() && !IsExcluded(tab) &&
+          (SameURL(match.destination_url, PageURL(tab)) || SameURL(match.destination_url, tab->GetContents()->GetLastCommittedURL()))) {
+        split_page = true;
+        break;
+      }
+    }
+    if (split_page) continue;
+    rows->push_back(MatchRow(match));
+    ++suggestions;
+  }
+  // 3. Pinned pages: the active Space first, then other Spaces.
+  std::vector<tabs::TabInterface*> pins;
+  for (auto* tab : *model) {
+    if (tab->IsPinned() && !IsExcluded(tab)) pins.push_back(tab);
+  }
+  CollapseSplitPages(&pins);
+  std::stable_partition(pins.begin(), pins.end(), [&](auto* tab) {
+    return IsTabInActiveSpace(browser_.get(), tab);
+  });
+  for (size_t i = 0; i < pins.size() && i < 3; ++i) rows->push_back(TabRow(pins[i], true));
+  // 4. One or two actions (not over a fresh pane or a blank window).
+  if (mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL) {
+    for (auto& row : ActionRows({}, 2, nullptr)) rows->push_back(std::move(row));
+  }
+  if (rows->size() > max_rows_) rows->resize(max_rows_);
+}
+
+void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
+  const auto query = CommandBarFold(user_text_);
+  // Crescent's own scopes: only their rows.
+  if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions) {
+    std::vector<int> found;
+    auto scoped = scope_ == BarScope::kSpaces ? PlaceRows(query, max_rows_, &found)
+                                              : ActionRows(query, max_rows_, &found);
+    for (auto& row : scoped) rows->push_back(std::move(row));
+    return;
+  }
+  const bool scoped = scope_ != BarScope::kNone;
+  auto* model = browser_->GetTabStripModel();
+  std::vector<Row> candidates;
+  std::vector<int> scores;
+  std::map<const tabs::TabInterface*, size_t> by_tab;
+  auto add_tab = [&](tabs::TabInterface* tab, int score) {
+    // Either page of a split view is that split view: one result, scored by its best page.
+    tab = SplitRepresentative(tab);
+    if (const auto it = by_tab.find(tab); it != by_tab.end()) {
+      scores[it->second] = std::max(scores[it->second], score);
+      return;
+    }
+    by_tab[tab] = candidates.size();
+    candidates.push_back(TabRow(tab, false));
+    scores.push_back(score);
+  };
+  // Pins (saved URL, so stashed/discarded pins match) and this window's open
+  // tabs, including tabs in other Spaces (in a scope, only in @tabs).
+  // A split view is one result, found by either page's title or address (crescent/split_row_policy.h).
+  std::vector<tabs::TabInterface*> open_tabs;
+  std::vector<BarTabCandidate> open_found;
+  std::map<std::string, int> split_keys;
+  for (auto* tab : *model) {
+    if (scoped && scope_ != BarScope::kTabs) break;
+    const auto title = TabTitle(tab);
+    int score = CommandBarPageScore(query, title, PageURL(tab));
+    if (tab->IsPinned())
+      score = std::max(score, CommandBarPageScore(query, title, tab->GetContents()->GetLastCommittedURL()));
+    else
+      score -= 50;  // Pins win ties with ordinary open tabs.
+    int split = -1;
+    if (const auto id = tab->GetSplit())
+      split = split_keys.try_emplace(id->ToString(), static_cast<int>(split_keys.size())).first->second;
+    open_found.push_back({.tab = static_cast<int>(open_tabs.size()), .split = split, .score = score, .excluded = IsExcluded(tab)});
+    open_tabs.push_back(tab);
+  }
+  for (const BarTabCandidate& hit : GroupBarTabs(open_found)) {
+    // An unloaded copy of a pin that's open in another window
+    // (crescent/window_pins.h) is listed as that page.
+    if (hit.score > 0) {
+      auto* tab = open_tabs[static_cast<size_t>(hit.tab)];
+      auto* twin = LoadedTwinElsewhere(browser_.get(), tab);
+      add_tab(twin ? twin : tab, hit.score);
+    }
+  }
+  // A saved split view whose pins are not made yet (its folder was never opened, so the pages are only in the import) is a split view too: found by
+  // either page's title or address, and choosing it makes its pins, joins them and opens it.
+  std::vector<std::string> pending_split_urls;  // the pages of the split views offered above: autocomplete does not offer them a second time as pages to open
+  if (!scoped && (mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL)) {
+    const auto* spaces = SpaceRecords(browser_.get());
+    for (const PendingSplit& split : PendingImportedSplits(browser_->GetProfile())) {
+      int score = 0;
+      for (size_t i = 0; i < split.titles.size(); ++i) score = std::max(score, CommandBarPageScore(query, split.titles[i], GURL(split.urls[i])));
+      if (score <= 0) continue;
+      Row row;
+      row.kind = RowKind::kPendingSplit;
+      row.folder_id = split.id;
+      row.space_id = split.space;
+      row.split_titles = split.titles;
+      row.title = JoinSplitTitles(split.titles);
+      row.hint = kSwitchToSplitHint;
+      for (size_t i = 0; i < split.titles.size(); ++i) {
+        row.split_icons.push_back(Icon(kKeepIcon));
+        row.split_favicon_urls.push_back(GURL(split.urls[i]));
+      }
+      if (spaces && spaces->size() > 1)
+        if (const auto* record = SpaceRecord(browser_.get(), split.space))
+          if (const auto* name = record->FindString("name")) row.detail = base::UTF8ToUTF16(*name);
+      candidates.push_back(std::move(row));
+      scores.push_back(score);
+      pending_split_urls.insert(pending_split_urls.end(), split.urls.begin(), split.urls.end());
+    }
+  }
+  // Autocomplete matches. A match for a page open in this window becomes
+  // "Switch to Tab" for that tab instead of a duplicate "Open" row.
+  auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
+  bool first = true;
+  auto scope_row = [](const KeywordChoice& choice) {
+    Row row;
+    row.kind = RowKind::kScope;
+    row.keyword = choice.keyword;
+    row.title = choice.keyword;
+    row.detail = choice.label;
+    row.hint = u"Tab";
+    row.icon = Icon(vector_icons::kSearchIcon);
+    return row;
+  };
+  for (const auto& match : autocomplete_->result()) {
+    if (!IsPresentable(match, service)) continue;
+    // "gh crescent" is the entry whose alias is gh, not a search with an engine that has the keyword gh.
+    if (!scoped && match.type == AutocompleteMatch::Type::kSearchOtherEngine && CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), match.keyword)) continue;
+    // In a scope, only its own results (providers mark them from_keyword),
+    // not the default engine's suggestions.
+    if (scoped && !match.from_keyword) continue;
+    // "@tabs Search tabs" enters that scope rather than opening a page.
+    if (match.type == AutocompleteMatch::Type::kStarterPack) {
+      if (const auto choice = scoped ? std::nullopt : KeywordFor(match.keyword)) {
+        candidates.push_back(scope_row(*choice));
+        scores.push_back(match.relevance);
+      }
+      continue;
+    }
+    int score = match.relevance;
+    if (first && !AutocompleteMatch::IsSearchType(match.type) &&
+        input_.type() == metrics::OmniboxInputType::URL) {
+      score = std::max(score, kCommandBarNameStartScore + 50);  // Typed URLs lead.
+    }
+    first = false;
+    tabs::TabInterface* open = nullptr;
+    const bool pane_mode = mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane;
+    for (auto* tab : *model) {
+      if (pane_mode) break;
+      if (!IsExcluded(tab) &&
+          (SameURL(match.destination_url, PageURL(tab)) ||
+           SameURL(match.destination_url, tab->GetContents()->GetLastCommittedURL()))) {
+        open = tab;
+        break;
+      }
+    }
+    // An open tab in another window of the Profile (@tabs): switch to it
+    // there rather than opening the page again.
+    if (!open && !pane_mode && match.type == AutocompleteMatch::Type::kOpenTab) {
+      auto* profile = browser_->GetProfile();
+      ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+        if (window == browser_.get() || window->GetProfile() != profile || window->IsDeleteScheduled())
+          return true;
+        for (auto* tab : *window->GetTabStripModel()) {
+          if (SameURL(match.destination_url, PageURL(tab)) ||
+              SameURL(match.destination_url, tab->GetContents()->GetLastCommittedURL())) {
+            open = tab;
+            return false;
+          }
+        }
+        return true;
+      });
+      if (!open) continue;  // closed since the provider looked
+    }
+    if (open) {
+      auto* twin = LoadedTwinElsewhere(browser_.get(), open);
+      add_tab(twin ? twin : open, std::min(score, kCommandBarNameStartScore));
+      continue;
+    }
+    // A typed address of a page of a split view not made yet gives that split view (above), not also a plain row that would open the page alone.
+    if (std::ranges::any_of(pending_split_urls, [&](const std::string& url) { return SameURL(match.destination_url, GURL(url)); })) continue;
+    candidates.push_back(MatchRow(match));
+    scores.push_back(score);
+  }
+  // Crescent's own @ scopes, offered as "@" is typed.
+  if (!scoped && user_text_.starts_with(u"@"))
+    for (const auto keyword : {kSpacesScope, kActionsScope})
+      if (keyword.starts_with(base::ToLowerASCII(user_text_)))
+        if (const auto choice = KeywordFor(keyword)) {
+          candidates.push_back(scope_row(*choice));
+          scores.push_back(kCommandBarNameStartScore);
+        }
+  // Actions only when the typed text matches them. The best action and the
+  // best Space or folder always keep a row (they come first in their lists).
+  std::vector<size_t> reserved;
+  std::vector<int> action_scores;
+  auto actions = scoped ? std::vector<Row>() : ActionRows(query, 3, &action_scores);
+  if (!actions.empty()) reserved.push_back(candidates.size());
+  for (size_t i = 0; i < actions.size(); ++i) {
+    candidates.push_back(std::move(actions[i]));
+    scores.push_back(action_scores[i]);
+  }
+  // Spaces and folders by name.
+  std::vector<int> place_scores;
+  auto places = scoped ? std::vector<Row>() : PlaceRows(query, 3, &place_scores);
+  if (!places.empty()) reserved.push_back(candidates.size());
+  for (size_t i = 0; i < places.size(); ++i) {
+    candidates.push_back(std::move(places[i]));
+    scores.push_back(place_scores[i]);
+  }
+  for (size_t index : CommandBarMergeOrderKeeping(scores, max_rows_, reserved))
+    rows->push_back(std::move(candidates[index]));
+}
+
+void CommandBar::BuildRows() {
+  if (!browser_ || !IsNormalWindow(browser_.get())) return;
+  // Keep a keyboard selection across async updates of the same input.
+  const int previous = user_moved_ ? selected_ : -1;
+  std::vector<Row> rows;
+  if (IsZeroState()) {
+    AppendZeroStateRows(&rows);
+  } else {
+    AppendTypedRows(&rows);
+  }
+  rows_ = std::move(rows);
+  int selected = rows_.empty() ? -1 : 0;
+  // Cmd+L with the unchanged URL: Enter keeps meaning "go to this URL".
+  if (IsZeroState() && !prefill_.empty()) selected = -1;
+  if (previous >= 0 && previous < static_cast<int>(rows_.size())) selected = previous;
+  selected_ = selected;
+  RebuildRowViews();
+}
+
+void CommandBar::RebuildRowViews() {
+  favicon_tracker_.TryCancelAll();
+  ++generation_;
+  field_->GetViewAccessibility().ClearActiveDescendant();
+  row_views_.clear();
+  list_->RemoveAllChildViews();
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    auto* view = list_->AddChildView(std::make_unique<CommandBarRowView>(
+        rows_[i], accent_,
+        base::BindRepeating(&CommandBar::OnRowHovered, weak_.GetWeakPtr()),
+        base::BindRepeating(&CommandBar::OnRowActivated, weak_.GetWeakPtr())));
+    view->GetViewAccessibility().SetPosInSet(static_cast<int>(i) + 1);
+    view->GetViewAccessibility().SetSetSize(static_cast<int>(rows_.size()));
+    row_views_.push_back(view);
+  }
+  separator_->SetVisible(!rows_.empty());
+  scroll_->SetVisible(!rows_.empty());
+  Select(selected_, /*announce=*/false);
+  if (selected_ >= 0) {
+    // New row views need their bounds before the scroll target is measured.
+    widget_->LayoutRootViewIfNecessary();
+    row_views_[selected_]->ScrollViewToVisible();
+  }
+  field_->GetViewAccessibility().SetControlIds({list_->GetViewAccessibility().GetUniqueId()});
+  if (rows_.empty())
+    field_->GetViewAccessibility().SetIsCollapsed();
+  else
+    field_->GetViewAccessibility().SetIsExpanded();
+  // Favicons for autocomplete URL rows arrive asynchronously.
+  auto* favicons = FaviconServiceFactory::GetForProfile(
+      browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
+  if (!favicons) return;
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    // A split view not made yet: each of its pages' own icon when the profile has one.
+    for (size_t pane = 0; pane < rows_[i].split_favicon_urls.size(); ++pane) {
+      if (!rows_[i].split_favicon_urls[pane].is_valid()) continue;
+      favicons->GetFaviconImageForPageURL(
+          rows_[i].split_favicon_urls[pane],
+          base::BindOnce(&CommandBar::OnSplitFavicon, weak_.GetWeakPtr(), generation_, i, pane),
+          &favicon_tracker_);
+    }
+    if (rows_[i].kind != RowKind::kMatch || !rows_[i].favicon_url.is_valid()) continue;
+    favicons->GetFaviconImageForPageURL(
+        rows_[i].favicon_url,
+        base::BindOnce(&CommandBar::OnFavicon, weak_.GetWeakPtr(), generation_, i),
+        &favicon_tracker_);
+  }
+}
+
+void CommandBar::OnFavicon(int generation, size_t index,
+                           const favicon_base::FaviconImageResult& result) {
+  if (generation != generation_ || index >= row_views_.size() || result.image.IsEmpty()) return;
+  row_views_[index]->SetIcon(ui::ImageModel::FromImage(result.image));
+}
+
+void CommandBar::OnSplitFavicon(int generation, size_t index, size_t pane, const favicon_base::FaviconImageResult& result) {
+  if (generation != generation_ || index >= row_views_.size() || result.image.IsEmpty()) return;
+  row_views_[index]->SetSplitIcon(pane, ui::ImageModel::FromImage(result.image));
+}
+
+void CommandBar::MaybeInlineAutocomplete() {
+  const std::u16string shown = std::exchange(inline_, std::u16string());
+  std::u16string completion;
+  if (!prevent_inline_ && !IsZeroState() && selected_ == 0 && !rows_.empty() &&
+      rows_[0].kind == RowKind::kMatch) {
+    const auto* match = autocomplete_->result().default_match();
+    if (match && match->destination_url == rows_[0].match.destination_url)
+      completion = match->inline_autocompletion;
+  }
+  if (!shown.empty() && field_->GetText() == user_text_ + shown) {
+    if (shown == completion) {
+      inline_ = shown;
+      return;
+    }
+    field_->SetText(user_text_);  // An async update replaced the completion.
+  }
+  if (completion.empty() || field_->GetText() != user_text_ ||
+      field_->GetCursorPosition() != user_text_.size()) {
+    return;
+  }
+  inline_ = completion;
+  field_->SetText(user_text_ + inline_);
+  field_->SetSelectedRange(gfx::Range(user_text_.size(), user_text_.size() + inline_.size()));
+}
+
+bool CommandBar::AcceptInline() {
+  if (inline_.empty() || field_->GetText() != user_text_ + inline_) return false;
+  inline_.clear();
+  user_text_ = field_->GetText();
+  field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  edited_ = true;
+  UpdateKeywordHint();
+  StartQuery(/*prevent_inline=*/true);
+  return true;
+}
+
+void CommandBar::Select(int index, bool announce) {
+  if (index < -1 || index >= static_cast<int>(row_views_.size())) index = -1;
+  selected_ = index;
+  for (size_t i = 0; i < row_views_.size(); ++i)
+    row_views_[i]->SetSelected(static_cast<int>(i) == index);
+  UpdateDestinationHints();
+  if (index < 0) {
+    field_->GetViewAccessibility().ClearActiveDescendant();
+    return;
+  }
+  // Rebuilding rows after each keystroke recreates the views; re-pointing the
+  // active descendant then fires a focus event that interrupts typing echo.
+  // Only move it when the user moves the selection or the selected row changes.
+  const std::u16string key = rows_[index].title + u"\n" + rows_[index].detail;
+  if (!announce && key == active_descendant_key_) {
+    // Rebind the field to the replacement view without repeating its focus announcement.
+    views::ScopedAccessibilityEventBlocker quiet_row(row_views_[index]->GetViewAccessibility());
+    field_->GetViewAccessibility().SetActiveDescendant(*row_views_[index]);
+    return;
+  }
+  active_descendant_key_ = key;
+  field_->GetViewAccessibility().SetActiveDescendant(*row_views_[index]);
+  if (announce)
+    row_views_[index]->GetViewAccessibility().NotifyEvent(ax::mojom::Event::kSelection, true);
+}
+
+void CommandBar::Move(int delta) {
+  const int size = static_cast<int>(row_views_.size());
+  if (!size) return;
+  int index = selected_ < 0 ? (delta > 0 ? 0 : size - 1) : (selected_ + delta + size) % size;
+  user_moved_ = true;
+  Select(index, /*announce=*/true);
+  row_views_[index]->ScrollViewToVisible();
+}
+
+int CommandBar::IndexOf(const CommandBarRowView* row) const {
+  for (size_t i = 0; i < row_views_.size(); ++i) {
+    if (row_views_[i] == row) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+void CommandBar::OnRowHovered(CommandBarRowView* row) {
+  if (const int index = IndexOf(row); index >= 0) Select(index, false);
+}
+
+void CommandBar::OnRowActivated(CommandBarRowView* row) {
+  if (const int index = IndexOf(row); index >= 0) RunRow(index);
+}
+
+void CommandBar::ContentsChanged(views::Textfield*, const std::u16string& new_contents) {
+  if (closing_) return;
+  const bool pasted = std::exchange(pasting_, false);
+  // Deleting (or replacing the inline completion) never re-inlines.
+  const bool prevent_inline = new_contents.size() <= user_text_.size();
+  // A space typed right after a keyword ("yt ", "@tabs ") enters it, as in
+  // Chromium's omnibox: the text before it is exactly the keyword, the caret
+  // is at the end, and the space wasn't pasted, composed by an input method
+  // or left behind by a deletion ("yt c" and Backspace).
+  const bool space_typed = !pasted && field_ && !field_->IsIMEComposing() && new_contents.size() > 1 &&
+                           new_contents.size() >= user_text_.size() && IsKeywordSpace(new_contents.back()) &&
+                           field_->GetSelectedRange() == gfx::Range(new_contents.size());
+  edited_ = true;
+  inline_.clear();
+  user_text_ = new_contents;
+  user_moved_ = false;
+  if (scope_ == BarScope::kNone && space_typed && KeywordSpaceTriggering()) {
+    const std::u16string word = user_text_.substr(0, user_text_.size() - 1);
+    if (const auto choice = KeywordFor(word); choice && choice->keyword == word) {
+      EnterKeyword(*choice, u"");
+      return;
+    }
+  }
+  UpdateKeywordHint();
+  StartQuery(prevent_inline);
+}
+
+void CommandBar::OnAfterPaste() {
+  pasting_ = true;
+}
+
+// Chromium's "space after a keyword enters it" setting (on unless turned off).
+bool CommandBar::KeywordSpaceTriggering() const {
+  const auto* prefs = browser_ ? browser_->GetProfile()->GetPrefs() : nullptr;
+  const auto* trigger = prefs ? prefs->FindPreference(omnibox::kKeywordSpaceTriggeringEnabled) : nullptr;
+  return !trigger || !trigger->GetValue()->is_bool() || trigger->GetValue()->GetBool();
+}
+
+// A word the bar can search with alone: a search engine's keyword (not an
+// "ask" engine or an extension's), a non-AI starter-pack scope, or one of
+// Crescent's own @ scopes.
+std::optional<CommandBar::KeywordChoice> CommandBar::KeywordFor(std::u16string_view word) const {
+  if (word.empty() || !browser_) return std::nullopt;
+  // Crescent's own scopes, in any case ("@Spaces"); @spaces only where the
+  // window has Spaces (not in private windows).
+  const std::u16string lower = base::ToLowerASCII(word);
+  for (const auto scope : {BarScope::kSpaces, BarScope::kActions}) {
+    const std::u16string_view keyword = scope == BarScope::kSpaces ? kSpacesScope : kActionsScope;
+    if (lower != keyword) continue;
+    if (scope == BarScope::kSpaces && !CanUseSpaces(browser_.get())) return std::nullopt;
+    return KeywordChoice{scope, std::u16string(keyword), BarScopeLabel(scope, {}), BarScopePlaceholder(scope, {})};
+  }
+  // An alias of an entry in commands.jsonc wins over a search engine's keyword with the same text: no keyword mode for it, so "gh crescent" is the entry.
+  if (CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), word)) return std::nullopt;
+  auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
+  if (!service || !service->loaded()) return std::nullopt;
+  // As Chromium's keyword mode: the keyword as the omnibox cleans it ("YT",
+  // "www.duckduckgo.com"), an engine it can search with (not an inactive or
+  // URL-only one), never an "ask" engine or an extension's.
+  const TemplateURL* url = service->GetTemplateURLForKeyword(
+      AutocompleteInput::CleanUserInputKeyword(service, std::u16string(word)));
+  if (!url || url->is_ask_type() || url->type() == TemplateURL::OMNIBOX_API_EXTENSION ||
+      !url->CanBeUsedForKeywordMatching() || !url->SupportsReplacement(service->search_terms_data()))
+    return std::nullopt;
+  using Id = template_url_starter_pack_data::StarterPackId;
+  BarScope scope = BarScope::kEngine;
+  switch (url->starter_pack_id()) {
+    case Id::kTabs: scope = BarScope::kTabs; break;
+    case Id::kHistory:
+      if (browser_->GetProfile()->IsOffTheRecord()) return std::nullopt;  // as Chromium
+      scope = BarScope::kHistory;
+      break;
+    case Id::kBookmarks: scope = BarScope::kBookmarks; break;
+    default:
+      if (url->starter_pack_id() != Id{}) return std::nullopt;  // an AI scope
+  }
+  return KeywordChoice{scope, url->keyword(), BarScopeLabel(scope, url->short_name()),
+                       BarScopePlaceholder(scope, url->short_name())};
+}
+
+void CommandBar::EnterKeyword(const KeywordChoice& choice, std::u16string rest) {
+  if (!field_ || closing_) return;
+  scope_ = choice.scope;
+  keyword_ = choice.keyword;
+  pill_->SetText(choice.label);
+  pill_->SetVisible(true);
+  field_->SetPlaceholderText(choice.placeholder);
+  hint_->SetVisible(false);
+  user_text_ = std::move(rest);
+  edited_ = true;
+  inline_.clear();
+  field_->SetText(user_text_);
+  field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  field_->GetViewAccessibility().SetDescription(choice.label + u". Backspace leaves it.");
+  field_->GetViewAccessibility().AnnouncePolitely(choice.label);
+  if (pill_->parent()) pill_->parent()->InvalidateLayout();
+  StartQuery(/*prevent_inline=*/true);
+}
+
+void CommandBar::LeaveKeyword(bool restore_keyword) {
+  if (scope_ == BarScope::kNone || !field_) return;
+  if (restore_keyword) user_text_ = user_text_.empty() ? keyword_ : keyword_ + u" " + user_text_;
+  scope_ = BarScope::kNone;
+  keyword_.clear();
+  pill_->SetVisible(false);
+  field_->SetPlaceholderText(kPlaceholder);
+  inline_.clear();
+  field_->SetText(user_text_);
+  field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  field_->GetViewAccessibility().RemoveDescription();
+  if (pill_->parent()) pill_->parent()->InvalidateLayout();
+  UpdateKeywordHint();
+  StartQuery(/*prevent_inline=*/true);
+}
+
+void CommandBar::UpdateKeywordHint() {
+  if (!hint_) return;
+  std::optional<KeywordChoice> choice;
+  // Not for the unedited address Cmd+L shows (as Chromium: no keyword for
+  // the input on focus).
+  if (scope_ == BarScope::kNone && !IsZeroState()) {
+    const auto typed = SplitKeywordText(user_text_);
+    if (!typed.spaced) choice = KeywordFor(typed.word);
+  }
+  hint_->SetVisible(choice.has_value());
+  if (choice) hint_->SetText(u"Tab: " + choice->label);
+  if (hint_->parent()) hint_->parent()->InvalidateLayout();
+}
+
+CommandBarDestination CommandBar::Destination() const {
+  // Split-pane and blank-window bars already have a fixed destination.
+  if (mode_ != Mode::kNewTab && mode_ != Mode::kCurrentURL) return CommandBarDestination::kDefault;
+#if BUILDFLAG(IS_MAC)
+  constexpr int kAccelerator = ui::EF_COMMAND_DOWN;
+  constexpr int kOther = ui::EF_ALT_DOWN | ui::EF_CONTROL_DOWN;
+#else
+  constexpr int kAccelerator = ui::EF_CONTROL_DOWN;
+  constexpr int kOther = ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN;
+#endif
+  return CommandBarDestinationFor(modifier_flags_ & kAccelerator,
+                                  modifier_flags_ & ui::EF_SHIFT_DOWN,
+                                  modifier_flags_ & kOther);
+}
+
+void CommandBar::UpdateDestinationHints() {
+  const auto hint = CommandBarDestinationHint(Destination());
+  for (size_t i = 0; i < row_views_.size() && i < rows_.size(); ++i) {
+    const bool navigates = rows_[i].kind == RowKind::kMatch || (rows_[i].kind == RowKind::kAction && rows_[i].command == kUserCommandAction && rows_[i].runnable);
+    row_views_[i]->SetHint(
+        static_cast<int>(i) == selected_ && navigates && !hint.empty() ? std::u16string(hint)
+                                                                        : rows_[i].hint,
+        rows_[i].detail);
+  }
+}
+
+bool CommandBar::HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) {
+  if (closing_) return false;
+  pasting_ = false;  // a key, not a paste, makes the next change
+  // Modifier presses and releases update where Enter will open the page.
+  constexpr int kModifiers =
+      ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN;
+  if ((event.flags() & kModifiers) != modifier_flags_) {
+    modifier_flags_ = event.flags() & kModifiers;
+    UpdateDestinationHints();
+  }
+  if (event.type() != ui::EventType::kKeyPressed) return false;
+  const bool control = event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown();
+  switch (event.key_code()) {
+    case ui::VKEY_UP:
+      Move(-1);
+      return true;
+    case ui::VKEY_DOWN:
+      Move(1);
+      return true;
+    case ui::VKEY_P:
+      if (!control) break;
+      Move(-1);
+      return true;
+    case ui::VKEY_N:
+      if (!control) break;
+      Move(1);
+      return true;
+    case ui::VKEY_RETURN:
+      if (selected_ >= 0 && selected_ < static_cast<int>(rows_.size())) {
+        RunRow(selected_);
+      } else {
+        RunVerbatim();
+      }
+      return true;
+    case ui::VKEY_ESCAPE:
+      if (scope_ != BarScope::kNone) {
+        LeaveKeyword(/*restore_keyword=*/false);
+        return true;
+      }
+      Close(false);
+      return true;
+    case ui::VKEY_BACK:
+      if (scope_ != BarScope::kNone && field_->GetSelectedRange() == gfx::Range(0)) {
+        LeaveKeyword(/*restore_keyword=*/true);
+        return true;
+      }
+      break;
+    case ui::VKEY_DELETE: {
+      // Shift+Delete removes the selected suggestion through the provider
+      // that made it (history, a learned shortcut, a search suggestion).
+      if (!event.IsShiftDown() || selected_ < 0 || selected_ >= static_cast<int>(rows_.size()))
+        break;
+      const Row& row = rows_[selected_];
+      if (row.kind != RowKind::kMatch || !row.match.SupportsDeletion()) break;
+      const AutocompleteMatch match = row.match;
+      autocomplete_->DeleteMatch(match);
+      return true;
+    }
+    case ui::VKEY_TAB:
+      // Tab searches with the keyword typed ("yt", "yt cats"), else accepts
+      // the inline completion; it never moves focus.
+      if (event.IsShiftDown()) return true;
+      if (selected_ >= 0 && selected_ < static_cast<int>(rows_.size()) &&
+          rows_[selected_].kind == RowKind::kScope) {
+        RunRow(selected_);
+        return true;
+      }
+      if (scope_ == BarScope::kNone && !IsZeroState()) {
+        // The typed text, not a shown completion (as Chromium: the keyword
+        // wins over inline autocompletion).
+        const auto typed = SplitKeywordText(user_text_);
+        if (const auto choice = KeywordFor(typed.word)) {
+          EnterKeyword(*choice, typed.rest);
+          return true;
+        }
+      }
+      AcceptInline();
+      return true;
+    case ui::VKEY_RIGHT:
+    case ui::VKEY_END:
+      // Moving the caret to the end also accepts a shown completion.
+      return !event.IsShiftDown() && AcceptInline();
+    default:
+      break;
+  }
+#if !BUILDFLAG(IS_MAC)
+  // macOS routes Cmd+T/Cmd+L through the main menu to the browser window;
+  // elsewhere the bubble's own focus manager does not know the shortcuts.
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_.get())) {
+    const ui::Accelerator pressed(event);
+    for (int command : {kCommandBarCommand, kCommandBarCurrentURLCommand}) {
+      ui::Accelerator accelerator;
+      if (view->GetAccelerator(command, &accelerator) && accelerator == pressed) {
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(
+                           [](base::WeakPtr<BrowserWindowInterface> window, int command) {
+                             if (window && CanRunCommandBarCommand(window.get(), command))
+                               RunCommandBarCommand(window.get(), command);
+                           },
+                           browser_, command));
+        return true;
+      }
+    }
+  }
+#endif
+  return false;
+}
+
+void CommandBar::RunRow(int index) {
+  if (closing_ || index < 0 || index >= static_cast<int>(rows_.size())) return;
+  const Row row = rows_[index];
+  switch (row.kind) {
+    case RowKind::kMatch:
+      Navigate(row.match, Destination());
+      return;
+    case RowKind::kTab:
+    case RowKind::kPin:
+      SwitchToTab(row.tab);
+      return;
+    case RowKind::kAction:
+      if (row.command == kUserCommandAction) {
+        RunUserCommand(row);
+      } else {
+        RunAction(row.command, row.left);
+      }
+      return;
+    case RowKind::kSpace:
+    case RowKind::kFolder:
+      OpenPlace(row.space_id, row.folder_id);
+      return;
+    case RowKind::kScope:
+      if (const auto choice = KeywordFor(row.keyword)) EnterKeyword(*choice, u"");
+      return;
+    case RowKind::kPendingSplit:
+      OpenPendingSplit(row.folder_id);
+      return;
+  }
+}
+
+void CommandBar::RunVerbatim() {
+  std::u16string text;
+  base::TrimWhitespace(field_->GetText(), base::TRIM_ALL, &text);
+  if (text.empty()) {
+    Close(false);
+    return;
+  }
+  // Resolve with this bar's own provider set: a typed (non-zero) pass runs
+  // the synchronous providers and yields the verbatim URL/search default.
+  edited_ = true;
+  user_text_ = text;
+  StartQuery(/*prevent_inline=*/true);
+  if (closing_) return;
+  const auto* match = autocomplete_->result().default_match();
+  if (!match || !match->destination_url.is_valid()) {
+    Close(false);
+    return;
+  }
+  Navigate(AutocompleteMatch(*match), Destination());
+}
+
+void ActivateInItsSpace(base::WeakPtr<BrowserWindowInterface> window,
+                        base::WeakPtr<tabs::TabInterface> tab);
+
+bool OpenInSplitView(BrowserWindowInterface* browser, const GURL& url);
+
+void CommandBar::Learn(const AutocompleteMatch& match) {
+  Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
+  if (!profile || profile->IsOffTheRecord() || IsZeroState() || user_text_.empty()) return;
+  if (auto backend = ShortcutsBackendFactory::GetForProfile(profile))
+    backend->AddOrUpdateShortcut(user_text_, match);
+}
+
+namespace {
+// `match`'s search, made with the engine whose keyword is `keyword` instead of the default one: only a plain search of
+// the default engine is swapped (a keyword search, such as the YouTube pill, keeps its engine), and only for an engine
+// that can search (not an "ask" engine, an extension's or a built-in scope). Invalid when nothing is swapped.
+GURL PrivateEngineURL(Profile* profile, const AutocompleteMatch& match, const std::string& keyword) {
+  if (keyword.empty() || !match.search_terms_args) return GURL();
+  auto* service = TemplateURLServiceFactory::GetForProfile(profile);
+  if (!service || !service->loaded()) return GURL();
+  const TemplateURL* current = match.GetTemplateURL(service);
+  if (current && current != service->GetDefaultSearchProvider()) return GURL();
+  const TemplateURL* engine = service->GetTemplateURLForKeyword(base::UTF8ToUTF16(keyword));
+  if (!engine || engine->is_ask_type() || engine->type() == TemplateURL::OMNIBOX_API_EXTENSION ||
+      engine->starter_pack_id() != template_url_starter_pack_data::StarterPackId{} ||
+      !engine->SupportsReplacement(service->search_terms_data()))
+    return GURL();
+  TemplateURLRef::SearchTermsArgs args(match.search_terms_args->search_terms);
+  return GURL(engine->url_ref().ReplaceSearchTerms(args, service->search_terms_data(), nullptr));
+}
+}  // namespace
+
+void CommandBar::Navigate(const AutocompleteMatch& chosen, CommandBarDestination destination, bool learn) {
+  auto window = browser_;
+  if (!window || !chosen.destination_url.is_valid()) return;
+  // Google searches from the bar open the Web results (no AI Overviews) when
+  // the Profile asks for it (crescent/command_bar_scope.h).
+  AutocompleteMatch match = chosen;
+  if (AutocompleteMatch::IsSearchType(match.type)) {
+    PrefService* prefs = window->GetProfile()->GetPrefs();
+    // A private window can search with another engine (Settings › Profiles › the Profile’s page › Search).
+    if (window->GetProfile()->IsOffTheRecord() && prefs->FindPreference(kPrivateEnginePref)) {
+      if (const GURL url = PrivateEngineURL(window->GetProfile(), match, prefs->GetString(kPrivateEnginePref)); url.is_valid())
+        match.destination_url = url;
+    }
+    if (prefs->FindPreference(kHideAiOverviewsPref) && prefs->GetBoolean(kHideAiOverviewsPref))
+      match.destination_url = WithoutAiOverviews(match.destination_url);
+    if (prefs->FindPreference(kHideAiOtherEnginesPref) && prefs->GetBoolean(kHideAiOtherEnginesPref))
+      match.destination_url = WithoutOtherEnginesAi(match.destination_url);
+    if (prefs->FindPreference(kSafeSearchPref) && prefs->GetBoolean(kSafeSearchPref))
+      match.destination_url = WithSafeSearch(match.destination_url);
+  }
+  auto* browser = window.get();
+  if (learn) Learn(match);
+  if (destination == CommandBarDestination::kSplitView) {
+    Close(/*committed=*/true);
+    if (window && OpenInSplitView(window.get(), match.destination_url)) return;
+    if (!window) return;
+    destination = CommandBarDestination::kNewTab;
+  }
+  base::WeakPtr<tabs::TabInterface> target;
+  if (CommandBarOpenPlaceFor(destination, NavigatesTarget(), IsInWindow(browser, targets_.target.get())) == CommandBarOpenPlace::kTargetTab)
+    target = targets_.target;
+  // Cmd+T over a Space's empty state: the page opens there, as Arc has no blank tab to leave behind.
+  if (!target && mode_ == Mode::kNewTab && destination == CommandBarDestination::kDefault)
+    if (auto* active = browser->GetTabStripModel()->GetActiveTab(); IsSpaceFiller(active))
+      target = active->GetWeakPtr();
+  const bool typed_url = match.type == AutocompleteMatch::Type::kUrlWhatYouTyped;
+  NavigateParams params(browser, match.destination_url,
+                        ui::PageTransitionFromInt(match.transition |
+                                                  ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
+  params.disposition = target ? WindowOpenDisposition::kCurrentTab
+                       : destination == CommandBarDestination::kBackgroundTab
+                           ? WindowOpenDisposition::kNewBackgroundTab
+                           : WindowOpenDisposition::kNewForegroundTab;
+  params.tabstrip_add_types = AddTabTypes::ADD_ACTIVE;
+  if (target) params.source_contents = target->GetContents();
+  // A Space's empty state is no page to go Back to: the page takes its place in history.
+  if (target && IsSpaceFiller(target.get())) {
+    auto* entry = target->GetContents()->GetController().GetLastCommittedEntry();
+    // The history observer removes a generated blank after a new page commits.
+    // Preserve explicit replacement for lone fillers without a creation mark.
+    params.should_replace_current_entry = !entry || !HasLastTabBlankMark(*entry);
+  }
+  params.is_using_https_as_default_scheme = typed_url && input_.added_default_scheme_to_typed_url();
+  params.url_typed_with_http_scheme = typed_url && input_.typed_url_had_http_scheme();
+  params.input_start = base::TimeTicks::Now();
+  Close(/*committed=*/true);
+  ::Navigate(&params);
+  if (!window) return;
+  // The pane navigated by Enter becomes the focused pane.
+  if (target && IsInWindow(window.get(), target.get())) {
+    ActivateInItsSpace(window, target);
+    if (target) target->GetContents()->Focus();
+  }
+}
+
+void CommandBar::SwitchToTab(base::WeakPtr<tabs::TabInterface> tab) {
+  // An unloaded copy of a pin that's open in another window
+  // (crescent/window_pins.h), from any row: that page, rather than a second
+  // one loading.
+  if (tab && tab->GetBrowserWindowInterface())
+    if (auto* twin = LoadedTwinElsewhere(tab->GetBrowserWindowInterface(), tab.get())) tab = twin->GetWeakPtr();
+  // A blank window's untouched Start Page is closed once the switch is made,
+  // as Chromium closes an orphaned New Tab page it switches away from.
+  base::WeakPtr<tabs::TabInterface> orphan;
+  if (mode_ == Mode::kBlankWindow && targets_.target && targets_.target.get() != tab.get())
+    orphan = targets_.target;
+  // Dismissal semantics: an untouched blank split pane is discarded first.
+  Close(/*committed=*/false);
+  if (!tab || !tab->GetBrowserWindowInterface()) return;
+  auto window = tab->GetBrowserWindowInterface()->GetWeakPtr();
+  // Favorites belong to every Space: switching to one keeps the current Space.
+  if (CanUseSpaces(window.get()) && !IsTabInActiveSpace(window.get(), tab.get()))
+    SwitchSpace(window.get(), SpaceForTab(window.get(), tab.get()));
+  // Space switches activate tabs and run observers; revalidate everything.
+  if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
+  // A split view that is closed (its pages unloaded) opens whole.
+  for (auto* page : SplitPages(tab.get())) LoadStashed(page->GetContents());
+  if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
+  auto* model = window->GetTabStripModel();
+  model->ActivateTabAt(model->GetIndexOfTab(tab.get()));
+  // A tab in another window (@tabs): bring that window forward too.
+  if (window && window.get() != browser_.get() && window->GetWindow()) window->GetWindow()->Activate();
+  if (window) RefreshSpaces(window.get());
+  if (orphan && !orphan->IsSplit() && IsUntouchedNewTab(orphan.get())) {
+    auto* home = orphan->GetBrowserWindowInterface();
+    auto* home_model = home ? home->GetTabStripModel() : nullptr;
+    if (home_model && !home_model->closing_all()) {
+      // A window filled with copies of the Profile's pins that holds nothing
+      // else, every one also in another window (crescent/window_pins.h),
+      // closes whole: closing just the Start Page would load one of them.
+      const int index = home_model->GetIndexOfTab(orphan.get());
+      if (HoldsOnlyPinCopies(home, orphan.get())) {
+        CloseCopiesWindow(home);
+      } else if (index != TabStripModel::kNoTab) {
+        // CLOSE_NONE: an untouched Start Page is not Archive/recently-closed history.
+        home_model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+      }
+    }
+  }
+}
+
+void CommandBar::RunAction(int command, bool left) {
+  auto window = browser_;
+  Close(/*committed=*/false);
+  // Run after the bar's widget has gone so dialogs anchor to the window.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> window, int command, bool left) {
+                       if (!window || !IsNormalWindow(window.get())) return;
+                       if (command == kSplitRightCommandBarCommand) {
+                         OpenSplitPane(window.get(), left);
+                       } else if (command == kWelcomeAction) {
+                         ShowCrescentWelcome(window.get());
+                       } else if (command == kGuideAction) {
+                         ShowCrescentGuide(window.get());
+                       } else if (chrome::IsCommandEnabled(window.get(), command)) {
+                         chrome::ExecuteCommand(window.get(), command);
+                       }
+                     },
+                     window, command, left));
+}
+
+// Opens an entry of commands.jsonc where a typed page would open (Navigate): a new tab, a background tab with Cmd, a new tab in front with Cmd+Shift, Split View
+// with Shift, and, as for a typed page, the tab the bar was opened for in a blank window (Ctrl+Cmd+N) and on Cmd+L. The placeholders are filled now, from the tab that
+// is active now, and the entry's sites are checked again against it (the page may have changed since the row was found); if the finished address is not a valid web
+// address, or the entry is not offered for this page any more, the entry does nothing (the bar stays as it is) and the reason is logged once.
+void CommandBar::RunUserCommand(const Row& row) {
+  auto* browser = browser_.get();
+  if (!browser) return;
+  const config::CommandEntry* entry = CommandFileEntries::Get().Find(row.user_id);
+  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  const CommandEntryRun run = PlanCommandEntryRun(entry, row.runnable, row.user_text, active ? PageURL(active) : GURL());
+  switch (run.kind) {
+    case CommandEntryRun::Kind::kNothing:
+      if (entry && row.runnable) CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
+      return;
+    case CommandEntryRun::Kind::kRebuild:
+      // The file changed while the bar was open and the entry is gone: nothing runs, and the list shows what is offered now.
+      BuildRows();
+      return;
+    case CommandEntryRun::Kind::kOpen:
+      break;
+  }
+  AutocompleteMatch match;
+  match.destination_url = run.url;
+  match.type = AutocompleteMatch::Type::kNavsuggest;
+  match.transition = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  Navigate(match, Destination(), /*learn=*/false);
+}
+
+void CommandBar::OnCommandEntriesChanged() {
+  if (closing_ || !field_ || !list_) return;
+  BuildRows();
+}
+
+// A saved split view whose pins were not made yet: made, joined and opened once the bar has gone.
+void CommandBar::OpenPendingSplit(const std::string& split) {
+  auto window = browser_;
+  Close(/*committed=*/false);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> window, std::string split) {
+                       if (window && IsNormalWindow(window.get())) OpenPendingImportedSplit(window.get(), split);
+                     },
+                     window, split));
+}
+
+void CommandBar::OpenPlace(const std::string& space, const std::string& folder) {
+  auto window = browser_;
+  Close(/*committed=*/false);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> window, std::string space,
+             std::string folder) {
+            if (!window || !IsNormalWindow(window.get()) || !CanUseSpaces(window.get()))
+              return;
+            if (!folder.empty()) {
+              // Expand the folder and its parents, then show its Space.
+              auto* prefs = window->GetProfile()->GetPrefs();
+              if (!HasWritableSidebarFolders(prefs)) return;
+              const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+              auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
+              if (!IsFolderInSpace(draft, spaces, folder, space) ||
+                  !ExpandSidebarFolderPath(draft, spaces, folder))
+                return;
+              prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+            }
+            if (space != ActiveSpace(window.get())) SwitchSpace(window.get(), space);
+            if (window) RefreshSpaces(window.get());
+          },
+          window, space, folder));
+}
+
+// Activates `tab`, first switching to its Space so the visible Space and the
+// active tab never disagree (the tab strip does not switch Space by itself).
+void ActivateInItsSpace(base::WeakPtr<BrowserWindowInterface> window,
+                        base::WeakPtr<tabs::TabInterface> tab) {
+  if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
+  // Favorites belong to every Space: switching to one keeps the current Space.
+  if (CanUseSpaces(window.get()) && !IsTabInActiveSpace(window.get(), tab.get()))
+    SwitchSpace(window.get(), SpaceForTab(window.get(), tab.get()));
+  if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
+  auto* model = window->GetTabStripModel();
+  if (model->GetActiveTab() != tab.get()) model->ActivateTabAt(model->GetIndexOfTab(tab.get()));
+}
+
+bool IsUntouchedBlankPane(tabs::TabInterface* tab) {
+  auto* contents = tab->GetContents();
+  auto& controller = contents->GetController();
+  const auto* pending = controller.GetPendingEntry();
+  if ((pending && !pending->GetURL().IsAboutBlank()) || controller.GetEntryCount() > 1)
+    return false;
+  const GURL url = contents->GetLastCommittedURL();
+  return url.is_empty() || url.IsAboutBlank();
+}
+
+void CommandBar::DiscardBlankPane() {
+  auto window = browser_;
+  if (!window || committed_ || !targets_.blank_pane) return;
+  auto* pane = targets_.blank_pane.get();
+  if (!IsInWindow(window.get(), pane) || !IsUntouchedBlankPane(pane)) return;
+  auto* model = window->GetTabStripModel();
+  if (model->closing_all()) return;
+  // CLOSE_NONE: an untouched blank pane is not Archive/recently-closed history.
+  model->CloseWebContentsAt(model->GetIndexOfTab(pane), TabCloseTypes::CLOSE_NONE);
+  if (window && targets_.origin) ActivateInItsSpace(window, targets_.origin);
+}
+
+void CommandBar::Close(bool committed) {
+  if (closing_) return;
+  closing_ = true;
+  committed_ |= committed;
+  favicon_tracker_.TryCancelAll();
+  if (autocomplete_) autocomplete_->Stop(AutocompleteStopReason::kInteraction);
+  if (widget_ && !widget_destroying_ && !widget_->IsClosed()) widget_->Hide();
+  DiscardBlankPane();
+  host_->Retire(this);
+}
+
+void CommandBar::OnWidgetDestroying(views::Widget* widget) {
+  widget_observation_.Reset();
+  row_views_.clear();
+  field_ = nullptr;
+  pill_ = nullptr;
+  hint_ = nullptr;
+  separator_ = nullptr;
+  list_ = nullptr;
+  scroll_ = nullptr;
+  contents_ = nullptr;
+  widget_destroying_ = true;
+  Close(/*committed=*/false);
+}
+
+void CommandBar::OnWidgetClosed(views::Widget::ClosedReason) {
+  // Esc, click-away/focus loss and window teardown all dismiss without commit.
+  Close(/*committed=*/false);
+}
+
+// ---------------------------------------------------------------------------
+// Entry points.
+
+}  // namespace
+}  // namespace crescent
+
+DEFINE_UI_CLASS_PROPERTY_TYPE(crescent::CommandBarHost*)
+
+namespace crescent {
+namespace {
+DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CommandBarHost, kCommandBarHostKey)
+
+CommandBarHost* HostFor(BrowserWindowInterface* browser, bool create) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!view) return nullptr;
+  if (!view->GetProperty(kCommandBarHostKey) && create)
+    view->SetProperty(kCommandBarHostKey, std::make_unique<CommandBarHost>(browser));
+  return view->GetProperty(kCommandBarHostKey);
+}
+
+CommandBar* OpenBar(BrowserWindowInterface* browser) {
+  auto* host = HostFor(browser, false);
+  return host ? host->bar() : nullptr;
+}
+
+// A blank split pane opened here, waiting for the command bar. The mark ends
+// with the first navigation that isn't the browser's own blank one, so nothing
+// a page does can wear it (page_bar_policy.h, KeepsBlankPaneMark).
+class BlankPaneMark : public content::WebContentsUserData<BlankPaneMark>,
+                      public content::WebContentsObserver {
+ public:
+  ~BlankPaneMark() override = default;
+  bool valid() const { return valid_; }
+
+  // content::WebContentsObserver:
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() &&
+        !KeepsBlankPaneMark(navigation->GetURL(), navigation->IsRendererInitiated()))
+      valid_ = false;
+  }
+
+ private:
+  friend class content::WebContentsUserData<BlankPaneMark>;
+  explicit BlankPaneMark(content::WebContents* contents)
+      : content::WebContentsUserData<BlankPaneMark>(*contents), content::WebContentsObserver(contents) {}
+
+  bool valid_ = true;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+WEB_CONTENTS_USER_DATA_KEY_IMPL(BlankPaneMark);
+
+void OpenSplitPane(BrowserWindowInterface* browser, bool left) {
+  auto* host = HostFor(browser, true);
+  auto* model = browser->GetTabStripModel();
+  auto* active = model->GetActiveTab();
+  if (!host || !active) return;
+  if (auto* open = host->bar()) open->Close(false);
+  // Crescent keeps pins out of splits (NewSplitTab would copy the pinned
+  // state onto the new pane): a pinned page gets the plain Cmd+T bar.
+  if (active->IsPinned()) {
+    host->Open(Mode::kNewTab, {});
+    return;
+  }
+  if (const auto split = active->GetSplit()) {
+    // Already split: target the neighbour pane. Enter replaces its page
+    // (a normal navigation; Back still returns); Esc leaves it unchanged.
+    for (auto* pane : model->GetSplitData(*split)->ListTabs()) {
+      if (pane != active) {
+        host->Open(Mode::kNeighbourPane, {.target = pane->GetWeakPtr()});
+        return;
+      }
+    }
+    return;
+  }
+  if (!chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB)) return;
+  auto origin = active->GetWeakPtr();
+  const int index = model->GetIndexOfTab(active);
+  // A blank page, not the split tab-picker page chrome::NewSplitTab loads.
+  model->delegate()->AddTabAt(GURL(url::kAboutBlankURL), index + 1, /*foreground=*/true,
+                              model->GetTabGroupForTab(index), /*pinned=*/false);
+  auto* pane = model->GetActiveTab();
+  if (!origin || !pane || pane == origin.get() || pane->IsPinned()) return;
+  BlankPaneMark::CreateForWebContents(pane->GetContents());
+  auto pane_ref = pane->GetWeakPtr();
+  const auto split_id = model->AddToNewSplit(
+      {model->GetIndexOfTab(origin.get())},
+      split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kSideBySide),
+      split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+  if (!pane_ref || !origin) return;
+  if (left) model->ReverseTabsInSplit(split_id);
+  model->ActivateTabAt(model->GetIndexOfTab(pane_ref.get()));
+  host->Open(Mode::kSplitPane,
+             {.target = pane_ref, .blank_pane = pane_ref, .origin = origin});
+}
+
+// A third or fourth page, beside `tab`: the split is made again with it, as
+// adding a tab to a split does (AddTabToActiveSplit).
+void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool before) {
+  auto* host = HostFor(browser, true);
+  if (!host) return;
+  auto origin = tab->GetWeakPtr();
+  if (auto* open = host->bar()) open->Close(false);
+  auto* model = browser->GetTabStripModel();
+  if (!origin || !tab->IsSplit()) return;
+  const split_tabs::SplitTabId split = *tab->GetSplit();
+  std::vector<tabs::TabInterface*> members = model->GetSplitData(split)->ListTabs();
+  if (members.size() >= static_cast<size_t>(kMaxSplitPanes)) return;
+  split_tabs::SplitTabVisualData visual = *model->GetSplitData(split)->visual_data();
+  std::vector<double> widths = SavedSplitWidths(browser, members);
+  if (widths.empty() && members.size() == 2) widths = {visual.split_ratio(), 1.0 - visual.split_ratio()};
+  const auto position = std::ranges::find(members, tab) - members.begin();
+  const int at = static_cast<int>(position) + (before ? 0 : 1);
+  const auto group = model->GetTabGroupForTab(model->GetIndexOfTab(tab));
+  model->RemoveSplit(split);
+  const int index = model->GetIndexOfTab(members.front()) + at;
+  model->delegate()->AddTabAt(GURL(url::kAboutBlankURL), index, /*foreground=*/true, group, /*pinned=*/false);
+  auto* pane = model->GetActiveTab();
+  if (!origin || !pane || std::ranges::contains(members, pane) || pane->IsPinned()) return;
+  BlankPaneMark::CreateForWebContents(pane->GetContents());
+  auto pane_ref = pane->GetWeakPtr();
+  members.insert(members.begin() + at, pane);
+  std::vector<int> indices;
+  for (auto* member : members) indices.push_back(model->GetIndexOfTab(member));
+  std::ranges::sort(indices);
+  if (!widths.empty()) SaveSplitWidths(browser, members, InsertPane(widths, at));
+  visual.set_split_ratio(0.5);
+  model->AddToNewSplit(indices, visual, split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+  if (!pane_ref || !origin) return;
+  model->ActivateTabAt(model->GetIndexOfTab(pane_ref.get()));
+  host->Open(Mode::kSplitPane, {.target = pane_ref, .blank_pane = pane_ref, .origin = origin});
+}
+
+// Shift+Enter: the page opens beside the active tab in Split View. Returns
+// false where no split can be made (a pin, an existing split).
+bool OpenInSplitView(BrowserWindowInterface* browser, const GURL& url) {
+  if (!IsNormalWindow(browser)) return false;
+  auto* model = browser->GetTabStripModel();
+  auto* active = model->GetActiveTab();
+  if (!active || active->IsPinned() || active->IsSplit() ||
+      !chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB))
+    return false;
+  auto origin = active->GetWeakPtr();
+  const int index = model->GetIndexOfTab(active);
+  model->delegate()->AddTabAt(url, index + 1, /*foreground=*/true,
+                              model->GetTabGroupForTab(index), /*pinned=*/false);
+  auto* pane = model->GetActiveTab();
+  if (!origin || !pane || pane == origin.get() || pane->IsPinned()) return true;
+  model->AddToNewSplit({model->GetIndexOfTab(origin.get())},
+                       split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kSideBySide),
+                       split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+  return true;
+}
+
+void ShowInBlankWindow(base::WeakPtr<BrowserWindowInterface> window, int attempt) {
+  if (!window || !IsNormalWindow(window.get())) return;
+  // A just-created window activates asynchronously on macOS; showing the bar
+  // first would let that activation dismiss it as "focus lost".
+  if (!window->GetWindow()->IsActive() && attempt < 10) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&ShowInBlankWindow, window, attempt + 1),
+        base::Milliseconds(50));
+    return;
+  }
+  auto* tab = window->GetTabStripModel()->GetActiveTab();
+  CommandBar::Targets targets;
+  // Enter navigates the window's untouched first tab instead of adding one.
+  if (tab && !tab->IsPinned() && IsNewTabLike(tab->GetContents()->GetLastCommittedURL()) &&
+      tab->GetContents()->GetController().GetEntryCount() <= 1)
+    targets.target = tab->GetWeakPtr();
+  if (auto* host = HostFor(window.get(), true))
+    host->Open(targets.target ? Mode::kBlankWindow : Mode::kNewTab, std::move(targets));
+}
+
+void OpenCommandBarForCommand(BrowserWindowInterface* browser, int command) {
+  auto* host = HostFor(browser, true);
+  if (!host) return;
+  CommandBar* open = host->bar();
+  switch (command) {
+    case kCommandBarCommand:
+      // Single instance; Cmd+T again closes it, as in Arc.
+      if (open && (open->mode() == Mode::kNewTab || open->mode() == Mode::kBlankWindow)) {
+        open->Close(false);
+        return;
+      }
+      host->Open(Mode::kNewTab, {});
+      return;
+    case kCommandBarCurrentURLCommand: {
+      // Closing first discards an untouched split pane, so the URL shown is
+      // the page that remains active.
+      if (open) open->Close(false);
+      auto* active = browser->GetTabStripModel()->GetActiveTab();
+      if (active) host->Open(Mode::kCurrentURL, {.target = active->GetWeakPtr()});
+      return;
+    }
+    case kSplitRightCommandBarCommand:
+      if (open && (open->mode() == Mode::kSplitPane || open->mode() == Mode::kNeighbourPane)) {
+        open->Close(false);
+        return;
+      }
+      OpenSplitPane(browser, /*left=*/false);
+      return;
+    case kBlankWindowCommand: {
+      if (open) open->Close(false);
+      // A new window of the Space: it starts with the Profile's pins.
+      RequestWindowPins(browser->GetProfile());
+      auto* window = chrome::OpenEmptyWindow(browser->GetProfile(),
+                                             /*should_trigger_session_restore=*/false);
+      if (window) ShowInBlankWindow(window->GetWeakPtr(), 0);
+      return;
+    }
+  }
+}
+
+// The Start Page's tab, if it still shows the Start Page as the active tab
+// of a normal window, with no navigation away under way (Enter in the bar).
+tabs::TabInterface* StartPageTab(base::WeakPtr<content::WebContents> contents) {
+  auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents.get()) : nullptr;
+  auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!browser || !IsNormalWindow(browser) || !tab->IsActivated()) return nullptr;
+  // The page's own address: the tab's (virtual) one reads chrome://newtab, as
+  // an extension's new tab page does too.
+  if (!IsStartPageURL(contents->GetPrimaryMainFrame()->GetLastCommittedURL())) return nullptr;
+  const auto* pending = contents->GetController().GetPendingEntry();
+  if (pending && !IsNewTabLike(pending->GetURL())) return nullptr;
+  return tab;
+}
+
+void OpenForStartPage(base::WeakPtr<content::WebContents> contents, std::u16string typed,
+                      bool pasted, int attempt) {
+  auto* tab = StartPageTab(contents);
+  if (!tab) return;
+  auto* browser = tab->GetBrowserWindowInterface();
+  auto* host = HostFor(browser, true);
+  if (!host) return;
+  if (auto* open = host->bar(); open && open->target() == tab) {
+    open->Type(typed, pasted);
+    return;
+  }
+  // A click that activates the window arrives before the window is active;
+  // a bar shown first would close again as "focus lost".
+  if (!browser->GetWindow()->IsActive()) {
+    if (attempt < 10) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&OpenForStartPage, contents, std::move(typed), pasted, attempt + 1),
+          base::Milliseconds(50));
+    }
+    return;
+  }
+  host->Open(Mode::kBlankWindow, {.target = tab->GetWeakPtr()}, std::move(typed), pasted);
+}
+
+void RunCommandBarWhenActive(base::WeakPtr<BrowserWindowInterface> window, int command,
+                             int attempt) {
+  if (!window || !IsNormalWindow(window.get())) return;
+  if (!window->GetWindow()->IsActive() && attempt < 10) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&RunCommandBarWhenActive, window, command, attempt + 1),
+        base::Milliseconds(50));
+    return;
+  }
+  if (CanRunCommandBarCommand(window.get(), command)) OpenCommandBarForCommand(window.get(), command);
+}
+
+}  // namespace
+
+bool IsCommandBarCommand(int command) {
+  return command == kCommandBarCommand || command == kCommandBarCurrentURLCommand ||
+         command == kSplitRightCommandBarCommand || command == kBlankWindowCommand;
+}
+
+bool IsCommandBarOpen(BrowserWindowInterface* browser) {
+  return IsNormalWindow(browser) && OpenBar(browser);
+}
+
+bool IsCrescentBlankPane(content::WebContents* contents) {
+  auto* mark = contents ? BlankPaneMark::FromWebContents(contents) : nullptr;
+  return mark && mark->valid();
+}
+
+void AddSplitOnLeft(BrowserWindowInterface* browser) {
+  if (IsNormalWindow(browser) && CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) OpenSplitPane(browser, /*left=*/true);
+}
+
+void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id) {
+  if (!IsNormalWindow(browser)) return;
+  const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);
+  if (!entry) return;
+  auto* host = HostFor(browser, true);
+  if (!host) return;
+  if (auto* open = host->bar()) open->Close(false);
+  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  const GURL page = CommandPageURL(active ? PageURL(active) : GURL());
+  if (entry->uses_query && CommandEntryOffered(*entry, page)) {
+    // The bar waits for the text, as when the alias is typed there.
+    const std::string& word = entry->aliases.empty() ? entry->title : entry->aliases.front();
+    host->Open(Mode::kNewTab, {}, base::UTF8ToUTF16(word) + u" ", /*pasted=*/true);
+    return;
+  }
+  const CommandEntryRun run = PlanCommandEntryRun(entry, /*runnable=*/true, {}, page);
+  if (run.kind != CommandEntryRun::Kind::kOpen) {
+    CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
+    return;
+  }
+  NavigateParams params(browser, run.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  // Over a Space's empty state the page opens there, as from the bar.
+  params.disposition = active && IsSpaceFiller(active) ? WindowOpenDisposition::kCurrentTab : WindowOpenDisposition::kNewForegroundTab;
+  ::Navigate(&params);
+}
+
+void OpenSplitPaneBeside(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool before) {
+  if (!IsNormalWindow(browser) || !tab) return;
+  auto* model = browser->GetTabStripModel();
+  const int index = model->GetIndexOfTab(tab);
+  if (index == TabStripModel::kNoTab) return;
+  const int pages = tab->IsSplit()
+                        ? static_cast<int>(model->GetSplitData(*tab->GetSplit())->ListTabs().size())
+                        : 1;
+  if (!PageCanTakeSplitNeighbour(tab->IsPinned(), pages, kMaxSplitPanes)) return;
+  model->ActivateTabAt(index);
+  if (tab->IsSplit()) OpenPaneInSplit(browser, tab, before);
+  else OpenSplitPane(browser, before);
+}
+
+bool CanRunCommandBarCommand(BrowserWindowInterface* browser, int command) {
+  if (!browser) return false;
+  const bool normal = IsNormalWindow(browser);
+  auto* active = normal ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
+  switch (command) {
+    case kCommandBarCommand:
+      // PWA, popup and devtools windows keep the old Cmd+T (new tab).
+      return normal || chrome::IsCommandEnabled(browser, IDC_NEW_TAB);
+    case kCommandBarCurrentURLCommand:
+      return normal ? active != nullptr : chrome::IsCommandEnabled(browser, IDC_FOCUS_LOCATION);
+    case kSplitRightCommandBarCommand:
+      return normal && active &&
+             (IsCommandBarOpen(browser) || active->IsSplit() || active->IsPinned() ||
+              chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB));
+    case kBlankWindowCommand:
+      return chrome::IsCommandEnabled(browser, IDC_NEW_WINDOW);
+  }
+  return false;
+}
+
+void OpenCommandBarForStartPage(content::WebContents* contents, const std::u16string& typed,
+                                bool pasted) {
+  if (contents) OpenForStartPage(contents->GetWeakPtr(), typed, pasted, 0);
+}
+
+void RunCommandBarCommand(BrowserWindowInterface* browser, int command) {
+  if (!CanRunCommandBarCommand(browser, command)) return;
+  if (!IsNormalWindow(browser)) {
+    // Old behaviour outside normal tabbed windows.
+    const int fallback = command == kCommandBarCommand ? IDC_NEW_TAB
+                         : command == kCommandBarCurrentURLCommand ? IDC_FOCUS_LOCATION
+                         : command == kBlankWindowCommand ? IDC_NEW_WINDOW
+                                                          : 0;
+    if (fallback && chrome::IsCommandEnabled(browser, fallback))
+      chrome::ExecuteCommand(browser, fallback);
+    return;
+  }
+  // A window being deminiaturized, switched to or created activates
+  // asynchronously; a bar shown first would be dismissed as "focus lost".
+  if (command != kBlankWindowCommand && !browser->GetWindow()->IsActive()) {
+    RunCommandBarWhenActive(browser->GetWeakPtr(), command, 0);
+    return;
+  }
+  OpenCommandBarForCommand(browser, command);
+}
+
+}  // namespace crescent

@@ -1,0 +1,112 @@
+[
+ {
+  "rule": "T1-1: the pages of a popup or an app window are not among the open pages",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a popup's, an app window's and any other window's pages are among them, and a page with no identity is not"
+ },
+ {
+  "rule": "T1-2: a Favorite is an open page",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Favorite and a page that shows nothing are not among the open pages"
+ },
+ {
+  "rule": "T1-3: a page that shows nothing is an open page",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Favorite and a page that shows nothing are not among the open pages"
+ },
+ {
+  "rule": "T1-4: the pages of Spaces include the popups'",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the pages of Spaces are the normal windows'"
+ },
+ {
+  "rule": "T2-1: the start of a move takes the confirmed pins for new pages",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the pins the Profile keeps, opened in the window the move uses, are the confirmed pins, not new pages"
+ },
+ {
+  "rule": "T2-2: the start of a move does not see a page that was not confirmed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL nothing opened: the move goes on, and one that has closed pages is fine"
+ },
+ {
+  "rule": "T2-3: the note does not say what a move does not carry",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL the note says nothing was deleted, and that pages that are not web pages are not carried"
+ },
+ {
+  "rule": "T3-1: any single empty Space is accepted after the moves",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a Space made meanwhile in place of it is something that stayed: it is not deleted unseen"
+ },
+ {
+  "rule": "T3-2: after every move an open page of a Space that is left is not something that stayed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL after every Space moved, an open page of a Space that is left (opened during the wait) is something that stayed"
+ },
+ {
+  "rule": "T3-3: a popup's page that is left is something that stayed",
+  "file": "profile_delete_policy.cc",
+  "caught": true,
+  "expected_caught": true,
+  "by": {
+   "profile_delete_smoke": "caught",
+   "phone_sync_delete_smoke": "passed"
+  },
+  "first": "profile_delete_smoke: FAIL a popup's page is in no Space: a move leaves it, and it is not something that stayed (a new one is an arrival, below)"
+ }
+]

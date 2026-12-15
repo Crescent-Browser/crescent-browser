@@ -1,0 +1,234 @@
+{
+  "pass": true,
+  "date": "2026-12-01T22:08:37.633Z",
+  "app": "Crescent Browser.app (the build tree's out/Crescent)",
+  "expectedRules": 14871,
+  "extensionVersion": "1.0.0",
+  "checks": [
+    "BASELINE_WITH_BLOCKING_OFF_EVERY_FIXTURE_HOST_IS_REACHED",
+    "RULES_REACH_A_NEW_PROFILE",
+    "BROWSER_MIRRORS_ITS_PREFERENCES_INTO_THE_EXTENSION",
+    "NO_RULE_WAS_REFUSED",
+    "A_PASS_OVER_RULES_IN_PLACE_CHANGES_NOTHING_AND_COSTS",
+    "ADS_AND_TRACKERS_ARE_STOPPED_BEFORE_THE_SERVER",
+    "COOKIE_BANNER_IS_HIDDEN",
+    "A_SELECTOR_FOR_ANOTHER_SITE_HIDES_NOTHING_HERE",
+    "A_SITE_SELECTOR_HIDES_ITS_BANNER_ON_THAT_SITE",
+    "A_SCROLL_LOCKED_PAGE_SCROLLS_AGAIN",
+    "A_DIALOG_THE_PAGE_OPENS_ITSELF_IS_NOT_UNLOCKED_WHILE_THE_BANNER_STAYS_HIDDEN",
+    "A_BANNER_THAT_ARRIVES_LATE_WITH_ITS_LOCK_IS_HIDDEN_AND_UNLOCKED",
+    "NO_NETWORK_AT_ALL_BUT_THE_FIXTURE_ON_START",
+    "SWITCHES_OFF_EVERYTHING_LOADS_AND_THE_BANNER_SHOWS",
+    "SWITCH_OFF_LEAVES_THE_SCROLL_LOCK_ALONE",
+    "ONE_SWITCH_ALONE_ADS_ONLY",
+    "ONE_SWITCH_ALONE_COOKIES_ONLY",
+    "A_SITE_IN_THE_PROFILE_LIST_REACHES_THE_EXTENSION",
+    "A_SITE_OFF_LOADS_EVERYTHING_AND_ONLY_THAT_HOST_(WWW_FOLDED_IN)",
+    "A_SITE_OFF_STAYS_OFF_AFTER_A_RESTART",
+    "ANOTHER_PROFILE_IS_UNAFFECTED",
+    "A_PERSONS_OWN_BLOCKER_KEEPS_ITS_330000_RULES_NEXT_TO_OURS",
+    "OURS_STILL_WORKS_WITH_THE_OTHER_AT_ITS_CEILING",
+    "A_LATER_START_COVERS_THE_FIRST_PAGE_BEFORE_ITS_FIRST_REQUEST",
+    "R1_BLOCKING_BACK_ON_FOR_A_SITE_RELOADS_THE_PAGE_AFTER_THE_EXCEPTION_IS_GONE_AND_THE_RELOAD_REACHES_NO_TRACKER",
+    "R1_AND_OFF_AGAIN_THE_PAGE_LOADS_EVERYTHING",
+    "CLEARING_HISTORY_OR_SITE_DATA_FOR_ALL_TIME_EMPTIES_THE_LIST_AND_A_DAY_OR_THE_CACHE_DOES_NOT",
+    "THE_BROWSER_NEVER_ASKED_FOR_A_HOST_OUTSIDE_THE_FIXTURE"
+  ],
+  "scenarios": {
+    "BASELINE_WITH_BLOCKING_OFF_EVERY_FIXTURE_HOST_IS_REACHED": {
+      "adHosts": [
+        "000491b06a.com",
+        "0017c6c37c.com",
+        "0019x.com",
+        "00427011ae.com",
+        "005ad66f1d.com",
+        "009f45b51c.com"
+      ],
+      "trackerHosts": [
+        "00px.net",
+        "1bliq.io",
+        "1epc8o1tg9zz.com",
+        "2cnt.net",
+        "2znp09oa.com",
+        "3gl.net"
+      ]
+    },
+    "RULES_REACH_A_NEW_PROFILE": {
+      "rules": 14871,
+      "msFromLaunch": 4364
+    },
+    "BROWSER_MIRRORS_ITS_PREFERENCES_INTO_THE_EXTENSION": {
+      "adsAndTrackers": true,
+      "cookieBanners": true,
+      "seq": 1,
+      "session": "8710b07e4e0f3f78",
+      "sitesOff": [],
+      "v": 1
+    },
+    "NO_RULE_WAS_REFUSED": {
+      "crescentBlockingApplied": {
+        "groups": {
+          "ads": {
+            "errors": 0,
+            "fingerprint": "3782:7153653:3267717556:3605329718",
+            "leftOut": 0,
+            "on": true
+          },
+          "cookie-banners": {
+            "errors": 0,
+            "fingerprint": "1795:360611910:2992734782:2621380799",
+            "leftOut": 0,
+            "on": true
+          },
+          "trackers": {
+            "errors": 0,
+            "fingerprint": "9294:972593865:4230026241:267269697",
+            "leftOut": 0,
+            "on": true
+          }
+        },
+        "sites": [],
+        "version": "r2:chromium-dnr-1:1:484523b7cd0781a2031330eca82fb859355e5bcdb95dc53df74595e1f6e1e2ba,c6f72e9a5a6d9b3ff51d89a13d25b2a4eea31454ef04504ec8923b80877ddab9,cf4c4c66c25836b1894c4ef3071ec1f69dd486cca94adef487d2b9c509114e19"
+      },
+      "crescentBlockingReport": {
+        "regexLeftOut": 0,
+        "repaired": 0,
+        "ruleErrors": 0
+      }
+    },
+    "A_PASS_OVER_RULES_IN_PLACE_CHANGES_NOTHING_AND_COSTS": {
+      "msPerFullPass": [
+        1440,
+        1194,
+        1262,
+        1280,
+        1241
+      ],
+      "msPerWakeCheck": [
+        3,
+        1,
+        1,
+        1,
+        1
+      ],
+      "report": {
+        "regexLeftOut": 0,
+        "repaired": 0,
+        "ruleErrors": 0
+      }
+    },
+    "ADS_AND_TRACKERS_ARE_STOPPED_BEFORE_THE_SERVER": {
+      "requestedByThePage": 24,
+      "reachedTheServer": 0
+    },
+    "COOKIE_BANNER_IS_HIDDEN": {
+      "generic": "aboutcookies"
+    },
+    "A_SELECTOR_FOR_ANOTHER_SITE_HIDES_NOTHING_HERE": {
+      "selector": "cookie",
+      "forSite": "2020da.com"
+    },
+    "A_SITE_SELECTOR_HIDES_ITS_BANNER_ON_THAT_SITE": {
+      "site": "2020da.com",
+      "selector": "cookie"
+    },
+    "A_SCROLL_LOCKED_PAGE_SCROLLS_AGAIN": {
+      "scrollY": 500,
+      "overflow": "auto",
+      "position": "static",
+      "height": 3000
+    },
+    "A_DIALOG_THE_PAGE_OPENS_ITSELF_IS_NOT_UNLOCKED_WHILE_THE_BANNER_STAYS_HIDDEN": {
+      "overflow": "hidden",
+      "inline": "hidden",
+      "priority": "",
+      "banner": "none",
+      "dialog": true
+    },
+    "A_BANNER_THAT_ARRIVES_LATE_WITH_ITS_LOCK_IS_HIDDEN_AND_UNLOCKED": {
+      "scrollY": 400,
+      "overflow": "auto",
+      "banner": "none"
+    },
+    "NO_NETWORK_AT_ALL_BUT_THE_FIXTURE_ON_START": [
+      "fixture.test",
+      "127.0.0.1",
+      "000491b06a.com",
+      "0017c6c37c.com",
+      "0019x.com",
+      "00427011ae.com",
+      "005ad66f1d.com",
+      "009f45b51c.com",
+      "00px.net",
+      "1bliq.io",
+      "1epc8o1tg9zz.com",
+      "2cnt.net",
+      "2znp09oa.com",
+      "3gl.net",
+      "control.fixture.test",
+      "2020da.com"
+    ],
+    "SWITCH_OFF_LEAVES_THE_SCROLL_LOCK_ALONE": {
+      "scrollY": 0,
+      "overflow": "hidden"
+    },
+    "ONE_SWITCH_ALONE_ADS_ONLY": {
+      "rules": 13076
+    },
+    "ONE_SWITCH_ALONE_COOKIES_ONLY": {
+      "rules": 1795
+    },
+    "A_SITE_IN_THE_PROFILE_LIST_REACHES_THE_EXTENSION": {
+      "adsAndTrackers": true,
+      "cookieBanners": true,
+      "seq": 1,
+      "session": "e3241a40e6821bcf",
+      "sitesOff": [
+        "fixture.test"
+      ],
+      "v": 1
+    },
+    "A_SITE_OFF_LOADS_EVERYTHING_AND_ONLY_THAT_HOST_(WWW_FOLDED_IN)": {
+      "off": [
+        "fixture.test",
+        "www.fixture.test"
+      ],
+      "stillBlocked": [
+        "sub.fixture.test",
+        "other.test"
+      ]
+    },
+    "ANOTHER_PROFILE_IS_UNAFFECTED": {
+      "profile": "Profile 2"
+    },
+    "A_PERSONS_OWN_BLOCKER_KEEPS_ITS_330000_RULES_NEXT_TO_OURS": {
+      "enabled": 33,
+      "refused": "The set of enabled rulesets exceeds the rule count limit.",
+      "free": 0,
+      "now": 33
+    },
+    "R1_BLOCKING_BACK_ON_FOR_A_SITE_RELOADS_THE_PAGE_AFTER_THE_EXCEPTION_IS_GONE_AND_THE_RELOAD_REACHES_NO_TRACKER": {
+      "msFromCommandToReload": 309,
+      "slowMs": 0,
+      "ack": {
+        "seq": 2,
+        "session": "2cbd5da59d02627e"
+      }
+    },
+    "CLEARING_HISTORY_OR_SITE_DATA_FOR_ALL_TIME_EMPTIES_THE_LIST_AND_A_DAY_OR_THE_CACHE_DOES_NOT": {
+      "history for the last day": [
+        "fixture.test"
+      ],
+      "cached files for all time": [
+        "fixture.test"
+      ],
+      "history for all time (origin mask 0)": [],
+      "cookies and site data for all time (origin mask 1)": []
+    },
+    "THE_BROWSER_NEVER_ASKED_FOR_A_HOST_OUTSIDE_THE_FIXTURE": {
+      "outside": [],
+      "lookupsTheResolverRefused": 205
+    }
+  },
+  "scope": "Headless macOS test copy, synthetic Profiles, a loopback fixture server; ad and tracker hosts are real names from the lists mapped to loopback. Not tested: a real ad server, video ads, the Settings page and the shield (see the live checks), a private window."
+}

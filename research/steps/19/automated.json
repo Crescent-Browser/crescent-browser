@@ -1,0 +1,13 @@
+{
+  "pass": true,
+  "date": "2026-11-11T03:39:52.462074+00:00",
+  "checks": [
+    {
+      "command": [
+        "workspace_registry_smoke"
+      ],
+      "exitCode": 0,
+      "output": "SIDEBAR_FOLDER_COLLAPSE_PERSISTENCE_PASS\nSIDEBAR_FOLDER_RENAME_IDENTITY_PASS\nSTALE_FOLDER_PARENT_REVALIDATION_PASS\nSIDEBAR_FOLDER_NESTING_GUARDS_PASS\nSIDEBAR_FOLDER_CREATE_AND_GUARDS_PASS\nSPACE_MOVE_VALIDATION_PASS\nRESTORED_SPACE_FOCUS_COMPATIBILITY_PASS\nWINDOW_SPACE_SELECTION_RESTORE_PASS\nSPACE_CLOSE_SURVIVOR_PASS\nSPACE_MEMBERSHIP_RESOLUTION_PASS\nSPACE_REGISTRY_CREATE_PASS\nPREF_SERVICE_CORRUPTION_GUARD_PASS\nSPACE_RENAME_IDENTITY_PASS\n[1111/113952.453836:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/113952.454946:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got string in store 4\n[1111/113952.454997:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/113952.455038:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.workspace_registry is dictionary but got list in store 4\n[1111/113952.455149:WARNING:components/prefs/pref_value_store.cc:259] Expected type for crescent.sidebar_folders is dictionary but got string in store 4\n"
+    }
+  ]
+}

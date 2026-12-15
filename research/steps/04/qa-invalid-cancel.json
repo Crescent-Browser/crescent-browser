@@ -1,0 +1,156 @@
+{
+  "executed": 7,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "element_count": 37,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002773"
+      ],
+      "pid": 95739,
+      "returned_element_count": 37,
+      "since": "s0000276a",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s00002774",
+      "timeout_ms": 1000,
+      "total_element_count": 37,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"Saved starting page - Pinned - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXPopUpButton \"View site information\" [actions=[press]]\n    - [4] AXTextField \"Address and search bar\" = \"127.0.0.1:56589/saved\" [actions=[press]]\n    - [5] AXButton \"Bookmark this tab\" [actions=[press]]\n    - [6] AXPopUpButton \"Extensions allowed on this site. Select to open menu\" [actions=[press]]\n    - [7] AXButton \"You\" [actions=[press]]\n    - [8] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [9] AXWebArea \"Saved starting page\"\n    - [10] AXStaticText = \"CRESCENT · SYNTHETIC QA\"\n    - [11] AXHeading \"Saved starting page\"\n    - [13] AXStaticText = \"Fixture extension active\"\n    - [14] AXLink \"Navigate away from saved page\" [actions=[press]]\n    - [16] AXLink \"Open a new page to pin\" [actions=[press]]\n    - [18] AXLink \"Return to original starting page\" [actions=[press]]\n    - [20] AXStaticText = \"Cmd+D pins/unpins. Cmd+W unloads a single pin. Click its sidebar item to reopen the saved URL.\"\n    - [21] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [22] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [23] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [24] AXRadioButton \"Saved starting page - Pinned\" [actions=[press]]\n    - [25] AXRadioButton \"Companion tab\" [actions=[press]]\n    - [26] AXButton \"New tab\" [actions=[press]]\n    - [27] AXSlider \"Vertical Tab Strip Resize Handle (Draggable)\" [actions=[decrement,increment]]\n  - [28] AXHeading \"Choose Pin Emoji\"\n  - [29] AXStaticText = \"Enter one emoji. Leave blank to use the site icon.\"\n  - [30] AXStaticText = \"Emoji\"\n  - [31] AXTextField \"Pinned tab emoji\" = \"🌙\" [actions=[press]]\n  - [32] AXButton \"Cancel\" [actions=[press]]\n  - [33] AXButton \"Save\" [actions=[press]]\n  - [34] AXButton [actions=[press]]\n  - [35] AXButton [actions=[press]]\n  - [36] AXSheet \"Choose Pin Emoji\" [actions=[raise]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 105 node(s) (4 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=105 (4 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_id": 26175,
+      "window_title": "Saved starting page"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "Right-clicked [24] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Saved starting page - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [44] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[44] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 2,
+      "message": "✅ Set AXValue on [31] AXTextField.",
+      "ok": true,
+      "target": {
+        "element": "[31] AXTextField \"Pinned tab emoji\" value=\"🌙\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Pinned tab emoji\" is shown, value \"A⃣\"",
+          "observed": "[31] AXTextField \"Pinned tab emoji\" value=\"A⃣\"",
+          "ok": true,
+          "waited_ms": 186
+        }
+      ],
+      "index": 3,
+      "message": "✅ Performed AXPress on [33] AXButton \"Save\".",
+      "ok": true,
+      "target": {
+        "element": "[33] AXButton \"Save\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 4,
+      "message": "✅ Performed AXPress on [32] AXButton \"Cancel\".",
+      "ok": true,
+      "target": {
+        "element": "[32] AXButton \"Cancel\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "index": 5,
+      "message": "Right-clicked [24] AXRadioButton \"Saved starting page - Pinned\" at element center (142, 123) (pixel right-click; element advertises no AXShowMenu).",
+      "ok": true,
+      "target": {
+        "element": "[24] AXRadioButton \"Saved starting page - Pinned\" value=\"1\" selected",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "right_click"
+    },
+    {
+      "expect": [
+        {
+          "check": "textfield \"Pinned tab emoji\" is shown, value \"🌙\"",
+          "observed": "[31] AXTextField \"Pinned tab emoji\" value=\"🌙\"",
+          "ok": true,
+          "waited_ms": 499
+        }
+      ],
+      "index": 6,
+      "message": "✅ Performed AXPress on [44] AXMenuItem \"Choose Pin Emoji…\".",
+      "ok": true,
+      "target": {
+        "element": "[44] AXMenuItem \"Choose Pin Emoji…\"",
+        "window": {
+          "app": null,
+          "pid": 95739,
+          "title": null,
+          "window_id": 26175
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 7
+}

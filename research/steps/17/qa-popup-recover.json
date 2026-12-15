@@ -1,0 +1,62 @@
+{
+  "calls": [
+    {
+      "call": 1,
+      "detail": "Found 2 window(s).",
+      "line": 1,
+      "ms": 8,
+      "ok": true,
+      "op": "list_windows"
+    }
+  ],
+  "console": [],
+  "console_truncated": false,
+  "driver_calls": 1,
+  "elapsed_ms": 19,
+  "max_calls": 100,
+  "ok": true,
+  "value": {
+    "windows": [
+      {
+        "app_name": "Crescent Browser",
+        "bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "current_space_id": 1,
+        "is_on_screen": true,
+        "layer": 0,
+        "on_current_space": true,
+        "pid": 1652,
+        "space_ids": [
+          1
+        ],
+        "title": "Companion tab",
+        "window_id": 27701,
+        "z_index": 80
+      },
+      {
+        "app_name": "Crescent Browser",
+        "bounds": {
+          "height": 1006,
+          "width": 1200,
+          "x": 22,
+          "y": 52
+        },
+        "current_space_id": 1,
+        "is_on_screen": true,
+        "layer": 0,
+        "on_current_space": true,
+        "pid": 1652,
+        "space_ids": [
+          1
+        ],
+        "title": "New saved page",
+        "window_id": 27698,
+        "z_index": 76
+      }
+    ]
+  }
+}

@@ -1,0 +1,838 @@
+{
+ "protocol": 2,
+ "description": "Sibling order keys (SPEC section 5). midpoint(a, b): a string strictly between a and b (b null = no upper bound; a may be empty), unbounded. keyBetween is midpoint limited to maxKey characters (POS_EXHAUSTED beyond). append/prepend/between/bisect are repeated applications; every key sorts strictly in sequence. exhaustion: how many repeated operations fit before POS_EXHAUSTED. spread(count): evenly spaced keys of one length for a reindex. pos: posBetween(before, after, suffix) with whole neighbour positions. exhausted: calls that must fail with POS_EXHAUSTED. reindex: reindexCommands gives the node.move ops for ALL siblings in order from ONE spread, cut into commands of at most maxOpsPerCommand (600 siblings -> 256 + 256 + 88, one increasing key sequence).",
+ "alphabet": "0123456789abcdefghijklmnopqrstuvwxyz",
+ "maxKey": 24,
+ "midpoint": [
+  {
+   "a": "",
+   "b": null,
+   "midpoint": "i"
+  },
+  {
+   "a": "",
+   "b": "i",
+   "midpoint": "9"
+  },
+  {
+   "a": "i",
+   "b": null,
+   "midpoint": "r"
+  },
+  {
+   "a": "a",
+   "b": "b",
+   "midpoint": "ai"
+  },
+  {
+   "a": "a",
+   "b": "a1",
+   "midpoint": "a0i"
+  },
+  {
+   "a": "a",
+   "b": "a2",
+   "midpoint": "a1"
+  },
+  {
+   "a": "a1",
+   "b": "a2",
+   "midpoint": "a1i"
+  },
+  {
+   "a": "az",
+   "b": "b",
+   "midpoint": "azi"
+  },
+  {
+   "a": "z",
+   "b": null,
+   "midpoint": "zi"
+  },
+  {
+   "a": "zz",
+   "b": null,
+   "midpoint": "zzi"
+  },
+  {
+   "a": "1",
+   "b": "2",
+   "midpoint": "1i"
+  },
+  {
+   "a": "1",
+   "b": "11",
+   "midpoint": "10i"
+  },
+  {
+   "a": "",
+   "b": "1",
+   "midpoint": "0i"
+  },
+  {
+   "a": "",
+   "b": "01",
+   "midpoint": "00i"
+  },
+  {
+   "a": "i",
+   "b": "j",
+   "midpoint": "ii"
+  },
+  {
+   "a": "iz",
+   "b": "j",
+   "midpoint": "izi"
+  },
+  {
+   "a": "y",
+   "b": "z",
+   "midpoint": "yi"
+  },
+  {
+   "a": "ab",
+   "b": "ac",
+   "midpoint": "abi"
+  },
+  {
+   "a": "abc",
+   "b": "abd",
+   "midpoint": "abci"
+  },
+  {
+   "a": "a",
+   "b": "a00001",
+   "midpoint": "a00000i"
+  }
+ ],
+ "append": {
+  "first": "i",
+  "keys": [
+   "i",
+   "r",
+   "w",
+   "y",
+   "z",
+   "zi",
+   "zr",
+   "zw",
+   "zy",
+   "zz",
+   "zzi",
+   "zzr",
+   "zzw",
+   "zzy",
+   "zzz",
+   "zzzi",
+   "zzzr",
+   "zzzw",
+   "zzzy",
+   "zzzz",
+   "zzzzi",
+   "zzzzr",
+   "zzzzw",
+   "zzzzy",
+   "zzzzz",
+   "zzzzzi",
+   "zzzzzr",
+   "zzzzzw",
+   "zzzzzy",
+   "zzzzzz",
+   "zzzzzzi",
+   "zzzzzzr",
+   "zzzzzzw",
+   "zzzzzzy",
+   "zzzzzzz",
+   "zzzzzzzi",
+   "zzzzzzzr",
+   "zzzzzzzw",
+   "zzzzzzzy",
+   "zzzzzzzz",
+   "zzzzzzzzi"
+  ]
+ },
+ "prepend": {
+  "start": "i",
+  "keys": [
+   "9",
+   "5",
+   "3",
+   "2",
+   "1",
+   "0i",
+   "09",
+   "05",
+   "03",
+   "02",
+   "01",
+   "00i"
+  ]
+ },
+ "between": {
+  "lo": "a",
+  "hi": "b",
+  "keys": [
+   "ai",
+   "ar",
+   "aw",
+   "ay",
+   "az",
+   "azi",
+   "azr",
+   "azw",
+   "azy",
+   "azz",
+   "azzi",
+   "azzr"
+  ]
+ },
+ "bisect": {
+  "a": "a",
+  "b": "a1",
+  "keys": [
+   "a0i",
+   "a09",
+   "a05",
+   "a03",
+   "a02",
+   "a01",
+   "a00i",
+   "a009",
+   "a005",
+   "a003"
+  ]
+ },
+ "exhaustion": {
+  "append": {
+   "count": 120,
+   "last": "zzzzzzzzzzzzzzzzzzzzzzzz"
+  },
+  "prepend": {
+   "count": 143,
+   "last": "000000000000000000000001"
+  },
+  "bisect": {
+   "count": 138,
+   "last": "a00000000000000000000001"
+  }
+ },
+ "spread": [
+  {
+   "count": 0,
+   "keys": []
+  },
+  {
+   "count": 1,
+   "keys": [
+    "i"
+   ]
+  },
+  {
+   "count": 2,
+   "keys": [
+    "c",
+    "o"
+   ]
+  },
+  {
+   "count": 3,
+   "keys": [
+    "9",
+    "i",
+    "r"
+   ]
+  },
+  {
+   "count": 9,
+   "keys": [
+    "3",
+    "6",
+    "9",
+    "c",
+    "f",
+    "i",
+    "l",
+    "o",
+    "r"
+   ]
+  },
+  {
+   "count": 10,
+   "keys": [
+    "39",
+    "6i",
+    "9r",
+    "d1",
+    "g9",
+    "ji",
+    "mr",
+    "q1",
+    "t9",
+    "wi"
+   ]
+  },
+  {
+   "count": 36,
+   "keys": [
+    "0z",
+    "1y",
+    "2x",
+    "3w",
+    "4v",
+    "5u",
+    "6t",
+    "7s",
+    "8r",
+    "9q",
+    "ap",
+    "bo",
+    "cn",
+    "dm",
+    "el",
+    "fk",
+    "gj",
+    "hi",
+    "ih",
+    "jg",
+    "kf",
+    "le",
+    "md",
+    "nc",
+    "ob",
+    "pa",
+    "q9",
+    "r8",
+    "s7",
+    "t6",
+    "u5",
+    "v4",
+    "w3",
+    "x2",
+    "y1",
+    "z1"
+   ]
+  },
+  {
+   "count": 100,
+   "keys": [
+    "0c",
+    "0o",
+    "11",
+    "1c",
+    "1o",
+    "21",
+    "2c",
+    "2o",
+    "31",
+    "3c",
+    "3o",
+    "41",
+    "4c",
+    "4o",
+    "51",
+    "5c",
+    "5o",
+    "61",
+    "6c",
+    "6o",
+    "71",
+    "7c",
+    "7o",
+    "81",
+    "8c",
+    "8o",
+    "91",
+    "9c",
+    "9o",
+    "a1",
+    "ac",
+    "ao",
+    "b1",
+    "bc",
+    "bo",
+    "c1",
+    "cc",
+    "co",
+    "d1",
+    "dc",
+    "do",
+    "e1",
+    "ec",
+    "eo",
+    "f1",
+    "fc",
+    "fo",
+    "g1",
+    "gc",
+    "go",
+    "h1",
+    "hc",
+    "ho",
+    "i1",
+    "ic",
+    "io",
+    "j1",
+    "jc",
+    "jo",
+    "k1",
+    "kc",
+    "ko",
+    "l1",
+    "lc",
+    "lo",
+    "m1",
+    "mc",
+    "mo",
+    "n1",
+    "nc",
+    "no",
+    "o1",
+    "oc",
+    "oo",
+    "p1",
+    "pc",
+    "po",
+    "q1",
+    "qc",
+    "qo",
+    "r1",
+    "rc",
+    "ro",
+    "s1",
+    "sc",
+    "so",
+    "t1",
+    "tc",
+    "to",
+    "u1",
+    "uc",
+    "uo",
+    "v1",
+    "vc",
+    "vo",
+    "w1",
+    "wc",
+    "wo",
+    "x1",
+    "xc"
+   ]
+  },
+  {
+   "count": 256,
+   "keys": [
+    "05",
+    "0a",
+    "0f",
+    "0k",
+    "0p",
+    "0u",
+    "0z",
+    "14",
+    "19",
+    "1e",
+    "1j",
+    "1o",
+    "1t",
+    "1y",
+    "23",
+    "28",
+    "2d",
+    "2i",
+    "2n",
+    "2s",
+    "2x",
+    "32",
+    "37",
+    "3c",
+    "3h",
+    "3m",
+    "3r",
+    "3w",
+    "41",
+    "46",
+    "4b",
+    "4g",
+    "4l",
+    "4q",
+    "4v",
+    "51",
+    "55",
+    "5a",
+    "5f",
+    "5k",
+    "5p",
+    "5u",
+    "5z",
+    "64",
+    "69",
+    "6e",
+    "6j",
+    "6o",
+    "6t",
+    "6y",
+    "73",
+    "78",
+    "7d",
+    "7i",
+    "7n",
+    "7s",
+    "7x",
+    "82",
+    "87",
+    "8c",
+    "8h",
+    "8m",
+    "8r",
+    "8w",
+    "91",
+    "96",
+    "9b",
+    "9g",
+    "9l",
+    "9q",
+    "9v",
+    "a1",
+    "a5",
+    "aa",
+    "af",
+    "ak",
+    "ap",
+    "au",
+    "az",
+    "b4",
+    "b9",
+    "be",
+    "bj",
+    "bo",
+    "bt",
+    "by",
+    "c3",
+    "c8",
+    "cd",
+    "ci",
+    "cn",
+    "cs",
+    "cx",
+    "d2",
+    "d7",
+    "dc",
+    "dh",
+    "dm",
+    "dr",
+    "dw",
+    "e1",
+    "e6",
+    "eb",
+    "eg",
+    "el",
+    "eq",
+    "ev",
+    "f1",
+    "f5",
+    "fa",
+    "ff",
+    "fk",
+    "fp",
+    "fu",
+    "fz",
+    "g4",
+    "g9",
+    "ge",
+    "gj",
+    "go",
+    "gt",
+    "gy",
+    "h3",
+    "h8",
+    "hd",
+    "hi",
+    "hn",
+    "hs",
+    "hx",
+    "i2",
+    "i7",
+    "ic",
+    "ih",
+    "im",
+    "ir",
+    "iw",
+    "j1",
+    "j6",
+    "jb",
+    "jg",
+    "jl",
+    "jq",
+    "jv",
+    "k1",
+    "k5",
+    "ka",
+    "kf",
+    "kk",
+    "kp",
+    "ku",
+    "kz",
+    "l4",
+    "l9",
+    "le",
+    "lj",
+    "lo",
+    "lt",
+    "ly",
+    "m3",
+    "m8",
+    "md",
+    "mi",
+    "mn",
+    "ms",
+    "mx",
+    "n2",
+    "n7",
+    "nc",
+    "nh",
+    "nm",
+    "nr",
+    "nw",
+    "o1",
+    "o6",
+    "ob",
+    "og",
+    "ol",
+    "oq",
+    "ov",
+    "p1",
+    "p5",
+    "pa",
+    "pf",
+    "pk",
+    "pp",
+    "pu",
+    "pz",
+    "q4",
+    "q9",
+    "qe",
+    "qj",
+    "qo",
+    "qt",
+    "qy",
+    "r3",
+    "r8",
+    "rd",
+    "ri",
+    "rn",
+    "rs",
+    "rx",
+    "s2",
+    "s7",
+    "sc",
+    "sh",
+    "sm",
+    "sr",
+    "sw",
+    "t1",
+    "t6",
+    "tb",
+    "tg",
+    "tl",
+    "tq",
+    "tv",
+    "u1",
+    "u5",
+    "ua",
+    "uf",
+    "uk",
+    "up",
+    "uu",
+    "uz",
+    "v4",
+    "v9",
+    "ve",
+    "vj",
+    "vo",
+    "vt",
+    "vy",
+    "w3",
+    "w8",
+    "wd",
+    "wi",
+    "wn",
+    "ws",
+    "wx",
+    "x2",
+    "x7",
+    "xc",
+    "xh",
+    "xm",
+    "xr",
+    "xw",
+    "y1",
+    "y6",
+    "yb",
+    "yg",
+    "yl",
+    "yq",
+    "yv",
+    "z1",
+    "z5",
+    "za",
+    "zf",
+    "zk"
+   ]
+  }
+ ],
+ "pos": [
+  {
+   "before": null,
+   "after": null,
+   "suffix": "abcd",
+   "pos": "i.abcd"
+  },
+  {
+   "before": "i.abcd",
+   "after": null,
+   "suffix": "wxyz",
+   "pos": "r.wxyz"
+  },
+  {
+   "before": null,
+   "after": "i.abcd",
+   "suffix": "1234",
+   "pos": "9.1234"
+  },
+  {
+   "before": "a.aaaa",
+   "after": "b.aaaa",
+   "suffix": "zzzz",
+   "pos": "ai.zzzz"
+  },
+  {
+   "before": "a",
+   "after": "a1.aaaa",
+   "suffix": "qqqq",
+   "pos": "a0i.qqqq"
+  },
+  {
+   "before": "a.zzzz",
+   "after": "ab",
+   "suffix": "abcd12",
+   "pos": "a6.abcd12"
+  }
+ ],
+ "exhausted": [
+  {
+   "name": "concurrent inserts chose the same key",
+   "before": "i.aaaa",
+   "after": "i.bbbb",
+   "suffix": "abcd",
+   "expect": "POS_EXHAUSTED"
+  },
+  {
+   "name": "same key, one without a suffix",
+   "before": "i",
+   "after": "i.bbbb",
+   "suffix": "abcd",
+   "expect": "POS_EXHAUSTED"
+  },
+  {
+   "name": "identical neighbouring positions (distinct siblings, same pos)",
+   "before": "i.abcd",
+   "after": "i.abcd",
+   "suffix": "wxyz",
+   "expect": "POS_EXHAUSTED"
+  },
+  {
+   "name": "identical neighbouring positions without a suffix",
+   "before": "k",
+   "after": "k",
+   "suffix": "wxyz",
+   "expect": "POS_EXHAUSTED"
+  },
+  {
+   "name": "no key of at most MAX_KEY characters fits",
+   "before": "zzzzzzzzzzzzzzzzzzzzzzzz",
+   "after": null,
+   "suffix": "abcd",
+   "expect": "POS_EXHAUSTED"
+  }
+ ],
+ "reindex": {
+  "ids": [
+   "n1",
+   "n2",
+   "n3",
+   "n4",
+   "n5"
+  ],
+  "parent": "home",
+  "commands": [
+   [
+    {
+     "op": "node.move",
+     "id": "n1",
+     "parent": "home",
+     "pos": "6"
+    },
+    {
+     "op": "node.move",
+     "id": "n2",
+     "parent": "home",
+     "pos": "c"
+    },
+    {
+     "op": "node.move",
+     "id": "n3",
+     "parent": "home",
+     "pos": "i"
+    },
+    {
+     "op": "node.move",
+     "id": "n4",
+     "parent": "home",
+     "pos": "o"
+    },
+    {
+     "op": "node.move",
+     "id": "n5",
+     "parent": "home",
+     "pos": "u"
+    }
+   ]
+  ],
+  "maxOpsPerCommand": 256,
+  "many": {
+   "count": 600,
+   "commandSizes": [
+    256,
+    256,
+    88
+   ],
+   "firstKeys": [
+    "025",
+    "04a",
+    "06f"
+   ],
+   "lastKeys": [
+    "zj2",
+    "zl7",
+    "znc"
+   ]
+  }
+ },
+ "invalid": [
+  {
+   "a": "b",
+   "b": "a"
+  },
+  {
+   "a": "a0",
+   "b": "b"
+  },
+  {
+   "a": "a",
+   "b": "b0"
+  },
+  {
+   "a": "a",
+   "b": "a"
+  }
+ ]
+}

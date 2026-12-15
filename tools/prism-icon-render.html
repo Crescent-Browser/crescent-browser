@@ -1,0 +1,232 @@
+<!doctype html>
+<!-- Crescent Prism icon renderer. Draws the approved mesh (design/prism-engine.js)
+     at its resting pose for every product asset. Driven by
+     tools/render-prism-icons.mjs over a loopback debugger; open it directly to
+     preview (append ?preview). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prism icon render</title>
+<style>
+  body{margin:0;background:#06070b;color:#cfd2dc;font:13px/1.4 -apple-system,system-ui,sans-serif}
+  #preview{display:flex;flex-wrap:wrap;gap:16px;padding:16px;align-items:flex-end}
+  #preview figure{margin:0;display:grid;gap:6px;justify-items:center}
+  #preview img{image-rendering:auto}
+  .light{background:#eef0f4;padding:8px}
+</style>
+</head>
+<body>
+<div id="preview"></div>
+<script src="../design/prism-engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  const P = window.CrescentPrism;
+  const VOID1 = '#0b0d14';
+
+  // renderStatic() sizes through getBoundingClientRect/devicePixelRatio. A
+  // proxy canvas pins that to exactly `size` device pixels.
+  function surface(size) {
+    const real = document.createElement('canvas');
+    real.width = real.height = size;
+    const ctx = real.getContext('2d');
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const proxy = {
+      width: size, height: size,
+      getBoundingClientRect: () => ({width: size / dpr, height: size / dpr}),
+      getContext: () => ctx,
+    };
+    return {real, ctx, proxy};
+  }
+
+  // macOS-like continuous corner: superellipse, n = 5 (as prism_mark.cc).
+  function squircle(ctx, x, y, w, h) {
+    const cx = x + w / 2, cy = y + h / 2, a = w / 2, b = h / 2, e = 2 / 5, steps = 256;
+    ctx.beginPath();
+    for (let i = 0; i < steps; i++) {
+      const t = 2 * Math.PI * i / steps, c = Math.cos(t), s = Math.sin(t);
+      const px = cx + a * Math.sign(c) * Math.pow(Math.abs(c), e);
+      const py = cy + b * Math.sign(s) * Math.pow(Math.abs(s), e);
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  // Mark rendered alone into a transparent square, then composited.
+  function markCanvas(size, mode, scale, edges) {
+    const {real, proxy} = surface(size);
+    P.renderStatic(proxy, mode, {scale, edges});
+    return real;
+  }
+
+  function plate(ctx, x, y, w, size, shadow) {
+    ctx.save();
+    if (shadow) {
+      ctx.shadowColor = 'rgba(0,0,0,.32)';
+      ctx.shadowBlur = size / 40;
+      ctx.shadowOffsetY = Math.max(1, size / 100);
+    }
+    squircle(ctx, x, y, w, w);
+    ctx.fillStyle = VOID1;
+    ctx.fill();
+    ctx.restore();
+    // Bevel: hard split on the anti-diagonal (no gradient).
+    const width = Math.max(1, size / 160);
+    for (const [color, tri] of [['rgba(255,255,255,.18)', [[0, 0], [size, 0], [0, size]]],
+                                ['rgba(0,0,0,.5)', [[size, 0], [size, size], [0, size]]]]) {
+      ctx.save();
+      squircle(ctx, x, y, w, w); ctx.clip();
+      ctx.beginPath(); ctx.moveTo(...tri[0]); ctx.lineTo(...tri[1]); ctx.lineTo(...tri[2]); ctx.closePath(); ctx.clip();
+      squircle(ctx, x, y, w, w);
+      ctx.lineWidth = width * 2; ctx.strokeStyle = color; ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  const kinds = {
+    // macOS app icon on the 1024 grid: 824 px plate with 100 px margins.
+    appicon(size, mode) {
+      const {real, ctx} = surface(size);
+      const inset = size * 100 / 1024, w = size - 2 * inset;
+      plate(ctx, inset, inset, w, size, size >= 64);
+      ctx.drawImage(markCanvas(Math.round(w), mode, 0.38, size >= 48), inset, inset, w, w);
+      return real;
+    },
+    // Full-bleed plated logo (product_logo_*, Linux icons).
+    tile(size, mode) {
+      const {real, ctx} = surface(size);
+      const inset = Math.max(0.5, size * 0.02), w = size - 2 * inset;
+      plate(ctx, inset, inset, w, size, false);
+      ctx.drawImage(markCanvas(Math.round(w), mode, 0.4, size >= 48), inset, inset, w, w);
+      return real;
+    },
+    // Favicon: mark on a dark rounded square (design fav16/fav32).
+    favicon(size, mode) {
+      const {real, ctx} = surface(size);
+      ctx.fillStyle = VOID1;
+      ctx.beginPath(); ctx.roundRect(0, 0, size, size, size * 0.2); ctx.fill();
+      ctx.drawImage(markCanvas(size, mode, 0.42, size >= 48), 0, 0);
+      return real;
+    },
+    // Transparent mark (document badge, tab favicon on Crescent pages).
+    mark(size, mode) { return markCanvas(size, mode, 0.42, size >= 48); },
+    // Icon Composer foreground: mark at the plate proportion of the canvas.
+    iconlayer(size, mode) { return markCanvas(size, mode, 0.38, true); },
+    // Monochrome template (status tray): white silhouette from the mark alpha.
+    template(size) {
+      const m = markCanvas(size * 4, 'mono', 0.44, false);
+      const {real, ctx} = surface(size);
+      ctx.drawImage(m, 0, 0, size, size);
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      return real;
+    },
+    // Logo + name (product_logo_name_22*): favicon tile and "Crescent".
+    wordmark(width, height, ink) {
+      const real = document.createElement('canvas');
+      real.width = width; real.height = height;
+      const ctx = real.getContext('2d');
+      ctx.drawImage(kinds.favicon(height, 'spectrum'), 0, 0);
+      ctx.fillStyle = ink;
+      ctx.font = `600 ${Math.round(height * 0.68)}px -apple-system, "SF Pro Text", system-ui, sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Crescent', height * 1.3, height * 0.54);
+      return real;
+    },
+  };
+
+  // Vector product logo: the plate plus every lit facet as a polygon.
+  function svg(mode, size = 256) {
+    const shapes = [];
+    let path = [];
+    const rec = {
+      fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, shadowColor: '', shadowBlur: 0,
+      setTransform() {}, clearRect() {}, fillRect() {}, save() {}, restore() {},
+      beginPath() { path = []; }, moveTo(x, y) { path = [[x, y]]; }, lineTo(x, y) { path.push([x, y]); },
+      closePath() {},
+      fill() { shapes.push({d: path.slice(), fill: this.fillStyle, stroke: null}); },
+      stroke() {
+        const last = shapes[shapes.length - 1];
+        if (last && last.stroke === null && this.strokeStyle === last.fill) { last.stroke = this.strokeStyle; last.width = this.lineWidth; }
+        else shapes.push({d: path.slice(), fill: 'none', stroke: this.strokeStyle, width: this.lineWidth});
+      },
+    };
+    const inset = size * 0.02, w = size - 2 * inset;
+    P.renderStatic({width: w, height: w, getBoundingClientRect: () => ({width: w, height: w}), getContext: () => rec},
+                   mode, {scale: 0.4, edges: true});
+    const f = n => (Math.round(n * 100) / 100).toString();
+    const pts = [];
+    const cx = size / 2, a = w / 2, e = 2 / 5;
+    for (let i = 0; i < 128; i++) {
+      const t = 2 * Math.PI * i / 128, c = Math.cos(t), s = Math.sin(t);
+      pts.push(`${f(cx + a * Math.sign(c) * Math.pow(Math.abs(c), e))} ${f(cx + a * Math.sign(s) * Math.pow(Math.abs(s), e))}`);
+    }
+    const body = shapes.map(s => {
+      const d = 'M' + s.d.map(p => `${f(p[0] + inset)} ${f(p[1] + inset)}`).join('L') + 'Z';
+      const stroke = s.stroke ? ` stroke="${s.stroke}" stroke-width="${f(s.width)}" stroke-linejoin="round"` : '';
+      return `<path d="${d}" fill="${s.fill}"${stroke}/>`;
+    }).join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><path d="M${pts.join('L')}Z" fill="${VOID1}"/>${body}</svg>`;
+  }
+
+  function xpm(size, mode) {
+    const canvas = kinds.tile(size, mode);
+    const data = canvas.getContext('2d').getImageData(0, 0, size, size).data;
+    const alphabet = '.#+@$%&*=-;>,\')!~{]^/(_:<[}|1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const colors = new Map();
+    const rows = [];
+    for (let y = 0; y < size; y++) {
+      let row = '';
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4;
+        let key = 'None';
+        if (data[i + 3] >= 128) key = '#' + [data[i], data[i + 1], data[i + 2]].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+        if (!colors.has(key)) {
+          const n = colors.size;
+          colors.set(key, key === 'None' ? '  ' : alphabet[n % alphabet.length] + alphabet[Math.floor(n / alphabet.length) % alphabet.length]);
+        }
+        row += colors.get(key);
+      }
+      rows.push(row);
+    }
+    const lines = [`"${size} ${size} ${colors.size} 2",`];
+    for (const [key, code] of colors) lines.push(`"${code}\tc ${key}",`);
+    rows.forEach((r, i) => lines.push(`"${r}"${i === rows.length - 1 ? '' : ','}`));
+    return `/* XPM */\nstatic char * crescent_prism_${size}_xpm[] = {\n${lines.join('\n')}};\n`;
+  }
+
+  window.renderAsset = spec => {
+    if (spec.kind === 'svg') return svg(spec.mode || 'spectrum', spec.size || 256);
+    if (spec.kind === 'xpm') return xpm(spec.size, spec.mode || 'spectrum');
+    const canvas = spec.kind === 'wordmark' ? kinds.wordmark(spec.width, spec.height, spec.ink)
+                                            : kinds[spec.kind](spec.size, spec.mode || 'spectrum');
+    return canvas.toDataURL('image/png');
+  };
+  window.ready = true;
+
+  if (location.search.includes('preview')) {
+    const out = document.getElementById('preview');
+    const add = (label, src, cls, size) => {
+      const fig = document.createElement('figure');
+      const img = document.createElement('img');
+      img.src = src; img.width = img.height = size; if (cls) img.className = cls;
+      const cap = document.createElement('figcaption'); cap.textContent = label;
+      fig.append(img, cap); out.append(fig);
+    };
+    for (const mode of ['spectrum', 'mono']) {
+      add(`App icon · ${mode}`, window.renderAsset({kind: 'appicon', size: 512, mode}), '', 256);
+      add(`Tile 128 · ${mode}`, window.renderAsset({kind: 'tile', size: 256, mode}), '', 128);
+      add(`Favicon 32 · ${mode}`, window.renderAsset({kind: 'favicon', size: 64, mode}), '', 32);
+      add(`Favicon 16 · ${mode}`, window.renderAsset({kind: 'favicon', size: 32, mode}), '', 16);
+      add(`Mark on light · ${mode}`, window.renderAsset({kind: 'mark', size: 192, mode}), 'light', 96);
+    }
+    add('Tray template 22', window.renderAsset({kind: 'template', size: 44}), '', 22);
+    const word = document.createElement('img');
+    word.src = window.renderAsset({kind: 'wordmark', width: 194, height: 44, ink: '#f4f3ef'});
+    out.append(word);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "capture_id": "capture_d8dcd493c8df4e04bf2d720e194be2ef_000000000000130f",
+      "element_count": 40,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s00002897"
+      ],
+      "pid": 50395,
+      "returned_element_count": 40,
+      "screenshot_file_path": "<repo>/research/steps/08/qa-nopins.png",
+      "screenshot_frame_valid": true,
+      "screenshot_height": 1006,
+      "screenshot_mime_type": "image/png",
+      "screenshot_scale": 1.0,
+      "screenshot_width": 1200,
+      "since": "s00002894",
+      "since_status": "too_much_changed",
+      "snapshot_id": "s00002898",
+      "timeout_ms": 1000,
+      "total_element_count": 40,
+      "tree_format": "markdown",
+      "tree_markdown": "- [0] AXWindow \"New Tab - Crescent\" [actions=[raise]]\n    - [1] AXToolbar\n      - AXButton \"Back\"\n      - AXButton \"Forward\"\n      - [2] AXButton \"Reload\" [help=\"Reload this page\" actions=[press]]\n    - [3] AXButton \"Toggle Sidebar\" [actions=[press]]\n    - [4] AXButton \"Clear Today\" [actions=[press]]\n    - [5] AXImage \"Search icon\" [actions=[press]]\n    - [6] AXTextField \"Address and search bar\" = \"Ask Google or type a URL\" [actions=[press]]\n    - [7] AXPopUpButton \"Extensions not allowed on this site. Select to open menu\" [actions=[press]]\n    - [8] AXButton \"You\" [actions=[press]]\n    - [9] AXPopUpButton \"Chromium\" [actions=[press]]\n  - [10] AXWebArea \"New Tab\"\n    - [11] AXWebArea\n      - [12] AXLink \"Gmail\" [actions=[press]]\n      - [14] AXLink \"Search for Images\" [actions=[press]]\n      - [16] AXButton \"Google apps\" [actions=[press]]\n    - [17] AXButton \"Enhance your search with tabs, files, or an AI tool\" [help=\"Enhance your search with tabs, files, or an AI tool\" actions=[press]]\n    - [18] AXTextArea = \"Ask Google\" [actions=[press]]\n    - [19] AXButton \"Search by voice\" [actions=[press]]\n    - [20] AXButton \"Search by image\" [actions=[press]]\n    - [21] AXButton \"Ask AI Mode in Google Search\" [help=\"Ask AI Mode in Google Search\" actions=[press]]\n    - [22] AXButton \"Do more with AI Mode\" [help=\"Do more with AI Mode Create, summarize, plan\" actions=[press]]\n    - [23] AXButton \"Create images\" [help=\"Create images Reimagine, illustrate, edit\" actions=[press]]\n    - [24] AXLink \"Saved starting page\" [actions=[press]]\n    - [25] AXButton \"More actions for Saved starting page shortcut\" [actions=[press]]\n    - [26] AXStaticText = \"Saved starting page\"\n    - [27] AXLink \"Web Store\" [actions=[press]]\n    - [28] AXButton \"More actions for Web Store shortcut\" [actions=[press]]\n    - [29] AXStaticText = \"Web Store\"\n    - [30] AXButton \"Add shortcut\" [actions=[press]]\n    - [31] AXCheckBox \"Customize Chromium\" [help=\"Customize this page\" actions=[press]]\n      - [32] AXImage\n    - [34] AXImage\n    - [35] AXButton \"Collapse Tabs (⇧⌘L)\" [actions=[press]]\n    - [36] AXPopUpButton \"Tab groups\" [actions=[press]]\n    - [37] AXPopUpButton \"Tab search\" [actions=[press]]\n    - [38] AXRadioButton \"New Tab\" [actions=[press]]\n      - [39] AXButton \"Close\" [actions=[press]]\n\n⚠️ PARTIAL TREE: the max_elements node budget ran out after 125 node(s) (12 discovered but not visited). Every element listed is real; elements after the cut are missing. If the element you need is absent, retry with a larger max_elements or narrow with query / max_depth.",
+      "truncated": true,
+      "truncation_hint": "Tree truncated at max_elements=125 (12 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+      "truncation_reason": "node_budget",
+      "window_bounds": {
+        "height": 1006.0,
+        "width": 1200.0,
+        "x": 22.0,
+        "y": 52.0
+      },
+      "window_id": 26511,
+      "window_title": "New Tab"
+    },
+    "summary": "full read (no usable earlier read of this window to diff against)",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Performed AXPress on [15] AXButton \"Allow close\".",
+      "ok": true,
+      "target": {
+        "element": "[15] AXButton \"Allow close\"",
+        "window": {
+          "app": null,
+          "pid": 50395,
+          "title": null,
+          "window_id": 26511
+        }
+      },
+      "tool": "click"
+    },
+    {
+      "expect": [
+        {
+          "check": "radio \"New Tab\" is shown",
+          "observed": "[38] AXRadioButton \"New Tab\" value=\"1\" selected",
+          "ok": true,
+          "waited_ms": 155
+        }
+      ],
+      "index": 1,
+      "message": "✅ Performed AXPress on [4] AXButton \"Clear Today\".",
+      "ok": true,
+      "target": {
+        "element": "[4] AXButton \"Clear Today\"",
+        "window": {
+          "app": null,
+          "pid": 50395,
+          "title": null,
+          "window_id": 26511
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

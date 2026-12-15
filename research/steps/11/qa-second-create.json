@@ -1,0 +1,67 @@
+{
+  "executed": 2,
+  "failed_step": null,
+  "observation": {
+    "ok": true,
+    "state": {
+      "app_name": "Crescent Browser",
+      "diff_counts": {
+        "added": 10,
+        "changed": 1,
+        "removed": 13
+      },
+      "element_count": 46,
+      "elements_complete": false,
+      "invalidated_snapshot_ids": [
+        "s000028c6"
+      ],
+      "pid": 73787,
+      "returned_element_count": 46,
+      "since": "s000028c5",
+      "since_status": "diff",
+      "snapshot_id": "s000028c7",
+      "timeout_ms": 1000,
+      "total_element_count": 46,
+      "tree_diff": "since s000028c5: 10 added, 1 changed, 13 removed. Use element_tokens s000028c7:N for + and ~ rows and unchanged rows; - ids are from s000028c5.\n+ [31] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n+ [37] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n+ [38] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n+ [39] AXMenuBarItem \"History\" [actions=[cancel,press,pick]]\n+ [40] AXMenuBarItem \"Bookmarks\" [actions=[cancel,press,pick]]\n+ [41] AXMenuBarItem \"Profiles\" [actions=[cancel,press,pick]]\n+ [42] AXMenuBarItem \"Tab\" [actions=[cancel,press,pick]]\n+ [43] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n+ [44] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n+ [45] AXMenuBarItem [help=\"Search with Chromium\" actions=[press]]\n~ [36] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n- [30] AXHeading \"Create Space\"\n- [31] AXStaticText = \"Spaces in this Profile: Home\"\n- [32] AXStaticText = \"Name\"\n- [33] AXTextField \"Space name\" = \"Personal QA\" [actions=[press]]\n- [34] AXButton \"Cancel\" [actions=[press]]\n- [35] AXButton \"Create\" [actions=[press]]\n- [38] AXSheet \"Create Space\" [actions=[raise]]\n- [39] AXHeading \"Create Space\"\n- [40] AXStaticText = \"Spaces in this Profile: Home\"\n- [41] AXStaticText = \"Name\"\n- [42] AXTextField \"Space name\" = \"Personal QA\" [actions=[press]]\n- [43] AXButton \"Cancel\" [actions=[press]]\n- [44] AXButton \"Create\" [actions=[press]]\nreindexed: [36-36] -> [30-30]\nreindexed: [37-37] -> [32-32]\nreindexed: [45-47] -> [33-35]",
+      "tree_format": "markdown",
+      "truncated": false,
+      "window_id": 26615,
+      "window_title": "Saved starting page"
+    },
+    "summary": "changed since s000028c5: 10 added, 1 changed, 13 removed",
+    "tool": "get_window_state"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "index": 0,
+      "message": "✅ Set AXValue on [19] AXTextField.",
+      "ok": true,
+      "target": {
+        "window": {
+          "app": null,
+          "pid": 73787,
+          "title": null,
+          "window_id": 26615
+        }
+      },
+      "tool": "set_value"
+    },
+    {
+      "index": 1,
+      "message": "✅ Performed AXPress on [35] AXButton \"Create\".",
+      "ok": true,
+      "target": {
+        "element": "[35] AXButton \"Create\"",
+        "window": {
+          "app": null,
+          "pid": 73787,
+          "title": null,
+          "window_id": 26615
+        }
+      },
+      "tool": "click"
+    }
+  ],
+  "total": 2
+}

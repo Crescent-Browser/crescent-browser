@@ -1,0 +1,7 @@
+{
+  "code": "invalid_batch",
+  "detail": "`invoke_menu` cannot run in a batch; allowed tools: click, double_click, right_click, set_value, type_text, press_key, hotkey, scroll, drag, move_cursor",
+  "executed": 0,
+  "failed_step": 0,
+  "ok": false
+}

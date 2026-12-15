@@ -1,0 +1,214 @@
+name: Chromium release build (stages)
+# The build chain behind release-macos.yml, release-windows.yml and release-linux.yml. A job on a GitHub-hosted runner
+# stops after six hours, and an official Chromium build takes longer than that on most runner sizes, so the build runs as
+# up to 8 stage jobs in a row (tools/release/ci_build.py explains how a stage resumes the previous one). A stage that
+# finishes the build uploads the product as the artifact chromium-build-<platform>; the stages after it are skipped. If the
+# last stage is reached and still not done, it fails: use larger runners (RELEASE_RUNNER_* variables) or add a stage.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: macos, windows or linux
+        type: string
+        required: true
+      runner:
+        description: The runner label every stage runs on
+        type: string
+        required: true
+      commit:
+        description: The commit to build
+        type: string
+        required: true
+      release:
+        description: A release build (the production identity) rather than a test build
+        type: boolean
+        default: false
+      version:
+        description: The release version, MAJOR.MINOR.PATCH (release builds)
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  stage-1:
+    name: Stage 1
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '1'
+          previous: ''
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-2:
+    name: Stage 2
+    needs: stage-1
+    if: needs.stage-1.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '2'
+          previous: '1'
+          xcode: ${{ needs.stage-1.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-3:
+    name: Stage 3
+    needs: stage-2
+    if: needs.stage-2.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '3'
+          previous: '2'
+          xcode: ${{ needs.stage-2.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-4:
+    name: Stage 4
+    needs: stage-3
+    if: needs.stage-3.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '4'
+          previous: '3'
+          xcode: ${{ needs.stage-3.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-5:
+    name: Stage 5
+    needs: stage-4
+    if: needs.stage-4.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '5'
+          previous: '4'
+          xcode: ${{ needs.stage-4.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-6:
+    name: Stage 6
+    needs: stage-5
+    if: needs.stage-5.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '6'
+          previous: '5'
+          xcode: ${{ needs.stage-5.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-7:
+    name: Stage 7
+    needs: stage-6
+    if: needs.stage-6.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '7'
+          previous: '6'
+          xcode: ${{ needs.stage-6.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+  stage-8:
+    name: Stage 8
+    needs: stage-7
+    if: needs.stage-7.outputs.done == 'false'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    outputs:
+      done: ${{ steps.stage.outputs.done }}
+      xcode: ${{ steps.stage.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          platform: ${{ inputs.platform }}
+          stage: '8'
+          previous: '7'
+          xcode: ${{ needs.stage-7.outputs.xcode }}
+          release: ${{ inputs.release }}
+          version: ${{ inputs.version }}
+          last: 'true'

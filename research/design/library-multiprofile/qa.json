@@ -1,0 +1,162 @@
+{
+  "schema": "crescent-library-multiprofile-qa/v1",
+  "date": "2026-11-13",
+  "status": "Selected implemented Library features pass across three synthetic local Profiles; account/Hub and long-idle soak are outside these passing gates",
+  "build": "QA57",
+  "package": "build/qa-library57/Crescent Browser.receipt.json",
+  "buildManifestSha256": "9c271a88d2831b1381dddc185e0116294ece4fbfa1838776f928e385736fd2b4",
+  "profiles": {
+    "A": "Library QA",
+    "B": "Library QA Peer",
+    "C": "Library QA C Final; created through native UI"
+  },
+  "scope": "One disposable user-data root, three local Profiles, synthetic loopback pages/files only. No personal browser data or credentials used.",
+  "checks": [
+    {
+      "case": "Profile creation",
+      "pass": true,
+      "evidence": "Created Profile C through Settings > Profiles > Add Profile; named it in the native customization sheet."
+    },
+    {
+      "case": "Archive isolation",
+      "pass": true,
+      "evidence": "A/B/C unique recovery entries stay in their owning Profile; no foreign Profile entries in the final native sweep."
+    },
+    {
+      "case": "Archive recovery",
+      "pass": true,
+      "evidence": "Closed and restored A/B/C recovery pages. Restoring A from Home switches to its original Design Space."
+    },
+    {
+      "case": "Search",
+      "pass": true,
+      "evidence": "Real keyboard input: title, case-insensitive URL query and unmatched text return the expected entries or empty state."
+    },
+    {
+      "case": "Space filter",
+      "pass": true,
+      "evidence": "Home excludes A’s Design recovery entry; Design includes it."
+    },
+    {
+      "case": "Reason filter",
+      "pass": true,
+      "evidence": "Auto-Closed excludes manually closed fixtures; existing policy/search regressions pass."
+    },
+    {
+      "case": "Download isolation",
+      "pass": true,
+      "evidence": "A/B/C histories remain separate; cancelled C item is absent from all Library views after clearing."
+    },
+    {
+      "case": "Open file",
+      "pass": true,
+      "evidence": "A’s file opened in TextEdit; native text equals the exact synthetic A content."
+    },
+    {
+      "case": "Reveal file",
+      "pass": true,
+      "evidence": "Finder showed Profile A Notes.txt selected with its exact content in the preview (the screenshot is withheld from publication: it showed the local account name)."
+    },
+    {
+      "case": "History removal",
+      "pass": true,
+      "evidence": "Removing B history preserves its file; its history stays absent after restart."
+    },
+    {
+      "case": "Delete file",
+      "pass": true,
+      "evidence": "Cancel keeps C’s file; confirmed Delete File removes it, leaving a Removed row. A and B files survive."
+    },
+    {
+      "case": "Cancel active download",
+      "pass": true,
+      "evidence": "QA56 and QA57: native accessibility Cancel succeeds during progress; row, partial file and persisted history clear."
+    },
+    {
+      "case": "Media",
+      "pass": true,
+      "evidence": "Two A image tiles; B/C have no A image rows. Final native script asserts the counts."
+    },
+    {
+      "case": "Spaces navigation",
+      "pass": true,
+      "evidence": "Cards list folders/pins; clicking a collapsed folder expands it. Clicking A’s pin from B’s card activates A’s existing pinned page."
+    },
+    {
+      "case": "Live Profile refresh",
+      "pass": true,
+      "evidence": "Rename C updates A’s already-open Spaces card immediately."
+    },
+    {
+      "case": "Live Space refresh",
+      "pass": true,
+      "evidence": "Creating C Focus in C adds its card to A without navigating away."
+    },
+    {
+      "case": "Profile close/reopen",
+      "pass": true,
+      "evidence": "Native close of C removes its cards from B; A’s footer changes to the unloaded Profile entry. Clicking it reopens C with its name/icon/Spaces preserved."
+    },
+    {
+      "case": "Profile icons",
+      "pass": true,
+      "evidence": "C’s rainbow icon persists through normal restart and appears in other Profiles’ footer labels."
+    },
+    {
+      "case": "Cookie/storage isolation",
+      "pass": true,
+      "evidence": "Same loopback origin has distinct A/B/C markers and cookies; C local storage survives Profile close/reopen. Session-cookie persistence is not asserted."
+    },
+    {
+      "case": "Deferred editors",
+      "pass": true,
+      "evidence": "Final automated CUA sweep confirms Easels and Boosts remain disabled."
+    },
+    {
+      "case": "Shutdown",
+      "pass": true,
+      "evidence": "QA57 normal exit: code 0, signal null, empty crashMarkers."
+    }
+  ],
+  "automated": {
+    "nativeMatrix": "native-regression-result.json; 54 CUA calls, three Profiles, explicit isolation/count/disabled-state assertions",
+    "policy": "workspace-registry-smoke.log; LIBRARY_FOLDER_REVEAL_AND_PROFILE_GUARDS_PASS and existing archive/registry protections",
+    "storage": "storage-isolation.json; THREE_PROFILE_COOKIE_AND_STORAGE_ISOLATION_PASS",
+    "persistedFiles": "persisted-downloads.json; PROFILE_SCOPED_HISTORY_REMOVAL_AND_FILE_DELETE_PASS",
+    "finalPersistence": "FINAL_CANCEL_NAME_ICON_AND_SPACE_PERSISTENCE_PASS",
+    "compile": "Full chrome build passed; GN header dependency check OK; strict ad-hoc signature verification passed"
+  },
+  "fixedFindings": [
+    "Observe metadata, loaded Profile preferences and browser lifetime changes across Profiles, with teardown-safe observer removal.",
+    "Use the canonical Profile display name in cards and rename dialogs.",
+    "Locate custom Library controls by view type; numeric command IDs could mask the actual view. Reset coalesced refresh state before each callback.",
+    "Reveal selected folders and their ancestor chain, preserving unrelated collapse states and revalidating Profile/Space ownership.",
+    "Update progress text without replacing the accessible download row or Cancel control. Preserve the filename as its accessible name.",
+    "Give the file-deletion error dialog the required native modality; error branch was code-inspected, not fault-injected live."
+  ],
+  "limits": [
+    "Crescent Account/Hub sign-in and cross-device account sync are not implemented; these tests cover local Profiles in one installation.",
+    "No real 12-hour idle auto-archive soak, new split/group/beforeunload stress, full 1000-entry scale or Windows/Linux native run in this pass. Existing automated archive/split integrity guards remain.",
+    "Easel/Boost editors remain disabled. Video frame thumbnails, card reordering, unopened-Profile card enumeration and complete Arc visual parity remain unfinished.",
+    "CUA foreground shortcuts sometimes targeted another open browser window; recovery/close tests used exact-window native accessibility controls instead. Finder selection was verified visually because its AX walk timed out."
+  ],
+  "artifacts": [
+    "native-regression.js",
+    "native-regression-result.json",
+    "storage-isolation.json",
+    "persisted-downloads.json",
+    "workspace-registry-smoke.log",
+    "cross-profile-live-refresh.png",
+    "cancel-cleared.png"
+  ],
+  "preview": {
+    "app": "<home>/Applications/Crescent QA/Crescent Browser.app",
+    "build": "QA57",
+    "scope": "Three task-created local Profiles; synthetic loopback servers remain available for preview."
+  },
+  "followupCrash": {
+    "evidence": "../../chromium/quarantine-shutdown/qa.json",
+    "reportedProcess": "Earlier QA53 PID 94069; quarantine callback-drop crash during shutdown",
+    "resolution": "Reproduced and fixed in QA58. Earlier selected QA57 clean exits were real but did not rule out this race."
+  }
+}

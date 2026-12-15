@@ -1,0 +1,1159 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent Browser's commands and their default keyboard shortcuts.
+#
+# This file is generated from Crescent's command registry and is read-only: every update replaces it, and editing it changes nothing. Your own shortcuts
+# go in keybindings.toml in your config folder (~/.config/crescent/keybindings.toml; on Windows %APPDATA%\Crescent\config\keybindings.toml), which
+# Crescent reads again whenever you save it. A line names a key and one of the ids below:
+#
+#   [all]                       # or [macos], [linux], [windows]
+#   "Mod+Alt+9" = "page.find"   # one more key for the command: the keys listed here stay
+#   "Mod+Shift+J" = ""          # this key does nothing
+#
+# Keys are written as below. Settings > Shortcuts writes your changes into this computer's section of keybindings.toml ([macos], [linux] or
+# [windows]): that file is the one place your shortcuts are kept.
+#
+# id           the command's name. Ids stay the same from one version to the next.
+# description  what it does.
+# group        commands that belong together. Group names stay the same too.
+# priority     who gets the key first when a website uses it too: "browser", "both" (the website, then a second press runs Crescent's command) or
+#              "website".
+# macos, linux, windows
+#              the default keys, the one menus show first. [] means no key on that system today. Mod is Cmd on macOS and Ctrl elsewhere.
+#              Number-pad keys and media keys that do the same are not listed. In right-to-left languages the macOS menu keys for Back and Forward swap.
+#
+# Crescent runs on macOS today: the Linux and Windows keys are what those versions have so far.
+
+[[command]]
+id = "command_bar.open"
+description = "Open Command Bar"
+group = "command_bar"
+priority = "browser"
+macos = ["Mod+T"]
+linux = ["Mod+T"]
+windows = ["Mod+T"]
+
+[[command]]
+id = "command_bar.open_current_url"
+description = "Open Command Bar with Current URL"
+group = "command_bar"
+priority = "browser"
+macos = ["Mod+L"]
+linux = ["Mod+L"]
+windows = ["Mod+L"]
+
+[[command]]
+id = "tab.new"
+description = "New Tab (opens the Command Bar)"
+group = "tabs"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "tab.archive"
+description = "Archive Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Mod+W"]
+linux = ["Mod+W", "Mod+F4"]
+windows = ["Mod+W", "Mod+F4"]
+
+[[command]]
+id = "tab.reopen_closed"
+description = "Reopen Closed Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Mod+Shift+T"]
+linux = ["Mod+Shift+T"]
+windows = ["Mod+Shift+T"]
+
+[[command]]
+id = "tab.toggle_pin"
+description = "Pin / Unpin Tab"
+group = "tabs"
+priority = "website"
+macos = ["Mod+D"]
+linux = ["Mod+D"]
+windows = ["Mod+D"]
+
+[[command]]
+id = "tab.toggle_favorite"
+description = "Add or Remove Favorite"
+group = "tabs"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "tab.duplicate"
+description = "Duplicate Tab"
+group = "tabs"
+priority = "website"
+macos = []
+linux = ["Alt+Shift+D"]
+windows = ["Alt+Shift+D"]
+
+[[command]]
+id = "today.clear"
+description = "Clear Today"
+group = "tabs"
+priority = "browser"
+macos = ["Mod+Shift+K"]
+linux = ["Mod+Shift+K"]
+windows = ["Mod+Shift+K"]
+
+[[command]]
+id = "document.new"
+description = "New Document"
+group = "tabs"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "tab.next"
+description = "Select Next Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Mod+Shift+BracketRight", "Ctrl+PageDown", "Mod+Alt+Down"]
+linux = ["Mod+PageDown"]
+windows = ["Mod+PageDown"]
+
+[[command]]
+id = "tab.previous"
+description = "Select Previous Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Mod+Shift+BracketLeft", "Ctrl+PageUp", "Mod+Alt+Up"]
+linux = ["Mod+PageUp"]
+windows = ["Mod+PageUp"]
+
+[[command]]
+id = "tab.cycle_next"
+description = "Cycle to Next Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Ctrl+Tab"]
+linux = ["Mod+Tab"]
+windows = ["Mod+Tab"]
+
+[[command]]
+id = "tab.cycle_previous"
+description = "Cycle to Previous Tab"
+group = "tabs"
+priority = "browser"
+macos = ["Ctrl+Shift+Tab"]
+linux = ["Mod+Shift+Tab"]
+windows = ["Mod+Shift+Tab"]
+
+[[command]]
+id = "tab.move_next"
+description = "Move Tab Forward"
+group = "tabs"
+priority = "website"
+macos = ["Ctrl+Shift+PageDown"]
+linux = ["Mod+Shift+PageDown"]
+windows = ["Mod+Shift+PageDown"]
+
+[[command]]
+id = "tab.move_previous"
+description = "Move Tab Backward"
+group = "tabs"
+priority = "website"
+macos = ["Ctrl+Shift+PageUp"]
+linux = ["Mod+Shift+PageUp"]
+windows = ["Mod+Shift+PageUp"]
+
+[[command]]
+id = "tab.select_1"
+description = "Select Tab 1"
+group = "tabs"
+priority = "website"
+macos = ["Mod+1"]
+linux = ["Mod+1", "Alt+1"]
+windows = ["Mod+1"]
+
+[[command]]
+id = "tab.select_2"
+description = "Select Tab 2"
+group = "tabs"
+priority = "website"
+macos = ["Mod+2"]
+linux = ["Mod+2", "Alt+2"]
+windows = ["Mod+2"]
+
+[[command]]
+id = "tab.select_3"
+description = "Select Tab 3"
+group = "tabs"
+priority = "website"
+macos = ["Mod+3"]
+linux = ["Mod+3", "Alt+3"]
+windows = ["Mod+3"]
+
+[[command]]
+id = "tab.select_4"
+description = "Select Tab 4"
+group = "tabs"
+priority = "website"
+macos = ["Mod+4"]
+linux = ["Mod+4", "Alt+4"]
+windows = ["Mod+4"]
+
+[[command]]
+id = "tab.select_5"
+description = "Select Tab 5"
+group = "tabs"
+priority = "website"
+macos = ["Mod+5"]
+linux = ["Mod+5", "Alt+5"]
+windows = ["Mod+5"]
+
+[[command]]
+id = "tab.select_6"
+description = "Select Tab 6"
+group = "tabs"
+priority = "website"
+macos = ["Mod+6"]
+linux = ["Mod+6", "Alt+6"]
+windows = ["Mod+6"]
+
+[[command]]
+id = "tab.select_7"
+description = "Select Tab 7"
+group = "tabs"
+priority = "website"
+macos = ["Mod+7"]
+linux = ["Mod+7", "Alt+7"]
+windows = ["Mod+7"]
+
+[[command]]
+id = "tab.select_8"
+description = "Select Tab 8"
+group = "tabs"
+priority = "website"
+macos = ["Mod+8"]
+linux = ["Mod+8", "Alt+8"]
+windows = ["Mod+8"]
+
+[[command]]
+id = "tab.select_last"
+description = "Select Last Tab"
+group = "tabs"
+priority = "website"
+macos = ["Mod+9"]
+linux = ["Mod+9", "Alt+9"]
+windows = ["Mod+9"]
+
+[[command]]
+id = "tab.search"
+description = "Search Tabs"
+group = "tabs"
+priority = "website"
+macos = ["Mod+Shift+A"]
+linux = ["Mod+Shift+A"]
+windows = ["Mod+Shift+A"]
+
+[[command]]
+id = "tab_group.create"
+description = "Create Tab Group"
+group = "tab_groups"
+priority = "website"
+macos = ["Mod+Ctrl+P"]
+linux = ["Alt+Shift+P"]
+windows = ["Alt+Shift+P"]
+
+[[command]]
+id = "tab_group.new_tab"
+description = "New Tab in Group"
+group = "tab_groups"
+priority = "website"
+macos = ["Mod+Ctrl+C"]
+linux = ["Alt+Shift+C"]
+windows = ["Alt+Shift+C"]
+
+[[command]]
+id = "tab_group.close"
+description = "Close Tab Group"
+group = "tab_groups"
+priority = "website"
+macos = ["Mod+Ctrl+W"]
+linux = ["Alt+Shift+W"]
+windows = ["Alt+Shift+W"]
+
+[[command]]
+id = "tab_group.next"
+description = "Next Tab Group"
+group = "tab_groups"
+priority = "website"
+macos = ["Mod+Ctrl+X"]
+linux = ["Alt+Shift+X"]
+windows = ["Alt+Shift+X"]
+
+[[command]]
+id = "tab_group.previous"
+description = "Previous Tab Group"
+group = "tab_groups"
+priority = "website"
+macos = ["Mod+Ctrl+Z"]
+linux = ["Alt+Shift+Z"]
+windows = ["Alt+Shift+Z"]
+
+[[command]]
+id = "space.create"
+description = "Create Space"
+group = "spaces"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "space.rename"
+description = "Rename Space"
+group = "spaces"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "space.next"
+description = "Next Space"
+group = "spaces"
+priority = "browser"
+macos = ["Mod+Alt+Right"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.previous"
+description = "Previous Space"
+group = "spaces"
+priority = "browser"
+macos = ["Mod+Alt+Left"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_1"
+description = "Go to Space 1"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+1"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_2"
+description = "Go to Space 2"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+2"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_3"
+description = "Go to Space 3"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+3"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_4"
+description = "Go to Space 4"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+4"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_5"
+description = "Go to Space 5"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+5"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_6"
+description = "Go to Space 6"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+6"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_7"
+description = "Go to Space 7"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+7"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_8"
+description = "Go to Space 8"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+8"]
+linux = []
+windows = []
+
+[[command]]
+id = "space.select_9"
+description = "Go to Space 9"
+group = "spaces"
+priority = "browser"
+macos = ["Ctrl+9"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.create"
+description = "Add Split View"
+group = "splits"
+priority = "website"
+macos = ["Mod+Alt+N"]
+linux = ["Alt+Shift+N"]
+windows = ["Alt+Shift+N"]
+
+[[command]]
+id = "split.add_right"
+description = "Split Right with New Page"
+group = "splits"
+priority = "browser"
+macos = ["Mod+Shift+E", "Ctrl+Shift+Equal"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.add_left"
+description = "Add Left Split"
+group = "splits"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "split.close_pane"
+description = "Close This Split Pane"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+Minus"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.next_pane"
+description = "Next Split Pane"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+BracketRight"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.previous_pane"
+description = "Previous Split Pane"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+BracketLeft"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.focus_pane_1"
+description = "Switch to Split Pane 1"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+1"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.focus_pane_2"
+description = "Switch to Split Pane 2"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+2"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.focus_pane_3"
+description = "Switch to Split Pane 3"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+3"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.focus_pane_4"
+description = "Switch to Split Pane 4"
+group = "splits"
+priority = "browser"
+macos = ["Ctrl+Shift+4"]
+linux = []
+windows = []
+
+[[command]]
+id = "split.separate"
+description = "Separate Page from Split View"
+group = "splits"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "sidebar.toggle"
+description = "Show / Hide Sidebar"
+group = "sidebar"
+priority = "both"
+macos = ["Mod+S"]
+linux = ["Mod+S"]
+windows = ["Mod+S"]
+
+[[command]]
+id = "sidebar.toggle_collapse"
+description = "Collapse / Expand Sidebar"
+group = "sidebar"
+priority = "website"
+macos = ["Mod+Shift+L"]
+linux = ["Mod+Shift+L"]
+windows = ["Mod+Shift+L"]
+
+[[command]]
+id = "folder.collapse_all"
+description = "Collapse All Folders"
+group = "sidebar"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "folder.expand_all"
+description = "Expand All Folders"
+group = "sidebar"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "window.new"
+description = "New Window"
+group = "windows"
+priority = "browser"
+macos = ["Mod+N"]
+linux = ["Mod+N"]
+windows = ["Mod+N"]
+
+[[command]]
+id = "window.new_private"
+description = "New Private Window"
+group = "windows"
+priority = "browser"
+macos = ["Mod+Shift+N"]
+linux = ["Mod+Shift+N"]
+windows = ["Mod+Shift+N"]
+
+[[command]]
+id = "window.new_blank"
+description = "Blank Window"
+group = "windows"
+priority = "browser"
+macos = ["Mod+Ctrl+N"]
+linux = []
+windows = []
+
+[[command]]
+id = "window.close"
+description = "Close Window"
+group = "windows"
+priority = "browser"
+macos = ["Mod+Shift+W"]
+linux = ["Mod+Shift+W", "Alt+F4"]
+windows = ["Mod+Shift+W", "Alt+F4"]
+
+[[command]]
+id = "window.minimize"
+description = "Minimize Window"
+group = "windows"
+priority = "website"
+macos = ["Mod+M"]
+linux = []
+windows = []
+
+[[command]]
+id = "window.toggle_fullscreen"
+description = "Full Screen"
+group = "windows"
+priority = "website"
+macos = ["Fn+F", "Mod+Ctrl+F"]
+linux = ["F11"]
+windows = ["F11"]
+
+[[command]]
+id = "window.toggle_fullscreen_toolbar"
+description = "Show / Hide Toolbar in Full Screen"
+group = "windows"
+priority = "website"
+macos = ["Mod+Shift+F"]
+linux = []
+windows = []
+
+[[command]]
+id = "page.back"
+description = "Go Back"
+group = "navigation"
+priority = "website"
+macos = ["Mod+BracketLeft", "Mod+Left"]
+linux = ["Alt+Left"]
+windows = ["Alt+Left"]
+
+[[command]]
+id = "page.forward"
+description = "Go Forward"
+group = "navigation"
+priority = "website"
+macos = ["Mod+BracketRight", "Mod+Right"]
+linux = ["Alt+Right"]
+windows = ["Alt+Right"]
+
+[[command]]
+id = "page.reload"
+description = "Reload Page"
+group = "navigation"
+priority = "website"
+macos = ["Mod+R"]
+linux = ["Mod+R", "F5"]
+windows = ["Mod+R", "F5"]
+
+[[command]]
+id = "page.reload_bypassing_cache"
+description = "Force Reload Page"
+group = "navigation"
+priority = "website"
+macos = ["Mod+Shift+R"]
+linux = ["Mod+Shift+R", "Mod+F5", "Shift+F5"]
+windows = ["Mod+Shift+R", "Mod+F5", "Shift+F5"]
+
+[[command]]
+id = "page.stop"
+description = "Stop Loading"
+group = "navigation"
+priority = "website"
+macos = ["Mod+Period"]
+linux = []
+windows = []
+
+[[command]]
+id = "page.go_home"
+description = "Open Home Page"
+group = "navigation"
+priority = "website"
+macos = ["Mod+Shift+H"]
+linux = ["Alt+Home"]
+windows = ["Alt+Home"]
+
+[[command]]
+id = "address_bar.focus"
+description = "Focus Address Bar"
+group = "navigation"
+priority = "website"
+macos = []
+linux = ["Alt+D"]
+windows = ["Alt+D"]
+
+[[command]]
+id = "address_bar.search"
+description = "Search the Web"
+group = "navigation"
+priority = "website"
+macos = ["Mod+Alt+F"]
+linux = ["Mod+E", "Mod+K"]
+windows = ["Mod+E", "Mod+K"]
+
+[[command]]
+id = "file.open"
+description = "Open File"
+group = "navigation"
+priority = "website"
+macos = ["Mod+O"]
+linux = ["Mod+O"]
+windows = ["Mod+O"]
+
+[[command]]
+id = "page.find"
+description = "Find in Page"
+group = "page"
+priority = "both"
+macos = ["Mod+F"]
+linux = ["Mod+F"]
+windows = ["Mod+F"]
+
+[[command]]
+id = "page.find_next"
+description = "Find Next"
+group = "page"
+priority = "website"
+macos = ["Mod+G"]
+linux = ["Mod+G", "F3"]
+windows = ["Mod+G", "F3"]
+
+[[command]]
+id = "page.find_previous"
+description = "Find Previous"
+group = "page"
+priority = "website"
+macos = ["Mod+Shift+G"]
+linux = ["Mod+Shift+G", "Shift+F3"]
+windows = ["Mod+Shift+G", "Shift+F3"]
+
+[[command]]
+id = "page.print"
+description = "Print"
+group = "page"
+priority = "both"
+macos = ["Mod+P"]
+linux = ["Mod+P"]
+windows = ["Mod+P"]
+
+[[command]]
+id = "page.print_system_dialog"
+description = "Print with System Dialog"
+group = "page"
+priority = "website"
+macos = ["Mod+Alt+P"]
+linux = ["Mod+Shift+P"]
+windows = ["Mod+Shift+P"]
+
+[[command]]
+id = "page.save_as"
+description = "Save Page As"
+group = "page"
+priority = "website"
+macos = ["Mod+Shift+S"]
+linux = ["Mod+Shift+S"]
+windows = ["Mod+Shift+S"]
+
+[[command]]
+id = "zoom.in"
+description = "Zoom In"
+group = "page"
+priority = "website"
+macos = ["Mod+Shift+Equal", "Mod+Equal"]
+linux = ["Mod+Equal", "Mod+Shift+Equal"]
+windows = ["Mod+Equal", "Mod+Shift+Equal"]
+
+[[command]]
+id = "zoom.out"
+description = "Zoom Out"
+group = "page"
+priority = "website"
+macos = ["Mod+Minus"]
+linux = ["Mod+Minus", "Mod+Shift+Minus"]
+windows = ["Mod+Minus", "Mod+Shift+Minus"]
+
+[[command]]
+id = "zoom.reset"
+description = "Actual Size"
+group = "page"
+priority = "website"
+macos = ["Mod+0"]
+linux = ["Mod+0"]
+windows = ["Mod+0"]
+
+[[command]]
+id = "reading_mode.show"
+description = "Open Reading Mode"
+group = "page"
+priority = "website"
+macos = ["Mod+Alt+R"]
+linux = ["Alt+Shift+R"]
+windows = ["Alt+Shift+R"]
+
+[[command]]
+id = "caret_browsing.toggle"
+description = "Turn Caret Browsing On or Off"
+group = "page"
+priority = "website"
+macos = ["F7"]
+linux = ["F7"]
+windows = ["F7"]
+
+[[command]]
+id = "site.toggle_blocking"
+description = "Toggle Blocking on This Site"
+group = "page"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "url.copy_clean"
+description = "Copy Clean URL"
+group = "links"
+priority = "browser"
+macos = ["Mod+Shift+C"]
+linux = ["Mod+Shift+C"]
+windows = ["Mod+Shift+C"]
+
+[[command]]
+id = "url.copy_markdown"
+description = "Copy URL as Markdown"
+group = "links"
+priority = "browser"
+macos = ["Mod+Alt+Shift+C"]
+linux = ["Mod+Alt+Shift+C"]
+windows = ["Mod+Shift+X"]
+
+[[command]]
+id = "url.copy_quote"
+description = "Copy URL as Quote"
+group = "links"
+priority = "browser"
+macos = ["Mod+Ctrl+Shift+C"]
+linux = ["Mod+Shift+Q"]
+windows = ["Mod+Shift+Q"]
+
+[[command]]
+id = "url.email"
+description = "Email Page Address"
+group = "links"
+priority = "website"
+macos = ["Mod+Shift+I"]
+linux = []
+windows = []
+
+[[command]]
+id = "capture.select_area"
+description = "Capture Area"
+group = "capture"
+priority = "website"
+macos = ["Mod+Shift+2"]
+linux = []
+windows = []
+
+[[command]]
+id = "capture.copy_full_page"
+description = "Copy Full-Page Capture"
+group = "capture"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "capture.save_portrait"
+description = "Capture in Portrait Mode"
+group = "capture"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "snapshot.take"
+description = "Take Snapshot"
+group = "capture"
+priority = "browser"
+macos = ["Mod+Shift+D"]
+linux = []
+windows = []
+
+[[command]]
+id = "snapshot.open_live_page"
+description = "Open Live Page"
+group = "capture"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "archive.show"
+description = "View Archive"
+group = "library"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "snoozed.show"
+description = "View All Snoozed"
+group = "library"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "downloads.open"
+description = "Downloads"
+group = "library"
+priority = "website"
+macos = ["Mod+Shift+J", "Mod+Alt+L"]
+linux = ["Mod+J"]
+windows = ["Mod+J"]
+
+[[command]]
+id = "history.open"
+description = "History"
+group = "library"
+priority = "website"
+macos = ["Mod+Y"]
+linux = ["Mod+H"]
+windows = ["Mod+H"]
+
+[[command]]
+id = "bookmarks.open_manager"
+description = "Bookmarks"
+group = "library"
+priority = "website"
+macos = ["Mod+Alt+B"]
+linux = ["Mod+Shift+O"]
+windows = ["Mod+Shift+O"]
+
+[[command]]
+id = "bookmarks_bar.toggle"
+description = "Show / Hide Bookmarks Bar"
+group = "library"
+priority = "website"
+macos = ["Mod+Shift+B"]
+linux = ["Mod+Shift+B"]
+windows = ["Mod+Shift+B"]
+
+[[command]]
+id = "bookmarks.add_tab"
+description = "Bookmark This Tab"
+group = "library"
+priority = "website"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "bookmarks.add_all_tabs"
+description = "Bookmark All Tabs"
+group = "library"
+priority = "website"
+macos = []
+linux = ["Mod+Shift+D"]
+windows = ["Mod+Shift+D"]
+
+[[command]]
+id = "devtools.open"
+description = "Developer Tools"
+group = "developer"
+priority = "website"
+macos = ["Mod+Alt+I"]
+linux = ["Mod+Shift+I"]
+windows = ["Mod+Shift+I"]
+
+[[command]]
+id = "devtools.toggle"
+description = "Show / Hide Developer Tools"
+group = "developer"
+priority = "website"
+macos = ["F12"]
+linux = ["F12"]
+windows = ["F12"]
+
+[[command]]
+id = "devtools.open_console"
+description = "Developer Console"
+group = "developer"
+priority = "website"
+macos = ["Mod+Alt+J"]
+linux = ["Mod+Shift+J"]
+windows = ["Mod+Shift+J"]
+
+[[command]]
+id = "devtools.inspect"
+description = "Inspect Element"
+group = "developer"
+priority = "website"
+macos = ["Mod+Alt+C"]
+linux = ["Mod+Alt+C"]
+windows = ["Mod+Shift+4"]
+
+[[command]]
+id = "page.view_source"
+description = "View Page Source"
+group = "developer"
+priority = "website"
+macos = ["Mod+Alt+U"]
+linux = ["Mod+U"]
+windows = ["Mod+U"]
+
+[[command]]
+id = "window.focus_next_region"
+description = "Focus Next Part of the Window"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["F6"]
+windows = ["F6"]
+
+[[command]]
+id = "window.focus_previous_region"
+description = "Focus Previous Part of the Window"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["Shift+F6"]
+windows = ["Shift+F6"]
+
+[[command]]
+id = "page.focus"
+description = "Focus the Page"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["Mod+F6"]
+windows = ["Mod+F6"]
+
+[[command]]
+id = "toolbar.focus"
+description = "Focus the Toolbar"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["Alt+Shift+T"]
+windows = ["Alt+Shift+T"]
+
+[[command]]
+id = "bookmarks_bar.focus"
+description = "Focus the Bookmarks Bar"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["Alt+Shift+B"]
+windows = ["Alt+Shift+B"]
+
+[[command]]
+id = "menu_bar.focus"
+description = "Focus the Menu"
+group = "focus"
+priority = "website"
+macos = []
+linux = ["F10"]
+windows = ["F10"]
+
+[[command]]
+id = "popup.focus"
+description = "Focus the Open Pop-up"
+group = "focus"
+priority = "website"
+macos = ["Mod+Alt+Shift+A"]
+linux = ["Alt+Shift+A"]
+windows = ["Alt+Shift+A"]
+
+[[command]]
+id = "app.show_menu"
+description = "Open the App Menu"
+group = "app"
+priority = "website"
+macos = []
+linux = ["Alt+E", "Alt+F"]
+windows = ["Alt+E", "Alt+F"]
+
+[[command]]
+id = "app.quit"
+description = "Quit Crescent"
+group = "app"
+priority = "browser"
+macos = ["Mod+Q"]
+linux = []
+windows = []
+
+[[command]]
+id = "browsing_data.clear"
+description = "Clear Browsing Data"
+group = "app"
+priority = "website"
+macos = ["Mod+Shift+Backspace"]
+linux = ["Mod+Shift+Delete"]
+windows = ["Mod+Shift+Delete"]
+
+[[command]]
+id = "settings.open"
+description = "Settings"
+group = "app"
+priority = "website"
+macos = ["Mod+Comma"]
+linux = []
+windows = []
+
+[[command]]
+id = "extensions.open"
+description = "Extensions"
+group = "app"
+priority = "website"
+macos = ["Mod+E"]
+linux = []
+windows = []
+
+[[command]]
+id = "profile.show_menu"
+description = "Open the Profile Menu"
+group = "app"
+priority = "website"
+macos = ["Mod+Shift+M"]
+linux = ["Mod+Shift+M"]
+windows = ["Mod+Shift+M"]
+
+[[command]]
+id = "help.open"
+description = "Help"
+group = "app"
+priority = "website"
+macos = ["Mod+Shift+Slash"]
+linux = ["F1"]
+windows = ["F1"]
+
+[[command]]
+id = "task_manager.open"
+description = "Task Manager"
+group = "app"
+priority = "website"
+macos = []
+linux = ["Shift+Escape"]
+windows = ["Shift+Escape"]
+
+[[command]]
+id = "welcome.open"
+description = "Welcome to Crescent Browser"
+group = "app"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "guide.open"
+description = "Getting Started"
+group = "app"
+priority = "browser"
+macos = []
+linux = []
+windows = []

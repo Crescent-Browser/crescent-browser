@@ -1,0 +1,216 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/membership.json",
+ "title": "Membership records",
+ "oneOf": [
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "v",
+    "type",
+    "vault",
+    "index",
+    "prev",
+    "epoch",
+    "signer",
+    "device",
+    "publicKey",
+    "role",
+    "nonce",
+    "signature"
+   ],
+   "properties": {
+    "v": {
+     "const": 2
+    },
+    "vault": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "prev": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "signer": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "device": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "signature": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{86}==$"
+    },
+    "type": {
+     "const": "vault.create"
+    },
+    "publicKey": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{87}=$"
+    },
+    "role": {
+     "const": "member"
+    },
+    "nonce": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{22}==$",
+     "description": "The vault id is derived from the founder key and this nonce (SPEC 4.4)."
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "v",
+    "type",
+    "vault",
+    "index",
+    "prev",
+    "epoch",
+    "signer",
+    "device",
+    "publicKey",
+    "role",
+    "wrap",
+    "signature"
+   ],
+   "properties": {
+    "v": {
+     "const": 2
+    },
+    "vault": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "prev": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "signer": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "device": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "signature": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{86}==$"
+    },
+    "type": {
+     "const": "member.add"
+    },
+    "publicKey": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{87}=$"
+    },
+    "role": {
+     "enum": [
+      "member",
+      "recovery"
+     ]
+    },
+    "wrap": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{151}=$"
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "v",
+    "type",
+    "vault",
+    "index",
+    "prev",
+    "epoch",
+    "signer",
+    "device",
+    "wraps",
+    "signature"
+   ],
+   "properties": {
+    "v": {
+     "const": 2
+    },
+    "vault": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "index": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "prev": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "signer": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "device": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "signature": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9+/]{86}==$"
+    },
+    "type": {
+     "const": "member.revoke"
+    },
+    "wraps": {
+     "type": "array",
+     "maxItems": 64,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "device",
+       "wrap"
+      ],
+      "properties": {
+       "device": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{22}$"
+       },
+       "wrap": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9+/]{151}=$"
+       }
+      }
+     },
+     "minItems": 1
+    }
+   }
+  }
+ ]
+}

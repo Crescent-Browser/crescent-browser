@@ -1,0 +1,32 @@
+{
+  "pass": true,
+  "date": "2026-11-10T22:58:53.871349+00:00",
+  "checks": [
+    "Empty name is rejected with visible feedback and dialog remains open.",
+    "Trimmed Unicode Space name is created through the native browser-modal dialog.",
+    "Created Space appears in the Profile list and survives clean quit/restart.",
+    "A second Profile in the same user-data root starts with an independent list.",
+    "Both Profiles persist different Space lists and disjoint UUIDs.",
+    "Malformed string preference disables native creation and remains unchanged after shutdown.",
+    "All tests use synthetic Profile data; cookies/site storage were not inspected."
+  ],
+  "limits": [
+    "This step creates and persists Space records. Native tab-set switching and tab assignment arrive in Parts 13\u201315; full Space isolation is not claimed yet.",
+    "Native macOS synthetic Profiles only; Windows/Linux runtime and modal teardown during owner-window closure remain unverified.",
+    "Concurrent-window acceptance is implemented with fresh reads but not separately exercised through native dialogs.",
+    "The registry supports 1024 Spaces per Profile and names up to 256 UTF-16 units. Existing names may be abbreviated in the creation dialog."
+  ],
+  "receipts": [
+    "qa-dialog.json",
+    "qa-empty-rejected.json",
+    "qa-create.json",
+    "qa-created-list.json",
+    "qa-restart.json",
+    "qa-second-profile.json",
+    "qa-second-create.json",
+    "default-registry.json",
+    "second-registry.json",
+    "qa-corrupt-disabled.json",
+    "corrupt-preserved.json"
+  ]
+}
