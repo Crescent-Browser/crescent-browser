@@ -100,7 +100,7 @@ jobs:
           python tools/release/assemble.py fragment --target windows-x64 --installer build-product/mini_installer.exe \
             --tag "$TAG" --commit "$COMMIT" --build-args build-product/args.gn --build-record build-product/build.json \
             --out-dir staged
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-windows-x64
           path: staged

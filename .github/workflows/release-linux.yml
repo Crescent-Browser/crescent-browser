@@ -94,7 +94,7 @@ jobs:
             --signature "$RUNNER_TEMP/Crescent-Browser.AppImage.asc" \
             --tag "$TAG" --commit "$COMMIT" --build-args build-product/args.gn --build-record build-product/build.json \
             --out-dir staged
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-linux-x64
           path: staged
@@ -121,7 +121,7 @@ jobs:
           python3 tools/release/make_appimage.py --files-tar build-product/crescent-linux-x64-files.tar \
             --output "$RUNNER_TEMP/test/Crescent-Browser-test-linux-x64.AppImage" --tools-dir "$RUNNER_TEMP/appimage-tools" \
             --work-dir "$RUNNER_TEMP/appimage-work" --execute
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crescent-test-linux
           path: ${{ runner.temp }}/test
