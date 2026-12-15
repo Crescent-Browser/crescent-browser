@@ -174,7 +174,7 @@ inline int CommandEntryAliasScore(std::u16string_view word, std::u16string_view 
 
 // Whether any entry has this word (as typed, any case) as an alias. An alias in the person's file wins over a search engine's keyword with the same text, so the bar does
 // not enter keyword mode for it. It does not matter where the entry is offered: the word means the entry everywhere. An entry the browser does not run
-// (config::CommandRunsInBrowser: every kind runs now) has no alias here; the check stays so that one place says what the browser runs.
+// (config::CommandRunsInBrowser: a provider, for now) has no alias here: its alias is not taken from a search engine's keyword.
 // An alias that menus.toml gives an entry counts as the entry's own, and so does the alias of an entry that menus.toml hides: hidden takes an entry out of search and lists,
 // and its alias followed by a space still selects it, so the word still means the entry.
 inline bool CommandEntriesHaveAlias(const std::vector<config::CommandEntry>& entries, std::u16string_view word, const config::MenusResolved* menus = nullptr) {
@@ -232,7 +232,7 @@ inline constexpr int kCommandBarBoundEntryScore = std::numeric_limits<int>::max(
 
 // The entries the bar offers for `typed` (the field's text as typed, not folded) on `page`, in file order, each with the score the bar ranks it by. `list_all` (the @actions
 // scope with nothing typed) offers every entry that is offered for the page, unranked. Nothing matches an empty `typed` otherwise. An entry the browser does not run
-// (config::CommandRunsInBrowser: every kind runs now) is never offered, by title, by alias or in @actions. `menus` (menus.toml) can
+// (config::CommandRunsInBrowser: a provider, for now) is never offered, by title, by alias or in @actions. `menus` (menus.toml) can
 // give an entry a new title, which the row then shows and which finds it with its own title, and more aliases. With `hidden = true` the entry is out of title search, of
 // @actions and of every list, and is still selected by its alias and a space (CommandEntrySelectors) and by its key: a key bound to a hidden search entry opens the bar with
 // its word and a space typed, and that finds it. `bound_id` (CommandEntryBoundTo; empty: none) is the entry a key opened the bar for: its row has kCommandBarBoundEntryScore,
@@ -454,6 +454,9 @@ inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bo
       break;
     case config::CommandKind::kRun:
       run.kind = CommandEntryRun::Kind::kRun;
+      break;
+    case config::CommandKind::kProvider:
+      run.problem = "the browser does not run a provider yet";  // the bar shows providers in a later version; nothing runs
       break;
   }
   return run;

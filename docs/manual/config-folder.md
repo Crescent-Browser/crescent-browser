@@ -68,7 +68,7 @@ Add `profile = "Personal"` to use a rule in one Profile only. Add `id = "github-
 
 ### commands.jsonc
 
-Your own entries in the command bar, in JSON with comments. Each entry has an `id` starting with `user.` that no other entry holds, a `title`, and exactly one of `url`, `open`, `steps` and `run`. At most 200 entries are used, counted in file order. An entry with a mistake in it is ignored on its own, and it takes no place. The whole file, and which entries are kept when two share an id or there are more than 200, is described in [Commands](commands.md#which-entries-are-kept).
+Your own entries in the command bar, in JSON with comments. Each entry has an `id` starting with `user.` that no other entry holds, a `title`, and exactly one of `url`, `open`, `steps`, `run` and `provider` (a `provider` may add one of `open`, `steps` or `run` next to it, as what Return does with a row). At most 200 entries are used, counted in file order. An entry with a mistake in it is ignored on its own, and it takes no place. The whole file, and which entries are kept when two share an id or there are more than 200, is described in [Commands](commands.md#which-entries-are-kept).
 
 ```jsonc
 {
@@ -80,7 +80,7 @@ Your own entries in the command bar, in JSON with comments. Each entry has an `i
 
 Type `gh crescent` in the command bar and press Return. That is a `url` entry.
 
-`open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects, run one after another. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. All four run, from the command bar and from a key, and `crescent config check` checks all four. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml). See [Commands](commands.md) for what each kind does and what a notice says.
+`open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects, run one after another. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. The four run, from the command bar and from a key. A fifth kind, `provider` (live results), is read and checked and does not run yet. `crescent config check` checks all five. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml). See [Commands](commands.md) for what each kind does and what a notice says.
 
 A program in `scripts/` starts only while **Run my programs** is on (Settings > Advanced > Programs) and it meets the rules in [Programs Crescent runs](programs.md). Nothing looks a program up on `PATH`. The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where a script goes and what it gets. Crescent ships no scripts and never writes into `scripts/`.
 

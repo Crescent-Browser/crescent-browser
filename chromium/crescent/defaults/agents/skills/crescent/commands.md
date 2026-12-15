@@ -24,7 +24,7 @@
 | --- | --- |
 | `id` | Required. Lowercase words joined by dots (letters, digits and `_`), held by one entry only (see "Which entries are kept" below), and starting with `user.` (an id that starts any other way is refused). Up to 64 bytes. |
 | `title` | Required. What the command bar shows. Up to 200 bytes. |
-| `url` | One of four actions. The page to open: it must start with `https://` or `http://`, be at most 2048 bytes, and write a space as `%20`. An entry has exactly one of `url`, `open`, `steps` and `run`. |
+| `url` | One of five actions. The page to open: it must start with `https://` or `http://`, be at most 2048 bytes, and write a space as `%20`. An entry has exactly one of `url`, `open`, `steps`, `run` and `provider`; a `provider` may add one of `open`, `steps` or `run` next to it, as what Return does with a row. The browser runs four of the five (`url`, `open`, `steps`, `run`), not `provider` yet. |
 | `aliases` | Optional. Up to 3 one-word names (up to 40 bytes each, none starting with `@`). Typing one finds the entry. |
 | `sites` | Optional. Up to 10 domains. The entry is offered only while the page is on one of them or a subdomain. |
 
@@ -43,16 +43,16 @@ An entry that is wrong in any way is ignored on its own and listed by `crescent 
 Five steps, in this order. The answer is the same every time, and it does not depend on the order `steps` entries are written in.
 
 1. Each entry is read on its own. An entry with any mistake is ignored with one warning, and it holds no id and takes no place.
-2. Among `url`, `open` and `run` entries, the first one in the file holds its id; a later one with that id is a duplicate, and the warning names the holder.
-3. A `steps` entry whose id a `url`, `open` or `run` entry holds is a duplicate of it, whichever is written first. Among `steps` entries, the first holds its id.
+2. Among `url`, `open`, `run` and `provider` entries, the first one in the file holds its id; a later one with that id is a duplicate, and the warning names the holder.
+3. A `steps` entry whose id a `url`, `open`, `run` or `provider` entry holds is a duplicate of it, whichever is written first. Among `steps` entries, the first holds its id.
 4. At most 200 entries are used: the first 200 that hold an id, in file order, `steps` entries included. The rest are ignored with one warning.
-5. A `steps` entry is kept only if every step names a registry command or a kept `url`, `open` or `run` entry. A step that names a `steps` entry, or the entry itself, is refused ("a step cannot run another steps entry"). A step may name an entry written later.
+5. A `steps` entry, and a `provider` whose Return action is `steps`, is kept only if every step names a registry command or a kept `url`, `open` or `run` entry. A step that names a `steps` entry, a `provider`, or the entry itself, is refused ("a step cannot run another steps entry", "which is a provider; a step cannot run a provider"). A step may name an entry written later.
 
 Limit: a `steps` entry that is ignored for its steps still counts toward the 200 and keeps its id. Do not tell the person that an ignored `steps` entry frees its place for the entries after it.
 
 ## open, steps and run
 
-All four kinds run. `crescent config check` checks them, and the command bar and a key run them. An `open`, a `steps` and a `run` entry show in `@actions` with the word "Command", and are found by their title or alias.
+The browser runs four of the five kinds: `url`, `open`, `steps` and `run`. It does not run `provider` yet. `crescent config check` checks all five, and the command bar and a key run the four. An `open`, a `steps` and a `run` entry show in `@actions` with the word "Command", and are found by their title or alias.
 
 ```jsonc
 // commands.jsonc
@@ -76,6 +76,27 @@ All four kinds run. `crescent config check` checks them, and the command bar and
 * A `{path:name}` that `local/paths.toml` does not define is kept, and the check says to choose that folder on this computer. Define the name there first.
 * Programs start on macOS and Linux for now. `crescent config check` is not built for Windows, so there is no check there; do not write a `run` entry for a Windows person and say it will start.
 
-To give an entry a key, add a line to `keybindings.toml` that names the entry's id; see [keybindings.md](keybindings.md). A key runs an entry of any kind the same way the bar does; with no bar to show a refusal, a notice says why it did not run.
+To give an entry a key, add a line to `keybindings.toml` that names the entry's id; see [keybindings.md](keybindings.md). A key runs a `url`, `open`, `steps` or `run` entry the same way the bar does; with no bar to show a refusal, a notice says why it did not run. A key for a `provider` is read, does nothing yet, and the check says "is an entry this version does not run from a key".
 
-The full manual page is `docs/manual/commands.md` in Crescent's source.
+## provider: live results
+
+A `provider` entry is for rows that your own program prints while the person types. `crescent config check` reads and checks it. **The running browser does not show its rows yet** (that comes in a later version). Do not tell the person that a provider already fills the command bar, and do not say it can be bound to a key: a key for it is read, does nothing, and the check says "is an entry this version does not run from a key".
+
+```jsonc
+// commands.jsonc
+{
+  "commands": [
+    { "id": "user.issues", "title": "Issues", "aliases": ["issues"],
+      "provider": { "run": ["scripts/issues", "{query}"], "min_chars": 2, "cache_seconds": 60, "max_rows": 6 },
+      "open": "https://github.com/acme/app/issues/{value}" },
+  ],
+}
+```
+
+* An alias is required. The person types the alias, a space and what to look for.
+* `provider.run` is written like a `run` entry's list, and it may use `{query}` and nothing else. `min_chars` is 0 to 20 (default 1), `timeout_ms` 200 to 10000 (2000), `cache_seconds` 0 to 3600 (30; 0 remembers nothing), `max_rows` 1 to 20 (6).
+* What Return does with a row is at most one of `open`, `run` and `steps`, written next to `provider` on the same entry (not inside it), with `{value}`, `{label}` and `{query}` and not the page's `{url}`, `{host}` or `{title}`. With none of them, Return opens the row's value, which must be an `http` or `https` address with no user name or password. A provider has no `url`.
+* The program prints one row for each line: label, TAB, value, TAB, subtitle (the subtitle is optional; a line with no TAB is a label that is also the value). At most 64 KiB, 50 rows, a label or a subtitle of 200 bytes and a value of 2048 bytes. A line that breaks a rule is dropped, and the others stay.
+* What the person types is one argument of the program. Tell them to pass it on as an argument and never put it into a command line that a shell reads again.
+
+The full manual page, with the example program, is `docs/manual/commands.md` in Crescent's source.

@@ -312,8 +312,9 @@ void EveryKindOfEntryIsBound() {
     ran.clear();
     Check(bound.command && crescent::DispatchKeybindingTarget(*bound.command, actions) && ran == std::vector<std::string>{key.id}, std::string(key.chord) + ": and runs the entry " + key.id);
   }
-  // The keys were resolved against these entries, so the file has nothing to say about them: the old "is not a url entry" is gone.
-  Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("has no entry") == std::string::npos, "config-status.json does not say that an entry is not run by a key, or that it does not exist");
+  // The keys were resolved against these entries, so the file has nothing to say about them: no "is not a url entry", and no "does not run from a key" (only a provider waits).
+  Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("does not run from a key") == std::string::npos && world.Status().find("has no entry") == std::string::npos,
+        "config-status.json does not say that an entry is not run by a key, or that it does not exist");
   service.reset();
 }
 

@@ -23,8 +23,9 @@
 //              that Crescent's shipped commands.jsonc defines (they start with "crescent.") to change it; it changes only the keys it names, and every other key of the
 //              shipped entry stays. An id that starts with "crescent." and is not one of the shipped ones is refused. The shipped file may only use ids that start so.
 //   "title"    required. What the command bar shows. Up to 200 bytes.
-//   "url"      one of four ways an entry acts. The page to open. It must start with https:// or http:// and be at most
-//              2048 bytes. Write a space as %20. An entry has exactly one of "url", "open", "steps" and "run".
+//   "url"      one of five ways an entry acts. The page to open. It must start with https:// or http:// and be at most
+//              2048 bytes. Write a space as %20. An entry has exactly one of "url", "open", "steps", "run" and "provider"; a "provider" may add one of "open", "steps"
+//              or "run" next to it, as what Return does with a row. The browser runs four of the five: "url", "open", "steps" and "run". It does not run "provider" yet.
 //   "aliases"  optional. Up to 3 one-word names. Typing one finds the entry, as it does for Crescent's own actions ("board" finds "Jira Board"): the first word you type
 //              has to be the alias, or the start of it when that start is at least 3 letters ("boa" finds "board", "b" does not). An alias that starts with @ is refused:
 //              the command bar keeps those for @actions, @spaces, @tabs and the rest. An alias is yours: when a search engine has a keyword with the same text, typing it
@@ -67,7 +68,14 @@
 //
 // A private or guest window does not offer an entry that uses {url}, {host} or {title}, or a step that does.
 //
-// The examples below are comments: take the // off one to use it. An open, steps or run example is checked by `crescent config check`.
+// "provider" is live results: the command bar shows rows that your own program prints while you type after the alias. It needs an alias. It is an object:
+// "provider": { "run": [program, "{query}"], "min_chars", "timeout_ms", "cache_seconds", "max_rows" }, and "run" is the only key it must have. What Return does with a
+// row is written next to "provider", on the same entry, and not inside it: one of "open", "steps" or "run", which may use {value}, {label} and {query}. With none of them,
+// Return opens the row's own address. "provider.run" may use {query} only. A step cannot name a provider. The bar shows these rows in a later version; this version reads
+// the entry, checks it and keeps it, and `crescent config check` says what is wrong with it. A key cannot run a provider yet either. See docs/manual/commands.md, "Live results".
+//
+// The examples below are comments: take the // off one to use it. An open, steps, run or provider example is checked by `crescent config check`. The browser runs an open,
+// a steps and a run example; it does not run a provider example yet.
 {
   "commands": [
     // Opens a page.
@@ -90,5 +98,8 @@
 
     // A file or folder. Name the place in local/paths.toml, or the entry waits.
     // { "id": "user.notes_folder", "title": "Notes", "open": { "path": "{path:notes}" } },
+
+    // Live results: type "issue login" and the bar will list what scripts/issues prints for "login". Checked now, not run yet.
+    // { "id": "user.issues", "title": "Issues", "aliases": ["issue"], "provider": { "run": ["scripts/issues", "{query}"], "min_chars": 2 } },
   ],
 }

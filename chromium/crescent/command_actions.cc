@@ -106,6 +106,8 @@ CommandActions::Step CommandActions::StepOfEntry(const config::CommandEntry& ent
       break;
     case config::CommandKind::kSteps:
       break;  // a chain is never a step: the caller does not pass one
+    case config::CommandKind::kProvider:
+      break;  // the browser does not run a provider, so no caller passes one
   }
   return step;
 }
@@ -128,6 +130,10 @@ bool CommandActions::ResolveSteps(const config::CommandEntry& entry, const std::
         }
         // Not a command of the registry: an entry, looked up now. The file can have changed since the chain was read, so it can be gone, or be a chain.
         const auto named = std::find_if(entries.begin(), entries.end(), [&written](const config::CommandEntry& candidate) { return candidate.id == written.command; });
+        if (named != entries.end() && named->kind == config::CommandKind::kProvider) {
+          *problem = base::StrCat({"step ", base::NumberToString(number), " names ", written.command, ", which is a provider; a step cannot run a provider"});
+          return false;
+        }
         if (named == entries.end() || named->kind == config::CommandKind::kSteps) {
           *problem = base::StrCat({"step ", base::NumberToString(number), " names ", written.command, ", which is not a command"});
           return false;
@@ -175,6 +181,7 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
     return why;
   };
   const std::vector<config::CommandEntry>& entries = host->Entries();
+  if (!config::CommandRunsInBrowser(entry)) return refuse(CommandFailedText(entry.title, "the browser does not run a provider yet"));
   // 0.7: a private or guest window does not hand the page's address, host or title to a program or to another page.
   if (facts.private_window && config::CommandUsesPageText(entry, entries)) return refuse(CommandNotOfferedText(entry.title));
   if (entry.uses_query && request.text.empty()) return refuse(CommandFailedText(entry.title, "it needs text after its alias"));

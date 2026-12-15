@@ -2327,6 +2327,25 @@ void ShippedSkills(const Sandbox& box) {
     }
   }
 
+  // The manual's pages have examples too, and they are read by the same code. Not one may have a warning.
+  if (!g_source_root.empty()) {
+    size_t commands_examples = 0;
+    std::vector<fs::path> all;
+    for (const std::string& entry : crescent::fs::ListEntries((fs::path(g_source_root) / "docs" / "manual").string()).names) {
+      if (entry.size() > 3 && entry.substr(entry.size() - 3) == ".md") all.push_back(fs::path(g_source_root) / "docs" / "manual" / entry);
+    }
+    Check(all.size() > 5, "the manual's pages are found: " + std::to_string(all.size()));
+    for (const fs::path& page : all) {
+      const std::string text = Read(page);
+      Check(!text.empty(), page.filename().string() + " can be read");
+      for (const Block& block : CodeBlocks(text)) {
+        CheckExample(block, "docs " + page.filename().string());
+        if (page.filename() == "commands.md" && Has(Lines(block.text).empty() ? std::string() : Lines(block.text)[0], "commands.jsonc")) ++commands_examples;
+      }
+    }
+    Check(commands_examples >= 3, "the commands page has its examples, and each was read: " + std::to_string(commands_examples));
+  }
+
   // BUILD.gn ships every file of the skills: one that is not listed is in the source and not in the app.
   if (!build_gn.empty()) {
     std::error_code ec;
@@ -2382,7 +2401,7 @@ void MenusFiles(const Sandbox& box) {
   Check(document.GetInteger({"warningCount"}) == 0, "no warnings: a row may name an entry of commands.jsonc");
   Check(FileNamed(document, "local/menus.toml") == nullptr, "a missing local/menus.toml is not listed");
 
-  // A row for a steps entry is kept and the check has nothing to say about it: the browser runs every kind of entry, so it is neither refused as "no such entry" nor
+  // A row for a steps entry is kept and the check has nothing to say about it: the browser runs a steps entry, so it is neither refused as "no such entry" nor
   // left out of the command bar.
   const std::string board_entry = "{ \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/board\" }";
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.board\", { \"wait_ms\": 100 }] } ] }\n");
@@ -2654,6 +2673,45 @@ void LocalFiles(const Sandbox& box) {
       page_line = page_line || line.find("line 2") != std::string::npos;
     }
     Check(!inert_line && no_entry && !page_line, "the run entry's key and the page entry's key are fine, and the missing entry is still missing: " + JoinLines(lines));
+  }
+
+  // A provider is read and checked like any other entry, and runs nothing yet. What is wrong with it is said by the file it is written in, in the browser's words.
+  const fs::path providers = box.root / "providers";
+  Write(providers / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.jira\", \"title\": \"Jira\", \"aliases\": [\"jira\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{query}\"], \"max_rows\": 25 } },"
+        " { \"id\": \"user.noalias\", \"title\": \"No alias\", \"provider\": { \"run\": [\"/usr/bin/true\"] } },"
+        " { \"id\": \"user.good\", \"title\": \"Good\", \"aliases\": [\"g\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{query}\"] }, \"open\": \"https://example.com/{value}\" } ] }\n");
+  Write(providers / "local" / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"aliases\": [\"p\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{url}\"] } },"
+        " { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.good\"] } ] }\n");
+  Write(providers / "keybindings.toml", "[all]\n\"Mod+Alt+K\" = \"user.good\"\n");
+  {
+    Result run = RunCli(box, {"config", "check", "--json", "--dir", providers.string()});
+    CheckCode(run.code, 0, "a provider that is wrong is a warning, not an error");
+    const config::Value document = Json(run.out, "providers");
+    const std::vector<std::string> shared = FileWarnings(FileNamed(document, "commands.jsonc"));
+    Check(shared.size() == 2 && shared[0] == "entry 1: provider.max_rows must be a whole number from 1 to 20" &&
+              shared[1] == "entry 2: a provider needs an alias; add one (\"aliases\": [\"jira\"]), then type it, a space and what to search for",
+          "the shared file says what is wrong with its two providers, in order: " + JoinLines(shared));
+    const std::vector<std::string> local = FileWarnings(FileNamed(document, "local/commands.jsonc"));
+    Check(local.size() == 2 && local[0] == "entry 1: provider.run may use {query} only; {url} is not a placeholder here" &&
+              local[1] == "entry 2: step 1 names user.good, which is a provider; a step cannot run a provider",
+          "the local file says the program's placeholder and the step that names a provider: " + JoinLines(local));
+    const std::vector<std::string> keys = FileWarnings(FileNamed(document, "keybindings.toml"));
+    bool not_run = false;
+    for (const std::string& line : keys) not_run = not_run || (line.find("line 2") != std::string::npos && line.find("\"user.good\" is an entry this version does not run from a key") != std::string::npos);
+    Check(keys.size() == 1 && not_run, "a key for a provider is read and does nothing, and says so: " + JoinLines(keys));
+    Check(document.GetInteger({"warningCount"}) == 5, "five warnings in all");
+    Result words = RunCli(box, {"config", "check", "--dir", providers.string()});
+    CheckHas(words.out, "a provider needs an alias", "the words list it too");
+  }
+  Write(providers / "commands.jsonc",
+        "{ \"commands\": [ { \"id\": \"user.good\", \"title\": \"Good\", \"aliases\": [\"g\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{query}\"], \"min_chars\": 2 }, \"open\": \"https://example.com/{value}\" } ] }\n");
+  Write(providers / "local" / "commands.jsonc", "{ \"commands\": [] }\n");
+  {
+    std::error_code removed;
+    fs::remove(providers / "keybindings.toml", removed);
+    CheckNo(RunCli(box, {"config", "check", "--dir", providers.string()}).out, "warning:", "a good provider, with no key for it, has nothing to say");
   }
 
   // local/ is a link to a folder that is not there. The files under it are not "missing".

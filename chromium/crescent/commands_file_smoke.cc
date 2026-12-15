@@ -510,7 +510,7 @@ void ABadEntryIsRefusedOnItsOwn() {
   Check(Has(warnings, "entry 2: title is empty") && Has(warnings, "entry 3: id \"crescent.three\" starts with \"crescent.\", which is only for changing an entry Crescent ships; start yours with \"user.\"") &&
             Has(warnings, "entry 4: url must start with https:// or http://") &&
             Has(warnings, "entry 5: url has {nope}, which isn't a placeholder; use {query}, {url} or {host}") &&
-            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, timeout, notify, aliases and sites") &&
+            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites") &&
             Has(warnings, "entry 7: uses {query} but has no aliases; add one (\"aliases\": [\"gh\"]), then type it, a space and what to fill in") &&
             Has(warnings, "entry 8: has 4 aliases; at most 3 are allowed"),
         "each warning reads as designed");
@@ -761,6 +761,7 @@ void NewKindsAreRows() {
   places.downloads = "/srv/home/Downloads";
   places.documents = "/srv/home/Documents";
   places.desktop = "/srv/home/Desktop";
+  places.config_folder = "/srv/home/.config/crescent";  // scripts/board resolves here; the browser always gives it (command_bar.cc)
   const std::vector<CommandEntryMatch> off = WaitingRows("xx", "", kProgramsOff, places);
   Check(off.size() == 1 && !off[0].runnable && off[0].waits == "turn on Run my programs" && off[0].title == u"Board script: turn on Run my programs", "a run says to turn on Run my programs while it is off: " + base::UTF16ToUTF8(off.empty() ? u"" : off[0].title));
   Check(crescent::PlanCommandEntryRun(&Entries()[3], off[0].runnable, off[0].text, page, PlanFacts(u"", false)).kind == crescent::CommandEntryRun::Kind::kNothing, "…and Return on it runs nothing");
@@ -818,7 +819,8 @@ void ShippedDefaultSetsNothing() {
   Check(Entries().empty() && CommandFileEntries::Get().warnings().empty(), "no entry, no warning");
   Check(attached.service.status_line().kind == config::StatusLine::Kind::kNoFiles, "the status line says there are no config files yet");
 
-  // The examples in its comments, uncommented, are good entries. url ones open a page; open, steps and run are run by command_actions.h.
+  // The examples in its comments, uncommented, are good entries. url ones open a page; open, steps and run are run by command_actions.h; the provider one is resolved and
+  // not run (the browser runs four of the five kinds).
   std::string examples;
   size_t pos = 0;
   while (pos < shipped.size()) {
@@ -829,9 +831,12 @@ void ShippedDefaultSetsNothing() {
     if (line.starts_with("    // { \"id\"")) examples += line.substr(7) + "\n";
   }
   Write(w.Commands(), "{\"commands\": [\n" + examples + "]}");
-  Check(WaitUntil([&] { return Entries().size() == 7; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are seven good entries");
-  Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(Match("board")) == "user.jira" && Ids(Match("archive", "https://example.com/")) == "user.archive",
-        "…and the url ones still open");
+  Check(WaitUntil([&] { return Entries().size() == 8; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are eight good entries");
+  // "board" is the alias of the Jira example and a word of the title of the split example: the open entry is a row of the bar like any other, so both are found, the alias first.
+  const std::vector<CommandEntryMatch> board = Match("board");
+  Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(board) == "user.jira,user.open_split" && board[0].score == crescent::kCommandBarAliasScore &&
+            Ids(Match("archive", "https://example.com/")) == "user.archive",
+        "…and the url ones still open: " + Ids(board));
   const config::CommandEntry* standup = nullptr;
   for (const config::CommandEntry& entry : Entries()) {
     if (entry.id == "user.standup") standup = &entry;
@@ -839,8 +844,17 @@ void ShippedDefaultSetsNothing() {
   Check(standup && standup->kind == config::CommandKind::kSteps && standup->url.empty(), "a steps example is resolved and has no page");
   const crescent::CommandEntryRun chain_run = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
   Check(chain_run.kind == crescent::CommandEntryRun::Kind::kSteps, "the browser runs a steps entry");
+  // The provider example is resolved too, and the browser neither finds it nor runs it: it runs a url, an open, a steps and a run entry, and not a provider.
+  const config::CommandEntry* issues = nullptr;
+  for (const config::CommandEntry& entry : Entries()) {
+    if (entry.id == "user.issues") issues = &entry;
+  }
+  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsInBrowser(*issues), "a provider example is resolved and is not run by the browser");
+  Check(Match("issue login").empty() && Match("issues").empty(), "the browser does not offer a provider yet");
+  const crescent::CommandEntryRun provider_run = crescent::PlanCommandEntryRun(issues, true, {}, GURL("https://example.com/"));
+  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing && provider_run.problem == "the browser does not run a provider yet", "the browser does not run a provider yet: " + provider_run.problem);
   // The comment tells what the file says it does: the words in it are the words of the checks.
-  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps"})
+  for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps", "provider"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);
   Check(shipped.find("Mac") == std::string::npos || shipped.find("macOS") != std::string::npos, "it says \"macOS\", not \"Mac\"");
 }

@@ -3,11 +3,15 @@
 
 `commands.jsonc` in [your config folder](config-folder.md) adds entries to the command bar. It is JSON with `//` and `/* */` comments, and a comma after the last item. One object, one list, `"commands"`.
 
-Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps` and `run`. Optional keys are `aliases`, `sites`, `timeout` (a `run` entry only) and `notify` (a `run` or a `steps` entry). An entry that is not a `run` entry and has a `timeout`, or is not a `run` or `steps` entry and has a `notify`, is refused.
+Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps`, `run` and `provider`. A `provider` may add one of `open`, `steps` or `run` next to it, on the same entry, as what Return does with a row. Optional keys are `aliases`, `sites`, `timeout` (a `run` entry, or a provider whose Return is a `run`) and `notify` (a `run` or a `steps` entry, or a provider whose Return is one of them). An entry that has a `timeout` and does not run a program, or has a `notify` and does not run a program or steps, is refused.
 
-All four kinds run. In the command bar a `url` entry opens its page, as any page typed in the bar does. An `open`, a `steps` and a `run` entry show up in `@actions` and are found by their title or alias like the others, with the word "Command" beside them. Return runs the entry. A key in `keybindings.toml` that names one runs it the same way. See [Keyboard shortcuts](keybindings.md#your-own-commands). `crescent config check` reads and checks all four kinds.
+There are five kinds. The browser runs four: `url`, `open`, `steps` and `run`. It does not run `provider` entries yet; a later version shows them in the command bar.
+
+In the command bar a `url` entry opens its page, as any page typed in the bar does. An `open`, a `steps` and a `run` entry show up in `@actions` and are found by their title or alias like the others, with the word "Command" beside them. Return runs the entry. A key in `keybindings.toml` that names one runs it the same way. See [Keyboard shortcuts](keybindings.md#your-own-commands). `crescent config check` reads and checks all five kinds.
 
 An entry that cannot run yet is shown with the reason after its title, for example "Standup: turn on Run my programs" or "Notes: choose a folder for `notes` on this computer". Return on it does nothing. A private or guest window does not offer an entry that uses `{url}`, `{host}` or `{title}`.
+
+An entry with a `provider` object is a [provider](#live-results-providers). It has no `url`, and at most one of `open`, `steps` and `run`, written next to `provider` and not inside it. This version reads and checks it, and does not run it: the command bar does not offer it (an alias or a title of a provider finds nothing, `@actions` does not list it, and its alias does not take a search engine's keyword away). A key that names a provider in `keybindings.toml` is read and does nothing, and the check and `config-status.json` say so.
 
 Your ids start with `user.`. An id that starts with `crescent.` is only for changing an entry Crescent ships. Settings never writes this file.
 
@@ -54,7 +58,7 @@ A step `{ "mode": … }` is refused for now with "mode steps come in a later ver
 
 `"optional": true` may be written on any object step. A step that names nothing is reported: `entry 3: step 2 names split.creat, which is not a command`.
 
-A step that names an entry may name one written later in the file. It may name a `url`, `open` or `run` entry that is kept (see below). It may not name a `steps` entry, and a `steps` entry may not name itself: the step is refused with "a step cannot run another steps entry".
+A step that names an entry may name one written later in the file. It may name a `url`, `open` or `run` entry that is kept (see below). It may not name a `steps` entry, and a `steps` entry may not name itself: the step is refused with "a step cannot run another steps entry". It may not name a provider either: "a step cannot run a provider".
 
 **How a chain runs.**
 
@@ -73,14 +77,14 @@ A `steps` entry that names an entry with `{query}` needs text after its alias, a
 `crescent config check` and the browser decide this the same way, in five steps. The same file gives the same answer every time.
 
 1. **Each entry is read on its own.** An entry with a mistake in it (a missing or wrong field, an unknown key, a bad step, an id that breaks the rules) is ignored with one warning. It holds no id and takes no place.
-2. **Ids of `url`, `open` and `run` entries.** The first of them in the file holds its id. A later one with the same id is ignored as a duplicate, and the warning names the entry that holds the id.
-3. **Ids of `steps` entries.** A `steps` entry whose id a `url`, `open` or `run` entry holds is ignored as a duplicate of that entry, **whichever of the two is written first**. Among `steps` entries, the first holds its id.
-4. **The limit of 200.** In file order, the first 200 entries that hold an id are kept, `steps` entries included. The rest are ignored, with one warning for the first of them.
-5. **Steps.** A `steps` entry that is kept is good only if every step names one of Crescent's commands, or a `url`, `open` or `run` entry that is kept (inside the 200). Otherwise the entry is ignored, and the warning names the step.
+2. **Ids of `url`, `open`, `run` and provider entries.** The first of them in the file holds its id. A later one with the same id is ignored as a duplicate, and the warning names the entry that holds the id. A provider holds its id like a `url` entry does, whatever it does on Return.
+3. **Ids of `steps` entries.** A `steps` entry whose id a `url`, `open`, `run` or provider entry holds is ignored as a duplicate of that entry, **whichever of the two is written first**. Among `steps` entries, the first holds its id.
+4. **The limit of 200.** In file order, the first 200 entries that hold an id are kept, `steps` entries and providers included. The rest are ignored, with one warning for the first of them.
+5. **Steps.** A `steps` entry that is kept, and a provider whose Return action is `steps`, is good only if every step names one of Crescent's commands, or a `url`, `open` or `run` entry that is kept (inside the 200). Otherwise the entry is ignored, and the warning names the step. A step that names a `steps` entry or a provider is refused.
 
-A `steps` entry never depends on another `steps` entry, because a step may not name one. So the order `steps` entries are written in cannot change which of them are kept. The order of entries that share an id, and the order that decides the limit, are the file's order.
+A `steps` entry or a provider never depends on another one, because a step may not name one. So the order they are written in cannot change which of them are kept. The order of entries that share an id, and the order that decides the limit, are the file's order.
 
-**A limit of this rule.** A `steps` entry that is ignored for its steps still counts toward the 200 entries and keeps its id. A page the limit leaves out because of it stays out, a later `steps` entry with its id is a duplicate of it, and a step that names its id is told that it is a `steps` entry. For example, with two chains that name the last two of 200 pages, written first, the chains take two of the 200 places, so those two pages are past the limit, and both chains are ignored for naming them.
+**A limit of this rule.** A `steps` entry, or a provider with `steps`, that is ignored for its steps still counts toward the 200 entries and keeps its id. A page the limit leaves out because of it stays out, a later `steps` entry with its id is a duplicate of it, and a step that names its id is told that it is a `steps` entry. For example, with two chains that name the last two of 200 pages, written first, the chains take two of the 200 places, so those two pages are past the limit, and both chains are ignored for naming them.
 
 ## run
 
@@ -113,6 +117,76 @@ Programs start on macOS and Linux for now. On other systems the entry is shown a
 
 The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where to put a script and what it gets.
 
+## Live results (providers)
+
+A provider fills the command bar with rows as you type. You write a small program. Crescent runs it with what you typed, and shows what it prints.
+
+**This version only reads and checks a provider.** The command bar does not show its rows yet; they come in a later version. `crescent config check` says what is wrong with the entry, as it does for any other.
+
+```jsonc
+// commands.jsonc
+{
+  "commands": [
+    { "id": "user.issues", "title": "Issues", "aliases": ["issues"],
+      "provider": { "run": ["scripts/issues", "{query}"], "min_chars": 2, "cache_seconds": 60, "max_rows": 6 },
+      "open": "https://github.com/acme/app/issues/{value}" },
+  ],
+}
+```
+
+Type `issues`, a space, and what to look for. The first word must be the alias, exactly. A provider needs at least one alias.
+
+**The `provider` object.**
+
+| Key | Default | Range |
+| --- | --- | --- |
+| `run` | none, required | the program, written as for a `run` entry. It may use `{query}` and nothing else, except a `{path:name}` at the start of the program. |
+| `min_chars` | 1 | 0 to 20. With 0 the program runs as soon as the alias and a space are typed, with an empty query. |
+| `timeout_ms` | 2000 | 200 to 10000 |
+| `cache_seconds` | 30 | 0 to 3600. With 0 nothing is remembered. |
+| `max_rows` | 6 | 1 to 20 |
+
+**What Return does with a row.** Write at most one of `open`, `run` and `steps`, next to `provider` on the same entry (as in the example above), not inside it. They may use `{value}` (the row's value), `{label}` (its label) and `{query}` (what you typed). They may not use the page's `{url}`, `{host}` or `{title}`. `{value}` may not be written in the part of an address between `//` and the first `/`. A provider has no `url`: write the page as `open`. With none of the three, Return opens the row's value, so the value must be an `http` or `https` address with no user name or password.
+
+A provider that has `steps` is checked as a `steps` entry is, and a step may name only Crescent's commands or a `url`, `open` or `run` entry.
+
+**What the program prints.** UTF-8, one row for each line (LF or CRLF):
+
+```
+label TAB value TAB subtitle
+```
+
+The subtitle is optional. A line with no TAB is a row whose value is its label. Empty lines are skipped. A line with more than two TABs is dropped. Nothing is trimmed: a label, a value and a subtitle are what the program printed, and the value reaches your address or your program exactly so. A CR is a line end only as the first half of CRLF; any other CR makes its line dropped. The program has to exit with 0.
+
+| Limit | Value | Over it |
+| --- | --- | --- |
+| everything it prints | 64 KiB | the run fails |
+| rows read | 50 | the rest are ignored |
+| label, subtitle | 200 bytes each | the line is dropped |
+| value | 2048 bytes | the line is dropped |
+| characters | valid UTF-8, with none of: a control character (including TAB inside a field, and CR), U+2028, U+2029, U+061C, U+200B to U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF (nothing that is not seen, and no text-direction control). A joined emoji such as a family or a person with a laptop holds U+200D, so it is dropped. | the line is dropped |
+| label or value | not empty, and not only spaces | the line is dropped |
+| value, when there is no `open`, `run` or `steps` | an `http` or `https` address with `//` after the scheme, a host (a name, or an IPv6 address in brackets), an optional `:port`, no user name or password, no space | the line is dropped |
+
+A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, and one run at a time for each provider. It is stopped when you type again, or after `timeout_ms`. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: a change to any part of it, or any change to `commands.jsonc`, makes them be asked for again. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
+
+**An example program.** Save it as `scripts/issues` in your config folder, and run `chmod +x scripts/issues`.
+
+```sh
+#!/bin/sh
+# scripts/issues: one row for each open issue of acme/app that matches what you typed.
+# A row is: label, TAB, value, TAB, subtitle. The subtitle is optional.
+# Print nothing else: everything on stdout is read as rows.
+set -eu
+query="$1"
+gh issue list --repo acme/app --state open --search "$query" --limit 10 \
+  --json number,title,author \
+  --jq '.[] | [.title, (.number | tostring), .author.login] | @tsv'
+# If it cannot find gh, write gh's full path above.
+```
+
+**What you type goes to your program.** That is how a provider works: the text after the alias is one argument of the program. It may start with `-`. Pass it on as an argument, as `--search "$query"` does above. Never put it into a command line that a shell reads again, or into `eval`. A row is only text: its label can say something its value does not, so the value is what opens.
+
 ## Your own menus
 
 `menus.toml` in [your config folder](config-folder.md) does three things in the command bar (Cmd+T) and in Settings > Shortcuts. It renames one of Crescent's commands. It hides one. It makes groups of your own, with the commands you pick in them. It is TOML. Settings never writes it.
@@ -141,7 +215,7 @@ order = 10
 title = "CI"
 
 [menu.work.ci.rerun]
-command = "user.jira"
+command = "user.board"
 title = "Open the board"
 ```
 
