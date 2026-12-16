@@ -2456,10 +2456,13 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     std::vector<SnoozedTab> order;
     std::map<std::string, tabs::TabInterface*> by_id;
     SpaceTags tags(browser);
+    // Every sleeping pin of the window, whatever its Space: the All Snoozed panel lists them all.
+    std::string all_sleeping;
     for (auto* tab : *browser->GetTabStripModel()) {
-      if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || tags.Of(tab) != active_space || !IsTabAsleep(tab))
-        continue;
+      if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || !IsTabAsleep(tab)) continue;
       const std::string id = TabArchiveIdentity(tab->GetContents());
+      all_sleeping += id + ":" + base::NumberToString(SnoozeUntil(tab->GetContents())) + ":" + base::UTF16ToUTF8(PinLabel(tab)) + "|";
+      if (tags.Of(tab) != active_space) continue;
       by_id[id] = tab;
       order.push_back({id, PinLabel(tab), SnoozeUntil(tab->GetContents())});
     }
@@ -2479,8 +2482,12 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
                      ":" + folder + ":" + base::UTF16ToUTF8(folder.empty() ? u"" : SidebarFolderPath(folders, folder));
       }
     }
-    // The panel, when it is open, lists the same pins (and those of the other Spaces).
-    RefreshAllSnoozed(browser);
+    // The panel, when it is open, lists the same pins (and those of the other Spaces): told when one of them changed (looking for the
+    // panel walks the window's views).
+    if (all_sleeping != all_sleeping_signature_) {
+      all_sleeping_signature_ = std::move(all_sleeping);
+      RefreshAllSnoozed(browser);
+    }
     if (signature == snoozed_signature_) return false;
     snoozed_signature_ = std::move(signature);
     // The countdown replaces these views. Keep the keyboard on the same pin
@@ -2835,6 +2842,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   const base::TimeTicks created_ = base::TimeTicks::Now();
   std::string snooze_signature_;
   std::string snoozed_signature_;  // What the Snoozed section was made from (UpdateSnoozed).
+  std::string all_sleeping_signature_;  // The window's sleeping pins as the All Snoozed panel last heard of them.
   bool snoozed_collapsed_ = false;
   views::ViewTracker scroll_;
   base::CallbackListSubscription scrolled_;
