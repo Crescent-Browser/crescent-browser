@@ -2823,8 +2823,12 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         continue;
       }
       if (row.size() == 1) {
-        auto* button = group->AddChildView(std::make_unique<FolderPinButton>(
-            browser, row.front(), PinLabel(row.front()), /*in_split_row=*/false, rows_.GetWeakPtr()));
+        TRACE_EVENT0("views", "Crescent.PinRow.Make");
+        FolderPinButton* button = nullptr;
+        { TRACE_EVENT0("views", "Crescent.PinRow.Make.New");
+          auto made = std::make_unique<FolderPinButton>(browser, row.front(), PinLabel(row.front()), /*in_split_row=*/false, rows_.GetWeakPtr());
+          TRACE_EVENT0("views", "Crescent.PinRow.Make.Add");
+          button = group->AddChildView(std::move(made)); }
         button->SetProperty(views::kMarginsKey, row_insets);
         button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 12, 0, 0)));
         if (IsTabDue(row.front())) button->SetSnoozeIndicator(u"Due", /*sleeping=*/false);
