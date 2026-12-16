@@ -377,15 +377,15 @@ HttpResponse DesktopReplica::SendWithFallback(const HttpRequest& request) {
   if (True(state_, "hosted")) {
     const std::string prefix = HostedPrefix();
     if (prefix.empty() || request.target.compare(0, prefix.size(), prefix) != 0 ||
-        request.target.compare(prefix.size(), 4, "/v2/") != 0) return {.status = 0};
+        request.target.compare(prefix.size(), 4, "/v2/") != 0) return {.status = 0, .headers = {}, .body = {}};
     HttpRequest inner = request;
     inner.target.erase(0, prefix.size());
     if (inner.method == "POST" && inner.target == "/v2/ops") {
       push_refusal_ = PushRefusal(inner);
-      if (!push_refusal_.empty()) return {.status = 0};
+      if (!push_refusal_.empty()) return {.status = 0, .headers = {}, .body = {}};
     }
     HttpResponse response = config_.hosted_transport(request);
-    if (response.body.size() > ResponseBodyLimit(inner.target)) return {.status = 0};
+    if (response.body.size() > ResponseBodyLimit(inner.target)) return {.status = 0, .headers = {}, .body = {}};
     return response;
   }
   if (!vpn_route_ || *vpn_route_ == *route_) return Send(*route_, request);
