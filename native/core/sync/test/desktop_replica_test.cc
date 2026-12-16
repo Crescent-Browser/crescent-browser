@@ -1361,8 +1361,10 @@ void HostedVault() {
   const Json held = joining.Sync();
   CHECK_TEST(True(held) && !True(held, "complete") && Str(*held.Get("stopped"), "error") == "ENTITLEMENT_INACTIVE");
   CHECK_TEST(Int(joining.Status(), "pending") == 1);
+  CHECK_TEST(Str(joining.Status(), "stopped") == "ENTITLEMENT_INACTIVE");
   refuse_writes.clear();
   CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0);
+  CHECK_TEST(!joining.Status().Has("stopped"));
   // State made for one service never opens for the other.
   {
     auto elsewhere = config(client_disk);

@@ -161,6 +161,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_dev_hub PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_dev_hub PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_dev_hub_self_test COMMAND crescent_dev_hub --self-test)
+
+    # Hosted desktop replicas over stdin and stdout, driven against the real sync Worker (tools/hosted_replica.cc; packages/cloud/worker/native-interop.test.mjs).
+    add_executable(crescent_hosted_replica tools/hosted_replica.cc)
+    target_link_libraries(crescent_hosted_replica PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
+    target_compile_options(crescent_hosted_replica PRIVATE ${CRESCENT_STRICT})
   endif()
 else()
   message(STATUS "OpenSSL 3 not found (or Windows): the conformance vector tests are not built")

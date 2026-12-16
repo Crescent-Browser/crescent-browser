@@ -163,6 +163,7 @@ class DesktopReplica {
   Json HostedSetup(const Json& profile);
   Json HostedApprove(const Json& request);
   Json MembershipRefused(const Json& answer);
+  std::string stopped_;  // what the service refused the outbox with, for Status
   Json HostedAddProfile(const Json& profile);
   std::string HostedPrefix() const;
   void SaveRelationship(Json state);

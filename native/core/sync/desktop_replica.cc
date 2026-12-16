@@ -306,8 +306,10 @@ Json DesktopReplica::Status() const {
   }
   result.Set("device", core_->device_id());
   result.Set("vault", Str(state_, "vault"));
-  if (!Str(state_, "hubKey").empty())
+  if (!Str(state_, "hubKey").empty()) {
+    result.Set("hubPublicKey", Str(state_, "hubKey"));  // public; the hosted socket's owner reopens it when this changes
     result.Set("hubDevice", DeviceIdOf(*crypto_, DecodeBase64(Str(state_, "hubKey"), 65, 65)));
+  }
   // What the Hub's Bonjour TXT carries for this vault (`vh`) and this Hub (`h`): a discovery takes a service for a candidate only when both match (transport.h: BonjourTxt). Not secret; anyone on the network sees them.
   result.Set("bonjourHint", BonjourHint(*crypto_, Str(state_, "vault")));
   if (route_) {
@@ -318,6 +320,7 @@ Json DesktopReplica::Status() const {
   result.Set("hostedFounder", True(state_, "founder"));
   result.Set("hostedRecoverySaved", True(state_, "recoverySaved"));
   result.Set("routeVerified", True(state_, "routeVerified"));
+  if (!stopped_.empty()) result.Set("stopped", stopped_);
   if (vpn_route_) {
     result.Set("vpnHost", vpn_route_->Host());
     result.Set("vpnPort", static_cast<int64_t>(vpn_route_->port));
@@ -875,6 +878,11 @@ Json DesktopReplica::Sync() {
     push_refusal_.clear();
     Json result = client_->Sync();
     if (!push_refusal_.empty()) return Fail(push_refusal_);
+    if (True(result, "ok")) {
+      // A hosted service that refused the outbox (a lapsed plan, a full vault): the host says so until a send goes through.
+      if (result.Has("stopped")) stopped_ = SyncRefusal(result);
+      else if (True(result, "complete")) stopped_.clear();
+    }
     if (True(result, "ok") && True(result, "complete")) {
       Json state = state_;
       state.Set("enrolled", true);
