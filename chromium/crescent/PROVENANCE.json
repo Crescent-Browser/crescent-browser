@@ -1831,6 +1831,42 @@
     "unplaced_policy.h": {
       "provenance": "crescent"
     },
+    "updater/swap_app.sh": {
+      "provenance": "crescent"
+    },
+    "updater/updater_endpoints.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_install_mac.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_install_mac.mm": {
+      "provenance": "crescent"
+    },
+    "updater/updater_policy.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_prefs.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_prefs.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_row.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_row.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_service.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_service.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_smoke.cc": {
+      "provenance": "crescent"
+    },
     "url_display.h": {
       "provenance": "crescent"
     },
@@ -1907,7 +1943,8 @@
       "0007-macos-shell-integration.patch",
       "0008-browser-services-and-features.patch",
       "0009-engine-media-and-network.patch",
-      "0010-desktop-hub-client.patch"
+      "0010-desktop-hub-client.patch",
+      "0011-in-app-updater.patch"
     ]
   }
 }
