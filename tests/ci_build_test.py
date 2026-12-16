@@ -100,7 +100,7 @@ class Branding(unittest.TestCase):
 
 class DataDirectory(unittest.TestCase):
     """The app keeps its data in ~/Library/Application Support/<CrProductDirName>, read from the outer app's Info.plist.
-    A release and a locally packaged app use `Crescent` (patch 0002); a CI-built test app must not share it."""
+    Only a release uses `Crescent`; patch 0002 sets `Crescent Dev` for development builds and a CI-built test app has its own."""
     PATCH = (ROOT / 'chromium/patches/0002-macos-crescent-brand-and-data-directory.patch').read_text()
 
     def patched_plist(self):
@@ -134,11 +134,27 @@ class DataDirectory(unittest.TestCase):
     def test_a_release_build_keeps_the_data_directory(self):
         self.assertEqual(self.prepared(release=True)['CrProductDirName'], 'Crescent')
 
-    def test_locally_packaged_apps_keep_theirs(self):
-        # Local builds never run ci_build.py (it refuses outside GitHub Actions): they get what the patch says.
-        self.assertIn('+\t<key>CrProductDirName</key>\n+\t<string>Crescent</string>\n', self.PATCH)
+    def test_a_tree_patched_by_the_older_patch_still_prepares(self):
+        old = self.PATCH.replace('+\t<string>Crescent Dev</string>\n', '+\t<string>Crescent</string>\n')
+        self.assertNotEqual(old, self.PATCH)
+        with patch.object(DataDirectory, 'PATCH', old):
+            self.assertEqual(self.prepared(release=True)['CrProductDirName'], 'Crescent')
+            self.assertEqual(self.prepared(release=False)['CrProductDirName'], 'Crescent CI Test')
+
+    def test_an_unknown_data_directory_is_refused(self):
+        with self.assertRaises(ci_build.BuildError):
+            ci_build.app_plist_text('<key>CrProductDirName</key><string>Elsewhere</string>', release=True)
+
+    def test_locally_packaged_apps_keep_their_own(self):
+        # Local builds never run ci_build.py (it refuses outside GitHub Actions): they get what the patch says, and the
+        # packaging helper names the test copy and its data folder, never the release's.
+        self.assertIn('+\t<key>CrProductDirName</key>\n+\t<string>Crescent Dev</string>\n', self.PATCH)
         packaging = (ROOT / 'tools/package-macos-dev.py').read_text()
-        self.assertEqual(packaging.count("metadata['CrProductDirName'] = 'Crescent QA'"), 1)
+        self.assertIn("shown_name = 'Crescent Dev'", packaging)
+        self.assertIn("data_directory = 'Crescent Dev'", packaging)
+        self.assertEqual(packaging.count("shown_name = data_directory = 'Crescent QA'"), 1)
+        self.assertIn("metadata['CFBundleDisplayName'] = shown_name", packaging)
+        self.assertIn("output.name.casefold() == 'crescent browser.app'", packaging)
         self.assertNotIn('CI Test', packaging)
 
 
