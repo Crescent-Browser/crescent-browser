@@ -130,3 +130,17 @@ test('the zap picker script is valid JavaScript', () => {
   assert.match(script, /'Escape'/);
   assert.ok(script.includes('e.isTrusted!==true'), 'the picker takes only events the person made');
 });
+
+test('the sidebar Create menu has no Easel item, and New Boost makes a Boost for the active page', () => {
+  const folders = crescent('folder_views.cc');
+  assert.ok(!/New Easel|kEasel/.test(folders), 'no Easel item');
+  assert.match(folders, /case kBoost: return !crescent::HostForNewBoost\(window_\.get\(\)\)\.empty\(\)/);
+  assert.match(folders, /command == kBoost\) \{ crescent::NewBoostForActivePage\(window\.get\(\)\)/);
+});
+
+test('the Boosts page follows the active tab and its committed URL', () => {
+  const views = crescent('boost_views.cc');
+  assert.match(views, /public TabStripModelObserver/);
+  assert.match(views, /GetTabStripModel\(\)->AddObserver\(this\)/);
+  assert.match(views, /OnTabChangedAt\([^)]*\) override \{ UpdateNewButton\(\)/);
+});

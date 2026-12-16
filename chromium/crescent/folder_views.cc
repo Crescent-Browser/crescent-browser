@@ -3,6 +3,7 @@
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include "crescent/boost_views.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/split_widths.h"
@@ -2608,7 +2609,6 @@ class SidebarCreateButton : public views::ImageButton,
     menu_.AddItemWithIcon(kSpace, u"New Space", icon(kTabGroupOldIcon));
     menu_.AddItemWithIcon(kFolder, u"New Folder", icon(vector_icons::kFolderFlippableIcon));
     menu_.AddSeparator(ui::NORMAL_SEPARATOR);
-    menu_.AddItem(kEasel, u"New Easel");
     menu_.AddItem(kBoost, u"New Boost");
     menu_.AddSeparator(ui::NORMAL_SEPARATOR);
     menu_.AddItemWithIcon(kSplit, u"New Split", icon(kDockToRightIcon));
@@ -2625,7 +2625,8 @@ class SidebarCreateButton : public views::ImageButton,
         return tab && !tab->IsPinned() && !tab->IsSplit() &&
             chrome::IsCommandEnabled(window_.get(), kSplitRightCommandBarCommand);
       }
-      default: return false;  // Easel and Boost editors are not implemented.
+      case kBoost: return !crescent::HostForNewBoost(window_.get()).empty();  // an http(s) page in front
+      default: return false;
     }
   }
   bool GetAcceleratorForCommandId(int command, ui::Accelerator* accelerator) const override {
@@ -2649,13 +2650,14 @@ class SidebarCreateButton : public views::ImageButton,
         base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window, int command) {
           if (!window) return;
           if (command == kFolder) { ShowCreateFolder(window.get()); return; }
+          if (command == kBoost) { crescent::NewBoostForActivePage(window.get()); return; }
           const int native = command == kSpace ? kCreateSpaceCommand :
                              command == kSplit ? kSplitRightCommandBarCommand : kCommandBarCommand;
           chrome::ExecuteCommand(window.get(), native);
         }, window_, command));
   }
  private:
-  enum { kSpace = 1, kFolder, kEasel, kBoost, kSplit, kTab };
+  enum { kSpace = 1, kFolder, kBoost, kSplit, kTab };
   void Open() {
     if (!window_ || !GetWidget() || (runner_ && runner_->IsRunning())) return;
     runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::HAS_MNEMONICS);
