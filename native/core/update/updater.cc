@@ -50,6 +50,7 @@ void Updater::Dismiss() {
 
 void Updater::CheckStarted() {
   if (phase_ == Phase::kIdle || phase_ == Phase::kUpToDate || phase_ == Phase::kAvailable || phase_ == Phase::kError) {
+    offer_kept_ = phase_ == Phase::kAvailable;
     phase_ = Phase::kChecking;
     error_ = ErrorKind::kNone;
     detail_.clear();
@@ -58,6 +59,13 @@ void Updater::CheckStarted() {
 
 void Updater::CheckFinished(int64_t now, const CheckResult& result) {
   if (phase_ != Phase::kChecking) return;
+  const bool kept = offer_kept_;
+  offer_kept_ = false;
+  if (kept && result.kind == CheckResult::Kind::kFailed) {  // the offer stands; the next try is soon
+    phase_ = Phase::kAvailable;
+    Schedule(now, options_.retry_after_error);
+    return;
+  }
   switch (result.kind) {
     case CheckResult::Kind::kUpToDate:
       phase_ = Phase::kUpToDate;
@@ -120,6 +128,8 @@ bool Updater::RowVisible() const {
     case Phase::kAvailable:
     case Phase::kReady:
       return dismissed_ != version_;
+    case Phase::kChecking:
+      return offer_kept_ && dismissed_ != version_;
     case Phase::kDownloading:
     case Phase::kPreparing:
       return true;  // the person started it: it stays in view until it is ready
@@ -131,7 +141,8 @@ bool Updater::RowVisible() const {
 std::string Updater::RowText() const {
   const std::string v = "v" + version_;
   switch (phase_) {
-    case Phase::kAvailable: return "Update available \xC2\xB7 " + v;
+    case Phase::kChecking:
+    case Phase::kAvailable: return phase_ == Phase::kChecking && !offer_kept_ ? std::string() : "Update available \xC2\xB7 " + v;
     case Phase::kDownloading: return progress_ >= 0 ? "Downloading " + v + " (" + std::to_string(progress_) + "%)" : "Downloading " + v;
     case Phase::kPreparing: return "Preparing " + v;
     case Phase::kReady: return manual_ ? "Open the installer for " + v : "Restart to update to " + v;
@@ -145,7 +156,7 @@ std::string Updater::Message() const {
   switch (phase_) {
     case Phase::kDisabled: return "Updates are off for test copies";
     case Phase::kIdle: return "Crescent Browser checks for updates automatically";
-    case Phase::kChecking: return "Checking for updates\xE2\x80\xA6";
+    case Phase::kChecking: return offer_kept_ ? "Crescent Browser " + v + " is available" : "Checking for updates\xE2\x80\xA6";
     case Phase::kUpToDate: return "Crescent Browser is up to date";
     case Phase::kAvailable: return "Crescent Browser " + v + " is available";
     case Phase::kDownloading: return progress_ >= 0 ? "Downloading " + v + " (" + std::to_string(progress_) + "%)" : "Downloading " + v;
@@ -163,6 +174,11 @@ std::string ErrorMessage(ErrorKind error, std::string_view detail) {
   switch (error) {
     case ErrorKind::kNone: return std::string();
     case ErrorKind::kOffline: return "Couldn't check for updates. Crescent Browser couldn't reach the network.";
+    case ErrorKind::kServerAnswered:
+      return reason.empty() ? std::string("Couldn't check for updates (the server gave an error).")
+                            : "Couldn't check for updates (the server answered " + reason + ").";
+    case ErrorKind::kClock:
+      return "Couldn't check for updates: the update information is out of date for this Mac's clock. Check the date and time in System Settings.";
     case ErrorKind::kNoUpdateInfo: return with("Couldn't read the update information.");
     case ErrorKind::kManifestRejected: return with("The update information could not be verified, so it was ignored.");
     case ErrorKind::kDownloadFailed: return with("The update could not be downloaded.");

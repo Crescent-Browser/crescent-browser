@@ -51,6 +51,14 @@ std::optional<std::string> FindInstallerName(const Pointer& pointer, std::string
   return std::nullopt;
 }
 
+std::optional<std::string> InstallerArch(std::string_view name) {
+  for (const char* arch : {"arm64", "x64", "universal"}) {
+    const std::string ending = std::string("-macos-") + arch + ".dmg";
+    if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending) return std::string(arch);
+  }
+  return std::nullopt;
+}
+
 std::string ManifestUrl(const Pointer& pointer, std::string_view installer_name) {
   return std::string("https://github.com/") + kRepository + "/releases/download/" + pointer.tag + "/" + std::string(installer_name) + ".update.json";
 }

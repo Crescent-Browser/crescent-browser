@@ -722,6 +722,13 @@ def run_steps(args, execute, work, log, steps, source, extracted, problems, prod
             found.append(f'{label}: {info.get("CFBundleIdentifier")} is not the production identity {PRODUCTION_ID}')
         if info.get('CFBundleShortVersionString') != args.version:
             found.append(f'{label}: the app is version {info.get("CFBundleShortVersionString")}, not {args.version}')
+        have = info.get('CrescentUpdateBuild')
+        if have is not None and (have != args.build or isinstance(have, bool)):
+            found.append(f'{label}: the app\'s CrescentUpdateBuild is {have!r}, not --build {args.build} '
+                         '(the build job writes it: ci_build.py product --update-build)')
+        if have is None:
+            log.event('update-build', 'missing', message=f'{label}: the app has no CrescentUpdateBuild, so the in-app updater cannot '
+                      'know its own build (ci_build.py product --update-build writes it)')
         if args.identity == '-':
             found.append(f'{label}: a release needs a real identity and notarization (ad-hoc builds are never '
                          'staged, nor signed for with the update key)')

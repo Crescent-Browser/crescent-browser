@@ -248,6 +248,7 @@ bool ValidManifestUrl(std::string_view url) {
   constexpr std::string_view kPunctuation = "-._~/?=&+%:@!$'()*,;";
   if (url.size() > 2048 || url.substr(0, kScheme.size()) != kScheme) return false;
   size_t i = kScheme.size();
+  const size_t host_start = i;
   size_t labels = 0;
   for (;;) {
     const size_t start = i;
@@ -257,7 +258,14 @@ bool ValidManifestUrl(std::string_view url) {
     if (i >= url.size() || url[i] != '.') break;
     ++i;
   }
+  const size_t host_end = i;
   if (labels < 2) return false;
+  // An IPv4 address has all-digit labels and is no DNS name: a host whose last label is all digits is refused (tools/release/update_manifest.py does the same).
+  {
+    size_t last = host_end;
+    while (last > host_start && url[last - 1] != '.') --last;
+    if (std::all_of(url.begin() + static_cast<std::ptrdiff_t>(last), url.begin() + static_cast<std::ptrdiff_t>(host_end), IsDigit)) return false;
+  }
   if (i < url.size() && url[i] == ':') {
     const size_t start = ++i;
     while (i < url.size() && IsDigit(url[i])) ++i;

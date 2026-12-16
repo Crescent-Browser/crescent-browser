@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "native/core/update/updater.h"
@@ -76,14 +77,29 @@ inline std::optional<std::string> CheckApp(const AppFacts& app, const Expectatio
   return std::nullopt;
 }
 
-// Where the update is staged: a hidden folder next to the running app, on its volume, so the swap is a rename.
-inline std::string StagingFolderName(std::string_view version) { return ".CrescentUpdate-" + std::string(version); }
-inline bool IsStagingFolderName(std::string_view name) { return name.substr(0, 16) == ".CrescentUpdate-"; }
+// Where the update is staged: a uniquely named hidden folder (".CrescentUpdate-" + random characters, made like mkdtemp) next to the running app, on
+// its volume, so the swap is a rename.
+inline constexpr char kStagingPrefix[] = ".CrescentUpdate-";
+inline bool IsStagingFolderName(std::string_view name) { return name.size() > sizeof(kStagingPrefix) - 1 && name.substr(0, sizeof(kStagingPrefix) - 1) == kStagingPrefix; }
+// Files inside a staging folder: the swap script's process id (held while it waits), the staging browser's process id, and the relaunch request.
+inline constexpr char kSwapPidFile[] = ".swap.pid";
+inline constexpr char kStagingPidFile[] = ".staging.pid";
+inline constexpr char kRelaunchFile[] = "relaunch";
+inline constexpr char kBackupName[] = "previous.app";
 
-// The swap script's arguments (swap_app.sh): PID CURRENT STAGED BACKUP LOG [no-open].
-inline std::vector<std::string> SwapArguments(std::string script, int pid, std::string_view current, std::string_view staged,
-                                              std::string_view backup, std::string_view log) {
-  return {"/bin/sh", std::move(script), std::to_string(pid), std::string(current), std::string(staged), std::string(backup), std::string(log)};
+// What the swap script checks on the staged bundle right before the swap: the designated requirement of the release for the release identity,
+// "plain" (a deep strict verification) for a test copy.
+// Nothing for an expectation that names a team but cannot be turned into a requirement: that never degrades to "plain".
+inline std::optional<std::string> SwapRequirement(const Expectation& e) {
+  if (e.team_id.empty()) return std::string("plain");
+  return CodesignRequirement(e);
+}
+
+// The swap script's arguments (swap_app.sh): PID CURRENT STAGED BACKUP LOG MODE REQUIREMENT. MODE is always "normal" here.
+inline std::vector<std::string> SwapArguments(std::string script, int pid, std::string_view current, std::string_view staged, std::string_view backup,
+                                              std::string_view log, std::string_view requirement) {
+  return {"/bin/sh", std::move(script), std::to_string(pid), std::string(current), std::string(staged), std::string(backup), std::string(log), "normal",
+          std::string(requirement)};
 }
 
 // Whether `path` is a plausible place to update in place: an absolute path to a bundle with this name. Anything else (a translocated or

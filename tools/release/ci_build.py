@@ -835,15 +835,21 @@ def check_app_version(version):
         raise BuildError('The app version is MAJOR.MINOR.PATCH.')
 
 
-def set_app_version(app, version):
+def set_app_version(app, version, update_build=None):
     """Write the release version into the app's own Info.plist (Finder and the release checks read it). Chromium finds its
-    framework by the version it was built with, so the framework and helpers keep the Chromium version."""
+    framework by the version it was built with, so the framework and helpers keep the Chromium version. `update_build` is the
+    release's update-manifest build number: it goes in as CrescentUpdateBuild (an integer), which the in-app updater reads as the
+    installed build; the signature on the app covers it."""
     check_app_version(version)
+    if update_build is not None and (isinstance(update_build, bool) or not isinstance(update_build, int) or update_build < 1):
+        raise BuildError('The update build number is a positive integer.')
     path = Path(app) / 'Contents/Info.plist'
     info = plistlib.loads(path.read_bytes())
     if info.get('CFBundleIdentifier') != PRODUCTION_ID:
         raise BuildError(f'Only a release build ({PRODUCTION_ID}) gets a release version; this app is {info.get("CFBundleIdentifier")}.')
     info['CFBundleShortVersionString'] = version
+    if update_build is not None:
+        info['CrescentUpdateBuild'] = update_build
     path.write_bytes(plistlib.dumps(info))
 
 
@@ -863,7 +869,7 @@ def file_record(path):
     return {'file': Path(path).name, 'size': Path(path).stat().st_size, 'sha256': digest.hexdigest()}
 
 
-def collect_product(name, out, destination, source=None, version=None, info=None):
+def collect_product(name, out, destination, source=None, version=None, info=None, update_build=None):
     """What the packaging job needs, in `destination`: the app (macOS, as a tar that keeps its links), mini_installer.exe
     (Windows) or the Linux files and icon (as a tar), plus args.gn and build.json: `info` with the digests of the other
     two, which the packaging job checks before it signs (assemble.py check-build)."""
@@ -874,7 +880,7 @@ def collect_product(name, out, destination, source=None, version=None, info=None
         if not app.is_dir():
             raise BuildError(f'{app} was not built.')
         if version:
-            set_app_version(app, version)
+            set_app_version(app, version, update_build)
         payload = destination / 'crescent-macos-arm64-app.tar'
         with tarfile.open(payload, 'w', format=tarfile.PAX_FORMAT) as tar:
             tar.add(app, arcname=APP)
@@ -911,7 +917,9 @@ def command_product(args):
             'chromiumRevision': pin['revision'], 'version': args.version or None}
     if args.version and not args.release:
         raise BuildError('--version is for a release build (--release).')
-    names = collect_product(args.platform, SOURCE / OUT_NAME, args.out_dir, SOURCE, args.version, info)
+    if args.update_build and not args.version:
+        raise BuildError('--update-build goes with --version.')
+    names = collect_product(args.platform, SOURCE / OUT_NAME, args.out_dir, SOURCE, args.version, info, args.update_build)
     log('Product: ' + ', '.join(names))
 
 
@@ -962,6 +970,7 @@ def main(argv=None):
     sub = command('product', release=True)
     sub.add_argument('--out-dir', required=True)
     sub.add_argument('--version')
+    sub.add_argument('--update-build', type=int, help='the release\'s update-manifest build number (macOS: written as CrescentUpdateBuild)')
     sub = command('check-identity', platform=False)
     sub.add_argument('--keychain', required=True)
     sub.add_argument('--identity', required=True)

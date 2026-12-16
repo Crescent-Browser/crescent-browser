@@ -26,6 +26,8 @@ enum class Phase { kDisabled, kIdle, kChecking, kUpToDate, kAvailable, kDownload
 enum class ErrorKind {
   kNone,
   kOffline,           // no answer from the network
+  kServerAnswered,    // a server answered with an error status (detail: the status, "404")
+  kClock,             // the manifest is not yet valid or has expired: this Mac's clock may be wrong
   kNoUpdateInfo,      // the pointer or the manifest could not be read
   kManifestRejected,  // the manifest did not verify (detail: the reason code)
   kDownloadFailed,
@@ -75,6 +77,7 @@ class Updater {
   const std::string& dismissed_version() const { return dismissed_; }
 
   // The host reports.
+  // A check that starts while an update is on offer keeps the offer in view (the row stays, a failed check changes nothing).
   void CheckStarted();
   void CheckFinished(int64_t now, const CheckResult& result);
   void DownloadProgress(int64_t received, int64_t total);
@@ -102,6 +105,7 @@ class Updater {
   ErrorKind error_ = ErrorKind::kNone;
   int progress_ = -1;
   bool manual_ = false;
+  bool offer_kept_ = false;  // a check is running while an update is on offer
   int64_t next_check_at_ = 0;
 };
 

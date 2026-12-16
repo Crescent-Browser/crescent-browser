@@ -122,6 +122,9 @@ RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool fro
   // The in-app updater's requests (crescent/updater): the website's release pointer and GitHub's release assets, nowhere else.
   if (annotation_hash == AnnotationHash(updater::kAnnotationId))
     return updater::IsUpdaterEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
+  // A test copy's updater test (--crescent-update-pointer-url): its own annotation, loopback only.
+  if (annotation_hash == AnnotationHash(updater::kTestAnnotationId))
+    return updater::IsUpdaterTestEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
   if (!IsGoogleOwnedHost(url.host())) return RequestDecision::kAllow;
   if (Contains(kDirected, annotation_hash) || Contains(kReviewedServices, annotation_hash))
     return RequestDecision::kAllow;

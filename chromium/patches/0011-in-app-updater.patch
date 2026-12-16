@@ -76,16 +76,16 @@ diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browse
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -759,14 +759,16 @@
- }
- 
- source_set("browser_view") {
--  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/updater/updater_row.cc", "//crescent/updater/updater_prefs.cc" ]
+@@ -763,10 +763,18 @@
    if (is_mac) {
--    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
-+    sources += [ "//crescent/updater/updater_service.cc", "//crescent/updater/updater_install_mac.mm", "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
+     sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
      frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
++  }
++  # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
++  # (crescent/updater, docs/plans/in-app-updater.md).
++  sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
++  if (is_mac) {
++    sources += [ "//crescent/updater/updater_install_mac.mm", "//crescent/updater/updater_service.cc" ]
    }
    public_deps = [ ":browser_view_header" ]
    deps = [
@@ -132,13 +132,13 @@ diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/hel
 diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browser/ui/webui/help/version_updater_mac.mm
 --- a/chrome/browser/ui/webui/help/version_updater_mac.mm
 +++ b/chrome/browser/ui/webui/help/version_updater_mac.mm
-@@ -4,113 +4,22 @@
+@@ -4,113 +4,23 @@
  
  #include "chrome/browser/ui/webui/help/version_updater.h"
  
 -#import <Foundation/Foundation.h>
 -
--#include <algorithm>
+ #include <algorithm>
  #include <memory>
  #include <string>
  #include <utility>
@@ -252,7 +252,7 @@ diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browse
   public:
    VersionUpdaterMac() = default;
    VersionUpdaterMac(const VersionUpdaterMac&) = delete;
-@@ -118,20 +27,66 @@
+@@ -118,20 +28,83 @@
    ~VersionUpdaterMac() override = default;
  
    // VersionUpdater implementation.
@@ -269,7 +269,8 @@ diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browse
 +    if (promote_callback) promote_callback.Run(PromotionState::PROMOTE_HIDDEN);
 +    auto* service = crescent::updater::UpdaterService::Get();
 +    if (!service || service->state().phase() == crescent::update::Phase::kDisabled) {
-+      Report(Status::DISABLED_BY_ADMIN, 0, u"Updates are off for test copies");
++      // A plain line, not the enterprise icon DISABLED_BY_ADMIN draws: it is no policy.
++      Report(Status::DEFERRED, 0, u"Updates are off for test copies");
 +      return;
 +    }
 +    observation_.Reset();
@@ -290,25 +291,41 @@ diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browse
 +    using crescent::update::Phase;
 +    const std::u16string message = base::UTF8ToUTF16(state.Message());
 +    const std::string version = state.version();
++    // The About page draws a message with no icon and no spinner for DEFERRED and FAILED_HTTP / FAILED_DOWNLOAD, a spinner for CHECKING and UPDATING,
++    // and a Relaunch button only for NEARLY_UPDATED. An update that is on offer is therefore DEFERRED (its version in the message); About starts the
++    // download itself when a check it asked for finds one (install_when_found_), and the sidebar row offers the click.
 +    switch (state.phase()) {
-+      case Phase::kDisabled: Report(Status::DISABLED_BY_ADMIN, 0, message); break;
++      case Phase::kDisabled:
++        install_when_found_ = false;
++        Report(Status::DEFERRED, 0, message);
++        break;
 +      case Phase::kIdle:
 +      case Phase::kChecking: Report(Status::CHECKING, 0, message); break;
-+      case Phase::kUpToDate: Report(Status::UPDATED, 0, message); break;
++      case Phase::kUpToDate:
++        install_when_found_ = false;
++        Report(Status::UPDATED, 0, message);
++        break;
 +      case Phase::kAvailable:
 +        if (state.error() != crescent::update::ErrorKind::kNone) {
-+          Report(Status::FAILED, 0, message);  // the download or its checks failed: the reason, and the sidebar row still offers a retry
-+        } else if (install_when_found_) {
 +          install_when_found_ = false;
++          Report(Status::FAILED_DOWNLOAD, 0, message);  // the download or its checks failed: the reason, and the sidebar row still offers a retry
++        } else if (install_when_found_) {
++          install_when_found_ = false;  // once: a later offer in this About page waits for a click
 +          service->StartDownload();
 +        } else {
-+          Report(Status::CHECKING, 0, message);
++          Report(Status::DEFERRED, 0, message);  // "Crescent Browser v0.1.2 is available"
 +        }
 +        break;
 +      case Phase::kDownloading: Report(Status::UPDATING, std::max(state.progress_percent(), 0), message, version); break;
 +      case Phase::kPreparing: Report(Status::UPDATING, 100, message, version); break;
-+      case Phase::kReady: Report(Status::NEARLY_UPDATED, 0, message, version); break;
-+      case Phase::kError: Report(Status::FAILED, 0, message); break;
++      case Phase::kReady:
++        // Staged for a swap: Relaunch restarts to update. Staged as an installer only (the folder is not writable): nothing to relaunch, so no button.
++        Report(state.manual_install() ? Status::DEFERRED : Status::NEARLY_UPDATED, 0, message, version);
++        break;
++      case Phase::kError:
++        install_when_found_ = false;
++        Report(Status::FAILED_HTTP, 0, message);
++        break;
 +    }
 +  }
 +

@@ -14,6 +14,8 @@
 
 #include "native/core/update/json_value.h"
 #include "native/core/update/manifest.h"
+#include "native/core/update/offer.h"
+#include "native/core/update/version.h"
 #include "native/core/update/pinned_keys.h"
 #include "native/core/update/sha256.h"
 #include "native/core/update/test/check.h"
@@ -285,6 +287,27 @@ void TestRealManifest() {
   Context later = context;
   later.now = *ParseTime("2027-01-14T22:48:36Z");  // the manifest's expiresAt
   CHECK_EQ(std::string(ReasonCode(Verify(envelope, keys, later, nullptr, OpenSslVerify).result)), std::string("expired"));
+  // An expired manifest that is not newer than this app is "up to date", not an error; a newer one that is out of date is refused.
+  {
+    Installed installed;
+    installed.version = *ParseVersion("0.1.1");
+    installed.build = 2;
+    const Evaluation old = Evaluate(envelope, keys, later, installed, "26.1", "salt", OpenSslVerify);
+    CHECK(old.kind == Evaluation::Kind::kNotOffered && old.offer == Offer::kNotNewer);
+    installed.version = *ParseVersion("0.1.0");
+    installed.build = 1;
+    const Evaluation expired = Evaluate(envelope, keys, later, installed, "26.1", "salt", OpenSslVerify);
+    CHECK(expired.kind == Evaluation::Kind::kRefused && expired.verdict.result == Result::kExpired);
+    const Evaluation fresh = Evaluate(envelope, keys, context, installed, "26.1", "salt", OpenSslVerify);
+    CHECK(fresh.kind == Evaluation::Kind::kOffer);
+    const Evaluation old_system = Evaluate(envelope, keys, context, installed, "14.0", "salt", OpenSslVerify);
+    CHECK(old_system.kind == Evaluation::Kind::kNotOffered && old_system.offer == Offer::kSystemTooOld);
+    CHECK(Evaluate(envelope, std::vector<PinnedKey>{}, later, installed, "26.1", "salt", OpenSslVerify).verdict.result == Result::kUntrustedKey);
+    Context other = context;
+    other.expect.arch = "x64";  // a wrong target is refused even when it would not be newer
+    installed.version = *ParseVersion("0.1.1");
+    CHECK(Evaluate(envelope, keys, other, installed, "26.1", "salt", OpenSslVerify).verdict.result == Result::kWrongTarget);
+  }
   context.installed_build = 2;
   CHECK_EQ(std::string(ReasonCode(Verify(envelope, keys, context, nullptr, OpenSslVerify).result)), std::string("rollback"));
   context.installed_build = 1;

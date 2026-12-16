@@ -13,24 +13,35 @@
 
 namespace crescent::updater {
 
-// The network traffic annotation of every request the updater makes.
+// The network traffic annotation of every request the updater makes (the release identity's, and a test copy's own for the real hosts).
 inline constexpr char kAnnotationId[] = "crescent_updater";
+// The annotation of a test copy's requests to a local test server (--crescent-update-pointer-url): allowed to loopback and nowhere else. The service
+// uses it only when the running app is not the release identity, so the release identity can never reach loopback through the updater.
+inline constexpr char kTestAnnotationId[] = "crescent_updater_test";
 
 inline constexpr char kPointerHost[] = "crescentbrowser.com";
 inline constexpr char kGitHubHost[] = "github.com";
 inline constexpr char kReleaseAssetHost[] = "release-assets.githubusercontent.com";
+// GitHub's older redirect host for release assets: allowed so that a host switch on GitHub's side does not break updates.
+inline constexpr char kLegacyReleaseAssetHost[] = "objects.githubusercontent.com";
+// On github.com only this repository's release downloads (the manifest and the installer) are fetched.
+inline constexpr char kGitHubReleasePathPrefix[] = "/Crescent-Browser/crescent-browser/releases/download/";
 
 inline bool IsLoopbackHost(std::string_view host) {
   return host == "localhost" || host == "127.0.0.1";
 }
 
-// HTTPS to the three hosts above; a local test server over HTTP or HTTPS on loopback (the test copies' --crescent-update-* switches are the only
-// way to make the updater ask one, and the release identity ignores them).
+// HTTPS to the website's pointer, to this repository's release downloads on github.com, and to the hosts GitHub redirects those to.
 inline bool IsUpdaterEndpoint(const GURL& url) {
-  if (!url.is_valid()) return false;
+  if (!url.is_valid() || !url.SchemeIs("https") || url.has_username() || url.has_password()) return false;
   const std::string_view host = url.host();
-  if (IsLoopbackHost(host)) return url.SchemeIs("http") || url.SchemeIs("https");
-  return url.SchemeIs("https") && (host == kPointerHost || host == kGitHubHost || host == kReleaseAssetHost);
+  if (host == kGitHubHost) return url.path_piece().substr(0, sizeof(kGitHubReleasePathPrefix) - 1) == kGitHubReleasePathPrefix;
+  return host == kPointerHost || host == kReleaseAssetHost || host == kLegacyReleaseAssetHost;
+}
+
+// A local test server, over HTTP or HTTPS on loopback: for a test copy's --crescent-update-* switches, and never for the release identity.
+inline bool IsUpdaterTestEndpoint(const GURL& url) {
+  return url.is_valid() && IsLoopbackHost(url.host()) && (url.SchemeIs("http") || url.SchemeIs("https"));
 }
 
 }  // namespace crescent::updater

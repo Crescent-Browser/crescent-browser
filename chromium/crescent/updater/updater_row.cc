@@ -2,6 +2,13 @@
 // The sidebar's update row (updater_row.h). Not yet compiled: phase 2 of docs/plans/in-app-updater.md builds it and looks at it.
 #include "crescent/updater/updater_row.h"
 
+#include <memory>
+
+#include "build/build_config.h"
+#include "ui/views/view.h"
+
+#if BUILDFLAG(IS_MAC)
+
 #include <string>
 #include <utility>
 
@@ -14,11 +21,12 @@
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
-#include "ui/views/view.h"
 
 namespace crescent::updater {
 namespace {
@@ -95,3 +103,18 @@ END_METADATA
 std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) { return std::make_unique<UpdateRow>(); }
 
 }  // namespace crescent::updater
+
+#else  // BUILDFLAG(IS_MAC)
+
+// No updater outside macOS yet: the sidebar still takes a view, which is never visible.
+namespace crescent::updater {
+
+std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) {
+  auto view = std::make_unique<views::View>();
+  view->SetVisible(false);
+  return view;
+}
+
+}  // namespace crescent::updater
+
+#endif  // BUILDFLAG(IS_MAC)

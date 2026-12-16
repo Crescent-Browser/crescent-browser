@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/update/offer.h"
 
+#include <utility>
+
 #include "native/core/update/sha256.h"
 
 namespace crescent::update {
@@ -35,6 +37,30 @@ Offer Decide(const Manifest& manifest, const Installed& installed, std::string_v
   if (!minimum || !running || *running < *minimum) return Offer::kSystemTooOld;
   if (!InRollout(RolloutBucket(salt, manifest.version), manifest.rollout_ten_thousandths)) return Offer::kOutsideRollout;
   return Offer::kOffer;
+}
+
+Evaluation Evaluate(std::string_view envelope, const std::vector<PinnedKey>& keys, const Context& context, const Installed& installed,
+                    std::string_view system_version, std::string_view salt, const Ed25519Verify& ed25519) {
+  Evaluation evaluation;
+  Verdict read = Read(envelope, keys, ed25519);
+  if (read.result != Result::kAccept) {
+    evaluation.verdict = std::move(read);
+    return evaluation;
+  }
+  const Manifest& m = *read.manifest;
+  const Target& want = context.expect;
+  if (m.product == want.product && m.channel == want.channel && m.platform == want.platform && m.arch == want.arch) {
+    const Offer offer = Decide(m, installed, system_version, salt);
+    if (offer != Offer::kOffer) {
+      evaluation.kind = Evaluation::Kind::kNotOffered;
+      evaluation.offer = offer;
+      evaluation.verdict = std::move(read);
+      return evaluation;
+    }
+  }
+  evaluation.verdict = Verify(envelope, keys, context, nullptr, ed25519);  // the target, the time and the rollback rules
+  if (evaluation.verdict.result == Result::kAccept) evaluation.kind = Evaluation::Kind::kOffer;
+  return evaluation;
 }
 
 const char* OfferReason(Offer offer) {

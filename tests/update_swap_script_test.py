@@ -34,7 +34,7 @@ class SwapScript(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def run_script(self, pid, staged=None, backup=None, timeout=30):
-        return subprocess.run(['/bin/sh', str(SCRIPT), str(pid), str(self.current), str(staged or self.staged), str(backup or self.backup), str(self.log), 'no-open'],
+        return subprocess.run(['/bin/sh', str(SCRIPT), str(pid), str(self.current), str(staged or self.staged), str(backup or self.backup), str(self.log), 'no-open', 'skip'],
                               capture_output=True, text=True, timeout=timeout)
 
     def version(self):
@@ -57,7 +57,7 @@ class SwapScript(unittest.TestCase):
         browser = subprocess.Popen(['/bin/sleep', '2'])
         threading.Thread(target=browser.wait, daemon=True).start()  # a real browser's parent reaps it; a zombie still answers kill -0
         start = time.time()
-        script = subprocess.Popen(['/bin/sh', str(SCRIPT), str(browser.pid), str(self.current), str(self.staged), str(self.backup), str(self.log), 'no-open'])
+        script = subprocess.Popen(['/bin/sh', str(SCRIPT), str(browser.pid), str(self.current), str(self.staged), str(self.backup), str(self.log), 'no-open', 'skip'])
         time.sleep(0.8)
         self.assertEqual(self.version(), 'old', 'nothing moves while the browser runs')
         self.assertIsNone(script.poll())
@@ -81,7 +81,8 @@ class SwapScript(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, 'root ignores directory permissions')
     def test_restores_the_running_app_when_the_staged_one_cannot_move_in(self):
         os.chmod(self.stage, 0o555)  # the staged bundle cannot be renamed out of a read-only folder
-        backup = self.apps / 'previous.app'  # in a writable folder, so only the second move fails
+        (self.dir / 'Backups').mkdir()
+        backup = self.dir / 'Backups' / 'previous.app'  # in a writable folder, so only the second move fails
         result = self.run_script(self.dead_pid(), backup=backup)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.version(), 'old')
@@ -92,13 +93,93 @@ class SwapScript(unittest.TestCase):
         odd = self.dir / "Apps 2" / "Crescent 'Browser'.app"
         (odd / 'Contents').mkdir(parents=True)
         (odd / 'Contents/version').write_text('odd')
-        stage = self.dir / "Apps 2" / ".stage" / "new $(echo x).app"
+        stage = self.dir / "Apps 2" / ".CrescentUpdate-9" / "new $(echo x).app"
         (stage / 'Contents').mkdir(parents=True)
         (stage / 'Contents/version').write_text('newer')
-        result = subprocess.run(['/bin/sh', str(SCRIPT), str(self.dead_pid()), str(odd), str(stage), str(stage.parent / 'old.app'), str(self.log), 'no-open'],
+        result = subprocess.run(['/bin/sh', str(SCRIPT), str(self.dead_pid()), str(odd), str(stage), str(stage.parent / 'previous.app'), str(self.log), 'no-open', 'skip'],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((odd / 'Contents/version').read_text(), 'newer')
+
+    def run_with(self, mode, requirement='skip', env=None, relaunch=False, pid=None):
+        if relaunch:
+            (self.stage / 'relaunch').write_text('')
+        return subprocess.run(['/bin/sh', str(SCRIPT), str(pid or self.dead_pid()), str(self.current), str(self.staged), str(self.backup),
+                               str(self.log), mode, requirement], capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
+
+    def opener(self, starts):
+        """A stand-in for `open`: appends the call to a file and, when `starts`, leaves a process running from the new app."""
+        script = self.dir / 'opener.sh'
+        launched = self.dir / 'launched.txt'
+        body = ('#!/bin/sh\necho "$1 $*" >> "%s"\n' % launched)
+        if starts:
+            body += ('mkdir -p "$1/Contents/MacOS"\nprintf "#!/bin/sh\\n/bin/sleep 30\\n" > "$1/Contents/MacOS/Crescent-test-sleep"\n'
+                     'chmod +x "$1/Contents/MacOS/Crescent-test-sleep"\n"$1/Contents/MacOS/Crescent-test-sleep" >/dev/null 2>&1 &\n')
+        script.write_text(body)
+        script.chmod(0o755)
+        return script, launched
+
+    def test_an_ordinary_quit_swaps_and_does_not_open(self):
+        script, launched = self.opener(starts=True)
+        result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.version(), 'new')
+        self.assertFalse(launched.exists(), 'an ordinary quit opens nothing')
+        self.assertFalse(self.stage.exists(), 'the staging folder is removed')
+
+    def test_restart_to_update_opens_exactly_once(self):
+        script, launched = self.opener(starts=True)
+        try:
+            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1'}, relaunch=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.version(), 'new')
+            self.assertEqual(len(launched.read_text().splitlines()), 1)
+            self.assertFalse(self.backup.exists())
+        finally:
+            subprocess.run(['/usr/bin/pkill', '-f', 'Crescent-test-sleep'])
+
+    def test_a_new_app_that_does_not_start_is_rolled_back(self):
+        script, launched = self.opener(starts=False)
+        result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1', 'CRESCENT_SWAP_LAUNCH_POLLS': '10'}, relaunch=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.version(), 'old')
+        self.assertIn('putting the previous one back', self.log.read_text())
+        self.assertEqual(len(launched.read_text().splitlines()), 2, 'the new app, then the old one')
+
+    def test_the_lock_names_the_script_while_it_waits(self):
+        browser = subprocess.Popen(['/bin/sleep', '2'])
+        threading.Thread(target=browser.wait, daemon=True).start()
+        script = subprocess.Popen(['/bin/sh', str(SCRIPT), str(browser.pid), str(self.current), str(self.staged), str(self.backup), str(self.log), 'no-open', 'skip'])
+        time.sleep(0.6)
+        self.assertEqual((self.stage / '.swap.pid').read_text().strip(), str(script.pid))
+        self.assertEqual(script.wait(timeout=30), 0)
+
+    def test_a_requirement_the_staged_bundle_does_not_satisfy_changes_nothing(self):
+        result = self.run_with('no-open', requirement='plain')  # a synthetic folder is no signed app
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.version(), 'old')
+        self.assertIn('nothing changed', self.log.read_text())
+        result = self.run_with('no-open', requirement='=anchor apple')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.version(), 'old')
+        result = self.run_with('no-open', requirement='bogus')
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_staged_bundle_that_is_a_link_is_refused(self):
+        real = self.dir / 'real.app'
+        self.staged.rename(real)
+        self.staged.symlink_to(real)
+        result = self.run_with('no-open')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.version(), 'old')
+
+    def test_a_folder_that_is_not_a_staging_folder_is_refused(self):
+        other = self.apps / 'elsewhere'
+        shutil.move(str(self.stage), str(other))
+        result = subprocess.run(['/bin/sh', str(SCRIPT), str(self.dead_pid()), str(self.current), str(other / 'Crescent Browser.app'), str(other / 'previous.app'), str(self.log), 'no-open', 'skip'],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.version(), 'old')
 
     def test_usage(self):
         result = subprocess.run(['/bin/sh', str(SCRIPT)], capture_output=True, text=True, timeout=30)

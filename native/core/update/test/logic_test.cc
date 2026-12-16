@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The updater core without a crypto provider: SHA-256, versions, the release pointer, the offer rules, and the state machine.
+#include <optional>
 #include <string>
 
 #include "native/core/update/offer.h"
@@ -187,6 +188,21 @@ CheckResult FailedCheck(ErrorKind kind, const char* detail = "") {
   return r;
 }
 
+void TestUrlsAndInstallers() {
+  CHECK(ValidManifestUrl("https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/a.dmg"));
+  CHECK(ValidManifestUrl("https://release-assets.githubusercontent.com/x"));
+  CHECK(!ValidManifestUrl("https://1.2.3.4/a.dmg"));        // an IPv4 host is no DNS name
+  CHECK(!ValidManifestUrl("https://example.123/a.dmg"));
+  CHECK(!ValidManifestUrl("https://127.0.0.1:8443/a.dmg"));
+  CHECK(ValidManifestUrl("https://123.example.com/a.dmg"));  // a digit label that is not the last
+  CHECK(!ValidManifestUrl("https://localhost/a.dmg"));
+  CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-arm64.dmg") == std::optional<std::string>("arm64"));
+  CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-x64.dmg") == std::optional<std::string>("x64"));
+  CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-universal.dmg") == std::optional<std::string>("universal"));
+  CHECK(!InstallerArch("Crescent-Browser-v0.1.1-windows-x64.exe"));
+  CHECK(!InstallerArch("macos-arm64.dmg.zip"));
+}
+
 void TestUpdater() {
   // A test copy: nothing runs, and it says why.
   {
@@ -263,6 +279,30 @@ void TestUpdater() {
   CHECK(u.phase() == Phase::kReady);
   CHECK(u.Message().find("could not be installed") != std::string::npos);
 
+  // A check while an update is on offer keeps the row in view; a failed one changes nothing.
+  Updater k(options, 0);
+  k.CheckStarted();
+  k.CheckFinished(10, Offered("0.1.2"));
+  k.CheckStarted();
+  CHECK(k.phase() == Phase::kChecking && k.RowVisible() && !k.RowClickable());
+  CHECK_EQ(k.RowText(), std::string("Update available \xC2\xB7 v0.1.2"));
+  CheckResult failed;
+  failed.kind = CheckResult::Kind::kFailed;
+  failed.error = ErrorKind::kOffline;
+  k.CheckFinished(20, failed);
+  CHECK(k.phase() == Phase::kAvailable && k.RowVisible() && k.error() == ErrorKind::kNone);
+  k.CheckStarted();
+  k.CheckFinished(30, UpToDate());  // withdrawn (a paused rollout, say): the row goes
+  CHECK(k.phase() == Phase::kUpToDate && !k.RowVisible());
+  Updater plain(options, 0);
+  plain.CheckStarted();
+  CHECK(!plain.RowVisible() && plain.RowText().empty());
+
+  // Error sentences.
+  CHECK_EQ(ErrorMessage(ErrorKind::kServerAnswered, "404"), std::string("Couldn't check for updates (the server answered 404)."));
+  CHECK(ErrorMessage(ErrorKind::kClock, "").find("clock") != std::string::npos);
+  CHECK(ErrorMessage(ErrorKind::kOffline, "").find("network") != std::string::npos);
+
   // Staged for the person to install by hand (the app's folder is not writable).
   Updater m(options, 0);
   m.CheckStarted();
@@ -337,6 +377,7 @@ int main() {
   TestVersions();
   TestPointer();
   TestOffer();
+  TestUrlsAndInstallers();
   TestUpdater();
   return Finish("crescent_update_logic_test");
 }

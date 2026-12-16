@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include "native/core/update/manifest.h"
 #include "native/core/update/version.h"
@@ -33,6 +34,17 @@ bool InRollout(uint64_t bucket, int64_t rollout_ten_thousandths);
 // "Newer": a higher MAJOR.MINOR.PATCH; or the same one with a higher build when the installed build is known. `system_version` is the running
 // macOS ("26.1" or "15.4.1").
 Offer Decide(const Manifest& manifest, const Installed& installed, std::string_view system_version, std::string_view salt);
+
+// What a fetched manifest comes to, deciding "is it newer" before "is it in date": a signed manifest that is not newer than this app (or needs a
+// newer macOS, or is not in this installation's rollout yet) is "not offered" even when its time is out (an old release's manifest has long
+// expired; that is no news and no error). Only a manifest that would be offered goes on to the time and rollback rules of Verify().
+struct Evaluation {
+  enum class Kind { kOffer, kNotOffered, kRefused } kind = Kind::kRefused;
+  Verdict verdict;                 // kOffer: accepted, with the manifest; kRefused: why not
+  Offer offer = Offer::kNotNewer;  // kNotOffered: which case
+};
+Evaluation Evaluate(std::string_view envelope, const std::vector<PinnedKey>& keys, const Context& context, const Installed& installed,
+                    std::string_view system_version, std::string_view salt, const Ed25519Verify& ed25519);
 
 // A user-facing line for each case ("" for kOffer).
 const char* OfferReason(Offer offer);

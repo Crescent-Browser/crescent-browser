@@ -3,26 +3,30 @@
 // and fixed in phase 2 of docs/plans/in-app-updater.md.
 #include "crescent/updater/updater_service.h"
 
+#include <algorithm>
 #include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
-#include "base/apple/foundation_util.h"
-#include "base/base64.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
-#include "base/path_service.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
-#include "chrome/common/pref_names.h"
+#include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/updater/updater_endpoints.h"
 #include "crescent/updater/updater_install_mac.h"
@@ -30,12 +34,14 @@
 #include "native/core/update/offer.h"
 #include "native/core/update/sha256.h"
 #include "native/core/update/version.h"
+#include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/fetch_api.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/boringssl/src/include/openssl/curve25519.h"
 
@@ -50,7 +56,6 @@ constexpr char kTestKeySwitch[] = "crescent-update-test-key";
 constexpr size_t kMaxJsonBytes = 64 * 1024;
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
 constexpr base::TimeDelta kDownloadTimeout = base::Minutes(30);
-constexpr base::TimeDelta kTickPeriod = base::Seconds(30);
 
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetworkTrafficAnnotation("crescent_updater", R"(
     semantics {
@@ -82,6 +87,32 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
       cookies_allowed: NO
       setting:
         "Only the release build updates itself. There is no setting to turn the check off yet."
+      policy_exception_justification: "Not implemented."
+    })");
+
+// The same request to a local test server (a test copy's --crescent-update-pointer-url): its own annotation, which the request policy lets reach
+// loopback only. The release identity never makes a request with it.
+constexpr net::NetworkTrafficAnnotationTag kTestTrafficAnnotation = net::DefineNetworkTrafficAnnotation("crescent_updater_test", R"(
+    semantics {
+      sender: "Crescent Browser updater (test copies)"
+      description:
+        "A test copy of the browser, started with --crescent-update-test, asks a local test server for a release pointer, a manifest and an installer."
+      trigger: "The same moments as the updater's ordinary requests, in a test copy only."
+      data: "A plain GET request for a file on the local machine."
+      destination: LOCAL
+      internal {
+        contacts {
+          owners: "//crescent/updater/updater_service.cc"
+        }
+      }
+      user_data {
+        type: NONE
+      }
+      last_reviewed: "2026-12-16"
+    }
+    policy {
+      cookies_allowed: NO
+      setting: "Only a test copy started with --crescent-update-test sends it."
       policy_exception_justification: "Not implemented."
     })");
 
@@ -124,13 +155,22 @@ update::FileFacts DescribeFile(const base::FilePath& path) {
   update::Sha256 hash;
   std::array<uint8_t, 1 << 16> buffer;
   for (;;) {
-    const int read = file.ReadAtCurrentPos(reinterpret_cast<char*>(buffer.data()), buffer.size());
-    if (read <= 0) break;
-    hash.Update(buffer.data(), static_cast<size_t>(read));
-    facts.size += read;
+    const std::optional<size_t> read = file.ReadAtCurrentPos(base::span<uint8_t>(buffer));
+    if (!read || *read == 0) break;
+    hash.Update(buffer.data(), *read);
+    facts.size += static_cast<int64_t>(*read);
   }
   facts.sha256 = update::Hex(hash.Finish());
   return facts;
+}
+
+// Work that waits for a tool or the disk: it may block, may wait for a child process, and need not finish when the browser quits.
+constexpr base::TaskTraits kBlockingTraits = {base::MayBlock(), base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
+                                              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
+constexpr base::TaskTraits kCleanupTraits = {base::MayBlock(), base::TaskPriority::BEST_EFFORT, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
+
+void DeleteFolder(base::FilePath dir) {
+  if (!dir.empty()) base::DeletePathRecursively(dir);
 }
 
 }  // namespace
@@ -148,12 +188,13 @@ void UpdaterService::Stop() { Instance().reset(); }
 // static
 UpdaterService* UpdaterService::Get() { return Instance().get(); }
 
-UpdaterService::UpdaterService(const base::FilePath& user_data_dir, TestSwitches test)
+UpdaterService::UpdaterService(const base::FilePath& /*user_data_dir*/, TestSwitches test)
     : identity_(Identity::kTestCopy), test_(std::move(test)), updater_(update::Options{.enabled = false}, 0) {
   const RunningApp app = DescribeRunningApp();
   running_bundle_ = app.bundle;
   running_bundle_id_ = app.bundle_id;
   running_version_ = app.version;
+  running_update_build_ = app.update_build;
   architecture_ = app.architecture;
   os_version_ = app.os_version;
   identity_ = IdentityOf(running_bundle_id_);
@@ -172,23 +213,28 @@ UpdaterService::UpdaterService(const base::FilePath& user_data_dir, TestSwitches
   updater_ = update::Updater(OptionsFor(identity_, test_), base::Time::Now().ToTimeT());
   if (auto* prefs = g_browser_process->local_state()) updater_.SetDismissedVersion(prefs->GetString(kDismissedVersionPref));
   if (!UpdatesRun(identity_, test_)) return;
-  // A staging folder an earlier run left next to the app is stale: this run staged nothing yet.
-  base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
-                             base::BindOnce(&RemoveStaleStaging, running_bundle_));
-  timer_.Start(FROM_HERE, kTickPeriod, this, &UpdaterService::Tick);
+  // A staging folder an earlier run left next to the app is stale unless a swap or another browser still holds it (the folder's pid files).
+  base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce([](base::FilePath bundle) { RemoveStaleStaging(bundle); }, running_bundle_));
+  // A quit that is called off (a "Leave site?" answered Stay) takes the relaunch request back.
+  closing_subscription_ = chrome::AddClosingAllBrowsersCallback(base::BindRepeating(&UpdaterService::OnClosingAllBrowsers, base::Unretained(this)));
+  ScheduleNextCheck();
 }
 
-UpdaterService::~UpdaterService() = default;
+UpdaterService::~UpdaterService() {
+  cancel_->store(true);  // a staging in flight ends its tool and unmounts the image
+}
 
-update::Context UpdaterService::ContextNow() const {
+update::Context UpdaterService::ContextNow(const std::string& arch) const {
   update::Context context;
-  context.expect = {"Crescent Browser", "stable", "macos", architecture_};
+  context.expect = {"Crescent Browser", "stable", "macos", arch};
   context.now = base::Time::Now().ToTimeT();
   context.installed_build = InstalledBuild();
   return context;
 }
 
 int64_t UpdaterService::InstalledBuild() const {
+  // The build the signed Info.plist names comes first; Local State remembers the build of an update this app installed, for a build without one.
+  if (running_update_build_ > 0) return running_update_build_;
   auto* prefs = g_browser_process->local_state();
   if (prefs && prefs->GetString(kInstalledBuildVersionPref) == running_version_) return prefs->GetInt64(kInstalledBuildPref);
   return 0;
@@ -208,8 +254,20 @@ void UpdaterService::Changed() {
   for (Observer& observer : observers_) observer.OnUpdaterChanged();
 }
 
+// The next check is one timer set for its time (the first one a minute after launch, the others a day after a check finished), on the wall clock so
+// that a Mac that slept is checked when it wakes.
+void UpdaterService::ScheduleNextCheck(base::TimeDelta at_least) {
+  if (updater_.phase() == update::Phase::kDisabled) return;
+  const base::Time when = std::max(base::Time::FromTimeT(updater_.next_check_at()), base::Time::Now() + at_least);
+  check_timer_.Start(FROM_HERE, when, this, &UpdaterService::Tick);
+}
+
 void UpdaterService::Tick() {
-  if (updater_.Tick(base::Time::Now().ToTimeT()) == update::Effect::kCheck) BeginCheck();
+  if (updater_.Tick(base::Time::Now().ToTimeT()) == update::Effect::kCheck) {
+    BeginCheck();
+  } else {
+    ScheduleNextCheck(base::Minutes(1));  // not due: a download or a staged update is in hand. Look again in a minute.
+  }
 }
 
 void UpdaterService::CheckNow() {
@@ -222,95 +280,134 @@ void UpdaterService::BeginCheck() {
   Fetch(pointer_url_, kMaxJsonBytes, base::BindOnce(&UpdaterService::OnPointer, weak_factory_.GetWeakPtr()));
 }
 
-void UpdaterService::Fetch(const GURL& url, size_t max_bytes, base::OnceCallback<void(std::optional<std::string>)> done) {
+// A test copy started for an updater test may talk to its loopback server; the release identity never does.
+bool UpdaterService::UsesTestEndpoints(const GURL& url) const { return HonorsTestSwitches(identity_, test_) && IsUpdaterTestEndpoint(url); }
+
+void UpdaterService::Fetch(const GURL& url, size_t max_bytes, base::OnceCallback<void(Fetched)> done) {
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = url;
   request->method = "GET";
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   request->load_flags = net::LOAD_BYPASS_CACHE | net::LOAD_DISABLE_CACHE;  // a stale release pointer would hide a release
-  loader_ = network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+  const bool test_server = UsesTestEndpoints(url);
+  loader_ = network::SimpleURLLoader::Create(std::move(request), test_server ? kTestTrafficAnnotation : kTrafficAnnotation);
   loader_->SetTimeoutDuration(kRequestTimeout);
   auto* raw = loader_.get();
-  raw->DownloadToString(g_browser_process->shared_url_loader_factory().get(),
-                        base::BindOnce(
-                            [](base::WeakPtr<UpdaterService> self, base::OnceCallback<void(std::optional<std::string>)> done, std::optional<std::string> body) {
-                              if (!self) return;
-                              // A redirect may only lead to the updater's own hosts (the network policy blocks the others as well).
-                              const GURL final_url = self->loader_ ? self->loader_->GetFinalURL() : GURL();
-                              const auto* info = self->loader_ ? self->loader_->ResponseInfo() : nullptr;
-                              const bool ok = body && info && info->headers && info->headers->response_code() == 200 &&
-                                              (HonorsTestSwitches(self->identity_, self->test_) || IsUpdaterEndpoint(final_url));
-                              self->loader_.reset();
-                              std::move(done).Run(ok ? std::move(body) : std::nullopt);
-                            },
-                            weak_factory_.GetWeakPtr(), std::move(done)),
-                        max_bytes);
+  raw->DownloadToString(
+      g_browser_process->shared_url_loader_factory().get(),
+      base::BindOnce(
+          [](base::WeakPtr<UpdaterService> self, base::OnceCallback<void(Fetched)> done, std::optional<std::string> body) {
+            if (!self) return;
+            Fetched fetched;
+            if (self->loader_) {
+              fetched.net_error = self->loader_->NetError();
+              if (const auto* info = self->loader_->ResponseInfo(); info && info->headers) fetched.http_status = info->headers->response_code();
+              // A redirect may only lead to the updater's own hosts (the network policy blocks the others as well).
+              const GURL final_url = self->loader_->GetFinalURL();
+              const bool allowed = IsUpdaterEndpoint(final_url) || self->UsesTestEndpoints(final_url);
+              if (body && !allowed) {
+                fetched.redirect_refused = true;
+                body.reset();
+              }
+            }
+            fetched.body = std::move(body);
+            if (fetched.http_status != 200) fetched.body.reset();
+            self->loader_.reset();
+            std::move(done).Run(std::move(fetched));
+          },
+          weak_factory_.GetWeakPtr(), std::move(done)),
+      max_bytes);
+}
+
+// What a fetch that gave no body comes to: a server that answered with an error status is that, not "offline"; a request the browser's own network
+// policy blocked is that.
+update::CheckResult UpdaterService::Failure(const Fetched& fetched) const {
+  update::CheckResult failed;
+  failed.kind = update::CheckResult::Kind::kFailed;
+  if (fetched.redirect_refused) {
+    failed.error = update::ErrorKind::kNoUpdateInfo;
+    failed.detail = "the server sent the request somewhere this browser does not accept";
+  } else if (fetched.http_status != 0 && fetched.http_status != 200) {
+    failed.error = update::ErrorKind::kServerAnswered;
+    failed.detail = base::NumberToString(fetched.http_status);
+  } else if (fetched.net_error == net::ERR_BLOCKED_BY_CLIENT) {
+    failed.error = update::ErrorKind::kNoUpdateInfo;
+    failed.detail = "blocked by this browser's network rules";
+  } else {
+    failed.error = update::ErrorKind::kOffline;
+  }
+  return failed;
 }
 
 void UpdaterService::FinishCheck(const update::CheckResult& result) {
   updater_.CheckFinished(base::Time::Now().ToTimeT(), result);
+  ScheduleNextCheck();
   Changed();
 }
 
-void UpdaterService::OnPointer(std::optional<std::string> body) {
+void UpdaterService::OnPointer(Fetched fetched) {
+  if (!fetched.body) return FinishCheck(Failure(fetched));
   update::CheckResult failed;
   failed.kind = update::CheckResult::Kind::kFailed;
-  if (!body) {
-    failed.error = update::ErrorKind::kOffline;
-    return FinishCheck(failed);
-  }
-  const auto pointer = update::ParsePointer(*body);
+  const auto pointer = update::ParsePointer(*fetched.body);
   if (!pointer) {
     failed.error = update::ErrorKind::kNoUpdateInfo;
     failed.detail = "the release pointer is not one this browser accepts";
     return FinishCheck(failed);
   }
-  // A release that is not newer than this app needs no manifest: nothing is fetched for it.
+  // The running release needs no manifest: the pointer's own release is this app (or older), and nothing is fetched for it.
   const auto installed = update::ParseVersion(running_version_);
   const auto offered = update::ParseVersion(pointer->version);
-  if (installed && offered && *offered <= *installed && InstalledBuild() == 0) return FinishCheck(update::CheckResult());
+  if (installed && offered && *offered <= *installed) return FinishCheck(update::CheckResult());
   const auto installer = update::FindInstallerName(*pointer, "macos", architecture_);
-  if (!installer) {
+  const auto arch = installer ? update::InstallerArch(*installer) : std::nullopt;
+  if (!installer || !arch) {
     failed.error = update::ErrorKind::kNoUpdateInfo;
     failed.detail = "no installer for this Mac in the latest release";
     return FinishCheck(failed);
   }
+  offered_arch_ = *arch;  // "universal" when the pointer offered only the universal installer: the manifest then names that arch
   GURL manifest_url(update::ManifestUrl(*pointer, *installer));
   if (HonorsTestSwitches(identity_, test_) && !test_.pointer_url.empty()) {
     // A test server serves the manifest next to its pointer.
     manifest_url = pointer_url_.Resolve(*installer + ".update.json");
   }
-  Fetch(manifest_url, kMaxJsonBytes,
-        base::BindOnce(&UpdaterService::OnManifest, weak_factory_.GetWeakPtr(), *pointer, *installer));
+  Fetch(manifest_url, kMaxJsonBytes, base::BindOnce(&UpdaterService::OnManifest, weak_factory_.GetWeakPtr(), *pointer, *installer));
 }
 
-void UpdaterService::OnManifest(update::Pointer pointer, std::string installer, std::optional<std::string> body) {
+void UpdaterService::OnManifest(update::Pointer pointer, std::string installer, Fetched fetched) {
+  if (!fetched.body) return FinishCheck(Failure(fetched));
   update::CheckResult result;
   result.kind = update::CheckResult::Kind::kFailed;
-  if (!body) {
-    result.error = update::ErrorKind::kOffline;
+  const auto running = update::ParseVersion(running_version_);
+  update::Installed self;
+  if (running) self.version = *running;
+  self.build = InstalledBuild();
+  // "Is it newer" first, then "is it in date": an old release's manifest that has expired is no news and no error.
+  const update::Evaluation evaluation =
+      update::Evaluate(*fetched.body, keys_, ContextNow(offered_arch_), self, os_version_, Salt(), &VerifyEd25519);
+  if (evaluation.kind == update::Evaluation::Kind::kNotOffered) return FinishCheck(update::CheckResult());
+  if (evaluation.kind == update::Evaluation::Kind::kRefused) {
+    switch (evaluation.verdict.result) {
+      case update::Result::kRollback: return FinishCheck(update::CheckResult());  // this app's build is this release or a later one
+      case update::Result::kExpired:
+      case update::Result::kNotYetValid:
+        result.error = update::ErrorKind::kClock;
+        break;
+      default:
+        result.error = update::ErrorKind::kManifestRejected;
+        break;
+    }
+    result.detail = update::ReasonCode(evaluation.verdict.result);
     return FinishCheck(result);
   }
-  const update::Verdict verdict = update::Verify(*body, keys_, ContextNow(), nullptr, &VerifyEd25519);
-  if (verdict.result == update::Result::kRollback) return FinishCheck(update::CheckResult());  // this app's build is this release or a later one
-  if (verdict.result != update::Result::kAccept) {
-    result.error = update::ErrorKind::kManifestRejected;
-    result.detail = update::ReasonCode(verdict.result);
-    return FinishCheck(result);
-  }
-  const update::Manifest& manifest = *verdict.manifest;
+  const update::Manifest& manifest = *evaluation.verdict.manifest;
   const bool test_copy = HonorsTestSwitches(identity_, test_);
   if (manifest.version != pointer.version || (!test_copy && !update::IsReleaseAssetUrl(manifest.url, pointer.tag))) {
     result.error = update::ErrorKind::kManifestRejected;
     result.detail = "the manifest is not the one of the release the pointer names";
     return FinishCheck(result);
   }
-  const auto installed = update::ParseVersion(running_version_);
-  update::Installed self;
-  if (installed) self.version = *installed;
-  self.build = InstalledBuild();
-  const update::Offer offer = update::Decide(manifest, self, os_version_, Salt());
-  if (offer != update::Offer::kOffer) return FinishCheck(update::CheckResult());  // newer-not, too old a system, or not in the rollout yet: nothing to offer
   offered_ = manifest;
   offered_tag_ = pointer.tag;
   update::CheckResult found;
@@ -325,14 +422,29 @@ void UpdaterService::StartDownload() {
   BeginDownload();
 }
 
+void UpdaterService::DiscardDownload() {
+  base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce(&DeleteFolder, download_dir_));
+  download_dir_.clear();
+}
+
+// A private folder of this user's temporary files, made off the UI thread: the installer is not visible to other users while it is only partly checked.
 void UpdaterService::BeginDownload() {
-  base::FilePath dir;
-  // A private folder of this user's temporary files: the installer is not visible to other users while it is only partly checked.
-  if (!base::CreateNewTempDirectory("CrescentUpdate", &dir)) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, kCleanupTraits,
+      base::BindOnce([]() {
+        base::FilePath dir;
+        if (!base::CreateNewTempDirectory("CrescentUpdate", &dir)) return base::FilePath();
+        base::SetPosixFilePermissions(dir, 0700);
+        return dir;
+      }),
+      base::BindOnce(&UpdaterService::OnDownloadFolder, weak_factory_.GetWeakPtr()));
+}
+
+void UpdaterService::OnDownloadFolder(base::FilePath dir) {
+  if (dir.empty()) {
     updater_.Failed(update::ErrorKind::kDownloadFailed, "no folder for the download");
     return Changed();
   }
-  ::chmod(dir.value().c_str(), 0700);
   download_dir_ = dir;
   auto request = std::make_unique<network::ResourceRequest>();
   GURL url(offered_->url);
@@ -343,7 +455,8 @@ void UpdaterService::BeginDownload() {
   request->url = url;
   request->method = "GET";
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-  loader_ = network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+  const bool test_server = UsesTestEndpoints(url);
+  loader_ = network::SimpleURLLoader::Create(std::move(request), test_server ? kTestTrafficAnnotation : kTrafficAnnotation);
   loader_->SetTimeoutDuration(kDownloadTimeout);
   const int64_t total = offered_->size;
   loader_->SetOnDownloadProgressCallback(base::BindRepeating(
@@ -353,25 +466,32 @@ void UpdaterService::BeginDownload() {
         self->Changed();
       },
       weak_factory_.GetWeakPtr(), total));
-  // One byte more than the manifest's size: the cap stops a download that is larger, and the size check then names it.
+  // One byte more than the manifest's size: a body that is larger than the cap fails (and is reported as a size mismatch), one that is exactly one
+  // byte over is saved and the size check names it.
   loader_->DownloadToFile(g_browser_process->shared_url_loader_factory().get(),
                           base::BindOnce(&UpdaterService::OnDownloaded, weak_factory_.GetWeakPtr()),
-                          dir.Append("Crescent-Browser.dmg"), static_cast<int64_t>(total + 1));
+                          dir.Append("Crescent-Browser.dmg"), total + 1);
 }
 
 void UpdaterService::OnDownloaded(base::FilePath file) {
-  const bool ok = !file.empty() && loader_ && loader_->NetError() == net::OK;
+  const int net_error = loader_ ? loader_->NetError() : net::ERR_FAILED;
+  const GURL final_url = loader_ ? loader_->GetFinalURL() : GURL();
   loader_.reset();
-  if (!ok) {
-    updater_.Failed(update::ErrorKind::kDownloadFailed, "");
-    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce([](base::FilePath dir) { base::DeletePathRecursively(dir); }, download_dir_));
+  const bool allowed = IsUpdaterEndpoint(final_url) || UsesTestEndpoints(final_url);
+  if (file.empty() || net_error != net::OK || !allowed) {
+    if (net_error == net::ERR_INSUFFICIENT_RESOURCES) {
+      updater_.Failed(update::ErrorKind::kVerifyFailed, update::ReasonCode(update::Result::kSizeMismatch));  // more bytes than the manifest says
+    } else {
+      updater_.Failed(update::ErrorKind::kDownloadFailed, "");
+    }
+    DiscardDownload();
     return Changed();
   }
   updater_.DownloadDone();
   Changed();
   const update::Manifest manifest = *offered_;
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      FROM_HERE, kBlockingTraits,
       base::BindOnce(
           [](base::FilePath file, update::Manifest manifest) {
             // The size and SHA-256 first, before anything opens the file (docs/releases.md, Verification step 6).
@@ -384,33 +504,57 @@ void UpdaterService::OnDownloaded(base::FilePath file) {
 void UpdaterService::OnDownloadChecked(base::FilePath file, update::Result result) {
   if (result != update::Result::kAccept) {
     updater_.Failed(update::ErrorKind::kVerifyFailed, update::ReasonCode(result));
-    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce([](base::FilePath dir) { base::DeletePathRecursively(dir); }, download_dir_));
+    DiscardDownload();
     return Changed();
   }
   const Expectation expectation = ExpectationFor(identity_, running_bundle_id_, offered_->version);
-  const bool in_place = CanReplaceInPlace(running_bundle_);
+  // Mounting, the signature checks, the copy and Gatekeeper's assessment all wait for tools: off the UI thread, and given up on if the browser quits.
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&StageInstaller, file, expectation, running_bundle_, in_place),
+      FROM_HERE, kBlockingTraits, base::BindOnce(&StageInstaller, file, expectation, running_bundle_, cancel_),
       base::BindOnce(&UpdaterService::OnStaged, weak_factory_.GetWeakPtr()));
 }
 
 void UpdaterService::OnStaged(StageResult result) {
   switch (result.outcome) {
-    case StageResult::Outcome::kStaged:
+    case StageResult::Outcome::kStaged: {
       staged_app_ = result.staged_app;
       // The installer is no longer needed: the verified app is next to the running one.
-      base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce([](base::FilePath dir) { base::DeletePathRecursively(dir); }, download_dir_));
-      updater_.Staged();
-      break;
+      DiscardDownload();
+      // The new version's build number is remembered for the app that starts, for a build that does not carry its own (CrescentUpdateBuild).
+      if (auto* prefs = g_browser_process->local_state()) {
+        prefs->SetString(kInstalledBuildVersionPref, offered_->version);
+        prefs->SetInt64(kInstalledBuildPref, offered_->build);
+      }
+      // The swap helper starts now and waits for this process to exit, however it exits: a plain quit swaps too.
+      const auto requirement = SwapRequirement(ExpectationFor(identity_, running_bundle_id_, offered_->version));
+      if (!requirement) {
+        updater_.Failed(update::ErrorKind::kInstallFailed, "no codesign requirement for the update");
+        base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce(&DeleteFolder, staged_app_.DirName()));
+        return Changed();
+      }
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kBlockingTraits, base::BindOnce(&StartSwapHelper, running_bundle_, staged_app_, *requirement),
+          base::BindOnce(&UpdaterService::OnHelperStarted, weak_factory_.GetWeakPtr()));
+      return;
+    }
     case StageResult::Outcome::kOpenInstaller:
       staged_dmg_ = result.dmg;
       updater_.StagedForManualInstall();
       break;
     case StageResult::Outcome::kFailed:
       updater_.Failed(result.error, result.detail);
-      base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce([](base::FilePath dir) { base::DeletePathRecursively(dir); }, download_dir_));
+      DiscardDownload();
       break;
+  }
+  Changed();
+}
+
+void UpdaterService::OnHelperStarted(bool started) {
+  if (started) {
+    updater_.Staged();
+  } else {
+    updater_.Failed(update::ErrorKind::kInstallFailed, "the update helper could not start");
+    base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce(&DeleteFolder, staged_app_.DirName()));
   }
   Changed();
 }
@@ -421,18 +565,29 @@ void UpdaterService::RestartToUpdate() {
     OpenInstaller(staged_dmg_);
     return;
   }
-  if (!offered_ || !StartSwap(running_bundle_, staged_app_)) {
-    updater_.RestartFailed("the swap could not be started");
+  if (!offered_ || staged_app_.empty() || relaunch_requested_) return;
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kCleanupTraits, base::BindOnce(&RequestRelaunch, staged_app_),
+                                               base::BindOnce(&UpdaterService::OnRelaunchRequested, weak_factory_.GetWeakPtr()));
+}
+
+void UpdaterService::OnRelaunchRequested(bool requested) {
+  if (!requested) {
+    updater_.RestartFailed("the restart could not be requested");
     return Changed();
   }
-  // The new version's build number is remembered for the app that starts: it knows only its version.
-  auto* prefs = g_browser_process->local_state();
-  prefs->SetString(kInstalledBuildVersionPref, offered_->version);
-  prefs->SetInt64(kInstalledBuildPref, offered_->build);
-  // The same flag Chromium's own restart sets: the windows and tabs come back in the new version.
-  prefs->SetBoolean(prefs::kRestartLastSessionOnShutdown, true);
-  prefs->CommitPendingWrite();
+  // The helper opens the new app once, after the swap (with --restore-last-session): nothing is set in Local State, so a quit that does not
+  // happen leaves nothing behind but the request file, which is taken back when the quit is called off or does not happen within two minutes.
+  relaunch_requested_ = true;
+  relaunch_timer_.Start(FROM_HERE, base::Minutes(2), base::BindOnce(&UpdaterService::OnClosingAllBrowsers, base::Unretained(this), false));
+  if (auto* prefs = g_browser_process->local_state()) prefs->CommitPendingWrite();
   chrome::AttemptExit();
+}
+
+void UpdaterService::OnClosingAllBrowsers(bool closing) {
+  if (closing || !relaunch_requested_) return;
+  relaunch_requested_ = false;
+  relaunch_timer_.Stop();
+  base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce(&CancelRelaunch, staged_app_));
 }
 
 void UpdaterService::Dismiss() {

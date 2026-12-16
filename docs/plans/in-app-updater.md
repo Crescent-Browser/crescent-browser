@@ -1,6 +1,8 @@
 # Plan: the in-app updater (macOS, first release train)
 
-Status: phase 1 written 2026-12-16. The portable core (`native/core/update`) is tested on every platform. The Chromium half (`chromium/crescent/updater`, `chromium/patches/0011-in-app-updater.patch`) is written but has **never been compiled or run**. Phase 2 compiles it and runs the live test below.
+Status: phase 1 written 2026-12-16, revised the same day after review. The portable core (`native/core/update`) and the swap script are tested. The Chromium half (`chromium/crescent/updater`, `chromium/patches/0011-in-app-updater.patch`) is written but has **never been compiled or run**. Phase 2 compiles it and runs the live test below.
+
+Owner decisions (2026-12-16): this in-house updater stands and Sparkle does not (`updater.md` is superseded); manifests are valid for 90 days; the release tool writes the manifest build number into the app as `CrescentUpdateBuild`; a staged update is applied on an ordinary quit, without relaunching.
 
 ## The problem
 
@@ -10,24 +12,24 @@ Status: phase 1 written 2026-12-16. The portable core (`native/core/update`) is 
 
 ## How this relates to the Sparkle plan
 
-[`updater.md`](updater.md) (2026-11-26) decided on Sparkle 2, with deltas, a second gate bound to the bytes, and a soft rule for expired manifests. This plan is the smaller step the first release train needs now, and it does not use Sparkle:
+[`updater.md`](updater.md) (2026-11-26) decided on Sparkle 2, with deltas, a second gate bound to the bytes, and a soft rule for expired manifests. **This plan supersedes it** (owner decision, 2026-12-16): Sparkle is not used. The differences:
 
-| | `updater.md` | this plan |
+| | `updater.md` (superseded) | this plan |
 | --- | --- | --- |
 | Engine | Sparkle 2 (`Autoupdate` helper) | the browser itself downloads and checks; a short shell script swaps the bundle |
 | Download | full and delta | full DMG only |
-| Trust | manifest v2 + Sparkle signature + designated requirement | manifest v1 (the format that is published today) + SHA-256 + `codesign` with Team ID and identifier on the app inside the DMG |
-| Expired manifest | soft (still installs) | hard (`expired`), as `docs/releases.md` "Verification" says |
+| Trust | manifest v2 + Sparkle signature + designated requirement | manifest v1 (the format that is published today) + SHA-256 + `codesign` with Team ID and identifier, `spctl` and a re-check right before the swap |
+| Expired manifest | soft (still installs) | hard (`expired`) for a manifest that would be offered, as `docs/releases.md` "Verification" says; one that is not newer than this app is just "up to date". Manifests are valid for 90 days |
 
-Everything the core decides (manifest, pointer, offer, state machine) is independent of the engine, so a later move to Sparkle keeps it. The two differences above need a decision (see the end).
+Everything the core decides (manifest, pointer, offer, state machine) is independent of the engine, so a later move to Sparkle would keep it.
 
 ## What it does
 
 1. A short while after launch (60 s) and then every 24 h, or at once for **Check for Updates** in Settings > About, the browser reads `https://crescentbrowser.com/releases.json` (the website's pointer, refreshed after every publish). The pointer is used only to find the newest `desktop-vMAJOR.MINOR.PATCH` tag. `releases/latest` is never used (an `ios-v*` release would win).
 2. It fetches the signed manifest of that release from GitHub: `https://github.com/Crescent-Browser/crescent-browser/releases/download/<tag>/<installer>.update.json`, where `<installer>` is the DMG's name from the pointer (`Crescent-Browser-v0.1.1-macos-arm64.dmg`, so the real asset is `Crescent-Browser-v0.1.1-macos-arm64.dmg.update.json`). Only the signed manifest is trusted.
 3. It verifies the manifest (rules of `docs/releases.md`), decides whether to offer it (newer, macOS new enough, in the rollout), and shows the sidebar row.
-4. On a click it downloads the DMG, checks its size and SHA-256, mounts it read-only, checks the app inside, copies it next to the running app, and unmounts.
-5. On "Restart to update" it quits normally; a detached script swaps the bundles and opens the new one; the previous session comes back.
+4. On a click it downloads the DMG (off the UI thread), checks its size and SHA-256, mounts it read-only, checks the app inside, copies it next to the running app, checks the copy (`codesign`, and `spctl --assess` for notarization and revocation), and unmounts.
+5. The swap helper starts as soon as the update is staged and waits for the browser to exit. **Any ordinary quit applies the update and opens nothing.** "Restart to update" first asks the helper to open the new app after the swap, then quits normally; the helper opens it once, with `--restore-last-session`, and the previous session comes back.
 
 ## State machine (`native/core/update/updater.h`)
 
@@ -43,7 +45,8 @@ Everything the core decides (manifest, pointer, offer, state machine) is indepen
 ```
 
 - `preparing` is verifying and staging after all bytes are in. A failure there or in `downloading` goes back to `available` with the reason (the row still offers it, so one click retries); nothing is left staged.
-- No new check while downloading, preparing or ready. A staged update waits; the next launch starts over (the staging folder is removed at launch and the update downloaded again), so no state survives a crash.
+- A check that starts while an update is on offer keeps the row in view; a failed check changes nothing; a check that finds nothing newer (a paused rollout, say) withdraws the row.
+- No new check while downloading, preparing or ready. A staged update waits for a quit; if the browser dies first, the helper still swaps (it waits for the process, not for a message). A staging folder whose helper or staging browser is gone is removed at the next launch; one that another browser or a pending swap still holds is left alone (pid files in the folder).
 - `Dismiss` hides the row for the offered version (kept in Local State); a newer version shows it again. Settings > About still says an update is available.
 - Manual install (`ready` with `manual_install`): the app's folder is not writable, so "ready" means "open the installer".
 
@@ -58,27 +61,32 @@ Everything the core decides (manifest, pointer, offer, state machine) is indepen
 
 Then, in the service: the manifest's `version` equals the pointer's tag version; its `url` is `https://github.com/Crescent-Browser/crescent-browser/releases/download/<tag>/<file>` (a later manifest that points elsewhere needs a new browser first); then the offer: newer than the installed version, the running macOS at least `minimumSystemVersion`, and `bucket < rollout` (`bucket` = first 8 bytes of SHA-256(per-installation salt ‖ version) / 2^64; the salt is made once and never synced).
 
-"Installed build": the app does not know its manifest build (its `CFBundleVersion` is Chromium's `8171.0`). It is known only after an update by the updater (remembered in Local State with the version it belongs to), or if the release tool one day writes `CrescentUpdateBuild` into `Info.plist`. Without it the offer is decided by version alone and the `rollback` check is vacuous; an older release's manifest is still never offered because its version is lower.
+**Order.** "Is it newer" is decided before "is it in date" (`update::Evaluate`): a signed manifest that is not newer than this app, or needs a newer macOS, is "up to date" even when its time has run out (a release's manifest expires 90 days after it was signed, and the running release is the usual case). Only a manifest that would be offered goes through the time and rollback rules. A manifest that is expired or not yet valid gives "the update information is out of date for this Mac's clock; check the date and time". When the pointer names the running version (or an older one) no manifest is fetched at all.
 
-**The app inside the installer** (`updater_install_mac.mm`):
+**Installed build.** The release tool writes the manifest build number into the app's `Info.plist` as `CrescentUpdateBuild` (a plist integer, by `ci_build.py product --update-build N`, before the app is signed, so the signature covers it; `build_release.py` refuses an app that names another build than `--build`). The updater prefers that signed value; for a build without it (v0.1.1 has none) it falls back to Local State, which the updater fills in when it stages an update (the version and the build it belongs to).
 
-- `hdiutil attach <dmg> -nobrowse -readonly -noautoopen -mountpoint <private folder>/installer` (a private mount point: no `/Volumes` name to mistake).
+**Arch.** The manifest arch is the one of the chosen download: `Crescent-Browser-v<ver>-macos-universal.dmg` (the pointer's fallback when it has no installer for this Mac's arch) expects a manifest with `arch: "universal"`.
+
+**The app inside the installer** (`updater_install_mac.mm`, all on a thread pool that may block, every tool with a time limit and cancelled when the browser quits):
+
+- `hdiutil attach <dmg> -nobrowse -readonly -noautoopen -mountpoint <private folder>/installer` (a private mount point: no `/Volumes` name to mistake). The app inside must be a real folder, not a link.
 - `Info.plist`: `CFBundleIdentifier` is the running app's (`com.crescentbrowser.macos` for the release) and `CFBundleShortVersionString` is the manifest's `version`.
 - `codesign --verify --deep --strict -R="=anchor apple generic and identifier "com.crescentbrowser.macos" and certificate leaf[subject.OU] = "RKS6P2346W" and <Developer ID chain>"`. The requirement is built only from validated team and identifier text.
-- `ditto` copies the app to a hidden folder next to the running app (`.CrescentUpdate-<version>/Crescent Browser.app`, same volume, so the swap is a rename); the copy is verified again; the DMG is unmounted and the download folder removed.
-- Gatekeeper (`spctl`) is not asked: nothing here is quarantined. A phase 2 question.
+- `ditto` copies the app into a new, uniquely named hidden folder next to the running app (`.CrescentUpdate-<random>/Crescent Browser.app`, made like `mkdtemp`, same volume, so the swap is a rename; links are refused); the copy is verified again with `codesign` and, for the release, `spctl --assess --type execute` (notarization and revocation); the DMG is unmounted and the download folder removed.
+- A staging folder holds `.staging.pid` (the browser) and, once the helper runs, `.swap.pid` and the `relaunch` request.
 
-## Restart to update (`swap_app.sh`)
+## The swap (`swap_app.sh`)
 
-`RestartToUpdate` writes the script to a private folder, starts it detached (`/bin/sh swap_app.sh PID CURRENT STAGED BACKUP LOG`), sets Chromium's "restart last session" flag, remembers the new build number, and quits normally (`chrome::AttemptExit`, so unsaved-work prompts and session saving run). The script:
+The helper is started when the update is staged, detached (`/bin/sh swap_app.sh PID CURRENT STAGED BACKUP LOG MODE REQUIREMENT`), and waits for the browser's PID to exit (no time limit: it polls, then more slowly). It then:
 
-1. waits for the browser's PID to exit (at most 120 s; then it leaves the update staged and exits);
-2. checks both bundles exist and the backup path is free;
-3. `mv CURRENT BACKUP`; if that fails, nothing changed;
-4. `mv STAGED CURRENT`; if that fails, `mv BACKUP CURRENT` (the running app is restored) and it opens that;
-5. opens the new app, then deletes the backup.
+1. writes nothing until the browser is gone; reads whether the `relaunch` request exists (**"Restart to update" creates it; a quit that is called off, or that does not happen within two minutes, removes it**, through `AddClosingAllBrowsersCallback`, so no flag stays set and a later quit does not relaunch);
+2. checks both bundles exist and are not links, and the backup path is free;
+3. re-checks the staged bundle with `codesign --verify --deep --strict -R<requirement>` (the release's Team ID and identifier), right before the swap;
+4. `mv CURRENT BACKUP`; if that fails, nothing changed (and the old app is opened if a restart was asked for); it checks that nothing appeared at CURRENT, then `mv STAGED CURRENT`; if that fails, `mv BACKUP CURRENT` restores the previous app;
+5. only if the request exists, opens the new app **once** (`open CURRENT --args --restore-last-session`) and keeps the previous one until the new one has started and stayed up for five seconds; if it does not, the previous one is put back and opened;
+6. deletes the previous bundle only when no process runs from it, then the staging folder.
 
-Arguments are passed as arguments, never as shell text (`tests/update_swap_script_test.py` uses names with spaces, quotes and `$(...)`). It is two renames, not one atomic exchange: for a moment `CURRENT` does not exist. `renamex_np(RENAME_SWAP)` would close that gap and can replace the script later.
+Nothing is set in Local State for the relaunch (the earlier plan set Chromium's restart-last-session preference: a quit that did not happen would have left it set). Arguments are passed as arguments, never as shell text (`tests/update_swap_script_test.py` uses names with spaces, quotes and `$(...)`). It is two renames, not one atomic exchange: for a moment `CURRENT` does not exist. `renamex_np(RENAME_SWAP)` would close that gap and can replace the script later.
 
 If the app's folder is not writable by this person (or the app is not at a path named `Crescent Browser.app`, or is mounted or translocated), the verified DMG is left in the download folder and **opened in Finder**; the row says "Open the installer for v0.1.2" and Settings says to drag Crescent Browser to Applications.
 
@@ -88,67 +96,78 @@ If the app's folder is not writable by this person (or the app is not at a path 
 
 ## Network
 
-One traffic annotation, `crescent_updater`, pinned in `request_policy.cc` to: `crescentbrowser.com` (the pointer), `github.com` (manifest and installer URLs) and `release-assets.githubusercontent.com` (where GitHub redirects release downloads today: `curl -sI` on the `desktop-v0.1.1` installer answers 302 to it), over HTTPS; loopback over HTTP for tests. The policy otherwise only restricts Google-owned hosts, so these hosts were already reachable; the pin makes the updater's annotation unable to reach any other. Requests send no cookies and no identifier; a cache bypass keeps a stale pointer from hiding a release.
+Two traffic annotations, pinned in `request_policy.cc`:
+
+- `crescent_updater`: HTTPS only, to `crescentbrowser.com` (the pointer), `github.com` **under `/Crescent-Browser/crescent-browser/releases/download/` only** (manifest and installer URLs), and the hosts GitHub redirects release downloads to: `release-assets.githubusercontent.com` (today: `curl -sI` on the `desktop-v0.1.1` installer answers 302 to it) and `objects.githubusercontent.com` (GitHub's older host, so a switch does not break updates). Never loopback.
+- `crescent_updater_test`: loopback only. The service uses it only when the running app is a test copy started with `--crescent-update-test`; the release identity never makes a request with it, and the policy lets it reach nothing else.
+
+The policy otherwise only restricts Google-owned hosts, so these hosts were already reachable; the pin makes the updater's annotations unable to reach any other. Requests send no cookies and no identifier; a cache bypass keeps a stale pointer from hiding a release. The redirect's final URL is checked too. An HTTP error status is reported as "Couldn't check for updates (the server answered 404)", not as "offline"; a request the browser's own policy blocked says so.
 
 ## UI
 
-- **Sidebar row** (`updater_row.cc`, added in `vertical_tab_strip_region_view.cc` below Now Playing and above the Space bar): visible only for `available`, `downloading`, `preparing`, `ready`. "Update available · v0.1.2" → click downloads → "Downloading v0.1.2 (45%)" → "Restart to update to v0.1.2" → click restarts. A small × hides it until a newer version. It is a button with an accessible name equal to its text; the × has its own name.
-- **Settings > About** (`version_updater_mac.mm` replaces the Keystone version): statuses map onto Chromium's own strings, so no WebUI edit: "Checking for updates…", "Crescent Browser is up to date", "Updating Crescent Browser (45%)" while downloading, "Nearly up to date! Relaunch Crescent Browser to finish updating" with the Relaunch button (which restarts to update), and errors and "Updates are off for test copies" as the message. The exact wording "Downloading v0.1.2 (45%)" needs a change in the WebUI page (`about_page.ts`): not done. The version line reads "0.1.1 · Chromium 160.0.8171.0 (…)".
-- Checking from About also starts the download when it finds an update (the person asked for it).
+- **Sidebar row** (`updater_row.cc`, added in `vertical_tab_strip_region_view.cc` below Now Playing and above the Space bar; an empty never-visible view off macOS): visible for `available`, `downloading`, `preparing`, `ready`, and during a re-check while an update is on offer. "Update available · v0.1.2" → click downloads → "Downloading v0.1.2 (45%)" → "Restart to update to v0.1.2" → click restarts. A small × hides it until a newer version. It is a button with an accessible name equal to its text; the × has its own name.
+- **Settings > About** (`version_updater_mac.mm` replaces the Keystone version): the status maps onto Chromium's own strings, so no WebUI edit. "Checking for updates…" (spinner), "Crescent Browser is up to date", "Updating Crescent Browser (45%)" (spinner) while downloading, "Nearly up to date! Relaunch Crescent Browser to finish updating" with the Relaunch button (which restarts to update) once staged. An update that is on offer is shown as `DEFERRED`: its message ("Crescent Browser v0.1.2 is available"), **no spinner and no icon**; About starts the download itself when a check it asked for finds one (once, `install_when_found_`), and the sidebar row offers the click. When only the installer could be staged the message is "Open the installer and drag Crescent Browser to Applications to update to v0.1.2" with no Relaunch button. Test copies show "Updates are off for test copies" as a plain message, not the enterprise icon `DISABLED_BY_ADMIN` draws. Errors use `FAILED_HTTP`/`FAILED_DOWNLOAD`, which have no icon and no "Learn more" link to Chrome's help. A "Download v0.1.2" button in About would need a change in the WebUI page (`about_page.ts`): not done. The version line reads "0.1.1 · Chromium 160.0.8171.0 (…)".
 
 ## Failure cases
 
 | Case | Result |
 | --- | --- |
-| Offline, timeout, HTTP error, or a redirect to another host | check fails: "Couldn't check for updates. Crescent Browser couldn't reach the network."; retried in 1 h |
+| Offline or timeout | "Couldn't check for updates. Crescent Browser couldn't reach the network."; retried in 1 h |
+| The server answers an error (404, 500) | "Couldn't check for updates (the server answered 404)." |
+| A redirect to another host, or the browser's own network policy blocks the request | "Couldn't read the update information" with the reason |
 | Pointer not schema 1, wrong repository, wrong tag shape, or over 64 KiB | "Couldn't read the update information." |
 | No installer for this Mac's arch in the pointer | the same, with the reason |
-| Manifest does not verify (any reason code, including `expired`) | "The update information could not be verified, so it was ignored (bad-signature)." Nothing is offered |
+| Manifest does not verify (any reason code) | "The update information could not be verified, so it was ignored (bad-signature)." Nothing is offered |
+| Manifest expired or not yet valid, and newer than this app | "... out of date for this Mac's clock. Check the date and time in System Settings." |
+| Manifest expired but not newer than this app | up to date, no message |
 | Manifest older or equal (`rollback`) | treated as up to date |
 | macOS too old, or not in the rollout yet | nothing offered, no error |
 | Download fails, is cut off, or is larger than the manifest says | "The update could not be downloaded."; back to available; folder removed |
-| Size or SHA-256 differs | "The downloaded update failed its safety checks and was thrown away (sha256-mismatch)." |
+| Size or SHA-256 differs (a body larger than the manifest's size is `size-mismatch` too) | "The downloaded update failed its safety checks and was thrown away (sha256-mismatch)." |
 | Mount, identifier, version or `codesign` check fails | the same, with the reason; unmounted; nothing staged |
 | Copy fails (disk full) | "The update could not be installed." |
 | Swap script cannot start | the staged update stays; "could not be installed" |
-| Quit is cancelled (an unsaved-work prompt) | the script gives up after 120 s; the update stays staged |
-| Browser crashes or is killed while staged | the staging folder is removed at the next launch; downloaded again |
+| Quit is cancelled (an unsaved-work prompt) | the relaunch request is taken back; the update stays staged and applies at the next quit |
+| Browser crashes or is killed while staged | the helper swaps when the process is gone (no relaunch) |
+| The new app does not start or does not stay up (relaunch) | the previous app is put back and opened |
+| The staged bundle fails the re-check before the swap | nothing changes; the old app opens again if a restart was asked for |
 | `mv STAGED CURRENT` fails | the previous app is moved back and opened |
 | Both moves fail | the log names where the previous app is (exit 2). This is the one case without a clean answer; it needs a writable parent, which was checked before staging |
 
 ## Phase 2
 
-**What is not compiled:** every file in `chromium/crescent/updater/` except `updater_policy.h`, `updater_smoke.cc` and `swap_app.sh`, and every hunk of `chromium/patches/0011-in-app-updater.patch`. The patch was written by hand against the pinned tree's current files and applies cleanly to them (`git apply --check`); after it compiles, `tools/export-chromium-patches.py` folds the hunks into the area patches and removes `0011`.
+**What is not compiled:** every file in `chromium/crescent/updater/` except `updater_policy.h`, `updater_smoke.cc` and `swap_app.sh`, and every hunk of `chromium/patches/0011-in-app-updater.patch`. The patch was written by hand against the pinned tree's current files and applies cleanly to them (`git apply --check`); after it compiles, `tools/export-chromium-patches.py` folds the hunks into the area patches and removes `0011`. The service, the row and the macOS half are compiled only on macOS (`BUILDFLAG(IS_MAC)` guards and Mac-only sources; off macOS the row is an empty hidden view and the preferences still register), so Windows and Linux link without them.
 
 **The risky parts:**
 
-1. Where the service is linked: its sources are in `//chrome/browser/ui/views/frame:browser_view`, other targets (`help`, `settings`, `prefs`, `chrome_browser_main`) only include its headers. Undefined symbols or a dependency cycle are possible.
-2. `SimpleURLLoader` with `g_browser_process->shared_url_loader_factory()`: whether a redirect hop passes through the request policy, and whether `GetFinalURL()` is the final host; the annotation must be added to `tools/traffic_annotation/summary/annotations.xml`.
-3. `hdiutil attach -nobrowse -readonly -noautoopen`: macOS 27 prints a deprecation notice for its options ("use `diskutil image attach`"); it still worked on the `desktop-v0.1.1` DMG, but check the exit code and output, and have `diskutil image attach` as the next choice.
-4. The `codesign -R` requirement text against the real `desktop-v0.1.1` app.
-5. `AttemptExit()` plus the restart-last-session flag: that the windows come back (pins, Spaces, split views) and the new process sees the preference.
-6. Whether Chromium's Mac `AppController` or a "Relaunch" prompt competes with the script (it should not: it is a normal quit).
-7. The BoringSSL `ED25519_verify` header path, and `base::apple::OuterBundle()` for the version.
-8. The sidebar layout: the row's height and margins above the Space bar, its look in each theme, VoiceOver reading.
+1. Where the service is linked: its sources are added to `//chrome/browser/ui/views/frame:browser_view` with a separate `sources +=` (so a rebase of the long source line does not conflict); other targets (`help`, `settings`, `prefs`, `chrome_browser_main`) only include its headers. Undefined symbols or a dependency cycle are possible.
+2. `SimpleURLLoader` with `g_browser_process->shared_url_loader_factory()`: whether a redirect hop passes through the request policy, and whether `GetFinalURL()` is the final host. Both annotations (`crescent_updater`, `crescent_updater_test`) must be added to `tools/traffic_annotation/summary/annotations.xml`, and the auditor must accept them.
+3. Thread-pool use of `Process::WaitForExitWithTimeout` (needs `base::WithBaseSyncPrimitives()`), `base::LaunchProcess` with the `sh -c 'exec "$@"'` wrapper, and unsafe-buffer warnings in `//crescent` code compiled inside `browser_view` (the code avoids raw pointer arithmetic and uses the span `ReadAtCurrentPos`).
+4. `hdiutil attach -nobrowse -readonly -noautoopen`: macOS 27 prints a deprecation notice for its options ("use `diskutil image attach`"); it still worked on the `desktop-v0.1.1` DMG, but check the exit code and output, and have `diskutil image attach` as the next choice.
+5. The `codesign -R` requirement text, and `spctl --assess --type execute`, against the real `desktop-v0.1.1` app (does `spctl` accept the copy offline? is the ticket stapled to the app or only to the DMG?).
+6. `AttemptExit()` with the relaunch request: that the windows come back through `--restore-last-session` (pins, Spaces, split views); that `AddClosingAllBrowsersCallback(false)` really fires for a cancelled quit; that `open` of the swapped bundle from the detached helper starts the app once.
+7. Whether Chromium's Mac `AppController` or a "Relaunch" prompt competes with the helper (it should not: it is a normal quit).
+8. The BoringSSL `ED25519_verify` header path, `base::apple::OuterBundle()`, and a plist integer for `CrescentUpdateBuild`.
+9. The sidebar layout: the row's height and margins above the Space bar, its look in each theme, VoiceOver reading.
 
-**Phase 2 steps:**
+**Phase 2 steps (the build queue on this Mac: one Chromium build at a time, `--jobs 4`, the build lock taken first; the builder never touches `out/` other than through the queue):**
 
-1. Apply the patch, take the build lock, compile (`--jobs 4`, one Chromium build at a time), fix errors. Run `request_policy_smoke`, `updater_smoke`, `update_logic_smoke`.
-2. **Live test, in test copies only** (a `.dev` identity packaged by `tools/package-macos-dev.py`, run from a scratch folder outside `~/Downloads`, a new `--user-data-dir`; never the release's data folder, never the default browser):
-   1. Make a throwaway signing key outside the repository (`update_manifest.py keygen`). Build two packages from the same tree with versions 0.1.1 and 0.1.2 (`CFBundleShortVersionString`), the same `.dev` identifier, signed ad hoc or with the development identity.
-   2. Serve a folder on `127.0.0.1:PORT` with `releases.json` (`desktop-v0.1.2`), `<installer>.update.json` (signed with the throwaway key; its `url` must still be an https URL, the test copy fetches the file next to the pointer) and the 0.1.2 DMG.
-   3. Install 0.1.1 in a test location. Start it with the three test switches and some data: two Spaces, a pin, an open page, a cookie, a downloaded file.
-   4. Settings > About: "up to date" (point the pointer at 0.1.1 first). Then serve 0.1.2: within a minute the sidebar row appears above the Space bar; check accessibility names.
-   5. Click: progress shows; "Restart to update to v0.1.2" appears; the staging folder exists next to the app and nothing else changed in the app folder.
-   6. Click: the app quits, comes back as 0.1.2 (`Info.plist` of the bundle on disk; About says 0.1.2); the windows, Spaces, pin, page, cookie and file are all still there; the previous bundle and the staging folder are gone.
-   7. Failures, each from a fresh 0.1.1: a flipped byte in the DMG (`sha256-mismatch`, nothing staged, row offers a retry); a manifest signed by another key (`bad-signature`); an app with another bundle identifier or version inside the DMG; a read-only app folder (the installer opens in Finder, the row says to open it); killing the browser during the download and during the staged wait (next launch removes the folder and downloads again); `chmod` the staging folder read-only before restarting (the swap fails, the old app is restored and opens); Dismiss, then restart the browser (the row stays hidden), then serve 0.1.3 (it returns).
-   8. With no test switches the `.dev` copy shows "Updates are off for test copies" in About, no row, and no request in the network log. The same switches given to a release-identity build change nothing (check the policy test, or run an official build in a scratch location with `--user-data-dir`).
-3. After the first release that carries the updater is published, and a **spare** Mac or user account has the previous release installed in `/Applications`: the real path, from the real GitHub release, once. This is the only test of the release identity and the real signature, and it cannot be done earlier.
+1. Apply the patch, compile, fix errors. Run `request_policy_smoke`, `updater_smoke`, `update_logic_smoke` and the CMake tests.
+2. **The live test runs on test copies only**, because a test copy (`com.crescentbrowser.macos.dev`, from `tools/package-macos-dev.py`) never updates by default and the release identity (`com.crescentbrowser.macos`) never reads a test switch. The build makes one dev-identity app; the test needs two versions of it, and the second is a repackaging, not a second Chromium build:
+   1. Make a **throwaway signing key** outside the repository (`update_manifest.py keygen`). It is never pinned in the browser: a test copy adds it for its own run through `--crescent-update-test-key=<id>:<base64 public key>`, and `UpdaterService` adds it to the built-in keys only when `HonorsTestSwitches` (test identity and `--crescent-update-test`); the release identity builds `keys_` from `BuiltInKeys()` alone, so it can never accept a test key (`updater_smoke` and the code review check the gate; the real key is `release/update-signing-keys.json`).
+   2. In a scratch folder outside `~/Downloads` (on the internal SSD; delete it afterwards): copy the dev app twice, `A/Crescent Browser.app` and `B/Crescent Browser.app`, and set their `CFBundleShortVersionString` to `0.1.1` and `0.1.2` and (to test the signed build number) `CrescentUpdateBuild` to `1` in A and `2` in B (one run with A's key missing, to test the Local State fallback). Re-sign both ad hoc (`codesign --force --deep --sign -`). Both keep the `.dev` identifier, which a test copy requires of the app inside the installer. Put B in a DMG (`hdiutil create -srcfolder`; no notarization: a test copy skips `spctl` and checks `codesign --verify --deep --strict` only).
+   3. Serve a folder on `127.0.0.1:PORT` (a plain static server) with `releases.json` (`schemaVersion 1`, the repository, `release.tag` `desktop-v0.1.2`, a macos-arm64 download named `Crescent-Browser-v0.1.2-macos-arm64.dmg`), `Crescent-Browser-v0.1.2-macos-arm64.dmg.update.json` (made by `update_manifest.py create`, signed with the throwaway key: build 2, version 0.1.2, platform `macos`, the real size and SHA-256, a 90-day validity, a `url` that is a valid https GitHub release URL, because the test copy fetches the file next to the pointer instead) and the DMG.
+   4. Install A in `<scratch>/Apps/Crescent Browser.app` (a path named exactly so, not under `/Volumes` or translocated, in a writable folder: the in-place path) and start it with `--user-data-dir=<scratch>/profile --crescent-update-test --crescent-update-pointer-url=http://127.0.0.1:PORT/releases.json --crescent-update-test-key=...`. Give it data: two Spaces, a pin, an open page, a cookie, a downloaded file.
+   5. About says "up to date" while the pointer names 0.1.1. Serve 0.1.2: within a minute (the test copy's first check delay is one second, then the 24 h timer; Check for Updates is immediate) the sidebar row appears above the Space bar; check the accessible names.
+   6. Click: progress shows; the staging folder `.CrescentUpdate-*` appears next to the app with `.staging.pid` and `.swap.pid`; nothing else in the app folder changed; "Restart to update to v0.1.2" appears; a second browser start with the same app folder (another `--user-data-dir`) does not delete the staging folder.
+   7. **Plain quit:** quit with Cmd+Q. The helper swaps; nothing opens; `Info.plist` on disk says 0.1.2; the previous bundle and the staging folder are gone; open the app by hand: the windows, Spaces, pin, page, cookie and file are as they were (the staged copy was verified, nothing is migrated).
+   8. **Restart:** repeat from A; click "Restart to update": the app quits, comes back **once** as 0.1.2 with its windows (`--restore-last-session`); About says 0.1.2. Then: a cancelled quit (a page with a `beforeunload` prompt, answer Stay): the `relaunch` file is gone, and a later Cmd+Q applies the update without opening anything.
+   9. Failures, each from a fresh A: a flipped byte in the DMG (`sha256-mismatch`, nothing staged, the row offers a retry); a DMG one byte longer or much longer (`size-mismatch`); a manifest signed by another key (`bad-signature`); a manifest whose arch is `x64` (`wrong-target`); an expired manifest for a newer version (the clock message) and for the running version (no message); an app with another bundle identifier or version inside the DMG; a symlink as `Crescent Browser.app` in the DMG; a read-only app folder (the installer opens in Finder, the row says to open it); killing the browser during the download, during "Preparing" (the mount is detached at the next launch) and while staged (the helper swaps; no relaunch); a staged bundle whose signature is broken after staging (the helper's re-check refuses, A stays); a new app that does not start (rolled back); Dismiss, restart the browser (the row stays hidden), then serve 0.1.3 (it returns); the server answering 404 for the manifest ("the server answered 404").
+   10. With no test switches the dev copy shows "Updates are off for test copies" in About (plain message, no enterprise icon), no row, and no request in the network log. The release-identity gate is checked by the policy smoke (`HonorsTestSwitches` is false for it) and, once, by running an official build from a scratch location with the switches: nothing changes.
+3. After the first release that carries the updater is published, and a **spare** Mac or user account has the previous release installed in `/Applications`: the real path, from the real GitHub release, once: pointer on the website, manifest and DMG from GitHub (302 to `release-assets.githubusercontent.com`), the real Team ID, `spctl`, then both a plain quit and a restart. This is the only test of the release identity and the real signature, and it cannot be done earlier. Users of `desktop-v0.1.1` have no updater, so that machine must have the first updater release installed by hand and then be offered the next one.
 
-## Decisions needed
+## Decisions still open
 
-1. **Sparkle or this?** [`updater.md`](updater.md) chose Sparkle 2 (Decision 1) for deltas and Autoupdate's privilege handling. This plan is the smaller step; say whether it ships in the release train or only Sparkle does.
-2. **Expired manifests.** `updater.md` Decision 6 recommends a soft expiry; `docs/releases.md` says `expired` is a failure and the tool's default validity is 30 days. As written, 30 days after a release with no newer one, the check fails with a reason instead of saying "up to date". Either use `--valid-days 90` and re-sign, or adopt the soft rule.
-3. **The build number in the app.** Write it into `Info.plist` (`CrescentUpdateBuild`, or make `CFBundleVersion` the build as `updater.md` proposes) so a build that was not installed by the updater can compare builds. This needs a change in `tools/release/`.
-4. **About's wording.** Keep Chromium's strings, or change `about_page.ts` for "Downloading v0.1.2 (45%)".
-5. **Quitting while staged.** Should an ordinary quit apply a staged update (as Arc does) instead of only "Restart to update"? Not done: it makes a quit slower and riskier.
+1. **About's wording.** Chromium's strings are kept; "Download v0.1.2" in About, or "Downloading v0.1.2 (45%)", needs a change in `about_page.ts`.
+2. **The 90-day validity** means a release that is more than 90 days old and not replaced stops being offered by a person who has not yet updated to it (they see the clock message). Re-signing an old release's manifest extends it; the release tool's `--valid-days` is capped at 90 by the format.
+3. **`spctl` offline.** If `spctl --assess` rejects a staged copy whose ticket is stapled only to the DMG, phase 2 must pick between `spctl` on the mounted app, `codesign --check-notarization`, or dropping the gate.

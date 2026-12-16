@@ -67,7 +67,7 @@ MAX_RETIRED_KEYS = 32
 MAX_KEYS = MAX_ACTIVE_KEYS + MAX_RETIRED_KEYS
 MAX_VALIDITY = 90 * 86400
 CLOCK_SKEW = 300
-DEFAULT_VALIDITY_DAYS = 30
+DEFAULT_VALIDITY_DAYS = 90  # the most the format allows (MAX_VALIDITY)
 URL = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[1-9][0-9]{0,4})?"
                  r"/[A-Za-z0-9\-._~/?=&+%:@!$'()*,;]*")
 KEY_ID = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}')
@@ -494,7 +494,8 @@ def check_manifest(manifest):
     elif not isinstance(m['arch'], str) or m['arch'] not in PLATFORMS[m['platform']]:
         bad('arch', ' | '.join(PLATFORMS[m['platform']]))
     for field in ('url', 'releaseNotes'):
-        if not isinstance(m[field], str) or len(m[field]) > 2048 or not URL.fullmatch(m[field]):
+        if (not isinstance(m[field], str) or len(m[field]) > 2048 or not URL.fullmatch(m[field])
+                or ip_literal_host(m[field])):
             bad(field, 'an https URL with a lowercase host, no credentials, fragment or spaces')
     if not _integer(m['size']) or not 1 <= m['size'] <= MAX_SIZE:
         bad('size', 'an integer from 1 to 2^31-1')
@@ -632,6 +633,12 @@ def normalize_rollout(value):
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return value
+
+
+def ip_literal_host(url):
+    """True for a URL whose host looks like an IPv4 address (a host whose last label is all digits): such a host is no DNS name."""
+    host = url[len('https://'):].split('/', 1)[0].split(':', 1)[0]
+    return host.rsplit('.', 1)[-1].isdigit()
 
 
 def make_manifest(*, version, build, channel, platform, arch, url, size, sha256, minimum_system_version,

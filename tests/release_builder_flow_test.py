@@ -238,6 +238,26 @@ class FirstAndLaterRelease(Flow):
         self.assertFalse((self.work / 'release-input').exists())
 
 
+class UpdateBuildInTheApp(Flow):
+    """The app carries the manifest's build number (CrescentUpdateBuild): a different one is refused."""
+
+    def test_an_app_that_names_another_build_is_refused(self):
+        other = fixtures.build_app(self.root / 'srcU', bundle_id='com.crescentbrowser.macos', version='0.1.0',
+                                   minimum_system='15.4', update_build=9)
+        archive = fixtures.app_archive(other, self.root / 'u')
+        self.archive = archive
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest,stage', build=1))
+        self.assertEqual(code, 1, output)
+        self.assertIn('CrescentUpdateBuild is 9, not --build 1', output)
+
+    def test_an_app_that_names_the_same_build_is_accepted(self):
+        other = fixtures.build_app(self.root / 'srcU', bundle_id='com.crescentbrowser.macos', version='0.1.0',
+                                   minimum_system='15.4', update_build=1)
+        self.archive = fixtures.app_archive(other, self.root / 'u')
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest', build=1))
+        self.assertNotIn('CrescentUpdateBuild is', output)
+
+
 class ResumedWorkDirectory(Flow):
     """A work directory holds the signed copy, image and notarization of ONE build: a rerun with another app, commit, settings
     or archive is refused (the first-review follow-up: commit A's image must never be staged as commit B's)."""

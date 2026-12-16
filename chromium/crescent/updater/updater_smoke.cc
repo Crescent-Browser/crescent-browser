@@ -72,16 +72,24 @@ void Paths() {
   CHECK(!IsInstalledAppPath("/private/var/folders/xx/AppTranslocation/ABC/d/Crescent Browser.app"));
   CHECK(!IsInstalledAppPath("Crescent Browser.app"));
   CHECK(!IsInstalledAppPath(""));
-  CHECK_EQ(StagingFolderName("0.1.2"), std::string(".CrescentUpdate-0.1.2"));
-  CHECK(IsStagingFolderName(".CrescentUpdate-0.1.2"));
+  CHECK(IsStagingFolderName(".CrescentUpdate-a1B2c3"));
+  CHECK(!IsStagingFolderName(".CrescentUpdate-"));  // a prefix alone is no folder of ours
   CHECK(!IsStagingFolderName("CrescentUpdate-0.1.2"));
   CHECK(!IsStagingFolderName(".CrescentUpdat"));
-  const auto args = SwapArguments("/tmp/x/swap_app.sh", 123, "/Applications/Crescent Browser.app", "/Applications/.CrescentUpdate-0.1.2/Crescent Browser.app",
-                                  "/Applications/.CrescentUpdate-0.1.2/previous.app", "/tmp/x/swap.log");
-  CHECK_EQ(args.size(), size_t{7});
+  Expectation release = ExpectationFor(Identity::kRelease, "com.crescentbrowser.macos", "0.1.2");
+  CHECK(SwapRequirement(release) && SwapRequirement(release)->substr(0, 1) == "=");
+  Expectation broken = release;
+  broken.team_id = "bad";
+  CHECK(!SwapRequirement(broken));
+  CHECK_EQ(*SwapRequirement(ExpectationFor(Identity::kTestCopy, "com.crescentbrowser.macos.dev", "0.1.2")), std::string("plain"));
+  const auto args = SwapArguments("/tmp/x/swap_app.sh", 123, "/Applications/Crescent Browser.app", "/Applications/.CrescentUpdate-a1B2c3/Crescent Browser.app",
+                                  "/Applications/.CrescentUpdate-a1B2c3/previous.app", "/tmp/x/swap.log", "plain");
+  CHECK_EQ(args.size(), size_t{9});
   CHECK_EQ(args[0], std::string("/bin/sh"));
   CHECK_EQ(args[2], std::string("123"));
   CHECK_EQ(args[3], std::string("/Applications/Crescent Browser.app"));  // one argument, spaces and all: no shell reads it as text
+  CHECK_EQ(args[7], std::string("normal"));
+  CHECK_EQ(args[8], std::string("plain"));
 }
 
 }  // namespace

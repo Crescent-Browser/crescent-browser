@@ -36,6 +36,9 @@ std::string DownloadTarget(std::string_view platform, std::string_view arch);
 // one the tag's release must carry, "Crescent-Browser-v<version>-<target>.dmg". Nothing when the pointer has no such download.
 std::optional<std::string> FindInstallerName(const Pointer& pointer, std::string_view platform, std::string_view arch);
 
+// The arch a manifest for this installer carries: "arm64", "x64" or "universal" from the name's "-macos-<arch>.dmg" ending; nothing for any other name.
+std::optional<std::string> InstallerArch(std::string_view installer_name);
+
 // https://github.com/Crescent-Browser/crescent-browser/releases/download/<tag>/<installer>.update.json
 std::string ManifestUrl(const Pointer& pointer, std::string_view installer_name);
 

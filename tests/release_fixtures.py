@@ -77,7 +77,7 @@ def write(path, data):
     path.write_bytes(data)
 
 
-def build_app(root, real_code=False, bundle_id=None, version=None, minimum_system=None):
+def build_app(root, real_code=False, bundle_id=None, version=None, minimum_system=None, update_build=None):
     """The recorded layout under `root`; returns the app path. `bundle_id` replaces
     the development identifier prefix (com.crescentbrowser.macos.dev)."""
     app = Path(root) / LAYOUT['app']
@@ -99,6 +99,8 @@ def build_app(root, real_code=False, bundle_id=None, version=None, minimum_syste
                 info['CFBundleShortVersionString'] = version
             if minimum_system:
                 info['LSMinimumSystemVersion'] = minimum_system
+            if update_build is not None:
+                info['CrescentUpdateBuild'] = update_build
         write(app / relative, plistlib.dumps(info))
     for relative in LAYOUT['scripts']:
         write(app / relative, b'#!/bin/sh\n')

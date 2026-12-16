@@ -805,6 +805,23 @@ class Product(unittest.TestCase):
             self.assertEqual(info['CFBundleShortVersionString'], '0.1.0')
             self.assertTrue(tar.getmember('Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current').issym())
 
+    def test_macos_release_gets_its_update_build(self):
+        self.app(ci_build.PRODUCTION_ID)
+        ci_build.collect_product('macos', self.out, self.dest, version='0.1.2', info={'release': True}, update_build=7)
+        with tarfile.open(self.dest / 'crescent-macos-arm64-app.tar') as tar:
+            info = plistlib.loads(tar.extractfile('Crescent Browser.app/Contents/Info.plist').read())
+        self.assertEqual(info['CrescentUpdateBuild'], 7)
+        self.assertIs(type(info['CrescentUpdateBuild']), int)
+        for bad in (0, -1, True, '7', 1.5):
+            with self.assertRaises(ci_build.BuildError):
+                ci_build.set_app_version(self.out / 'Crescent Browser.app', '0.1.2', bad)
+
+    def test_a_build_without_an_update_build_writes_none(self):
+        self.app(ci_build.PRODUCTION_ID)
+        ci_build.set_app_version(self.out / 'Crescent Browser.app', '0.1.2')
+        info = plistlib.loads((self.out / 'Crescent Browser.app/Contents/Info.plist').read_bytes())
+        self.assertNotIn('CrescentUpdateBuild', info)
+
     def test_only_a_production_app_gets_a_release_version(self):
         self.app(ci_build.DEVELOPMENT_ID)
         with self.assertRaises(ci_build.BuildError):

@@ -77,7 +77,7 @@ void AppendUtf8(std::string* out, uint32_t cp) {
 
 
 // False for anything that is not one JSON value of valid UTF-8: a repeated member name, a lone surrogate, a number that is not finite, an integer
-// beyond 2^53-1, trailing data, or nesting deeper than kMaxDepth.
+// beyond 2^53-1, trailing data, or nesting of kMaxDepth (64) levels or more (a document is level 1).
 class Parser {
  public:
   explicit Parser(std::string_view text) : text_(text) {}
@@ -197,7 +197,7 @@ class Parser {
   }
   bool Read(Value* out, int depth) {
     Skip();
-    if (depth > kMaxDepth || pos_ >= text_.size()) return false;
+    if (depth >= kMaxDepth || pos_ >= text_.size()) return false;
     if (Take('{')) {
       out->type = Value::Type::kObject;
       if (Take('}')) return true;
