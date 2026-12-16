@@ -869,16 +869,28 @@ class PinRowButtonView : public views::ImageButton {
     drawn_ = drawn;
     SetCanProcessEventsWithinSubtree(drawn);
     GetViewAccessibility().SetIsIgnored(!drawn);
-    // Not a stop for Tab while it is not drawn; one that has the keyboard when it goes gives it back to its row.
-    SetFocusBehavior(drawn ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    // Not a stop for Tab while it is not drawn. One that has the keyboard when it goes gives it back to its row first (making a view that has
+    // the focus unfocusable passes the focus on to whatever comes next).
     if (!drawn && HasFocus() && parent()) parent()->RequestFocus();
+    SetFocusBehavior(drawn ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
     SchedulePaint();
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
     if (drawn_) views::ImageButton::PaintButtonContents(canvas);
   }
+  // The row decides whether to draw it from its own focus and this one's: told when this one's changes.
+  void set_focus_changed(base::RepeatingClosure changed) { focus_changed_ = std::move(changed); }
+  void OnFocus() override {
+    views::ImageButton::OnFocus();
+    if (focus_changed_) focus_changed_.Run();
+  }
+  void OnBlur() override {
+    views::ImageButton::OnBlur();
+    if (focus_changed_) focus_changed_.Run();
+  }
  private:
   bool drawn_ = false;
+  base::RepeatingClosure focus_changed_;
 };
 BEGIN_METADATA(PinRowButtonView)
 END_METADATA
@@ -951,6 +963,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     }
   }
   ~FolderPinButton() override {
+    if (row_button_) row_button_->set_focus_changed(base::RepeatingClosure());
     if (registered_ && rows_) rows_->Remove(handle_, this);
   }
   // Brings the row to what its tab is now: its title, its icon, being in front or selected, loaded or not, open in
@@ -1021,6 +1034,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->SetPreferredSize(gfx::Size(kRowButtonSize, kRowButtonSize));
     // As a tab's own close button: the mouse and assistive technology.
     row_button_->SetFocusBehavior(FocusBehavior::NEVER);  // until it is drawn (PinRowButtonView::SetDrawn)
+    row_button_->set_focus_changed(base::BindRepeating([](FolderPinButton* row) { row->UpdateRowButton(); }, base::Unretained(this)));
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
     views::InstallCircleHighlightPathGenerator(row_button_.get());
@@ -1060,7 +1074,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       RefreshShortcutTooltip(row_button_.get());
     }
     const bool hovered_or_focused = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED || HasFocus() ||
-                                    row_button_->GetState() == STATE_HOVERED || row_button_->GetState() == STATE_PRESSED;
+                                    row_button_->HasFocus() || row_button_->GetState() == STATE_HOVERED || row_button_->GetState() == STATE_PRESSED;
     // A collapsed sidebar has no room for it.
     auto* strip = window_ ? tabs::VerticalTabStripStateController::From(window_.get()) : nullptr;
     const bool drawn = kind != PinRowButton::kNone &&

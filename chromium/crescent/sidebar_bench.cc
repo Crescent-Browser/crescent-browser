@@ -6,7 +6,7 @@
 //
 // QA only, and only for a fresh Profile (the harness always makes one): the run writes bench Spaces, folders and pins into the Profile's
 // preferences, which a Profile signed in to a Hub or Cloud account would sync to the person's other computers and phones. It refuses to
-// run in a Profile that is signed in (Prepare below).
+// run in a Profile that is not known to be signed out (Prepare below).
 //
 // "noseed" in the list skips seeding (a profile seeded by an earlier run, restored).
 // The run waits for <out>.go to exist (so a harness can start tracing first),
@@ -15,7 +15,6 @@
 // when the main thread went idle, and the first frame presented after idle.
 #include "crescent/sidebar_bench.h"
 
-#include <algorithm>
 #include <memory>
 #include <set>
 #include <string>
@@ -147,9 +146,19 @@ class SidebarBench {
   void Prepare() {
     if (!window_ || !Widget()) return;
     // Seeding and the renames write Spaces and folders that a signed-in Profile would sync: never in one.
-    if (std::ranges::contains(cloud::CloudAccount::SignedInPaths(), window_->GetProfile()->GetPath())) {
-      LOG(ERROR) << "--crescent-sidebar-bench: this Profile is signed in to an account; use a fresh Profile. Not running.";
-      return;
+    // Only a Profile known to be signed out is used: the stored session is read first (a fresh Profile has none), and the run waits for that.
+    if (auto* account = cloud::CloudAccount::ForProfile(window_->GetProfile())) {
+      account->Refresh();
+      const auto kind = account->View().kind;
+      if (kind == cloud::AccountView::Kind::kLoading && ++account_tries_ <= 30) {
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, base::BindOnce(&SidebarBench::Prepare, weak_.GetWeakPtr()), base::Seconds(1));
+        return;
+      }
+      if (kind != cloud::AccountView::Kind::kSignedOut) {
+        LOG(ERROR) << "--crescent-sidebar-bench: this Profile is signed in to an account, or its account could not be read; use a fresh Profile. Not running.";
+        return;
+      }
     }
     marks_.Set("bench_prepare_after_panel_ms", Ms(base::TimeTicks::Now() - created_));
     Widget()->SetBounds(gfx::Rect(40, 40, 1280, 900));
@@ -588,6 +597,7 @@ class SidebarBench {
   std::string target_, folder_target_;
   std::vector<Step> steps_;
   base::DictValue marks_, scenarios_;
+  int account_tries_ = 0;
   base::WeakPtrFactory<SidebarBench> weak_{this};
 };
 
