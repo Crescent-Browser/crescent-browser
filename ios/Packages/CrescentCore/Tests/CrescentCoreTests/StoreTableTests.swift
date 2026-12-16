@@ -149,7 +149,7 @@ final class StoreTableTests: XCTestCase {
         let sources = try String(contentsOf: TestSupport.repoRoot.appendingPathComponent("native/core/sync/sources.txt"), encoding: .utf8)
             .split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         let manifest = try String(contentsOf: TestSupport.repoRoot.appendingPathComponent("ios/Packages/CrescentCore/Package.swift"), encoding: .utf8)
-        XCTAssertEqual(sources.count, 18, "sources.txt changed: update Package.swift")
+        XCTAssertEqual(sources.count, 19, "sources.txt changed: update Package.swift")
         for source in sources { XCTAssertTrue(manifest.contains("\"native/core/sync/\(source)\""), "Package.swift does not compile \(source)") }
         let listed = manifest.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("\"native/core/sync/") && $0.hasSuffix(".cc\",") }.count
         XCTAssertEqual(listed, sources.count, "Package.swift compiles files that sources.txt does not list")
