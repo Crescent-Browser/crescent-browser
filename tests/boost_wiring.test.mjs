@@ -97,6 +97,9 @@ test('the editor opens in a Peek with a panel, and its controls are all there', 
   for (const word of ['Reset', 'Tint', 'Invert', 'Off', 'Zap', 'Undo', 'Code…', 'Rename…', 'Delete…', 'Fonts', 'Colour'])
     assert.ok(editor.includes(`u"${word}"`), `the editor has "${word}"`);
   assert.match(editor, /kTilesPerRow = 6/);
+  // Groups where only the current choice is lit (colour mode, fonts) go through Mark, which also settles a stale hover highlight; nothing sets the lit state directly.
+  assert.match(editor, /Mark\(tint_, boost_\.color_mode == boost::ColorMode::kTint\);\n\s*Mark\(invert_, boost_\.color_mode == boost::ColorMode::kInvert\);\n\s*Mark\(off_, boost_\.color_mode == boost::ColorMode::kOff\);/);
+  assert.equal((editor.match(/SetSelected\(/g) ?? []).length, 1, 'only Mark sets the lit state');
   assert.match(editor, /base::Milliseconds\(250\)/, 'the zap picker is asked every 250 ms');
   assert.match(editor, /b\.font = b\.font == key \? std::string\(\) : key;/, 'choosing the chosen font again clears it');
 });

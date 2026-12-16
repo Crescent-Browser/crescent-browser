@@ -88,6 +88,14 @@ LibraryTextButton* Compact(LibraryTextButton* button) {
   return button;
 }
 
+// Highlights `button` or not, as one of a group where only the current choice is lit. A button the pointer is not over is put back to its resting state first, so a hover
+// highlight that was left from an earlier click (a pointer that jumped, a click made without moving over it) is never taken for a choice.
+void Mark(LibraryTextButton* button, bool selected) {
+  if (button->GetState() != views::Button::STATE_NORMAL && button->GetState() != views::Button::STATE_DISABLED && !button->IsMouseHovered())
+    button->SetState(views::Button::STATE_NORMAL);
+  button->SetSelected(selected);
+}
+
 // ---- The hue and saturation field ----------------------------------------------------------------------------------------------------------------------------------
 
 // Hue along the field, saturation down it (full at the top); a ring marks the colour. Dragging, or the arrow keys, change it.
@@ -473,24 +481,25 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     name_->SetText(Shortened(boost_.name) + u" ▾");
     name_->SetTooltipText(base::UTF8ToUTF16(boost_.name + " on " + boost_.host));
     field_->Set(boost_.hue, boost_.saturation);
-    tint_->SetSelected(boost_.color_mode == boost::ColorMode::kTint);
-    invert_->SetSelected(boost_.color_mode == boost::ColorMode::kInvert);
-    off_->SetSelected(boost_.color_mode == boost::ColorMode::kOff);
-    for (auto& [key, tile] : tiles_) tile->SetSelected(boost_.font == key);
+    // The colour mode is a group: only the current one is lit (Off when there is no colour).
+    Mark(tint_, boost_.color_mode == boost::ColorMode::kTint);
+    Mark(invert_, boost_.color_mode == boost::ColorMode::kInvert);
+    Mark(off_, boost_.color_mode == boost::ColorMode::kOff);
+    for (auto& [key, tile] : tiles_) Mark(tile, boost_.font == key);  // the fonts too: at most one
     size_->SetText(u"Size " + base::UTF8ToUTF16(boost::Percent(boost_.font_scale_percent)));
-    size_->SetSelected(boost_.font_scale_percent != boost::kDefaultScalePercent);
+    Mark(size_, boost_.font_scale_percent != boost::kDefaultScalePercent);
     switch (boost_.text_case) {
       case boost::TextCase::kUpper: case_->SetText(u"UPPER"); break;
       case boost::TextCase::kLower: case_->SetText(u"lower"); break;
       case boost::TextCase::kNone: case_->SetText(u"Case"); break;
     }
-    case_->SetSelected(boost_.text_case != boost::TextCase::kNone);
-    zap_->SetSelected(zapping_);
+    Mark(case_, boost_.text_case != boost::TextCase::kNone);
+    Mark(zap_, zapping_);
     zap_->SetText(zapping_ ? u"Zapping… (Esc to stop)" : u"Zap");
     zapped_row_->SetVisible(!boost_.zapped.empty());
     zapped_label_->SetText(u"Zapped: " + base::NumberToString16(boost_.zapped.size()));
     undo_->SetEnabled(!boost_.zapped.empty());
-    code_->SetSelected(!boost_.css.empty() || !boost_.js.empty());
+    Mark(code_, !boost_.css.empty() || !boost_.js.empty());
     InvalidateLayout();
   }
 
@@ -569,9 +578,9 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     boost_.color_mode = boost::ColorMode::kTint;
     boost_.hue = hue;
     boost_.saturation = saturation;
-    tint_->SetSelected(true);
-    invert_->SetSelected(false);
-    off_->SetSelected(false);
+    Mark(tint_, true);
+    Mark(invert_, false);
+    Mark(off_, false);
     if (released || !colour_timer_.IsRunning()) {
       FlushColour();
       colour_timer_.Start(FROM_HERE, base::Milliseconds(100), base::BindOnce(&BoostEditorPanel::FlushColour, base::Unretained(this)));
