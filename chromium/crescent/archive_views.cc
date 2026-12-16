@@ -58,6 +58,8 @@
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/events/event.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/views/style/platform_style.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "crescent/space_icon_policy.h"
@@ -1252,7 +1254,6 @@ class ArchiveFilterChip : public views::LabelButton {
       : views::LabelButton(views::Button::PressedCallback(), text), on_(on), changed_(std::move(changed)) {
     SetCallback(base::BindRepeating(&ArchiveFilterChip::Toggle, base::Unretained(this)));
     SetTextSubpixelRenderingEnabled(false);
-    SetEnabledTextColors(kColorToolbarButtonIcon);
     SetFocusBehavior(FocusBehavior::ALWAYS);
     SetInstallFocusRingOnFocus(true);
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
@@ -1303,10 +1304,24 @@ class ArchiveFilterChip : public views::LabelButton {
     if (changed_) changed_.Run(on_);
   }
   SkColor Ink() const { return GetColorProvider() ? GetColorProvider()->GetColor(kColorToolbarButtonIcon) : SK_ColorGRAY; }
-  // Off: an outline, filled a little under the pointer; on: filled, with a stronger outline.
-  void Update() {
+  // Button resets the checked state each time the button's state changes (hover, press): this keeps it.
+  void UpdateAccessibleCheckedState() override {
     GetViewAccessibility().SetCheckedState(on_ ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
-    SetBorder(views::CreatePaddedBorder(views::CreateRoundedRectBorder(1, kRadius, SkColorSetA(Ink(), on_ ? 190 : 80)),
+  }
+  // Off: an outline, filled a little under the pointer. On: filled solid in the theme's text colour, with the text
+  // (and a check mark) in whatever contrasts most with that fill.
+  void Update() {
+    UpdateAccessibleCheckedState();
+    const SkColor ink = Ink();
+    const SkColor on_text = color_utils::GetColorWithMaxContrast(ink);
+    if (on_) {
+      SetEnabledTextColors(on_text);
+      SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(kCheckIcon, ui::ColorVariant(on_text), 14));
+    } else {
+      SetEnabledTextColors(kColorToolbarButtonIcon);
+      SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel());
+    }
+    SetBorder(views::CreatePaddedBorder(views::CreateRoundedRectBorder(1, kRadius, SkColorSetA(ink, on_ ? 255 : 80)),
                                         gfx::Insets::VH(5, 11)));
     UpdateBackground();
   }
@@ -1316,7 +1331,7 @@ class ArchiveFilterChip : public views::LabelButton {
       SetBackground(nullptr);
       return;
     }
-    SetBackground(views::CreateRoundedRectBackground(SkColorSetA(Ink(), on_ ? (hover ? 84 : 66) : 26), kRadius, 1));
+    SetBackground(views::CreateRoundedRectBackground(SkColorSetA(Ink(), on_ ? (hover ? 225 : 255) : 26), kRadius, 1));
   }
   bool on_;
   base::RepeatingCallback<void(bool)> changed_;
