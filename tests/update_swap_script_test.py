@@ -103,7 +103,7 @@ class SwapScript(unittest.TestCase):
 
     def run_with(self, mode, requirement='skip', env=None, relaunch=False, pid=None):
         if relaunch:
-            (self.stage / 'relaunch').write_text('')
+            (self.stage / 'relaunch').write_text(relaunch if isinstance(relaunch, str) else '')
         return subprocess.run(['/bin/sh', str(SCRIPT), str(pid or self.dead_pid()), str(self.current), str(self.staged), str(self.backup),
                                str(self.log), mode, requirement], capture_output=True, text=True, timeout=60, env={**os.environ, **(env or {})})
 
@@ -135,6 +135,18 @@ class SwapScript(unittest.TestCase):
             self.assertEqual(self.version(), 'new')
             self.assertEqual(len(launched.read_text().splitlines()), 1)
             self.assertFalse(self.backup.exists())
+        finally:
+            subprocess.run(['/usr/bin/pkill', '-f', 'Crescent-test-sleep'])
+
+    def test_restart_passes_the_requested_switches_once(self):
+        script, launched = self.opener(starts=True)
+        try:
+            text = '--user-data-dir=/tmp/some profile\n--restore-last-session\nhttps://example.com\n--use-mock-keychain'
+            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1'}, relaunch=text)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            line, = launched.read_text().splitlines()
+            self.assertTrue(line.endswith(' --restore-last-session --user-data-dir=/tmp/some profile --use-mock-keychain'), line)
+            self.assertNotIn('example.com', line, 'only switches are passed')
         finally:
             subprocess.run(['/usr/bin/pkill', '-f', 'Crescent-test-sleep'])
 

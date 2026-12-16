@@ -49,7 +49,7 @@ StageResult StageInstaller(const base::FilePath& dmg, const Expectation& expecta
 bool StartSwapHelper(const base::FilePath& running, const base::FilePath& staged, const std::string& requirement);
 // "Restart to update" asks the helper to open the new app after the swap (creates the request file in the staging folder); a quit that is called off
 // takes the request back. Exactly one of them is in force when the process exits.
-bool RequestRelaunch(const base::FilePath& staged);
+bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_text);
 void CancelRelaunch(const base::FilePath& staged);
 
 // At launch: removes staging folders (".CrescentUpdate-*") left next to the running app by an earlier run, unless a process named in the folder's

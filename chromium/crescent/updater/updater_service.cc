@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
@@ -28,6 +29,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#include "chrome/browser/lifetime/switch_utils.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/updater/updater_endpoints.h"
 #include "crescent/updater/updater_install_mac.h"
@@ -575,7 +577,12 @@ void UpdaterService::RestartToUpdate() {
     return;
   }
   if (!offered_ || staged_app_.empty() || relaunch_requested_) return;
-  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kCleanupTraits, base::BindOnce(&RequestRelaunch, staged_app_),
+  // The new app starts with this one's switches, filtered as Chromium filters its own restarts.
+  base::CommandLine::SwitchMap switch_map = base::CommandLine::ForCurrentProcess()->GetSwitches();
+  switches::RemoveSwitchesForAutostart(&switch_map);
+  std::vector<std::pair<std::string, std::string>> switch_list(switch_map.begin(), switch_map.end());
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kCleanupTraits,
+                                               base::BindOnce(&RequestRelaunch, staged_app_, RelaunchSwitchesText(switch_list)),
                                                base::BindOnce(&UpdaterService::OnRelaunchRequested, weak_factory_.GetWeakPtr()));
 }
 

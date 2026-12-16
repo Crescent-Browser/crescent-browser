@@ -294,7 +294,9 @@ bool StartSwapHelper(const base::FilePath& running, const base::FilePath& staged
   return process.IsValid();
 }
 
-bool RequestRelaunch(const base::FilePath& staged) { return base::WriteFile(staged.DirName().Append(kRelaunchFile), std::string_view()); }
+bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_text) {
+  return base::WriteFile(staged.DirName().Append(kRelaunchFile), switches_text);
+}
 
 void CancelRelaunch(const base::FilePath& staged) { base::DeleteFile(staged.DirName().Append(kRelaunchFile)); }
 

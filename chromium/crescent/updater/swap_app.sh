@@ -3,7 +3,7 @@
 # Puts a staged copy of the app in place of the running one after the running one has quit (docs/plans/in-app-updater.md, "The swap"). The
 # browser starts this detached as soon as the update is staged and keeps going about its business: the script waits for the browser to exit, however
 # it exits, then swaps. An ordinary quit swaps and does not open the app; "Restart to update" first creates the file STAGEDIR/relaunch, and then the
-# script opens the new app (once, with --restore-last-session) after the swap. A quit that is called off removes that file again.
+# script opens the new app (once, with --restore-last-session and the switches the file lists) after the swap. A quit that is called off removes that file again.
 #
 #   swap_app.sh PID CURRENT STAGED BACKUP LOG MODE REQUIREMENT
 #
@@ -44,12 +44,23 @@ printf '%s\n' "$$" >"$LOCK" 2>/dev/null
 # Whether a process runs from inside the folder $1 (pgrep never lists itself, which a ps | grep would).
 running_from() { /usr/bin/pgrep -f -- "$(printf '%s/' "$1" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')" >/dev/null 2>&1; }
 finish() { rm -f "$LOCK" "$MARKER" 2>/dev/null; }
+# The request file holds the browser's own switches, one per line ("--user-data-dir=...", say), so the new app starts the way the old one was started.
+# Only lines that are switches are passed; --restore-last-session is added here once.
 open_app() {
+  set --
+  if [ -f "$MARKER" ]; then
+    while IFS= read -r arg || [ -n "$arg" ]; do
+      case "$arg" in
+        --restore-last-session | --restore-last-session=*) ;;
+        --?*) set -- "$@" "$arg" ;;
+      esac
+    done <"$MARKER"
+  fi
   case "$MODE" in
     no-open) return 0 ;;
-    test-open) "${CRESCENT_SWAP_TEST_OPEN:-true}" "$CURRENT" >>"$LOG" 2>&1; return 0 ;;
+    test-open) "${CRESCENT_SWAP_TEST_OPEN:-true}" "$CURRENT" --restore-last-session "$@" >>"$LOG" 2>&1; return 0 ;;
   esac
-  /usr/bin/open "$CURRENT" --args --restore-last-session >>"$LOG" 2>&1
+  /usr/bin/open "$CURRENT" --args --restore-last-session "$@" >>"$LOG" 2>&1
 }
 
 log "waiting for process $PID to quit"

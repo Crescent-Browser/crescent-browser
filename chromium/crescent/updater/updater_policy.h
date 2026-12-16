@@ -85,6 +85,21 @@ inline bool IsStagingFolderName(std::string_view name) { return name.size() > si
 inline constexpr char kSwapPidFile[] = ".swap.pid";
 inline constexpr char kStagingPidFile[] = ".staging.pid";
 inline constexpr char kRelaunchFile[] = "relaunch";
+
+// The relaunch request file's text: the running browser's switches (after Chromium's autostart filter, which the caller applies), one "--name" or
+// "--name=value" per line, so the helper starts the new app the way this one was started (with its --user-data-dir, say). --restore-last-session is
+// the helper's own, and a switch with a line break in it is left out.
+inline std::string RelaunchSwitchesText(const std::vector<std::pair<std::string, std::string>>& switches) {
+  std::string text;
+  for (const auto& [name, value] : switches) {
+    if (name.empty() || name == "restore-last-session") continue;
+    std::string line = "--" + name;
+    if (!value.empty()) line += "=" + value;
+    if (line.find_first_of(std::string_view("\n\r\0", 3)) != std::string::npos) continue;
+    text += line + "\n";
+  }
+  return text;
+}
 inline constexpr char kBackupName[] = "previous.app";
 
 // What the swap script checks on the staged bundle right before the swap: the designated requirement of the release for the release identity,

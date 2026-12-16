@@ -79,6 +79,9 @@ void Paths() {
   CHECK(!IsInstalledAppPath("/Applications/Crescent Browser.app", Identity::kTestCopy));  // a test copy is never named like the release
   CHECK(!IsInstalledAppPath("/Volumes/x/Crescent Dev.app", Identity::kTestCopy));
   CHECK(!IsInstalledAppPath("Crescent Dev.app", Identity::kTestCopy));
+  CHECK_EQ(RelaunchSwitchesText({{"user-data-dir", "/tmp/a b"}, {"restore-last-session", ""}, {"use-mock-keychain", ""}, {"bad", "x\ny"}}),
+           std::string("--user-data-dir=/tmp/a b\n--use-mock-keychain\n"));  // the helper's own switch and a line break are left out
+  CHECK_EQ(RelaunchSwitchesText({}), std::string());
   CHECK(IsStagingFolderName(".CrescentUpdate-a1B2c3"));
   CHECK(!IsStagingFolderName(".CrescentUpdate-"));  // a prefix alone is no folder of ours
   CHECK(!IsStagingFolderName("CrescentUpdate-0.1.2"));
