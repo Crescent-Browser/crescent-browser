@@ -183,12 +183,29 @@ hosting type, opaque relationship ID, a hash of the personal host’s installati
 and flags for Hub readiness and initial setup completion. The browser stores its installation
 identifier in Local State. Signing in on another Mac starts a short-lived device-link request
 to the registered personal Hub. Import contents stay on the computers. Account deletion removes
-the registration. Managed hosting is reserved for Crescent Cloud and is unavailable in this build.
+the registration. For an account that chooses Crescent Cloud, see "Crescent Cloud hosted sync" below.
 
 Sign Out revokes this device's session on the server and always deletes the
 local token, even when offline. Implementation: `chromium/crescent/cloud_account*`
 and `cloud_session_store.*`; the protocol is the device authorization grant
 (RFC 8628), as documented by the Crescent Cloud accounts service.
+
+## Crescent Cloud hosted sync
+
+Only for a signed-in macOS Profile whose person chose Crescent Cloud (a paid plan), or whose account's library is already there.
+Verified by the native core tests, the policy smokes and an interop run against the sync Worker under local workerd; **not verified**
+in a running build.
+
+| | |
+| --- | --- |
+| Accounts endpoints | Added to the row above: `GET`/`POST /api/hosted-hub`, `/api/hosted-hub/enroll*` and, while Welcome waits for a plan, `GET /api/billing` and `get-session`. Checkout is a page opened in the default browser; the app never calls the checkout endpoint. |
+| Sync endpoint | `https://sync.crescentbrowser.com` for the production accounts service, `https://sync-dev.crescentbrowser.com` for the development one. No other origin; a local accounts server has none. |
+| Annotation | `crescent_hosted_sync`, pinned to those two hosts by the network policy. |
+| Socket | A WebSocket to the same host says "something changed", so the Mac need not ask often. It is opened with `NSURLSession`, **not** Chromium's network stack: the request policy, NetLog and Chromium's proxy and DNS settings do not apply to it (the system's do). The code refuses any other host, follows no redirect, and uses no cookies or stored credentials. |
+| When | While the Profile is signed in: a journal pull every 30 s without the socket and every 5 min with it (a ping every 45 s), one at once after a change on either side, and the account's vault and waiting approvals about once a minute. A paused or lapsed plan refuses writes; unsent changes stay on the Mac. |
+| Sent to sync | Requests signed by this computer's own key (never the account token, no cookies): the vault ID, the device ID and public keys in the membership records, and end-to-end encrypted changes. The service can see sizes, times and the network address. |
+| Sent to accounts | For the first computer: the signed founding record (public), a signature tying it to the account and this installation, and the installation identifier. For a joining computer: its public key and a random number; the approving computer answers with membership records, whose vault key is wrapped for the new device only. The account token alone never joins a computer: a computer already in the vault has to approve it, showing the same code. |
+| Stored | The vault key, device key and Recovery Kit (until saved) sealed with OSCrypt in the account's own client folder; the Cloud choice (an account ID) in the Profile's prefs. Production and development state do not open for each other. |
 
 ## Components
 
