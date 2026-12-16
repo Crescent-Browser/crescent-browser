@@ -458,6 +458,28 @@ class CommandLine(unittest.TestCase):
         self.assertIn(result.stdout.strip(), BACKENDS)
 
 
+class DefaultValidityTest(unittest.TestCase):
+    def test_a_manifest_is_valid_for_the_most_the_format_allows(self):
+        self.assertEqual(um.DEFAULT_VALIDITY_DAYS * 86400, um.MAX_VALIDITY)
+        manifest = um.make_manifest(
+            version='0.1.2', build=3, channel='stable', platform='macos', arch='arm64',
+            url='https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.2/a.dmg', size=10,
+            sha256='0' * 64, minimum_system_version='15.4', release_notes='https://example.com/n', rollout=1,
+            issued_at='2026-12-16T00:00:00Z')
+        self.assertEqual(manifest['expiresAt'], '2027-03-16T00:00:00Z')
+
+    def test_an_ip_address_is_no_host(self):
+        for url in ('https://1.2.3.4/a.dmg', 'https://127.0.0.1:8443/a.dmg', 'https://example.123/a.dmg'):
+            with self.assertRaises(um.Rejected, msg=url):
+                um.make_manifest(version='0.1.2', build=3, channel='stable', platform='macos', arch='arm64', url=url, size=10,
+                                 sha256='0' * 64, minimum_system_version='15.4', release_notes='https://example.com/n', rollout=1,
+                                 issued_at='2026-12-16T00:00:00Z')
+        um.make_manifest(version='0.1.2', build=3, channel='stable', platform='macos', arch='arm64', url='https://123.example.com/a.dmg', size=10,
+                         sha256='0' * 64, minimum_system_version='15.4', release_notes='https://example.com/n', rollout=1,
+                         issued_at='2026-12-16T00:00:00Z')
+
+
+
 if __name__ == '__main__':
     if '--write-vectors' in sys.argv:
         VECTORS.write_text(json.dumps(build_vectors(um.backend()), indent=1, ensure_ascii=False) + '\n')

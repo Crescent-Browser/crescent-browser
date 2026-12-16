@@ -214,6 +214,18 @@ class MacosBuildRecord(unittest.TestCase):
 
 
 class Stages(unittest.TestCase):
+    def test_the_build_number_reaches_the_product_command_of_a_release(self):
+        chromium, macos, action = text(WORKFLOWS / 'release-chromium.yml'), text(PLATFORM_WORKFLOWS['macos']), text(ACTION)
+        self.assertRegex(section(chromium, 'on'), r'(?m)^      build:\n(?:        .*\n)*?        default: \'\'')
+        stages = re.findall(r'(?m)^ +version: \$\{\{ inputs\.version \}\}\n +build: \$\{\{ inputs\.build \}\}\n', chromium)
+        self.assertEqual(len(stages), chromium.count('uses: ./.github/actions/chromium-stage'), 'every stage passes the build')
+        self.assertIn('build: ${{ inputs.build }}', jobs(macos)['build'])
+        self.assertIn('build: ${{ needs.source.outputs.build }}', jobs(text(WORKFLOWS / 'release.yml'))['macos'])
+        self.assertIn('BUILD: ${{ inputs.build }}', action)
+        self.assertIn('[[ "$RELEASE" == true && -n "$BUILD" ]] && flags+=(--update-build "$BUILD")', action)
+        # A test build never passes it.
+        self.assertNotIn('--update-build', action.replace('[[ "$RELEASE" == true && -n "$BUILD" ]] && flags+=(--update-build "$BUILD")', ''))
+
     def test_the_chain(self):
         source = text(WORKFLOWS / 'release-chromium.yml')
         found = jobs(source)
