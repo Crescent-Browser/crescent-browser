@@ -3971,8 +3971,9 @@ Arc provenance (not distributed).
 
 Creation-menu / Favorites checkpoint (2026-11-13, QA38): the row-wide new-tab
 button is removed from the vertical sidebar. A small plus at its bottom-right
-opens an upward-aligned menu for New Space, New Folder, New Easel, New Boost,
-New Split and New Tab. Easel and Boost stay disabled by owner decision. Native
+opens an upward-aligned menu for New Space, New Folder, New Boost,
+New Split and New Tab (New Easel was removed with Easels; New Boost makes a Boost for the
+active http(s) page and opens it, and is disabled on any other page). Native
 commands and toolbar actions for New Tab now open the existing command bar in
 normal browser windows; actual tab creation waits for acceptance. Selecting an
 existing tab or Favorite reuses it. Non-normal windows keep the native fallback.
