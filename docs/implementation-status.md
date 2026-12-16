@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## Idle tabs give their memory back (2026-12-17, branch `memory/unload-idle-tabs`)
+
+Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for six hours is unloaded: it stays in the sidebar and loads again when it is opened. When the Mac is critically short of memory, an idle pin or Favorite may be unloaded too, one page at a time, the longest unused first.
+
+- **Never unloaded on its own:** the page that is open, a visible split view, sound, picture in picture, capture, unsaved input, a page that asks before leaving, Keep Loaded, and a page with a Peek over it. The checks Chromium lacks are `crescent::MayUnloadOnItsOwn` (`residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008).
+- **Pins are not unloaded by the timer,** only under critical pressure. Auto-archive is unchanged: it goes by when a tab was last used, which unloading keeps.
+- **The six hours** are Chromium's Memory Saver at its longest setting, as a default (`memory_defaults.h`): Settings > Performance or a policy still wins.
+- **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
+
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
 The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pays on the accounts site in the default browser, and the Mac makes an end-to-end encrypted vault, saves a Recovery Kit and syncs; another Mac of the account joins by being approved on a syncing one (Settings > Account). The client was brought over from the parked `cloud/desktop-hosted-sync` work and checked against today's server.

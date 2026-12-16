@@ -503,60 +503,67 @@ index 5fa35d2db0..83d49bb474 100644
  
  void ChromeFeatureListCreator::CreateNetworkTimeTracker() {
 diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
-index a54dd26bbf..eb74c3249d 100644
+index a54dd26bbf..a522a0f159 100644
 --- a/chrome/browser/performance_manager/BUILD.gn
 +++ b/chrome/browser/performance_manager/BUILD.gn
-@@ -160,6 +160,7 @@ source_set("impl") {
+@@ -160,6 +160,8 @@ source_set("impl") {
    public_deps = [ ":performance_manager" ]
  
    deps = [
 +    "//crescent:keep_loaded",
++    "//crescent:notices_public",
      "//chrome/browser:browser_process",
      "//chrome/browser/devtools",
      "//chrome/browser/glic",
 diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
-index 8b6838e549..ede93fd9e9 100644
+index 8b6838e549..f20d65dcb5 100644
 --- a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
 +++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
-@@ -71,6 +71,8 @@ const char* CannotDiscardReasonToString(CannotDiscardReason reason) {
+@@ -71,6 +71,10 @@ const char* CannotDiscardReasonToString(CannotDiscardReason reason) {
        return "Tab is currently shared with Gemini";
      case CannotDiscardReason::kWebApp:
        return "Tab is a web application";
 +    case CannotDiscardReason::kKeptLoaded:
 +      return "Tab is kept loaded";
++    case CannotDiscardReason::kInUse:
++      return "Tab is in use";
    }
    NOTREACHED();
  }
 diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.h b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-index 91527dfe8d..c8fc2e83e5 100644
+index 91527dfe8d..26f57a2c46 100644
 --- a/chrome/browser/performance_manager/policies/cannot_discard_reason.h
 +++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-@@ -41,8 +41,10 @@ enum class CannotDiscardReason {
+@@ -41,8 +41,13 @@ enum class CannotDiscardReason {
    kUserEdits = 27,
    kGlicShared = 28,
    kWebApp = 29,
 +  // Crescent: the user chose Keep Loaded for this tab.
 +  kKeptLoaded = 30,
++  // Crescent: a visible split view, a page that asks before leaving, or a page
++  // with a Peek open over it (crescent/residency.h, MayUnloadOnItsOwn).
++  kInUse = 31,
  
 -  kMaxValue = kWebApp,
-+  kMaxValue = kKeptLoaded,
++  kMaxValue = kInUse,
  };
  // LINT.ThenChange(//tools/metrics/histograms/enums.xml:CannotDiscardReason)
  
 diff --git a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
-index 2210d1a4ee..e2a323ba0e 100644
+index 2210d1a4ee..f728b6b3eb 100644
 --- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
 +++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  
  #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
  
 +#include "crescent/keep_loaded.h"
++#include "crescent/residency.h"
 +
  #include "base/metrics/histogram_functions.h"
  #include "base/strings/strcat.h"
  #include "chrome/browser/glic/public/glic_keyed_service.h"
-@@ -246,6 +248,17 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+@@ -246,6 +249,17 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
      return CanDiscardResult::kDisallowed;
    }
  
@@ -574,6 +581,34 @@ index 2210d1a4ee..e2a323ba0e 100644
    bool is_proactive_or_suggested;
    switch (discard_reason) {
      case DiscardReason::EXTERNAL:
+@@ -411,7 +425,11 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+                                    CanDiscardResult::kProtected);
+     }
+     // Pinning a tab is a strong signal the user wants to keep it.
+-    if (live_state_data->IsPinnedTab()) {
++    // Crescent: pins and Favorites are most of what is open, so when memory is
++    // critically short an idle one may go too. It stays in the sidebar and
++    // loads again when opened; every other protection here still holds.
++    if (live_state_data->IsPinnedTab() &&
++        discard_reason != DiscardReason::URGENT) {
+       add_reason_and_update_result(CannotDiscardReason::kPinnedTab,
+                                    CanDiscardResult::kProtected);
+     }
+@@ -430,6 +448,14 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+     }
+   }
+ 
++  // Crescent: what Chromium's checks miss (a visible split view, a page that
++  // asks before leaving, a page with a Peek over it).
++  if (const auto contents = page_node->GetWebContents();
++      contents && !crescent::MayUnloadOnItsOwn(contents.get())) {
++    add_reason_and_update_result(CannotDiscardReason::kInUse,
++                                 CanDiscardResult::kProtected);
++  }
++
+   // `HadUserEdits()` is currently a superset of `HadFormInteraction()` but
+   // that may change so check both here (the check is not expensive).
+   if (page_node->HadFormInteraction()) {
 diff --git a/chrome/browser/picture_in_picture/BUILD.gn b/chrome/browser/picture_in_picture/BUILD.gn
 index 04ab831ceb..bc7650742b 100644
 --- a/chrome/browser/picture_in_picture/BUILD.gn
@@ -697,16 +732,17 @@ index e7ccb24e0e..e22279a90b 100644
      ":util",
      "//chrome/browser:browser_process",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 48ac8bb501..f66f30245a 100644
+index 48ac8bb501..ed5676ddd6 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -3,6 +3,13 @@
+@@ -3,6 +3,14 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/prefs/browser_prefs.h"
 +#include "crescent/content_blocking_prefs.h"
 +#include "crescent/workspace_prefs.h"
 +#include "crescent/keychain_namespace.h"
++#include "crescent/memory_defaults.h"
 +#include "crescent/settings_shortcuts.h"
 +#include "crescent/space_row_order_policy.h"
 +#include "crescent/tabs_left_tip_policy.h"
@@ -714,7 +750,7 @@ index 48ac8bb501..f66f30245a 100644
  
  #include <array>
  #include <optional>
-@@ -1782,6 +1789,23 @@ std::string GetCountry() {
+@@ -1782,6 +1790,23 @@ std::string GetCountry() {
  }
  
  void RegisterLocalState(PrefRegistrySimple* registry) {
@@ -738,7 +774,17 @@ index 48ac8bb501..f66f30245a 100644
    // Call outs to individual subsystems that register Local State (browser-wide)
    // prefs en masse. See RegisterProfilePrefs for per-profile prefs. Please
    // keep this list alphabetized.
-@@ -2112,6 +2136,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1895,6 +1920,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+   headless::RegisterPrefs(registry);
+   media_router::RegisterLocalStatePrefs(registry);
+   performance_manager::user_tuning::prefs::RegisterLocalStatePrefs(registry);
++  // Crescent: idle Today tabs unload after six hours, without Chromium's
++  // dotted ring (crescent/memory_defaults.h).
++  crescent::RegisterMemoryDefaults(registry);
+   PerformanceInterventionMetricsReporter::RegisterLocalStatePrefs(registry);
+   RegisterBrowserPrefs(registry);
+   speech::SodaInstaller::RegisterLocalStatePrefs(registry);
+@@ -2112,6 +2140,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -749,7 +795,7 @@ index 48ac8bb501..f66f30245a 100644
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
-@@ -2656,6 +2684,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+@@ -2656,6 +2688,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
  #endif  // BUILDFLAG(IS_ANDROID)
  
    registry->RegisterBooleanPref(prefs::kStaticStorageQuotaEnabled, false);
@@ -759,7 +805,7 @@ index 48ac8bb501..f66f30245a 100644
  }
  
  void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-@@ -3143,6 +3174,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+@@ -3143,6 +3178,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
    CdmPrefServiceHelper::MigrateObsoleteProfilePrefs(profile_prefs);
  #endif  // BUILDFLAG(IS_WIN)
  

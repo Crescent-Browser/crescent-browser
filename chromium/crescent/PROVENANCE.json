@@ -854,6 +854,9 @@
     "mass_removal_policy.h": {
       "provenance": "crescent"
     },
+    "memory_defaults.h": {
+      "provenance": "crescent"
+    },
     "move_to_panel.cc": {
       "provenance": "crescent"
     },
