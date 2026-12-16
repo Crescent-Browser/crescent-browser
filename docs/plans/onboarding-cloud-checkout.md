@@ -1,52 +1,124 @@
-# Onboarding: Crescent Cloud choice, checkout and sync checklist
+# Onboarding: Crescent Cloud choice, checkout and the set-up checklist
 
 Status: the page side is built; the native side is not. This note is the contract a later change implements in
-`chromium/crescent/onboarding_ui.cc`. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`.
+`chromium/crescent/onboarding_ui.cc` and `chromium/crescent/cloud_account.cc`. The page is
+`chromium/crescent/onboarding/welcome.{html,js,css}`.
 
-## What the page now does
+## What the page does
 
-- **Step 9, Where should your Hub live?** The two options that run on the person's own Mac carry a Free badge and
-  "Runs on your own Mac · end-to-end encrypted · no account needed". Crescent Cloud is a real option with a Paid badge and
-  "We host your Hub · from $1.99/month". Hovering, focusing or choosing it (or the Cloud tab of the picture) puts the plans over the
-  cloud picture on the right: a Monthly/Yearly switch and two plan cards, Crescent Cloud and Cloud Plus. Choosing a plan card
-  (radio semantics, arrow keys, visible focus) and then "Continue with <plan>" goes to step 15.
-- **Step 15, Crescent Cloud checkout** (new). One screen, these states:
+### Step 9, Where should your Hub live?
 
-  | State | Shows | Way out |
-  | --- | --- | --- |
-  | checking | spinner | none |
-  | signIn | "Crescent Cloud needs an account." | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept |
-  | ready, `cloudCheckoutAvailable` true | plan summary, "Checkout opens in your web browser. Payments are handled by Stripe." | "Continue to secure checkout" sends `openCloudCheckout` |
-  | ready, `cloudCheckoutAvailable` false | the same, and "You can already subscribe on accounts.crescentbrowser.com; this Mac will use Crescent Cloud once hosted sync arrives in an update." | the button reads "Coming soon to this Mac" and is disabled |
-  | waiting | "Finish paying in your browser." and a spinner | "Open checkout again", "I closed checkout", "Choose another option"; the page asks `cloudEntitlement` every 3 s while the page is visible |
-  | active | "Crescent Cloud is ready." with the plan, devices and storage | "Continue" goes to the checklist |
-  | error: openFailed, offline, cancelled | what went wrong | "Try again", "Choose another option" |
+The two options that run on the person's own Mac carry a Free badge and "Runs on your own Mac · end-to-end encrypted · no
+subscription". Crescent Cloud is a real option with a Paid badge. While `cloudCheckoutAvailable` is false it also carries a
+"Coming soon to this Mac" tag.
 
-  An entitlement that is already `active` when the step opens skips checkout and shows the active state.
-- **Step 16, Make sure sync works** (new, at most five rows, filtered by the Hub choice). It comes after the Recovery Kit for
-  "Use this Mac as my Hub", before waiting for the Hub for "Use another Mac as my Hub", and after the active state for Cloud.
+The Crescent Cloud card is also the pay button. There is no separate row under the options.
 
-  | Row | Hub on this Mac | Hub on another Mac | Cloud |
-  | --- | --- | --- | --- |
-  | Local network access (Needed) | yes | yes | no |
-  | Open at login (Needed) | yes | no | no |
-  | Notifications (Optional) | yes | yes | yes |
-  | Default browser (Optional) | yes | yes | yes |
+- Hovering, focusing or choosing the card (or the Cloud tab of the picture) puts the plans over the cloud picture on the right:
+  a Monthly/Yearly switch and two plan cards. Plan cards are radios (arrow keys, visible focus, one full spoken label each,
+  for example "Crescent Cloud Plus, $48.99 per year, launch offer · 30% off, regular $69.99, 6 devices, 25 GB storage, ...").
+  Choosing a plan card chooses the Cloud option too.
+- Chosen, the card shows the plan live from the right half ("Cloud Plus · $48.99 / year", or "$1.99 / month" for the plain plan)
+  and an inline primary-styled call to action. Before a plan is picked it says "Pick a plan on the right".
+- With a plan picked and checkout available, pressing the card (or Enter anywhere on the step) pays. The card is then the step's
+  only `data-primary`, so Enter cannot start "Use this Mac as my Hub" by mistake.
+- With the gate off the card still shows the chosen plan, and the call to action reads "Coming soon to this Mac" and does nothing,
+  with "We'll let you know when Crescent Cloud works on this Mac." under it. The website is not named.
+- Hovering or focusing an own-Mac option shows that option's picture and takes the plans away from it.
+- Crescent Cloud is hidden while this Mac holds an unfinished Hub (resume, starting, start error, back from the Recovery Kit) or
+  shows the old-Hub choice, so a person cannot start paying for a Hub this Mac cannot give up.
+- Choosing Cloud with the keyboard moves focus into the plan radiogroup (`aria-controls`). The tour's tab bar stays clickable
+  while the plans show (another tab takes the plans away); the tab choice is reset when step 9 is shown again.
 
-  Continuing with a Needed row off is allowed: the first press shows one line about what will not work and the button becomes
-  "Continue anyway".
+### Step 15, Crescent Cloud checkout
 
-The existing Privacy and Mac settings steps still ask for notifications, open at login and the default browser. They were not
-folded into the checklist: their toggles are read by the standalone, host-relaunch and route QA tools, and removing them would
-change those flows. The checklist rows show the current state, so a setting already turned on there is not asked for again.
+One press of the card does all of this: if the person is signed out, go to the account step and come back; read the
+subscription; if there is none, open checkout; wait; when the subscription turns active, say "Payment received." for a moment
+(`cloudAdvanceMs`, 1.2 s) and go on to the checklist by itself. "Continue" skips the wait.
+
+| State | Shows | Way out |
+| --- | --- | --- |
+| checking | spinner | none |
+| signIn | "Crescent Cloud needs an account." (only when the page was not started from the card) | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept and checkout opens |
+| ready, gate on | plan summary (only when checkout was opened before and is offered again) | "Continue to payment" |
+| ready, gate off | the same, "We'll let you know when Crescent Cloud works on this Mac." | the button reads "Coming soon to this Mac" and is disabled |
+| opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I closed checkout" side by side, "Choose another option" below; Escape does nothing |
+| active | "Payment received." (or "Crescent Cloud is ready." when already subscribed), plan, devices, storage | goes on by itself; "Continue" |
+| error: offline, openFailed, cancelled | what went wrong | "Try again", "Choose another option" |
+| error: account | "This account needs attention first." (signed in, but `changed`, `conflict` or `rejoinFailed`) | "Try again", "Choose another option" |
+
+Rules that came out of review:
+
+- "I closed checkout" with the subscription still `pending` goes back to waiting; only `none` is "No payment yet".
+- "Try again" after an error reads the subscription first and opens checkout again only when there is no payment.
+- Leaving a payment (Escape, Back) is blocked while opening, waiting or active. "Choose another option" is allowed; when step 9
+  is shown again after a checkout was opened, the page reads the subscription again and, if it is active, the card says so
+  ("... is active on your account", "Continue with Crescent Cloud →").
+- Polling: one request at a time (a tick is skipped while one is in flight, each read gives up after 10 s), every 3 s for the first
+  90 s and every 10 s after, three failures in a row show "You're offline" (and "Try again" reads the subscription before opening
+  checkout again).
+- After paying, the right side no longer says "Paid, from ...". The caption is built from `CLOUD_PRICING`, and the summary's
+  features come from `CLOUD_PRICING.features`.
+
+### Step 16, Set up Crescent to work best
+
+The checklist is the only place for the default browser, notifications and open at login. They are no longer on the Privacy and Mac
+settings steps (their ids are gone; the QA tools use the checklist's). It is shown on every way on, in this order:
+
+| Row | Hub on this Mac | Hub on another Mac | Cloud | Without multi-device sync |
+| --- | --- | --- | --- | --- |
+| Default browser (hero) | optional | optional | optional | optional |
+| Local network access | Needed | Needed | no | no |
+| Your Hub in the cloud ("Included") | no | no | yes | no |
+| Open at login | Needed | optional | optional | no |
+| Notifications | optional | optional | optional | optional |
+
+- The local-network row is hidden while `localNetworkStatusAvailable` is false. The first answer is the person's own press on
+  "Allow access"; nothing is probed on entry or on focus before that. After the first answer the page looks again when the window
+  gets focus back from System Settings.
+- Copy by Hub choice: on the Hub Mac the local-network line says it lets the other devices on this Wi-Fi reach this Mac's Hub;
+  on a joining Mac it lets Crescent find the Hub on the same Wi-Fi. The lede lists the Needed rows that are shown, or says
+  nothing is needed. Continuing with a Needed row off is allowed: the first press shows "Without these, ..." in place of the
+  lede and the button becomes "Continue anyway".
+- The footer is sticky, so the heading stays and "Continue anyway" is never at the bottom edge at 950 x 560.
+- Open at login is not offered on the "without multi-device sync" path (the owner asked for default browser and notifications
+  only there); it stays in Settings.
+
+#### The default browser hero row
+
+A bigger row with the brand accent and a benefit line ("Links from Mail, Slack and Messages open in your Spaces."). Two choices,
+and a status pill: "Default", "Trying · 7 days left" or "Not default".
+
+- "Make Crescent my default browser" sends `setDefaultBrowser` with `{mode: 'always'}`.
+- "Try it for 7 days" sends `setDefaultBrowser` with `{mode: 'trial', days: 7}`.
+
+Today's native `setDefaultBrowser` takes no arguments and means "always". Phase 2 adds the `mode` argument, so the page sends the
+arguments, and shows the trial button, only when `getState` says `defaultBrowserTrialAvailable: true`; otherwise it sends the
+plain message and shows one button. Phase 2 (native, not built):
+
+1. On `trial`, remember the previous default browser and the trial's end date, then make Crescent the default.
+2. `getDefaultBrowser` and `default-browser-changed` report `{state: 'trial', daysLeft}` while it runs.
+3. After 7 days a native top-of-window bar asks "Keep Crescent as your default browser?" with Keep and "Switch back to
+   <previous browser>". That bar is native and is not part of this page.
+
+#### The right half
+
+A showcase replaces the Hub picture on this step. Its default picture is the default browser; it follows the hovered or focused
+row: links from Mail, Slack and Messages landing in a Space as tabs; a pin on the phone appearing on the Mac over Wi-Fi; the Hub
+awake and tabs waiting at login; two quiet notifications; and, for Cloud, the Hub in the cloud that keeps syncing while the Mac
+is off. Each is SVG with gentle CSS motion and stands still under `prefers-reduced-motion`.
 
 ## The gate
 
 Everything that talks to Crescent Cloud is behind `getState`'s `cloudCheckoutAvailable` (default false, also false when the key is
-missing). While it is false the page sends **no** `cloudEntitlement` or `openCloudCheckout`, so a build without them never receives
-an unknown message (an unregistered `chrome.send` name is a bug in WebUI). The native side turns it on only when this browser can
-actually use hosted sync, so nobody is asked to pay for something the app cannot use. The local network rows are behind
-`localNetworkStatusAvailable` the same way; while false the row shows "Not checked" and no actions.
+missing). While it is false the page sends **no** `cloudEntitlement` or `openCloudCheckout`. The native side turns it on only when
+this browser can actually use hosted sync, so nobody is asked to pay for something the app cannot use. The local-network row is
+behind `localNetworkStatusAvailable`, and the trial's arguments behind `defaultBrowserTrialAvailable`, the same way.
+
+Why the gates matter, verified in Chromium 160: a `chrome.send` name that the WebUI never registered reaches
+`DUMP_WILL_BE_NOTREACHED` in the browser process (`content/browser/webui/web_ui_impl.cc`, `ProcessWebUIMessage`). In a
+non-official dev or QA build that is fatal (the browser process crashes). In an official build it is only reported, and the page's
+promise for that message never resolves. So a page must not send a name the browser does not have.
 
 ## Native messages
 
@@ -54,29 +126,45 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 
 | Message | Arguments | Reply |
 | --- | --- | --- |
-| `getState` (existing) | none | adds `cloudCheckoutAvailable: bool` and `localNetworkStatusAvailable: bool` |
-| `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. |
+| `getState` (existing) | none | adds `cloudCheckoutAvailable`, `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable`, all bool |
+| `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
-| `openCloudCheckout` | `{plan: 'cloud' \| 'plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed'}` |
-| `localNetworkStatus` | none | `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing may be what makes macOS show its prompt the first time. |
+| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed'}` |
+| `localNetworkStatus` | none | `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time, which is why the page sends it only from the person's own press. |
 | `openLocalNetworkSettings` | none | nothing; opens System Settings, Privacy & Security, Local Network |
+| `setDefaultBrowser` | none, or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs |
 
 The page also reuses `accountSetup` with `lookup` to learn whether the person is signed in, and `setOpenAtLogin`,
-`openLoginSettings`, `setNotifications`, `getDefaultBrowser` and `setDefaultBrowser` as they are.
+`openLoginSettings`, `setNotifications`, `getDefaultBrowser` and `defaultBrowserReturned` as they are.
 
-## After checkout
+## After checkout, and what native must do
 
-Hosted sync does not exist in the browser yet. After the active state and the checklist, the page continues like a Mac that uses
-its library on its own (import, appearance, privacy, Mac settings); native setup (`finish`) knows nothing about Cloud until the
-hosted-sync client is built. That change should also make the Cloud choice a native setup state, so Welcome reopens correctly.
+The page continues a Cloud person like a Mac that uses its library on its own: route `local`, then import, appearance,
+privacy, Mac settings. It does **not** send `accountSetup('local')`, and it cannot fake that: native refuses import when the Mac is
+neither signed out nor an onboarding host nor `kSignedIn && setup_unclaimed_ && setup_local_` (`MayImportHere` in
+`cloud_account.cc`). So with this page alone, a Cloud person who reaches the import step is refused there. A later native change has
+to:
 
-## Prices
+1. Record the Cloud choice as a setup state of its own (so Welcome, reopened or after a relaunch, knows the choice and goes on to
+   the right step instead of showing the Hub choices again).
+2. Let `MayImportHere` allow import for that state.
+3. Answer `accountSetup` for it so the page can leave the choice step.
 
-All prices and limits live in one object, `CLOUD_PRICING`, in `welcome.js`. It mirrors the website's pricing page and the
-accounts service's Stripe prices, and has to change with them.
+Hosted sync itself is also not in the browser yet, which is why `cloudCheckoutAvailable` is false there today.
+
+## Prices and plans
+
+All prices and limits live in one object, `CLOUD_PRICING`, in `welcome.js`. Plan ids (`cloud`, `cloud-plus`), names, device
+counts and storage agree with `packages/cloud/plans.mjs`; `tests/onboarding_cloud_checkout.test.mjs` fails if they stop agreeing.
+The launch prices ($4.89 and $48.99 for Cloud Plus) are the website's and Stripe's alone; they are not in `plans.mjs`.
+
+`packages/cloud/README.md` says apps contain no checkout or pricing logic. This page does carry the prices, to draw the plan
+cards before checkout opens. The owner is to settle which way that goes (move the numbers to a service the page reads, or amend
+the README); until then the object has one place to change.
 
 ## Previewing without a build
 
 `node tools/onboarding-preview/preview.mjs [output-directory]` opens the real page from disk in Chrome for Testing with the browser
 side stubbed (`tools/onboarding-preview/native-stub.js`), walks every state above, checks what each screen shows and writes
-screenshots at 950 x 560 CSS pixels, two times density.
+numbered screenshots in flow order at 950 x 560 CSS pixels, two times density. It deletes the old PNGs in that directory first.
+Chrome for Testing is found through `CRESCENT_PREVIEW_CHROME`, else under `~/.cache/puppeteer/chrome`.

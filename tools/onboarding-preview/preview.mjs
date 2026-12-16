@@ -62,6 +62,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 
 const profile = await mkdtemp(join(tmpdir(), 'crescent-onboarding-preview-'));
 await mkdir(outDir, {recursive: true});
+for (const old of readdirSync(outDir)) if (old.endsWith('.png')) await rm(join(outDir, old));
 const chrome = spawn(findChrome(), ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
   '--no-default-browser-check', '--hide-scrollbars', '--force-color-profile=srgb', 'about:blank'], {stdio: 'ignore'});
 let browser;
@@ -121,114 +122,226 @@ try {
 
   await cdp('Page.navigate', {url: `${origin}/welcome.html`});
   await until('document.body.dataset.ready === "true" && crescentWelcome.step === 9', 'the Hub step');
+  const calls = name => page(`__scenario.calls.filter(c => c[0] === ${JSON.stringify(name)})`);
+  const pill = row => text(`[data-row=${row}] .pill`);
+  const rows = () => page("[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row)");
 
-  // 01: nothing selected.
+  // 01: nothing selected, the gate off (as in a build without hosted sync).
   assert.ok(await visible('#setup-cloud') && !(await page("document.getElementById('setup-cloud').disabled")), 'Crescent Cloud is a real option');
   assert.equal(await text('#setup-host-tag'), 'Free');
   assert.equal(await text('#setup-cloud-tag'), 'Paid');
+  assert.equal(await text('#setup-cloud-soon'), 'Coming soon to this Mac');
+  assert.equal(await text('#setup-host-line'), 'Runs on your own Mac · end-to-end encrypted · no subscription');
   assert.equal(await text('#setup-cloud-line'), 'We host your Hub · from $1.99/month');
   assert.ok(!(await visible('#cloud-pricing')), 'No plans before Cloud is looked at');
-  await shot('01-hub-step');
+  assert.ok(!(await visible('#setup-cloud-cta')), 'No call to action before Cloud is chosen');
+  await shot('01-hub-step-gate-off');
   await page("document.documentElement.dataset.mode = 'mono'");
-  await shot('14-hub-step-mono');
+  await shot('02-hub-step-mono');
   await page("document.documentElement.dataset.mode = 'spectrum'");
 
-  // 02: hovering Crescent Cloud shows the plans, Monthly.
+  // The gate on from here (a build with hosted sync). 03: hovering Crescent Cloud shows the plans, Monthly.
+  await page("__scenario.server.cloudCheckoutAvailable = true; crescentWelcome.show(9)");
+  await until('crescentWelcome.step === 9', 'the Hub step');
+  assert.ok(!(await visible('#setup-cloud-soon')), 'No coming-soon tag when checkout is available');
   await hover('#setup-cloud');
   assert.ok(await visible('#cloud-pricing'), 'Hover shows the plans');
   assert.equal(await page("document.querySelector('#sync-tour [aria-pressed=true]').dataset.slide"), 'cloud', 'The picture behind the plans is the cloud one');
   assert.equal(await page("document.querySelector('[data-interval][aria-checked=true]').dataset.interval"), 'month');
   assert.match(await text('#pricing-plans'), /\$1\.99/);
+  assert.equal(await page("getComputedStyle(document.querySelector('.sync-tour figcaption')).visibility"), 'hidden', 'The tour caption hides under the plans');
   assert.match(await text('.cloud-pricing'), /Prices in US dollars, before tax\. Stripe shows your currency and tax at checkout\. Cancel any time\./);
-  await shot('02-cloud-hover-monthly', {keepPointer: true});
+  await shot('03-cloud-hover-monthly', {keepPointer: true});
+  // Hovering an own-Mac option takes the plans away from its picture.
+  await hover('#setup-host');
+  assert.ok(!(await visible('#cloud-pricing')), 'The plans do not sit over the Personal Hub picture');
 
-  // 03: selected, Yearly, Plus card.
+  // 04: the card is chosen and a plan picked: it is the pay button.
   await click('#setup-cloud');
+  assert.equal(await text('#setup-cloud-cta'), 'Pick a plan on the right');
+  assert.equal(await page("document.querySelectorAll('[data-primary]:not([hidden])').length && document.querySelector('#setup-cloud').hasAttribute('data-primary')"), false);
+  await click('[data-plan="cloud"]');
+  assert.equal(await text('#setup-cloud-line'), '$1.99 / month');
+  assert.equal(await text('#setup-cloud-cta'), 'Continue to payment →');
+  assert.equal(await page("document.querySelectorAll('section.step[data-step=\"9\"] [data-primary]:not([hidden])').length"), 1, 'One primary on the Hub step');
+  assert.equal(await visible('#cloud-pick'), false);
+  await shot('04-cloud-card-monthly-cloud');
   await click('[data-interval="year"]');
-  await click('[data-plan="plus"]');
-  assert.equal(await page("document.querySelector('[data-plan][aria-checked=true]').dataset.plan"), 'plus');
-  assert.match(await text('[data-plan="plus"]'), /\$69\.99.*\$48\.99/);
-  assert.equal(await page("document.getElementById('cloud-pick-continue').disabled"), false);
+  await click('[data-plan="cloud-plus"]');
+  assert.equal(await text('#setup-cloud-line'), 'Cloud Plus · $48.99 / year');
+  assert.match(await text('[data-plan="cloud-plus"]'), /\$69\.99.*\$48\.99/);
+  assert.match(await page("document.querySelector('[data-plan=cloud-plus]').getAttribute('aria-label')"), /Crescent Cloud Plus, \$48\.99 per year, launch offer · 30% off, regular \$69\.99, 6 devices, 25 GB storage/);
+  assert.equal(await page("document.querySelectorAll('#pricing-plans ul').length"), 0);
   assert.deepEqual(await overflowing(), []);
-  await shot('03-cloud-selected-yearly-plus');
-
-  // 04: signed out: the checkout step asks for an account.
-  await page("__scenario.account = 'guest'");
-  await click('#cloud-pick-continue');
-  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.phase === 'signIn'", 'the sign-in prompt');
-  assert.equal(await text('#title-15'), 'Crescent Cloud needs an account.');
-  await shot('04-cloud-needs-account');
-
-  // 05: signing in comes back to the checkout with the plan kept; the gate is on.
-  await page("__scenario.account = 'choose'; __scenario.server.cloudCheckoutAvailable = true");
-  await click('#cloud-primary');
-  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.phase === 'ready'", 'the checkout after signing in');
-  assert.equal(await page('crescentWelcome.cloud.plan'), 'plus');
-  assert.equal(await text('#cloud-primary'), 'Continue to secure checkout');
-  assert.match(await text('#cloud-note'), /Checkout opens in your web browser\. Payments are handled by Stripe\./);
-  await shot('05-cloud-ready-gate-on');
-
-  // 06: waiting for the payment; the page polls the entitlement.
+  await shot('05-cloud-card-yearly-plus');
+  // The gate off: the plan stays visible, the call to action says what is true.
+  await page("__scenario.server.cloudCheckoutAvailable = false; crescentWelcome.show(9)");
+  await until('crescentWelcome.step === 9', 'the Hub step with the gate off');
+  assert.equal(await text('#setup-cloud-cta'), 'Coming soon to this Mac');
+  assert.match(await text('#setup-cloud-note'), /We’ll let you know when Crescent Cloud works on this Mac\./);
+  assert.ok(!/accounts\.crescentbrowser\.com/.test(await text('body')), 'No website is named');
   await page('__scenario.calls.length = 0');
-  await click('#cloud-primary');
-  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting');
-  assert.deepEqual(await page("__scenario.calls.find(c => c[0] === 'openCloudCheckout').slice(1)"), [{plan: 'plus', interval: 'year'}]);
-  await shot('06-cloud-waiting');
+  await click('#setup-cloud');
+  assert.equal(await step(), 9, 'Pressing the card does nothing while the gate is off');
+  assert.deepEqual(await page("__scenario.calls.filter(c => ['cloudEntitlement', 'openCloudCheckout'].includes(c[0]))"), [], 'No Cloud message is sent while the gate is off');
+  await shot('06-cloud-card-gate-off');
+
+  // 07: gate on, signed out: one press goes to sign-in, and comes back to checkout by itself.
+  await page("__scenario.server.cloudCheckoutAvailable = true; crescentWelcome.show(9)");
+  await until('crescentWelcome.step === 9', 'the Hub step');
+  await pause(300);
+  await page("__scenario.account = 'guest'; __scenario.calls.length = 0");
+  await click('#setup-cloud');
+  await until("crescentWelcome.step === 1 && crescentWelcome.cloud.resume === true", 'the account step');
+  await shot('07-cloud-sign-in');
+  await page("__scenario.account = 'choose'; crescentWelcome.show(1)");
+  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.phase === 'waiting'", 'checkout opened by itself after signing in');
+  assert.deepEqual(await page("__scenario.calls.find(c => c[0] === 'openCloudCheckout').slice(1)"), [{plan: 'cloud-plus', interval: 'year'}]);
+  assert.equal((await calls('openCloudCheckout')).length, 1);
+  // 08: waiting; three buttons sit in a tidy grid. Escape does not leave a payment.
+  assert.deepEqual(await overflowing(), []);
+  await shot('08-cloud-waiting');
+  await page("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))");
+  assert.equal(await step(), 15, 'Escape does not leave a waiting payment');
   await until("__scenario.calls.filter(c => c[0] === 'cloudEntitlement').length >= 2", 'a poll of the entitlement', 9000);
 
-  // 12: the person closes checkout without paying.
+  // 09: closing checkout while the payment is still being processed keeps waiting; with no payment it says so.
+  await page("__scenario.entitlement = {state: 'pending'}");
+  await click('#cloud-closed');
+  assert.equal(await page('crescentWelcome.cloud.phase'), 'waiting', 'A pending payment is not cancelled');
+  await page("__scenario.entitlement = {state: 'none'}");
   await click('#cloud-closed');
   await until("crescentWelcome.cloud.phase === 'error' && crescentWelcome.cloud.error === 'cancelled'", 'the cancelled state');
   assert.equal(await text('#title-15'), 'No payment yet.');
-  await shot('12-cloud-payment-cancelled');
-  // 13: checkout cannot open because the Mac is offline.
-  await page("__scenario.checkout = {error: 'offline'}");
+  await shot('09-cloud-payment-cancelled');
+  // The payment went through after all: Try again reads the subscription first and does not open checkout again.
+  await page("__scenario.calls.length = 0; __scenario.entitlement = {state: 'pending'}");
   await click('#cloud-primary');
+  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting after reading a pending payment');
+  assert.equal((await calls('openCloudCheckout')).length, 0, 'Try again read the subscription before opening checkout');
+  // 10: checkout cannot be reopened because the Mac is offline.
+  await page("__scenario.entitlement = {state: 'none'}; __scenario.checkout = {error: 'offline'}");
+  await click('#cloud-reopen');
   await until("crescentWelcome.cloud.phase === 'error' && crescentWelcome.cloud.error === 'offline'", 'the offline state');
-  await shot('13-cloud-offline');
+  await shot('10-cloud-offline');
 
-  // 07: payment goes through: the poll sees the entitlement and the page says so.
-  await page("__scenario.checkout = {opened: true}");
+  // 11: payment goes through: the card page says so for a moment, then moves on by itself.
+  await page("__scenario.checkout = {opened: true}; crescentWelcome.cloudAdvanceMs = 2600");
   await click('#cloud-primary');
   await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting again');
-  await page("__scenario.entitlement = {state: 'active', plan: 'plus', devices: 6, storageBytes: 25e9}");
+  await page("__scenario.entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9}");
   await until("crescentWelcome.cloud.phase === 'active'", 'the active state', 9000);
-  assert.equal(await text('#title-15'), 'Crescent Cloud is ready.');
-  assert.match(await text('#cloud-summary'), /Cloud Plus.*6 devices · 25 GB storage/);
-  await shot('07-cloud-ready');
+  assert.equal(await text('#title-15'), 'Payment received.');
+  assert.match(await text('#cloud-lede'), /Crescent Cloud Plus is ready/);
+  assert.match(await text('#cloud-summary'), /Crescent Cloud Plus.*6 devices · 25 GB storage · hub hosted for you · end-to-end encrypted/);
+  assert.ok(!/Paid, from/.test(await text('.sync-tour figcaption')), 'The picture no longer sells after paying');
+  await shot('11-cloud-payment-received');
+  await until('crescentWelcome.step === 16', 'the automatic move to the checklist', 5000);
+  await page('crescentWelcome.cloudAdvanceMs = 1200');
 
-  // 08: the gate off: everything is visible and selectable, only the button is not available.
-  await page("__scenario.entitlement = {state: 'none'}; __scenario.server.cloudCheckoutAvailable = false; crescentWelcome.show(9)");
-  await until("crescentWelcome.step === 9", 'the Hub step again');
-  assert.equal(await page('crescentWelcome.cloud.chosen'), true, 'The choice is kept when coming back');
-  await page('__scenario.calls.length = 0');
-  await click('#cloud-pick-continue');
-  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.phase === 'ready'", 'the gate-off checkout');
-  assert.equal(await text('#cloud-primary'), 'Coming soon to this Mac');
-  assert.ok(await page("document.getElementById('cloud-primary').disabled"));
-  assert.match(await text('#cloud-note'), /accounts\.crescentbrowser\.com/);
-  assert.deepEqual(await page("__scenario.calls.filter(c => ['cloudEntitlement', 'openCloudCheckout'].includes(c[0]))"), [], 'No Cloud message is sent while the gate is off');
-  await shot('08-cloud-gate-off');
-
-  // 09-11: the checklist.
-  await page("__scenario.localNetwork = 'denied'; __scenario.server.macSettings.login = 'disabled'; crescentWelcome.openChecklist('host')");
-  await until("document.querySelectorAll('#checklist .check-row').length === 4 && document.querySelector('[data-row=localNetwork] .pill').textContent === 'Not allowed'", 'the host checklist');
-  assert.match(await text('.check-hint'), /Tailscale and Crescent Cloud work without it\./);
+  // 12-14: the checklist for Cloud: the default browser is the hero row, in each of its states.
+  assert.equal(await page('crescentWelcome.checklist.kind'), 'cloud');
+  assert.deepEqual(await rows(), ['defaultBrowser', 'cloudHub', 'login', 'notifications']);
+  assert.equal(await pill('defaultBrowser'), 'Not default');
+  assert.equal(await page('[...document.querySelectorAll(".check-hero [data-check]")].map(b => b.textContent).join("|")'), 'Make Crescent my default browser|Try it for 7 days');
+  assert.equal(await page('crescentWelcome.checklist.scene'), 'defaultBrowser');
+  assert.ok(await page('document.getElementById("showcase").getBoundingClientRect().width > 100'), 'The showcase is on the right');
+  assert.ok((await calls('localNetworkStatus')).length === 0, 'Local network is not asked for on a Cloud checklist');
   assert.deepEqual(await overflowing(), []);
-  await shot('09-checklist-host-denied');
+  await shot('12-checklist-cloud-hero-not-default');
+  await page('__scenario.calls.length = 0');
+  await click('[data-check="tryDefault"]');
+  await until("document.querySelector('[data-row=defaultBrowser] .pill').textContent === 'Trying · 7 days left'", 'the trial');
+  assert.deepEqual(await page("__scenario.calls.find(c => c[0] === 'setDefaultBrowser').slice(1)"), [{mode: 'trial', days: 7}]);
+  await shot('13-checklist-hero-trying');
+  await click('[data-check="makeDefault"]');
+  await until("document.querySelector('[data-row=defaultBrowser] .pill').textContent === 'Default'", 'the default');
+  assert.deepEqual(await page("__scenario.calls.filter(c => c[0] === 'setDefaultBrowser').pop().slice(1)"), [{mode: 'always'}]);
+  await shot('14-checklist-hero-default');
+  // A browser without the trial gets the plain request and no trial button.
+  await page("__scenario.server.defaultBrowserTrialAvailable = false; __scenario.defaultBrowser = {state: 'other', detail: '', offer: true}; __scenario.calls.length = 0; crescentWelcome.openChecklist('cloud')");
+  await until("document.querySelector('[data-row=defaultBrowser] .pill')?.textContent === 'Not default'", 'the plain checklist');
+  assert.equal(await page('document.querySelectorAll("[data-check=tryDefault]").length'), 0);
+  await click('[data-check="makeDefault"]');
+  assert.deepEqual(await page("__scenario.calls.find(c => c[0] === 'setDefaultBrowser')"), ['setDefaultBrowser']);
+  await page("__scenario.server.defaultBrowserTrialAvailable = true; __scenario.defaultBrowser = {state: 'other', detail: '', offer: true}");
+  // 15: the Cloud row's picture.
+  await page('crescentWelcome.openChecklist("cloud")');
+  await until("document.querySelector('[data-row=defaultBrowser] .pill')?.textContent === 'Not default'", 'the Cloud checklist again');
+  await hover('[data-row="cloudHub"]');
+  assert.equal(await page('crescentWelcome.checklist.scene'), 'cloudHub');
+  assert.equal(await pill('cloudHub'), 'Included');
+  await shot('15-scene-cloud-hub', {keepPointer: true});
+
+  // 16-18: the Hub Mac's checklist. Local network is asked for only by pressing its button.
+  await page("__scenario.localNetwork = 'denied'; __scenario.server.macSettings.login = 'disabled'; __scenario.calls.length = 0; crescentWelcome.openChecklist('host')");
+  await until("document.querySelectorAll('#checklist [data-row]').length === 4 && document.querySelector('[data-row=localNetwork] .pill')", 'the host checklist');
+  await pause(600);
+  assert.deepEqual(await rows(), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
+  assert.equal(await pill('localNetwork'), 'Not asked yet');
+  assert.match(await text('[data-row=localNetwork] .check-why'), /Lets your other devices on this Wi-Fi reach this Mac’s Hub\./);
+  assert.equal((await calls('localNetworkStatus')).length, 0, 'Nothing is probed on entry');
+  await page("window.dispatchEvent(new Event('focus'))");
+  await pause(400);
+  assert.equal((await calls('localNetworkStatus')).length, 0, 'Nothing is probed on focus before the first press');
+  assert.deepEqual(await overflowing(), []);
+  await shot('16-checklist-host-not-asked');
+  await click('[data-check="checkLocalNetwork"]');
+  await until("document.querySelector('[data-row=localNetwork] .pill').textContent === 'Not allowed'", 'the denied answer');
+  assert.equal((await calls('localNetworkStatus')).length, 1);
+  assert.match(await text('.check-hint'), /Tailscale and Crescent Cloud work without it\./);
+  await shot('17-checklist-host-denied');
   await click('#check-continue');
   assert.ok(await visible('#check-warning'), 'Continuing with a needed row off warns');
+  assert.match(await text('#check-warning'), /^Without these, your other devices can’t reach this Mac’s Hub on your Wi-Fi \(Tailscale still works\), and sync stops whenever Crescent is closed on this Mac\.$/);
   assert.equal(await text('#check-continue'), 'Continue anyway');
-  await shot('15-checklist-host-warning');
+  assert.ok(await page("document.querySelector('#title-16').getBoundingClientRect().top >= 0 && document.querySelector('#check-continue').getBoundingClientRect().bottom <= 550"), 'The heading and Continue anyway stay in view');
+  await shot('18-checklist-host-warning');
+  // 19-22: one picture per setting, following the hovered row.
+  await page("__scenario.localNetwork = 'allowed'; __scenario.server.macSettings.login = 'enabled'");
+  await click('[data-check="checkLocalNetwork"]');
+  await hover('[data-row="defaultBrowser"]');
+  await shot('19-scene-default-browser', {keepPointer: true});
+  await hover('[data-row="localNetwork"]');
+  assert.equal(await page('crescentWelcome.checklist.scene'), 'localNetwork');
+  await shot('20-scene-local-network', {keepPointer: true});
+  await hover('[data-row="login"]');
+  await shot('21-scene-open-at-login', {keepPointer: true});
+  await hover('[data-row="notifications"]');
+  assert.equal(await page('crescentWelcome.checklist.scene'), 'notifications');
+  await shot('22-scene-notifications', {keepPointer: true});
 
-  await page("__scenario.localNetwork = 'allowed'; __scenario.server.macSettings.login = 'enabled'; crescentWelcome.openChecklist('other')");
-  await until("document.querySelectorAll('#checklist .check-row').length === 3 && document.querySelector('[data-row=localNetwork] .pill').textContent === 'Allowed'", 'the other-Mac checklist');
-  assert.ok(!(await visible('[data-row=login]')), 'Open at login is for the Hub Mac only');
-  await shot('10-checklist-other-allowed');
+  // 23: the checklist of a Mac that joins another Mac's Hub.
+  await page("crescentWelcome.openChecklist('other')");
+  await until("document.querySelectorAll('#checklist [data-row]').length === 4", 'the other-Mac checklist');
+  assert.deepEqual(await rows(), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
+  assert.match(await text('[data-row=localNetwork] .check-why'), /Lets Crescent find your Hub on the same Wi-Fi\./);
+  await shot('23-checklist-other-mac');
+  // Without the local-network answer in this browser, the row is not shown.
+  await page("__scenario.server.localNetworkStatusAvailable = false; crescentWelcome.openChecklist('host')");
+  await until("document.querySelectorAll('#checklist [data-row]').length === 3", 'the checklist without local network');
+  assert.ok(!(await visible('[data-row=localNetwork]')));
+  await page("__scenario.server.localNetworkStatusAvailable = true");
 
-  await page("crescentWelcome.openChecklist('cloud')");
-  await until("document.querySelectorAll('#checklist .check-row').length === 2", 'the Cloud checklist');
-  await shot('11-checklist-cloud');
+  // 24: without multi-device sync still passes the checklist: default browser and notifications only.
+  await page("__scenario.account = 'guest'; crescentWelcome.show(1)");
+  await until("crescentWelcome.step === 1", 'the account step');
+  await page("document.querySelector('[data-action=browse-local]').click()");
+  await until("crescentWelcome.step === 16 && crescentWelcome.checklist.kind === 'local'", 'the local checklist');
+  assert.deepEqual(await rows(), ['defaultBrowser', 'notifications']);
+  await shot('24-checklist-local-path');
+  await click('#check-continue');
+  await until('crescentWelcome.step === 2', 'import after the local checklist');
+
+  // 25: Mono keeps the badges and pills in greys.
+  await page("crescentWelcome.openChecklist('host'); document.documentElement.dataset.mode = 'mono'");
+  await until("document.querySelectorAll('#checklist [data-row]').length === 4", 'the mono checklist');
+  await shot('25-checklist-host-mono');
+  await page("document.documentElement.dataset.mode = 'spectrum'");
+
+  // The Mac settings and Privacy steps no longer carry the settings the checklist owns.
+  for (const id of ['notifications-detail', 'default-browser', 'open-at-login', 'open-login-settings'])
+    assert.ok(!(await page(`!!document.querySelector('.step:not([data-step="16"]) #${id}')`)), id + ' is not on an earlier step');
   console.log('preview checks passed');
 } finally {
   browser?.close();

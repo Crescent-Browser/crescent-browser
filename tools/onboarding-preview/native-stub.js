@@ -4,13 +4,13 @@
 // this answers from the scenario table below, which a test or the preview script edits through window.__scenario.
 (() => {
   const scenario = window.__scenario = {
-    // What getState answers. cloudCheckoutAvailable / localNetworkStatusAvailable are the page's two capability flags.
+    // What getState answers. cloudCheckoutAvailable, localNetworkStatusAvailable and defaultBrowserTrialAvailable are the page's capability flags.
     server: {
       completed: false, mode: 'spectrum', theme: 'prism', themeOptions: {}, layout: 'sidebar', standalone: false,
       socialProviders: [], notifications: {optedIn: false, system: true}, thirdPartyCookiesBlocked: true,
       privacy: {adsAvailable: true, adsBlocked: false, adsWritable: true, cookiesWritable: true},
       macSettings: {login: 'disabled', dockAvailable: false},
-      cloudCheckoutAvailable: false, localNetworkStatusAvailable: true,
+      cloudCheckoutAvailable: false, localNetworkStatusAvailable: true, defaultBrowserTrialAvailable: true,
     },
     account: 'choose',                       // accountSetup's state: 'guest' is signed out, 'choose' signed in with no Hub yet
     entitlement: {state: 'none'},            // cloudEntitlement's reply
@@ -27,7 +27,9 @@
     openCloudCheckout: () => scenario.checkout,
     localNetworkStatus: () => ({state: scenario.localNetwork}),
     getDefaultBrowser: () => scenario.defaultBrowser,
-    setDefaultBrowser: () => (scenario.defaultBrowser = {state: 'default', detail: '', offer: false}),
+    // {mode: 'trial', days} starts a trial; any other call (no argument, or {mode: 'always'}) makes Crescent the default.
+    setDefaultBrowser: (options) => (scenario.defaultBrowser = options?.mode === 'trial'
+      ? {state: 'trial', daysLeft: options.days, detail: '', offer: true} : {state: 'default', detail: '', offer: false}),
     setOpenAtLogin: (enabled) => {
       scenario.server.macSettings.login = enabled ? 'enabled' : 'disabled';
       return {state: scenario.server, loginResult: 'applied'};

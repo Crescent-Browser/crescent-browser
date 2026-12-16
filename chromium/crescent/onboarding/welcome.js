@@ -44,7 +44,7 @@
   const TITLES = ['', 'Account', 'Import source', 'Review import', 'Import progress',
                   'Appearance', 'Favorites', 'Privacy', 'Mac settings', 'Choose a Hub',
                   'Recovery Kit', 'Existing Hub', 'Set up your other Mac', 'Starting your Personal Hub',
-                  'Bringing in your library', 'Crescent Cloud checkout', 'Make sure sync works'];
+                  'Bringing in your library', 'Crescent Cloud checkout', 'Set up Crescent'];
   const PROGRESS = [0, 6, 40, 46, 50, 58, 70, 82, 96, 29, 34, 34, 32, 30, 99, 31, 33];
 
   const state = {
@@ -84,6 +84,8 @@
     if (state.step === 15 && nextStep !== 15) leaveCloudCheckout();
     // The plan chosen before signing in is kept, and checkout resumes after it; any other way on ends that.
     if (![1, 15].includes(nextStep)) cloud.resume = false;
+    if (![1, 15].includes(nextStep)) cloud.auto = false;
+    if (nextStep === 9 && state.step !== 9) { cloud.tab = false; cloud.tabAway = false; }
     if ([1, 9].includes(nextStep)) state.afterChecklist = false;
     if (state.step === 12 && nextStep !== 12) {
       clearTimeout(setupTimer);
@@ -141,7 +143,7 @@
     6: loadFavorites,
     7: loadRules,
     8: renderFinish,
-    9: updateSetup,
+    9: enterHubChoices,
     10: updateSetup,
     11: updateSetup,
     12: updateSetup,
@@ -158,7 +160,12 @@
   const tourText = {
     single: ['This Mac only', 'Browse the web and organize your Spaces, pins and Today tabs on this Mac. You can set up sync later in Settings.'],
     personal: ['Personal Hub', 'Your Mac hosts the Hub. Your other devices sync securely ' + personalHubRoute],
-    cloud: ['Crescent Cloud', 'We host your encrypted library, so your Mac can even be switched off. Paid, from $1.99/month.'],
+    // Before paying the picture says what it costs; once paid it does not.
+    get cloud() {
+      const paid = (state.step === 15 && cloudFlow.phase === 'active') || (state.step === 16 && checklist.kind === 'cloud');
+      return ['Crescent Cloud', 'We host your encrypted library, so your Mac can even be switched off.' +
+        (paid ? '' : ` Paid, from ${money(cheapestMonthly())}/month.`)];
+    },
   };
   const tourHostText = {
     this: ['This Mac hosts your Hub', 'Keep Crescent Browser open here. Your other devices can sync ' + personalHubRoute],
@@ -216,13 +223,13 @@
   // The account's Hub is on this very Mac and its setup is finished (native 'initialized' is only ever a host's): Welcome was opened again on the Hub Mac.
   const hubHostHere = () => setupState === 'initialized';
   function defaultTourHost() {
-    if (state.step === 16) return {host: 'this', other: 'other'}[checklist.kind];
     if (state.step === 11 && hubHostHere()) return 'this';
     return state.step === 11 || state.step === 12 || (state.step === 9 && joiningChoice()) ? 'other' : undefined;
   }
 
   function displaySlide(key, host = defaultTourHost()) {
-    if (key === tourSlide && host === tourHost) return;
+    const [title, copy] = (key === 'personal' && tourHostText[host]) || tourText[key];
+    if (key === tourSlide && host === tourHost && copy === $('tour-copy').textContent) return;
     if (key !== tourSlide) {
       for (const button of slides) button.setAttribute('aria-pressed', String(button.dataset.slide === key));
       const single = key === 'single';
@@ -237,7 +244,6 @@
       $('tour-label-desktop').textContent = {this: 'This Mac · Hub', other: 'Other Mac · Hub'}[host] || 'Personal Hub';
       $('tour-label-notebook').textContent = host === 'other' ? 'This Mac' : 'Laptop';
     }
-    const [title, copy] = (key === 'personal' && tourHostText[host]) || tourText[key];
     $('tour-title').textContent = title;
     $('tour-copy').textContent = copy;
   }
@@ -373,7 +379,7 @@
       7: ['◈', 'Private by default'],
       10: ['✧', 'Recovery Kit'],
     }[state.step];
-    const showTour = [9, 12, 15, 16].includes(state.step) || (state.step === 11 && !routeStage);
+    const showTour = [9, 12, 15].includes(state.step) || (state.step === 11 && !routeStage);
     const showIntro = state.step === 1;
     const introOpen = showIntro && introState === 'tour';
     intro.hidden = !showIntro;
@@ -388,7 +394,7 @@
       $('tour-screen').append(canvas);
       const choice = activeTourChoice();
       if (choice) displaySlide(choice[1], choice[2]);
-      else if (pricingVisible() || state.step === 15 || (state.step === 16 && checklist.kind === 'cloud')) displaySlide('cloud');
+      else if (pricingVisible() || state.step === 15) displaySlide('cloud');
       else displaySlide(defaultTourHost() ? 'personal' : 'single');
     } else if ($('tour-screen').contains(canvas)) {
       tour.before(canvas);
@@ -401,7 +407,8 @@
     if (state.step !== 2) { importHover = importFocus = ''; showImportPreview(); }
     $('scene-note').hidden = !sticker;
     $('route-stage').hidden = !routeStage;
-    $('mark').hidden = preview || !!sticker || introOpen || routeStage;
+    $('showcase').hidden = state.step !== 16;
+    $('mark').hidden = preview || !!sticker || introOpen || routeStage || state.step === 16;
     scheduleIntro();
     if (sticker) {
       $('scene-symbol').textContent = sticker[0];
@@ -414,8 +421,9 @@
     if (state.finishing || savingFavorites || state.lookOnly) return;
     // Whether Favorites comes before Privacy may have changed since (an import finishing, a layout being written).
     if (state.step === 7) return void backFromPrivacy();
-    if (state.step === 15) return void show(9);
-    if (state.step === 16) return void show({host: 10, other: 9, cloud: 15}[checklist.kind] || 9);
+    // A payment that is open, waiting or done is not left with Escape.
+    if (state.step === 15) return ['opening', 'waiting', 'active'].includes(cloudFlow.phase) ? undefined : void show(9);
+    if (state.step === 16) return void show(checklist.back || 9);
     if (state.step === 10 || state.step === 12) {
       if (state.step === 10 && activeSetup?.control) return;
       queuedSetup = null;
@@ -1318,36 +1326,12 @@
     $('ads-note').hidden = $('ads-rule').hidden || !s.privacy?.adsNote;
     $('cookies').setAttribute('aria-checked', String(!!s.thirdPartyCookiesBlocked));
     $('cookies').disabled = s.privacy?.cookiesWritable === false;
-    $('notifications').setAttribute('aria-checked', String(!!s.notifications.optedIn));
-    $('notifications-detail').textContent = !s.notifications.system
-      ? 'Sites will ask first. macOS notifications are off in this session, so macOS will ask later.'
-      : s.notifications.optedIn ? 'Sites ask before sending notifications. macOS asked for permission.'
-      : 'macOS asks once, only after you turn this on.';
   }
-  // The browser sends each answer: macOS answers after its own dialog, so
-  // updates also arrive through 'default-browser-changed'.
+  // The browser sends each default-browser answer: macOS answers after its own dialog, so updates also arrive through 'default-browser-changed' (the checklist listens).
   const unknownDefault = {state: 'unknown', detail: 'Crescent Browser couldn’t check your default browser.', offer: false};
-  async function loadDefaultBrowser() {
-    renderDefault(await send('getDefaultBrowser').catch(() => unknownDefault));
-  }
-  function renderDefault(info) {
-    const toggle = $('default-browser');
-    toggle.setAttribute('aria-checked', String(info.state === 'default'));
-    toggle.disabled = info.state === 'default' || !info.offer;
-    toggle.dataset.state = info.state;
-    toggle.dataset.waiting = String(Boolean(info.waiting));
-    $('default-detail').textContent = info.detail;
-  }
-  listeners.set('default-browser-changed', renderDefault);
-  // Back from the system's dialog, or from changing the default elsewhere.
-  window.addEventListener('focus', () => {
-    if ($('default-browser').dataset.state) send('defaultBrowserReturned').catch(() => {});
-  });
 
   function renderFinish() {
     renderFavoritePreview();
-    loadDefaultBrowser();
-    renderLogin();
     const details = {
       local: 'Your Spaces, pins and Today tabs stay on this Mac.',
       'account-local': 'You can use this Mac on its own and set up sync later in Settings.',
@@ -1361,36 +1345,6 @@
     $('sync-summary-detail').textContent = details[state.route];
     $('summary-next').hidden = !!state.server?.completed;
   }
-
-  function renderLogin() {
-    const status = state.server?.macSettings?.login;
-    const available = !!status && status !== 'unavailable';
-    $('open-at-login-rule').hidden = !available;
-    $('open-at-login').setAttribute('aria-checked', String(status === 'enabled'));
-    $('open-at-login').disabled = status === 'approval';
-    $('open-at-login-detail').textContent = status === 'approval'
-      ? 'Allow Crescent Browser in macOS Login Items to finish.' : '';
-    $('open-login-settings').hidden = status !== 'approval';
-  }
-
-  $('open-at-login').addEventListener('click', async () => {
-    const toggle = $('open-at-login');
-    toggle.disabled = true;
-    const enabled = toggle.getAttribute('aria-checked') !== 'true';
-    const result = await send('setOpenAtLogin', enabled).catch(() => null);
-    if (result?.state) state.server = result.state;
-    $('open-at-login-error').hidden = ['applied', 'approval'].includes(result?.loginResult);
-    renderLogin();
-  });
-  $('open-login-settings').addEventListener('click', () => send('openLoginSettings').catch(() => {}));
-  window.addEventListener('focus', async () => {
-    if (state.step !== 8) return;
-    const server = await send('getState').catch(() => null);
-    if (server && state.step === 8) {
-      state.server = server;
-      renderLogin();
-    }
-  });
 
   const setupMessages = {
     loading: 'Checking account status…',
@@ -1806,7 +1760,7 @@
     if (oldHubChoice !== oldHubShown) { oldHubShown = oldHubChoice; renderScene(); }
     $('old-hub').hidden = !oldHubChoice;
     $('hub-lede').hidden = oldHubChoice;
-    $('hub-cloud-preview').hidden = oldHubChoice;
+    renderCloudCard();
     $('setup-host').hidden = oldHubChoice;
     $('setup-host-detail').textContent = oldHubHere && setupState === 'choose' ? OLD_HUB_HOST_DETAIL : HOST_DETAIL;
     $('setup-other-detail').textContent = oldHubHere && setupState === 'choose' ? OLD_HUB_OTHER_DETAIL : OTHER_DETAIL;
@@ -2360,7 +2314,7 @@
     if (state.step === 13) renderHubStart();
     if (setupState === 'local') {
       state.route = 'local';
-      show(2);
+      openChecklist('local', () => { state.route = 'local'; state.afterChecklist = true; show(2); }, 1);
       return;
     }
     const paired = result.paired ?? result.routeAvailable;
@@ -2607,23 +2561,26 @@
   }
 
 
-  // --- Crescent Cloud: plans, checkout and the "make sure sync works" checklist ---
+  // --- Crescent Cloud: plans, checkout and the "set up Crescent" checklist ---
   // WHAT THIS PAGE NEEDS FROM THE BROWSER (the design note docs/plans/onboarding-cloud-checkout.md has the contract):
   //   getState             -> cloudCheckoutAvailable: true only once this browser can use hosted sync (default false),
-  //                           localNetworkStatusAvailable: true once it can answer localNetworkStatus (default false).
-  //   cloudEntitlement     -> {state: 'none' | 'pending' | 'active', plan: 'cloud' | 'plus', devices, storageBytes}; may also arrive as a pushed event of the same name.
+  //                           localNetworkStatusAvailable: true once it can answer localNetworkStatus (default false),
+  //                           defaultBrowserTrialAvailable: true once setDefaultBrowser takes {mode, days} (default false).
+  //   cloudEntitlement     -> {state: 'none' | 'pending' | 'active', plan: 'cloud' | 'cloud-plus', devices, storageBytes}; may also arrive as a pushed event of the same name.
   //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed'}
   //   localNetworkStatus   -> {state: 'allowed' | 'denied' | 'unknown'};  openLocalNetworkSettings -> nothing.
-  // None of these is sent while its flag is off, so a browser without them never receives an unknown message.
+  //   setDefaultBrowser    {mode: 'always'} or {mode: 'trial', days: 7} -> the default-browser info (state 'default' | 'trial' | ...).
+  // None of these is sent while its flag is off, so a browser without them never receives a message it does not know.
 
   // Every price and limit on this page lives here. IT MIRRORS the website's pricing page and the Stripe prices of the accounts
   // service, and MUST CHANGE WITH THEM. `price` is what is charged now; `regularPrice` (struck through) is the price after the launch offer.
+  // The plan ids, devices and storage agree with packages/cloud/plans.mjs (a test checks it).
   const CLOUD_PRICING = {
     currency: 'USD',
     plans: {
-      cloud: {name: 'Crescent Cloud', devices: 2, storageGb: 1, price: {month: 1.99, year: 19.99}},
-      plus: {name: 'Cloud Plus', devices: 6, storageGb: 25, price: {month: 4.89, year: 48.99},
-             regularPrice: {month: 6.99, year: 69.99}, offer: 'Launch offer · 30% off'},
+      cloud: {name: 'Crescent Cloud', card: '', devices: 2, storageGb: 1, price: {month: 1.99, year: 19.99}},
+      'cloud-plus': {name: 'Crescent Cloud Plus', card: 'Cloud Plus', devices: 6, storageGb: 25, price: {month: 4.89, year: 48.99},
+                     regularPrice: {month: 6.99, year: 69.99}, offer: 'Launch offer · 30% off'},
     },
     features: ['Hub hosted for you', 'End-to-end encrypted'],
     intervals: {month: 'Monthly', year: 'Yearly'},
@@ -2633,24 +2590,38 @@
   const cheapestMonthly = () => Math.min(...Object.values(CLOUD_PRICING.plans).map(plan => plan.price.month));
   const cloudCheckoutAvailable = () => state.server?.cloudCheckoutAvailable === true;
   const localNetworkAvailable = () => state.server?.localNetworkStatusAvailable === true;
+  const defaultTrialAvailable = () => state.server?.defaultBrowserTrialAvailable === true;
+  const TRIAL_DAYS = 7;
 
   const cloud = {
     chosen: false,        // the Crescent Cloud option is selected on the Hub step
     plan: '', interval: 'month',
     tab: false, tabAway: false,   // the Cloud tab of the picture was chosen (or another tab, which hides the plans)
     resume: false,        // signing in from the checkout: come back to it afterwards
+    auto: false,          // the card was pressed with a plan: sign in, open checkout and move on by themselves
+    opened: false,        // a checkout was opened in this visit: the Hub step looks at the subscription again
+    entitled: null,       // the active subscription, once seen
   };
-  const cloudFlow = {phase: 'checking', error: '', token: 0, poll: 0, entitlement: null, loadingTries: 0, retryCheckout: false};
+  const cloudFlow = {phase: 'checking', error: '', token: 0, poll: 0, advance: 0, entitlement: null, loadingTries: 0,
+                     retryCheckout: false, errors: 0, inflight: false, waitStart: 0, paidNow: false, announced: ''};
+  let cloudAdvanceMs = 1200;
   const peekReasons = new Set();
   let peekGrace = false, peekTimer = 0;
 
-  $('setup-cloud-line').textContent = `We host your Hub · from ${money(cheapestMonthly())}/month`;
+  // This Mac cannot take Crescent Cloud while it holds an unfinished Hub (or shows the old-Hub choice).
+  const cloudBlocked = () => oldHubShown || ['resumeHost', 'starting', 'hostError'].includes(setupState) ||
+    (stayOnHubChoices && recoveryStates.has(setupState));
+  const cloudPlan = () => CLOUD_PRICING.plans[cloud.plan];
+  const planLine = plan => `${plan.card ? plan.card + ' · ' : ''}${money(plan.price[cloud.interval])} / ${perInterval(cloud.interval)}`;
 
   // The plans are visible while Crescent Cloud is hovered, focused or selected, while its tab is chosen, and on the checkout step.
   function pricingVisible() {
     // Once Crescent Cloud is active the picture stands alone.
     if (state.step === 15) return cloudFlow.phase !== 'active';
-    if (state.step !== 9 || oldHubShown || joiningChoice()) return false;
+    if (state.step !== 9 || oldHubShown || joiningChoice() || cloudBlocked()) return false;
+    // Hovering or focusing one of the Mac options shows that option's picture, never the plans over it.
+    const choice = activeTourChoice();
+    if (choice && choice[1] !== 'cloud') return false;
     return peekReasons.size > 0 || peekGrace || cloud.tab || (cloud.chosen && !cloud.tabAway);
   }
   function peek(reason, on) {
@@ -2678,9 +2649,9 @@
         el('span', {class: 'plan-offer', text: plan.offer || ''}),
         el('span', {class: 'plan-price'},
           el('s', {class: 'plan-was'}), el('b', {class: 'plan-now'}), el('span', {class: 'plan-per'})),
-        el('ul', {class: 'plan-feats'},
-          el('li', {text: `${plan.devices} devices`}), el('li', {text: `${plan.storageGb} GB storage`}),
-          ...CLOUD_PRICING.features.map(text => el('li', {text})))));
+        el('span', {class: 'plan-feats'},
+          el('span', {text: `${plan.devices} devices`}), el('span', {text: `${plan.storageGb} GB storage`}),
+          ...CLOUD_PRICING.features.map(text => el('span', {text})))));
     }
   }
   buildPlans();
@@ -2701,25 +2672,45 @@
       const plan = CLOUD_PRICING.plans[card.dataset.plan];
       const on = card.dataset.plan === cloud.plan;
       card.setAttribute('aria-checked', String(on));
-      card.tabIndex = on || (!cloud.plan && card.dataset.plan === 'cloud') ? 0 : -1;
+      card.tabIndex = on || (!cloud.plan && card.dataset.plan === Object.keys(CLOUD_PRICING.plans)[0]) ? 0 : -1;
       const was = card.querySelector('.plan-was');
       was.textContent = plan.regularPrice ? money(plan.regularPrice[cloud.interval]) : '';
       card.querySelector('.plan-now').textContent = money(plan.price[cloud.interval]);
       card.querySelector('.plan-per').textContent = '/ ' + perInterval(cloud.interval);
+      card.setAttribute('aria-label', [`${plan.name}, ${money(plan.price[cloud.interval])} per ${perInterval(cloud.interval)}`,
+        plan.offer ? `${plan.offer.toLowerCase()}, regular ${money(plan.regularPrice[cloud.interval])}` : '',
+        `${plan.devices} devices`, `${plan.storageGb} GB storage`, ...CLOUD_PRICING.features.map(text => text.toLowerCase())].filter(Boolean).join(', '));
     }
-    renderCloudPick();
+    renderCloudCard();
   }
-  function renderCloudPick() {
-    const chosen = cloud.chosen;
-    $('setup-cloud').setAttribute('aria-pressed', String(chosen));
-    $('cloud-pick').hidden = !(chosen && state.step === 9);
-    const plan = CLOUD_PRICING.plans[cloud.plan];
-    $('cloud-pick-summary').textContent = plan
-      ? `${plan.name} · ${money(plan.price[cloud.interval])} / ${perInterval(cloud.interval)}` : 'Choose a plan on the right.';
-    const button = $('cloud-pick-continue');
-    button.disabled = !plan;
-    button.textContent = plan ? `Continue with ${plan.name}` : 'Choose a plan';
-    button.toggleAttribute('data-primary', !!plan);
+
+  // The Crescent Cloud option is also the pay button: it shows the plan picked on the right, and pressing it (with a plan) goes on to pay.
+  function renderCloudCard() {
+    if (cloudBlocked() && cloud.chosen) cloud.chosen = false;
+    const chosen = cloud.chosen, open = cloudCheckoutAvailable(), plan = cloudPlan();
+    const card = $('setup-cloud'), cta = $('setup-cloud-cta');
+    card.setAttribute('aria-expanded', String(chosen));
+    $('hub-cloud-preview').hidden = oldHubShown || cloudBlocked();
+    $('setup-cloud-soon').hidden = open;
+    const entitled = chosen && cloud.entitled;
+    $('setup-cloud-line').textContent = entitled ? `${CLOUD_PRICING.plans[cloud.entitled.plan]?.name || 'Crescent Cloud'} is active on your account`
+      : chosen && plan ? planLine(plan) : `We host your Hub · from ${money(cheapestMonthly())}/month`;
+    let ctaState = '', text = '';
+    if (chosen) {
+      if (entitled) [ctaState, text] = open ? ['go', 'Continue with Crescent Cloud →'] : ['soon', 'Coming soon to this Mac'];
+      else if (!plan) [ctaState, text] = ['idle', 'Pick a plan on the right'];
+      else if (!open) [ctaState, text] = ['soon', 'Coming soon to this Mac'];
+      else [ctaState, text] = ['go', 'Continue to payment →'];
+    }
+    cta.hidden = !chosen;
+    cta.textContent = text;
+    cta.dataset.state = ctaState;
+    $('setup-cloud-note').hidden = !(chosen && !open);
+    card.setAttribute('aria-disabled', String(chosen && ctaState !== 'go'));
+    const ready = chosen && ctaState === 'go';
+    card.toggleAttribute('data-primary', ready);
+    // Enter must pay only while Crescent Cloud is the chosen, ready option.
+    if (ready) $('setup-host').removeAttribute('data-primary');
   }
 
   function chooseCloudOption(on) {
@@ -2728,10 +2719,23 @@
     previewTourChoice();
     renderPricing();
   }
-  $('setup-cloud').addEventListener('click', () => {
-    if (cloud.chosen) return;
-    chooseCloudOption(true);
-    displaySlide('cloud');
+  function focusPlans() {
+    renderPricing();
+    const group = $('pricing-plans');
+    (group.querySelector('[aria-checked="true"]') || group.querySelector('[data-plan]'))?.focus();
+  }
+  // The card: first press chooses Crescent Cloud; once a plan is picked and checkout exists here, pressing it pays.
+  $('setup-cloud').addEventListener('click', event => {
+    if (!cloud.chosen) {
+      chooseCloudOption(true);
+      displaySlide('cloud');
+      if (event.detail === 0) focusPlans();
+      return;
+    }
+    if (!cloudPlan()) { if (event.detail === 0) focusPlans(); return; }
+    if (!cloudCheckoutAvailable()) return;
+    cloud.auto = true;
+    show(15);
   });
   // Any other choice on the Hub step lets go of Crescent Cloud.
   for (const button of document.querySelectorAll('.hub-choices > button, #hub-local'))
@@ -2747,19 +2751,44 @@
     renderPricing();
     if (state.step === 15) renderCloudCheckout();
   });
+  renderCloudCard();
+  // The Hub step shows again after a checkout was opened: the payment may have gone through meanwhile.
+  async function recheckCloud() {
+    if (!cloud.opened || !cloudCheckoutAvailable()) return;
+    const reply = await readEntitlement();
+    if (state.step !== 9 || reply?.state !== 'active') return;
+    cloud.entitled = reply;
+    renderCloudCard();
+  }
+  function enterHubChoices() {
+    updateSetup();
+    recheckCloud();
+  }
 
   // --- the checkout step ---
-  const cloudPlan = () => CLOUD_PRICING.plans[cloud.plan];
   const staleCloud = token => token !== cloudFlow.token || state.step !== 15;
   function leaveCloudCheckout() {
     cloudFlow.token++;
+    cloudFlow.inflight = false;
     clearTimeout(cloudFlow.poll);
+    clearTimeout(cloudFlow.advance);
   }
   function setCloudPhase(phase, error = '') {
+    const before = cloudFlow.phase;
     cloudFlow.phase = phase;
     cloudFlow.error = error;
+    clearTimeout(cloudFlow.advance);
+    if (phase === 'waiting' && before !== 'waiting') { cloudFlow.waitStart = Date.now(); cloudFlow.errors = 0; }
+    cloudFlow.paidNow = phase === 'active' && (before === 'waiting' || (before === 'active' && cloudFlow.paidNow));
     renderCloudCheckout();
     if (phase === 'waiting') pollCloud(); else clearTimeout(cloudFlow.poll);
+    // Paid (or already subscribed): a moment to read it, then on to the last checks.
+    if (phase === 'active') {
+      const token = cloudFlow.token;
+      cloudFlow.advance = setTimeout(() => {
+        if (!staleCloud(token) && cloudFlow.phase === 'active') openChecklist('cloud');
+      }, cloudAdvanceMs);
+    }
   }
   function enterCloudCheckout() {
     if (!cloudPlan()) return show(9);
@@ -2774,43 +2803,69 @@
     setCloudPhase('checking');
     const account = await send('accountSetup', 'lookup').catch(() => ({state: 'unavailable'}));
     if (staleCloud(token)) return;
-    if (account.state === 'loading' && cloudFlow.loadingTries++ < 8) {
-      await new Promise(resolve => setTimeout(resolve, 400));
-      return staleCloud(token) ? undefined : checkCloudAccount();
+    if (account.state === 'loading') {
+      if (cloudFlow.loadingTries++ < 8) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        return staleCloud(token) ? undefined : checkCloudAccount();
+      }
+      return setCloudPhase('error', 'offline');
     }
     if (account.state === 'unavailable') return setCloudPhase('error', 'offline');
-    if (['guest', 'loading', 'local', 'changed', 'conflict', 'rejoinFailed'].includes(account.state)) return setCloudPhase('signIn');
+    if (['guest', 'local'].includes(account.state)) {
+      // Pressing the card means "pay": sign in, and this page comes back by itself.
+      if (cloud.auto) { cloud.resume = true; show(1); return; }
+      return setCloudPhase('signIn');
+    }
+    // Signed in, but this account cannot take Crescent Cloud as it is (another account's connection here, a changed account, a refusal).
+    if (['changed', 'conflict', 'rejoinFailed'].includes(account.state)) return setCloudPhase('error', 'account');
     // Without hosted sync in this browser nothing is asked of the native side: the plans are only shown.
     if (!cloudCheckoutAvailable()) return setCloudPhase('ready');
     const entitlement = await readEntitlement();
     if (staleCloud(token)) return;
     if (entitlement.error) return setCloudPhase('error', 'offline');
-    applyEntitlement(entitlement, 'ready');
+    cloudFlow.entitlement = entitlement;
+    if (entitlement.state === 'active') { cloud.entitled = entitlement; return setCloudPhase('active'); }
+    if (entitlement.state === 'pending') return setCloudPhase('waiting');
+    // Nothing yet: the card was pressed to pay, so checkout opens now. A checkout opened before is offered again instead.
+    if (cloud.auto && !cloud.opened) return startCheckout();
+    setCloudPhase('ready');
   }
   async function readEntitlement() {
-    return await send('cloudEntitlement').catch(() => ({error: 'failed'})) || {error: 'failed'};
+    const timeout = new Promise(resolve => setTimeout(() => resolve({error: 'failed'}), 10000));
+    return await Promise.race([send('cloudEntitlement').catch(() => ({error: 'failed'})), timeout]) || {error: 'failed'};
   }
   // active: done (also when the person had already subscribed); pending: a payment is being processed; none: nothing yet.
   function applyEntitlement(reply, otherwise) {
     if (reply?.error) return;
     cloudFlow.entitlement = reply;
-    if (reply.state === 'active') setCloudPhase('active');
+    if (reply.state === 'active') { cloud.entitled = reply; setCloudPhase('active'); }
     else if (reply.state === 'pending') { if (cloudFlow.phase !== 'waiting') setCloudPhase('waiting'); }
     else if (otherwise && cloudFlow.phase !== 'waiting') setCloudPhase(otherwise);
   }
   listeners.set('cloudEntitlement', reply => {
     if (state.step === 15 && cloudCheckoutAvailable() && !['signIn', 'error', 'checking'].includes(cloudFlow.phase)) applyEntitlement(reply);
   });
+  // One request at a time. A few failures in a row say offline; after a couple of minutes the checks come less often.
   function pollCloud() {
     clearTimeout(cloudFlow.poll);
     if (state.step !== 15 || cloudFlow.phase !== 'waiting' || document.hidden) return;
     const token = cloudFlow.token;
+    const delay = Date.now() - cloudFlow.waitStart > 90000 ? 10000 : 3000;
     cloudFlow.poll = setTimeout(async () => {
-      const reply = await readEntitlement();
       if (staleCloud(token) || cloudFlow.phase !== 'waiting') return;
-      applyEntitlement(reply);
+      if (cloudFlow.inflight) return pollCloud();
+      cloudFlow.inflight = true;
+      const reply = await readEntitlement();
+      cloudFlow.inflight = false;
+      if (staleCloud(token) || cloudFlow.phase !== 'waiting') return;
+      if (reply.error) {
+        if (++cloudFlow.errors >= 3) { cloudFlow.retryCheckout = false; return setCloudPhase('error', 'offline'); }
+      } else {
+        cloudFlow.errors = 0;
+        applyEntitlement(reply);
+      }
       pollCloud();
-    }, 3000);
+    }, delay);
   }
   document.addEventListener('visibilitychange', () => {
     if (state.step === 15 && cloudFlow.phase === 'waiting' && !document.hidden) pollCloud();
@@ -2822,25 +2877,36 @@
     const reply = await send('openCloudCheckout', {plan: cloud.plan, interval: cloud.interval}).catch(() => ({error: 'failed'}));
     if (staleCloud(token)) return;
     cloudFlow.retryCheckout = true;
-    if (reply?.opened === true) setCloudPhase('waiting');
+    if (reply?.opened === true) { cloud.opened = true; setCloudPhase('waiting'); }
     else setCloudPhase('error', reply?.error === 'offline' ? 'offline' : 'openFailed');
   }
+  // "I closed checkout": a payment that is still being processed keeps waiting; only no payment at all is "cancelled".
   async function checkoutClosed() {
     const token = cloudFlow.token;
     const reply = await readEntitlement();
     if (staleCloud(token)) return;
     cloudFlow.retryCheckout = true;
-    if (reply?.state === 'active') applyEntitlement(reply);
-    else if (reply?.error) setCloudPhase('error', 'offline');
+    if (reply?.error) setCloudPhase('error', 'offline');
+    else if (reply.state === 'active' || reply.state === 'pending') applyEntitlement(reply);
     else setCloudPhase('error', 'cancelled');
+  }
+  // After a failure, the subscription is read again before checkout is opened again: it may have gone through.
+  async function retryCloud() {
+    const token = cloudFlow.token;
+    setCloudPhase('checking');
+    const reply = await readEntitlement();
+    if (staleCloud(token)) return;
+    if (reply?.error) return setCloudPhase('error', 'offline');
+    if (reply.state === 'active' || reply.state === 'pending') return applyEntitlement(reply);
+    startCheckout();
   }
   function cloudPrimary() {
     if (state.step !== 15) return;
     const phase = cloudFlow.phase;
-    if (phase === 'signIn') { cloud.resume = true; show(1); }
+    if (phase === 'signIn') { cloud.resume = true; cloud.auto = true; show(1); }
     else if (phase === 'ready') startCheckout();
-    else if (phase === 'active') openChecklist('cloud');
-    else if (phase === 'error') cloudFlow.retryCheckout || cloudFlow.error !== 'offline' ? startCheckout() : checkCloudAccount();
+    else if (phase === 'active') { clearTimeout(cloudFlow.advance); openChecklist('cloud'); }
+    else if (phase === 'error') cloudFlow.retryCheckout && cloudFlow.error !== 'account' ? retryCloud() : checkCloudAccount();
   }
 
   function formatStorage(bytes) {
@@ -2859,11 +2925,13 @@
                   : ['Crescent Cloud is coming to this Mac.', 'Hosted sync is not in this version of Crescent Browser yet, so checkout is not open here.'],
       opening: ['Opening checkout…', ''],
       waiting: ['Finish paying in your browser.', 'Checkout is open in your web browser. This page notices as soon as your payment goes through.'],
-      active: ['Crescent Cloud is ready.', `${entitled?.name || 'Crescent Cloud'} is active on your account.`],
+      active: cloudFlow.paidNow ? ['Payment received.', `${entitled?.name || 'Crescent Cloud'} is ready. Taking you to the last checks…`]
+                                : ['Crescent Cloud is ready.', `${entitled?.name || 'Crescent Cloud'} is already active on your account. Taking you on…`],
       error: {
         offline: ['You’re offline.', 'Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.'],
         openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open your web browser. Try again, or choose another option.'],
         cancelled: ['No payment yet.', 'Checkout was closed before a payment went through, so nothing was charged. Try again, or choose another option.'],
+        account: ['This account needs attention first.', 'Crescent Browser can’t use Crescent Cloud with this account as it is. Choose another option, or go back to the account step.'],
       }[cloudFlow.error] || ['Something went wrong.', 'Try again, or choose another option.'],
     }[phase];
     const [title, lede] = copy;
@@ -2878,14 +2946,14 @@
       $('cloud-summary-name').textContent = phase === 'active' ? shown.name : `${shown.name} · ${money(shown.price[cloud.interval])} / ${perInterval(cloud.interval)}`;
       const devices = phase === 'active' && cloudFlow.entitlement?.devices || shown.devices;
       const storage = phase === 'active' && cloudFlow.entitlement?.storageBytes ? formatStorage(cloudFlow.entitlement.storageBytes) : `${shown.storageGb} GB`;
-      $('cloud-summary-detail').textContent = `${devices} devices · ${storage} storage · Hub hosted for you · end-to-end encrypted`;
+      $('cloud-summary-detail').textContent = [`${devices} devices`, `${storage} storage`, ...CLOUD_PRICING.features.map(text => text.toLowerCase())].join(' · ');
     }
     const waiting = ['checking', 'opening', 'waiting'].includes(phase);
     $('cloud-wait').hidden = !waiting;
     $('cloud-wait-text').textContent = {checking: 'Checking your account…', opening: 'Opening your browser…', waiting: 'Waiting for your payment…'}[phase] || '';
     const notes = {
       ready: open ? 'Checkout opens in your web browser. Payments are handled by Stripe.'
-        : 'You can already subscribe on accounts.crescentbrowser.com; this Mac will use Crescent Cloud once hosted sync arrives in an update.',
+        : 'We’ll let you know when Crescent Cloud works on this Mac.',
     };
     $('cloud-note').textContent = notes[phase] || '';
     $('cloud-note').hidden = !notes[phase];
@@ -2893,144 +2961,209 @@
     // Buttons: the primary one depends on the phase.
     const primary = $('cloud-primary');
     const label = {
-      signIn: 'Sign in or create an account', ready: open ? 'Continue to secure checkout' : 'Coming soon to this Mac',
-      active: 'Continue', error: cloudFlow.error === 'offline' ? 'Try again' : cloudFlow.error === 'cancelled' ? 'Try checkout again' : 'Try again',
+      signIn: 'Sign in or create an account', ready: open ? 'Continue to payment' : 'Coming soon to this Mac',
+      active: 'Continue', error: 'Try again',
     }[phase];
     primary.hidden = !label;
     primary.textContent = label || '';
     primary.disabled = phase === 'ready' && !open;
     primary.dataset.phase = phase;
+    $('cloud-foot').dataset.phase = phase;
     $('cloud-back').hidden = ['waiting', 'opening', 'active'].includes(phase);
     $('cloud-other').hidden = !['waiting', 'error'].includes(phase);
     $('cloud-reopen').hidden = phase !== 'waiting';
     $('cloud-closed').hidden = phase !== 'waiting';
-    $('announce').textContent = title;
+    if (cloudFlow.announced !== title) { cloudFlow.announced = title; $('announce').textContent = title; }
+    displaySlide('cloud');  // its caption stops naming a price once paid
     renderPricing();
   }
 
-  // --- the "make sure sync works" checklist ---
-  // At most five rows; each Hub choice shows only the rows that matter for it. `needed` rows are what sync stops working without.
+  // --- the "set up Crescent" checklist (the one place for default browser, notifications and open at login) ---
+  // Default browser comes first, as a hero row. `needed` lists the Hub choices for which sync stops working without the row; `kinds` where it shows.
   const CHECK_ROWS = [
-    {id: 'localNetwork', icon: 'lu-wifi', name: 'Local network access', needed: true, kinds: ['host', 'other'],
-     why: 'Lets Crescent find your Hub on the same Wi-Fi.'},
-    {id: 'login', icon: 'ck-power', name: 'Open at login', needed: true, kinds: ['host'],
-     why: 'Your Hub syncs only while Crescent is open on this Mac.'},
-    {id: 'notifications', icon: 'ck-bell', name: 'Notifications', needed: false, kinds: ['host', 'other', 'cloud'],
-     why: 'Lets Crescent tell you when a sync needs your attention.'},
-    {id: 'defaultBrowser', icon: 'ck-globe', name: 'Default browser', needed: false, kinds: ['host', 'other', 'cloud'],
-     why: 'Opens links from other apps in Crescent.'},
+    {id: 'defaultBrowser', icon: 'ck-globe', name: 'Make Crescent your default browser', needed: [], kinds: ['host', 'other', 'cloud', 'local'],
+     why: () => 'Links from Mail, Slack and Messages open in your Spaces.'},
+    {id: 'localNetwork', icon: 'lu-wifi', name: 'Local network access', needed: ['host', 'other'], kinds: ['host', 'other'],
+     why: kind => kind === 'host' ? 'Lets your other devices on this Wi-Fi reach this Mac’s Hub.' : 'Lets Crescent find your Hub on the same Wi-Fi.'},
+    {id: 'cloudHub', icon: 'ck-cloud', name: 'Your Hub in the cloud', needed: [], kinds: ['cloud'],
+     why: () => 'We host your Hub, so sync keeps going when this Mac is off.'},
+    {id: 'login', icon: 'ck-power', name: 'Open at login', needed: ['host'], kinds: ['host', 'other', 'cloud'],
+     why: kind => kind === 'host' ? 'Your Hub syncs only while Crescent is open on this Mac.' : 'Your Spaces are ready when you open your Mac.'},
+    {id: 'notifications', icon: 'ck-bell', name: 'Notifications', needed: [], kinds: ['host', 'other', 'cloud', 'local'],
+     why: () => 'Lets Crescent tell you when a sync needs your attention.'},
   ];
-  const checklist = {kind: 'host', localNetwork: 'unknown', defaultInfo: null, warned: false, busy: new Set()};
-  const checklistLedes = {
-    host: 'Two Mac settings keep your Hub reachable.',
-    other: 'One Mac setting helps this Mac find your Hub.',
-    cloud: 'Crescent Cloud needs nothing special.',
+  const checklist = {kind: 'host', localNetwork: 'unknown', probed: false, defaultInfo: null, warned: false, busy: new Set(),
+                     token: 0, scene: 'defaultBrowser', next: null, back: 9};
+  const SCENES = {
+    defaultBrowser: ['Links open where you work', 'Links from Mail, Slack and Messages land in your Spaces as tabs.'],
+    localNetwork: ['Pin on your phone, see it on your Mac', 'Your devices on the same Wi-Fi keep each other up to date.'],
+    cloudHub: ['Your Hub keeps syncing', 'Crescent Cloud hosts your encrypted library, so your Mac can be switched off.'],
+    login: ['Ready when you open your Mac', 'Your Hub is awake and your tabs are waiting.'],
+    notifications: ['Only what matters', 'A quiet note when a device joins or sync needs you.'],
   };
+  const checkRows = () => CHECK_ROWS.filter(row => row.kinds.includes(checklist.kind) && (row.id !== 'localNetwork' || localNetworkAvailable()));
+  const rowNeeded = row => row.needed.includes(checklist.kind);
 
-  function openChecklist(kind) {
+  // `next` is where Continue goes; `back` is the step Back returns to.
+  function openChecklist(kind, next, back) {
     checklist.kind = kind;
     checklist.warned = false;
+    checklist.scene = 'defaultBrowser';
+    checklist.next = next || null;
+    checklist.back = back || {host: 10, other: 9, cloud: 9, local: state.step === 16 ? checklist.back : state.step}[kind] || 9;
     show(16);
   }
   function rowStatus(id) {
     const server = state.server;
     if (id === 'localNetwork') {
-      if (!localNetworkAvailable()) return {tone: 'neutral', pill: 'Not checked', ok: true, unchecked: true};
-      return {allowed: {tone: 'ok', pill: 'Allowed', ok: true}, denied: {tone: 'bad', pill: 'Not allowed', ok: false}}[checklist.localNetwork]
-        || {tone: 'warn', pill: 'Not asked yet', ok: false};
+      if (checklist.localNetwork === 'allowed') return {tone: 'ok', pill: 'Allowed', ok: true};
+      if (checklist.localNetwork === 'denied') return {tone: 'bad', pill: 'Not allowed', ok: false};
+      return checklist.probed ? {tone: 'warn', pill: 'Couldn’t check', ok: false} : {tone: 'warn', pill: 'Not asked yet', ok: false};
     }
+    if (id === 'cloudHub') return {tone: 'ok', pill: 'Included', ok: true};
     if (id === 'login') {
       const login = server?.macSettings?.login;
+      const needed = rowNeeded(CHECK_ROWS.find(row => row.id === 'login'));
       if (login === 'enabled') return {tone: 'ok', pill: 'On', ok: true};
-      if (login === 'approval') return {tone: 'warn', pill: 'Needs approval', ok: false};
-      if (!login || login === 'unavailable') return {tone: 'neutral', pill: 'Not available', ok: true, unchecked: true};
-      return {tone: 'warn', pill: 'Off', ok: false};
+      if (login === 'approval') return {tone: 'warn', pill: 'Needs approval', ok: !needed};
+      if (!login || login === 'unavailable') return {tone: 'neutral', pill: 'Not available', ok: true};
+      return needed ? {tone: 'warn', pill: 'Off', ok: false} : {tone: 'neutral', pill: 'Off', ok: true};
     }
     if (id === 'notifications') {
       return server?.notifications?.optedIn ? {tone: 'ok', pill: 'On', ok: true} : {tone: 'neutral', pill: 'Off', ok: true};
     }
     const info = checklist.defaultInfo;
     if (info?.state === 'default') return {tone: 'ok', pill: 'Default', ok: true};
+    if (info?.state === 'trial') return {tone: 'ok', pill: `Trying · ${info.daysLeft ?? TRIAL_DAYS} days left`, ok: true};
     if (info?.waiting) return {tone: 'warn', pill: 'Waiting for macOS', ok: true};
     return {tone: 'neutral', pill: info ? 'Not default' : 'Checking…', ok: true};
   }
   function rowActions(id, status) {
     if (id === 'localNetwork') {
-      if (status.unchecked || status.ok) return [];
-      return checklist.localNetwork === 'denied'
-        ? [['Open Local Network settings', 'openLocalNetwork', 'primary'], ['Check again', 'checkLocalNetwork', 'ghost']]
-        : [['Check again', 'checkLocalNetwork', 'ghost']];
+      if (checklist.localNetwork === 'allowed') return [];
+      if (checklist.localNetwork === 'denied') return [['Open Local Network settings', 'openLocalNetwork', 'primary'], ['Check again', 'checkLocalNetwork', 'ghost']];
+      return [[checklist.probed ? 'Check again' : 'Allow access', 'checkLocalNetwork', 'primary']];
     }
     if (id === 'login') {
       if (status.pill === 'Needs approval') return [['Open Login Items settings', 'openLogin', 'primary']];
-      return status.ok ? [] : [['Turn on', 'enableLogin', 'primary']];
+      return status.pill === 'Off' ? [['Turn on', 'enableLogin', 'primary']] : [];
     }
     if (id === 'notifications') return state.server?.notifications?.optedIn ? [] : [['Turn on', 'enableNotifications', 'ghost']];
-    const info = checklist.defaultInfo;
-    return info && info.state !== 'default' && info.offer && !info.waiting ? [['Make default', 'makeDefault', 'ghost']] : [];
-  }
-  const neededProblems = () => {
-    const problems = [];
-    for (const row of CHECK_ROWS) {
-      if (!row.needed || !row.kinds.includes(checklist.kind)) continue;
-      if (!rowStatus(row.id).ok) problems.push(row.id);
+    if (id === 'defaultBrowser') {
+      const info = checklist.defaultInfo;
+      if (!info || info.state === 'default' || info.offer === false || info.waiting) return [];
+      const always = ['Make Crescent my default browser', 'makeDefault', 'primary'];
+      if (info.state === 'trial') return [['Make it my default browser', 'makeDefault', 'primary']];
+      return defaultTrialAvailable() ? [always, [`Try it for ${TRIAL_DAYS} days`, 'tryDefault', 'ghost']] : [always];
     }
-    return problems;
-  };
+    return [];
+  }
+  const neededProblems = () => checkRows().filter(row => rowNeeded(row) && !rowStatus(row.id).ok).map(row => row.id);
   const WARNINGS = {
-    localNetwork: 'this Mac can’t find your Hub on your Wi-Fi (Tailscale still works)',
-    login: 'sync stops whenever Crescent is closed on this Mac',
+    localNetwork: {host: 'your other devices can’t reach this Mac’s Hub on your Wi-Fi (Tailscale still works)',
+                   other: 'this Mac can’t find your Hub on your Wi-Fi (Tailscale still works)'},
+    login: {host: 'sync stops whenever Crescent is closed on this Mac'},
   };
 
+  function checkIcon(name) {
+    const icon = svg('svg', {class: 'check-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false'});
+    icon.append(svg('use', {href: '#' + name}));
+    return icon;
+  }
   function renderChecklist() {
     if (state.step !== 16) return;
-    $('check-lede').textContent = checklistLedes[checklist.kind];
+    const rows = checkRows();
+    const needed = rows.filter(rowNeeded).map(row => row.name.toLowerCase());
+    $('check-lede').textContent = needed.length ? `Needed for sync: ${needed.join(' and ')}.`
+      : 'Pick what you like. You can change all of this later in Settings.';
     const list = $('checklist');
     list.replaceChildren();
-    const denied = checklist.kind !== 'cloud' && localNetworkAvailable() && checklist.localNetwork === 'denied';
-    for (const row of CHECK_ROWS.filter(row => row.kinds.includes(checklist.kind))) {
+    for (const row of rows) {
       const status = rowStatus(row.id);
+      const hero = row.id === 'defaultBrowser';
       const buttons = rowActions(row.id, status).map(([text, action, kind]) =>
-        el('button', {type: 'button', class: `btn btn-${kind === 'primary' ? 'ghost' : 'quiet'} check-action`, 'data-check': action,
-                      'aria-describedby': `check-name-${row.id}`, disabled: checklist.busy.has(action) || undefined, text}));
-      const icon = svg('svg', {class: 'check-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false'});
-      icon.append(svg('use', {href: '#' + row.icon}));
-      // One action sits beside the reason; two (or a hint) get a line of their own under it.
-      const own = buttons.length > 1 || (row.id === 'localNetwork' && denied);
+        el('button', {type: 'button', class: `btn check-action ${hero ? (kind === 'primary' ? 'btn-primary' : 'btn-ghost') : kind === 'primary' ? 'btn-ghost' : 'btn-quiet'}`,
+                      'data-check': action, 'aria-describedby': `check-name-${row.id}`, disabled: checklist.busy.has(action) || undefined, text}));
+      const pill = el('span', {class: `pill check-pill tone-${status.tone}`, text: status.pill});
+      const kindTag = el('span', {class: 'check-kind' + (rowNeeded(row) ? ' needed' : ''), text: rowNeeded(row) ? 'Needed' : 'Optional'});
+      if (hero) {
+        list.append(el('li', {class: 'check-hero', 'data-row': row.id, 'data-tone': status.tone},
+          checkIcon(row.icon),
+          el('span', {class: 'hero-main'},
+            el('span', {class: 'check-name hero-name', id: `check-name-${row.id}`, text: row.name}),
+            el('span', {class: 'check-why', text: row.why(checklist.kind)})),
+          pill,
+          el('span', {class: 'check-actions hero-actions'}, ...buttons)));
+        continue;
+      }
+      // One action sits beside the reason; two get a line of their own under it.
+      const own = buttons.length > 1;
       list.append(el('li', {class: 'check-row', 'data-row': row.id, 'data-tone': status.tone, 'data-own-line': own ? 'true' : undefined},
-        icon,
-        el('span', {class: 'check-name', id: `check-name-${row.id}`},
-          row.name, el('span', {class: 'check-kind' + (row.needed ? ' needed' : ''), text: row.needed ? 'Needed' : 'Optional'})),
-        el('span', {class: `pill check-pill tone-${status.tone}`, text: status.pill}),
-        el('span', {class: 'check-why', text: row.why}),
-        row.id === 'localNetwork' && denied ? el('span', {class: 'check-hint', text: 'Tailscale and Crescent Cloud work without it.'}) : null,
+        checkIcon(row.icon),
+        el('span', {class: 'check-name', id: `check-name-${row.id}`}, row.name, kindTag),
+        pill,
+        el('span', {class: 'check-why', text: row.why(checklist.kind)}),
+        row.id === 'localNetwork' && checklist.localNetwork === 'denied' ? el('span', {class: 'check-hint', text: 'Tailscale and Crescent Cloud work without it.'}) : null,
         el('span', {class: 'check-actions'}, ...buttons)));
     }
     // Needed rows that are off are allowed to stay off, with a plain line about what then does not work.
     const problems = neededProblems();
     $('check-warning').hidden = !(checklist.warned && problems.length);
-    $('check-warning').textContent = problems.length ? 'Without this, ' + problems.map(id => WARNINGS[id]).join(', and ') + '.' : '';
+    $('check-warning').textContent = problems.length
+      ? `Without ${problems.length > 1 ? 'these' : 'this'}, ${problems.map(id => WARNINGS[id][checklist.kind]).join(', and ')}.` : '';
     if (!problems.length) checklist.warned = false;
+    // The warning says what the lede said, so it takes the lede's place while it shows.
+    $('check-lede').hidden = !$('check-warning').hidden;
     $('check-continue').textContent = checklist.warned && problems.length ? 'Continue anyway' : 'Continue';
+    showScene(checklist.scene);
   }
+  // The right half: one small picture per row, following the row that is hovered or focused (the first row when none is).
+  function showScene(id) {
+    const scene = SCENES[id] ? id : 'defaultBrowser';
+    checklist.scene = scene;
+    for (const node of $('showcase').querySelectorAll('.scene')) node.toggleAttribute('data-on', node.dataset.scene === scene);
+    $('showcase-title').textContent = SCENES[scene][0];
+    $('showcase-line').textContent = SCENES[scene][1];
+  }
+  $('checklist').addEventListener('pointerover', event => {
+    const row = event.target.closest('[data-row]');
+    if (row) showScene(row.dataset.row);
+  });
+  $('checklist').addEventListener('focusin', event => {
+    const row = event.target.closest('[data-row]');
+    if (row) showScene(row.dataset.row);
+  });
+  for (const type of ['pointerleave', 'focusout'])
+    $('checklist').addEventListener(type, event => {
+      if (type === 'focusout' && $('checklist').contains(event.relatedTarget)) return;
+      showScene('defaultBrowser');
+    });
+
   async function refreshChecklist() {
-    const token = checklist.token = (checklist.token || 0) + 1;
+    const token = ++checklist.token;
     const [server, info] = await Promise.all([send('getState').catch(() => null), send('getDefaultBrowser').catch(() => unknownDefault)]);
     if (server) state.server = server;
     checklist.defaultInfo = info;
     if (state.step !== 16 || token !== checklist.token) return;
-    await checkLocalNetwork(false);
+    // Local network access is asked for by the person's own press on its row, never by this page by itself; once asked, it is looked at again.
+    if (checklist.probed) await checkLocalNetwork(false);
     renderChecklist();
   }
   async function checkLocalNetwork(render = true) {
-    if (!localNetworkAvailable() || checklist.kind === 'cloud') return;
+    if (!localNetworkAvailable() || checklist.kind === 'cloud' || checklist.kind === 'local') return;
     const reply = await send('localNetworkStatus').catch(() => null);
+    checklist.probed = true;
     checklist.localNetwork = ['allowed', 'denied'].includes(reply?.state) ? reply.state : 'unknown';
     if (render) renderChecklist();
   }
   function enterChecklist() {
     renderChecklist();
     refreshChecklist();
+  }
+  async function setDefault(mode) {
+    // The mode is sent only to a browser that says it understands it; any other browser gets the plain request.
+    if (!defaultTrialAvailable()) return send('setDefaultBrowser');
+    return send('setDefaultBrowser', mode === 'trial' ? {mode: 'trial', days: TRIAL_DAYS} : {mode: 'always'});
   }
   async function checklistAction(action) {
     if (checklist.busy.has(action)) return;
@@ -3046,7 +3179,9 @@
       } else if (action === 'enableNotifications') {
         state.server = await send('setNotifications', true).catch(() => state.server);
       } else if (action === 'makeDefault') {
-        checklist.defaultInfo = await send('setDefaultBrowser').catch(() => unknownDefault);
+        checklist.defaultInfo = await setDefault('always').catch(() => unknownDefault);
+      } else if (action === 'tryDefault') {
+        checklist.defaultInfo = await setDefault('trial').catch(() => unknownDefault);
       }
     } finally {
       checklist.busy.delete(action);
@@ -3057,10 +3192,13 @@
     const button = event.target.closest('[data-check]');
     if (button && !button.disabled) checklistAction(button.dataset.check);
   });
-  // Back from System Settings: look again at what the person may have changed there.
-  window.addEventListener('focus', () => { if (state.step === 16) refreshChecklist(); });
+  // Back from System Settings (or the system's own dialog): look again at what the person may have changed there.
+  window.addEventListener('focus', () => {
+    if (state.step !== 16) return;
+    if (checklist.defaultInfo) send('defaultBrowserReturned').catch(() => {});
+    refreshChecklist();
+  });
   listeners.set('default-browser-changed', info => {
-    renderDefault(info);
     if (state.step === 16) { checklist.defaultInfo = info; renderChecklist(); }
   });
   function continueChecklist() {
@@ -3068,11 +3206,11 @@
     if (neededProblems().length && !checklist.warned) {
       checklist.warned = true;
       renderChecklist();
-      $('check-continue').scrollIntoView?.({block: 'nearest'});
       return;
     }
     if (checklist.kind === 'other') return show(12);
-    // This Mac keeps its library on its own until hosted sync exists; Crescent Cloud goes on like an account that uses this Mac alone.
+    if (checklist.kind === 'local') return checklist.next?.();
+    // A Hub Mac goes on to import. Crescent Cloud goes on like an account that uses this Mac alone: native does not yet record the Cloud choice, see the design note.
     state.route = checklist.kind === 'host' ? 'host' : 'local';
     state.afterChecklist = true;
     show(2);
@@ -3124,7 +3262,6 @@
     'wait-for-hub': button => {
       if (state.step === 9 && !button.hidden && !activeSetup?.control && !queuedSetup) openChecklist('other');
     },
-    'cloud-continue': () => { if (state.step === 9 && cloud.chosen && cloud.plan) show(15); },
     'cloud-primary': () => cloudPrimary(),
     'cloud-other': () => { if (state.step === 15) show(9); },
     'cloud-reopen': () => { if (state.step === 15) startCheckout(); },
@@ -3148,13 +3285,11 @@
         return;
       }
       if (setupState === 'choose') return requestSetup(button, 'local');
+      // Without multi-device sync still passes the checklist (default browser and notifications), then goes on as it did.
       if (!['guest', 'local'].includes(setupState)) {
-        state.route = 'account-local';
-        state.localBack = state.step;
-        show(5);
+        openChecklist('local', () => { state.route = 'account-local'; state.localBack = 16; show(5); });
       } else {
-        state.route = 'local';
-        show(2);
+        openChecklist('local', () => { state.route = 'local'; state.afterChecklist = true; show(2); });
       }
     },
     'client-continue': () => {
@@ -3212,16 +3347,6 @@
   $('cookies').addEventListener('click', async () => {
     state.server = await send('setThirdPartyCookies', $('cookies').getAttribute('aria-checked') !== 'true').catch(() => state.server);
     renderRules();
-  });
-  $('notifications').addEventListener('click', async () => {
-    const on = $('notifications').getAttribute('aria-checked') !== 'true';
-    $('notifications').setAttribute('aria-checked', String(on));
-    state.server = await send('setNotifications', on).catch(() => state.server);
-    renderRules();
-  });
-  $('default-browser').addEventListener('click', async () => {
-    if ($('default-browser').disabled) return;
-    renderDefault(await send('setDefaultBrowser').catch(() => unknownDefault));
   });
 
   // Keyboard: Enter continues, Esc goes back; arrows move within radio groups.
@@ -3311,6 +3436,9 @@
     get introIntervalMs() { return introInterval; },
     // QA (also the preview tool): open the checklist for a Hub choice, and read the Crescent Cloud choice.
     openChecklist, get cloud() { return {...cloud, phase: cloudFlow.phase, error: cloudFlow.error}; },
+    get checklist() { return {kind: checklist.kind, scene: checklist.scene, localNetwork: checklist.localNetwork, probed: checklist.probed, warned: checklist.warned}; },
+    // QA holds or shortens the moment "Payment received" stays before the page moves on.
+    set cloudAdvanceMs(ms) { cloudAdvanceMs = ms; }, get cloudAdvanceMs() { return cloudAdvanceMs; },
     // QA shortens the wait before the loader offers its exits.
     set hubStartPatience(ms) { hubStartPatience = ms; },
     get hubStartPatience() { return hubStartPatience; },

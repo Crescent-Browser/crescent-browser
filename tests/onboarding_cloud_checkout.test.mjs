@@ -4,33 +4,64 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {PLANS} from '../packages/cloud/plans.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const js = read('chromium/crescent/onboarding/welcome.js');
 const html = read('chromium/crescent/onboarding/welcome.html');
 const note = read('docs/plans/onboarding-cloud-checkout.md');
 
+// The page's own price object, evaluated on its own.
+function pricing() {
+  const source = js.match(/const CLOUD_PRICING = (\{[\s\S]*?\n  \});/)[1];
+  return new Function(`return ${source}`)();
+}
+
 test('prices and limits live in one data object', () => {
   const object = js.match(/const CLOUD_PRICING = \{[\s\S]*?\n  \};/)[0];
   for (const text of ['1.99', '19.99', '4.89', '48.99', '6.99', '69.99', 'devices: 2', 'storageGb: 1', 'devices: 6', 'storageGb: 25',
                       'Launch offer · 30% off']) assert.ok(object.includes(text), text);
   assert.match(js, /MIRRORS the website's pricing page/);
-  // No price is written anywhere else in the page script or markup except as the one fallback of the option's own line.
+  // No price is written anywhere else in the page script or markup.
   const outside = js.replace(object, '');
-  assert.deepEqual(outside.match(/\$\d+\.\d\d/g) || [], ['$1.99'], 'only the Cloud tour caption repeats the starting price');
-  assert.ok(!/\$\d+\.\d\d/.test(html.replace('from $1.99/month', '')), 'the markup has no other price');
+  assert.deepEqual(outside.match(/\$\d+\.\d\d/g) || [], [], 'no other price is written in the script');
+  assert.ok(!/\$\d+\.\d\d/.test(html), 'the markup has no price');
 });
 
-test('the Cloud option is a real option, and the own-Mac options say they are free', () => {
+test('the plans agree with the account service on ids, devices and storage', () => {
+  const plans = pricing().plans;
+  assert.deepEqual(Object.keys(plans).sort(), Object.keys(PLANS).sort());
+  for (const [id, plan] of Object.entries(PLANS)) {
+    assert.equal(plans[id].name, plan.name, `${id} name`);
+    assert.equal(plans[id].devices, plan.devices, `${id} devices`);
+    assert.equal(plans[id].storageGb * 1_000_000_000, plan.bytes, `${id} storage`);
+  }
+  // Regular prices are the service's; the launch price is the website's alone.
+  assert.equal(Math.round(plans.cloud.price.month * 100), PLANS.cloud.monthlyCents);
+  assert.equal(Math.round(plans.cloud.price.year * 100), PLANS.cloud.annualCents);
+  assert.equal(Math.round(plans['cloud-plus'].regularPrice.month * 100), PLANS['cloud-plus'].monthlyCents);
+  assert.equal(Math.round(plans['cloud-plus'].regularPrice.year * 100), PLANS['cloud-plus'].annualCents);
+  assert.ok(!/'plus'/.test(js.match(/const CLOUD_PRICING[\s\S]*?const cloudCheckoutAvailable/)[0]), 'the old plan id is gone');
+});
+
+test('the Cloud option is one real button, and the own-Mac options say they are free', () => {
   assert.match(html, /<button type="button" class="btn btn-ghost hub-choice hub-cloud" id="setup-cloud"(?![^>]*disabled)/);
   assert.match(html, /id="setup-cloud-tag">Paid</);
+  assert.match(html, /id="setup-cloud-soon" hidden>Coming soon to this Mac</);
   assert.equal((html.match(/hub-tag-free/g) || []).length, 2);
-  assert.equal((html.match(/Runs on your own Mac · end-to-end encrypted · no account needed/g) || []).length, 2);
+  assert.equal((html.match(/Runs on your own Mac · end-to-end encrypted · no subscription/g) || []).length, 2);
+  assert.ok(!/no account needed/.test(html + js), 'the claim of no account is gone');
+  // No second row or button for Cloud under the options, and the website is not named while the gate is off.
+  assert.ok(!/cloud-pick/.test(html + js));
+  assert.ok(!/accounts\.crescentbrowser\.com/.test(html + js));
+  assert.match(js, /We’ll let you know when Crescent Cloud works on this Mac\./);
+  // The plan cards carry a full label and no list inside the radio.
+  assert.ok(!/el\('ul', \{class: 'plan-feats'/.test(js));
+  assert.match(js, /card\.setAttribute\('aria-label'/);
 });
 
 test('nothing is sent to the browser for a feature it has not said it has', () => {
-  for (const [message, flag] of [['cloudEntitlement', 'cloudCheckoutAvailable'], ['openCloudCheckout', 'cloudCheckoutAvailable'],
-                                 ['localNetworkStatus', 'localNetworkAvailable'], ['openLocalNetworkSettings', null]]) {
+  for (const message of ['cloudEntitlement', 'openCloudCheckout', 'localNetworkStatus', 'openLocalNetworkSettings']) {
     assert.ok(note.includes('`' + message + '`'), `${message} is in the contract note`);
     assert.ok(js.includes(`send('${message}'`), `${message} is sent`);
   }
@@ -38,23 +69,65 @@ test('nothing is sent to the browser for a feature it has not said it has', () =
   assert.match(js, /if \(!cloudCheckoutAvailable\(\)\) return setCloudPhase\('ready'\);\n[\s\S]*?await readEntitlement\(\)/);
   assert.match(js, /async function checkLocalNetwork\(render = true\) \{\n    if \(!localNetworkAvailable\(\)/);
   assert.match(js, /const cloudCheckoutAvailable = \(\) => state\.server\?\.cloudCheckoutAvailable === true;/);
-  // The checkout step's primary button is disabled and says so while the flag is off.
-  assert.match(js, /ready: open \? 'Continue to secure checkout' : 'Coming soon to this Mac'/);
+  // Pressing the card pays only while checkout exists here.
+  assert.match(js, /if \(!cloudCheckoutAvailable\(\)\) return;\n    cloud\.auto = true;/);
+  // The trial's arguments go only to a browser that says it has them.
+  assert.match(js, /if \(!defaultTrialAvailable\(\)\) return send\('setDefaultBrowser'\);/);
+  assert.match(js, /const defaultTrialAvailable = \(\) => state\.server\?\.defaultBrowserTrialAvailable === true;/);
 });
 
-test('the checklist has at most five rows and the right ones per Hub choice', () => {
-  const rows = [...js.matchAll(/\{id: '(\w+)', icon: '[\w-]+', name: '([^']+)', needed: (true|false), kinds: \[([^\]]+)\]/g)];
-  assert.ok(rows.length <= 5);
+test('local network is asked for only by the person pressing its row, and its row hides without an answer', () => {
+  const body = js.match(/async function refreshChecklist\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(body, /if \(checklist\.probed\) await checkLocalNetwork\(false\)/);
+  const enter = js.match(/function enterChecklist\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.ok(!/checkLocalNetwork/.test(enter));
+  assert.match(js, /row\.id !== 'localNetwork' \|\| localNetworkAvailable\(\)/);
+});
+
+test('the checklist rows are right for each way on, with the default browser first', () => {
+  const block = js.match(/const CHECK_ROWS = \[([\s\S]*?)\n  \];/)[1];
+  const rows = [...block.matchAll(/\{id: '(\w+)', icon: '[\w-]+', name: '([^']+)', needed: \[([^\]]*)\], kinds: \[([^\]]+)\]/g)];
+  assert.equal(rows.length, 5);
   const forKind = kind => rows.filter(row => row[4].includes(`'${kind}'`)).map(row => row[1]);
-  assert.deepEqual(forKind('host'), ['localNetwork', 'login', 'notifications', 'defaultBrowser']);
-  assert.deepEqual(forKind('other'), ['localNetwork', 'notifications', 'defaultBrowser']);
-  assert.deepEqual(forKind('cloud'), ['notifications', 'defaultBrowser']);
-  assert.deepEqual(rows.filter(row => row[3] === 'true').map(row => row[1]), ['localNetwork', 'login']);
+  assert.deepEqual(forKind('host'), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
+  assert.deepEqual(forKind('other'), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
+  assert.deepEqual(forKind('cloud'), ['defaultBrowser', 'cloudHub', 'login', 'notifications']);
+  assert.deepEqual(forKind('local'), ['defaultBrowser', 'notifications']);
+  assert.deepEqual(rows.filter(row => row[3].includes('host')).map(row => row[1]), ['localNetwork', 'login']);
+  assert.deepEqual(rows.filter(row => row[3].includes('other')).map(row => row[1]), ['localNetwork']);
+  assert.match(js, /Without \$\{problems\.length > 1 \? 'these' : 'this'\}, /);
+});
+
+test('the checklist is the one place for default browser, notifications and open at login', () => {
+  for (const id of ['notifications', 'notifications-detail', 'default-browser', 'default-detail', 'open-at-login-rule', 'open-at-login',
+                    'open-login-settings', 'open-at-login-error'])
+    assert.ok(!html.includes(`id="${id}"`), `${id} is not on an earlier step`);
+  assert.ok(!/\$\('(notifications|default-browser|open-at-login)'\)/.test(js));
+  assert.ok(!/function (loadDefaultBrowser|renderDefault|renderLogin)\b/.test(js));
 });
 
 test('the new steps are known to the step machinery', () => {
-  assert.match(js, /'Crescent Cloud checkout', 'Make sure sync works'\]/);
+  assert.match(js, /'Crescent Cloud checkout', 'Set up Crescent'\]/);
   assert.match(js, /15: enterCloudCheckout,\n    16: enterChecklist,/);
   assert.match(html, /data-step="15"/);
   assert.match(html, /data-step="16"/);
+  for (const scene of ['defaultBrowser', 'localNetwork', 'login', 'notifications', 'cloudHub'])
+    assert.ok(html.includes(`data-scene="${scene}"`), scene);
+});
+
+test('the checkout hardening is in place', () => {
+  assert.match(js, /else if \(reply\.state === 'active' \|\| reply\.state === 'pending'\) applyEntitlement\(reply\);\n    else setCloudPhase\('error', 'cancelled'\)/);
+  assert.match(js, /async function retryCloud\(\)/);
+  assert.match(js, /\['opening', 'waiting', 'active'\]\.includes\(cloudFlow\.phase\) \? undefined : void show\(9\)/);
+  assert.match(js, /if \(cloudFlow\.inflight\) return pollCloud\(\)/);
+  assert.match(js, /\+\+cloudFlow\.errors >= 3/);
+  assert.match(js, /async function recheckCloud\(\)/);
+  // The caption is built from the price object, with nothing written in the sentence.
+  assert.match(js, /Paid, from \$\{money\(cheapestMonthly\(\)\)\}\/month/);
+});
+
+test('the design note says what native must do', () => {
+  for (const text of ['DUMP_WILL_BE_NOTREACHED', 'MayImportHere', 'defaultBrowserTrialAvailable', 'Keep Crescent as your default browser',
+                      'packages/cloud/README.md'])
+    assert.ok(note.includes(text), text);
 });
