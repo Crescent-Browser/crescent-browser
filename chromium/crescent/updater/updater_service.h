@@ -119,6 +119,10 @@ class UpdaterService {
   base::OneShotTimer relaunch_timer_;
   base::CallbackListSubscription closing_subscription_;
   base::ObserverList<Observer> observers_;
+  // An observer may act on the service while it is told of a change (About starts the download when an update is offered); the change that causes
+  // is told once the current round is done, instead of re-entering the observer list.
+  bool notifying_ = false;
+  bool change_pending_ = false;
   base::WeakPtrFactory<UpdaterService> weak_factory_{this};
 };
 

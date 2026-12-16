@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/files/file.h"
@@ -251,7 +252,15 @@ std::string UpdaterService::Salt() {
 }
 
 void UpdaterService::Changed() {
-  for (Observer& observer : observers_) observer.OnUpdaterChanged();
+  if (notifying_) {
+    change_pending_ = true;
+    return;
+  }
+  base::AutoReset<bool> notifying(&notifying_, true);
+  do {
+    change_pending_ = false;
+    for (Observer& observer : observers_) observer.OnUpdaterChanged();
+  } while (change_pending_);
 }
 
 // The next check is one timer set for its time (the first one a minute after launch, the others a day after a check finished), on the wall clock so
