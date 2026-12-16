@@ -243,10 +243,10 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   std::optional<size_t> focus_hint_;
   std::map<size_t, raw_ptr<views::AXVirtualView>> ax_rows_;  // by row
   int ax_width_ = 0;
-  base::WeakPtrFactory<SidebarRowList> weak_{this};
   std::optional<int> pending_scroll_top_;
   bool realizing_ = false;
   bool initialized_ = false;
+  base::WeakPtrFactory<SidebarRowList> weak_{this};
 };
 
 }  // namespace crescent
