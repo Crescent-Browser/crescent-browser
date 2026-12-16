@@ -4822,7 +4822,8 @@ struct OutlineSource {
   bool folders_valid = false;
 };
 
-void AppendOutlineList(const OutlineSource& source, const std::string& list, size_t depth, std::vector<SpaceOutlineRow>& out) {
+// (`list` by value: it is the id of a row of `out`, which grows below.)
+void AppendOutlineList(const OutlineSource& source, const std::string list, size_t depth, std::vector<SpaceOutlineRow>& out) {
   if (depth > kMaxSidebarFolderDepth) return;
   std::vector<tabs::TabInterface*> list_pins;
   if (const auto it = source.pins.find(list); it != source.pins.end()) list_pins = it->second;
@@ -4858,13 +4859,15 @@ void AppendOutlineList(const OutlineSource& source, const std::string& list, siz
       const auto& record = *list_folders[item.index];
       SpaceOutlineRow row;
       row.kind = SpaceOutlineRow::Kind::kFolder;
-      row.id = *record.FindString("id");
+      const std::string row_id = *record.FindString("id");
+      row.id = row_id;
       row.list = list;
       row.depth = depth;
       row.title = base::UTF8ToUTF16(*record.FindString("name"));
       row.ruled = ReadFolderSort(record) != FolderSort::kManual;
       out.push_back(std::move(row));
-      AppendOutlineList(source, out.back().id, depth + 1, out);
+      const std::string folder_id = row_id;
+      AppendOutlineList(source, folder_id, depth + 1, out);
       continue;
     }
     const auto& pages = rows[item.index];

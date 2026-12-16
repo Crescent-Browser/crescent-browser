@@ -1971,6 +1971,14 @@ class SpaceCard : public views::View, public views::ContextMenuController {
   const SkScalar stops[3]={0,three?.5f:1.f,1};
   flags.setShader(cc::PaintShader::MakeLinearGradient(points,colors,stops,three?3:2,SkTileMode::kClamp));
   canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
+  // A card reads as a card on a theme whose gradient is the page's own colour: a faint fill and a hairline in the text's colour.
+  flags.setShader(nullptr);
+  flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?24:12));
+  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(1);
+  flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?140:48));
+  gfx::RectF edge(GetLocalBounds());edge.Inset(.5f);
+  canvas->DrawRoundRect(edge,13.5f,flags);
  }
  private: ThemeTokens tokens_;std::string key_;
  base::RepeatingCallback<void(views::View*,const gfx::Point&)> show_;
@@ -2599,8 +2607,8 @@ class SpaceRowButton : public views::LabelButton {
   SetEnabledTextColors(ink);SetTextColor(views::Button::STATE_DISABLED,ink);
   SetImageLabelSpacing(8);
   label()->SetElideBehavior(gfx::ELIDE_TAIL);
-  // The sidebar's own indent: a level is 12 pt.
-  SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0,6+12*int(std::min<size_t>(row_.depth,8)),0,0)));
+  // What is in a folder is indented a clear level (the sidebar's rows are 24 pt in: its pin's own 12 and its folder's 12).
+  SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0,6+kRowIndent*int(std::min<size_t>(row_.depth,6)),0,0)));
   SetMinSize(gfx::Size(0,SidebarRowHeight()));
   SetPreferredSize(gfx::Size(0,SidebarRowHeight()));
   SetTooltipText(row_.title);
@@ -2613,6 +2621,7 @@ class SpaceRowButton : public views::LabelButton {
    GetViewAccessibility().SetName(u"Open pin: "+row_.title);
    CreateRowButton();
   } else {
+   globe_=true;
    SetImageModel(STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,ink,16));
    GetViewAccessibility().SetName(u"Open imported page: "+row_.title);
   }
@@ -2752,6 +2761,7 @@ class SpaceRowButton : public views::LabelButton {
   },weak_.GetWeakPtr(),key),&icon_tasks_);
  }
  static constexpr int kRowRadius=6;
+ static constexpr int kRowIndent=20;
  static constexpr int kRowButtonSize=24;
  raw_ptr<SpacesPage> page_;raw_ptr<SpaceCard> card_;
  SpaceOutlineRow row_;ThemeTokens tokens_;base::WeakPtr<Profile> profile_;
@@ -3179,9 +3189,9 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   space_title->set_context_menu_controller(card);
   // The Profile chip: the Space's Profile, as a pill; it opens the list of Profiles (the Space menu's Set Profile ▸ and New Profile…).
   const auto profile_name=LocalProfileDisplayName(profile);
-  auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,10),tokens));
+  auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),tokens));
   // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
-  chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),88),24));
+  chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
   chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
     if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
   },source,path,id,base::Unretained(chip)));
