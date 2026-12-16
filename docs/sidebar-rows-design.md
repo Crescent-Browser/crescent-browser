@@ -1,0 +1,300 @@
+# Sidebar rows: one fast row layer for the sidebar and the Spaces page
+
+Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is in `tools/sidebar-latency-harness.mjs` and `tools/sidebar-bench/`.
+
+Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respond to clicks". Asked: rebuild the left panel with a better structure if needed, share that layer with the Library's Spaces page, and fix latency now so it does not grow as features are added.
+
+## 1. Measurements
+
+### Method
+- **Build:** PR #5's head plus one measurement-only commit (not for merge). It adds:
+  - `TRACE_EVENT0("views", "Crescent.*")` scopes on the hot paths: `RefreshSpaces`, `FilterSpaceNode`, the folder panel's `Rebuild`, `BlockKey`, `AppendFolder`, `UpdateSnoozed` and `UpdateImportedPages`, `RefreshSpaceSwitcher`, the Library page's rebuild, `LoadPageIcon` and the pin row's click.
+  - A QA switch, `--crescent-sidebar-bench`. The bench driver's source is in `tools/sidebar-bench/`.
+- **Seed:** the switch seeds a fresh synthetic Profile the way an import does. It creates Spaces and folders in prefs, then pins and Today tabs through `AddUnloadedSpaceTabs`, so the tabs are unloaded until opened.
+  - Every third folder is nested inside the one before it.
+  - `collapsed=50` shuts half of the shown Space's folders.
+  - No real browser data is involved.
+- **Driver:** the build drives its own sidebar.
+  - Input is synthetic `ui::MouseEvent`s sent to the browser `Widget` (`Widget::OnMouseEvent`, the path native events take), at the centre of a row found by class and accessible name.
+  - Space switches call `SwitchSpace`. Background changes are pref writes (`RenameSidebarFolder`, as a phone or Hub apply does) and two pages whose titles change every second.
+- **What each sample records:**
+  - **handled:** time inside the synchronous dispatch.
+  - **first frame:** the first frame presented after the input (`RequestSuccessfulPresentationTimeForNextFrame`).
+  - **idle:** when the main thread went idle (six posted hops in a row each run within 1.5 ms).
+  - **frame after idle:** the frame presented after the follow-up work.
+- **Trace:** `tools/sidebar-latency-harness.mjs` records a Chromium trace over CDP. Categories: `views, ui, toplevel, cc, viz, benchmark, latencyInfo, input, browser, disabled-by-default-devtools.timeline`. It sums the main thread's scopes inside each sample's window.
+- **Machine:** the Mac mini (Apple M6, 12 cores, 16 GB), window 1280×900. Another agent's Chromium builds were running the whole time (load average 9–12), so absolute numbers are higher than on an idle Mac. The ratios between scales, and which scopes dominate, are what to read.
+- **Presentation floor:** a hover at small scale takes 0.4 ms to handle and its first frame comes at **35 ms**. That is this setup's input-to-present pipeline. Anything above about 35 ms in "first frame" is main-thread work.
+- **Scales:**
+  - *small:* 1 Space, 12 pins, 3 folders, 6 Today tabs (19 tabs).
+  - *large:* 4 Spaces, 500 pins, 80 folders, 100 Today tabs, 8 Favorites (601 tabs in one window).
+  - *Today-heavy:* the same 600 tabs as 100 pins and 500 Today tabs, with every folder shut. In *large* the open folders push the Today list below the window, so this mix was used to click Today tabs at 600 tabs.
+  - Each scale ran on a seeded Profile, then on the same Profile after quitting and restoring the session.
+
+### Results (medians; p90 in brackets; ms)
+
+| Interaction | small: first frame | 600 tabs: handled | 600 tabs: first frame | 600 tabs: main thread busy until |
+|---|---|---|---|---|
+| Hover a pin row | 35 (41) | 5 | 73 (90) | 46 |
+| Click a loaded pin (in a folder) | 55 (83) | 76 | 213 (394) | 177 |
+| Click an unloaded pin | 54 (139) | 104 | 371 (583) | 361 |
+| Open or shut a folder | 38 (43) | 29 | 136 (175) | 107 |
+| Click a loaded Today tab | 58 (64) | 48 | 88 (118) *(Today-heavy)* | 63 |
+| Switch Space | — (one Space) | 167 | 538 (826) | 525 |
+| Switch Space *(Today-heavy)* | — | 120 | 170 (204) | 145 |
+| Background rename, another Space's folder | — | 10 | 119 (137) | 84 |
+| Background rename, a folder far off-screen | 39 (52) | 8 | 102 (142) | 74 |
+| A background pin's title changes once a second | 18.6 ms of main thread per second | | | **116 ms per second** (one 40–50 ms stall per change) |
+| Library → Spaces page opens | 868 | 519 | 1305 | 1017 |
+| Background rename while the Spaces page shows | 53 (60) | 10 | 283 (471) | 236 |
+
+The restored Profile gave the same picture: loaded pin 217, unloaded pin 383, folder 183, Space switch 600, hover 73.
+
+A later *large* run used the driver with `Reveal()`, which scrolls a row into view before hovering it, so no sample was skipped. The mini was a little less loaded. First frame, then main thread busy until:
+
+| Interaction | First frame | Main thread busy until |
+|---|---|---|
+| Loaded pin | 146 | 120 |
+| Unloaded pin | 217 | 210 |
+| Folder | 104 | 80 |
+| Hover | 70 | 42 |
+| **Loaded Today tab** | **118** | **92** |
+| Space switch | 405 | 415 |
+| Rename in another Space | 81 | 52 |
+| Spaces page rename | 173 | 142 |
+
+The ranking of the costs below did not change.
+
+**Startup.** Inserting 600 unloaded tabs took 4.5 s in batches of 150. Each batch was slower than the last: 0.40, 0.96, 1.32 and 1.77 s. Per tab, that is 2.7 ms with no tabs open and 11.8 ms with 450 open, because the work per insert grows with the tab count. Restoring the 600-tab session:
+- `RefreshSpaces` ran **653 times**, about once per restored tab.
+- The folder panel was rebuilt 43 times.
+- The main thread was busy for 2.6 s.
+- The bench's first task was due 3 s after the panel was made, and ran at 5.6–6.2 s.
+
+### Where the time goes (600 tabs, per interaction, from the trace)
+
+1. **Whole-window layouts of a vertical tab strip that holds every tab of every Space.** Chromium's vertical strip has a `TabView` for each of the 600 tabs. The tabs of other Spaces are hidden children (`kSpaceHidden`), but they are still children of the pinned and unpinned containers, and the containers' layouts walk them. One layout of `VerticalTabStripRegionView` costs **22–46 ms** at 600 tabs and about 1.5 ms at small scale. Each click causes two to four of them:
+   - `Browser::OnActiveTabChanged` makes the BrowserView lay out synchronously. It takes 25–61 ms of a pin click, of which 21–49 ms is that layout, almost all of it in `VerticalTabStripRegionView`.
+   - `RefreshSpaceSwitcher` → `space_icon_views.cc` `Queue` → `Rebuild` calls `PreferredSizeChanged()`. That forces `Widget::LayoutRootViewIfNecessary` from a posted task (23–36 ms) on every `RefreshSpaces`, even when the Space bar did not change.
+   - The next frame lays out again (`ScheduledActionSendBeginMainFrame`, about 30 ms).
+   - A **hover** costs 5 ms to handle and then a 32 ms layout. Showing the row's trailing "−"/"×" button on hover invalidates layout up to the BrowserView.
+2. **Folder blocks rebuilt from scratch for state changes.**
+   - `CrescentFolderPanel::Rebuild` rebuilds a top-level folder's whole block whenever its `BlockKey` changes. The key includes each pin's active and selected flags, title, URL, loaded state and opened time. So clicking a pin rebuilds its folder: `RemoveAllChildViews`, then new `LabelButton`s, `BoxLayout`s, ink drops and an icon lookup per row. That costs **35–53 ms** per click or folder toggle, 112 ms for an unloaded pin (2.7 rebuilds as its load state changes), and **350 ms on a Space switch** (16 blocks built new).
+   - `BrowserView::OnTabChangedAt` calls `RefreshFoldersPanel` for every change of **any** tab except progress while loading, Today tabs included. A title that ticks in the background costs a 19 ms rebuild plus a 32 ms layout each time.
+   - `UpdateSnoozed` and `UpdateImportedPages` rebuild their sections on every pass even when nothing in them changed (3–6 ms).
+3. **`RefreshSpaces` on every tab-strip notification.** It runs synchronously from `RootTabCollectionNode::OnTabStripModelChanged`, and the pin row, folder toggle and other callers call it again: **2.6–4 times per click**.
+   - Each call walks all 600 tab nodes in `FilterSpaceNode`. For each tab it does `IsTabInActiveSpace`, which resolves the Space id against the registry list twice, plus `TabFolder`, `TabArchiveIdentity` and a snooze parse. It also looks views up by id across the whole window (`PresentedFolderIDs`, `PresentedImportedIDs`, `RefreshFoldersPanel`, the Spaces button).
+   - That is 7–8 ms per call at 600 tabs. When visibility flips for hundreds of views on a Space switch, it is **30–45 ms per call** (3 calls, about 100 ms).
+4. **The Spaces page rebuilds itself whole.** `RefreshLibrarySpaces` → `RequestRefresh` → `RebuildLibrarySpaces` builds every card and row again. That is 254 ms of main thread for one background rename at 600 tabs, and 1.3 s to open the page.
+5. **Smaller costs, for completeness:**
+   - Tab title updates themselves (`ScheduleUIUpdate`, 17–25 ms at 600 tabs).
+   - Starting an unloaded pin's navigation inside the click (`LoadURLWithParamsForResult`, 7–31 ms, before the activation is drawn).
+   - Icon lookups (0.2–1.4 ms per interaction).
+
+   These are **not** significant: the session's selected-Space write (under 0.1 ms per call), theme recomputation on a Space switch (`ApplyCrescentTheme`, 0.1 ms), and `BlockKey` itself (under 2 ms).
+
+The trace also shows `net_error_auto_reloader` retrying the seeded pins' unreachable URLs (`http://127.0.0.1:9/…`). That is an artefact of the fixture and is left out above.
+
+## 2. The current structure
+
+- **Pinned rows.**
+  - Loose pins and Favorites are Chromium `TabView`s in `PinnedTabContainerView`. Its patched vertical layout (`pinned_tab_container_view_vertical_layout.cc`) places them between `CrescentFolderPanel`'s blocks (`PlaceBlocks`).
+  - The panel (`folder_views.cc`) is a sibling in that container. It holds the Space title row and the import progress row. It inserts one `SidebarFolderSection` per top-level folder, a Snoozed block and an imported-pages block.
+  - Folders far from view are swapped for placeholders of the same height (`sidebar_visible_band.h`). That keeps the number of *folder* views down, but not the number of tab views, and a block that is built is rebuilt whole.
+- **Today rows** are Chromium `TabView`s in `UnpinnedTabContainerView`, again one for every tab of every Space.
+- **One scroller** (`sidebar_list_scroll.h`) scrolls the Favorites, the pins and Today together.
+- **Update paths:**
+  - Tab-strip changes run `RefreshSpaces` synchronously. Pref changes (`kSidebarFoldersPref`, the registry, the imported library, previews) schedule `Rebuild`.
+  - `BrowserView::OnTabChangedAt` schedules `Rebuild`.
+  - `CheckSnooze` runs every 20 s and on due timers.
+  - `RefreshAll` refreshes every window's Spaces, Library page and Space bar.
+- **The Spaces page** (`library_views.cc`, PR #5) builds its own `SpaceRowButton`s from `SpaceOutline()` (`folder_views.cc`). `SpaceOutline()` is already a view-free outline of a Space: the same order as the sidebar, folders, splits, pending imported pins. The page rebuilds every card when anything asks.
+
+The dominant costs are structural: view count grows with *all* tabs, state changes rebuild structure, and refreshes are not coalesced. Patching individual hot spots will not keep latency flat as features are added. The target fixes those three things.
+
+## 3. Target structure
+
+### 3.1 One outline model per window and Space
+`SidebarOutline` (a new `crescent/sidebar_outline_model.h`, pure, no browser types) holds a Space's rows as a tree. Each row has:
+- `kind`: folder, pin, split, pending imported pin, Today tab, Favorite, or a section header (Snoozed, imported pages, the pin drop row).
+- a **stable key**: a folder id, a pin's identity (`TabArchiveIdentity`), a pending row's node id, or a Today tab's handle.
+- its parent and its depth.
+- **state flags:** active, selected, loaded, asleep, due, open elsewhere, kept, row-button kind.
+- its title and an icon key.
+
+`SpaceOutline()`'s ordering code (`AppendOutlineList`, `PlaceFolders`, the sort rules, `sidebar_outline.h`) becomes the model's builder, so the sidebar and the Spaces page cannot disagree about order.
+
+**Inputs.** A `SidebarOutlineSource` per window feeds the models:
+- It observes the `TabStripModel` (insert, remove, move, pinned state, `OnTabChangedAt` with its `TabChangeType`), the prefs (`kSidebarFoldersPref`, `kWorkspaceRegistryPref`, `kImportedLibraryPref`, `kFolderPreviews`) and the snooze timer.
+- It keeps a **per-tab index**: handle → resolved Space id, folder id, identity, pinned/Favorite/asleep. The index is updated on the events that change those facts, including the `SetTabSpace` and `SetTabFolder` setters, which call it. It is not recomputed by scanning every tab and resolving the registry each time.
+- It sorts each change into a **dirty kind**:
+  - `kRowState(key)`: title, favicon, loading, audio, active, selected, due or snooze label. Becomes an *update* of one row. Never a rebuild, and never a walk of the strip.
+  - `kStructure(space)`: membership, order, folder records, open or shut, pending rows. Becomes a rebuild of that Space's tree and a **diff** against the old flat list.
+  - `kSpaceShown`: the window shows another Space. Swaps which model the list shows; the other Spaces' models stay as they are.
+
+**Diff.** `DiffOutline(old_rows, new_rows)` (pure) returns inserts, removes, moves and updates by key, with the indices the list needs. It runs on the flat list after expansion is applied (below).
+
+**Expansion is separate from the tree.** The sidebar flattens with the folder records' open/shut state (`IsSidebarFolderCollapsed`). A Spaces page card flattens with its own `open_` set (PR #5: cards start shut and open in place). `FlattenOutline(tree, expansion)` is pure.
+
+**Coalescing.** `SidebarUpdateScheduler` (one per window) gathers dirty kinds and flushes them in one posted task, so N notifications in a task cause one flush. A flush applies:
+- row-state updates directly to the realized row views,
+- structural diffs to the list.
+
+`RefreshSpaces` becomes:
+- a synchronous part that keeps the window's Space bookkeeping (`state->active`, `last_active`, fillers). It reads the per-tab index, does no view lookup by id, and walks no views;
+- a scheduled structural mark.
+
+The selected-Space session write and `ApplyCrescentTheme` run only when the shown Space changed. `RefreshFoldersPanel` becomes "mark structure dirty".
+
+### 3.2 A virtualized, recycled row list
+`SidebarRowList` (a `views::View` in the sidebar's one scroller):
+- **Geometry from the model, not from layout managers.**
+  - Row heights are fixed per kind: page row and folder header `SidebarRowHeight()`, Snoozed's second line, section gaps, the Favorites grid's rows from its column count.
+  - The list keeps prefix sums of heights, so `y(index)` and `index_at(y)` are O(log n). Its preferred height is the sum, so the scroller and the Space swipe pictures still work.
+  - Changing the open state of a folder updates the sums and shifts the realized rows.
+- **Only visible rows have views.**
+  - Rows in the viewport plus one screen of overscan are realized from a pool of `SidebarRowView`s. Rows that leave the band go back to the pool and are rebound to another key when needed.
+  - Rows that are **held** are never recycled: keyboard focus, a drag source, a menu or popup anchored on the row, an open rename field. This is the same rule as `sidebar_visible_band.h`, which this replaces.
+- **`SidebarRowView` is one view per row, painted, not composed.**
+  - It paints its background for hover, pressed, active, selected and split shapes, the folder or site icon, the title (one `gfx::RenderText` per row, reused), the trailing chip (snooze time, "n due") and the indent.
+  - The trailing "−"/"×" button is **always laid out** and only painted when hovered or focused, and hit-tested by the row. No `SetVisible`, so a hover never invalidates layout.
+  - No `BoxLayout`, no `LabelButton` and no ink drop per row: the list's `Layout()` sets the bounds of the realized rows only.
+  - Icons come from an LRU by page URL, as PR #5's page-icon cache does. Rebinding a row does not start a favicon query when the icon is cached.
+- **State changes repaint one row.** A row-state update finds the realized view by key (a map), rebinds its fields and calls `SchedulePaint()`. If the row is not realized, it only updates the model.
+
+### 3.3 Clicks answer on press
+- **On press:** the row sets *pressed* and repaints, inside the event. On release it sets *pending active* (the active background) on itself and clears it from the old active row, so the frame after the click already shows the new highlight. Activation follows in the same task.
+- **Activation** (`ActivateTabAt`) stays synchronous. What changes is the work it causes: no rebuilds, one coalesced flush, and a strip whose layout cost does not depend on the tab count.
+- **An unloaded pin's navigation** (`LoadStashed`) starts after the activation is drawn, posted after the next presentation. Today its 7–31 ms run before the highlight. If Chromium's own activation already loads a tab that needs a reload, keep whichever order draws the highlight in the first frame. The harness tells.
+- **Folder toggle** flips the expansion in the model at once: the list animates nothing and shifts rows, about 1 ms. The pref write follows in a posted task, and pref observers (`QueueImportedPins`, `mac_sync`, the other windows of the Profile) are not on the click's path.
+- **Hover** only repaints the row: background, and the trailing button painted.
+
+### 3.4 The Spaces page uses the same layer
+- Each `SpaceCard` hosts a `SidebarRowList` in **card style**: the card's theme tokens, no Favorites, no Today, a card-local expansion.
+- **A Space of a Profile that has a window** uses that window's live `SidebarOutline`: the same object as the sidebar. Titles, active state and moves show without a page rebuild.
+- **A Profile with no window open** gets a read-only model built from what PR #5 reads today (`PendingRowsOfSpace`, the window-pins snapshot). Its rows are not activatable, which is the same as now.
+- **Drag and drop keeps PR #5's operations as the only mutation API:** `PlaceSpaceRow`/`PlaceRowInSpace` within a Space, `MovePinToSpaceAt` and `MoveFolderToSpaceAt` across Spaces, `MoveRowToOtherProfile` across Profiles. The list's drag controller only computes `(space, list, before, first)` from model rows and row geometry, as `sidebar_row_drop.h` does now from views.
+- `RequestRefresh` no longer rebuilds the page for row changes. The page rebuilds only when the *set or order of cards* changes (a Space added, removed or moved, a Profile loaded or unloaded). `LooksMayHaveChanged` stays as it is.
+
+### 3.5 What must keep working (checklist for every PR)
+- **Drag and drop:**
+  - `SidebarRowDrag`, the ghost and the drop line stay.
+  - Drop zones are computed from model rows plus `y(index)` instead of walking views (`AppendFolderDropZones`, `AppendRowDropZones`).
+  - The rules stay pure and unchanged: `sidebar_row_drop.h`, `sidebar_drop_resolver.h`, `pin_row_drag.h` (folders stay put under the pointer), joining to a split (`row_join.cc`, the middle half of a row), dropping on Space icons, auto-scroll near the edges (`sidebar_list_scroll.h` helpers).
+  - A drag holds its source row and the rows under the pointer, so they are not recycled.
+  - Today rows (PR 3) keep Chromium's tab drag behaviours: reorder, drop into folders or pins, tear-off to a new window, and drop onto another window's sidebar. The "Today" step below lists them.
+- **Keyboard:**
+  - The realized rows are focusable.
+  - Up and Down move by model index, scrolling and realizing the target first. Left and Right shut and open folders. Return activates. Shift and Cmd extend and toggle selection (`ExtendSelectionInSidebar`, `SelectPinRow`).
+  - Focus survives every diff: by key, falling back to the nearest visible ancestor as `Rebuild` does now.
+- **Accessibility:**
+  - The list exposes **every** row, realized or not, as an `views::AXVirtualView` child: role `kTab` (pins and Today) or `kTreeItem`/`kGroup` (folders), name ("Open pin: …", "Expand folder: …"), description ("Unloaded pinned tab"…), expanded or collapsed, selected, `posinset` and `setsize`, and hierarchical level.
+  - A realized row's view and its virtual node are the same node to assistive tech. `DoDefault` on an unrealized row activates through the model.
+  - Names stay the strings the QA tools and VoiceOver users rely on today.
+- **Hover cards and previews:**
+  - Pins in folders keep their tooltip.
+  - Today rows keep Chromium's hover card. In PR 3, `TabHoverCardController` is driven with the row as anchor and `TabRendererData::FromTabInModel` as data. Today it is driven from `TabView`.
+  - Folder previews (`FolderPreviewContents`, `folder_preview_policy.h`) read the model instead of observing the strip themselves, and anchor on the folder row.
+- **Today:** Clear Today, archive on close, Today's empty state, the line between pins and Today (`pinned_divider_policy.h`), splits in Today (each page's close button only while shown, `split_row.h`).
+- **Favorites:** the grid at the top of every Space, its column count (`kFavoriteColumnsPref`), the hint (`FavoritesHint`), Favorites never listed in folders.
+- **Split rows:** one row, hover over all of it, press shows the last shown page (`split_row.h`), stashed and closed panes, the row's painting in `FolderSplitRow`.
+- **Snoozed and sleeping pins:** the Snoozed section (header, count, All Snoozed button, folder path line, countdown chip, the 20 s tick). The tick becomes a `kRowState` update of the chips, not a rebuild. Due dots, "n due" pills, waking on open.
+- **Imported pins:** pending rows at the end of their folder, the import progress row, creating a collapsed folder's pins on first open (`QueueImportedPins`), kept tabs (`UpdateKeptTabs`).
+- **Other:** dim unloaded tabs (`kDimUnloadedPref`), row metrics from Settings (`ApplySidebarMetrics`, per-Profile metrics while another Profile's window is in front), grayscale text on the translucent layer, `MarkSidebarTabRow`, the "open elsewhere" state (`window_pins.cc`), Live Folders, context menus (folder menu on right-click, pin menu, `ShowFolderPinContext`), rename in place, the Space title row.
+- **RTL:** rows paint mirrored (`GetMirroredRect`, indent from the leading edge). Hit-testing and drop lines use mirrored coordinates. Left and Right are swapped for folders, and arrow keys on Space cards stay mirrored (`SpaceCardKeyTarget`).
+- **Tabs on top** (horizontal strip) is not touched. The row layer is the vertical sidebar only.
+
+## 4. Migration: three PRs, each faster than the last, none losing a feature
+
+### PR 1: stop the storms (no new layer)
+Small, low-risk changes to today's code, plus the tooling:
+1. **Tooling:**
+   - Move `tools/sidebar-bench/sidebar_bench.{h,cc}` to `chromium/crescent/` and add it to the views target's sources (next to `folder_views.cc` in patch 0006).
+   - Call `MaybeStartSidebarBench(browser)` at the end of `CrescentFolderPanel`'s constructor.
+   - Keep the `Crescent.*` trace scopes listed in "Method" (they cost nothing when tracing is off).
+   - The bench only runs with its switch, like `--crescent-import-source-root`.
+2. **`RefreshSpaces`:**
+   - Coalesce through one posted flush per window. Callers that need the Space bookkeeping now get it synchronously from the per-tab index.
+   - Skip `FilterSpaceNode` unless the structure or the shown Space changed. Selection-only notifications, which are most clicks, skip it.
+   - Resolve the registry once per pass (a map), not twice per tab. Keep the panel, the imported block and the Spaces button as tracked pointers instead of `GetViewByID`.
+   - Pause it during session restore (`SessionRestore::IsRestoring`) and refresh once after, as `PauseSpaceRefresh` already does for imports.
+   - Remove the extra calls in the pin row's click and the folder toggle.
+3. **Space bar:** `space_icon_views.cc` only calls `PreferredSizeChanged()` when its preferred size changed. Never force `LayoutRootViewIfNecessary` from `Queue`.
+4. **Folder panel:**
+   - `BlockKey` keeps only structure: folder names, open or shut, sort, placements, membership, splits, pending rows.
+   - Active, selected, title, URL, loaded, open elsewhere, due and opened time update the existing `FolderPinButton` (`UpdateState()`: background, label, description, row button, snooze chip) through a key → row map.
+   - `BrowserView::OnTabChangedAt` sends row-state updates, not `RefreshFoldersPanel`.
+   - `UpdateSnoozed` and `UpdateImportedPages` rebuild only when their inputs' signature changes.
+   - `Titles()` walks become a map.
+5. **Hover:** the row button is always laid out and only painted when shown, so a hover never invalidates layout.
+6. **Spaces page:** `RequestRefresh` compares each card's `SpaceOutline()` with what it shows and rebuilds only the cards that changed. Background changes no longer rebuild every card.
+7. **The vertical containers' layouts:** profile one layout at 600 tabs with the harness and Instruments, then make the hidden children cost nothing per pass: skip `IsSpaceViewHidden` children before any size query, and don't invalidate the strip's cached sizes for changes inside the folder blocks. This step is bounded: whatever is left goes away in PR 3.
+
+### PR 2: the outline model and the row list for pins and folders
+1. Add `sidebar_outline_model.h` (tree, `FlattenOutline`, `DiffOutline`), `sidebar_row_list_policy.h` (prefix sums, band, held rows, scroll anchoring) and `sidebar_refresh_policy.h` (dirty kinds and merging), all pure with smokes.
+2. Add `SidebarOutlineSource` and `SidebarUpdateScheduler` per window, and make `SpaceOutline()` read the model.
+3. `SidebarRowList` replaces the panel's blocks and the loose pinned `TabView`s of the shown Space. Those `TabView`s stay in Chromium's tree, hidden like other Spaces' tabs, until PR 3. Favorites stay Chromium's grid in this PR. The Snoozed and imported sections become row kinds.
+4. Drop zones, focus restore, selection and accessibility (`AXVirtualView`) move to the model, and `sidebar_visible_band.h` is retired.
+5. The Spaces page cards use `SidebarRowList` (card style) bound to the windows' models.
+
+### PR 3: Today and Favorites in the row layer; no views for unseen tabs
+1. Today rows and the Favorites grid become row kinds of `SidebarRowList`.
+2. In vertical mode the sidebar stops showing Chromium's `TabStripView`. Either it is not built for the vertical orientation, or it is built with no tab node views. The person must not be able to tell. Pick whichever keeps patch 0006 smaller after a spike, and do not mix them.
+3. Re-home what `TabView` gave Today:
+   - the context menu (`TabMenuModel` with the strip's delegate),
+   - throbber, alert indicators and audio button,
+   - the hover card (3.5),
+   - the close button and middle-click close,
+   - reorder and drop into pins or folders through `SidebarRowDrag`,
+   - tear-off to a new window: detach the `WebContents` and open it at the drop point, as `TabDragController` does, or hand the drag to `TabDragController` at the moment the pointer leaves the window,
+   - dropping onto another window's sidebar (`MoveTabsTo`),
+   - accessibility `posinset`/`setsize` across pins and Today.
+4. After this PR the sidebar's view count is O(visible rows), whatever the number of tabs or Spaces.
+
+## 5. Acceptance targets
+Measured with `tools/sidebar-latency-harness.mjs --scale large` on the mini, medians over 10 samples, with nothing else building there.
+- "Main thread" means the harness's *main thread busy until*.
+- "Frame" means *first frame*, which includes the presentation floor (35 ms here). Re-measure the floor with `--scale small` hover each time.
+
+| | today (600 tabs) | after PR 1 | after PR 2 | after PR 3 |
+|---|---|---|---|---|
+| Hover: frame − floor | 38 | ≤ 10 | ≤ 5 | ≤ 5 |
+| Press → pressed highlight (main thread) | — | — | ≤ 16 | ≤ 8 |
+| Loaded pin click: main thread | 177 | ≤ 80 | ≤ 50 | ≤ 25 |
+| Unloaded pin click: frame with highlight | 371 | ≤ 150 | ≤ 90 | ≤ 60 |
+| Folder open or shut: main thread | 107 | ≤ 50 | ≤ 10 | ≤ 10 |
+| Loaded Today click: main thread (Today-heavy) | 63 | ≤ 40 | ≤ 35 | ≤ 20 |
+| Space switch: main thread | 525 | ≤ 250 | ≤ 120 | ≤ 60 |
+| Background title change | 116 ms/s | no rebuild, ≤ 5 ms each | ≤ 2 ms each | ≤ 1 ms each |
+| Background rename in another Space | 84 | ≤ 10, no visible rebuild | ≤ 3 | ≤ 3 |
+| Spaces page: background rename | 236 | ≤ 30 | ≤ 5 | ≤ 5 |
+| Spaces page: open | 1017 | ≤ 500 | ≤ 250 | ≤ 150 |
+| `RefreshSpaces` calls per click | 2.6–4 | ≤ 1 (flushed) | ≤ 1 | ≤ 1 |
+| One sidebar layout pass | 22–46 | ≤ 15 | ≤ 10 | ≤ 3, flat in tab count |
+| Session restore of 600 tabs: `RefreshSpaces` | 653 | 1–2 | 1–2 | 1–2 |
+
+These also hold as invariants, and are checked from the trace by the harness:
+- No `Crescent.FolderPanel.Rebuild` (later, no structural flush) for a title, favicon, loading, active or selected change.
+- No `View::Layout*` of `BrowserView` for a hover.
+
+## 6. Test plan
+- **Pure smokes**, in the style of `sidebar_policy_smoke.cc`, built and run by the mini's queue like the others:
+  - `sidebar_outline_model_smoke.cc`:
+    - building from records and pin facts: interleaving by `before_pin`/`slot`, sort rules, folders first, splits as one row, pending and kept rows, Favorites and asleep pins left out, a stale folder id shown at the top level;
+    - `FlattenOutline` with record expansion and with a card's set;
+    - `DiffOutline` gives the minimal ops for insert, remove, move, re-parent, open/shut (a range of removes) and state-only changes (updates only, no move);
+    - keys stay stable across a rename.
+  - `sidebar_row_list_policy_smoke.cc`: prefix sums with mixed heights, `index_at(y)` at boundaries, the realized band with overscan, held rows kept, scroll anchoring when rows are inserted above the viewport, RTL mirroring of x.
+  - `sidebar_refresh_policy_smoke.cc`: which `TabChangeType`/pref/strip change maps to which dirty kind, and merging (structure absorbs state for the same Space; a Space switch absorbs both).
+- **Latency harness:**
+  - `node tools/sidebar-latency-harness.mjs --app <CrescentQA.app> --host macmini --scale small|large [--restore]`. It makes a fresh `--user-data-dir` under `~/crescent-qa`, never touches a real Profile, deletes it afterwards and quits the app.
+  - It prints the table above per scenario, the costliest scopes per scenario, the idle period's cost per second and the slowest scopes. It keeps `*-bench.json`, `*-trace.json` and `*-summary.json`. `--analyze bench.json trace.json` re-reads saved runs.
+  - Each PR's description carries its before/after tables for `small`, `large` and the Today-heavy mix (`--scale spaces=4,pins=100,folders=16,today=500,favorites=8,collapsed=100`), run back to back on the same machine.
+- **Feature checks per PR:** the existing QA scripts that drive the sidebar:
+  - `chromium-folder-preview-qa.mjs`, `chromium-library-qa.mjs`, `chromium-library-multiprofile-qa.mjs`, `chromium-pin-startup-smoke.mjs`, `chromium-unloaded-restore-smoke.mjs`, `chromium-split-close-smoke.mjs`, `chromium-split-reopen-qa.mjs`, `chromium-clear-today-smoke.mjs`, `chromium-stash-qa.mjs`, `chromium-space-window-smoke.py`;
+  - plus a hand pass of the checklist in 3.5 with VoiceOver on, in a right-to-left language, and with tabs on top.
+
+## 7. Notes for the implementer
+- The bench's row finder matches accessible names ("Open pin: p0012s0 Bench pin", "Expand folder: f03s0 Bench folder", Today tabs by title). Keep those names, or update `tools/sidebar-bench/sidebar_bench.cc` in the same PR.
+- `tools/sidebar-bench/sidebar_bench.cc` is the driver as last built and run (78ea90e on the mini), including `Reveal()`. Without `Reveal()`, the Today rows and some loaded pins in *large* were below the window and those samples were skipped.
+- Build only through the mini's queue (`m-build3.sh`). Package a test app inside the same job with `SMOKES='…/pack-live.sh …'`, and launch it with `--disable-features=MacAppCodeSignClone`. The harness does that.
