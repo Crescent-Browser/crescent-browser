@@ -87,6 +87,35 @@ void FirstPartyAccounts() {
   std::cout << "FIRST_PARTY_ACCOUNTS_ENDPOINT_PASS\n";
 }
 
+// The in-app updater's requests (crescent/updater/updater_endpoints.h): the website's release pointer and GitHub's release assets only.
+void FirstPartyUpdater() {
+  CHECK(Allowed("crescent_updater", "https://crescentbrowser.com/releases.json"));
+  CHECK(Allowed("crescent_updater", "https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/Crescent-Browser-v0.1.1-macos-arm64.dmg.update.json"));
+  CHECK(Allowed("crescent_updater", "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r"));
+  CHECK(Allowed("crescent_updater", "https://objects.githubusercontent.com/github-production-release-asset/1/2?sp=r"));
+  CHECK(!Allowed("crescent_updater", "http://127.0.0.1:8791/releases.json"));  // loopback is a test copy's, by its own annotation
+  CHECK(!Allowed("crescent_updater", "https://github.com/Crescent-Browser/other-repository/releases/download/x/y"));
+  CHECK(!Allowed("crescent_updater", "https://github.com/Crescent-Browser/crescent-browser/issues"));
+  CHECK(!Allowed("crescent_updater", "https://github.com/Crescent-Browser/crescent-browser/releases/download"));
+  CHECK(!Allowed("crescent_updater", "https://user@crescentbrowser.com/releases.json"));
+  CHECK(Allowed("crescent_updater_test", "http://127.0.0.1:8791/releases.json"));
+  CHECK(Allowed("crescent_updater_test", "https://localhost:8791/x"));
+  CHECK(!Allowed("crescent_updater_test", "https://crescentbrowser.com/releases.json"));
+  CHECK(!Allowed("crescent_updater_test", "http://127.0.0.1.evil.example/x"));
+  CHECK(!Allowed("crescent_updater", "http://crescentbrowser.com/releases.json"));
+  CHECK(!Allowed("crescent_updater", "http://github.com/x"));
+  CHECK(!Allowed("crescent_updater", "https://accounts.crescentbrowser.com/x"));
+  CHECK(!Allowed("crescent_updater", "https://raw.githubusercontent.com/x"));
+  CHECK(!Allowed("crescent_updater", "https://evil.example/x"));
+  CHECK(!Allowed("crescent_updater", "https://github.com.evil.example/x"));
+  CHECK(!Allowed("crescent_updater", "https://www.google.com/x"));
+  // Only the updater's own annotation is pinned: another feature may still reach github.com.
+  CHECK(Allowed("crescent_live_folder", "https://github.com/x"));
+  CHECK(crescent::DecideRequest(crescent::AnnotationHash("crescent_updater"), GURL("https://evil.example/x"), /*from_renderer=*/true) ==
+        crescent::RequestDecision::kAllow);
+  std::cout << "FIRST_PARTY_UPDATER_ENDPOINT_PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -94,5 +123,6 @@ int main() {
   GoogleHosts();
   Decisions();
   FirstPartyAccounts();
+  FirstPartyUpdater();
   return 0;
 }

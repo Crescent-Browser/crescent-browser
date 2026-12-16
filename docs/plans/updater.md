@@ -1,5 +1,7 @@
 # Plan: an in-browser updater with delta updates (macOS first)
 
+**Superseded (owner decision, 2026-12-16): Crescent uses the in-house updater of [`in-app-updater.md`](in-app-updater.md), not Sparkle.** This plan stays as the record of the Sparkle analysis (deltas, Autoupdate, the soft expiry rule); none of it is built.
+
 Status: plan, 2026-11-26; updated 2026-11-27. Nothing here is implemented yet. Since it was written, the Chromium rebase to 160 (#152) and the benchmark harness (#155) are merged; the release workflows are still on a local, unpushed branch, so no release has been built by CI yet. Owner decisions are marked **Decision**. The Sparkle behaviour described was checked against Sparkle's `2.x` source (`SUUpdateValidator.m`, `SPUUpdaterDelegate.h`, `Autoupdate/AppInstaller.m`, `SPUUpdater.m`) and its documentation on 2026-11-26.
 
 ## Why
@@ -11,7 +13,7 @@ Status: plan, 2026-11-26; updated 2026-11-27. Nothing here is implemented yet. S
 What already exists:
 - **The manifest spec.** A signed update-manifest format is specified in `docs/releases.md` ("Update manifest format (version 1)").
 - **Tooling and keys.** `tools/release/update_manifest.py`, the pinned public key in `release/update-signing-keys.json`, and conformance vectors in `tests/fixtures/update-manifest-vectors.json`.
-- **Not yet built:** the browser-side verifier, the download, the install and the UI.
+- **Not built, and no longer planned:** the Sparkle integration. The in-house updater (the verifier, the download, the install and the UI, without Sparkle or deltas) supersedes it: see [`in-app-updater.md`](in-app-updater.md).
 
 ## Options considered
 

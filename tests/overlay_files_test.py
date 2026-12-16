@@ -16,7 +16,8 @@ class OverlayFilesTests(unittest.TestCase):
         cls.gn = (root / 'chromium/crescent/BUILD.gn').read_text()
 
     def test_every_source_the_gn_names_under_native_core_is_staged(self):
-        named = set(re.findall(r'"(native/core/(?:sync|command|snapshot|config)/[^"$]+)"', self.gn))
+        named = set(re.findall(r'"(native/core/(?:sync|command|snapshot|config|update)/[^"$]+)"', self.gn))
+        named = {n for n in named if not (root / n).is_dir()}  # a folder named for a test define, such as CRESCENT_UPDATE_TEST_DIR
         self.assertGreater(len(named), 30)
         self.assertEqual([], sorted(n for n in named if n not in self.files))
 
@@ -41,6 +42,10 @@ class OverlayFilesTests(unittest.TestCase):
             for path in (root / 'native/core' / sub).rglob('*'):
                 if path.suffix in ('.h', '.cc', '.c') and path.name not in ('dev_hub.cc', 'fake_phone.cc'):
                     self.assertIn(f'native/core/{sub}/{path.relative_to(root / "native/core" / sub)}', self.files)
+
+    def test_update_core_and_its_fixtures_are_staged(self):
+        for name in ('json_value.cc', 'manifest.cc', 'pinned_keys.h', 'test/logic_test.cc', 'test/releases.json', 'test/desktop-v0.1.1.update.json'):
+            self.assertIn(f'native/core/update/{name}', self.files)
 
     def test_names_are_relative_and_clean(self):
         for name in self.files:
