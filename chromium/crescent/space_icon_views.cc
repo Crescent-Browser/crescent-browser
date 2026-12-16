@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <functional>
 #include "base/trace_event/trace_event.h"
+#include "crescent/sidebar_refresh_policy.h"
 #include <optional>
 #include <utility>
 #include "crescent/workspace_commands.h"
@@ -504,7 +505,7 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // before the rebuild. The rebuild removes it.
   if(shadow_) std::exchange(shadow_,nullptr)->layer()->SetVisible(false);
   if(save) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce(&SaveSpaceRowOrder,window_,drag.row,drag.from,drag.to));
-  else Queue();
+  else {force_rebuild_=true;Queue();}
  }
 // Reads the Preferences of a Profile that is not loaded when what was read of it may be out of date.
  void ReadIfStale(const base::FilePath& path) {
@@ -533,16 +534,22 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
     if(changed || saved.stale) self->Queue();
    },weak_.GetWeakPtr(),path));
  }
+ // One icon of the row: what it shows (the row is made again only when this list changes).
+ struct IconSpec {
+  base::FilePath profile;std::string id;std::u16string icon,name,description;bool selected=false;
+  bool operator==(const IconSpec&) const=default;
+ };
  void Rebuild() {
+  TRACE_EVENT0("views","Crescent.SpaceSwitcher.Rebuild");
   queued_=false;if(!window_) return;
   // Not under a press or a drag, which holds one of the icons: once it is over.
   if(pressed_) {rebuild_owed_=true;return;}
-  shadow_=nullptr;
-  RemoveAllChildViews();
-  auto* manager=g_browser_process->profile_manager();if(!manager) return;
+  auto* manager=g_browser_process->profile_manager();
+  if(!manager) {shadow_=nullptr;RemoveAllChildViews();built_=false;return;}
   // The Profiles that are not loaded are read first, hidden ones too: one with no Space shows no icon, and may get one.
   for(auto* entry:manager->GetProfileAttributesStorage().GetAllProfilesAttributes())
    if(!entry->IsOmitted() && !manager->GetProfileByPath(entry->GetPath())) ReadIfStale(entry->GetPath());
+  std::vector<IconSpec> specs;
   // The row is the shared one (crescent/space_row.h): the same order Next/Previous
   // Space, Go to Space N and the Spaces page use.
   for(const auto& slot:CurrentSpaceRow()) {
@@ -565,14 +572,22 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
       const auto& record=value.GetDict();const auto id=*record.FindString("id");
       if(id!=slot.space) continue;
       auto space_icon=SpaceIcon(record);if(space_icon.empty()) space_icon=icon;
-      AddChildView(std::make_unique<SpaceIconButton>(window_,path,id,space_icon,base::UTF8ToUTF16(*record.FindString("name")),
-         (icon.empty()?u"🙂":icon)+u" "+profile_name,profile==window_->GetProfile() && id==ActiveSpace(window_.get())));
+      specs.push_back({path,id,space_icon,base::UTF8ToUTF16(*record.FindString("name")),
+         (icon.empty()?u"🙂":icon)+u" "+profile_name,profile==window_->GetProfile() && id==ActiveSpace(window_.get())});
      }
      continue;
     }
    }
-   if(slot.space.empty()) AddChildView(std::make_unique<SpaceIconButton>(window_,path,"",icon,profile_name,u"Profile",false));
+   if(slot.space.empty()) specs.push_back({path,"",icon,profile_name,u"Profile",false});
   }
+  // Every refresh of the sidebar asks for this row: it is made again only when an icon, a name or the Space shown changed
+  // (or a drag left the icons out of place).
+  if(!SpaceRowRebuilds(force_rebuild_,built_,specs==specs_)) return;
+  force_rebuild_=false;built_=true;specs_=specs;
+  const gfx::Size before=GetPreferredSize({});
+  shadow_=nullptr;
+  RemoveAllChildViews();
+  for(const auto& spec:specs) AddChildView(std::make_unique<SpaceIconButton>(window_,spec.profile,spec.id,spec.icon,spec.name,spec.description,spec.selected));
   // When the row overflows, keep the shown Space's icon in view once the row
   // has been laid out at its new size.
   reveal_selected_=true;
@@ -580,11 +595,11 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpaceSwitcher> self) {
    if(self && !self->pressed_ && !self->drag_ && !self->queued_) self->RevealSelected();
   },weak_.GetWeakPtr()));
-  PreferredSizeChanged();
+  if(GetPreferredSize({})!=before) PreferredSizeChanged();
   InvalidateLayout();
-  // New buttons have empty hit bounds until layout. Finish this posted rebuild
-  // before another click can target the row, even between compositor frames.
-  if (IsDrawn() && GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
+  // New buttons have empty hit bounds until layout. This row is laid out now, before another click can target it, even between
+  // compositor frames: it alone, not the window (a layout of the whole window costs tens of milliseconds with many tabs).
+  if(IsDrawn()) DeprecatedLayoutImmediately();
  }
  // Brings the shown Space's icon into view when the row overflows.
  void RevealSelected() {
@@ -618,6 +633,7 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  struct SavedIcon {std::u16string icon;bool stale=true;bool reading=false;std::optional<size_t> file_spaces;};
  std::map<base::FilePath,SavedIcon> saved_icons_;
  int viewport_width_=0;
+ std::vector<IconSpec> specs_;bool built_=false;bool force_rebuild_=false;
  std::optional<IconDrag> drag_;raw_ptr<DragShadow> shadow_=nullptr;bool pressed_=false;bool spent_=false;bool rebuild_owed_=false;int scroll_step_=0;
  base::ScopedObservation<views::Widget,views::WidgetObserver> active_window_{this};
  base::RepeatingTimer scroll_timer_;std::unique_ptr<views::EventMonitor> keys_;

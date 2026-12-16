@@ -26,10 +26,12 @@ namespace crescent {
 // `tracker` must be owned by `button` (or outlive it), so a lookup that
 // finishes after the row is gone is cancelled.
 inline void LoadPageIcon(views::LabelButton* button, Profile* profile, content::WebContents* loaded,
-                         const GURL& url, base::CancelableTaskTracker* tracker) {
+                         const GURL& url, base::CancelableTaskTracker* tracker, bool reset_to_globe = true) {
   TRACE_EVENT0("views", "Crescent.LoadPageIcon");
-  button->SetImageModel(views::Button::STATE_NORMAL,
-                        ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 16));
+  // A row that already shows an icon and looks again (its page's address changed) keeps it until the new one is found.
+  if (reset_to_globe)
+    button->SetImageModel(views::Button::STATE_NORMAL,
+                          ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 16));
   button->SetImageLabelSpacing(8);
   // A snapshot tab: the snapshot mark (as TabUIHelper::GetFavicon shows it).
   if (IsSnapshotURL(url) || (loaded && IsSnapshotURL(loaded->GetVisibleURL()))) {

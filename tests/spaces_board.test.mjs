@@ -11,7 +11,7 @@ import test from 'node:test';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => readFileSync(resolve(root, 'chromium/crescent', name), 'utf8').replace(/\r\n/g, '\n');
 const views = read('library_views.cc');
-const board = views.slice(views.indexOf('std::unique_ptr<views::View> SpacesBoard('));
+const board = views.slice(views.indexOf('SpaceCard* BuildSpaceCard('));
 const header = board.slice(board.indexOf('auto* header=card->AddChildView'), board.indexOf('auto items=std::make_unique<views::ScrollView>()'));
 
 test('the header has the Space icon as a button, the name, the Profile chip and the theme button; no pencil, no second row with the Profile', () => {

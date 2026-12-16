@@ -317,10 +317,11 @@ void OpenImportedSplitView(base::WeakPtr<BrowserWindowInterface> window,std::str
 void AppendImportedPages(views::View* parent,BrowserWindowInterface* browser,
     base::RepeatingClosure opened,base::RepeatingClosure closed) {
   TRACE_EVENT0("views", "Crescent.AppendImportedPages");
+  const auto& library=browser->GetProfile()->GetPrefs()->GetDict(kImportedLibraryPref);
+  // (Before the walk over every tab: a Profile with no imported library, most of them, has nothing to show.)
+  if(library.empty() || !IsValidImportedLibrary(library)) return;
   std::set<std::string> live;
   for(auto* tab:*browser->GetTabStripModel()) live.insert(TabArchiveIdentity(tab->GetContents()));
-  const auto& library=browser->GetProfile()->GetPrefs()->GetDict(kImportedLibraryPref);
-  if(library.empty() || !IsValidImportedLibrary(library)) return;
   auto* browser_view=BrowserView::GetBrowserViewForBrowser(browser);
   const auto page=BuildImportedCatalogPage(library,ActiveSpace(browser),live,
       browser_view?std::max(0,browser_view->GetProperty(kImportedCatalogPage)):0);
