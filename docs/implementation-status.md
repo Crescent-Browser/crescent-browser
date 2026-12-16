@@ -10,7 +10,7 @@ The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pay
 
 **Not checked:** the app has **not been built or run** with this. No real accounts service, payment or hosted vault was used, so the Welcome and Settings screens, the `NSURLSession` socket, the sealed store on a real Keychain and two real Macs are untested. `tools/chromium-hosted-lookup-qa.mjs <app>` is the first check to run on a build.
 
-**Left out:** moving a library between a Personal Hub and Crescent Cloud; plan-end moves; hosted storage sweep reports. Email-and-password sign-in cannot set up Cloud (the accounts service gives it no computer session). A change made in this Mac's windows is sent at the next look (about 5 s), not instantly.
+**Left out:** moving a library between a Personal Hub and Crescent Cloud; plan-end moves; hosted storage sweep reports. Email-and-password sign-in cannot set up Cloud (the accounts service gives it no computer session); Welcome finds that out before opening checkout and offers to sign out. A change made in this Mac's windows is sent at the next look (about 5 s), not instantly.
 
 ## Folder rows: no preview or options button; the folder menu opens on right-click (2026-12-15, branch `desktop/folder-row-context-menu`)
 

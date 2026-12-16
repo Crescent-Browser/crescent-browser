@@ -99,6 +99,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The accounts page for this plan, to open in the default browser; empty when nothing may be sold here: an account that has a Personal Hub
   // is never sent to pay (moving it comes in a later update), and neither is one whose answer is not known yet.
   GURL HostedCheckoutPage(std::string_view plan, std::string_view interval) const;
+  // Asked before that page is opened: can this sign-in make the vault it would pay for? "" when it can, else "computerSession", "offline" or "failed"
+  // (cloud_account_policy.h: ComputerSessionAnswer). Changes nothing on the service.
+  void CheckComputerSession(base::OnceCallback<void(std::string)> done);
   // The account service's last answer named a Personal Hub for this account.
   bool AccountHasPersonalHub() const;
   // This Mac made the account's vault (or is making it).
@@ -381,6 +384,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   base::DictValue hosted_requests_;
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
   std::unique_ptr<network::SimpleURLLoader> entitlement_loader_;
+  std::unique_ptr<network::SimpleURLLoader> probe_loader_;
   bool personal_hub_ = false;
 #endif
   base::WeakPtrFactory<CloudAccount> social_weak_{this};

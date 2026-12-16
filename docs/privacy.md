@@ -198,7 +198,7 @@ in a running build.
 
 | | |
 | --- | --- |
-| Accounts endpoints | Added to the row above: `GET`/`POST /api/hosted-hub`, `/api/hosted-hub/enroll*` and, while Welcome waits for a plan, `GET /api/billing` and `get-session`. Checkout is a page opened in the default browser; the app never calls the checkout endpoint. |
+| Accounts endpoints | Added to the row above: `GET`/`POST /api/hosted-hub`, `/api/hosted-hub/enroll*` and, while Welcome waits for a plan, `GET /api/billing` and `get-session`, and before checkout one `POST /api/hub-setup` that changes nothing (it asks whether this sign-in can set up a vault). Checkout is a page opened in the default browser; the app never calls the checkout endpoint. |
 | Sync endpoint | `https://sync.crescentbrowser.com` for the production accounts service, `https://sync-dev.crescentbrowser.com` for the development one. No other origin; a local accounts server has none. |
 | Annotation | `crescent_hosted_sync`, pinned to those two hosts by the network policy. |
 | Socket | A WebSocket to the same host says "something changed", so the Mac need not ask often. It is opened with `NSURLSession`, **not** Chromium's network stack: the request policy, NetLog and Chromium's proxy and DNS settings do not apply to it (the system's do). The code refuses any other host, follows no redirect, and uses no cookies or stored credentials. |

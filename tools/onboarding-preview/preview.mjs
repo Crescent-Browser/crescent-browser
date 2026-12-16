@@ -348,7 +348,20 @@ try {
   assert.equal((await calls('openCloudCheckout')).length + (await calls('cloudEntitlement')).length, 0, 'Nothing is read or opened for payment');
   assert.ok(!(await visible('#cloud-pricing')), 'No prices beside "there is nothing to pay"');
   await shot('15g-cloud-personal-hub');
-  await page("__scenario.account = 'choose'; __scenario.accountExtra = {}");
+
+  // 15h: a sign-in that could not set up the vault is told so before the checkout page is opened, and can sign out.
+  await page("__scenario.account = 'choose'; __scenario.accountExtra = {}; __scenario.entitlement = {state: 'none'}; crescentWelcome.show(9)");
+  await until("crescentWelcome.step === 9", 'the Hub step before the sign-in refusal');
+  await page("__scenario.checkout = {error: 'computerSession'}; __scenario.calls.length = 0; crescentWelcome.show(15)");
+  await until("crescentWelcome.step === 15 && ['ready', 'error'].includes(crescentWelcome.cloud.phase)", 'the offer to pay');
+  await page("if (crescentWelcome.cloud.phase === 'ready') document.querySelector('#cloud-primary').click()");
+  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.error === 'computerSession'", 'the sign-in refusal');
+  assert.equal(await text('#cloud-primary'), 'Sign out');
+  await shot('15h-cloud-sign-in-again');
+  await page("__scenario.calls.length = 0; document.querySelector('#cloud-primary').click()");
+  await until("crescentWelcome.step === 1", 'the account step after signing out');
+  assert.ok((await calls('accountSetup')).some(call => call[1] === 'signOut'), 'Sign out signs out');
+  await page("__scenario.checkout = {opened: true}; __scenario.account = 'choose'; __scenario.accountExtra = {}");
 
   // 16-18: the Hub Mac's checklist. Local network is asked for only by pressing its button.
   await page("__scenario.localNetwork = 'denied'; __scenario.server.macSettings.login = 'disabled'; __scenario.calls.length = 0; crescentWelcome.openChecklist('host')");

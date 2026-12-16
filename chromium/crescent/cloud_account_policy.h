@@ -110,6 +110,15 @@ inline base::DictValue HostedEntitlementAnswer(std::string_view hosted_access, s
   return answer;
 }
 
+// What POST /api/hub-setup says to "ready" for a Hub that does not exist, asked before anyone is sent to pay (CloudAccount::CheckComputerSession). Only a computer's
+// own session gets as far as "not_owner"; an email-and-password sign-in, or one from before computer sessions, is refused first and could never make the vault.
+// "" (may pay), "computerSession", "offline" or "failed" (not known: nobody is sent to pay).
+inline std::string_view ComputerSessionAnswer(int status, std::string_view error) {
+  if (status == 409 && error == "not_owner") return "";
+  if (status == 403 && (error == "computer_session_required" || error == "installation_required")) return "computerSession";
+  return status == 0 ? "offline" : "failed";
+}
+
 // Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.
 inline std::string_view HostedProblemText(std::string_view code) {
   if (code == "subscription_required" || code == "ENTITLEMENT_INACTIVE")

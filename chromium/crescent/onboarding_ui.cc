@@ -699,8 +699,19 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     if (account && plan && interval && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       // The person's default browser (which may be this one): the app never calls the checkout endpoint itself.
       if (const GURL page = account->HostedCheckoutPage(*plan, *interval); page.is_valid()) {
-        platform_util::OpenExternal(page);
-        reply.Set("opened", true);
+        // First: nobody pays for a vault this sign-in could not make.
+        account->CheckComputerSession(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, GURL page, std::string problem) {
+          if (!self) return;
+          base::DictValue answer;
+          if (problem.empty()) {
+            platform_util::OpenExternal(page);
+            answer.Set("opened", true);
+          } else {
+            answer.Set("error", problem);
+          }
+          self->Resolve(id, base::Value(std::move(answer)));
+        }, weak_.GetWeakPtr(), args[0].Clone(), page));
+        return;
       }
     }
 #endif

@@ -2616,7 +2616,7 @@
   //                           localNetworkStatusAvailable: true once it can answer localNetworkStatus (default false),
   //                           defaultBrowserTrialAvailable: true once setDefaultBrowser takes {mode, days} (default false).
   //   cloudEntitlement     -> {state: 'none' | 'pending' | 'active', plan: 'cloud' | 'cloud-plus', devices, storageBytes}; may also arrive as a pushed event of the same name.
-  //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed'}
+  //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed' | 'computerSession' (this sign-in cannot set up Cloud: nothing to pay)}
   //   localNetworkStatus   -> {state: 'allowed' | 'denied' | 'unknown'};  openLocalNetworkSettings -> nothing.
   //   setDefaultBrowser    {mode: 'always'} or {mode: 'trial', days: 7} -> the default-browser info (state 'default' | 'trial' | ...).
   // None of these is sent while its flag is off, so a browser without them never receives a message it does not know.
@@ -2943,7 +2943,7 @@
     if (staleCloud(token)) return;
     cloudFlow.retryCheckout = true;
     if (reply?.opened === true) { cloud.opened = true; setCloudPhase('waiting'); }
-    else setCloudPhase('error', reply?.error === 'offline' ? 'offline' : 'openFailed');
+    else setCloudPhase('error', ['offline', 'computerSession'].includes(reply?.error) ? reply.error : 'openFailed');
   }
   // "I prefer free self-hosting": back to the Hub choices with Crescent Cloud let go and this Mac's own Hub in focus. A payment that went
   // through meanwhile is not lost: the Hub step reads the subscription again (recheckCloud) and its card then says so.
@@ -2965,10 +2965,20 @@
     if (reply.state === 'active' || reply.state === 'pending') return applyEntitlement(reply);
     startCheckout();
   }
+  // Signs out and returns to the account step with the plan kept: after signing in there, checkout is offered again.
+  async function signInAgainForCloud() {
+    const token = cloudFlow.token;
+    await send('accountSetup', 'signOut').catch(() => null);
+    if (staleCloud(token)) return;
+    cloud.resume = true;
+    cloud.auto = true;
+    show(1);
+  }
   function cloudPrimary() {
     if (state.step !== 15) return;
     const phase = cloudFlow.phase;
     if (phase === 'error' && cloudFlow.error === 'personalHub') return preferSelfHosting();
+    if (phase === 'error' && cloudFlow.error === 'computerSession') return signInAgainForCloud();
     if (phase === 'signIn') { cloud.resume = true; cloud.auto = true; show(1); }
     else if (phase === 'ready') startCheckout();
     else if (phase === 'error') cloudFlow.retryCheckout && cloudFlow.error !== 'account' ? retryCloud() : checkCloudAccount();
@@ -2989,6 +2999,7 @@
         offline: ['You’re offline.', 'Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.'],
         openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open your web browser. Try again, or choose another option.'],
         account: ['This account needs attention first.', 'Crescent Browser can’t use Crescent Cloud with this account as it is. Choose another option, or go back to the account step.'],
+        computerSession: ['Sign in another way for Crescent Cloud.', 'This sign-in can’t set up Crescent Cloud, so checkout wasn’t opened. Sign out, then sign in with Apple, Google or Microsoft. Email and password can’t set up Cloud yet.'],
         personalHub: ['You already have a Personal Hub.', 'Moving a Personal Hub to Crescent Cloud comes in a later update, so there is nothing to pay. You can keep using your Personal Hub, free.'],
       }[cloudFlow.error] || ['Something went wrong.', 'Try again, or choose another option.'],
     }[phase];
@@ -3018,7 +3029,7 @@
     const primary = $('cloud-primary');
     const label = {
       signIn: 'Sign in or create an account', ready: open ? 'Continue to payment' : 'Coming soon',
-      error: personal ? 'Keep my Personal Hub' : 'Try again',
+      error: personal ? 'Keep my Personal Hub' : cloudFlow.error === 'computerSession' ? 'Sign out' : 'Try again',
     }[phase];
     primary.hidden = !label;
     primary.textContent = label || '';

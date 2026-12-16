@@ -164,3 +164,13 @@ test('a Cloud Mac saves its Recovery Kit on the checklist, and a second Mac show
   // The kit itself never reaches the page: native saves or copies it.
   assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));
 });
+
+test('nobody pays from a sign-in that could not set up the vault', () => {
+  const ui = read('chromium/crescent/onboarding_ui.cc');
+  const open = ui.slice(ui.indexOf('void OpenCloudCheckout'), ui.indexOf('void AccountSetup'));
+  // The checkout page is opened only inside the answer of the session check, and only when it refuses nothing.
+  assert.ok(open.indexOf('CheckComputerSession') > 0 && open.indexOf('CheckComputerSession') < open.indexOf('OpenExternal'));
+  assert.equal(open.split('OpenExternal').length, 2);
+  assert.match(js, /signInAgainForCloud/);
+  assert.match(js, /so checkout wasn’t opened\. Sign out/);
+});

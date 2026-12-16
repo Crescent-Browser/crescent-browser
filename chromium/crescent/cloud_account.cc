@@ -842,6 +842,7 @@ void CloudAccount::Forget() {
   // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
   hosted_loader_.reset();
   entitlement_loader_.reset();
+  probe_loader_.reset();
   personal_hub_ = false;
   hosted_sync_ = hosted_flow_ = false;
   hosted_kit_.clear();
@@ -1259,6 +1260,26 @@ GURL CloudAccount::HostedCheckoutPage(std::string_view plan, std::string_view in
     return GURL();
   }
   return origin_.Resolve(*path);
+}
+
+void CloudAccount::CheckComputerSession(base::OnceCallback<void(std::string)> done) {
+  if (!session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || probe_loader_) {
+    std::move(done).Run("failed");
+    return;
+  }
+  auto* local = g_browser_process->local_state();
+  if (local->GetString(kHubInstallationPref).empty())
+    local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  // A relationship nobody has: the service's UPDATE matches no row whoever asks, and it looks at the kind of session first.
+  base::DictValue body;
+  body.Set("action", "ready");
+  body.Set("relationship", base::Uuid::GenerateRandomV4().AsLowercaseString());
+  SendTo(origin_.Resolve("/api/hub-setup"), "POST", base::WriteJson(body), true, &probe_loader_,
+         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token, base::OnceCallback<void(std::string)> done,
+                           int status, std::string response) {
+           const bool current = self && self->session_ && self->session_->token == token;
+           std::move(done).Run(current ? std::string(ComputerSessionAnswer(status, ErrorCode(response))) : "failed");
+         }, weak_.GetWeakPtr(), session_->token, std::move(done)));
 }
 
 void CloudAccount::HostedEntitlement(EntitlementReply done) {

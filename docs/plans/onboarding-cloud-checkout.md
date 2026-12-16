@@ -18,7 +18,10 @@ Built:
   session. Device and storage limits are `packages/cloud/plans.mjs`'s. A failure is `{error: 'offline' | 'failed'}`. No event is
   pushed; the page polls.
 - `openCloudCheckout` checks the plan and interval against fixed lists and opens `<accounts origin>/?subscribe=<plan>&interval=<interval>`
-  in the default browser (which may be Crescent itself). The app never calls the checkout endpoint.
+  in the default browser (which may be Crescent itself). The app never calls the checkout endpoint. **First** it asks whether this
+  sign-in could set up the vault at all (`hub-setup` "ready" for a Hub that does not exist: only a computer's own session gets as far
+  as `not_owner`). An email-and-password sign-in cannot, so it is answered `{error: 'computerSession'}`, no page opens, and Welcome
+  offers to sign out.
 - The Cloud choice is its own setup state: the Profile pref `crescent.cloud_hosted` holds the account id that chose it, written
   before anything else, so a relaunch or a reopened Welcome goes on with it. `MayImportHere` allows import for that account.
   `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit` and `saveKit`, and answers `cloudKit`, `cloudReady`,
@@ -195,7 +198,7 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 | `getState` (existing) | none | adds `cloudCheckoutAvailable`, `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable`, all bool |
 | `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
-| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed'}` |
+| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed' \| 'computerSession'}` |
 | `localNetworkStatus` | none | `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time, which is why the page sends it only from the person's own press. |
 | `openLocalNetworkSettings` | none | nothing; opens System Settings, Privacy & Security, Local Network |
 | `setDefaultBrowser` | none, or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs |

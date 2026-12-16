@@ -932,6 +932,14 @@ void HostedCrescentCloud() {
   const auto cloud_plan = HostedEntitlementAnswer("entitled", "cloud", "active", false);
   CHECK(cloud_plan.FindInt("devices") == 2 && cloud_plan.FindDouble("storageBytes") == 1e9);
 
+  CHECK(ComputerSessionAnswer(409, "not_owner").empty());
+  CHECK(ComputerSessionAnswer(403, "computer_session_required") == "computerSession");
+  CHECK(ComputerSessionAnswer(403, "installation_required") == "computerSession");
+  CHECK(ComputerSessionAnswer(0, "") == "offline");
+  CHECK(ComputerSessionAnswer(200, "") == "failed");  // an answer the service cannot give: nobody is sent to pay
+  CHECK(ComputerSessionAnswer(409, "reservation_changed") == "failed");
+  CHECK(ComputerSessionAnswer(401, "unauthorized") == "failed");
+
   CHECK(HostedProblemText("subscription_required") == HostedProblemText("ENTITLEMENT_INACTIVE"));
   CHECK(HostedProblemText("computer_session_required").find("Sign out") != std::string_view::npos);
   CHECK(HostedProblemText("DEVICE_LIMIT") != HostedProblemText("STORAGE_FULL"));
