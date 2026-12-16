@@ -82,13 +82,18 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.match(refresh, /ReplaceCard\(index,/, 'a changed header makes the card again');
   assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),open_\)/, 'the others take their rows through the list');
   assert.match(refresh, /ReadOutlineFacts\(row\)/);
-  assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) continue;/, 'a card whose inputs are as they were is not built again');
+  assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
   assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
   assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
   assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);
   // The accessibility tree: every shown row is a virtual child in the rows' order; row views are in it only while they have the keyboard.
   assert.match(list, /class SidebarRowAX : public views::AXVirtualView/);
-  assert.match(list, /ax\.RemoveAllVirtualChildViews\(\);/);
+  assert.match(list, /ax\.AddVirtualChildViewAt\(std::move\(made\), at\)/, 'nodes are put in at their place');
+  assert.match(list, /ax\.RemoveVirtualChildView\(gone\)/, 'and only those that are not wanted any more are taken out');
+  assert.doesNotMatch(list, /RemoveAllVirtualChildViews/, 'the node that assistive technology is on is not replaced by a rebuild');
+  for (const action of ['kDoDefault', 'kFocus', 'kScrollToMakeVisible']) assert.match(list, new RegExp(`AddAction\\(ax::mojom::Action::${action}\\)`), `a node says it takes ${action} (or its actions never reach it)`);
+  assert.match(list, /SetActiveDescendant\(\*target\)/, 'the row or button that has the keyboard is named to assistive technology');
+  assert.match(list, /PressPinRowButton\(rows_\[found->second\]\.tab\.get\(\), event, announced\)/, 'a press by assistive technology is of the button it was told of');
   assert.match(list, /GetViewAccessibility\(\)\.SetIsIgnored\(true\);\n  if \(!folder_\)/, 'a row view is not in the tree');
 });
 
