@@ -362,7 +362,7 @@ Same harness and mini as section 9; *large*, three runs each, medians of the run
 | Spaces page: background rename, main thread busy until | 31 | 17 | ≤ 5 — **missed** |
 | Spaces page: open, handled | 112 | 78 | ≤ 250 — met |
 | Spaces page: open, first frame | 362 | 362 | |
-| Sidebar: loaded pin / Space switch / folder toggle / far-folder rename | 62 / 310 / 67 / 56 | 63 / 380 / 67 / 56 | 2b-2 (unchanged within noise) |
+| Sidebar: loaded pin / Space switch / folder toggle / far-folder rename | 62 / 310 / 67 / 56 | 63 / 380 / 67 / 56 | 2b-2; this PR does not touch them (the Space switch ran slower in all three "after" runs, 369–420 against 263–391 ms, with the mini loaded; nothing in this PR runs on a Space switch) |
 
 What changed: a refresh of the page builds only the cards whose inputs differ (`SpacesPage::InputsStamp`: that Space's folder records, the registry, the window the card acts through, and an epoch of the tabs, bumped by tab-strip changes that touch the pinned tabs and by every refresh asked for from outside). A rename in one Space builds one card (`Crescent.Library.CardRows` 15 ms → 3.7 ms in the trace). What is left of the rename is the sidebar's own folder-panel rebuild (3 ms), the one card's walk (3.7 ms) and layout.
 
