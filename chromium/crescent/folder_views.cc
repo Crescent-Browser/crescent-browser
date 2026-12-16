@@ -817,6 +817,26 @@ tabs::TabInterface* PageARowOpens(TabStripModel* model, tabs::TabInterface* pres
       model->IsTabInForeground(model->GetIndexOfTab(pressed)) ? model->active_index() : -1,
       split_tabs::GetIndexOfLastActiveTab(model, *split)));
 }
+// The Space each tab's tag names, resolved against the registry once per tag for one pass over the tabs (SpaceForTab validates and
+// searches the registry each time it is asked: with hundreds of pins that was most of what a pass cost).
+class SpaceTags {
+ public:
+  explicit SpaceTags(BrowserWindowInterface* browser)
+      : use_(CanUseSpaces(browser)),
+        registry_(use_ ? &browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref) : nullptr) {}
+  const std::string& Of(tabs::TabInterface* tab) {
+    if (!use_) return none_;
+    const std::string tag = TabSpace(tab->GetContents());
+    auto it = resolved_.find(tag);
+    if (it == resolved_.end()) it = resolved_.emplace(tag, ResolveSpaceID(*registry_, tag)).first;
+    return it->second;
+  }
+ private:
+  const bool use_;
+  raw_ptr<const base::DictValue> registry_;
+  std::map<std::string, std::string> resolved_;
+  const std::string none_;
+};
 class FolderPinButton;
 // The sidebar's rows of single pins in folders, by tab: a change to one tab (its title, being in front, being
 // selected, loading or unloading) is told to its row, which brings itself up to date, rather than the folder's
@@ -2142,9 +2162,10 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     const auto active_space = ActiveSpace(browser);
     const auto children = IndexSidebarFolderChildren(data, active_space);
     FolderPins pins;
+    SpaceTags tags(browser);
     for (auto* tab : *browser->GetTabStripModel())
       // Favorites never list in a folder, even if an older build left one there.
-      if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && SpaceForTab(browser, tab) == active_space &&
+      if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && tags.Of(tab) == active_space &&
           !IsTabAsleep(tab))
         pins[TabFolder(tab->GetContents())].push_back(tab);
     const auto kept_tabs = UpdateKeptTabs(browser, children, pins);
@@ -2157,6 +2178,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     // a pin in another folder leaves the rest of the sidebar as it is.
     block_order_.clear();
     std::set<std::string> live;
+    // Whether anything the list is made of changed: the views above this panel lay out again only then.
+    bool changed = false;
     if (const auto top = children.find(""); top != children.end()) {
       for (const auto* record : top->second) {
         const auto& id = *record->FindString("id");
@@ -2166,6 +2189,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         block.placement = ReadOutlinePlacement(*record);
         views::View* view = block.view.view();
         if (!view) {
+          changed = true;
           auto fresh = std::make_unique<SidebarFolderSection>();
           // The same side margins the panel gives its title row.
           fresh->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
@@ -2182,6 +2206,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
                                                                  band, IsHeld(view));
         if (!build) {
           if (block.built) {
+            changed = true;
             const int height = view->height();
             view->RemoveAllChildViews();
             view->SetPreferredSize(gfx::Size(0, height));
@@ -2192,6 +2217,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         }
         auto key = BlockKey(browser, children, pins, kept_tabs, *record);
         if (block.built && block.key == key) continue;
+        changed = true;
         view->RemoveAllChildViews();
         view->SetPreferredSize(std::nullopt);
         AppendFolder(view, browser, children, pins, kept_tabs, *record, 0);
@@ -2200,14 +2226,20 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         block.key = std::move(key);
       }
     }
-    RemoveBlocks(live);
+    changed |= RemoveBlocks(live);
     // Keyboard and accessibility order: the folders right after the panel.
     size_t index = *parent()->GetIndexOf(this) + 1;
     for (const auto& id : block_order_)
-      if (auto* view = blocks_[id].view.view()) parent()->ReorderChildView(view, index++);
+      if (auto* view = blocks_[id].view.view()) {
+        if (parent()->GetIndexOf(view) != index) {
+          parent()->ReorderChildView(view, index);
+          changed = true;
+        }
+        ++index;
+      }
     RefreshRows();
-    UpdateSnoozed(browser);
-    UpdateImportedPages(browser);
+    changed |= UpdateSnoozed(browser);
+    changed |= UpdateImportedPages(browser);
     if (!hovered_folder.empty() && !hovered_title.view())
       for (auto* title : Titles())
         if (title->folder_id() == hovered_folder) { title->ResumeHover(*hover_deadline); break; }
@@ -2223,7 +2255,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       const auto* record = FindSidebarFolder(data, focused_folder);
       focused_folder = record ? *record->FindString("parent_id") : "";
     }
-    parent()->InvalidateLayout();
+    if (changed) parent()->InvalidateLayout();
   }
   // During a row drag: the placeholders the drag has scrolled into view get
   // their rows, so the drop can land in them. Nothing built is torn down or
@@ -2249,8 +2281,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     const auto top = children.find("");
     if (top == children.end()) return;
     FolderPins pins;
+    SpaceTags tags(browser);
     for (auto* tab : *browser->GetTabStripModel())
-      if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && SpaceForTab(browser, tab) == active_space &&
+      if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && tags.Of(tab) == active_space &&
           !IsTabAsleep(tab))
         pins[TabFolder(tab->GetContents())].push_back(tab);
     const auto kept_tabs = UpdateKeptTabs(browser, children, pins);
@@ -2385,16 +2418,21 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // views::ViewObserver: a folder moved or resized (the section was laid out).
   void OnViewBoundsChanged(views::View*) override { ScheduleBand(); }
   void OnViewIsDeleting(views::View* view) override { block_observations_.RemoveObservation(view); }
-  void RemoveBlocks(const std::set<std::string>& keep) {
+  // Whether it removed one.
+  bool RemoveBlocks(const std::set<std::string>& keep) {
+    bool removed = false;
     for (auto it = blocks_.begin(); it != blocks_.end();) {
       if (keep.contains(it->first)) { ++it; continue; }
       if (auto* view = it->second.view.view(); view && view->parent()) view->parent()->RemoveChildViewT(view);
       it = blocks_.erase(it);
+      removed = true;
     }
+    return removed;
   }
   // The Snoozed section: the Space's sleeping pins, soonest first, each with its
   // folder underneath and the time it has left.
-  void UpdateSnoozed(BrowserWindowInterface* browser) {
+  // Whether the section changed.
+  bool UpdateSnoozed(BrowserWindowInterface* browser) {
   TRACE_EVENT0("views", "Crescent.FolderPanel.UpdateSnoozed");
     views::View* block = snoozed_.view();
     if (!block) {
@@ -2410,8 +2448,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     const int64_t now = NowMs();
     std::vector<SnoozedTab> order;
     std::map<std::string, tabs::TabInterface*> by_id;
+    SpaceTags tags(browser);
     for (auto* tab : *browser->GetTabStripModel()) {
-      if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || SpaceForTab(browser, tab) != active_space || !IsTabAsleep(tab))
+      if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || tags.Of(tab) != active_space || !IsTabAsleep(tab))
         continue;
       const std::string id = TabArchiveIdentity(tab->GetContents());
       by_id[id] = tab;
@@ -2435,7 +2474,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     }
     // The panel, when it is open, lists the same pins (and those of the other Spaces).
     RefreshAllSnoozed(browser);
-    if (signature == snoozed_signature_) return;
+    if (signature == snoozed_signature_) return false;
     snoozed_signature_ = std::move(signature);
     // The countdown replaces these views. Keep the keyboard on the same pin
     // (and on its wake button if Tab had taken it there).
@@ -2455,7 +2494,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     block->RemoveAllChildViews();
     if (!usable) {
       block->SetVisible(false);
-      return;
+      return true;
     }
     // The header folds the section; the alarm at its right opens All Snoozed (crescent/all_snoozed_policy.h), the Library's list of every pin
     // asleep, in every Space.
@@ -2501,15 +2540,19 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     }
     Grayscale(block);
     block->SetVisible(true);
+    return true;
   }
   void ToggleSnoozedSection() {
     snoozed_collapsed_ = !snoozed_collapsed_;
     Schedule();
   }
-  void UpdateImportedPages(BrowserWindowInterface* browser) {
+  // Whether the section changed.
+  bool UpdateImportedPages(BrowserWindowInterface* browser) {
   TRACE_EVENT0("views", "Crescent.FolderPanel.UpdateImportedPages");
     views::View* block = imported_.view();
+    bool changed = false;
     if (!block) {
+      changed = true;
       auto fresh = std::make_unique<views::View>();
       fresh->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
           gfx::Insets::VH(0, 8), SidebarRowGap()));
@@ -2518,12 +2561,16 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     }
     // Kept across rebuilds: the gap follows Settings > Appearance > Tab spacing.
     if (auto* layout = static_cast<views::BoxLayout*>(block->GetLayoutManager())) layout->set_between_child_spacing(SidebarRowGap());
+    // A Profile with no imported pages (an empty section stays empty) changes nothing.
+    changed |= !block->children().empty();
     block->RemoveAllChildViews();
     AppendImportedPages(block, browser,
         base::BindRepeating(&CrescentFolderPanel::MenuOpened, weak_.GetWeakPtr()),
         base::BindRepeating(&CrescentFolderPanel::MenuClosed, weak_.GetWeakPtr()));
     Grayscale(block);
+    changed |= !block->children().empty();
     block->SetVisible(!block->children().empty());
+    return changed;
   }
   // The folders' disclosure rows, in every block.
   std::vector<FolderPreviewTitle*> Titles() {
