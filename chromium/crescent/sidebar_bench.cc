@@ -147,7 +147,7 @@ class SidebarBench {
   void Prepare() {
     if (!window_ || !Widget()) return;
     // Seeding and the renames write Spaces and folders that a signed-in Profile would sync: never in one.
-    if (std::ranges::contains(CloudAccount::SignedInPaths(), window_->GetProfile()->GetPath())) {
+    if (std::ranges::contains(cloud::CloudAccount::SignedInPaths(), window_->GetProfile()->GetPath())) {
       LOG(ERROR) << "--crescent-sidebar-bench: this Profile is signed in to an account; use a fresh Profile. Not running.";
       return;
     }
