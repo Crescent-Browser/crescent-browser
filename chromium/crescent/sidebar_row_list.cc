@@ -924,9 +924,9 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
       node.button_kind = kind;
       node.button_node->button_kind = kind;
       node.button_node->Announce(kind);
-      const std::u16string name(PinRowButtonName(kind));
-      node.button_node->SetName(name);
-      node.button_node->last_name = name;
+      const std::u16string button_name(PinRowButtonName(kind));
+      node.button_node->SetName(button_name);
+      node.button_node->last_name = button_name;
     } else {
       if (SidebarRowAX* old = node.button_node.get()) {
         node.button_node = nullptr;
