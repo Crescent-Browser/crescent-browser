@@ -30,14 +30,15 @@ if args.qa_suffix and (not args.qa or not re.fullmatch(r'[a-z][a-z0-9]*', args.q
     parser.error('--qa-suffix needs --qa and a suffix of lowercase a-z0-9 starting with a letter (docs/identifiers.md rule 4)')
 if bool(args.identity) != bool(args.team_id):
     parser.error('--identity and --team-id go together')
+# Checked before the platform, so the refusal is the same on every system (and testable on Linux CI).
+if args.output.name.casefold() == 'crescent browser.app':
+    sys.exit("The name 'Crescent Browser.app' belongs to the release. Choose another file name for a test copy, for example "
+             "'Crescent Dev.app' or 'Crescent QA.app', so it never shows up as the release in the Applications or Open dialogs.")
 if sys.platform != 'darwin':
     sys.exit('This development packaging helper requires macOS.')
 source = root / '.cache/chromium/src/out/Crescent'
 app = source / 'Crescent Browser.app'
 output = args.output.expanduser().resolve()
-if output.name.casefold() == 'crescent browser.app':
-    sys.exit("The name 'Crescent Browser.app' belongs to the release. Choose another file name for a test copy, for example "
-             "'Crescent Dev.app' or 'Crescent QA.app', so it never shows up as the release in the Applications or Open dialogs.")
 if output.exists() or output.suffix != '.app':
     sys.exit('Choose a new .app output path; existing apps are never overwritten.')
 if source == output or source in output.parents:
