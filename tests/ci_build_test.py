@@ -154,7 +154,7 @@ class DataDirectory(unittest.TestCase):
         self.assertIn("data_directory = 'Crescent Dev'", packaging)
         self.assertEqual(packaging.count("shown_name = data_directory = 'Crescent QA'"), 1)
         self.assertIn("metadata['CFBundleDisplayName'] = shown_name", packaging)
-        self.assertIn("output.name == 'Crescent Browser.app'", packaging)
+        self.assertIn("output.name.casefold() == 'crescent browser.app'", packaging)
         self.assertNotIn('CI Test', packaging)
 
 

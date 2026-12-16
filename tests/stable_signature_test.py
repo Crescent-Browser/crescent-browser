@@ -202,6 +202,15 @@ class Scripts(unittest.TestCase):
                 self.assertEqual(done.returncode, 2)
                 self.assertIn('--identity and --team-id go together', done.stderr)
 
+    def test_the_packager_refuses_the_releases_file_name(self):
+        for name in ('Crescent Browser.app', 'crescent browser.APP'):
+            with self.subTest(name):
+                done = subprocess.run([sys.executable, str(ROOT / 'tools/package-macos-dev.py'), '--output',
+                                       '/nonexistent/' + name], capture_output=True, text=True)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('belongs to the release', done.stderr)
+                self.assertIn('Crescent Dev.app', done.stderr)
+
     def test_the_qa_installer_refuses_adhoc_unless_allowed(self):
         text = (ROOT / 'tools/install-qa-app.py').read_text()
         self.assertIn("if not args.allow_adhoc:", text)

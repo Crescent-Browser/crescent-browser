@@ -43,7 +43,7 @@ class Retire(unittest.TestCase):
             (path / 'Contents/MacOS/Crescent Browser').chmod(0o755)
         return path
 
-    def install(self, *extra, dump='', during=None):
+    def install(self, *extra, dump='', during=None, ps=''):
         self.lsregister, self.commands = [], []
 
         def fake(command, *args, **kwargs):
@@ -62,7 +62,9 @@ class Retire(unittest.TestCase):
                 out = dump if command[1] == '-dump' else ''
                 if command[1] == '-dump' and during:
                     during()  # what happens on disk after the install and before the older copies are looked at
-            elif not (command[:2] == ['codesign', '--verify'] or command[0] == 'ps'):
+            elif command[0] == 'ps':
+                out = ps
+            elif command[:2] != ['codesign', '--verify']:
                 raise AssertionError(f'unexpected command {command}')
             return subprocess.CompletedProcess(command, 0, out, err)
 
@@ -231,7 +233,7 @@ class Retire(unittest.TestCase):
                 with mock.patch.object(os.path, 'samefile', same_file):
                     self.install('--retire')
                 # --retire moves nothing but, on a case-insensitive volume, the install folder's own old copy (migrated)
-                self.assertLessEqual(self.retired(), ['Crescent QA/Crescent Browser.app'])
+                self.assertIn(self.retired(), ([], ['Crescent QA/Crescent Browser.app']))
                 installed = [path for path in self.apps.iterdir() if path.name.casefold() == 'crescent qa']
                 self.assertTrue(installed and all((path / 'Crescent QA.app/Contents/Info.plist').is_file() for path in installed))
 
@@ -314,6 +316,76 @@ class Retire(unittest.TestCase):
         self.assertIn('not a Crescent QA app', self.refused())
         self.assertTrue(old.is_dir())
         self.assertFalse((self.home / '.Trash').exists())
+
+    def test_a_helper_inside_another_copy_is_not_a_copy_and_is_never_unregistered(self):
+        # A release copy elsewhere (a mounted DMG) has helper apps with their own bundle IDs, and their paths end in `.app` too.
+        release = '/Volumes/Crescent/Crescent Browser.app'
+        helper = release + '/Contents/Frameworks/Crescent Framework.framework/Helpers/Crescent Browser Helper.app'
+        dump = ('-' * 80 + '\n').join([
+            f'path:   {helper} (0x1)\nidentifier:   com.crescentbrowser.macos.helper\n',
+            f'path:   {release}/Contents/Frameworks/Crescent Helper.app (0x1)\nidentifier:   com.crescentbrowser.macos.dev.helper\n',
+            f'path:   {self.apps}/Crescent Stale/Crescent Dev.app (0x1)\nidentifier:   com.crescentbrowser.macos.dev\n'])
+        self.install(dump=dump)
+        unregistered = [command[1] for command in self.lsregister if command[0] == '-u']
+        self.assertEqual(unregistered, [f'{self.apps}/Crescent Stale/Crescent Dev.app'])
+
+    def test_a_swap_of_the_old_copy_between_the_check_and_the_move_puts_it_back(self):
+        old = self.app(self.apps / 'Crescent QA/Crescent Browser.app', QA)
+        real = shutil.move
+
+        def swapping(source, destination, *args, **kwargs):
+            if Path(source) == old:  # the occupant becomes a release app just before it is moved
+                shutil.rmtree(old)
+                self.app(old, 'com.crescentbrowser.macos')
+            return real(source, destination, *args, **kwargs)
+
+        with mock.patch.object(shutil, 'move', swapping):
+            self.install()
+        self.assertEqual(plistlib.loads((old / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier'],
+                         'com.crescentbrowser.macos')
+        self.assertEqual(self.trashed(), [])
+        self.assertTrue((self.apps / 'Crescent QA/Crescent QA.app/Contents/Info.plist').is_file())
+        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent QA.app')])
+
+    def test_a_failed_migration_is_reported_and_the_new_copy_is_still_registered_and_receipted(self):
+        old = self.app(self.apps / 'Crescent QA/Crescent Browser.app', QA)
+        real = shutil.move
+
+        def failing(source, destination, *args, **kwargs):
+            if Path(source) == old:
+                raise PermissionError('the Trash is not writable')
+            return real(source, destination, *args, **kwargs)
+
+        with mock.patch.object(shutil, 'move', failing), mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+            self.install()
+        self.assertIn('could not be moved to the Trash', err.getvalue())
+        self.assertTrue(old.is_dir())
+        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent QA.app')])
+        receipt = __import__('json').loads((self.tree / 'build/qa-install.json').read_text())
+        self.assertIsNone(receipt['migratedOldCopy'])
+
+    def test_migration_and_retire_work_together(self):
+        self.app(self.apps / 'Crescent QA/Crescent Browser.app', QA)
+        self.app(self.apps / 'Crescent QA old/Crescent Browser.app', QA)
+        self.install('--retire')
+        self.assertEqual(self.retired(), ['Crescent QA old/Crescent Browser.app', 'Crescent QA/Crescent Browser.app'])
+        self.assertEqual(sorted(path.name for path in (self.apps / 'Crescent QA').iterdir()), ['Crescent QA.app'])
+        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent QA.app')])
+
+    def test_only_test_copies_block_an_install_never_the_release(self):
+        home = str(self.apps)
+        release_ps = ('11 /Applications/Crescent Browser.app/Contents/MacOS/Crescent Browser\n'
+                      f'12 {home}/Crescent Browser.app/Contents/MacOS/Crescent Browser\n'
+                      '13 /Volumes/Crescent/Crescent Browser.app/Contents/MacOS/Crescent Browser\n'
+                      f'14 {home}/Crescent QA/Crescent Browser.app/Contents/Frameworks/Helper')
+        self.install(ps=release_ps)  # none of these is a test copy: the install goes ahead
+        for name in ('Crescent QA/Crescent QA.app', 'Crescent QA/Crescent Browser.app', 'Crescent QA 0612/Crescent QA 0612.app',
+                     'Crescent Dev/Crescent Dev.app'):
+            with self.subTest(name):
+                with self.assertRaises(SystemExit) as raised:
+                    self.install(ps=f'21 {home}/{name}/Contents/MacOS/Crescent Browser\n')
+                self.assertIn('Quit running Crescent copies first', str(raised.exception))
+                self.assertIn(name, str(raised.exception))
 
 
 if __name__ == '__main__':

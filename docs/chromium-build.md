@@ -138,6 +138,24 @@ path as well as the identifier. Current native QA used an identical signed copy
 in a task-owned folder under `~/Applications`: Downloads launches encountered
 macOS access/helper failures. No macOS privacy or sandbox settings were changed.
 
+### Moving to the Crescent Dev data folder
+
+Raw development builds used to keep their data in `~/Library/Application Support/Crescent`, the release's folder. Patch 0002
+now sets `Crescent Dev`. Two things to do once on a Mac that built with the old patch:
+
+- **The Chromium tree.** A tree patched with the old 0002 has `<string>Crescent</string>` under `CrProductDirName` in
+  `chrome/app/app-Info.plist`, so the new 0002 does not reverse or apply there. Either undo the stack with the patch files it
+  was applied with (the old commit's copies), then apply the new stack; or change that one line by hand before using the new
+  patches (run from the tree's `src` folder):
+
+  ```
+  sed -i '' '/<key>CrProductDirName<\/key>/{n;s|<string>Crescent</string>|<string>Crescent Dev</string>|;}' chrome/app/app-Info.plist
+  ```
+- **The data.** Data a development build wrote into `~/Library/Application Support/Crescent` stays there. If that folder was
+  made by a development build (not by a release), quit every Crescent copy and rename it to `Crescent Dev`. Never rename a
+  folder a release has used. Hand-installed development copies named `Crescent Browser.app` need packaging again with
+  `--output '.../Crescent Dev.app'` (the `tools/two-mac-qa` scripts now look for `~/Applications/Crescent Dev/Crescent Dev.app`).
+
 `node tools/chromium-stash-qa.mjs` starts synthetic loopback pages and prepares
 a read-only tab-observer/content-script extension in the temporary directory. It
 prints the URLs, extension path and isolated Profile path; launch those through

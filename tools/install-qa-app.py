@@ -119,11 +119,26 @@ if target.parent.is_symlink():
 # path in its argv after the actual browser has quit normally.
 processes = subprocess.run(['ps', '-ww', '-axo', 'pid=,comm='],
                            capture_output=True, text=True, check=True).stdout
+
+
+def is_test_copy_executable(command):
+    """True for the executable of a copy this install could collide with: the install path, the former QA name, or any app one level
+    down in ~/Applications/Crescent*/ (`Crescent QA <date>.app`, `Crescent Dev.app`). The release (`/Applications/Crescent
+    Browser.app`, or one in ~/Applications itself) is never one: it must not block a QA install."""
+    suffix = '/Contents/MacOS/Crescent Browser'
+    if not command.endswith(suffix):
+        return False
+    app = Path(command[:-len(suffix)])
+    if app.suffix != '.app':
+        return False
+    folded = str(app).casefold()
+    if folded in (str(target).casefold(), str(legacy).casefold()):
+        return True
+    return str(app.parent.parent).casefold() == str(home_apps).casefold() and app.parent.name.casefold().startswith('crescent')
+
+
 running = '\n'.join(line.strip() for line in processes.splitlines()
-                    if len(line.split(None, 1)) == 2 and
-                    line.split(None, 1)[1].endswith(
-                        ('Crescent QA.app/Contents/MacOS/Crescent Browser',
-                         'Crescent Browser.app/Contents/MacOS/Crescent Browser')))
+                    if len(line.split(None, 1)) == 2 and is_test_copy_executable(line.split(None, 1)[1].strip()))
 if running:
     sys.exit('Quit running Crescent copies first:\n' + running)
 
@@ -261,7 +276,9 @@ def registered_copies(dump):
                 path = line.split(':', 1)[1].strip().split(' (')[0]
             elif line.startswith('identifier:') and identifier is None:
                 identifier = line.split(':', 1)[1].strip().split(' (')[0]
-        if path and identifier and path.endswith('.app') and os.path.basename(path).startswith('Crescent'):
+        # Outer bundles only: a helper inside a copy (a mounted release DMG, say) is not a copy of its own.
+        if path and identifier and path.endswith('.app') and os.path.basename(path).startswith('Crescent') \
+                and '.app/Contents/' not in path:
             found[path] = identifier
     return found
 
@@ -312,10 +329,23 @@ migrated = None
 # codesign, and what is at the install path is a QA bundle). It is looked at again right before it moves, and moves by itself.
 if legacy_note is None and os.path.lexists(legacy) and occupant_problem(target) is None \
         and occupant_problem(legacy) is None and not same_place(legacy, target):
-    (trash / target.parent.name).mkdir(parents=True, exist_ok=True)
-    shutil.move(str(legacy), str(trash / target.parent.name / legacy.name))
-    subprocess.run([LSREGISTER, '-u', str(legacy)], capture_output=True)
-    migrated = f'{target.parent.name}/{legacy.name}'
+    # Move first, then look at what was moved (it can change between the check and the move), and put it back on a doubt. The main
+    # loop above already unregistered the old path when Launch Services knew it. A failure is reported; the new copy is registered
+    # and the receipt written regardless.
+    moved_to = trash / target.parent.name / legacy.name
+    try:
+        moved_to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(legacy), str(moved_to))
+        moved_problem = occupant_problem(moved_to)
+        if moved_problem:
+            shutil.move(str(moved_to), str(legacy))
+            print(f'note: what was at {legacy} changed and is {moved_problem}, not a Crescent QA app; it was put back.',
+                  file=sys.stderr)
+        else:
+            migrated = f'{target.parent.name}/{legacy.name}'
+    except OSError as error:
+        print(f'note: the old QA copy at {legacy} could not be moved to the Trash ({error}); it stays where it is or at '
+              f'{moved_to}.', file=sys.stderr)
 
 retired = []
 if args.retire:

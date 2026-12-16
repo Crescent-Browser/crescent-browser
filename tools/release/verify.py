@@ -236,6 +236,18 @@ def check_disk_image(path, runner=None):
     runner('spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose=2', str(path))
 
 
+# What a release's Info.plist says about its names and data folder (checked against a real release app: BRANDING gives
+# PRODUCT_SHORTNAME=Crescent and PRODUCT_FULLNAME=Crescent Browser). A development or QA copy has other values, so
+# it can never be taken for the release, nor share its data folder.
+PRODUCTION_NAMES = {'CrProductDirName': 'Crescent', 'CFBundleName': 'Crescent', 'CFBundleDisplayName': 'Crescent Browser'}
+
+
+def production_name_problems(info):
+    """Each of the release's name/data-folder keys that this Info.plist does not have as the release does."""
+    return [f'{key} is {info.get(key)!r}, not {wanted!r}' for key, wanted in PRODUCTION_NAMES.items()
+            if info.get(key) != wanted]
+
+
 def verify_platform(directory, data, platform):
     for target, item in data['targets'].items():
         if CONTRACT['targets'][target]['os'] != platform:
@@ -257,6 +269,9 @@ def verify_platform(directory, data, platform):
                     info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
                     if info.get('CFBundleIdentifier') != 'com.crescentbrowser.macos':
                         raise ValueError('Production bundle identity required; dev/QA app rejected.')
+                    problems = production_name_problems(info)
+                    if problems:
+                        raise ValueError('The app does not carry the release names: ' + '; '.join(problems))
                     if info.get('CFBundleShortVersionString') != tags.new_bare_version(data['tag']):
                         raise ValueError('App version differs from release tag.')
                     run('codesign', '--verify', '--deep', '--strict', str(app))

@@ -28,7 +28,7 @@ and the release is then started again (neither has run on a runner).
 
 `--release` builds the production identity (com.crescentbrowser.macos, docs/identifiers.md) instead of the development one
 the patches set, and `product --version` writes the release version into the app. A macOS build without `--release` also
-keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one of releases and local builds. Everything
+keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one that only releases use. Everything
 except `args` and `check-identity` changes the machine (deletes preinstalled software, writes .cache), so it refuses to run
 outside GitHub Actions.
 """

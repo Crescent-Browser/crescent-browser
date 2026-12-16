@@ -35,7 +35,7 @@ if sys.platform != 'darwin':
 source = root / '.cache/chromium/src/out/Crescent'
 app = source / 'Crescent Browser.app'
 output = args.output.expanduser().resolve()
-if output.name == 'Crescent Browser.app':
+if output.name.casefold() == 'crescent browser.app':
     sys.exit("The name 'Crescent Browser.app' belongs to the release. Choose another file name for a test copy, for example "
              "'Crescent Dev.app' or 'Crescent QA.app', so it never shows up as the release in the Applications or Open dialogs.")
 if output.exists() or output.suffix != '.app':
