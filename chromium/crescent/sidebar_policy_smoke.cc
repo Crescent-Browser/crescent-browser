@@ -6177,8 +6177,8 @@ void SidebarRefreshPolicy() {
   CHECK(!TabChangeLooksAtFolders(true, false, /*in_folder=*/false, true));
   CHECK(!TabChangeLooksAtFolders(true, false, true, /*folder_shut_or_ruled=*/false));
   CHECK(TabChangeLooksAtFolders(true, false, true, true));
-  // A click on a pin of a folder, or leaving one: the folders look again (a shut folder keeps the tab in front in view); between
-  // Today tabs, or Today and a loose pin, they do not.
+  // A click on a pin in a shut folder, or leaving one: the folders look again (a shut folder keeps the tab in front in view); between
+  // Today tabs, pins of open folders, or Today and a loose pin, they do not.
   CHECK(!SelectionLooksAtFolders(false, false));
   CHECK(SelectionLooksAtFolders(true, false));
   CHECK(SelectionLooksAtFolders(false, true));

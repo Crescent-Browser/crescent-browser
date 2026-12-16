@@ -1939,14 +1939,29 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   void RefreshRows() {
     for (const auto& [handle, row] : rows_.rows()) row->UpdateState();
   }
+  // Whether `folder`, or one above it, is shut (what a shut folder keeps in view follows the pages in front), or sorted by a rule when
+  // `with_rule` (the order follows what the rows say).
+  bool FolderChainLooksAtPages(const std::string& folder, bool with_rule) const {
+    if (folder.empty() || !window_) return false;
+    const auto& data = window_->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref);
+    std::string at = folder;
+    for (size_t depth = 0; !at.empty() && depth <= kMaxSidebarFolderDepth; ++depth) {
+      const auto* record = FindSidebarFolder(data, at);
+      if (!record) return false;
+      if (IsSidebarFolderCollapsed(*record) || (with_rule && ReadFolderSort(*record) != FolderSort::kManual)) return true;
+      at = *record->FindString("parent_id");
+    }
+    return false;
+  }
   void SelectionChanged(const TabStripSelectionChange& selection) {
     RefreshRows();
-    // A pin of a folder coming to the front or leaving it may change what a shut folder keeps in view (UpdateKeptTabs).
-    auto in_folder = [](content::WebContents* contents) {
+    // A pin coming to the front or leaving it changes what a shut folder above it keeps in view (UpdateKeptTabs); in open folders
+    // nothing but the rows' own marks changes.
+    auto in_shut_folder = [this](content::WebContents* contents) {
       auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
-      return tab && tab->IsPinned() && !TabFolder(contents).empty();
+      return tab && tab->IsPinned() && FolderChainLooksAtPages(TabFolder(contents), /*with_rule=*/false);
     };
-    if (SelectionLooksAtFolders(in_folder(selection.old_contents.get()), in_folder(selection.new_contents.get()))) Schedule();
+    if (SelectionLooksAtFolders(in_shut_folder(selection.old_contents.get()), in_shut_folder(selection.new_contents.get()))) Schedule();
   }
   // A tab's title, address, icon or load state changed. A Today tab has no row here; a pin's row takes the change in
   // place, and the folders are looked at again only where the change can move or show rows: inside a shut folder
@@ -1955,17 +1970,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     if (!tab || !tab->IsPinned() || IsFavorite(tab->GetContents())) return;
     if (auto* row = rows_.Find(tab->GetHandle().raw_value())) row->UpdateState();
     const std::string folder = TabFolder(tab->GetContents());
-    if (folder.empty() || !window_) return;
-    const auto& data = window_->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref);
-    bool shut_or_ruled = false;
-    std::string at = folder;
-    for (size_t depth = 0; !shut_or_ruled && !at.empty() && depth <= kMaxSidebarFolderDepth; ++depth) {
-      const auto* record = FindSidebarFolder(data, at);
-      if (!record) break;
-      shut_or_ruled = IsSidebarFolderCollapsed(*record) || ReadFolderSort(*record) != FolderSort::kManual;
-      at = *record->FindString("parent_id");
-    }
-    if (TabChangeLooksAtFolders(/*pinned=*/true, /*favorite=*/false, /*in_folder=*/true, shut_or_ruled)) Schedule();
+    if (TabChangeLooksAtFolders(/*pinned=*/true, /*favorite=*/false, /*in_folder=*/!folder.empty(),
+                                FolderChainLooksAtPages(folder, /*with_rule=*/true)))
+      Schedule();
   }
   // What the snooze labels say now; the sidebar is built again when it changes.
   void CheckSnooze() {

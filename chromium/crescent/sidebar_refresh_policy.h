@@ -17,10 +17,11 @@ inline bool TabChangeLooksAtFolders(bool pinned, bool favorite, bool in_folder, 
   return pinned && !favorite && in_folder && folder_shut_or_ruled;
 }
 
-// The selection or the tab in front changed. Each row takes it for itself; the folders are looked at again when a pin of a
-// folder came to the front or left it (a shut folder keeps the tab in front in view).
-inline bool SelectionLooksAtFolders(bool left_pin_in_folder, bool came_pin_in_folder) {
-  return left_pin_in_folder || came_pin_in_folder;
+// The selection or the tab in front changed. Each row takes it for itself; the folders are looked at again only when a pin that is in a
+// shut folder (or below one) came to the front or left it: a shut folder keeps the tabs in front in view. In open folders nothing but the
+// rows' own marks changes.
+inline bool SelectionLooksAtFolders(bool left_pin_in_shut_folder, bool came_pin_in_shut_folder) {
+  return left_pin_in_shut_folder || came_pin_in_shut_folder;
 }
 
 // Whether a top-level folder's key holds what its pins' rows say (title, address, when they were opened): a split view's row is
