@@ -61,7 +61,7 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(views, /void SpaceCard::SetTokens\(/);
   const looks = views.slice(views.indexOf('void LooksMayHaveChanged'), views.indexOf('// A control a rebuilt page gives the keyboard back to'));
   assert.doesNotMatch(looks, /Queue\(\)/, 'a preview step does not build the page again');
-  assert.match(views, /base::HashingLRUCache<std::string,ui::ImageModel>/, 'page icons found once are kept across rebuilds, the least recently used going first');
+  assert.match(views, /base::LRUCache<std::string,ui::ImageModel>/, 'page icons found once are kept across rebuilds, the least recently used going first');
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {

@@ -2726,9 +2726,9 @@ class SpaceRowButton : public views::LabelButton {
  private:
  // The page's own icon once it has one: its favicon as the tab shows it, else the one stored for its address, else a globe.
 // Page icons found in the favicon database, kept across the page's rebuilds (a card lists every pin of its Space, a rebuild would ask the database for each again).
- static base::HashingLRUCache<std::string,ui::ImageModel>& IconCache() {
+ static base::LRUCache<std::string,ui::ImageModel>& IconCache() {
   // The most recently used 5000 (several Profiles of ~600 pins each fit in one rebuild).
-  static base::NoDestructor<base::HashingLRUCache<std::string,ui::ImageModel>> cache(5000);
+  static base::NoDestructor<base::LRUCache<std::string,ui::ImageModel>> cache(5000);
   return *cache;
  }
  void LoadPinIcon() {
