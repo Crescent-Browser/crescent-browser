@@ -11,7 +11,7 @@ Status: plan, 2026-11-26; updated 2026-11-27. Nothing here is implemented yet. S
 What already exists:
 - **The manifest spec.** A signed update-manifest format is specified in `docs/releases.md` ("Update manifest format (version 1)").
 - **Tooling and keys.** `tools/release/update_manifest.py`, the pinned public key in `release/update-signing-keys.json`, and conformance vectors in `tests/fixtures/update-manifest-vectors.json`.
-- **Not yet built:** the browser-side verifier, the download, the install and the UI.
+- **Not yet built:** the Sparkle integration. A smaller in-house updater (the verifier, the download, the install and the UI, without Sparkle or deltas) is written but not yet compiled or run: see [`in-app-updater.md`](in-app-updater.md), which also lists where it differs from this plan.
 
 ## Options considered
 

@@ -425,7 +425,7 @@ executable("pin_state_smoke") {
 # Fail-closed policy for the browser's own requests to Google (PR 7); linked
 # into the network service.
 source_set("request_policy") {
-  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h" ]
+  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h", "updater/updater_endpoints.h" ]
   public_deps = [ "//base" ]
   deps = [ "//net", "//url" ]
 }
@@ -433,6 +433,62 @@ executable("request_policy_smoke") {
   testonly = true
   sources = [ "request_policy_smoke.cc" ]
   deps = [ ":request_policy", "//base", "//url" ]
+}
+# ---- The in-app updater (docs/plans/in-app-updater.md) ----
+# The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
+# Ed25519 is the browser's BoringSSL, handed in by updater/updater_service.cc.
+portable_cpp("update_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/update/json_value.cc",
+    "native/core/update/json_value.h",
+    "native/core/update/manifest.cc",
+    "native/core/update/manifest.h",
+    "native/core/update/offer.cc",
+    "native/core/update/offer.h",
+    "native/core/update/pinned_keys.h",
+    "native/core/update/pointer.cc",
+    "native/core/update/pointer.h",
+    "native/core/update/sha256.cc",
+    "native/core/update/sha256.h",
+    "native/core/update/updater.cc",
+    "native/core/update/updater.h",
+    "native/core/update/version.cc",
+    "native/core/update/version.h",
+  ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("update_logic_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
+  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test", root_build_dir) + "\"" ]
+  deps = [ ":update_core" ]
+}
+# swap_app.sh, embedded: the browser writes it out and starts it when the person restarts to update.
+action("updater_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [ "updater/swap_app.sh" ]
+  outputs = [ "$target_gen_dir/updater_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=updater_resources" ] + rebase_path(inputs, root_build_dir)
+}
+# What other targets include: the service, its policy and the macOS half. The sources are compiled in //chrome/browser/ui/views/frame:browser_view
+# (they use the browser process), like crescent/cloud_account.cc.
+source_set("updater_public") {
+  public = [
+    "updater/updater_endpoints.h",
+    "updater/updater_install_mac.h",
+    "updater/updater_policy.h",
+    "updater/updater_prefs.h",
+    "updater/updater_row.h",
+    "updater/updater_service.h",
+  ]
+  public_deps = [ ":update_core", "//base", "//components/prefs", "//url" ]
+}
+executable("updater_smoke") {
+  testonly = true
+  sources = [ "updater/updater_smoke.cc" ]
+  deps = [ ":update_core", "//base", "//url" ]
 }
 executable("native_messaging_smoke") {
   testonly = true
@@ -1502,6 +1558,8 @@ group("sync_core_smokes") {
     ":sync_network_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
+    ":update_logic_smoke",
+    ":updater_smoke",
   ]
   if (is_mac) {
     deps += [

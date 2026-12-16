@@ -1,0 +1,99 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The updater's decisions that need no Chromium and no operating system (docs/plans/in-app-updater.md): which identity may update, what the
+// downloaded app must be, and what the tools that look at it are asked. Header-only; updater_smoke.cc tests it.
+#ifndef CRESCENT_UPDATER_UPDATER_POLICY_H_
+#define CRESCENT_UPDATER_UPDATER_POLICY_H_
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "native/core/update/updater.h"
+
+namespace crescent::updater {
+
+inline constexpr char kReleaseTeamId[] = "RKS6P2346W";
+inline constexpr char kInstallerBundleName[] = "Crescent Browser.app";
+
+// The release identity updates itself. Anything else is a test copy (its `.dev`, `.qa` and `.qa.<run>` identifiers) and, unless it was started
+// for an updater test, says "Updates are off for test copies".
+enum class Identity { kRelease, kTestCopy };
+inline Identity IdentityOf(std::string_view bundle_id) {
+  return update::IsReleaseBundleId(bundle_id) ? Identity::kRelease : Identity::kTestCopy;
+}
+
+// What the person may do with the test switches: only a test copy honors them (the release identity ignores every one).
+struct TestSwitches {
+  bool enabled = false;        // --crescent-update-test
+  std::string pointer_url;     // --crescent-update-pointer-url=...
+  std::string key_id, key_b64; // --crescent-update-test-key=ID:BASE64 (an extra active key, for a throwaway signer)
+};
+inline bool UpdatesRun(Identity identity, const TestSwitches& test) { return identity == Identity::kRelease || test.enabled; }
+inline bool HonorsTestSwitches(Identity identity, const TestSwitches& test) { return identity != Identity::kRelease && test.enabled; }
+
+inline bool IsAsciiAlnum(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+// 10 characters, letters and digits: an Apple Team ID.
+inline bool ValidTeamId(std::string_view id) { return id.size() == 10 && std::all_of(id.begin(), id.end(), IsAsciiAlnum); }
+// Reverse-DNS: lowercase letters, digits, dots and hyphens; no empty or leading-dot label.
+inline bool ValidBundleId(std::string_view id) {
+  if (id.empty() || id.size() > 128 || id.front() == '.' || id.back() == '.') return false;
+  return std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '.' || c == '-'; }) &&
+         id.find("..") == std::string_view::npos;
+}
+
+// What the app inside the installer must be.
+struct Expectation {
+  std::string bundle_id;  // the running app's own identifier: the release's "com.crescentbrowser.macos" for the release
+  std::string version;    // the manifest's version
+  std::string team_id;    // the release's Team ID; empty only for a test copy's own (ad hoc or development) signature
+};
+inline Expectation ExpectationFor(Identity identity, std::string_view running_bundle_id, std::string_view manifest_version) {
+  Expectation e;
+  e.bundle_id = identity == Identity::kRelease ? update::kReleaseBundleId : std::string(running_bundle_id);
+  e.version = std::string(manifest_version);
+  e.team_id = identity == Identity::kRelease ? kReleaseTeamId : "";
+  return e;
+}
+
+// codesign's designated-requirement text for `codesign --verify --deep --strict -R="=<this>"`: a Developer ID signature by the team, on this
+// identifier. Nothing when the expectation names no team (a test copy) or holds anything outside the character sets above.
+inline std::optional<std::string> CodesignRequirement(const Expectation& e) {
+  if (!ValidTeamId(e.team_id) || !ValidBundleId(e.bundle_id)) return std::nullopt;
+  return "=anchor apple generic and identifier \"" + e.bundle_id + "\" and certificate leaf[subject.OU] = \"" + e.team_id +
+         "\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */";
+}
+
+// What the mounted app's Info.plist says.
+struct AppFacts {
+  std::string bundle_id, version;
+};
+// Why the app inside the installer is not the one the manifest names; nothing when it is.
+inline std::optional<std::string> CheckApp(const AppFacts& app, const Expectation& e) {
+  if (app.bundle_id != e.bundle_id) return "the app inside is " + app.bundle_id + ", not " + e.bundle_id;
+  if (app.version != e.version) return "the app inside is version " + app.version + ", not " + e.version;
+  return std::nullopt;
+}
+
+// Where the update is staged: a hidden folder next to the running app, on its volume, so the swap is a rename.
+inline std::string StagingFolderName(std::string_view version) { return ".CrescentUpdate-" + std::string(version); }
+inline bool IsStagingFolderName(std::string_view name) { return name.substr(0, 16) == ".CrescentUpdate-"; }
+
+// The swap script's arguments (swap_app.sh): PID CURRENT STAGED BACKUP LOG [no-open].
+inline std::vector<std::string> SwapArguments(std::string script, int pid, std::string_view current, std::string_view staged,
+                                              std::string_view backup, std::string_view log) {
+  return {"/bin/sh", std::move(script), std::to_string(pid), std::string(current), std::string(staged), std::string(backup), std::string(log)};
+}
+
+// Whether `path` is a plausible place to update in place: an absolute path to a bundle with this name. Anything else (a translocated or
+// read-only mounted copy, a renamed copy) falls back to opening the verified installer.
+inline bool IsInstalledAppPath(std::string_view path) {
+  const std::string suffix = std::string("/") + kInstallerBundleName;
+  return path.size() > suffix.size() && path.substr(path.size() - suffix.size()) == suffix && path.front() == '/' &&
+         path.find("/AppTranslocation/") == std::string_view::npos && path.substr(0, 9) != "/Volumes/";
+}
+
+}  // namespace crescent::updater
+
+#endif  // CRESCENT_UPDATER_UPDATER_POLICY_H_
