@@ -55,6 +55,8 @@ test('pages get the helper: windows, Quick Windows and Peeks, never Incognito', 
   assert.match(engine, /profile->IsOffTheRecord\(\)\) return \{\};/);
   assert.match(engine, /SchemeIsHTTPOrHTTPS\(\)/);
   assert.match(engine, /GetContentsMimeType\(\)/, 'a PDF or other plugin document is not styled');
+  assert.match(engine, /IsViewSourceMode\(\)/, 'view-source pages get no Boost');
+  assert.match(engine, /Apply\(MainFrameIsLoaded\(\)\)/, 'scripts run for a prerendered page when it is activated');
   assert.match(engine, /ExecuteJavaScriptInIsolatedWorld\(/);
   assert.match(engine, /EligibleHost\(web_contents\(\), &frame\)/, 'one function decides which pages Boosts may act on');
   assert.match(engine, /frame->GetDocumentToken\(\) == document/, 'a script made for one document never runs in another');
@@ -73,6 +75,10 @@ test('the isolated world id is one ExecuteJavaScriptInIsolatedWorld accepts (it 
   assert.equal(new Set(names.map(id)).size, names.length, 'no two worlds share an id');
   // The patch puts it before the macOS-only and extension entries, after Actor.
   assert.match(header, /ISOLATED_WORLD_ID_ACTOR,\n \n\+  \/\/ Crescent: Boosts' stylesheets and scripts \(crescent\/boost_engine\.h\)\.\n\+  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,/);
+  // The Android Java copy of the list (LINT.IfChange) is kept in step: the new id is after Actor and the two after it move up by one.
+  assert.match(header, /\+    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 6;/);
+  assert.match(header, /\+    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 7;/);
+  assert.match(header, /\+    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 8;/);
   const engineHeader = crescent('boost_engine.h');
   assert.match(engineHeader, /kBoostWorldId = ISOLATED_WORLD_ID_CRESCENT_BOOSTS;/);
   assert.match(engineHeader, /static_assert\(kBoostWorldId <= content::ISOLATED_WORLD_ID_MAX/, 'the compiler checks the range');

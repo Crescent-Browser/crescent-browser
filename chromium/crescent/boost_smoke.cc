@@ -342,10 +342,13 @@ void Scripts() {
   EXPECT(user.find("location.hostname") < user.find("document.title"));
   const std::string zap = ZapStartScript("example.com");
   EXPECT(Has(zap, "location.hostname!==host") && Has(zap, "'Escape'") && Has(zap, "nth-of-type") && Has(zap, "LIMIT=512") && Has(zap, "(\"example.com\")"));
-  EXPECT(Has(ZapPollScript("example.com"), "queue.splice(0,64)") && Has(ZapStopScript("example.com"), "z.stop()"));
+  EXPECT(Has(ZapPollScript("example.com"), "queue.splice(0,64)") && Has(ZapStopScript("example.com"), "z.stop(true)"));
   // Poll and stop do nothing on another host, like every other script; the picker takes only events the person made, and its queue is bounded.
   EXPECT(Has(ZapPollScript("example.com"), "location.hostname!==host") && Has(ZapStopScript("example.com"), "location.hostname!==host"));
   EXPECT(Has(ZapPollScript("example.com"), "(\"example.com\")") && Has(ZapStopScript("example.com"), "(\"example.com\")"));
+  // The picker's preview rules go with a stop that asks for it, the page leaving and a new session; the remove script clears them too.
+  EXPECT(Has(zap, "function stop(clear)") && Has(zap, "pagehide:function(){stop(true);}") && Has(zap, "g.__crescentZap.stop(true)") && Has(zap, "z.sheet=null"));
+  EXPECT(Has(remove, "z.sheet.replaceSync('')"));
   EXPECT(Has(zap, "e.isTrusted!==true") && Has(zap, "QUEUE=64") && Has(zap, "z.queue.length<QUEUE"));
   EXPECT(kMaxPickQueue == 64);
 }

@@ -75,7 +75,7 @@ using Window = base::WeakPtr<BrowserWindowInterface>;
 
 constexpr int kInner = 180;           // the panel is 200 wide with 10 around it
 constexpr int kFieldHeight = 84;      // the hue and saturation field
-constexpr int kTileSize = 28;         // a font tile
+constexpr int kTileSize = 26;         // a font tile: 6 of them and 5 gaps of 4 are 176, inside the 180
 constexpr int kTilesPerRow = 6;       // 18 fonts in 3 rows
 constexpr int kMenuRename = 1;
 constexpr int kMenuDelete = 2;
@@ -400,7 +400,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
     Sync();
     // The script runs once for each document: the card's page loads again so that the new one runs.
     if (script_changed && !js.empty()) {
-      if (content::WebContents* page = Page()) page->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/false);
+      if (content::WebContents* page = Page()) page->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
     }
     return std::u16string();
   }

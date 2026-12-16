@@ -27,6 +27,8 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -141,6 +143,9 @@ std::string EligibleHost(content::WebContents* contents, content::RenderFrameHos
   if (!main || !main->IsRenderFrameLive() || main->IsErrorDocument()) return {};
   const GURL& url = main->GetLastCommittedURL();
   if (!url.SchemeIsHTTPOrHTTPS() || !boost::IsValidHost(url.host())) return {};
+  // view-source: shows the page's source, not the page: its committed address is the inner one.
+  content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
+  if (entry && entry->IsViewSourceMode()) return {};
   const std::string& mime = contents->GetContentsMimeType();
   if (mime != "text/html" && mime != "application/xhtml+xml") return {};
   if (frame) *frame = main;
@@ -156,8 +161,9 @@ class BoostPageHelper : public content::WebContentsObserver, public content::Web
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted() || navigation->IsSameDocument()) return;
-    // A new document, or an old one back from the cache: made to match the Boosts as they are now.
-    Apply(/*run_scripts=*/false);
+    // A new document, an old one back from the cache, or a prerendered one made the page: made to match the Boosts as they are now. A document whose DOMContentLoaded came
+    // before this (a prerendered page, activated) gets the person's scripts now; one still loading gets them at DOMContentLoaded. A script runs once for a document either way.
+    Apply(MainFrameIsLoaded());
   }
   void DOMContentLoaded(content::RenderFrameHost* frame) override {
     if (frame != web_contents()->GetPrimaryMainFrame()) return;
@@ -179,8 +185,13 @@ class BoostPageHelper : public content::WebContentsObserver, public content::Web
     profile_ = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (!profile_) return;
     changes_ = BoostHub::For(profile_)->Subscribe(base::BindRepeating(&BoostPageHelper::HostsChanged, base::Unretained(this)));
-    // A page that is already there (a tab of a window that was open before): the look goes on now.
-    Apply(/*run_scripts=*/false);
+    // A page that is already there (a tab of a window that was open before): the look goes on now, and the scripts of a page that has loaded.
+    Apply(MainFrameIsLoaded());
+  }
+
+  bool MainFrameIsLoaded() {
+    content::RenderFrameHost* frame = web_contents()->GetPrimaryMainFrame();
+    return frame && frame->IsDOMContentLoaded();
   }
 
   // Only a page of a host whose stylesheet changed is touched.

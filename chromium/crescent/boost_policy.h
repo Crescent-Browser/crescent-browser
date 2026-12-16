@@ -533,7 +533,7 @@ inline std::string ApplyScript(std::string_view host, std::string_view css) {
 inline std::string RemoveScript(std::string_view host) {
   return std::string("(function(host){try{if(location.hostname!==host)return;var d=document,g=globalThis,s=g.__crescentBoostSheet;"
                      "if(s){s.replaceSync('');d.adoptedStyleSheets=d.adoptedStyleSheets.filter(function(x){return x!==s;});g.__crescentBoostSheet=null;}"
-                     "var e=d.getElementById('crescent-boost-style');if(e)e.remove();}catch(x){}})(") +
+                     "var e=d.getElementById('crescent-boost-style');if(e)e.remove();var z=g.__crescentZap;if(z&&z.sheet)z.sheet.replaceSync('');}catch(x){}})(") +
          JsLiteral(host) + ")";
 }
 
@@ -552,6 +552,7 @@ inline std::string ZapStartScript(std::string_view host) {
 if(location.hostname!==host)return 'other';
 var g=globalThis,d=document;
 if(g.__crescentZap&&g.__crescentZap.active)return 'active';
+if(g.__crescentZap&&g.__crescentZap.stop)g.__crescentZap.stop(true);
 var z=g.__crescentZap={active:true,queue:[],sheet:null,hover:null,saved:null};
 try{z.sheet=new CSSStyleSheet();d.adoptedStyleSheets=d.adoptedStyleSheets.concat([z.sheet]);}catch(e){z.sheet=null;}
 var LIMIT=)JS") + std::to_string(kMaxSelectorChars) + R"JS(,QUEUE=)JS" + std::to_string(kMaxPickQueue) + R"JS(;
@@ -582,9 +583,12 @@ function click(e){if(e.isTrusted!==true)return;inert(e);var t=e.target;if(!t||t.
   restore();var s=selectorFor(t);
   if(s&&s.length<=LIMIT&&z.queue.length<QUEUE){z.queue.push(s);if(z.sheet){try{z.sheet.insertRule(s+'{display:none !important}',z.sheet.cssRules.length);}catch(x){}}}}
 function key(e){if(e.isTrusted===true&&e.key==='Escape'){inert(e);stop();}}
-function stop(){if(!z.active)return;z.active=false;restore();
-  ['mousemove','click','mousedown','mouseup','pointerdown','pointerup','auxclick','contextmenu','keydown'].forEach(function(n){g.removeEventListener(n,z.handlers[n],true);});}
-z.handlers={mousemove:move,click:click,mousedown:inert,mouseup:inert,pointerdown:inert,pointerup:inert,auxclick:inert,contextmenu:inert,keydown:key};
+function stop(clear){
+  if(z.active){z.active=false;restore();
+    Object.keys(z.handlers).forEach(function(n){g.removeEventListener(n,z.handlers[n],true);});}
+  // The preview rules go too when asked (the editor closing, Reset, the page leaving): until the next apply they are all that hides what was picked.
+  if(clear&&z.sheet){try{z.sheet.replaceSync('');d.adoptedStyleSheets=d.adoptedStyleSheets.filter(function(x){return x!==z.sheet;});}catch(e){}z.sheet=null;}}
+z.handlers={mousemove:move,click:click,mousedown:inert,mouseup:inert,pointerdown:inert,pointerup:inert,auxclick:inert,contextmenu:inert,keydown:key,pagehide:function(){stop(true);}};
 z.stop=stop;
 Object.keys(z.handlers).forEach(function(n){g.addEventListener(n,z.handlers[n],true);});
 return 'started';
@@ -595,7 +599,7 @@ inline std::string ZapPollScript(std::string_view host) {
                      "var p=z.queue.splice(0,") + std::to_string(kMaxPickQueue) + ");z.queue.length=0;return JSON.stringify({active:!!z.active,picked:p});})(" + JsLiteral(host) + ")";
 }
 inline std::string ZapStopScript(std::string_view host) {
-  return std::string("(function(host){var none=JSON.stringify({active:false,picked:[]});if(location.hostname!==host)return none;var z=globalThis.__crescentZap;if(!z)return none;if(z.stop)z.stop();"
+  return std::string("(function(host){var none=JSON.stringify({active:false,picked:[]});if(location.hostname!==host)return none;var z=globalThis.__crescentZap;if(!z)return none;if(z.stop)z.stop(true);"
                      "var p=z.queue.splice(0,") + std::to_string(kMaxPickQueue) + ");z.queue.length=0;return JSON.stringify({active:false,picked:p});})(" + JsLiteral(host) + ")";
 }
 
