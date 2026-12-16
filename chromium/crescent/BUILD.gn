@@ -232,6 +232,7 @@ executable("download_choices_smoke") {
     "//components/download/public/common:test_support",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/connectors/core",
+    "//google_apis",
     "//ui/events",
     "//ui/views",
     "//components/safe_browsing/core/common",
