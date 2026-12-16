@@ -72,6 +72,13 @@ void Paths() {
   CHECK(!IsInstalledAppPath("/private/var/folders/xx/AppTranslocation/ABC/d/Crescent Browser.app"));
   CHECK(!IsInstalledAppPath("Crescent Browser.app"));
   CHECK(!IsInstalledAppPath(""));
+  CHECK(!IsInstalledAppPath("/Applications/Crescent Dev.app"));  // the release only updates a bundle with its own name
+  CHECK(!IsInstalledAppPath("/Applications/XCrescent Browser.app"));
+  CHECK(IsInstalledAppPath("/tmp/t/Apps/Crescent Dev.app", Identity::kTestCopy));
+  CHECK(IsInstalledAppPath("/Users/a/Applications/Crescent QA/Crescent QA.app", Identity::kTestCopy));
+  CHECK(!IsInstalledAppPath("/Applications/Crescent Browser.app", Identity::kTestCopy));  // a test copy is never named like the release
+  CHECK(!IsInstalledAppPath("/Volumes/x/Crescent Dev.app", Identity::kTestCopy));
+  CHECK(!IsInstalledAppPath("Crescent Dev.app", Identity::kTestCopy));
   CHECK(IsStagingFolderName(".CrescentUpdate-a1B2c3"));
   CHECK(!IsStagingFolderName(".CrescentUpdate-"));  // a prefix alone is no folder of ours
   CHECK(!IsStagingFolderName("CrescentUpdate-0.1.2"));

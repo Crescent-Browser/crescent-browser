@@ -102,12 +102,16 @@ inline std::vector<std::string> SwapArguments(std::string script, int pid, std::
           std::string(requirement)};
 }
 
-// Whether `path` is a plausible place to update in place: an absolute path to a bundle with this name. Anything else (a translocated or
-// read-only mounted copy, a renamed copy) falls back to opening the verified installer.
-inline bool IsInstalledAppPath(std::string_view path) {
-  const std::string suffix = std::string("/") + kInstallerBundleName;
-  return path.size() > suffix.size() && path.substr(path.size() - suffix.size()) == suffix && path.front() == '/' &&
-         path.find("/AppTranslocation/") == std::string_view::npos && path.substr(0, 9) != "/Volumes/";
+// Whether `path` is a plausible place to update in place: an absolute path to a bundle with the identity's own name ("Crescent Browser.app" for the
+// release; "Crescent Dev.app" or "Crescent QA.app", the names tools/package-macos-dev.py and tools/install-qa-app.py give, for a test copy, which is never
+// named like the release). Anything else (a translocated or read-only mounted copy, a renamed copy) falls back to opening the verified installer.
+inline bool IsInstalledAppPath(std::string_view path, Identity identity = Identity::kRelease) {
+  if (path.empty() || path.front() != '/' || path.find("/AppTranslocation/") != std::string_view::npos || path.substr(0, 9) == "/Volumes/") return false;
+  const auto ends_with_bundle = [path](std::string_view name) {
+    return path.size() > name.size() + 1 && path.substr(path.size() - name.size()) == name && path[path.size() - name.size() - 1] == '/';
+  };
+  if (identity == Identity::kRelease) return ends_with_bundle(kInstallerBundleName);
+  return ends_with_bundle("Crescent Dev.app") || ends_with_bundle("Crescent QA.app");
 }
 
 }  // namespace crescent::updater

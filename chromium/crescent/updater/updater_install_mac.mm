@@ -214,7 +214,7 @@ StageResult StageInstaller(const base::FilePath& dmg, const Expectation& expecta
   }
   if (auto wrong = CheckApp(ReadAppFacts(app), expectation)) return Failed(update::ErrorKind::kVerifyFailed, *wrong);
   if (auto refused = VerifySignature(app, expectation, cancel, scratch)) return Failed(update::ErrorKind::kVerifyFailed, *refused);
-  const bool in_place = IsInstalledAppPath(running.value()) && base::PathIsWritable(running.DirName()) && base::PathIsWritable(running);
+  const bool in_place = IsInstalledAppPath(running.value(), IdentityOf(expectation.bundle_id)) && base::PathIsWritable(running.DirName()) && base::PathIsWritable(running);
   if (!in_place) {
     // The installer itself is what the person opens: it has been verified, and it must outlive this staging.
     StageResult result;
