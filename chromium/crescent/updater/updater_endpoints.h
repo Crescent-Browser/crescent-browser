@@ -35,7 +35,7 @@ inline bool IsLoopbackHost(std::string_view host) {
 inline bool IsUpdaterEndpoint(const GURL& url) {
   if (!url.is_valid() || !url.SchemeIs("https") || url.has_username() || url.has_password()) return false;
   const std::string_view host = url.host();
-  if (host == kGitHubHost) return url.path_piece().substr(0, sizeof(kGitHubReleasePathPrefix) - 1) == kGitHubReleasePathPrefix;
+  if (host == kGitHubHost) return url.path().starts_with(kGitHubReleasePathPrefix);
   return host == kPointerHost || host == kReleaseAssetHost || host == kLegacyReleaseAssetHost;
 }
 

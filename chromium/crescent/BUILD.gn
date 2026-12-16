@@ -894,7 +894,7 @@ portable_cpp("update_logic_smoke") {
   kind = "executable"
   testonly = true
   sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
-  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test", root_build_dir) + "\"" ]
+  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test") + "\"" ]
   deps = [ ":update_core" ]
 }
 portable_cpp("sync_core") {
