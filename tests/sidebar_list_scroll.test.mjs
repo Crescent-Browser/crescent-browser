@@ -71,7 +71,7 @@ test('no callback that points at the strip is left on the list scroller, and the
 test('a card drag is not rebuilt away by a sync: outside callers ask the page, which waits for the press', () => {
   const views = read('chromium/crescent/library_views.cc');
   assert.match(views, /void RefreshLibrarySpaces\(BrowserWindowInterface\* browser\) \{[\s\S]{0,200}page->RequestRefresh\(\)/);
-  assert.match(views, /RebuildLibrarySpaces\(self->window_\.get\(\)\)/, 'the queued rebuild is the internal one');
+  assert.match(views, /if\(DirtyBuildsRows\(kind\)\) \{RebuildLibrarySpaces\(window_\.get\(\)\);return;\}/, 'the queued rebuild is the internal one');
   assert.match(views, /if\(pressed_\) \{rebuild_owed_=true;return;\}/);
 });
 

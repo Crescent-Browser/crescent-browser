@@ -38,4 +38,62 @@ inline bool SpaceRowRebuilds(bool forced, bool built, bool same_as_shown) { retu
 // that follows it must not wait again.
 inline bool SpaceRefreshWaits(bool restoring, bool restored_recently) { return restoring && !restored_recently; }
 
+// ---- What a change asks of an outline (docs/sidebar-rows-design.md 3.1) ----
+
+// What a change makes of a Space's outline, from weakest to strongest; changes gathered before a refresh merge into the strongest:
+// - kRowState: a row's own facts (title, icon, page in front, due or snooze time): the row is painted again, nothing is built or walked;
+// - kStructure: which rows there are, in what order and under which folder (a pin, a folder, a pending import): the Space's rows are
+//   built again and compared with what shows (sidebar_outline_model.h DiffOutline);
+// - kSpaceShown: the window shows another Space: the list swaps to that Space's rows.
+enum class DirtyKind { kNone = 0, kRowState = 1, kStructure = 2, kSpaceShown = 3 };
+
+inline DirtyKind MergeDirty(DirtyKind a, DirtyKind b) { return static_cast<int>(a) >= static_cast<int>(b) ? a : b; }
+
+// Whether a refresh of this kind builds a Space's rows again (a walk over the window's tabs); the others work from the rows in hand.
+inline bool DirtyBuildsRows(DirtyKind kind) { return static_cast<int>(kind) >= static_cast<int>(DirtyKind::kStructure); }
+
+enum class OutlineEvent {
+  kTabInserted,
+  kTabRemoved,
+  kTabMoved,
+  kTabPinnedChanged,
+  kTabSpaceChanged,
+  kTabFolderChanged,
+  kTabTitle,
+  kTabIcon,
+  kTabLoading,
+  kSelection,        // the page in front changed
+  kFoldersPref,      // crescent.sidebar_folders: names, places, open or shut, sort rules
+  kRegistryPref,     // crescent.workspace_registry: Spaces added, removed, renamed
+  kImportedPref,     // the imported library: pages waiting to be made
+  kFolderPreviews,   // the previews a folder shows
+  kSnoozeTick,       // the 20 second tick of the snooze timers
+  kSpaceShown,
+};
+
+inline DirtyKind DirtyKindOf(OutlineEvent event) {
+  switch (event) {
+    case OutlineEvent::kTabInserted:
+    case OutlineEvent::kTabRemoved:
+    case OutlineEvent::kTabMoved:
+    case OutlineEvent::kTabPinnedChanged:
+    case OutlineEvent::kTabSpaceChanged:
+    case OutlineEvent::kTabFolderChanged:
+    case OutlineEvent::kFoldersPref:
+    case OutlineEvent::kRegistryPref:
+    case OutlineEvent::kImportedPref:
+      return DirtyKind::kStructure;
+    case OutlineEvent::kTabTitle:
+    case OutlineEvent::kTabIcon:
+    case OutlineEvent::kTabLoading:
+    case OutlineEvent::kSelection:
+    case OutlineEvent::kFolderPreviews:
+    case OutlineEvent::kSnoozeTick:
+      return DirtyKind::kRowState;
+    case OutlineEvent::kSpaceShown:
+      return DirtyKind::kSpaceShown;
+  }
+  return DirtyKind::kStructure;
+}
+
 }  // namespace crescent

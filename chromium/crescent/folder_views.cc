@@ -5221,6 +5221,24 @@ void AppendOutlineList(const OutlineSource& source, const std::string list, size
 }
 }  // namespace
 
+std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first) {
+  if (!first) return std::u16string();
+  std::vector<tabs::TabInterface*> pages{first};
+  // A split view is one row: the text of its pages joined, as SpaceOutline makes it.
+  if (first->IsSplit()) {
+    if (auto* window = first->GetBrowserWindowInterface()) {
+      const auto split = first->GetSplit();
+      pages.clear();
+      for (auto* tab : *window->GetTabStripModel())
+        if (tab->IsPinned() && tab->GetSplit() == split) pages.push_back(tab);
+      if (pages.empty()) pages.push_back(first);
+    }
+  }
+  std::u16string title;
+  for (auto* tab : pages) title += (title.empty() ? u"" : u" | ") + PinLabel(tab);
+  return title;
+}
+
 std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
   std::vector<SpaceOutlineRow> out;
   if (!profile || space_id.empty() || profile->IsOffTheRecord() || (window && window->GetProfile() != profile)) return out;

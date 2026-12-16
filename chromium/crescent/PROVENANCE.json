@@ -1463,6 +1463,12 @@
     "sidebar_outline.h": {
       "provenance": "crescent"
     },
+    "sidebar_outline_model.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_outline_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sidebar_policy_smoke.cc": {
       "provenance": "crescent"
     },
@@ -1476,6 +1482,15 @@
       "provenance": "crescent"
     },
     "sidebar_row_drop.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list_policy.h": {
       "provenance": "crescent"
     },
     "sidebar_shortcut_smoke.mm": {

@@ -1612,6 +1612,15 @@ portable_cpp("default_browser_trial_smoke") {
   sources += [ "default_browser_trial_smoke.cc" ]
   include_dirs = [ "." ]
 }
+# The outline model, the row list's geometry and the refresh kinds of the sidebar's row layer (docs/sidebar-rows-design.md): which rows come, go, move or repaint
+# between two outlines, which rows of a long list are built, and where the scroll stays. Standard library only, so it builds like the portable smokes.
+portable_cpp("sidebar_outline_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "sidebar_outline_model.h", "sidebar_refresh_policy.h", "sidebar_row_list_policy.h" ]
+  sources += [ "sidebar_outline_smoke.cc" ]
+  include_dirs = [ "." ]
+}
 source_set("onboarding_native") {
   sources = [ "default_browser_trial.cc", "default_browser_trial.h" ]
   public_deps = [ ":content_blocking_prefs" ]
