@@ -1060,6 +1060,7 @@ bool ArchiveQuickWindowPage(BrowserWindowInterface* quick) {
   record.space = ActiveSpace(main);
   record.reason = "auto";
   record.closed_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  record.quick_window = true;  // the Archive's filter ("Where was the tab?") tells these pages by it
   base::ListValue list;
   list.Append(ArchiveRecordToDict(record));
   return ImportArchive(profile->GetPrefs(), list) > 0;
