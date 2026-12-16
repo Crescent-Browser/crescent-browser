@@ -231,6 +231,8 @@ Small, low-risk changes to today's code, plus the tooling:
 7. **The vertical containers' layouts:** profile one layout at 600 tabs with the harness and Instruments, then make the hidden children cost nothing per pass: skip `IsSpaceViewHidden` children before any size query, and don't invalidate the strip's cached sizes for changes inside the folder blocks. This step is bounded: whatever is left goes away in PR 3.
 
 ### PR 2: the outline model and the row list for pins and folders
+
+Split in two, each landing on its own: **2a** (done first) is the pure model, the row list and the Spaces page cards on them (items 1, the model half of 2, and 5 below; results in section 9). **2b** is the sidebar's own pins and folders on the same list (items 3 and 4, and the per-window source and scheduler fed by the tab strip).
 1. Add `sidebar_outline_model.h` (tree, `FlattenOutline`, `DiffOutline`), `sidebar_row_list_policy.h` (prefix sums, band, held rows, scroll anchoring) and `sidebar_refresh_policy.h` (dirty kinds and merging), all pure with smokes.
 2. Add `SidebarOutlineSource` and `SidebarUpdateScheduler` per window, and make `SpaceOutline()` read the model.
 3. `SidebarRowList` replaces the panel's blocks and the loose pinned `TabView`s of the shown Space. Those `TabView`s stay in Chromium's tree, hidden like other Spaces' tabs, until PR 3. Favorites stay Chromium's grid in this PR. The Snoozed and imported sections become row kinds.

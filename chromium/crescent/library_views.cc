@@ -2142,7 +2142,7 @@ class SpacesTabFeed : public TabStripModelObserver {
   void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
  private:
   base::RepeatingCallback<void(DirtyKind)> changed_;
-  std::set<TabStripModel*> observed_;
+  std::set<raw_ptr<TabStripModel>> observed_;
 };
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;
