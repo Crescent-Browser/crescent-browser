@@ -326,3 +326,23 @@ What was left, and why:
 - **A Space switch builds the new Space's blocks from scratch.** That is the "rebuilt whole" the row list in PR 2 removes.
 - **A Today tab's title change** still invalidates the window's layout through Chromium's `TabView` (PR 3).
 
+
+## 9. PR 2a results (2026-12-16, build cbc3a19c against 42a3f53a)
+
+PR 2 is split. **2a** (this section) is the outline model, the row-list geometry, and the Spaces page cards on a painted, recycled row list. **2b** puts the sidebar's own pins and folders on the same list, with the per-window source fed by the tab strip, and is where the sidebar targets of PR 2 (loaded-pin click, Space switch, folder toggle) are met. 2a does not touch the sidebar's folder panel, so those numbers are unchanged by it.
+
+Same harness, same mini, run back to back (the mini had other builds running, load 4–8). *Large* = 600 tabs in one window, three runs each of "before" (42a3f53a) and "after", medians of the three runs' medians, ms. The Spaces page opens once per run, so its row is the median of three single samples.
+
+| | before | after | PR 2 target |
+|---|---|---|---|
+| Spaces page: open, handled | 173 | 111 | ≤ 250 — met |
+| Spaces page: open, first frame | 441 | 364 | |
+| Spaces page: background rename, main thread busy until | 55 | 27 | ≤ 5 — **missed** |
+| Spaces page: background rename, first frame | 89 | 56 | |
+| Rename in another Space (sidebar) | 16 | 15 | ≤ 3 — not 2a |
+| Hover: first frame | 35 | 34 | floor |
+| Loaded pin click, Space switch, folder toggle, Today click | 57 / 407 / 65 / 58 | 61 / 383 / 62 / 59 | not 2a (unchanged within noise) |
+
+Where the rename's time goes now (trace, *large*): `Crescent.Library.CardRows` 15 ms (building each of four Spaces' rows again from the tab strip: 3.4 ms a card), `SidebarRowList.SetRows` 1.3 ms for all four (one row updated), the sidebar's own folder-panel rebuild 6 ms. Before: `ReplaceCard` 27 ms (145 buttons built again) plus the same walks. What is left is the walk of the strip for each card; 2b's per-window source (a per-tab index fed by the tab strip, so an unchanged Space is not built again) removes it.
+
+Not measured: the Spaces page's scroll (rows are built as it scrolls; no harness scenario scrolls it), VoiceOver, right-to-left, a drag on the page (hand pass needed, see the PR).
