@@ -6,6 +6,7 @@
 #include "crescent/bulk_tabs.h"
 #include "crescent/last_tab_policy.h"
 #include "crescent/sidebar_drop_resolver.h"
+#include <cstdint>
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
@@ -140,7 +141,14 @@ struct SpaceOutlineRow {
   bool split = false;   // a pinned split view: one row
   bool ruled = false;   // a folder a sort rule orders (no new place by hand inside it)
   base::WeakPtr<tabs::TabInterface> tab;  // a pin's (first) page
+  // What the row's page says now, read by the Spaces page (sidebar_row_list.h ReadOutlineFacts), not by SpaceOutline.
+  bool active = false;      // the page is in front of its window
+  std::string address;      // the page's address
+  bool has_icon = false;    // the page has an icon of its own
+  int64_t handle = 0;       // the tab's handle (0: none)
 };
+// A pin's row text now: its page's label, or its pages' joined ("A | B") for a split view. Empty for no tab.
+std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
 // A Space's pinned section of `window`'s Profile, top to bottom as the sidebar draws it (any Space of the Profile, not only the shown one): loose pins and folders
 // interleaved by their saved places (sidebar_outline.h), a folder's contents after its row and one level deeper, a folder in its sort rule's order, a split view as one row,
 // and the imported pins not made yet at the end of the folder they wait in. The pins are those of `window`'s tab strip (a window of `profile`); with no window, none.

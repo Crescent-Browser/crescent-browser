@@ -11,6 +11,7 @@ import test from 'node:test';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => readFileSync(resolve(root, 'chromium/crescent', name), 'utf8').replace(/\r\n/g, '\n');
 const views = read('library_views.cc');
+const rowList = read('sidebar_row_list.cc');
 const board = views.slice(views.indexOf('SpaceCard* BuildSpaceCard('));
 const header = board.slice(board.indexOf('auto* header=card->AddChildView'), board.indexOf('auto items=std::make_unique<views::ScrollView>()'));
 
@@ -61,16 +62,18 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(views, /void SpaceCard::SetTokens\(/);
   const looks = views.slice(views.indexOf('void LooksMayHaveChanged'), views.indexOf('// A control a rebuilt page gives the keyboard back to'));
   assert.doesNotMatch(looks, /Queue\(\)/, 'a preview step does not build the page again');
-  assert.match(views, /base::LRUCache<std::string,ui::ImageModel>/, 'page icons found once are kept across rebuilds, the least recently used going first');
+  assert.match(rowList, /base::LRUCache<std::string, gfx::ImageSkia>/, 'page icons found once are kept across rebuilds, the least recently used going first');
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
   assert.match(board, /SpaceOutline\(profile,target,id\)/);
-  assert.match(views, /card->ApplyOpen\(page->open_folders\(\)\)/, 'every folder starts shut (unless opened on the page this one replaces)');
+  assert.match(views, /card->SetRows\(std::move\(outline\),page->open_folders\(\)\)/, 'every folder starts shut (unless opened on the page this one replaces)');
   assert.match(views, /std::set<std::string> open_folders;/, 'the open folders are kept in the page\'s state');
   assert.match(views, /SpacesBoard\(browser,kept\?&\*kept:nullptr\)/, 'and carried over a rebuild');
-  const folderCase = board.slice(board.indexOf('case SpaceOutlineRow::Kind::kFolder:'), board.indexOf('case SpaceOutlineRow::Kind::kPin:'));
-  assert.match(folderCase, /SpacesPage::ToggleFolder/, 'a folder row toggles in the card');
+  const activate = views.slice(views.indexOf('void ActivateCardRow('), views.indexOf('SpaceCard* BuildSpaceCard('));
+  const folderCase = activate.slice(activate.indexOf('case SpaceOutlineRow::Kind::kFolder:'), activate.indexOf('case SpaceOutlineRow::Kind::kPin:'));
+  assert.ok(folderCase.length > 0, 'the folder case of a click is missing');
+  assert.match(folderCase, /page->ToggleFolder\(card,row\.id\)/, 'a folder row toggles in the card');
   assert.doesNotMatch(folderCase, /ExpandSidebarFolderPath|SwitchSpace|prefs/, 'it does not touch the sidebar\'s own state or the window\'s Space');
   assert.doesNotMatch(views.slice(views.indexOf('void ToggleFolder'), views.indexOf('void LooksMayHaveChanged')), /SetDict\(|SetBoolean|SetString/, 'the open folders are never saved to prefs');
   const outline = read('folder_views.cc');
@@ -83,17 +86,19 @@ test('the list is the Space\'s outline as the sidebar draws it, with folders shu
 });
 
 test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s metrics', () => {
-  assert.match(views, /PressPinRowButton\(row->row_\.tab\.get\(\),event,row->row_kind_\)/);
-  assert.match(views, /PinRowButtonDrawn\(kind,\/\*activated=\*\/false,hot,\/\*collapsed=\*\/false\)/);
-  assert.match(views, /SetPreferredSize\(gfx::Size\(0,SidebarRowHeight\(\)\)\)/);
-  assert.match(views, /SplitRowHoverAlpha\(tokens_\.increase_contrast\)/);
+  assert.match(rowList, /PressPinRowButton\(row\(\)\.tab\.get\(\), event, button_\)/);
+  assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
+  assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
+  assert.match(rowList, /UniformRowGeometry\(shown_\.size\(\), row_height_, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics');
+  assert.match(rowList, /row_height_ = SidebarRowHeight\(\);/);
+  assert.match(rowList, /SplitRowHoverAlpha\(tokens\.increase_contrast\)/);
 });
 
 test('a drag uses the sidebar\'s drop rules and the page\'s press pattern', () => {
   assert.match(views, /ResolveRowDrop\(rows,point,area\)/);
   assert.match(views, /RowDropPlace\(rows,drop\)/);
   assert.match(views, /IsWithinFolder\(parents,out\.list,dragged\.id\)/);
-  assert.match(views, /if\(press_\) page_->Press\(\); else page_->EndPress\(\);/);
+  assert.match(views, /if\(draggable\) page->Press\(\); else page->EndPress\(\);/);
   assert.match(views, /FinishRow\(\/\*drop=\*\/false\);\n  pressed_=spent_=false;/, 'a press that ends calls a row drag off');
   assert.match(views, /key_code\(\)!=ui::VKEY_ESCAPE/);
   assert.match(views, /BoardListScrollStep\(box\.y\(\),box\.bottom\(\),point\.y\(\)\)/, 'a card\'s list scrolls near its edges');
