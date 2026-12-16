@@ -377,6 +377,39 @@ final class HostedHubTests: XCTestCase {
         XCTAssertEqual(status["role"]?.string, "revoked")
     }
 
+    func testAnAnswerThatArrivesAfterAnInterruptionIsNotUsed() async throws {
+        let fixture = try await HostedFixture.make()
+        let phone = fixture.client()
+        try await fixture.joined(phone)
+        _ = try await phone.sync()
+        try await fixture.desktopWrites(HostedFixture.newProfile("late", "Written by the computer"))
+        let before = try await fixture.phone.status()["cursor"]?.int
+        fixture.service.during = { request in if request.path.contains("/v2/ops?") { await phone.interrupt() } }
+        var report = try await phone.sync()
+        XCTAssertEqual(report.error, "CANCELLED", "\(report)")
+        XCTAssertEqual(report.applied, 0)
+        var cursor = try await fixture.phone.status()["cursor"]?.int
+        XCTAssertEqual(cursor, before, "the late answer was not applied")
+        fixture.service.during = nil
+        report = try await phone.sync()
+        XCTAssertGreaterThan(report.applied, 0, "\(report)")
+        cursor = try await fixture.phone.status()["cursor"]?.int
+        XCTAssertNotEqual(cursor, before)
+
+        // a command answered after it is not taken off the outbox: it is sent again, and the Hub takes it once
+        _ = try await fixture.phone.command(HostedFixture.newProfile("mine", "Mine"))
+        fixture.service.during = { request in if request.method == "POST" && request.path.hasSuffix("/v2/ops") { await phone.interrupt() } }
+        report = try await phone.sync()
+        XCTAssertEqual(report.error, "CANCELLED", "\(report)")
+        var outbox = try await fixture.phone.status()["outbox"]?.int
+        XCTAssertEqual(outbox, 1)
+        fixture.service.during = nil
+        _ = try await phone.sync()
+        _ = try await phone.sync()
+        outbox = try await fixture.phone.status()["outbox"]?.int
+        XCTAssertEqual(outbox, 0)
+    }
+
     // MARK: The change socket
 
     func testTheChangeSocketSpeaksOnlyAfterTheServiceSignedItsUpgrade() async throws {
@@ -554,6 +587,16 @@ struct HostedFixture {
 
     func syncDesktop() async throws { try await Self.sync(desktop, with: service.journal) }
 
+    /// The vault's computer makes a change and the service's journal takes it.
+    func desktopWrites(_ command: JSON) async throws {
+        _ = try await desktop.command(command)
+        for envelope in try await desktop.outboxNext(max: 100)["envelopes"]?.array ?? [] {
+            let receipt = try await service.journal.call("append", args: [envelope], now: 1_000_000)
+            _ = try await desktop.outboxResult(commandID: envelope["commandId"]?.string ?? "", receipt: receipt.text)
+        }
+        try await syncDesktop()
+    }
+
     func client(realm: HostedRealm? = .production, sockets: FakeSockets? = nil) -> HubClient {
         HubClient(core: phone, crypto: phoneCrypto, keyHandle: phoneHandle, deviceID: phoneID, realm: realm,
                   makeHosted: { [service] _ in service },
@@ -592,6 +635,7 @@ final class HostedService: HubHTTP, @unchecked Sendable {
     private var refused = 0
     private var replaced: (@Sendable (HTTPRequest) -> Reply?)?
     private var hook: (@Sendable (HTTPRequest) -> Void)?
+    private var meanwhile: (@Sendable (HTTPRequest) async -> Void)?
     private var anyVault = false
     private var lose = false
     private var dropped: HTTPResponse?
@@ -606,6 +650,8 @@ final class HostedService: HubHTTP, @unchecked Sendable {
     var rejected: Int { locked { refused } }
     var rule: (@Sendable (HTTPRequest) -> Reply?)? { get { locked { replaced } } set { locked { replaced = newValue } } }
     var before: (@Sendable (HTTPRequest) -> Void)? { get { locked { hook } } set { locked { hook = newValue } } }
+    /// Run while the answer is on its way.
+    var during: (@Sendable (HTTPRequest) async -> Void)? { get { locked { meanwhile } } set { locked { meanwhile = newValue } } }
     var answersAnyVault: Bool { get { locked { anyVault } } set { locked { anyVault = newValue } } }
     var loseNextAnswer: Bool { get { locked { lose } } set { locked { lose = newValue } } }
     var lost: HTTPResponse? { locked { dropped } }
@@ -650,6 +696,7 @@ final class HostedService: HubHTTP, @unchecked Sendable {
             return HTTPResponse(status: 401, headers: [:], body: Data(#"{"error":"UNAUTHORIZED"}"#.utf8))
         }
         let response = signed(200, await answer(request, call), for: request)
+        await during?(request)
         if loseNextAnswer { locked { lose = false; dropped = response }; return .unreachable }
         return response
     }

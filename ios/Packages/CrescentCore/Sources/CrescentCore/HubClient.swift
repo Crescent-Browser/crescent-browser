@@ -114,6 +114,8 @@ public actor HubClient {
     public private(set) var hosted: HostedHub?
     private var socket: (any HubSocket)?
     private var joining = false
+    /// Bumped by `interrupt`: an answer to something asked before it is not used.
+    private var interruptions = 0
     static let realmKey = "hub.hosted.realm"
 
     /// - Parameters:
@@ -206,6 +208,13 @@ public actor HubClient {
         for entry in transports { entry.transport?.cancelInFlight() }          // (the one in use and those `setEndpoint` has replaced, with a request still waiting on them)
         if let http, !(http is AnyObject) { http.cancelInFlight() }          // (one that cannot be told apart from a copy is not in the list)
         socket?.close()                                                      // (the change socket too: its owner opens a new one)
+    }
+
+    /// The account that owns what is being synced is not the one signed in any more: what is in flight is given up on, the change socket closes, and a
+    /// pass under way uses no answer it has not used yet. What it had already applied stays; nothing more is applied or recorded.
+    public func interrupt() {
+        interruptions += 1
+        pathChanged()
     }
 
     /// Pins a Hub key without pairing (tests of the answer check).
@@ -741,8 +750,16 @@ public actor HubClient {
         return nil
     }
 
+    private static func interrupted(_ report: SyncReport) -> SyncReport {
+        var report = report
+        report.ok = false; report.error = "CANCELLED"; report.message = "the account changed"
+        return report
+    }
+
     private func bootstrapNow(_ report: SyncReport) async throws -> SyncReport? {
+        let asked = interruptions
         let answer = await call("GET", "/v2/bootstrap")
+        guard asked == interruptions else { return Self.interrupted(report) }
         guard var body = answer.body?.object else { return unanswered(answer, "bootstrap", into: report) }
         var verified = report; verified.verified = true
         if let code = gone(answer) { verified.ok = false; verified.error = code; verified.gone = code; return verified }
@@ -780,6 +797,7 @@ public actor HubClient {
     public func sync() async throws -> SyncReport {
         var report = SyncReport()
         var caughtUp = false, drained = false
+        let asked = interruptions
         if try await core.status()["needsBootstrap"]?.bool == true, let failure = try await bootstrapNow(report) { return failure }
         var round = 0
         while round < limits.rounds && !drained {
@@ -791,6 +809,7 @@ public actor HubClient {
                 let status = try await core.status()
                 let after = status["cursor"]?.int ?? 0
                 let answer = await call("GET", "/v2/ops?after=\(after)&limit=1000")
+                guard asked == interruptions else { return Self.interrupted(report) }
                 guard let body = answer.body, body.object != nil else { return unanswered(answer, "pull", into: report) }
                 report.verified = true
                 if let code = gone(answer) { report.ok = false; report.error = code; report.gone = code; return report }
@@ -843,6 +862,7 @@ public actor HubClient {
             for envelope in envelopes {
                 let body = Data(try SyncCore.canonicalJSON(envelope.text).utf8)
                 let answer = await call("POST", "/v2/ops", body: body)
+                guard asked == interruptions else { return Self.interrupted(report) }          // (not recorded: it is sent again, and the Hub takes it once)
                 guard answer.authenticated, let receipt = answer.rawBody else { return unanswered(answer, "send", into: report) }
                 report.verified = true
                 if let code = gone(answer) { report.ok = false; report.error = code; report.gone = code; return report }
