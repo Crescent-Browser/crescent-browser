@@ -2880,6 +2880,26 @@ void AdoptMovedSpace(Window from, std::shared_ptr<SpaceMove> move, Profile* targ
   AdoptMovedSpaceAfterCapture(from, move, target->GetWeakPtr());
 }
 
+// The Space moves into the Profile that was just made. A move that did not happen is tried once more a moment later (the Profile has just been made: the first try can find it not ready), and
+// when it does not happen again the person is told, rather than being left with a new Profile and no word.
+void MoveIntoNewProfile(Window window, std::string id, base::FilePath target, bool retried) {
+  if (!window) return;
+  const Window shown = window;
+  MoveSpaceToProfile(window.get(), id, target, base::BindOnce(
+      [](Window window, std::string id, base::FilePath target, bool retried, bool ok) {
+        if (ok || !window) return;
+        if (!retried) {
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+              FROM_HERE, base::BindOnce(&MoveIntoNewProfile, window, id, target, /*retried=*/true), base::Milliseconds(1500));
+          return;
+        }
+        if (FindSpace(window->GetProfile()->GetPrefs(), id) && window->GetWindow())
+          ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"The Space was not moved",
+                          u"The new Profile was made, but the Space could not be moved into it. Nothing was changed; choose the Profile in Set Profile to try again.");
+      },
+      shown, id, target, retried));
+}
+
 void ShowNewProfileForSpace(BrowserWindowInterface* browser, std::string id) {
   if (!CanEditSpaces(browser->GetProfile()) || !FindSpace(browser->GetProfile()->GetPrefs(), id)) return;
   class Delegate : public ui::DialogModelDelegate {
@@ -2895,7 +2915,7 @@ void ShowNewProfileForSpace(BrowserWindowInterface* browser, std::string id) {
           *name, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
           base::BindOnce(
               [](Window window, std::string id, Profile* profile) {
-                if (window && profile) MoveSpaceToProfile(window.get(), id, profile->GetPath());
+                if (window && profile) MoveIntoNewProfile(window, id, profile->GetPath(), /*retried=*/false);
               },
               window_, id_));
       return true;

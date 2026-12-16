@@ -4960,7 +4960,8 @@ void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs
     }
   }
   if (next) strip->ActivateTabAt(strip->GetIndexOfTab(next));
-  else EnsureSpaceSurvivor(browser, left);
+  // For pages about to close, the window is kept as a person's own close of its last page keeps it: a blank tab in its Space (a programmatic close would close the window with them).
+  else EnsureSpaceSurvivor(browser, left, also_in_space ? TabCloseKind::kUser : TabCloseKind::kProgrammatic);
 }
 
 std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
