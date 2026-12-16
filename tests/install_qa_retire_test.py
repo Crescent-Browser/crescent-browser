@@ -238,8 +238,8 @@ class Retire(unittest.TestCase):
                 retired = self.retired()
                 self.assertLessEqual(len(retired), 1)
                 self.assertTrue(all(path.casefold() == 'crescent qa/crescent browser.app' for path in retired), retired)
-                installed = [path for path in self.apps.iterdir() if path.name.casefold() == 'crescent qa']
-                self.assertTrue(installed and all((path / 'Crescent QA.app/Contents/Info.plist').is_file() for path in installed))
+                # The new app is in the install folder (on a case-insensitive volume, that is the same folder as `Crescent Qa`).
+                self.assertTrue((self.apps / 'Crescent QA/Crescent QA.app/Contents/Info.plist').is_file())
 
     def test_a_folder_the_volume_says_is_the_install_folder_is_never_retired(self):
         # Another spelling of the same folder that no comparison of names shows (a firmlink, a Unicode spelling): only the volume
