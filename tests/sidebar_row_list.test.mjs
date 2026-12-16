@@ -32,13 +32,17 @@ test('the row layer is compiled into the browser view and its rules into a porta
   }
 });
 
-test('a row is one painted view: no layout manager, no button, no label, no ink drop per row', () => {
+test('a row is one painted view: no layout manager, no label, no image, no ink drop per row; its "-" or "x" is the one child', () => {
   const row = list.slice(list.indexOf('SidebarRowView::SidebarRowView('), list.indexOf('// ---- The list ----'));
   assert.ok(row.length > 1000, 'the row class is missing');
-  assert.doesNotMatch(row, /SetLayoutManager|LabelButton|views::Label|ImageButton|InkDrop|AddChildView/, 'a row builds nothing inside itself');
+  assert.doesNotMatch(row, /SetLayoutManager|LabelButton|views::Label|ImageButton|ImageView|InkDrop/, 'a row builds nothing inside itself');
+  assert.equal((row.match(/AddChildView\(/g) ?? []).length, 1, 'the "-" or "x" is the only child of a row');
   assert.match(row, /void SidebarRowView::OnPaint\(gfx::Canvas\* canvas\)/);
   // The "-" and "x" are always where they are, and only drawn: no SetVisible, no layout, when the pointer arrives.
   assert.doesNotMatch(row, /SetVisible|InvalidateLayout|PreferredSizeChanged/, 'a hover repaints, it lays nothing out');
+  const button = list.slice(list.indexOf('class SidebarRowButton'), list.indexOf('END_METADATA'));
+  assert.doesNotMatch(button, /SetVisible|SetImage|InvalidateLayout|PreferredSizeChanged/, 'its look changes by painting, never by an image or a size');
+  assert.match(button, /!row_->ButtonDrawn\(\)/);
   // A press paints inside the event.
   assert.match(row, /pressed_ = true;[\s\S]{0,400}SchedulePaint\(\);\n  return true;/, 'the row is painted pressed inside the press');
   // The names assistive technology and the QA tools use.
@@ -49,9 +53,12 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.match(list, /RowsInBand\(geometry_, top, height, \/\*overscan=\*\/height\)/, 'a screen above and below');
   assert.match(list, /RowsToRealize\(band, HeldPositions\(\), shown_\.size\(\)\)/, 'held rows stay built');
   assert.match(list, /hold_key_/, 'a lifted row stays built');
-  assert.match(list, /pool_pins_/);
+  assert.match(list, /free_pins_/);
   assert.match(list, /AddContentsScrolledCallback\(/, 'rows are built as the list scrolls');
-  assert.match(list, /ReorderChildView\(/, 'the children stay in the order Tab goes in');
+  // A row that is given back stays a child, with no size: a child that comes and goes (or is shown and hidden) lays the whole window out again at every step of a scroll.
+  assert.doesNotMatch(list, /RemoveChildView|ReorderChildView|DeleteSoon/, 'rows are neither removed nor reordered while the list scrolls');
+  assert.match(list, /void SidebarRowView::Park\(\) \{[\s\S]{0,700}SetBoundsRect\(gfx::Rect\(\)\);/, 'a row given back has no size');
+  assert.match(list, /FocusNeighbour\(index_, -1\)/, 'Up and Down move by row');
   // The geometry is the policy's, not a layout manager's.
   const layout = list.slice(list.indexOf('void SidebarRowList::Layout('), list.indexOf('std::vector<SidebarRowList::ShownRow>'));
   assert.doesNotMatch(layout, /SetLayoutManager|BoxLayout/);

@@ -42,6 +42,7 @@ namespace ui { class MouseEvent; }
 
 namespace crescent {
 
+class SidebarRowButton;
 class SidebarRowList;
 class SidebarRowView;
 
@@ -83,8 +84,14 @@ class SidebarRowView : public views::View {
   ui::ImageModel IconModel() const;
   // The folder's glyph and name: shut or open.
   void SetFolderOpen(bool open);
-  // The row goes back to the pool: nothing it was waiting for (an icon) comes to it.
+  // The row goes back to the pool: nothing it was waiting for (an icon) comes to it. It stays a child of the list with no size, no keyboard and no
+  // place in the accessibility tree (a child that comes and goes lays the whole window out again).
   void Park();
+  // The "-" or "x" at the row's end (a pin's): where it is, whether it is drawn now (the pointer or the keyboard is on the row), and its press.
+  gfx::Rect ButtonRect() const;
+  bool ButtonDrawn() const;
+  PinRowButton button_kind() const { return button_; }
+  void PressButton(const ui::Event& event);
 
   // views::View:
   void OnPaint(gfx::Canvas* canvas) override;
@@ -100,10 +107,9 @@ class SidebarRowView : public views::View {
   void OnBlur() override;
   ui::Cursor GetCursor(const ui::MouseEvent& event) override;
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override;
+  void Layout(PassKey) override;
 
  private:
-  gfx::Rect ButtonRect() const;
-  bool ButtonDrawn() const;
   void LoadPinIcon();
   void OnIcon(const std::string& icon_key, const gfx::ImageSkia& image);
   void Activate();
@@ -116,7 +122,7 @@ class SidebarRowView : public views::View {
   bool pressed_ = false;
   bool focus_visible_ = false;
   std::optional<gfx::Point> press_;
-  std::optional<bool> press_on_button_;
+  raw_ptr<SidebarRowButton> button_view_ = nullptr;
   std::optional<gfx::ImageSkia> favicon_;  // the page's own icon, once found; else the globe
   std::string icon_key_;                   // the lookup under way, or done, for favicon_
   PinRowButton button_ = PinRowButton::kNone;
@@ -163,6 +169,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // The key of the row that has the keyboard (empty: none), and a way to give it back, after a page is built again.
   std::string FocusedKey() const;
   bool FocusRow(const std::string& key);
+  // The row `step` places up (-1) or down (+1) from row `index` among the rows that show gets the keyboard (scrolled to and built first). False at the ends.
+  bool FocusNeighbour(size_t index, int step);
   // A row a drag lifted stays built, whatever scrolls.
   void HoldRow(const std::string& key);
   void ReleaseHold();
@@ -184,10 +192,9 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void RebindBuilt();
   void Realize();
   void PositionRows();
-  void SortChildren();
   void Release(size_t index);
   void Detach(SidebarRowView* view);
-  std::unique_ptr<SidebarRowView> Acquire(bool folder);
+  SidebarRowView* Acquire(bool folder);
   std::vector<size_t> HeldPositions() const;
   gfx::Rect RowBounds(size_t position) const;
   void UpdateEmptyLabel();
@@ -213,7 +220,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   int row_gap_ = 2;
 
   std::map<size_t, raw_ptr<SidebarRowView>> built_;  // by row
-  std::vector<std::unique_ptr<SidebarRowView>> pool_pins_, pool_folders_;
+  std::vector<raw_ptr<SidebarRowView>> free_pins_, free_folders_;  // built and parked: children with no size
   std::string hold_key_;
   std::optional<size_t> focus_hint_;
   std::optional<int> pending_scroll_top_;
