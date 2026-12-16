@@ -163,7 +163,8 @@ class BoostPageHelper : public content::WebContentsObserver, public content::Web
     if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted() || navigation->IsSameDocument()) return;
     // A new document, an old one back from the cache, or a prerendered one made the page: made to match the Boosts as they are now. A document whose DOMContentLoaded came
     // before this (a prerendered page, activated) gets the person's scripts now; one still loading gets them at DOMContentLoaded. A script runs once for a document either way.
-    Apply(MainFrameIsLoaded());
+    // (A page back from the back-forward cache is always loaded, but it has had its scripts: they are not run for it again, even if its record here was dropped.)
+    Apply(MainFrameIsLoaded() && !navigation->IsServedFromBackForwardCache());
   }
   void DOMContentLoaded(content::RenderFrameHost* frame) override {
     if (frame != web_contents()->GetPrimaryMainFrame()) return;

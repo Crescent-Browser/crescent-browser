@@ -56,7 +56,8 @@ test('pages get the helper: windows, Quick Windows and Peeks, never Incognito', 
   assert.match(engine, /SchemeIsHTTPOrHTTPS\(\)/);
   assert.match(engine, /GetContentsMimeType\(\)/, 'a PDF or other plugin document is not styled');
   assert.match(engine, /IsViewSourceMode\(\)/, 'view-source pages get no Boost');
-  assert.match(engine, /Apply\(MainFrameIsLoaded\(\)\)/, 'scripts run for a prerendered page when it is activated');
+  assert.match(engine, /Apply\(MainFrameIsLoaded\(\)\);/, 'scripts run for a page that has loaded when the helper attaches');
+  assert.match(engine, /Apply\(MainFrameIsLoaded\(\) && !navigation->IsServedFromBackForwardCache\(\)\);/, 'scripts run for a prerendered page when it is activated, but not again for a page back from the back-forward cache');
   assert.match(engine, /ExecuteJavaScriptInIsolatedWorld\(/);
   assert.match(engine, /EligibleHost\(web_contents\(\), &frame\)/, 'one function decides which pages Boosts may act on');
   assert.match(engine, /frame->GetDocumentToken\(\) == document/, 'a script made for one document never runs in another');
