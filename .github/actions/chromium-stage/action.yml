@@ -19,6 +19,9 @@ inputs:
   version:
     description: The release version, MAJOR.MINOR.PATCH (release builds only)
     default: ''
+  build:
+    description: The update manifest's build number (release builds only; macOS writes it into the app as CrescentUpdateBuild)
+    default: ''
   last:
     description: "'true' on the last stage: fail when the build is not done by the end of it"
     default: 'false'
@@ -127,9 +130,12 @@ runs:
         PLATFORM: ${{ inputs.platform }}
         RELEASE: ${{ inputs.release }}
         VERSION: ${{ inputs.version }}
+        BUILD: ${{ inputs.build }}
       run: |
         flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
         [[ -n "$VERSION" ]] && flags+=(--version "$VERSION")
+        # Only a release build with a build number writes it (ci_build.py: macOS puts it in the app as CrescentUpdateBuild).
+        [[ "$RELEASE" == true && -n "$BUILD" ]] && flags+=(--update-build "$BUILD")
         python tools/release/ci_build.py product --platform "$PLATFORM" "${flags[@]}" --out-dir .cache/product
     - name: Upload the product
       if: steps.build.outputs.done == 'true'

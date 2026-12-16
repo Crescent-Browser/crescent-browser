@@ -137,6 +137,7 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_desktop_replica_test PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_desktop_replica_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_desktop_replica COMMAND crescent_desktop_replica_test)
+    add_test(NAME crescent_hosted_desktop COMMAND crescent_desktop_replica_test --hosted-only)
 
     # Two desktops and a phone around one Hub (docs/design/mac-to-mac-sync.md): random edits, faults, and the three settle on one tree.
     add_executable(crescent_sync_two_desktop_test test/two_desktop_test.cc)
@@ -160,6 +161,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_dev_hub PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_dev_hub PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_dev_hub_self_test COMMAND crescent_dev_hub --self-test)
+
+    # Hosted desktop replicas over stdin and stdout, driven against the real sync Worker (tools/hosted_replica.cc; packages/cloud/worker/native-interop.test.mjs).
+    add_executable(crescent_hosted_replica tools/hosted_replica.cc)
+    target_link_libraries(crescent_hosted_replica PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
+    target_compile_options(crescent_hosted_replica PRIVATE ${CRESCENT_STRICT})
   endif()
 else()
   message(STATUS "OpenSSL 3 not found (or Windows): the conformance vector tests are not built")

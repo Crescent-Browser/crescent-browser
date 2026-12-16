@@ -100,7 +100,7 @@ class Branding(unittest.TestCase):
 
 class DataDirectory(unittest.TestCase):
     """The app keeps its data in ~/Library/Application Support/<CrProductDirName>, read from the outer app's Info.plist.
-    A release and a locally packaged app use `Crescent` (patch 0002); a CI-built test app must not share it."""
+    Only a release uses `Crescent`; patch 0002 sets `Crescent Dev` for development builds and a CI-built test app has its own."""
     PATCH = (ROOT / 'chromium/patches/0002-macos-crescent-brand-and-data-directory.patch').read_text()
 
     def patched_plist(self):
@@ -134,11 +134,27 @@ class DataDirectory(unittest.TestCase):
     def test_a_release_build_keeps_the_data_directory(self):
         self.assertEqual(self.prepared(release=True)['CrProductDirName'], 'Crescent')
 
-    def test_locally_packaged_apps_keep_theirs(self):
-        # Local builds never run ci_build.py (it refuses outside GitHub Actions): they get what the patch says.
-        self.assertIn('+\t<key>CrProductDirName</key>\n+\t<string>Crescent</string>\n', self.PATCH)
+    def test_a_tree_patched_by_the_older_patch_still_prepares(self):
+        old = self.PATCH.replace('+\t<string>Crescent Dev</string>\n', '+\t<string>Crescent</string>\n')
+        self.assertNotEqual(old, self.PATCH)
+        with patch.object(DataDirectory, 'PATCH', old):
+            self.assertEqual(self.prepared(release=True)['CrProductDirName'], 'Crescent')
+            self.assertEqual(self.prepared(release=False)['CrProductDirName'], 'Crescent CI Test')
+
+    def test_an_unknown_data_directory_is_refused(self):
+        with self.assertRaises(ci_build.BuildError):
+            ci_build.app_plist_text('<key>CrProductDirName</key><string>Elsewhere</string>', release=True)
+
+    def test_locally_packaged_apps_keep_their_own(self):
+        # Local builds never run ci_build.py (it refuses outside GitHub Actions): they get what the patch says, and the
+        # packaging helper names the test copy and its data folder, never the release's.
+        self.assertIn('+\t<key>CrProductDirName</key>\n+\t<string>Crescent Dev</string>\n', self.PATCH)
         packaging = (ROOT / 'tools/package-macos-dev.py').read_text()
-        self.assertEqual(packaging.count("metadata['CrProductDirName'] = 'Crescent QA'"), 1)
+        self.assertIn("shown_name = 'Crescent Dev'", packaging)
+        self.assertIn("data_directory = 'Crescent Dev'", packaging)
+        self.assertEqual(packaging.count("shown_name = data_directory = 'Crescent QA'"), 1)
+        self.assertIn("metadata['CFBundleDisplayName'] = shown_name", packaging)
+        self.assertIn("output.name.casefold() == 'crescent browser.app'", packaging)
         self.assertNotIn('CI Test', packaging)
 
 
@@ -804,6 +820,23 @@ class Product(unittest.TestCase):
             info = plistlib.loads(tar.extractfile('Crescent Browser.app/Contents/Info.plist').read())
             self.assertEqual(info['CFBundleShortVersionString'], '0.1.0')
             self.assertTrue(tar.getmember('Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current').issym())
+
+    def test_macos_release_gets_its_update_build(self):
+        self.app(ci_build.PRODUCTION_ID)
+        ci_build.collect_product('macos', self.out, self.dest, version='0.1.2', info={'release': True}, update_build=7)
+        with tarfile.open(self.dest / 'crescent-macos-arm64-app.tar') as tar:
+            info = plistlib.loads(tar.extractfile('Crescent Browser.app/Contents/Info.plist').read())
+        self.assertEqual(info['CrescentUpdateBuild'], 7)
+        self.assertIs(type(info['CrescentUpdateBuild']), int)
+        for bad in (0, -1, True, '7', 1.5):
+            with self.assertRaises(ci_build.BuildError):
+                ci_build.set_app_version(self.out / 'Crescent Browser.app', '0.1.2', bad)
+
+    def test_a_build_without_an_update_build_writes_none(self):
+        self.app(ci_build.PRODUCTION_ID)
+        ci_build.set_app_version(self.out / 'Crescent Browser.app', '0.1.2')
+        info = plistlib.loads((self.out / 'Crescent Browser.app/Contents/Info.plist').read_bytes())
+        self.assertNotIn('CrescentUpdateBuild', info)
 
     def test_only_a_production_app_gets_a_release_version(self):
         self.app(ci_build.DEVELOPMENT_ID)

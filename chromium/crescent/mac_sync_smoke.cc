@@ -166,6 +166,31 @@ void Rounds() {
   Check(BackoffMs(10) == kMaxBackoffMs && BackoffMs(100) == kMaxBackoffMs && BackoffMs(-1) == 0, "and never longer than five minutes");
 }
 
+// Crescent Cloud: a socket says when something changed, so the clock only reconciles; without one the service is asked less often than a Hub in the same room.
+void HostedRounds() {
+  Check(HostedPullEveryMs(true) == kHostedReconcileMs && HostedPullEveryMs(false) == kHostedFallbackMs, "the socket decides how often Crescent Cloud is asked");
+  RoundFacts f;
+  f.now_ms = 1000 * 1000;
+  f.pull_every_ms = HostedPullEveryMs(true);
+  f.last_pull_ms = f.now_ms - 60 * 1000;
+  Check(NextRound(f) == RoundReason::kNone, "with the socket open, a minute after a pull nothing is due");
+  f.pull_pending = true;
+  Check(NextRound(f) == RoundReason::kPull, "a change the socket announced (or an interrupted pull) is pulled at once");
+  f.not_before_ms = f.now_ms + 1000;
+  Check(NextRound(f) == RoundReason::kNone, "but a back-off still holds it");
+  f.not_before_ms = 0;
+  f.pull_pending = false;
+  f.pull_every_ms = HostedPullEveryMs(false);
+  Check(NextRound(f) == RoundReason::kPull, "without the socket, after half a minute");
+
+  WatchFacts watch;
+  watch.linked = watch.pulled_once = true;
+  watch.now_ms = 1000;
+  Check(MayWatch(watch), "a joined Mac long-polls its Hub");
+  watch.hosted = true;
+  Check(!MayWatch(watch), "Crescent Cloud has its own socket: no long poll");
+}
+
 void Sending() {
   // (pull reached the Hub, record readable, ids readable, actions left, the gate allows)
   Check(MaySend(true, true, true, false, true), "right after a pull that reached the Hub, with everything readable");
@@ -2156,6 +2181,7 @@ int main() {
   RemovedRejoinAndKeep();
   AddedProfileRun();
   MassRemovals();
+  HostedRounds();
   Phase_B_Rules();
   WelcomeWindow();
   Eligible();

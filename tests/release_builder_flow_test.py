@@ -96,7 +96,7 @@ class Flow(unittest.TestCase):
         return path
 
     def argv(self, *extra, steps='plan,sign,dmg,notarize,manifest,stage', build=1, app=None, commit=COMMIT_A,
-             identity=None, record=True, archive=True, execute=True):
+             identity=None, record=True, archive=True, execute=True, legacy_app=True):
         """The command line of a release: the real identity, the commit, the build record, the archive (the normal source of the app:
         no --app) and the settings. A piece left out is the point of the test that leaves it out (`commit=None`, `record=False`,
         `archive=False`: the app is then given itself); `archive=<path>` names another archive, `app=<path>` adds --app."""
@@ -107,6 +107,8 @@ class Flow(unittest.TestCase):
                 '--identity', identity or build_release.IDENTITY, '--team-id', build_release.TEAM_ID,
                 '--keychain-profile', 'stand-in-profile', '--update-key-id', 'test-key', '--update-private-key', self.key,
                 '--update-keys', self.keys, '--build-args', self.args_gn, '--steps', steps, *extra]
+        if legacy_app:  # the fixture apps carry no CrescentUpdateBuild (their build number differs per test)
+            argv.append('--allow-missing-update-build')
         if execute:
             argv.append('--execute')
         if app:
@@ -236,6 +238,34 @@ class FirstAndLaterRelease(Flow):
         self.assertEqual(code, 1, output)
         self.assertIn('is build 5, not the requested build 6', output)
         self.assertFalse((self.work / 'release-input').exists())
+
+
+class UpdateBuildInTheApp(Flow):
+    """The app carries the manifest's build number (CrescentUpdateBuild): a different one is refused."""
+
+    def test_an_app_that_names_another_build_is_refused(self):
+        other = fixtures.build_app(self.root / 'srcU', bundle_id='com.crescentbrowser.macos', version='0.1.0',
+                                   minimum_system='15.4', update_build=9)
+        archive = fixtures.app_archive(other, self.root / 'u')
+        self.archive = archive
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest,stage', build=1))
+        self.assertEqual(code, 1, output)
+        self.assertIn('CrescentUpdateBuild is 9, not --build 1', output)
+
+    def test_an_app_with_no_build_is_refused_unless_the_legacy_flag_is_given(self):
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest,stage', build=1, legacy_app=False))
+        self.assertEqual(code, 1, output)
+        self.assertIn('the app has no CrescentUpdateBuild', output)
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest', build=1))
+        self.assertIn('update-build: missing', output)  # logged, not a preflight problem
+        self.assertNotIn('preflight', output)
+
+    def test_an_app_that_names_the_same_build_is_accepted(self):
+        other = fixtures.build_app(self.root / 'srcU', bundle_id='com.crescentbrowser.macos', version='0.1.0',
+                                   minimum_system='15.4', update_build=1)
+        self.archive = fixtures.app_archive(other, self.root / 'u')
+        code, output = self.run_builder(*self.argv('--first-release', steps='manifest', build=1, legacy_app=False))
+        self.assertNotIn('CrescentUpdateBuild', output)
 
 
 class ResumedWorkDirectory(Flow):

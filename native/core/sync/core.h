@@ -113,6 +113,8 @@ class DeviceCore {
   // ---- pairing, phone side ----
   Json PairingMakeRequest(const std::string& qr_text, const std::string& device_name, const std::string& platform);
   Json PairingAccept(const Json& response);
+  // Initial enrollment on a hosted Hub. The caller verifies the hosted transport before installing the signed membership.
+  Json AcceptHostedMembership(const Json& args);
   // ---- restore ----
   Json RestoreWithKit(const std::string& kit, const Json& backup);
 
@@ -169,6 +171,7 @@ class DeviceCore {
   std::string device_id_, vault_, role_ = "none";
   Bytes stored_public_;
   Bytes hub_public_;
+  bool hosted_hub_ = false;
   int64_t hub_move_index_ = 0;               // the last hub.move this device accepted, or made the Hub of (SPEC 8.9)
   std::string hub_move_hash_;
   bool rebase_after_move_ = false;           // a move placed the Hub below this device's cursor: bootstrap from the Hub and send this device's state as a union

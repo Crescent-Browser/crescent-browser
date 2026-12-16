@@ -429,6 +429,10 @@ inline KeepWindow WindowForKeptLibrary(bool asking_window, bool other_normal_win
 
 // ---- When a round runs ----
 inline constexpr int64_t kPullEveryMs = 10 * 1000;          // the Hub is asked for what is new this often while it answers
+// Crescent Cloud says when something changed over its socket (hosted_watch_socket.h), so it is asked seldom while the socket is open.
+inline constexpr int64_t kHostedReconcileMs = 5 * 60 * 1000;
+inline constexpr int64_t kHostedFallbackMs = 30 * 1000;
+inline constexpr int64_t HostedPullEveryMs(bool watch_open) { return watch_open ? kHostedReconcileMs : kHostedFallbackMs; }
 inline constexpr int64_t kLookEveryMs = 5 * 1000;           // the browser is looked at this often (the Hub Mac's own interval)
 inline constexpr int64_t kMaxBackoffMs = 5 * 60 * 1000;
 inline constexpr size_t kActionsAtOnce = 150;               // what one round makes in the browser; the rest is planned again at once
@@ -447,6 +451,8 @@ enum class RoundReason { kNone, kPull, kLocalChange, kRequested, kOwed, kCoverag
 struct RoundFacts {
   bool busy = false;                  // a round is under way (never two at once)
   int64_t now_ms = 0, last_pull_ms = -1, not_before_ms = 0;
+  int64_t pull_every_ms = kPullEveryMs;
+  bool pull_pending = false;          // Crescent Cloud said something changed, or a round was interrupted
   bool requested = false;             // Sync now
   bool send_owed = false;             // the record says something is still to be answered
   bool local_change_ready = false;    // the gate (PublishGate) says the browser's state has held still and is to be sent
@@ -460,7 +466,7 @@ inline RoundReason NextRound(const RoundFacts& f) {
   if (f.coverage_due) return RoundReason::kCoverage;
   if (f.send_owed) return RoundReason::kOwed;
   if (f.local_change_ready) return RoundReason::kLocalChange;
-  if (f.last_pull_ms < 0 || f.now_ms - f.last_pull_ms >= kPullEveryMs) return RoundReason::kPull;
+  if (f.pull_pending || f.last_pull_ms < 0 || f.now_ms - f.last_pull_ms >= f.pull_every_ms) return RoundReason::kPull;
   return RoundReason::kNone;
 }
 // How long after the n-th failure in a row the next try waits: 10 s doubling to 5 minutes.
@@ -495,9 +501,10 @@ inline WakeEffect EffectOf(Wake wake) {
 // Whether a long poll may be started now: the loop runs, nothing else is going on, nothing waits out a back-off, the first pull has been made, and a Profile is linked.
 struct WatchFacts {
   bool busy = false, watching = false, linked = false, pulled_once = false;
+  bool hosted = false;  // Crescent Cloud has its own socket: no long poll
   int64_t now_ms = 0, not_before_ms = 0;
 };
-inline bool MayWatch(const WatchFacts& f) { return !f.busy && !f.watching && f.linked && f.pulled_once && f.now_ms >= f.not_before_ms; }
+inline bool MayWatch(const WatchFacts& f) { return !f.hosted && !f.busy && !f.watching && f.linked && f.pulled_once && f.now_ms >= f.not_before_ms; }
 
 // ---- What a round may send ----
 // Only right after a pull that reached the Hub in this very round (nothing is queued while the Hub is off), with the record and the ids readable, and not while actions of the Hub's are still

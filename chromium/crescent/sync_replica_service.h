@@ -10,13 +10,51 @@
 #include <string>
 
 #include "base/files/file_path.h"
+#include "base/memory/ref_counted_delete_on_sequence.h"
 #include "base/memory/scoped_refptr.h"
+#include "url/gurl.h"
+
+namespace base {
+class SequencedTaskRunner;
+template <class T>
+class DeleteHelper;
+}
+namespace network {
+class SharedURLLoaderFactory;
+}
 
 namespace os_crypt_async {
 class Encryptor;
 }
 
 namespace crescent {
+namespace sync {
+struct HostedWatchRequest;
+}
+
+// Where a hosted replica (Crescent Cloud) sends its requests. Made on the UI sequence, which owns the loader factory: the replica's worker only posts
+// there, and the factory is released there too.
+class HostedNetwork : public base::RefCountedDeleteOnSequence<HostedNetwork> {
+ public:
+  HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner,
+                scoped_refptr<network::SharedURLLoaderFactory> factory, GURL origin, std::string realm);
+
+  using base::RefCountedDeleteOnSequence<HostedNetwork>::owning_task_runner;
+  // Use `factory` on owning_task_runner() only.
+  network::SharedURLLoaderFactory* factory() const { return factory_.get(); }
+  const GURL& origin() const { return origin_; }
+  // "production" or "development": sealed state made for one never opens for the other.
+  const std::string& realm() const { return realm_; }
+
+ private:
+  friend class base::RefCountedDeleteOnSequence<HostedNetwork>;
+  friend class base::DeleteHelper<HostedNetwork>;
+  ~HostedNetwork();
+
+  const scoped_refptr<network::SharedURLLoaderFactory> factory_;
+  const GURL origin_;
+  const std::string realm_;
+};
 
 // Joining-side storage and transport for a single Chrome worker sequence.
 // The owner sets cancelled from the UI sequence before disconnect or quit.
@@ -24,12 +62,14 @@ class SyncReplicaService {
  public:
   SyncReplicaService(base::FilePath directory,
                      scoped_refptr<const os_crypt_async::Encryptor> encryptor,
-                     std::shared_ptr<std::atomic<bool>> cancelled);
+                     std::shared_ptr<std::atomic<bool>> cancelled,
+                     scoped_refptr<HostedNetwork> hosted = {});
   ~SyncReplicaService();
 
   std::string Open();
   std::string Pair(const std::string& code, const std::string& name);
   std::string CheckApproval();
+  std::string Hosted(const std::string& action, const std::string& arguments);
   std::string CancelPairing(bool expired_only);
   std::string Sync();
   std::string VerifyRoute(const std::string& host, int port);
@@ -54,6 +94,8 @@ class SyncReplicaService {
   // A long poll of at most `wait_seconds` (1..3): {ok, changed} as soon as the Hub's journal has something this Mac has not pulled, else after the wait. It holds this sequence for that long,
   // so a send queued behind it waits at most that long. Pulls and sends nothing.
   std::string Watch(int wait_seconds);
+  // A signed upgrade request for the hosted socket, or null when this replica is not a joined hosted one.
+  std::unique_ptr<sync::HostedWatchRequest> PrepareHostedWatch();
   // The same HubCall facade the Hub Mac's publisher uses (DesktopReplica::CallText): status, tree, command, sync. "sync" and "command" have the longer pass.
   std::string CallText(const std::string& action, const std::string& args_json);
   std::string LinkProfile(const std::string& local_folder, const std::string& remote_profile);
@@ -76,6 +118,7 @@ class SyncReplicaService {
   base::FilePath directory_;
   scoped_refptr<const os_crypt_async::Encryptor> encryptor_;
   std::shared_ptr<std::atomic<bool>> cancelled_;
+  const scoped_refptr<HostedNetwork> hosted_;
   std::unique_ptr<State> state_;
 };
 

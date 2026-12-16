@@ -37,8 +37,6 @@ namespace {
 constexpr char kMemoryFileName[] = "Crescent Theme Sync.json";
 
 #if BUILDFLAG(IS_MAC)
-// A joined computer plans from what it last pulled, so only while that is recent (it pulls every 10 seconds when the Hub answers).
-constexpr base::TimeDelta kPullIsRecent = base::Seconds(60);
 bool JoinedHere() { return mac_sync::MacSync::Get()->view().linked; }
 #endif
 
@@ -54,9 +52,8 @@ ThemeSyncHost::Place WhereThisComputerStands() {
   if (!MayWriteThemes()) return place;
 #if BUILDFLAG(IS_MAC)
   if (JoinedHere()) {
-    const mac_sync::View joined = mac_sync::MacSync::Get()->view();
     place.available = true;
-    place.held = mac_sync::MacSync::Get()->move_paused() || joined.last_synced.is_null() || base::Time::Now() - joined.last_synced > kPullIsRecent;
+    place.held = !mac_sync::MacSync::Get()->RecordsCurrent();
     return place;
   }
 #endif

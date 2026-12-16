@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/profile_delete_policy.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/window_pins.h"
 
 #include <algorithm>
@@ -301,6 +302,7 @@ void FillRefs::Name(const std::string& identity) {
 // A pin made, changed or removed updates it one pin at a time (SnapshotUpsert,
 // SnapshotRemove), so removing pins is not a window lacking them.
 void RefreshSnapshot(Profile* profile) {
+  TRACE_EVENT0("views", "Crescent.WindowPins.RefreshSnapshot");
   std::vector<BrowserWindowInterface*> windows;
   std::vector<int> counts;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
@@ -422,6 +424,7 @@ bool g_rows_posted = false;
 // (crescent/window_pins.h PinOpenElsewhere): when a window closes or a pin goes
 // with its tab, they are read again.
 void ScheduleRows(Profile* profile) {
+  TRACE_EVENT0("views", "Crescent.WindowPins.ScheduleRows");
   if (!profile || profile->IsOffTheRecord()) return;
   ++g_generation;
   auto& due = RowsDue();
@@ -778,6 +781,7 @@ bool g_notes_posted = false;
 void PostFlush(base::TimeDelta delay);
 
 void ReportPinnedHere(tabs::TabInterface* tab) {
+  TRACE_EVENT0("views", "Crescent.WindowPins.ReportPinnedHere");
   // Pinning the tab reported it already (crescent_stash.cc SetPinned); the report now says how it came to be a pin.
   NotifyPinChanged(tab->GetContents(), PinChangeKind::kPinnedHere);
 }
@@ -799,6 +803,7 @@ struct Holder {
 //    placeholder beside it goes.
 //  - A load or unload: the rows of the other copies are read again.
 void FlushNotes() {
+  TRACE_EVENT0("views", "Crescent.WindowPins.FlushNotes");
   g_notes_posted = false;
   ++g_generation;
   std::vector<PinNote> notes = std::move(Notes());

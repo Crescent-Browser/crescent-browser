@@ -1,0 +1,307 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Smoke for the outline model, the row list's geometry and the refresh kinds (sidebar_outline_model.h, sidebar_row_list_policy.h,
+// sidebar_refresh_policy.h): which rows come, go, move or repaint between two outlines; which rows show with the folders open or
+// shut; where each row of a long list is, which are built, and where the scroll stays. Standard library only.
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "sidebar_outline_model.h"
+#include "sidebar_refresh_policy.h"
+#include "sidebar_row_list_policy.h"
+
+namespace {
+int failures = 0;
+void Check(bool ok, const char* what) {
+  if (!ok) {
+    std::fprintf(stderr, "FAIL: %s\n", what);
+    ++failures;
+  }
+}
+
+using crescent::OutlineEntry;
+using crescent::OutlineKind;
+using crescent::OutlineOpType;
+
+OutlineEntry Folder(const std::string& id, const std::string& list, size_t depth, const std::u16string& title) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kFolder;
+  row.id = id;
+  row.list = list;
+  row.depth = depth;
+  row.data.title = title;
+  return row;
+}
+OutlineEntry Pin(const std::string& id, const std::string& list, size_t depth, const std::u16string& title) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kPin;
+  row.id = id;
+  row.list = list;
+  row.depth = depth;
+  row.data.title = title;
+  row.data.address = "https://example.test/" + id;
+  return row;
+}
+OutlineEntry Pending(const std::string& id, const std::string& list, size_t depth) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kPending;
+  row.id = id;
+  row.list = list;
+  row.depth = depth;
+  row.data.title = u"waiting";
+  return row;
+}
+
+// Work (folder) holds a pin and Docs (folder); Docs holds a pin; a loose pin; Misc (folder) holds a pin.
+std::vector<OutlineEntry> Sample() {
+  return {Folder("work", "", 0, u"Work"), Pin("p1", "work", 1, u"One"), Folder("docs", "work", 1, u"Docs"),
+          Pin("p2", "docs", 2, u"Two"),   Pin("p3", "", 0, u"Three"),   Folder("misc", "", 0, u"Misc"),
+          Pin("p4", "misc", 1, u"Four")};
+}
+
+void Keys() {
+  const auto keys = crescent::OutlineKeys(Sample());
+  Check(keys.size() == 7 && keys[0] == "f:work#0" && keys[1] == "p:p1#0" && keys[6] == "p:p4#0", "keys name kind and id");
+  // Two pins of one address keep apart, and a folder and a pin of one id do not collide.
+  const std::vector<OutlineEntry> twins = {Pin("a", "", 0, u"A"), Pin("a", "", 0, u"A again"), Folder("a", "", 0, u"A"), Pending("a", "", 0)};
+  const auto twin_keys = crescent::OutlineKeys(twins);
+  Check(twin_keys[0] == "p:a#0" && twin_keys[1] == "p:a#1" && twin_keys[2] == "f:a#0" && twin_keys[3] == "n:a#0", "duplicates are counted");
+  // A rename or a move of the row's text does not change its key.
+  auto renamed = Sample();
+  renamed[0].data.title = u"Work, renamed";
+  Check(crescent::OutlineKeys(renamed) == keys, "keys survive a rename");
+  Check(crescent::OutlineKeys({}).empty(), "no rows, no keys");
+}
+
+void Flatten() {
+  using crescent::FlattenOutline;
+  const auto rows = Sample();
+  using Shown = std::vector<size_t>;
+  // Every folder starts shut: only the top level shows.
+  Check((FlattenOutline(rows, {}) == Shown{0, 4, 5}), "all shut: the top level");
+  // Work open: its pin and the folder Docs show (shut); Docs' pin does not.
+  Check((FlattenOutline(rows, {"work"}) == Shown{0, 1, 2, 4, 5}), "work open");
+  // Docs open under a shut Work: nothing of it shows.
+  Check((FlattenOutline(rows, {"docs"}) == Shown{0, 4, 5}), "docs open under a shut work");
+  Check((FlattenOutline(rows, {"work", "docs", "misc"}) == Shown{0, 1, 2, 3, 4, 5, 6}), "all open");
+  Check(FlattenOutline({}, {"work"}).empty(), "no rows");
+  // A row whose folder is not listed (stale data): hidden until that folder is open.
+  Check(FlattenOutline({Pin("x", "gone", 1, u"X")}, {}).empty(), "a stale folder hides its row");
+  Check((FlattenOutline({Pin("x", "gone", 1, u"X")}, {"gone"}) == Shown{0}), "and shows it once it is open");
+  // A loop in malformed data ends: nothing shows.
+  Check(FlattenOutline({Folder("a", "b", 1, u"A"), Folder("b", "a", 1, u"B"), Pin("c", "a", 2, u"C")}, {}).empty(), "a loop ends");
+}
+
+size_t Count(const crescent::OutlineDiff& diff, OutlineOpType type) { return diff.count(type); }
+
+void Diff() {
+  using crescent::DiffOutline;
+  const auto base = Sample();
+  // Nothing changed: no ops at all.
+  Check(DiffOutline(base, base).empty(), "equal outlines have no ops");
+  Check(DiffOutline({}, {}).empty(), "two empty outlines");
+
+  // A title, a page coming to the front, its icon arriving: updates only, in place.
+  auto changed = base;
+  changed[1].data.title = u"One, later";
+  changed[3].data.active = true;
+  changed[3].data.has_icon = true;
+  auto diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 2 && Count(diff, OutlineOpType::kUpdate) == 2 && !diff.structural(), "state changes are updates and nothing else");
+  Check(diff.ops[0].key == "p:p1#0" && diff.ops[0].from == 1 && diff.ops[0].to == 1, "an update names the row and its place");
+  // A folder renamed: one update.
+  changed = base;
+  changed[5].data.title = u"Misc, renamed";
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kUpdate && diff.ops[0].key == "f:misc#0", "a rename is one update");
+
+  // A pin added at the end of a folder, one removed.
+  changed = base;
+  changed.insert(changed.begin() + 4, Pin("p9", "docs", 2, u"Nine"));
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kInsert && diff.ops[0].to == 4 && diff.ops[0].key == "p:p9#0", "an insert");
+  Check(diff.structural(), "an insert is structural");
+  changed = base;
+  changed.erase(changed.begin() + 1);
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kRemove && diff.ops[0].from == 1 && diff.ops[0].key == "p:p1#0", "a remove");
+  // A shut folder's rows are not in the list at all: the diff is of the whole outline, so a folder holding rows going away is several removes.
+  changed = base;
+  changed.erase(changed.begin() + 5, changed.end());
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 2 && Count(diff, OutlineOpType::kRemove) == 2 && diff.ops[0].from == 5 && diff.ops[1].from == 6, "a folder and its pin removed");
+
+  // A loose pin dragged to the top: one move (the others keep their order).
+  changed = base;
+  std::rotate(changed.begin(), changed.begin() + 4, changed.begin() + 5);  // p3 first
+  changed[0].depth = 0;
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kMove && diff.ops[0].key == "p:p3#0" && diff.ops[0].from == 4 && diff.ops[0].to == 0,
+        "dragging a pin to the top is one move");
+  // The first row to the end: also one move, of that row.
+  changed = base;
+  std::rotate(changed.begin(), changed.begin() + 1, changed.end());
+  diff = DiffOutline(base, changed);
+  Check(Count(diff, OutlineOpType::kMove) == 1 && diff.ops.size() == 1 && diff.ops[0].key == "f:work#0", "a row moved to the end is one move");
+
+  // A pin into a folder it sat right before: the order of the rows is the same, only its folder differs: still a move.
+  const std::vector<OutlineEntry> before = {Folder("f", "", 0, u"F"), Pin("a", "", 0, u"A")};
+  const std::vector<OutlineEntry> after = {Folder("f", "", 0, u"F"), Pin("a", "f", 1, u"A")};
+  diff = DiffOutline(before, after);
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kMove && diff.ops[0].key == "p:a#0", "into a folder is a move though the order is the same");
+
+  // Moved and renamed: a move and an update, in that order.
+  changed = base;
+  std::rotate(changed.begin(), changed.begin() + 4, changed.begin() + 5);
+  changed[0].data.title = u"Three, renamed";
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() == 2 && diff.ops[0].type == OutlineOpType::kMove && diff.ops[1].type == OutlineOpType::kUpdate, "moves come before updates");
+
+  // The order of the ops: removes, inserts, moves, updates.
+  changed = base;
+  changed.erase(changed.begin() + 6);                       // p4 gone
+  changed.insert(changed.begin() + 2, Pin("n1", "work", 1, u"New"));  // one in
+  std::rotate(changed.begin(), changed.begin() + 5, changed.begin() + 6);  // p3 first
+  changed[0].depth = 0;
+  changed[1].data.title = u"Work, renamed";                 // (now the second row: a rename)
+  diff = DiffOutline(base, changed);
+  Check(diff.ops.size() >= 3, "several kinds at once");
+  bool ordered = true;
+  for (size_t i = 1; i < diff.ops.size(); ++i) ordered = ordered && static_cast<int>(diff.ops[i - 1].type) <= static_cast<int>(diff.ops[i].type);
+  Check(ordered, "removes, inserts, moves, updates");
+
+  // The same pin twice, one gone: the later one (the key "#1") is what goes.
+  const std::vector<OutlineEntry> twins = {Pin("a", "", 0, u"A"), Pin("a", "", 0, u"A")};
+  diff = DiffOutline(twins, {twins[0]});
+  Check(diff.ops.size() == 1 && diff.ops[0].type == OutlineOpType::kRemove && diff.ops[0].key == "p:a#1", "twins are counted in order");
+
+  // A whole Space swapped: everything out, everything in, nothing moved.
+  diff = DiffOutline(base, {Pin("z1", "", 0, u"Z"), Pin("z2", "", 0, u"Z2")});
+  Check(Count(diff, OutlineOpType::kRemove) == 7 && Count(diff, OutlineOpType::kInsert) == 2 && Count(diff, OutlineOpType::kMove) == 0, "a different Space");
+  // From nothing: all inserts. To nothing: all removes.
+  Check(Count(DiffOutline({}, base), OutlineOpType::kInsert) == 7 && DiffOutline({}, base).ops.size() == 7, "from empty");
+  Check(Count(DiffOutline(base, {}), OutlineOpType::kRemove) == 7 && DiffOutline(base, {}).ops.size() == 7, "to empty");
+
+  // A long list with a few changes stays proportionate (and fast: the longest-run search is n log n).
+  std::vector<OutlineEntry> big;
+  for (int i = 0; i < 5000; ++i) big.push_back(Pin("pin" + std::to_string(i), "", 0, u"Pin"));
+  auto big_changed = big;
+  big_changed[10].data.title = u"renamed";
+  big_changed.erase(big_changed.begin() + 2000);
+  std::rotate(big_changed.begin() + 100, big_changed.begin() + 4000, big_changed.begin() + 4001);
+  diff = DiffOutline(big, big_changed);
+  Check(Count(diff, OutlineOpType::kRemove) == 1 && Count(diff, OutlineOpType::kMove) == 1 && Count(diff, OutlineOpType::kUpdate) == 1 && diff.ops.size() == 3,
+        "5000 rows: a remove, a move and an update");
+}
+
+void Geometry() {
+  using namespace crescent;
+  // 100 rows of 28 with a gap of 2: a row every 30; no gap after the last.
+  const RowGeometry g = UniformRowGeometry(100, 28, 2);
+  Check(g.size() == 100 && g.tops[0] == 0 && g.tops[1] == 30 && g.tops[99] == 2970 && g.total == 2998, "uniform geometry");
+  Check(RowIndexAt(g, 0) == 0 && RowIndexAt(g, 27) == 0, "inside the first row");
+  Check(RowIndexAt(g, 28) == 1 && RowIndexAt(g, 29) == 1, "the gap belongs to the row after");
+  Check(RowIndexAt(g, 30) == 1 && RowIndexAt(g, 57) == 1 && RowIndexAt(g, 58) == 2, "boundaries");
+  Check(RowIndexAt(g, 2997) == 99 && RowIndexAt(g, 2998) == 100 && RowIndexAt(g, 99999) == 100, "past the last row");
+  Check(RowIndexAt(RowGeometry{}, 0) == 0, "no rows");
+
+  // Mixed heights (a row with a second line).
+  const RowGeometry mixed = BuildRowGeometry({28, 44, 28, 10}, 4);
+  Check(mixed.tops == (std::vector<int>{0, 32, 80, 112}) && mixed.total == 122, "mixed heights");
+  Check(RowIndexAt(mixed, 31) == 1 && RowIndexAt(mixed, 75) == 1 && RowIndexAt(mixed, 77) == 2, "mixed boundaries");
+
+  // The built band: what shows plus a screen above and below.
+  const RowRange shown = RowsInBand(g, 600, 300, 0);
+  Check(shown.first == 20 && shown.last == 30, "the rows the viewport touches");  // 600..900: rows 20..29
+  const RowRange wide = RowsInBand(g, 600, 300, 300);
+  Check(wide.first == 10 && wide.last == 40, "one screen more each way");
+  Check(RowsInBand(g, 0, 300, 300).first == 0, "no rows before the first");
+  Check(RowsInBand(g, 2900, 300, 300).last == 100, "none after the last");
+  Check(RowsInBand(g, 99999, 300, 0).size() == 0, "scrolled past the end builds nothing");
+  Check((RowsInBand(g, 0, 0, 0) == RowRange{0, 24}), "no viewport yet: the first rows");
+  Check((RowsInBand(UniformRowGeometry(5, 28, 2), 0, 0, 0) == RowRange{0, 5}), "fewer rows than that");
+  Check(RowsInBand(RowGeometry{}, 0, 300, 300).size() == 0, "an empty list builds nothing");
+  // A tall viewport over a long list builds rows in proportion to what shows, not to the list.
+  const RowGeometry huge = UniformRowGeometry(20000, 28, 2);
+  Check(RowsInBand(huge, 300000, 600, 600).size() <= 65, "20000 rows build about 60");
+
+  // Held rows stay built wherever they are; the result is sorted and has each once.
+  const auto built = RowsToRealize({20, 25}, {3, 22, 90, 500}, 100);
+  Check((built == std::vector<size_t>{3, 20, 21, 22, 23, 24, 90}), "the band and the held rows, a row past the end dropped");
+  Check(RowsToRealize({}, {}, 100).empty(), "nothing held, no band");
+  Check((RowsToRealize({0, 5}, {}, 3) == std::vector<size_t>{0, 1, 2}), "a band is cut at the count");
+
+  // The scroll stays with the first row in view when rows come in above it.
+  std::vector<std::string> old_keys;
+  for (int i = 0; i < 100; ++i) old_keys.push_back("k" + std::to_string(i));
+  std::vector<std::string> new_keys = old_keys;
+  new_keys.insert(new_keys.begin(), {"n1", "n2", "n3"});
+  const RowGeometry bigger = UniformRowGeometry(103, 28, 2);
+  // Scrolled to 605: row 20 (top 600) is in view with 5 points above it hidden. Three rows above it: it is at 690 now; keep that offset.
+  Check(AnchoredScrollTop(old_keys, g, new_keys, bigger, 605, 300) == 695, "rows inserted above: the view moves down with its row");
+  // Rows inserted below do not move the view.
+  std::vector<std::string> below = old_keys;
+  below.push_back("late");
+  Check(AnchoredScrollTop(old_keys, g, below, UniformRowGeometry(101, 28, 2), 605, 300) == 605, "rows inserted below");
+  // The first row in view is removed: the next one stands in for it.
+  std::vector<std::string> removed = old_keys;
+  removed.erase(removed.begin() + 20);
+  // (row 21 was at 630, 25 below the view's top at 605; now it is row 20, at 600: 600 - 25 = 575)
+  Check(AnchoredScrollTop(old_keys, g, removed, UniformRowGeometry(99, 28, 2), 605, 300) == 575, "a removed row is stood in for by the next");
+  // Nothing in common: the offset is kept, within the new height.
+  // The first row in view is dropped five places down: the view stays with the rows around it, it does not follow the row.
+  std::vector<std::string> dropped = old_keys;
+  dropped.erase(dropped.begin() + 20);
+  dropped.insert(dropped.begin() + 25, "k20");
+  Check(AnchoredScrollTop(old_keys, g, dropped, g, 605, 300, {"k20"}) == 575, "a moved row is not the anchor");
+  Check(AnchoredScrollTop(old_keys, g, dropped, g, 605, 300) == 755, "(it would have followed the row)");
+  Check(AnchoredScrollTop(old_keys, g, {"x"}, UniformRowGeometry(1, 28, 2), 605, 300) == 0, "another list: back at the top");
+  Check(AnchoredScrollTop({}, RowGeometry{}, new_keys, bigger, 40, 300) == 40, "from an empty list the offset stays");
+  Check(ClampScrollTop(5000, 2998, 300) == 2698 && ClampScrollTop(-4, 2998, 300) == 0 && ClampScrollTop(10, 100, 300) == 0, "clamped to the list");
+
+  // Right to left: a row's left edge mirrors across the list.
+  Check(MirrorRowX(12, 200, 260, false) == 12 && MirrorRowX(12, 200, 260, true) == 48, "RTL mirroring");
+}
+
+void Refresh() {
+  using namespace crescent;
+  // What each change asks of an outline.
+  Check(DirtyKindOf(OutlineEvent::kTabTitle) == DirtyKind::kRowState, "a title is a row's state");
+  Check(DirtyKindOf(OutlineEvent::kTabIcon) == DirtyKind::kRowState, "an icon is a row's state");
+  Check(DirtyKindOf(OutlineEvent::kTabLoading) == DirtyKind::kRowState, "loading is a row's state");
+  Check(DirtyKindOf(OutlineEvent::kSelection) == DirtyKind::kRowState, "the page in front is a row's state");
+  Check(DirtyKindOf(OutlineEvent::kSnoozeTick) == DirtyKind::kRowState, "the snooze tick is a row's state");
+  Check(DirtyKindOf(OutlineEvent::kFolderPreviews) == DirtyKind::kRowState, "previews are a row's state");
+  for (const auto event : {OutlineEvent::kTabInserted, OutlineEvent::kTabRemoved, OutlineEvent::kTabMoved, OutlineEvent::kTabPinnedChanged,
+                           OutlineEvent::kTabSpaceChanged, OutlineEvent::kTabFolderChanged, OutlineEvent::kFoldersPref, OutlineEvent::kRegistryPref,
+                           OutlineEvent::kImportedPref})
+    Check(DirtyKindOf(event) == DirtyKind::kStructure, "membership and order are structure");
+  Check(DirtyKindOf(OutlineEvent::kSpaceShown) == DirtyKind::kSpaceShown, "another Space shown");
+  // Merging: structure absorbs state; the Space shown absorbs both; none changes nothing.
+  Check(MergeDirty(DirtyKind::kRowState, DirtyKind::kStructure) == DirtyKind::kStructure, "structure absorbs state");
+  Check(MergeDirty(DirtyKind::kStructure, DirtyKind::kRowState) == DirtyKind::kStructure, "in either order");
+  Check(MergeDirty(DirtyKind::kStructure, DirtyKind::kSpaceShown) == DirtyKind::kSpaceShown, "a Space switch absorbs structure");
+  Check(MergeDirty(DirtyKind::kSpaceShown, DirtyKind::kRowState) == DirtyKind::kSpaceShown, "and state");
+  Check(MergeDirty(DirtyKind::kNone, DirtyKind::kRowState) == DirtyKind::kRowState && MergeDirty(DirtyKind::kNone, DirtyKind::kNone) == DirtyKind::kNone, "none");
+  // Only structure builds rows again.
+  Check(!DirtyBuildsRows(DirtyKind::kNone) && !DirtyBuildsRows(DirtyKind::kRowState), "no walk for state");
+  Check(DirtyBuildsRows(DirtyKind::kStructure) && DirtyBuildsRows(DirtyKind::kSpaceShown), "a walk for structure");
+}
+}  // namespace
+
+int main() {
+  Keys();
+  Flatten();
+  Diff();
+  Geometry();
+  Refresh();
+  if (failures) {
+    std::fprintf(stderr, "%d check(s) failed\n", failures);
+    return 1;
+  }
+  std::puts("SIDEBAR_OUTLINE_PASS");
+  return 0;
+}

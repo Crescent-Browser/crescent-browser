@@ -7,20 +7,22 @@
   'use strict';
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const hubName = facts => facts.hubName || 'your Hub Mac';
+  // (`cloud`: the library is on Crescent Cloud, not on a Hub Mac)
+  const hubName = facts => (facts.cloud ? 'Crescent Cloud' : facts.hubName || 'your Hub Mac');
 
   // The words for what the pull is stuck on. Each one has the way forward the screen offers (first_pull_policy.h: WayForward).
   const BLOCKS = {
     choose: facts => ({
-      text: `This Mac already has ${plural(facts.ownSpaces || 0, 'Space', 'Spaces')} and ${plural(facts.ownPins || 0, 'pin', 'pins')} of its own. Add them to your Hub, or keep them on this Mac only?`,
+      text: `This Mac already has ${plural(facts.ownSpaces || 0, 'Space', 'Spaces')} and ${plural(facts.ownPins || 0, 'pin', 'pins')} of its own. Add them to ${facts.cloud ? 'Crescent Cloud' : 'your Hub'}, or keep them on this Mac only?`,
       action: 'choose',
     }),
     updateHub: facts => ({
-      text: `Update Crescent Browser on ${hubName(facts)} to bring your library to this Mac. Then check again.`,
+      text: `Update Crescent Browser on ${facts.cloud ? 'your first Mac' : hubName(facts)} to bring your library to this Mac. Then check again.`,
       action: 'try-again', label: 'Check again',
     }),
     offline: facts => ({
-      text: `Your Hub on ${hubName(facts)} isn’t answering. Make sure it’s awake and on the same network or Tailscale.`,
+      text: facts.cloud ? 'Crescent Cloud isn’t answering. Check this Mac’s internet connection.'
+        : `Your Hub on ${hubName(facts)} isn’t answering. Make sure it’s awake and on the same network or Tailscale.`,
       action: 'try-again', label: 'Try again',
     }),
     signedOut: () => ({
