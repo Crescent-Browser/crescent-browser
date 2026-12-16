@@ -2,7 +2,7 @@
 # Copyright 2026 Crescent Authors. MIT License.
 # Start (or restart) a dev build on a disposable test Profile with a loopback-only debugging port, and print the pages it opened.
 #
-#   CRESCENT_APP="$HOME/Applications/Crescent Dev/Crescent Browser.app" \
+#   CRESCENT_APP="$HOME/Applications/Crescent Dev/Crescent Dev.app" \
 #   CRESCENT_ACCOUNTS_ORIGIN=<the dev account service origin> \
 #   tools/two-mac-qa/launch.sh [--new] <profile-dir> <port>
 #
@@ -17,7 +17,7 @@ if [[ ${1:-} == --new ]]; then fresh=1; shift; fi
 [[ $# == 2 ]] || { print -u2 'usage: launch.sh [--new] <profile-dir> <port>'; exit 64; }
 profile=$1; port=$2
 [[ $port == <1024-65535> ]] || { print -u2 'the port must be 1024-65535'; exit 64; }
-app=${CRESCENT_APP:-"$HOME/Applications/Crescent Dev/Crescent Browser.app"}
+app=${CRESCENT_APP:-"$HOME/Applications/Crescent Dev/Crescent Dev.app"}
 origin=${CRESCENT_ACCOUNTS_ORIGIN:-}
 [[ -n $origin ]] || { print -u2 'set CRESCENT_ACCOUNTS_ORIGIN to the development account service (https://...)'; exit 64; }
 [[ $origin == https://*dev* ]] || { print -u2 "refusing $origin: a test run must use a development service"; exit 64; }

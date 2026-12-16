@@ -160,7 +160,7 @@ class Retire(unittest.TestCase):
         'path:   {home}/Applications/Crescent Old Release/Crescent Browser.app (0x1)\nidentifier:   org.crescent.browser\n',
         'path:   {home}/Applications/Crescent Unsaid/Crescent Browser.app (0x1)\nbundle id: com.crescentbrowser.macos.qa\n',
         'path:   {home}/Applications/Crescent Other/Crescent Browser.app (0x1)\nidentifier:   org.example.crescent\n',
-        'path:   {home}/Applications/Crescent QA/Crescent Browser.app (0x1)\nidentifier:   ' + QA + '\n',
+        'path:   {home}/Applications/Crescent QA/Crescent QA.app (0x1)\nidentifier:   ' + QA + '\n',
     ])
 
     def test_only_stale_qa_and_development_registrations_are_unregistered_never_the_production_browser(self):
@@ -172,7 +172,7 @@ class Retire(unittest.TestCase):
         for command in self.lsregister:
             if command[0] == '-u':
                 self.assertFalse(any(name in command[1] for name in refused), command)
-        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent Browser.app')])  # and the new copy only
+        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent QA.app')])  # and the new copy only
 
     def refused(self, *extra):
         with self.assertRaises(SystemExit) as raised:
@@ -198,11 +198,11 @@ class Retire(unittest.TestCase):
     def test_an_installed_app_that_is_a_link_is_refused_before_anything_is_copied(self):
         self.app(self.root / 'elsewhere/Crescent Browser.app', QA)
         (self.apps / 'Crescent QA').mkdir(parents=True)
-        (self.apps / 'Crescent QA/Crescent Browser.app').symlink_to(self.root / 'elsewhere/Crescent Browser.app')
+        (self.apps / 'Crescent QA/Crescent QA.app').symlink_to(self.root / 'elsewhere/Crescent Browser.app')
         self.assertIn('is a symbolic link', self.refused('--retire'))
         self.assertEqual(self.lsregister, [])
         self.assertNotIn('cp', self.commands, 'the new build was copied before the link was looked at')
-        self.assertEqual(sorted(path.name for path in (self.apps / 'Crescent QA').iterdir()), ['Crescent Browser.app'])
+        self.assertEqual(sorted(path.name for path in (self.apps / 'Crescent QA').iterdir()), ['Crescent QA.app'])
         self.assertTrue((self.root / 'elsewhere/Crescent Browser.app/Contents/Info.plist').is_file())
 
     def test_a_retirement_candidate_that_is_the_new_app_under_another_name_is_not_retired(self):
@@ -216,7 +216,7 @@ class Retire(unittest.TestCase):
         self.app(self.apps / 'Crescent QA old/Crescent Browser.app', QA)  # a real older copy, which does go
         self.install('--retire', during=swap)
         self.assertEqual(self.retired(), ['Crescent QA old/Crescent Browser.app'])
-        self.assertTrue((self.apps / 'Crescent Moved/Crescent Browser.app/Contents/Info.plist').is_file(), 'the new app was retired')
+        self.assertTrue((self.apps / 'Crescent Moved/Crescent QA.app/Contents/Info.plist').is_file(), 'the new app was retired')
 
 
     def test_a_folder_that_differs_only_in_case_is_never_the_older_copy_of_the_new_app(self):
@@ -230,21 +230,21 @@ class Retire(unittest.TestCase):
                 self.app(self.apps / 'Crescent Qa/Crescent Browser.app', QA)
                 with mock.patch.object(os.path, 'samefile', same_file):
                     self.install('--retire')
-                self.assertEqual(self.retired(), [])
-                self.assertFalse((self.home / '.Trash').exists())
+                # --retire moves nothing but, on a case-insensitive volume, the install folder's own old copy (migrated)
+                self.assertLessEqual(self.retired(), ['Crescent QA/Crescent Browser.app'])
                 installed = [path for path in self.apps.iterdir() if path.name.casefold() == 'crescent qa']
-                self.assertTrue(installed and all((path / 'Crescent Browser.app/Contents/Info.plist').is_file() for path in installed))
+                self.assertTrue(installed and all((path / 'Crescent QA.app/Contents/Info.plist').is_file() for path in installed))
 
     def test_a_folder_the_volume_says_is_the_install_folder_is_never_retired(self):
         # Another spelling of the same folder that no comparison of names shows (a firmlink, a Unicode spelling): only the volume
         # knows. `os.path.samefile` stands in for it here: `Crescent Alias` is the install folder.
-        self.app(self.apps / 'Crescent Alias/Crescent Browser.app', QA)
+        self.app(self.apps / 'Crescent Alias/Crescent QA.app', QA)
         real = os.path.samefile
 
         def volume(first, second):
             names = {Path(os.fspath(first)).name, Path(os.fspath(second)).name}
             parents = {Path(os.fspath(first)).parent.name, Path(os.fspath(second)).parent.name}
-            if names == {'Crescent Browser.app'} and parents == {'Crescent Alias', 'Crescent QA'}:
+            if names == {'Crescent QA.app'} and parents == {'Crescent Alias', 'Crescent QA'}:
                 return True
             if {Path(os.fspath(first)).name, Path(os.fspath(second)).name} == {'Crescent Alias', 'Crescent QA'}:
                 return True
@@ -253,12 +253,12 @@ class Retire(unittest.TestCase):
         with mock.patch.object(os.path, 'samefile', volume):
             self.install('--retire')
         self.assertEqual(self.retired(), [])
-        self.assertTrue((self.apps / 'Crescent Alias/Crescent Browser.app/Contents/Info.plist').is_file())
+        self.assertTrue((self.apps / 'Crescent Alias/Crescent QA.app/Contents/Info.plist').is_file())
 
     def test_a_case_variant_of_the_install_path_in_the_dump_is_not_unregistered(self):
         dump = ('-' * 80 + '\n').join([
-            f'path:   {self.apps}/CRESCENT QA/Crescent Browser.app (0x1)\nidentifier:   {QA}\n',
-            f'path:   {self.apps}/Crescent QA/Crescent Browser.app (0x1)\nidentifier:   {QA}.old\n'])
+            f'path:   {self.apps}/CRESCENT QA/Crescent QA.app (0x1)\nidentifier:   {QA}\n',
+            f'path:   {self.apps}/Crescent QA/Crescent QA.app (0x1)\nidentifier:   {QA}.old\n'])
         self.install(dump=dump)
         self.assertEqual([command for command in self.lsregister if command[0] == '-u'], [])
 
@@ -273,6 +273,47 @@ class Retire(unittest.TestCase):
         self.install(dump=dump)
         unregistered = [command[1] for command in self.lsregister if command[0] == '-u']
         self.assertEqual(unregistered, [f'{self.apps}/Crescent Stale/Crescent Browser.app'])  # and only the stale copy
+
+    # The QA app used to be installed as `Crescent QA/Crescent Browser.app`, the release's visible name.
+    def trashed(self):
+        return sorted(str(path.relative_to(self.home / '.Trash')) for path in (self.home / '.Trash').rglob('*.app'))
+
+    def test_an_old_qa_copy_under_the_former_name_moves_to_the_trash_and_is_unregistered_after_the_new_one_is_installed(self):
+        old = self.app(self.apps / 'Crescent QA/Crescent Browser.app', QA + '.next20')
+        dump = f'path:   {old} (0x1)\nidentifier:   {QA}.next20\n'
+        self.install(dump=dump)
+        self.assertFalse(old.exists())
+        self.assertTrue((self.apps / 'Crescent QA/Crescent QA.app/Contents/Info.plist').is_file())
+        self.assertEqual(len(self.trashed()), 1)
+        self.assertTrue(self.trashed()[0].endswith('Crescent QA/Crescent Browser.app'))
+        self.assertIn(['-u', str(old)], self.lsregister)
+        self.assertEqual(self.lsregister[-1], ['-f', str(self.apps / 'Crescent QA/Crescent QA.app')])
+        self.assertEqual(self.retired(), ['Crescent QA/Crescent Browser.app'])  # same Trash layout as --retire
+
+    def test_an_old_copy_that_is_not_a_qa_bundle_stays_where_it_is(self):
+        for label, bundle_id in (('release', 'com.crescentbrowser.macos'), ('dev', 'com.crescentbrowser.macos.dev'),
+                                 ('lookalike', QA + 'evil'), ('none', None)):
+            with self.subTest(label):
+                shutil.rmtree(self.home, ignore_errors=True)
+                old = self.app(self.apps / 'Crescent QA/Crescent Browser.app', bundle_id)
+                self.install()
+                self.assertTrue(old.is_dir())
+                self.assertFalse((self.home / '.Trash').exists())
+                self.assertTrue((self.apps / 'Crescent QA/Crescent QA.app/Contents/Info.plist').is_file())
+        shutil.rmtree(self.home, ignore_errors=True)
+        elsewhere = self.app(self.root / 'elsewhere/Crescent Browser.app', QA)
+        (self.apps / 'Crescent QA').mkdir(parents=True)
+        (self.apps / 'Crescent QA/Crescent Browser.app').symlink_to(elsewhere)
+        self.install()
+        self.assertTrue((self.apps / 'Crescent QA/Crescent Browser.app').is_symlink())
+        self.assertTrue(elsewhere.is_dir())
+
+    def test_the_old_copy_stays_when_the_new_one_is_refused(self):
+        old = self.app(self.apps / 'Crescent QA/Crescent Browser.app', QA)
+        self.app(self.apps / 'Crescent QA/Crescent QA.app', 'com.crescentbrowser.macos')  # a release in the new app's place
+        self.assertIn('not a Crescent QA app', self.refused())
+        self.assertTrue(old.is_dir())
+        self.assertFalse((self.home / '.Trash').exists())
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ so macOS asks for per-app permissions such as notifications at most once. To kee
 Launch Services from resolving an older copy with that same identity, this script:
 
   1. refuses to run while any Crescent QA copy is still running (quit them first);
-  2. replaces ~/Applications/Crescent QA/Crescent Browser.app with the new build
+  2. replaces ~/Applications/Crescent QA/Crescent QA.app with the new build
      (copied as signed), only if nothing has appeared there meanwhile (an exclusive rename);
   3. unregisters every other registered QA/dev copy (a bundle ID com.crescentbrowser.macos.<something>, or one
      still under the retired org.crescent.browser prefix) from Launch Services (registration only; files are
@@ -21,6 +21,11 @@ com.crescentbrowser.macos.qa.<run>, and the executable that plist names. An ordi
 else, a release or other app, or a plist with no executable behind it is left alone and the script stops first. The check is
 made twice: before anything is copied, and again on the occupant after it has been moved aside (it can change while the new
 build is copied and verified): a mismatch puts it straight back, before Launch Services or older folders are touched.
+
+The app is named Crescent QA.app so that it never shows as "Crescent Browser" (the release's name) in the Applications or Open
+dialogs. An older QA copy at ~/Applications/Crescent QA/Crescent Browser.app is migrated: it must pass the same checks as the app
+it replaces (a real QA bundle with its executable), and only after the new copy is installed is it moved to the Trash (reversible,
+as --retire does) and unregistered from Launch Services. When it is not a QA bundle it is left where it is, with a note.
 
 Before anything is changed, the new build is copied beside the installed one and that
 copy is verified; only a copy that passed replaces the installed app. Only the Crescent
@@ -99,7 +104,9 @@ else:
         sys.exit('This QA build\'s signature would not keep the keychain\'s trust from build to build: '
                  + '; '.join(problems))
 home_apps = Path.home() / 'Applications'
-target = home_apps / 'Crescent QA' / 'Crescent Browser.app'
+target = home_apps / 'Crescent QA' / 'Crescent QA.app'
+# Where QA copies were installed before the QA app got its own name (it shared the release's name, "Crescent Browser").
+legacy = target.parent / 'Crescent Browser.app'
 # The install folder is a real folder: through a link, the new app would also be at another folder's path, and retiring "older
 # copies" there would move the new app to the Trash (a `Crescent QA` linked to another folder did exactly that). An installed app
 # that is itself a link is refused below, by the occupant check, before anything is copied.
@@ -115,7 +122,8 @@ processes = subprocess.run(['ps', '-ww', '-axo', 'pid=,comm='],
 running = '\n'.join(line.strip() for line in processes.splitlines()
                     if len(line.split(None, 1)) == 2 and
                     line.split(None, 1)[1].endswith(
-                        'Crescent Browser.app/Contents/MacOS/Crescent Browser'))
+                        ('Crescent QA.app/Contents/MacOS/Crescent Browser',
+                         'Crescent Browser.app/Contents/MacOS/Crescent Browser')))
 if running:
     sys.exit('Quit running Crescent copies first:\n' + running)
 
@@ -167,6 +175,14 @@ occupant = occupant_problem(target)
 if occupant:
     sys.exit(f'{target} is {occupant}, not a Crescent QA app ({QA_ID}). This installer replaces only a QA copy, and what it '
              'replaces is deleted: move that aside yourself if it is meant to go. Nothing was changed.')
+
+# An older copy under the former name is migrated only when it is a real QA bundle; anything else there is not ours to move.
+legacy_note = None
+if os.path.lexists(legacy):
+    legacy_problem = occupant_problem(legacy)
+    if legacy_problem:
+        legacy_note = f'{legacy} is {legacy_problem}, not a Crescent QA app, so it was left where it is.'
+        print('note: ' + legacy_note, file=sys.stderr)
 
 # Copy the new build beside the installed one and verify that copy. Nothing else is changed until it has passed.
 target.parent.mkdir(parents=True, exist_ok=True)
@@ -245,7 +261,7 @@ def registered_copies(dump):
                 path = line.split(':', 1)[1].strip().split(' (')[0]
             elif line.startswith('identifier:') and identifier is None:
                 identifier = line.split(':', 1)[1].strip().split(' (')[0]
-        if path and identifier and path.endswith('Crescent Browser.app'):
+        if path and identifier and path.endswith('.app') and os.path.basename(path).startswith('Crescent'):
             found[path] = identifier
     return found
 
@@ -290,11 +306,21 @@ for path, identifier in sorted(registered_copies(dump).items()):
         subprocess.run([LSREGISTER, '-u', path], capture_output=True)
         unregistered.append(path)
 
+trash = Path.home() / '.Trash' / f'Crescent QA retired {time.strftime("%Y%m%d-%H%M%S")}'
+migrated = None
+# The old QA copy under the former name goes only now that the new copy is installed and verified (the staged copy passed
+# codesign, and what is at the install path is a QA bundle). It is looked at again right before it moves, and moves by itself.
+if legacy_note is None and os.path.lexists(legacy) and occupant_problem(target) is None \
+        and occupant_problem(legacy) is None and not same_place(legacy, target):
+    (trash / target.parent.name).mkdir(parents=True, exist_ok=True)
+    shutil.move(str(legacy), str(trash / target.parent.name / legacy.name))
+    subprocess.run([LSREGISTER, '-u', str(legacy)], capture_output=True)
+    migrated = f'{target.parent.name}/{legacy.name}'
+
 retired = []
 if args.retire:
     # Only QA BUNDLES go to the Trash, each by itself: never a folder, never what else is in it (an owner's note, a release app, a
     # bundle that is not the QA identity or not a whole bundle).
-    trash = Path.home() / '.Trash' / f'Crescent QA retired {time.strftime("%Y%m%d-%H%M%S")}'
     for folder in sorted(home_apps.glob('Crescent*')):
         if folder == target.parent or folder.is_symlink() or not folder.is_dir():
             continue
@@ -311,7 +337,7 @@ subprocess.run([LSREGISTER, '-f', str(target)], check=True)
 receipt = {'app': str(target), 'bundleId': QA_ID, 'source': str(source),
            'signing': 'ad hoc' if signed_by['adhoc'] or not signed_by['team'] else signed_by['authority'],
            'teamId': None if signed_by['adhoc'] else signed_by['team'],
-           'unregisteredCopies': len(unregistered), 'retiredBundles': retired,
+           'unregisteredCopies': len(unregistered), 'retiredBundles': retired, 'migratedOldCopy': migrated,
            'installedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 (root / 'build/qa-install.json').write_text(json.dumps(receipt, indent=2) + '\n')
 print(json.dumps(receipt, indent=2))

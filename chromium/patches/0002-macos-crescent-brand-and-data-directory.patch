@@ -24,7 +24,7 @@
  <plist version="1.0">
  <dict>
 +	<key>CrProductDirName</key>
-+	<string>Crescent</string>
++	<string>Crescent Dev</string>
 +	<key>NSAppleEventsUsageDescription</key>
 +	<string>Crescent Browser opens a Little Arc window for your Crescent account sign-in when Arc is your default browser.</string>
  	<key>CFBundleDevelopmentRegion</key>

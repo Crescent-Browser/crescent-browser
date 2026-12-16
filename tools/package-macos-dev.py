@@ -19,7 +19,7 @@ sys.path.insert(0, str(root / 'tools/release'))
 import stable_signature  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--output', type=Path, default=root / 'build/dev/Crescent Browser.app')
+parser.add_argument('--output', type=Path, default=root / 'build/dev/Crescent Dev.app')
 parser.add_argument('--qa', action='store_true', help='Use a distinct QA bundle identity and default data directory')
 parser.add_argument('--qa-suffix', default='', help='Optional unique QA identity suffix (lowercase a-z0-9, starting with a letter)')
 parser.add_argument('--identity', help='Sign with this code-signing identity, named in full (docs/signing.md), '
@@ -35,6 +35,9 @@ if sys.platform != 'darwin':
 source = root / '.cache/chromium/src/out/Crescent'
 app = source / 'Crescent Browser.app'
 output = args.output.expanduser().resolve()
+if output.name == 'Crescent Browser.app':
+    sys.exit("The name 'Crescent Browser.app' belongs to the release. Choose another file name for a test copy, for example "
+             "'Crescent Dev.app' or 'Crescent QA.app', so it never shows up as the release in the Applications or Open dialogs.")
 if output.exists() or output.suffix != '.app':
     sys.exit('Choose a new .app output path; existing apps are never overwritten.')
 if source == output or source in output.parents:
@@ -65,6 +68,18 @@ def package_verified(build):
         sys.exit('Expected a component development build with local dylibs.')
     output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(['cp', '-cR', str(app), str(output)], check=True)
+    # What people see in Finder, the Dock and the Open dialogs, and where the app keeps its data: never the release's
+    # "Crescent Browser" / `Crescent` (docs/identifiers.md). Only the main app's plist is edited, and before anything is signed.
+    shown_name = 'Crescent Dev'
+    data_directory = 'Crescent Dev'
+    if args.qa:
+        shown_name = data_directory = 'Crescent QA' + (' ' + args.qa_suffix if args.qa_suffix else '')
+    main_plist = output / 'Contents/Info.plist'
+    metadata = plistlib.loads(main_plist.read_bytes())
+    metadata['CFBundleName'] = shown_name
+    metadata['CFBundleDisplayName'] = shown_name
+    metadata['CrProductDirName'] = data_directory
+    main_plist.write_bytes(plistlib.dumps(metadata))
     if args.qa:
         # One stable QA bundle identity for every QA build. macOS keys
         # per-app permissions (notifications, Downloads access) by bundle ID,
@@ -80,8 +95,6 @@ def package_verified(build):
             if identifier.startswith('com.crescentbrowser.macos.dev'):
                 metadata['CFBundleIdentifier'] = identifier.replace(
                     'com.crescentbrowser.macos.dev', 'com.crescentbrowser.macos.qa', 1)
-                if path == output / 'Contents/Info.plist':
-                    metadata['CrProductDirName'] = 'Crescent QA' + (' ' + args.qa_suffix if args.qa_suffix else '')
                 path.write_bytes(plistlib.dumps(metadata))
         info = plistlib.loads((output / 'Contents/Info.plist').read_bytes())
     frameworks = output / 'Contents/Frameworks'

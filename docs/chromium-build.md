@@ -113,7 +113,7 @@ python3 tools/package-macos-dev.py
 For a separately addressable QA app:
 
 ```
-python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent Browser.app'
+python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent QA.app'
 ```
 
 On the release Mac, add `--identity "Developer ID Application: Minyu Gao (RKS6P2346W)"
@@ -123,7 +123,15 @@ QA build unless `--allow-adhoc` is passed. See docs/signing.md.
 
 `--qa` changes the copied main/helper/framework bundle identifiers from the
 development prefix to `com.crescentbrowser.macos.qa`, selects `Crescent QA` as its
-default application-data directory, and signs the result again. Tests still use
+default application-data directory, and signs the result again.
+Every packaged copy is named so that it never looks like the release in the
+Applications or Open dialogs: its `CFBundleName` and `CFBundleDisplayName` are
+`Crescent Dev` (or `Crescent QA`, with the suffix after `--qa-suffix`), a raw
+development build and a packaged dev copy keep their data in `Crescent Dev`, and
+`--output` refuses the file name `Crescent Browser.app`, which belongs to the
+release. `tools/install-qa-app.py` installs the QA copy as
+`~/Applications/Crescent QA/Crescent QA.app` and moves an older copy there named
+`Crescent Browser.app` to the Trash. Tests still use
 an explicit fresh synthetic user-data directory. The distinct identifier avoids
 Launch Services choosing an old development build. Verify the launched executable
 path as well as the identifier. Current native QA used an identical signed copy
@@ -138,10 +146,11 @@ The observer's `discarded` field supplements native UI proof that a retained pin
 is unloaded. Stop the fixture server when done. The runtime fixture does not
 launch the browser or trigger UI commands.
 
-This copies the app into `build/dev/Crescent Browser.app`, places component dylibs
+This copies the app into `build/dev/Crescent Dev.app`, places component dylibs
 inside `Contents/Frameworks` using existing rpaths, and ad-hoc signs nested code
 and the app. Strict codesign verification covers the bundle and every component
-library. It refuses existing output paths; `--output` selects another new path.
+library. It refuses existing output paths; `--output` selects another new path
+(never one named `Crescent Browser.app`).
 Only generated browser code/resources are copied, with no Profile data.
 
 Packaging requires `out/Crescent/crescent-chrome-build.json`, written atomically
