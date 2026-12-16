@@ -114,9 +114,14 @@ bool SpaceMayBeDeletedBySync(BrowserWindowInterface* window, const std::string& 
 // moves into them keeping when it joined its folder, and the old folders go only when every pin has moved.
 std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::string& folder, const std::string& to_space, const std::string& list,
                                    const std::string& before, bool first);
+// How many saved pages (snapshots) a pin (`tab`) or a folder (with its subfolders: its open pins, the pins the Profile keeps and the imported pins not made yet) holds. A snapshot is a file
+// in its Profile's own folder, so a row that holds one does not move to another Profile (as a Space that holds one does not).
+size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folder, tabs::TabInterface* tab);
 // A pin (`tab`, of window `from`) or a folder (`folder`) goes to Space `to_space` of another Profile, made again there from its window `to`: the pages (address, title, name, emoji)
 // and the folders (names, nesting, under new ids) are created in that Profile, and only when every page arrived are they removed here, without a record in the Archive (they did
-// not close; they moved). Cookies and site data do not move: the pages load with the other Profile's sign-ins. A split view is not carried.
+// not close; they moved). Cookies and site data do not move: the pages load with the other Profile's sign-ins. A split view is not carried. As a Space's move: refused while the other
+// Profile waits for "Restore pages?", is being deleted or has the Space moving; its session is written and the pages leave here only once that write holds (else all is taken back, with
+// a note), so what returns is only a refusal: a failure later is told in a note over `from`'s window.
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first);
 

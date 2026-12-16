@@ -4910,7 +4910,7 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
     // The sidebar lists no Favorite and no sleeping pin in the Space's outline.
     if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || SpaceForTab(window, tab) != space_id || IsTabAsleep(tab)) continue;
     std::string list = TabFolder(tab->GetContents());
-    if (!list.empty() && (!source.folders_valid || !known.contains(list))) continue;
+    if (!list.empty() && (!source.folders_valid || !known.contains(list))) list.clear();
     source.pins[list].push_back(tab);
   }
   for (const PendingSpaceRow& row : PendingRowsOfSpace(profile, space_id))
@@ -4937,12 +4937,12 @@ bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, 
 }
 
 
-void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left) {
+void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space) {
   if (!browser || !CanUseSpaces(browser)) return;
   auto* strip = browser->GetTabStripModel();
   tabs::TabInterface* active = strip->GetActiveTab();
   // Only a tab in front that is no longer in the Space the window shows (it was moved out of it).
-  if (!active || std::ranges::find(left, active) == left.end() || IsTabInActiveSpace(browser, active)) return;
+  if (!active || std::ranges::find(left, active) == left.end() || (!also_in_space && IsTabInActiveSpace(browser, active))) return;
   ScopedQuietActivation quiet;
   tabs::TabInterface* next = nullptr;
   const int at = strip->GetIndexOfTab(active);

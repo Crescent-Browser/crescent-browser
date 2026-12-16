@@ -57,7 +57,11 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(apply, /if \(!PreviewLooks\(\)\.End\(profile_path, space_id, owner\)\) return;\n  RefreshAllLibrarySpaces\(\);/, 'its end too');
   assert.match(apply, /RefreshAllLibrarySpaces\(\);\n\}/, 'and a change of the shown tokens');
   assert.match(views, /void RefreshAllLibrarySpaces\(\)/);
-  assert.match(views, /SpaceThemeTokens\(profile,slot\.entry\.space\)!=slot\.card->tokens\(\)/, 'the page is built again only when a card\'s look changed');
+  assert.match(views, /if\(tokens!=slot\.card->tokens\(\)\) slot\.card->SetTokens\(tokens\)/, 'only the card whose look changed is painted again, not the whole page');
+  assert.match(views, /void SpaceCard::SetTokens\(/);
+  const looks = views.slice(views.indexOf('void LooksMayHaveChanged'), views.indexOf('// A control a rebuilt page gives the keyboard back to'));
+  assert.doesNotMatch(looks, /Queue\(\)/, 'a preview step does not build the page again');
+  assert.match(views, /IconCache\(\)/, 'page icons found once are kept across rebuilds');
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
@@ -108,9 +112,18 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(mover, /now\.added_ms = before_fields\.added_ms;\n\s*ApplyPinFields\(page, now\);/, 'a pin keeps when it joined its folder');
   assert.match(mover, /MayRemoveSourceSpace\(not_moved\)/, 'the old folders go only when every pin moved');
   assert.ok(mover.indexOf('MayRemoveSourceSpace') < mover.indexOf('DeleteSidebarFolder(folders, registry, folder)'));
-  const across = menu.slice(menu.indexOf('std::u16string MoveRowToOtherProfile('), menu.indexOf('// ------------------------------------------------------------ Export into --'));
+  const across = menu.slice(menu.indexOf('std::u16string MoveRowToOtherProfile('), menu.indexOf('void MoveSpaceToProfile('));
   assert.match(across, /AddUnloadedSpaceTabs\(to, specs, to_space\)/);
-  assert.ok(across.indexOf('Not every page arrived') < across.indexOf('CloseTabs(closing)'), 'nothing leaves before everything arrived');
+  assert.match(across, /FlushSession\(target, base::BindOnce\(&AfterRowSessionWritten, move\)\)/, 'the other Profile\'s session is written before anything leaves');
+  assert.match(across, /RefuseMoveForCrashAnswer\(WaitsForCrashAnswer\(target\), HasNormalWindow\(target\)\)/);
+  assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
+  assert.match(across, /SpaceMovesNow\(/);
+  assert.match(across, /SnapshotsInRow\(source, is_folder, folder, tab\.get\(\)\)/, 'a saved page does not go');
+  assert.match(across, /NeedToFireBeforeUnloadOrUnloadEvents/, 'a page that asks before it closes is refused up front');
+  const after = menu.slice(menu.indexOf('void AfterRowSessionWritten('), menu.indexOf('std::u16string MoveRowToOtherProfile('));
+  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing)'), 'nothing leaves before everything arrived');
+  assert.ok(after.indexOf('KeepSpaceTabInFront') < after.indexOf('CloseTabs(move->closing)'), 'the window keeps a tab before the pins close');
+  assert.match(after, /TakeBackRowCopies\(\*move\)/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
   assert.match(across, /A folder with a split view can't move to another Profile yet/);
   const pin = folders.slice(folders.indexOf('std::u16string MovePinToSpaceAt('));

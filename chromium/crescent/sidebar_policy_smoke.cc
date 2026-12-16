@@ -836,6 +836,9 @@ void SpacesBoardRows() {
   CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherProfile}) == u"Split views can't move to another Space yet");
   CHECK(crescent::BoardDropRefusal({.folder = true, .holds_split = true, .reach = BoardReach::kOtherSpace}).empty());
   CHECK(!crescent::BoardDropRefusal({.folder = true, .holds_split = true, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true, .reach = BoardReach::kOtherProfile}) == u"Saved pages (snapshots) can't move to another Profile yet");
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true, .reach = BoardReach::kOtherSpace}).empty());  // a file stays in its Profile's folder: within the Profile it is fine
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true}).empty());
   CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherProfile, .target_window = false}) == u"Open a window of that Profile first");
   CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherSpace, .target_window = false}).empty());  // the Profile's own window moves it
   CHECK(crescent::BoardDropRefusal({.rule_blocks = true}) == u"Choose Manual to reorder");

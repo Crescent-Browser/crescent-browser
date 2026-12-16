@@ -182,6 +182,7 @@ struct BoardDropFacts {
   bool folder = false;        // the dragged row is a folder (with what is in it)
   bool split = false;         // a pinned split view's row
   bool holds_split = false;   // a folder with a split view inside it
+  bool holds_snapshot = false;  // a saved page (snapshot) among the pages: a file in this Profile's own folder, which cannot go to another Profile
   BoardReach reach = BoardReach::kSameSpace;
   bool target_window = true;  // a normal window of the target's Profile is open (another Profile's pages are made in it)
   bool rule_blocks = false;   // into the list a sort rule orders, from that same list: no new place by hand
@@ -194,6 +195,7 @@ struct BoardDropFacts {
 inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
   if (facts.split && facts.reach != BoardReach::kSameSpace) return u"Split views can't move to another Space yet";
   if (facts.holds_split && facts.reach == BoardReach::kOtherProfile) return u"A folder with a split view can't move to another Profile yet";
+  if (facts.holds_snapshot && facts.reach == BoardReach::kOtherProfile) return u"Saved pages (snapshots) can't move to another Profile yet";
   if (facts.target_unwritable) return u"That Space can't be changed right now";
   if (facts.reach == BoardReach::kOtherProfile && !facts.target_window) return u"Open a window of that Profile first";
   if (facts.rule_blocks) return u"Choose Manual to reorder";
