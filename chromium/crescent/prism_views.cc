@@ -574,6 +574,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   facts.removed = view.error == "DEVICE_REVOKED";
   facts.profile_linked = sync->IsLinkedProfile(profile);
   const auto join = DesktopSyncJoin::Get()->view();
+  facts.cloud = join.hosted;
   facts.paused = join.phase == "paused";
   facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
   Profile* account_profile = sync->AccountProfile();

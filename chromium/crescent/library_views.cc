@@ -1,5 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/download_count.h"
 #include "crescent/download_indicator.h"
@@ -19,6 +21,18 @@
 #include "crescent/space_icon_policy.h"
 #include "crescent/space_row.h"
 #include "crescent/spaces_page_policy.h"
+#include "crescent/spaces_board_policy.h"
+#include "crescent/split_close.h"
+#include "crescent/profile_delete.h"
+#include "ui/views/view_tracker.h"
+#include "base/no_destructor.h"
+#include "base/containers/lru_cache.h"
+#include "crescent/sidebar_row_drop.h"
+#include "base/json/json_writer.h"
+#include "crescent/sidebar_refresh_policy.h"
+#include "crescent/sidebar_row_list.h"
+#include "crescent/page_icon.h"
+#include "ui/views/layout/proposed_layout.h"
 #include "base/memory/raw_ptr.h"
 #include "ui/views/focus/focus_manager.h"
 #include "crescent/folder_registry.h"
@@ -998,6 +1012,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
     Rebuild();
   }
   void Rebuild() {
+  TRACE_EVENT0("views", "Crescent.Library.DownloadsRebuild");
     queued_ = false;
     // Don't destroy a row while its native context menu is open.
     if (download_menu_depth || views::MenuController::GetActiveInstance()) { Schedule(); return; }
@@ -1929,13 +1944,49 @@ class LibraryPanel : public views::View {
 BEGIN_METADATA(LibraryPanel)
 END_METADATA
 // A Space's card on the Spaces page. A right-click on its header opens the Space's menu (Arc's: rename, Set Profile, Delete Space, ...), the one
-// the "⋯" in the card's footer (SpaceCardHandle's neighbour) and a right-click on the Space's icon in the sidebar's Space bar open.
+// the "⋯" in the card's footer (SpaceCardHandle's neighbour) and a right-click on the Space's icon in the sidebar open. The card is painted with the look
+// its Space has (SpaceThemeTokens: the Space's own look, or its Profile's theme), shown or not, previewed or saved.
+// Its list is the Space's pinned section as the sidebar draws it: folders (shut until opened here) and pins in one outline (SpaceOutline).
 class SpaceCard : public views::View, public views::ContextMenuController {
  METADATA_HEADER(SpaceCard,views::View)
  public:
- explicit SpaceCard(ThemeTokens tokens):tokens_(tokens) { set_context_menu_controller(this); }
+ SpaceCard(ThemeTokens tokens,std::string key):tokens_(tokens),key_(std::move(key)) { set_context_menu_controller(this); }
  void SetContextMenu(base::RepeatingCallback<void(views::View*,const gfx::Point&)> show) { show_=std::move(show); }
  void ShowContextMenuForViewImpl(views::View* source,const gfx::Point& point,ui::mojom::MenuSourceType) override { if(show_) show_.Run(source,point); }
+ const ThemeTokens& tokens() const { return tokens_; }
+ // The look the card is painted with changed (a preview, a save): the card and what is drawn in it follow, without the page being built again. Each part that holds colours says how
+ // it takes the new ones (OnRestyle).
+ void OnRestyle(base::RepeatingCallback<void(const ThemeTokens&)> restyle) { restyle_.push_back(std::move(restyle)); }
+ void SetTokens(const ThemeTokens& tokens);  // defined after the row's class
+ // The card is narrow (SpaceCardChipCompact): what shows in it that can be smaller is.
+ void OnCompact(base::RepeatingCallback<void(bool)> compact) { compact_cbs_.push_back(std::move(compact)); }
+ void SetCompact(bool compact) {
+  if(compact_==compact) return;
+  compact_=compact;
+  for(const auto& cb:compact_cbs_) cb.Run(compact_);
+ }
+ // The card's name in the page's records ("<Profile>/<Space>"), and the key of one of its folders in the page's set of open ones.
+ const std::string& key() const { return key_; }
+ std::string FolderKey(const std::string& folder) const { return key_+"/"+folder; }
+ void SetList(views::ScrollView* scroll,SidebarRowList* rows) {list_=scroll;rows_=rows;}
+ views::ScrollView* list() const { return list_; }
+ // The card's rows: a list that builds a view only for the rows that show (sidebar_row_list.h).
+ SidebarRowList* row_list() const { return rows_; }
+ // Shows the rows whose folders are all open (`open`: keys of open folders, FolderKey), and each folder's glyph shut or open.
+ void ApplyOpen(const std::set<std::string>& open) {
+  if(rows_) rows_->SetOpenFolders(OpenIds(rows_->rows(),open));
+ }
+ // The Space's rows now (SpaceOutline): what differs from what shows is moved, added or repainted in place. Returns what changed.
+ OutlineDiff SetRows(std::vector<SpaceOutlineRow> rows,const std::set<std::string>& open) {
+  if(!rows_) return {};
+  const auto ids=OpenIds(rows,open);
+  return rows_->SetRows(std::move(rows),ids);
+ }
+ std::set<std::string> OpenIds(const std::vector<SpaceOutlineRow>& rows,const std::set<std::string>& open) const {
+  std::set<std::string> ids;
+  for(const auto& row:rows) if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
+  return ids;
+ }
  void OnPaintBackground(gfx::Canvas* canvas) override {
   cc::PaintFlags flags;flags.setAntiAlias(true);
   const SkPoint points[2]={{0,0},{float(width())*.3f,float(height())}};
@@ -1944,9 +1995,21 @@ class SpaceCard : public views::View, public views::ContextMenuController {
   const SkScalar stops[3]={0,three?.5f:1.f,1};
   flags.setShader(cc::PaintShader::MakeLinearGradient(points,colors,stops,three?3:2,SkTileMode::kClamp));
   canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
+  // A card reads as a card on a theme whose gradient is the page's own colour: a faint fill and a hairline in the text's colour.
+  flags.setShader(nullptr);
+  flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?24:12));
+  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(1);
+  flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?140:48));
+  gfx::RectF edge(GetLocalBounds());edge.Inset(.5f);
+  canvas->DrawRoundRect(edge,13.5f,flags);
  }
- private: ThemeTokens tokens_;
+ private: ThemeTokens tokens_;std::string key_;
  base::RepeatingCallback<void(views::View*,const gfx::Point&)> show_;
+ raw_ptr<views::ScrollView> list_=nullptr;raw_ptr<SidebarRowList> rows_=nullptr;
+ std::vector<base::RepeatingCallback<void(const ThemeTokens&)>> restyle_;
+ std::vector<base::RepeatingCallback<void(bool)>> compact_cbs_;
+ bool compact_=false;
 };
 BEGIN_METADATA(SpaceCard)
 END_METADATA
@@ -1958,6 +2021,7 @@ struct SpacesPageState {
  float scroll_x=0;
  std::string focus;
  std::map<std::string,float> card_scroll;  // Each card's list, up and down, by (Profile, Space).
+ std::set<std::string> open_folders;  // The folders opened on the cards (SpaceCard::FolderKey); not saved: a folder is shut again when the page is opened afresh.
 };
 // A soft shadow under the lifted card, on a layer of its own (the card's layer clips to its rounded corners, so it cannot cast one).
 class SpaceCardShadow : public views::View {
@@ -1981,6 +2045,139 @@ class SpaceCardShadow : public views::View {
 };
 BEGIN_METADATA(SpaceCardShadow)
 END_METADATA
+// The lifted copy of a row that follows the pointer while it is dragged: its icon and title on a small card and, when it cannot be dropped where the pointer is, why.
+class SpaceRowGhost : public views::View {
+ METADATA_HEADER(SpaceRowGhost,views::View)
+ public:
+ SpaceRowGhost(const ui::ImageModel& icon,const std::u16string& title,const ThemeTokens& tokens):tokens_(tokens) {
+  SetPaintToLayer();layer()->SetFillsBoundsOpaquely(false);
+  SetCanProcessEventsWithinSubtree(false);
+  SetProperty(views::kViewIgnoredByLayoutKey,true);
+  GetViewAccessibility().SetIsIgnored(true);
+  SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets::VH(5,10),2));
+  auto* row=AddChildView(std::make_unique<views::View>());
+  auto* row_layout=row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets(),8));
+  row_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  auto* image=row->AddChildView(std::make_unique<views::ImageView>());
+  image->SetImage(icon);
+  auto* label=row->AddChildView(std::make_unique<views::Label>(title));
+  label->SetSubpixelRenderingEnabled(false);label->SetAutoColorReadabilityEnabled(false);label->SetEnabledColor(SkColor(tokens.panel_text));
+  label->SetElideBehavior(gfx::ELIDE_TAIL);
+  row_layout->SetFlexForView(label,1);
+  reason_=AddChildView(std::make_unique<views::Label>());
+  reason_->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
+  reason_->SetSubpixelRenderingEnabled(false);reason_->SetAutoColorReadabilityEnabled(false);reason_->SetEnabledColor(SkColor(tokens.panel_dim));
+  reason_->SetHorizontalAlignment(gfx::ALIGN_LEFT);reason_->SetVisible(false);
+ }
+ // Says why the row cannot go where the pointer is (empty: it can). True when the size changed.
+ bool SetReason(const std::u16string& text) {
+  if(reason_->GetText()==text) return false;
+  reason_->SetText(text);reason_->SetVisible(!text.empty());
+  InvalidateLayout();
+  return true;
+ }
+ void OnPaintBackground(gfx::Canvas* canvas) override {
+  cc::PaintFlags flags;flags.setAntiAlias(true);
+  flags.setColor(SkColorSetA(tokens_.panel,244));
+  const gfx::RectF bounds(GetLocalBounds());
+  canvas->DrawRoundRect(bounds,8,flags);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(1);
+  flags.setColor(SkColorSetA(tokens_.panel_text,reason_->GetVisible()?90:40));
+  gfx::RectF inner=bounds;inner.Inset(.5f);
+  canvas->DrawRoundRect(inner,8,flags);
+ }
+ private:
+ ThemeTokens tokens_;raw_ptr<views::Label> reason_=nullptr;
+};
+BEGIN_METADATA(SpaceRowGhost)
+END_METADATA
+// Where a dragged row would land: a line between two rows, or an outline round the folder it would go into (the sidebar's own indicators, painted inside the board).
+class BoardDropMark : public views::View {
+ METADATA_HEADER(BoardDropMark,views::View)
+ public:
+ BoardDropMark() {
+  SetPaintToLayer();layer()->SetFillsBoundsOpaquely(false);
+  SetCanProcessEventsWithinSubtree(false);
+  SetProperty(views::kViewIgnoredByLayoutKey,true);
+  GetViewAccessibility().SetIsIgnored(true);
+  SetVisible(false);
+ }
+ void ShowLine(const gfx::Rect& bounds,SkColor color) { Show(bounds,color,/*outline=*/false); }
+ void ShowOutline(const gfx::Rect& bounds,SkColor color) { Show(bounds,color,/*outline=*/true); }
+ void Hide() { SetVisible(false); }
+ void OnPaint(gfx::Canvas* canvas) override {
+  cc::PaintFlags flags;flags.setAntiAlias(true);flags.setColor(color_);
+  gfx::RectF bounds(GetLocalBounds());
+  if(outline_) {
+   flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(2);
+   bounds.Inset(1.f);
+   canvas->DrawRoundRect(bounds,8,flags);
+  } else {
+   canvas->DrawRoundRect(bounds,bounds.height()/2,flags);
+  }
+ }
+ private:
+ void Show(const gfx::Rect& bounds,SkColor color,bool outline) {
+  color_=color;outline_=outline;
+  SetBoundsRect(bounds);SetVisible(true);SchedulePaint();
+ }
+ SkColor color_=SK_ColorWHITE;bool outline_=false;
+};
+BEGIN_METADATA(BoardDropMark)
+END_METADATA
+// The tab strips of the open windows, watched for the changes that show on a card's rows without the rows changing: the page in front, and a pin's title or icon (the page
+// repaints those rows; nothing is built again). Which pins and folders there are comes from the pokes the page has always had (preferences, windows, Profiles).
+class SpacesTabFeed : public TabStripModelObserver {
+ public:
+  explicit SpacesTabFeed(base::RepeatingCallback<void(DirtyKind)> changed):changed_(std::move(changed)) {}
+  // Watches every normal window's tab strip that is not watched yet.
+  void Sync() {
+   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+    if(browser->GetType()!=BrowserWindowInterface::TYPE_NORMAL) return true;
+    TabStripModel* model=browser->GetTabStripModel();
+    // (a TabStripModelObserver takes itself off the strips it watches as it is deleted; Chromium forbids a scoped observation of a tab strip)
+    if(model && observed_.emplace(model,model->IndexOfFirstNonPinnedTab()).second) model->AddObserver(this);
+    return true;
+   });
+  }
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(TabStripModel* model,const TabStripModelChange& change,const TabStripSelectionChange& selection) override {
+   // Only a change that touches the pinned tabs changes which rows there are: the number of pinned tabs differs, or a pinned tab was moved or replaced. A Today tab that came, went or moved
+   // changes no row; one that came or went may open or close a pin's page in this window (its "-" or "x"), which repaints rows.
+   const int pinned=model->IndexOfFirstNonPinnedTab();
+   const auto seen=observed_.find(model);
+   bool structure=seen!=observed_.end() && seen->second!=pinned;
+   if(seen!=observed_.end()) seen->second=pinned;
+   switch(change.type()) {
+    case TabStripModelChange::kMoved:
+     structure=structure || change.GetMove()->from_index<pinned || change.GetMove()->to_index<pinned;
+     break;
+    case TabStripModelChange::kReplaced:
+     structure=structure || change.GetReplace()->index<pinned;
+     break;
+    default:
+     break;
+   }
+   if(structure) changed_.Run(DirtyKindOf(OutlineEvent::kTabMoved));
+   else if(change.type()==TabStripModelChange::kInserted || change.type()==TabStripModelChange::kRemoved) changed_.Run(DirtyKindOf(OutlineEvent::kTabLoading));
+   if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
+  }
+  // A tab pinned or unpinned: its row comes or goes.
+  // (Pinning the first Today tab or unpinning the last pin moves nothing, so the strips' counts are read again here, or a later change would be compared with a stale one.)
+  void OnTabPinnedStateChanged(tabs::TabHandle) override {
+   for(auto& [strip,count]:observed_) count=strip->IndexOfFirstNonPinnedTab();
+   changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged));
+  }
+  void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
+   // A page loading changes nothing a row says; a Today tab has no row here.
+   if(type==TabChangeType::kLoadingOnly || !tab || !tab->IsPinned()) return;
+   changed_.Run(DirtyKindOf(OutlineEvent::kTabTitle));
+  }
+  void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
+ private:
+  base::RepeatingCallback<void(DirtyKind)> changed_;
+  std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
+};
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;
 constexpr auto kCardSlide=base::Milliseconds(150);
@@ -1988,7 +2185,9 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  METADATA_HEADER(SpacesPage,views::View)
  public:
  explicit SpacesPage(BrowserWindowInterface* browser):window_(browser->GetWeakPtr()) {
-  profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::Queue,weak_.GetWeakPtr()));
+  profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::PrefsChanged,weak_.GetWeakPtr()));
+  feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()));
+  feed_->Sync();
   auto scroll=std::make_unique<views::ScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
   // A bar that stays: the sideways scroll must be seen. The cards' own lists scroll up and down.
@@ -2013,12 +2212,35 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   add_=AddChildView(std::move(add_container));
  }
  views::View* strip() { return strip_; }
+ base::WeakPtr<SpacesPage> GetWeak() { return weak_.GetWeakPtr(); }
+ // The folders opened on the cards (kept while the page is rebuilt, never saved).
+ void SetOpenFolders(std::set<std::string> open) { open_=std::move(open); }
+ const std::set<std::string>& open_folders() const { return open_; }
+ // A folder's row was clicked: it opens or shuts here, in the card (the sidebar's own state and the window's Space are not touched).
+ void ToggleFolder(SpaceCard* card,const std::string& folder) {
+  const std::string key=card->FolderKey(folder);
+  if(!open_.erase(key)) open_.insert(key);
+  card->ApplyOpen(open_);
+ }
+ // A Space's look changed (previewed, saved, or its Profile's theme): the cards painted with another look take the new one.
+ void LooksMayHaveChanged() {
+  TRACE_EVENT0("views", "Crescent.Library.LooksMayHaveChanged");
+  auto* manager=g_browser_process->profile_manager();
+  if(!manager) return;
+  for(const auto& slot:cards_) {
+   auto* profile=manager->GetProfileByPath(slot.entry.profile);
+   // Only the card whose look changed is painted again (a preview changes it at every step of a colour drag).
+   if(!profile) continue;
+   const ThemeTokens tokens=SpaceThemeTokens(profile,slot.entry.space);
+   if(tokens!=slot.card->tokens()) slot.card->SetTokens(tokens);
+  }
+ }
  // A control a rebuilt page gives the keyboard back to, by a key that names it.
  void Track(const std::string& key,views::View* view) { tracked_.emplace_back(key,view); }
  void TrackScroll(const std::string& key,views::ScrollView* scroll) { scrolls_.emplace_back(key,scroll); }
  // The row as the Space bar shows it now (what a card's move is saved against), and each card with its place in it and its drag handle.
  void SetRow(std::vector<SpaceRowEntry> row) { row_=std::move(row); }
- void AddCard(SpaceCard* card,SpaceRowEntry entry,views::Button* handle) { cards_.push_back({card,std::move(entry),handle}); }
+ void AddCard(SpaceCard* card,SpaceRowEntry entry,views::Button* handle,Window window,std::string signature,std::string key) { cards_.push_back({card,std::move(entry),handle,std::move(window),std::move(signature),std::move(key)}); }
  // Once every card is in: the handles that can move a card are enabled (a lone card has nowhere to go; see space_card_footer_policy.h).
  void EnableHandles() {
   for(const auto& slot:cards_) slot.handle->SetEnabled(CanMove(slot));
@@ -2033,6 +2255,27 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // Another part of the browser (a sync, a pref, a Profile) wants the page built again: not while a card is held (a drag would lose its handle), but
  // once the press is over (Queue). RebuildLibrarySpaces is the one that rebuilds.
  void RequestRefresh() { Queue(); }
+ // What a card's rows are built from, as it is now: the Space's folders and the registry (preferences), the tabs (an epoch that counts the changes that touched the pinned tabs, and every
+ // refresh asked for from outside), and the window the card acts through. A refresh builds again only the cards whose stamp differs from the one they were built with.
+ std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space) const {
+  auto* prefs=profile->GetPrefs();
+  std::string out;
+  if(const auto* folders=prefs->GetDict(kSidebarFoldersPref).FindList("folders"))
+   for(const auto& value:*folders) {
+    const auto* record=value.GetIfDict();
+    const auto* in=record?record->FindString("space_id"):nullptr;
+    if(in && *in==space) if(const auto json=base::WriteJson(*record)) out+=*json+"\n";
+   }
+  if(const auto json=base::WriteJson(prefs->GetDict(kWorkspaceRegistryPref))) out+=*json;
+  // (whether the records as a whole are valid decides whether the Space's folders show at all)
+  out+=IsValidSidebarFolders(prefs->GetDict(kSidebarFoldersPref),prefs->GetDict(kWorkspaceRegistryPref))?"|v":"|x";
+  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
+ }
+ void SetInputs(const std::string& card_key,std::string stamp) { inputs_[card_key]=std::move(stamp); }
+ bool CardsCompact() const { return SpaceCardChipCompact(card_width_); }
+ const std::string& Inputs(const std::string& card_key) { return inputs_[card_key]; }
+ // The cards whose Space changed made again, the others left as they are; false when the page has to be built again (RebuildLibrarySpaces). Defined after the cards' builder.
+ bool RefreshCards();
  // Whether a drag of the handle is under way (the grabbing cursor).
  bool Dragging() const { return drag_.has_value(); }
  // The left button went down on a card's handle. Until its release, or its capture is lost, the page is not rebuilt under it (the handle would be
@@ -2045,9 +2288,10 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // The press is over: a drag still under way is called off, and a rebuild that waited is made.
  void EndPress() {
   Finish(/*drop=*/false);
+  FinishRow(/*drop=*/false);
   pressed_=spent_=false;
   active_window_.Reset();
-  if(std::exchange(rebuild_owed_,false)) Queue();
+  if(std::exchange(rebuild_owed_,false)) Dirty(DirtyKind::kNone);
  }
  // Starts a drag of the card whose handle is `source`, pressed at `press` (the handle's coordinates), once the pointer has moved far enough, or moves
  // the one under way: true while a drag has the event.
@@ -2076,6 +2320,9 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   if(active || !pressed_) return;
   spent_=true;
   Finish(/*drop=*/false);
+  // A row dragged: it goes back too, and the release that may still come drops nothing (it could be a move to another Profile).
+  if(row_drag_) row_drag_->canceled=true;
+  FinishRow(/*drop=*/false);
  }
  void OnWidgetDestroying(views::Widget*) override { active_window_.Reset(); }
  // Out of the window, no release will come.
@@ -2089,21 +2336,42 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // ui::EventObserver: Esc puts the card back.
  using views::View::OnEvent;
  void OnEvent(const ui::Event& event) override {
-  if(!drag_ || !event.IsKeyEvent() || event.AsKeyEvent()->key_code()!=ui::VKEY_ESCAPE) return;
+  if((!drag_ && !row_drag_) || !event.IsKeyEvent() || event.AsKeyEvent()->key_code()!=ui::VKEY_ESCAPE) return;
+  if(row_drag_) {
+   // The row goes back at once; the release is then neither a click nor a drop.
+   row_drag_->canceled=true;spent_=true;row_scroll_timer_.Stop();
+   if(mark_) mark_->Hide();
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> self) {
+    if(self) self->FinishRow(/*drop=*/false);
+   },weak_.GetWeakPtr()));
+   return;
+  }
   // Put back at once; the handle's release is then neither a click nor a drop. (Not inside the monitor's own callback: ending the drag deletes the monitor.)
   drag_->canceled=true;spent_=true;scroll_timer_.Stop();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> self) {
    if(self) self->Finish(/*drop=*/false);
   },weak_.GetWeakPtr()));
  }
+ // A row of a card is dragged (pressed at `press`, the row's coordinates): true while the drag has the event. False: a press that is no drag (yet). Defined after the row's class.
+ bool DragRow(views::View* row,SpaceCard* card,const gfx::Point& press,const ui::MouseEvent& event);
+ // The button is up: true when there was a drag, so it is not a click.
+ bool ReleaseRow(views::View* row,const ui::MouseEvent& event);
  SpacesPageState State() {
   // Rebuilt again before the posted restore ran: what it was going to restore still stands.
-  if(restore_) return *restore_;
+  if(restore_) {
+   SpacesPageState kept=*restore_;
+   kept.open_folders=open_;
+   return kept;
+  }
   SpacesPageState state;
   for(const auto& [key,scroll]:scrolls_) state.card_scroll[key]=scroll->CurrentOffset().y();
   state.scroll_x=scroller_->CurrentOffset().x();
+  state.open_folders=open_;
   views::View* focused=GetFocusManager()?GetFocusManager()->GetFocusedView():nullptr;
   for(const auto& [key,view]:tracked_) if(view==focused) state.focus=key;
+  // A row of a card's list: named by its card and its key (the rows are built and given back as the list scrolls, so no view stands for it).
+  for(const auto& slot:cards_)
+   if(auto* list=slot.card->row_list()) if(const std::string row=list->FocusedKey();!row.empty()) state.focus="row:"+slot.key+"/"+row;
   return state;
  }
  // What the page it replaces had; applied once the page has been laid out.
@@ -2119,7 +2387,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   const auto fit=SpacesPageFit(int(cards_.size()),width()+kSpacesRailWidth+kSpacesRailGap);
   if(fit.card!=card_width_) {
    card_width_=fit.card;
-   for(const auto& slot:cards_) slot.card->SetPreferredSize(gfx::Size(card_width_,1));
+   for(const auto& slot:cards_) {slot.card->SetPreferredSize(gfx::Size(card_width_,1));slot.card->SetCompact(SpaceCardChipCompact(card_width_));}
    strip_->InvalidateLayout();
   }
   const int board=std::max(0,width()-kSpacesAddGap-kSpacesAddWidth);
@@ -2128,7 +2396,19 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   add_->SetBoundsRect(gfx::Rect(board+kSpacesAddGap,0,std::min(kSpacesAddWidth,width()),height()));
  }
  private:
- void Queue() {
+ // Asked for by the rest of the browser, or after a drop: the tabs may have changed too.
+ void Queue() { ++tabs_epoch_;Dirty(DirtyKind::kStructure); }
+ // A preference, a window or a Profile changed (LibraryProfileObserver): the tabs did not.
+ void PrefsChanged() { Dirty(DirtyKind::kStructure); }
+ // The tab strips changed (SpacesTabFeed): a change that touched the pinned tabs is a new epoch of the tabs.
+ void TabsChanged(DirtyKind kind) {
+  if(DirtyBuildsRows(kind)) ++tabs_epoch_;
+  Dirty(kind);
+ }
+ // Something changed: the Space's rows (structure: the cards' rows are built again and compared with what shows), or only what rows say (a title, the page in front: those rows are
+ // repainted). Changes gathered before the pass merge into the strongest (sidebar_refresh_policy.h).
+ void Dirty(DirtyKind kind) {
+  dirty_=MergeDirty(dirty_,kind);
   // Not under a press or a drag, which holds a card's handle: once it is over.
   if(pressed_) {rebuild_owed_=true;return;}
   if(queued_) return;queued_=true;
@@ -2136,10 +2416,46 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
    if(!self) return;
    self->queued_=false;
    if(self->pressed_) {self->rebuild_owed_=true;return;}
-   if(self->window_) RebuildLibrarySpaces(self->window_.get());
+   self->Flush();
   },weak_.GetWeakPtr()));
  }
- struct CardSlot {raw_ptr<SpaceCard> card;SpaceRowEntry entry;raw_ptr<views::Button> handle;};
+ void Flush() {
+  const DirtyKind kind=std::exchange(dirty_,DirtyKind::kNone);
+  if(!window_) return;
+  if(feed_) feed_->Sync();
+  if(DirtyBuildsRows(kind)) {RebuildLibrarySpaces(window_.get());return;}
+  TRACE_EVENT0("views","Crescent.Library.RefreshRowStates");
+  for(const auto& slot:cards_) if(auto* list=slot.card->row_list()) list->RefreshFacts();
+ }
+ void ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record);
+ struct CardSlot {raw_ptr<SpaceCard> card;SpaceRowEntry entry;raw_ptr<views::Button> handle;Window window;std::string signature,key;};  // `window`: a normal window of the card's Profile (none: it has none open)
+ // Where the row dragged now would land (RowDragTarget in the sidebar): a place in a card's Space, or why it cannot go there.
+ struct BoardTarget {
+  bool valid=false;               // the pointer is on a place of a card's list
+  size_t card=0;
+  std::string list,before;bool first=false;  // the place, in that card's Space
+  BoardReach reach=BoardReach::kSameSpace;
+  std::u16string refusal;         // not empty: it cannot be dropped here
+  std::optional<gfx::Rect> line,outline;  // on screen
+ };
+ struct RowDrag {
+  size_t from=0;                  // the card it was lifted from
+  SpaceOutlineRow row;
+  gfx::Point grab;                // where in the row it was held
+  gfx::Point last;                // the pointer, on screen
+  std::unique_ptr<views::ViewTracker> source;bool made_layer=false;
+  bool holds_snapshot=false;      // the row (or what is in the folder) holds a saved page: it cannot go to another Profile
+  BoardTarget target;
+  bool canceled=false;
+  int step_x=0,step_y=0;size_t scroll_card=0;
+ };
+ bool LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press);
+ void FollowRow(const gfx::Point& point);
+ BoardTarget ResolveRowTarget(const gfx::Point& point);
+ void ShowRowTarget();
+ void MoveGhost();
+ void FinishRow(bool drop);
+ void RowScrollTick();
  struct CardDrag {
   std::vector<gfx::Rect> slots;    // The places of the cards as they show (mirrored in a right-to-left window),
   std::vector<gfx::Rect> places;   // and as the layout has them.
@@ -2302,16 +2618,23 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
     scroll->ScrollToOffset(gfx::PointF(0,std::clamp(found->second,0.f,down)));
    }
   for(const auto& [key,view]:tracked_) if(key==state.focus && view->GetWidget() && view->IsDrawn()) view->RequestFocus();
+  for(const auto& slot:cards_) {
+   const std::string prefix="row:"+slot.key+"/";
+   if(auto* list=slot.card->row_list();list && state.focus.starts_with(prefix)) list->FocusRow(state.focus.substr(prefix.size()));
+  }
  }
- Window window_;std::unique_ptr<LibraryProfileObserver> profiles_;bool queued_=false;
+ uint64_t tabs_epoch_=0;std::map<std::string,std::string> inputs_;
+ Window window_;std::unique_ptr<LibraryProfileObserver> profiles_;std::unique_ptr<SpacesTabFeed> feed_;bool queued_=false;DirtyKind dirty_=DirtyKind::kNone;
  raw_ptr<views::ScrollView> scroller_=nullptr;raw_ptr<views::View> strip_=nullptr,add_=nullptr;
  std::vector<std::pair<std::string,raw_ptr<views::View>>> tracked_;
  std::vector<std::pair<std::string,raw_ptr<views::ScrollView>>> scrolls_;
+ std::set<std::string> open_;
  int card_width_=kSpacesCardMax;
  std::optional<SpacesPageState> restore_;
  std::vector<SpaceRowEntry> row_;
  std::vector<CardSlot> cards_;
  std::optional<CardDrag> drag_;raw_ptr<SpaceCardShadow> shadow_=nullptr;
+ std::optional<RowDrag> row_drag_;raw_ptr<SpaceRowGhost> ghost_=nullptr;raw_ptr<BoardDropMark> mark_=nullptr;base::RepeatingTimer row_scroll_timer_;
  bool pressed_=false,spent_=false,rebuild_owed_=false;int scroll_step_=0;
  base::ScopedObservation<views::Widget,views::WidgetObserver> active_window_{this};
  base::RepeatingTimer scroll_timer_;std::unique_ptr<views::EventMonitor> keys_;
@@ -2370,39 +2693,443 @@ class SpaceCardHandle : public LibraryTextButton {
 };
 BEGIN_METADATA(SpaceCardHandle)
 END_METADATA
-// Every Space's column, in the order of the footer's row; the + after them.
-std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser) {
- auto page=std::make_unique<SpacesPage>(browser);
- views::View* board=page->strip();
- auto* manager=g_browser_process->profile_manager();
- std::map<Profile*,BrowserWindowInterface*> targets;
- const auto shown_row=CurrentSpaceRow();
- page->SetRow(shown_row);
- if(manager) for(const auto& slot:shown_row) {
-  auto* profile=manager->GetProfileByPath(slot.profile);
-  if(slot.space.empty() || !profile || profile->IsOffTheRecord() || !HasWritableWorkspaceRegistry(profile->GetPrefs())) continue;
-  if(!targets.contains(profile)) {
-   BrowserWindowInterface* target=nullptr;
-   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
-     if(candidate->GetProfile()==profile && candidate->GetType()==BrowserWindowInterface::TYPE_NORMAL) {target=candidate;return false;}return true;
-   });
-   targets[profile]=target;
+// The Profile chip on a card's header: a small pill with the Profile's emoji and short name; it opens the list of Profiles (the Space menu's Set Profile).
+class SpaceProfileChip : public views::LabelButton {
+ METADATA_HEADER(SpaceProfileChip,views::LabelButton)
+ public:
+ SpaceProfileChip(PressedCallback callback,const std::u16string& text,const ThemeTokens& tokens):views::LabelButton(std::move(callback),text),tokens_(tokens) {
+  SetTextSubpixelRenderingEnabled(false);
+  SetEnabledTextColors(SkColor(tokens.text));SetTextColor(views::Button::STATE_DISABLED,SkColorSetA(tokens.text,120));
+  SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(2,9)));
+  SetMinSize(gfx::Size(0,24));
+  label()->SetElideBehavior(gfx::ELIDE_TAIL);
+  SetFocusBehavior(FocusBehavior::ALWAYS);
+  SetHorizontalAlignment(gfx::ALIGN_CENTER);
+  UpdateLook();
+ }
+ void SetTokens(const ThemeTokens& tokens) {
+  tokens_=tokens;
+  SetEnabledTextColors(SkColor(tokens.text));SetTextColor(views::Button::STATE_DISABLED,SkColorSetA(tokens.text,120));
+  UpdateLook();
+ }
+ protected:
+ void StateChanged(ButtonState old_state) override { views::LabelButton::StateChanged(old_state);UpdateLook(); }
+ private:
+ void UpdateLook() {
+  const bool hot=GetState()==STATE_HOVERED || GetState()==STATE_PRESSED;
+  SetBackground(views::CreateRoundedRectBackground(SkColorSetA(tokens_.text,hot?44:24),12));
+ }
+ ThemeTokens tokens_;
+};
+BEGIN_METADATA(SpaceProfileChip)
+END_METADATA
+// A row of a card's list is a SidebarRowView (sidebar_row_list.h): a pin, a folder or an imported pin not made yet, drawn as the sidebar draws its rows (a 16 pt icon, the title,
+// the sidebar's row height, the hover shape, a folder's glyph shut or open), in the card's own look. A pin has the sidebar's own button at its end while the pointer is on it
+// ("-" closes its page and keeps the pin, "x" removes an unloaded one: PressPinRowButton). A press and drag lifts the row (SpacesPage::DragRow); a click does what the card's
+// activate callback says.
+void SpaceCard::SetTokens(const ThemeTokens& tokens) {
+ tokens_=tokens;
+ for(const auto& restyle:restyle_) restyle.Run(tokens_);
+ if(rows_) rows_->SetTokens(tokens_);
+ SchedulePaint();
+}
+// ---- A row of a card dragged: within its card, to another Space of its Profile, or to a Space of another Profile.
+bool SpacesPage::DragRow(views::View* view,SpaceCard* card,const gfx::Point& press,const ui::MouseEvent& event) {
+ if(spent_) return true;
+ if(drag_) return false;  // a card is on its way
+ if(!row_drag_) {
+  if(!event.IsOnlyLeftMouseButton() || !views::View::ExceededDragThreshold(event.location()-press)) return false;
+  if(!LiftRow(view,card,ScreenPoint(view,press))) return false;
+ }
+ if(!row_drag_->canceled) FollowRow(ScreenPoint(view,event.location()));
+ return true;
+}
+bool SpacesPage::ReleaseRow(views::View* view,const ui::MouseEvent& event) {
+ const bool spent=spent_ || row_drag_;
+ if(row_drag_) {
+  if(!row_drag_->canceled) FollowRow(ScreenPoint(view,event.location()));
+  FinishRow(/*drop=*/true);
+ }
+ EndPress();
+ return spent;
+}
+// Lifts the row pressed at `press` (screen): the row stays in its place, faded, and a copy of it follows the pointer.
+bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press) {
+ auto* button=views::AsViewClass<SidebarRowView>(view);
+ const auto index=IndexOf(card);
+ if(!window_ || !GetWidget() || !button || !index || !cards_[*index].window || button->row().kind==SpaceOutlineRow::Kind::kPending) return false;
+ RowDrag drag;
+ drag.from=*index;
+ drag.row=button->row();
+ drag.grab=press-view->GetBoundsInScreen().OffsetFromOrigin();
+ drag.last=press;
+ drag.source=std::make_unique<views::ViewTracker>(view);
+ if(auto* manager=g_browser_process->profile_manager())
+  if(Profile* profile=manager->GetProfileByPath(cards_[*index].entry.profile))
+   drag.holds_snapshot=SnapshotsInRow(profile,drag.row.kind==SpaceOutlineRow::Kind::kFolder,drag.row.id,drag.row.tab.get())>0;
+ ghost_=strip_->AddChildView(std::make_unique<SpaceRowGhost>(button->IconModel(),drag.row.title,card->tokens()));
+ // A row that is lifted stays built (its card's list recycles the rows that scroll out of sight).
+ if(auto* list=card->row_list()) list->HoldRow(button->key());
+ mark_=strip_->AddChildView(std::make_unique<BoardDropMark>());
+ // The row stays in its place, faded, until the drop.
+ drag.made_layer=!view->layer();
+ if(drag.made_layer) view->SetPaintToLayer();
+ view->layer()->SetFillsBoundsOpaquely(false);
+ view->layer()->SetOpacity(0.35f);
+ row_drag_=std::move(drag);
+ keys_=views::EventMonitor::CreateWindowMonitor(this,GetWidget()->GetNativeWindow(),{ui::EventType::kKeyPressed});
+ // (the ghost's reason, once there is one, is set by ShowRowTarget)
+ ghost_->SetSize(ghost_->GetPreferredSize());
+ return true;
+}
+void SpacesPage::MoveGhost() {
+ if(!row_drag_ || !ghost_) return;
+ gfx::Point at=row_drag_->last;
+ views::View::ConvertPointFromScreen(strip_,&at);
+ ghost_->SetSize(gfx::Size(std::min(260,std::max(160,ghost_->GetPreferredSize().width())),ghost_->GetPreferredSize().height()));
+ const int x=std::clamp(at.x()-row_drag_->grab.x(),0,std::max(0,strip_->width()-ghost_->width()));
+ const int y=std::clamp(at.y()-row_drag_->grab.y(),0,std::max(0,strip_->height()-ghost_->height()));
+ // (`at` is where it shows; a right-to-left board lays its views out mirrored, as the card drag's places are.)
+ ghost_->SetPosition(SpaceDragMirror(gfx::Rect(gfx::Point(x,y),ghost_->size()),strip_->width(),base::i18n::IsRTL()).origin());
+ strip_->ReorderChildView(ghost_,strip_->children().size());
+}
+// The pointer is at `point` (screen): the copy goes with it, the place it would land shows, and a card's list or the board scrolls near an edge.
+void SpacesPage::FollowRow(const gfx::Point& point) {
+ if(!row_drag_) return;
+ row_drag_->last=point;
+ row_drag_->target=ResolveRowTarget(point);
+ ShowRowTarget();
+ MoveGhost();
+ // The board scrolls sideways near its edges; the list of the card under the pointer, up and down near its top and bottom.
+ gfx::Rect board=scroller_->GetVisibleBounds();
+ views::View::ConvertRectToScreen(scroller_,&board);
+ const bool inside=SpaceDragInRow(board,point);
+ row_drag_->step_x=inside?SpaceDragScrollStep(board,point.x()):0;
+ if(base::i18n::IsRTL()) row_drag_->step_x=-row_drag_->step_x;
+ row_drag_->step_y=0;
+ for(size_t i=0;inside && i<cards_.size();++i) {
+  views::ScrollView* list=cards_[i].card->list();
+  if(!list) continue;
+  const gfx::Rect box=list->GetBoundsInScreen();
+  if(point.x()<box.x() || point.x()>=box.right()) continue;
+  row_drag_->step_y=BoardListScrollStep(box.y(),box.bottom(),point.y());
+  row_drag_->scroll_card=i;
+  break;
+ }
+ if(!row_drag_->step_x && !row_drag_->step_y) row_scroll_timer_.Stop();
+ else if(!row_scroll_timer_.IsRunning()) row_scroll_timer_.Start(FROM_HERE,base::Milliseconds(16),this,&SpacesPage::RowScrollTick);
+}
+void SpacesPage::RowScrollTick() {
+ if(!row_drag_ || row_drag_->canceled || (!row_drag_->step_x && !row_drag_->step_y)) {row_scroll_timer_.Stop();return;}
+ bool moved=false;
+ if(row_drag_->step_x && scroller_->contents()) {
+  const gfx::PointF offset=scroller_->CurrentOffset();
+  const float x=SpaceDragScrollTarget(offset.x(),row_drag_->step_x,scroller_->contents()->width(),scroller_->GetVisibleRect().width());
+  if(x!=offset.x()) {scroller_->ScrollToOffset(gfx::PointF(x,offset.y()));moved=true;}
+ }
+ if(row_drag_->step_y && row_drag_->scroll_card<cards_.size()) {
+  if(views::ScrollView* list=cards_[row_drag_->scroll_card].card->list()) {
+   const gfx::Point before=list->GetVisibleRect().origin();
+   list->ScrollByOffset(gfx::PointF(0,row_drag_->step_y));
+   moved=moved || list->GetVisibleRect().origin()!=before;
   }
-  // A loaded Profile with no normal window still has its column, from its registry; its
-  // buttons then act as the footer's icon does (SelectSpaceFromIcon).
-  BrowserWindowInterface* target=targets[profile];
-  const auto& registry=profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
-  const auto* spaces=registry.FindList("spaces");if(!spaces) continue;
-  const base::DictValue* found=nullptr;
-  for(const auto& value:*spaces) if(*value.GetDict().FindString("id")==slot.space) found=&value.GetDict();
-  if(!found) continue;
+ }
+ if(!moved) return;
+ FollowRow(row_drag_->last);
+}
+// What the pointer is over: a place in a card's list, as the sidebar resolves its own (ResolveRowDrop and RowDropPlace), and whether the row may go there.
+SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
+ BoardTarget out;
+ if(!row_drag_) return out;
+ gfx::Rect visible=scroller_->GetVisibleBounds();
+ views::View::ConvertRectToScreen(scroller_,&visible);
+ if(!visible.Contains(point)) return out;
+ auto* manager=g_browser_process->profile_manager();
+ for(size_t i=0;i<cards_.size();++i) {
+  SpaceCard* card=cards_[i].card;
+  if(!card->GetBoundsInScreen().Contains(point)) continue;
+  views::ScrollView* list=card->list();
+  if(!list) return out;
+  gfx::Rect area=list->GetBoundsInScreen();
+  area.Intersect(visible);
+  if(!area.Contains(point)) return out;
+  // The rows as shown (a folder shut hides what is in it), top to bottom: where each is comes from the list's geometry, not from views (most rows have none).
+  SidebarRowList* row_list=card->row_list();
+  if(!row_list) return out;
+  std::vector<SidebarRow> rows;
+  std::vector<gfx::Rect> blocks;
+  for(const auto& shown:row_list->ShownRows()) {
+   const SpaceOutlineRow& listed=row_list->rows()[shown.index];
+   SidebarRow row;
+   row.rect=shown.screen;
+   row.folder=listed.kind==SpaceOutlineRow::Kind::kFolder;
+   row.expanded=row.folder && row_list->IsOpen(listed.id);
+   row.id=listed.id;row.list=listed.list;row.depth=int(listed.depth);
+   rows.push_back(std::move(row));
+  }
+  for(size_t r=0;r<rows.size();++r) {
+   gfx::Rect block=rows[r].rect;
+   // A folder's block is its row and every row below it that is deeper (what is in it).
+   for(size_t next=r+1;rows[r].folder && next<rows.size() && rows[next].depth>rows[r].depth;++next) block.Union(rows[next].rect);
+   blocks.push_back(block);
+  }
+  const RowDrop drop=ResolveRowDrop(rows,point,area);
+  if(drop.kind==RowDropKind::kNone) return out;
+  const SpaceOutlineRow& dragged=row_drag_->row;
+  const bool same_card=i==row_drag_->from;
+  // Over its own row: it stays where it is.
+  if(drop.kind!=RowDropKind::kEnd && same_card && rows[drop.row].id==dragged.id) return out;
+  const auto place=RowDropPlace(rows,drop);
+  if(!place) return out;
+  // Just after the row before it: the slot it already holds.
+  if(same_card && place->list==dragged.list && place->before==dragged.id) return out;
+  out.valid=true;out.card=i;out.list=place->list;out.before=place->before;out.first=place->first;
+  const CardSlot& from=cards_[row_drag_->from];
+  const CardSlot& to=cards_[i];
+  out.reach=same_card?BoardReach::kSameSpace:(from.entry.profile==to.entry.profile?BoardReach::kOtherSpace:BoardReach::kOtherProfile);
+  // What the person is told when it cannot go there.
+  BoardDropFacts facts;
+  facts.folder=dragged.kind==SpaceOutlineRow::Kind::kFolder;
+  facts.split=!facts.folder && dragged.split;
+  facts.reach=out.reach;
+  facts.holds_snapshot=row_drag_->holds_snapshot;
+  facts.target_window=!!to.window;
+  Profile* source_profile=manager?manager->GetProfileByPath(from.entry.profile):nullptr;
+  Profile* target_profile=manager?manager->GetProfileByPath(to.entry.profile):nullptr;
+  if(!source_profile || !target_profile) {out.valid=false;return out;}
+  facts.target_unwritable=!HasWritableSidebarFolders(target_profile->GetPrefs()) || !HasWritableWorkspaceRegistry(target_profile->GetPrefs());
+  if(facts.folder) {
+   std::vector<BoardRowRef> refs;
+   std::map<std::string,std::string> parents;
+   if(auto* from_list=cards_[row_drag_->from].card->row_list())
+    for(const auto& listed:from_list->rows()) {
+     refs.push_back({listed.id,listed.list,listed.kind==SpaceOutlineRow::Kind::kFolder,listed.split});
+     if(listed.kind==SpaceOutlineRow::Kind::kFolder) parents[listed.id]=listed.list;
+    }
+   facts.holds_split=FolderHoldsSplitRow(refs,dragged.id);
+   facts.into_itself=same_card && IsWithinFolder(parents,out.list,dragged.id);
+   const auto& source_data=source_profile->GetPrefs()->GetDict(kSidebarFoldersPref);
+   const auto& target_data=target_profile->GetPrefs()->GetDict(kSidebarFoldersPref);
+   // Within its Space a folder is moved, not copied: only how deep it would nest counts (the copy's limit on the number of folders is for another Space).
+   facts.too_deep=!facts.into_itself && (same_card?FolderDepth(target_data,out.list)+FolderSubtreeHeight(source_data,dragged.id)>kMaxSidebarFolderDepth
+                                                 :!FolderSubtreeFitsUnder(source_data,dragged.id,out.list,target_data));
+  }
+  // A folder a sort rule orders: no new place by hand inside it (what lands there from elsewhere goes where the rule puts it).
+  if(same_card && !out.list.empty() && out.list==dragged.list)
+   if(const auto* ruled_folder=row_list->FindFolder(out.list);ruled_folder && ruled_folder->ruled) facts.rule_blocks=true;
+  out.refusal=BoardDropRefusal(facts);
+  // Where it would land, as the sidebar's drop shows it: a line between rows, or an outline round the folder it goes into.
+  const auto line=[&](const gfx::Rect& row,int y,int indent) {
+   // (the indent is at the row's start: its right edge in a right-to-left window)
+   gfx::Rect rect(row.x()+(base::i18n::IsRTL()?0:indent),y-1,std::max(0,row.width()-indent),3);
+   rect.Intersect(area);
+   return rect;
+  };
+  switch(drop.kind) {
+   case RowDropKind::kInto: {
+    gfx::Rect block=blocks[drop.row];
+    block.Intersect(area);
+    out.outline=block;
+    break;
+   }
+   case RowDropKind::kBefore:
+    out.line=line(rows[drop.row].rect,rows[drop.row].rect.y()-1,0);
+    break;
+   case RowDropKind::kAfter:
+    out.line=line(rows[drop.row].rect,blocks[drop.row].bottom()+1,0);
+    break;
+   case RowDropKind::kFirstIn:
+    out.line=line(rows[drop.row].rect,rows[drop.row].rect.bottom()+1,12);
+    break;
+   case RowDropKind::kEnd: {
+    int bottom=area.y();
+    for(const auto& block:blocks) bottom=std::max(bottom,block.bottom());
+    out.line=gfx::Rect(area.x()+8,std::min(bottom+1,area.bottom()-3),std::max(0,area.width()-16),3);
+    break;
+   }
+   case RowDropKind::kNone:
+   case RowDropKind::kJoin:
+   case RowDropKind::kFull:
+    break;
+  }
+  // Into a folder a rule orders, from another list: it goes where the rule puts it, so the whole folder is outlined rather than a gap.
+  if(out.refusal.empty() && !out.list.empty() && !out.outline)
+   for(size_t r=0;r<rows.size();++r)
+    if(rows[r].folder && rows[r].id==out.list) {
+     if(const auto* ruled_folder=row_list->FindFolder(out.list);ruled_folder && ruled_folder->ruled) {
+      gfx::Rect block=blocks[r];
+      block.Intersect(area);
+      out.line.reset();
+      out.outline=block;
+     }
+     break;
+    }
+  return out;
+ }
+ return out;
+}
+void SpacesPage::ShowRowTarget() {
+ if(!row_drag_ || !ghost_ || !mark_) return;
+ const BoardTarget& target=row_drag_->target;
+ if(ghost_->SetReason(target.valid?target.refusal:std::u16string())) ghost_->SetSize(gfx::Size(ghost_->width(),ghost_->GetPreferredSize().height()));
+ if(!target.valid || !target.refusal.empty()) {
+  mark_->Hide();
+  return;
+ }
+ const SkColor color=SkColor(cards_[target.card].card->tokens().accent);
+ const auto to_board=[&](gfx::Rect rect) {
+  gfx::Point origin=rect.origin();
+  views::View::ConvertPointFromScreen(strip_,&origin);
+  rect.set_origin(origin);
+  return SpaceDragMirror(rect,strip_->width(),base::i18n::IsRTL());
+ };
+ if(target.outline) mark_->ShowOutline(to_board(*target.outline),color);
+ else if(target.line) mark_->ShowLine(to_board(*target.line),color);
+ else mark_->Hide();
+}
+namespace {
+// The drop, once the release is over (the page is built again by it): which move it is, and what is said when it was not made.
+struct RowMove {
+ SpaceOutlineRow row;
+ base::FilePath from_profile,to_profile;
+ std::string from_space,to_space;
+ Window from_window,to_window;
+ std::string list,before;bool first=false;
+ std::string open_key;  // the folder it went into, opened afterwards
+};
+}  // namespace
+void SpacesPage::FinishRow(bool drop) {
+ if(!row_drag_) return;
+ RowDrag drag=*std::exchange(row_drag_,std::nullopt);
+ row_scroll_timer_.Stop();keys_.reset();
+ if(drag.from<cards_.size()) if(auto* list=cards_[drag.from].card->row_list()) list->ReleaseHold();
+ if(ghost_) strip_->RemoveChildViewT(std::exchange(ghost_,nullptr).get());
+ if(mark_) strip_->RemoveChildViewT(std::exchange(mark_,nullptr).get());
+ if(views::View* source=drag.source?drag.source->view():nullptr) {
+  if(drag.made_layer) source->DestroyLayer();
+  else if(source->layer()) source->layer()->SetOpacity(1);
+ }
+ const BoardTarget& target=drag.target;
+ if(!drop || drag.canceled || !target.valid || !target.refusal.empty() || drag.from>=cards_.size() || target.card>=cards_.size()) return;
+ const CardSlot& from=cards_[drag.from];
+ const CardSlot& to=cards_[target.card];
+ RowMove move;
+ move.row=drag.row;
+ move.from_profile=from.entry.profile;move.to_profile=to.entry.profile;
+ move.from_space=from.entry.space;move.to_space=to.entry.space;
+ move.from_window=from.window;move.to_window=to.window;
+ move.list=target.list;move.before=target.before;move.first=target.first;
+ if(!target.list.empty()) move.open_key=to.card->FolderKey(target.list);
+ // Once this event is over: the move changes the rows this release came from.
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> self,Window shown,RowMove move) {
+  const bool folder=move.row.kind==SpaceOutlineRow::Kind::kFolder;
+  std::u16string note;
+  if(!move.from_window) {
+   note=u"Open a window of this Profile first.";
+  } else if(move.from_profile==move.to_profile) {
+   if(move.from_space==move.to_space) {
+    // The same Space: reordered, nested or taken out of a folder, as a drag in the sidebar does it.
+    PlaceSpaceRow(move.from_window.get(),move.from_space,move.row.tab.get(),folder?move.row.id:std::string(),move.row.list,move.list,move.before,move.first);
+   } else if(folder) {
+    note=MoveFolderToSpaceAt(move.from_window.get(),move.row.id,move.to_space,move.list,move.before,move.first);
+   } else {
+    note=MovePinToSpaceAt(move.from_window.get(),move.row.tab.get(),move.to_space,move.list,move.before,move.first);
+   }
+  } else if(!move.to_window) {
+   note=u"Open a window of that Profile first.";
+  } else {
+   note=MoveRowToOtherProfile(move.from_window.get(),folder,move.row.id,move.row.tab,move.to_window.get(),move.to_space,move.list,move.before,move.first,shown);
+  }
+  if(self && !move.open_key.empty() && note.empty()) self->open_.insert(move.open_key);  // dropped into a folder: it opens, to show where it went
+  if(!note.empty() && shown && shown->GetWindow()) ShowProfileNote(shown->GetWindow()->GetNativeWindow(),u"Nothing was moved",note);
+  if(self) self->Queue();
+ },weak_.GetWeakPtr(),window_,std::move(move)));
+}
+// What a card's header shows that a refresh compares (see SpacesPage::RefreshCards): the Space's name and icon, its Profile's name and icon, and whether a window of the Profile is
+// open (the buttons are enabled then). The rows are not in it: the card's list compares them with its own (sidebar_outline_model.h DiffOutline) and changes only the rows that differ.
+// A Space's look is not in it either: a card paints itself again for that (LooksMayHaveChanged).
+std::string SpaceCardSignature(Profile* profile,BrowserWindowInterface* target,const base::DictValue& record,const std::string& id) {
+ return id+"|"+*record.FindString("name")+"|"+base::UTF16ToUTF8(SpaceIcon(record))+"|"+profile->GetPrefs()->GetString(kProfileEmojiPref)+"|"+
+   base::UTF16ToUTF8(LocalProfileDisplayName(profile))+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
+}
+// A click on a folder's row of a card opens or shuts it there; on an imported pin that waits (in a folder, or at the top of the Space), shows the Space (the pin is made then; one in a
+// folder opens that folder in the sidebar); on a pin, shows its Space and the tab.
+void ShowFolderOfCard(Window s,Window w,base::FilePath path,std::string id,std::string folder_id) {
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::FilePath path,std::string id,std::string folder_id){
+  auto* manager=g_browser_process->profile_manager();
+  auto* profile=manager?manager->GetProfileByPath(path):nullptr;
+  if(!profile) return;
+  auto* prefs=profile->GetPrefs();
+  if(!HasWritableSidebarFolders(prefs)) return;
+  const auto& spaces=prefs->GetDict(kWorkspaceRegistryPref);
+  auto draft=prefs->GetDict(kSidebarFoldersPref).Clone();
+  if(!IsFolderInSpace(draft,spaces,folder_id,id) || !ExpandSidebarFolderPath(draft,spaces,folder_id)) return;
+  prefs->SetDict(kSidebarFoldersPref,std::move(draft));
+  if(!w) {
+   if(s) {CloseLibrary(s.get());SelectSpaceFromIcon(s.get(),path,id);}
+   return;
+  }
+  if(s) CloseLibrary(s.get());
+  CloseLibrary(w.get());if(!SwitchSpace(w.get(),id)) return;
+  if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
+ },s,w,path,id,folder_id));
+}
+void ShowPinOfCard(Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::string id) {
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::string id){
+  if(!w || !tab || tab->GetBrowserWindowInterface()!=w.get()) return;
+  if(s) CloseLibrary(s.get());
+  CloseLibrary(w.get());if(!SwitchSpace(w.get(),id)) return;
+  const int index=w->GetTabStripModel()->GetIndexOfTab(tab.get());if(index>=0) w->GetTabStripModel()->ActivateTabAt(index);
+  if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
+ },s,w,tab,id));
+}
+// What a card's list calls when a row is clicked (or Return is pressed on it).
+void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::FilePath path,std::string id,base::RepeatingClosure show_space,const SpaceOutlineRow& row) {
+ switch(row.kind) {
+  case SpaceOutlineRow::Kind::kFolder:
+   page->ToggleFolder(card,row.id);
+   break;
+  case SpaceOutlineRow::Kind::kPin:
+   ShowPinOfCard(s,w,row.tab,id);
+   break;
+  case SpaceOutlineRow::Kind::kPending:
+   if(row.list.empty()) show_space.Run(); else ShowFolderOfCard(s,w,path,id,row.list);
+   break;
+ }
+}
+// The card of one Space of the row: the Profile, the window its buttons act through, and the Space's record; false for a slot that has no card (no Profile loaded for it, a Profile
+// that cannot write its Spaces, a Space that is gone). `targets` remembers each Profile's window.
+bool ResolveSpaceCard(const SpaceRowEntry& slot,std::map<Profile*,BrowserWindowInterface*>& targets,Profile*& profile,BrowserWindowInterface*& target,const base::DictValue*& found) {
+ auto* manager=g_browser_process->profile_manager();
+ profile=manager?manager->GetProfileByPath(slot.profile):nullptr;
+ if(slot.space.empty() || !profile || profile->IsOffTheRecord() || !HasWritableWorkspaceRegistry(profile->GetPrefs())) return false;
+ if(!targets.contains(profile)) {
+  BrowserWindowInterface* window=nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
+    if(candidate->GetProfile()==profile && candidate->GetType()==BrowserWindowInterface::TYPE_NORMAL) {window=candidate;return false;}return true;
+  });
+  targets[profile]=window;
+ }
+ // A loaded Profile with no normal window still has its column, from its registry; its
+ // buttons then act as the footer's icon does (SelectSpaceFromIcon).
+ target=targets[profile];
+ const auto& registry=profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+ const auto* spaces=registry.FindList("spaces");if(!spaces) return false;
+ found=nullptr;
+ for(const auto& value:*spaces) if(*value.GetDict().FindString("id")==slot.space) found=&value.GetDict();
+ return found!=nullptr;
+}
+// One Space's column: its header, its rows and its footer. `at`: its place among the board's cards (the end when empty).
+SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views::View* board,std::optional<size_t> at,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& found) {
   const Window window=target?target->GetWeakPtr():Window();
   const auto source=browser->GetWeakPtr();
   const base::FilePath path=slot.profile;
-  const auto& record=*found;const auto id=slot.space;
+  const auto& record=found;const auto id=slot.space;
   const std::string key=SpaceRowProfileName(slot.profile)+"/"+id;
-  const auto tokens=CurrentThemeTokens(profile);
-  auto* card=board->AddChildView(std::make_unique<SpaceCard>(tokens));
+  // The Space's own look, as it paints (a preview of the theme editor too), or its Profile's theme.
+  const auto tokens=SpaceThemeTokens(profile,id);
+  auto owned=std::make_unique<SpaceCard>(tokens,key);
+  auto* card=at?board->AddChildViewAt(std::move(owned),*at):board->AddChildView(std::move(owned));
   card->SetPreferredSize(gfx::Size(kSpacesCardMax,1));
   card->SetPaintToLayer();card->layer()->SetFillsBoundsOpaquely(false);
   card->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(14));card->layer()->SetMasksToBounds(true);
@@ -2411,7 +3138,9 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser) {
   const auto name=base::UTF8ToUTF16(*record.FindString("name"));
   auto* header=card->AddChildView(std::make_unique<views::View>());
   auto* hl=header->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets(),4));
-  auto icon=SpaceIcon(record);if(icon.empty()) icon=base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
+  hl->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  const auto profile_emoji=base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
+  auto icon=SpaceIcon(record);if(icon.empty()) icon=profile_emoji;
   // Showing the Space: the card's title, and the imported pages it lists that are not tabs yet (they are made when the Space is shown).
   const base::RepeatingClosure show_space=base::BindRepeating([](Window s,Window w,base::FilePath path,std::string id){
    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::FilePath path,std::string id){
@@ -2425,89 +3154,106 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser) {
     if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
    },s,w,path,id));
   },source,window,path,id);
-  auto* space_title=header->AddChildView(std::make_unique<LibraryTextButton>(show_space,(icon.empty()?u"●":icon)+u" "+name));
-  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);hl->SetFlexForView(space_title,1);page->Track("title:"+key,space_title);
+  // The Space's icon is a button of its own: it opens the icon picker, which needs a window of that Profile.
+  auto* icon_button=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window w,std::string id){if(w) ShowSpaceIconPicker(w.get(),id);},window,id),icon.empty()?u"●":icon));
+  icon_button->SetEnabledTextColors(SkColor(tokens.text));
+  icon_button->SetBorder(views::CreateEmptyBorder(gfx::Insets(1)));icon_button->SetPreferredSize(gfx::Size(28,28));icon_button->SetMinSize(gfx::Size(28,28));
+  icon_button->SetEnabled(target!=nullptr);
+  icon_button->GetViewAccessibility().SetName(u"Choose Space Icon: "+name);
+  icon_button->SetTooltipText(target?u"Choose Space Icon":u"Choose Space Icon (open a window of this Profile first)");
+  icon_button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+  page->Track("edit:"+key,icon_button);
+  card->OnRestyle(base::BindRepeating([](LibraryTextButton* button,const ThemeTokens& tokens){button->SetEnabledTextColors(SkColor(tokens.text));},base::Unretained(icon_button)));
+  auto* space_title=header->AddChildView(std::make_unique<LibraryTextButton>(show_space,name));
+  space_title->SetEnabledTextColors(SkColor(tokens.text));
+  space_title->SetHorizontalAlignment(gfx::ALIGN_LEFT);space_title->SetMinSize(gfx::Size(24,28));
+  space_title->GetViewAccessibility().SetName(u"Show Space: "+name);
+  hl->SetFlexForView(space_title,1);page->Track("title:"+key,space_title);
+  card->OnRestyle(base::BindRepeating([](LibraryTextButton* button,const ThemeTokens& tokens){button->SetEnabledTextColors(SkColor(tokens.text));},base::Unretained(space_title)));
   // Right-click on the header: the Space's menu, which has Delete Space.
   card->SetContextMenu(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* anchor,const gfx::Point& point){
     if(s) ShowSpaceMenu(s.get(),path,id,anchor,point,/*context_menu=*/true);
   },source,path,id));
   space_title->set_context_menu_controller(card);
-  auto* edit=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window w,std::string id){if(w) ShowSpaceIconPicker(w.get(),id);},window,id),u"✎"));
-  edit->SetEnabled(target!=nullptr);  // the picker needs a window of that Profile
-  edit->GetViewAccessibility().SetName(u"Choose Space Icon: "+name);page->Track("edit:"+key,edit);
-  auto* profile_label=card->AddChildView(std::make_unique<views::Label>(LocalProfileDisplayName(profile)));
-  profile_label->SetSubpixelRenderingEnabled(false);profile_label->SetEnabledColor(kColorToolbarButtonIcon);
-  profile_label->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(4,8)));
-  profile_label->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(CurrentThemeTokens(profile).text,18),12));
+  // The Profile chip: the Space's Profile, as a pill; it opens the list of Profiles (the Space menu's Set Profile ▸ and New Profile…).
+  const auto profile_name=LocalProfileDisplayName(profile);
+  auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),tokens));
+  // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
+  chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
+  // On a narrow card the chip is the Profile's emoji (or first letter) alone, and the Space's name keeps its room.
+  // (the first character of the name, whole: a pair of surrogates is one; no ellipsis)
+  std::u16string chip_brief=profile_emoji;
+  if(chip_brief.empty()) {
+   const size_t first=(profile_name.size()>1 && profile_name[0]>=0xD800 && profile_name[0]<=0xDBFF && profile_name[1]>=0xDC00 && profile_name[1]<=0xDFFF)?2:1;
+   chip_brief=profile_name.empty()?u"P":profile_name.substr(0,first);
+  }
+  card->OnCompact(base::BindRepeating([](SpaceProfileChip* chip,std::u16string full,std::u16string brief,std::u16string accessible,bool compact) {
+    chip->SetText(compact?brief:full);
+    // (SetText names the button by its text: the chip is named by its Profile and what it does)
+    chip->GetViewAccessibility().SetName(accessible);
+    chip->SetPreferredSize(std::nullopt);
+    chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
+  },base::Unretained(chip),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),chip_brief,u"Profile: "+profile_name+u". Change Profile"));
+  card->SetCompact(page->CardsCompact());
+  chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
+    if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
+  },source,path,id,base::Unretained(chip)));
+  chip->GetViewAccessibility().SetName(u"Profile: "+profile_name+u". Change Profile");
+  chip->SetTooltipText(u"Profile: "+profile_name+u". Change Profile");
+  page->Track("profile:"+key,chip);
+  card->OnRestyle(base::BindRepeating([](SpaceProfileChip* chip,const ThemeTokens& tokens){chip->SetTokens(tokens);},base::Unretained(chip)));
+  // The theme editor for this Space, at the button; it needs a window of the Space's Profile. It does not move that window to the Space: the card shows the preview.
+  auto* brush=header->AddChildView(std::make_unique<LibraryTextButton>(base::RepeatingClosure(),u""));
+  brush->SetBorder(views::CreateEmptyBorder(gfx::Insets(1)));brush->SetPreferredSize(gfx::Size(28,28));brush->SetMinSize(gfx::Size(28,28));
+  brush->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColor(tokens.text),16));
+  brush->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColorSetA(tokens.text,90),16));
+  brush->SetCallback(base::BindRepeating([](Window w,std::string id,views::View* button){
+    if(w) ShowSpaceThemeEditor(w.get(),id,button,base::OnceClosure(),/*show_space=*/false);
+  },window,id,base::Unretained(brush)));
+  brush->SetEnabled(target!=nullptr);
+  brush->GetViewAccessibility().SetName(u"Edit Theme: "+name);
+  brush->SetTooltipText(target?u"Edit Theme":u"Edit Theme (open a window of this Profile first)");
+  brush->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+  page->Track("theme:"+key,brush);
+  card->OnRestyle(base::BindRepeating([](LibraryTextButton* button,const ThemeTokens& tokens){
+    button->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColor(tokens.text),16));
+    button->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColorSetA(tokens.text,90),16));
+  },base::Unretained(brush)));
+
   auto items=std::make_unique<views::ScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
-  auto rows=std::make_unique<views::View>();rows->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets(),6));
-  // A click on a folder (or on a pin waiting in one) opens that folder and shows its Space.
-  const auto show_folder=[&](std::string folder_id){ return base::BindRepeating([](Window s,Window w,base::FilePath path,std::string id,std::string folder_id){
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::FilePath path,std::string id,std::string folder_id){
-     auto* manager=g_browser_process->profile_manager();
-     auto* profile=manager?manager->GetProfileByPath(path):nullptr;
-     if(!profile) return;
-     auto* prefs=profile->GetPrefs();
-     if(!HasWritableSidebarFolders(prefs)) return;
-     const auto& spaces=prefs->GetDict(kWorkspaceRegistryPref);
-     auto draft=prefs->GetDict(kSidebarFoldersPref).Clone();
-     if(!IsFolderInSpace(draft,spaces,folder_id,id) || !ExpandSidebarFolderPath(draft,spaces,folder_id)) return;
-     prefs->SetDict(kSidebarFoldersPref,std::move(draft));
-     if(!w) {
-      if(s) {CloseLibrary(s.get());SelectSpaceFromIcon(s.get(),path,id);}
-      return;
-     }
-     if(s) CloseLibrary(s.get());
-     CloseLibrary(w.get());if(!SwitchSpace(w.get(),id)) return;
-     if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
-    },s,w,path,id,folder_id));
-   },source,window,path,id,std::move(folder_id)); };
-  const auto& folders=profile->GetPrefs()->GetDict(kSidebarFoldersPref);
-  if(IsValidSidebarFolders(folders,registry)) if(const auto* entries=folders.FindList("folders")) for(const auto& f:*entries) {
-   const auto& folder=f.GetDict();if(*folder.FindString("space_id")!=id) continue;
-   auto* row=rows->AddChildView(std::make_unique<LibraryTextButton>(show_folder(*folder.FindString("id")),base::UTF8ToUTF16(*folder.FindString("name"))));
-   row->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFolderFlippableIcon,kColorToolbarButtonIcon,20));
-   row->SetHorizontalAlignment(gfx::ALIGN_LEFT);page->Track("folder:"+key+"/"+*folder.FindString("id"),row);
-  }
-  std::map<std::string,int> seen_pins;
-  if(target) for(auto* tab:*target->GetTabStripModel()) if(tab->IsPinned() && SpaceForTab(target,tab)==id) {
-   auto title=tab->GetContents()->GetTitle();if(title.empty()) title=base::UTF8ToUTF16(tab->GetContents()->GetVisibleURL().host());
-   auto* row=rows->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::string id){
-     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::string id){
-       if(!w || !tab || tab->GetBrowserWindowInterface()!=w.get()) return;
-       if(s) CloseLibrary(s.get());
-       CloseLibrary(w.get());if(!SwitchSpace(w.get(),id)) return;
-       const int index=w->GetTabStripModel()->GetIndexOfTab(tab.get());if(index>=0) w->GetTabStripModel()->ActivateTabAt(index);
-       if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
-     },s,w,tab,id));
-   },source,window,tab->GetWeakPtr(),id),title));row->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-   // Named by the page itself (and by how many pages of that address came before), not by its place: a refresh keeps the focus on the same pin.
-   const std::string identity=TabArchiveIdentity(tab->GetContents());
-   page->Track("pin:"+key+"/"+identity+"#"+std::to_string(seen_pins[identity]++),row);
-   if(auto* entry=tab->GetContents()->GetController().GetLastCommittedEntry();entry && !entry->GetFavicon().image.IsEmpty())
-     row->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromImage(entry->GetFavicon().image));
-   else row->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,kColorToolbarButtonIcon,18));
-  }
-  // Imported pins not made yet (the Space was never shown, or their folder never opened) are the Space's pins too: listed with the others, a pinned split
-  // view as one row ("A | B"). Showing the Space makes them.
-  size_t pending_index=0;
-  for(const auto& pending:PendingRowsOfSpace(profile,id)) {
-   // A pin waiting in a folder opens the folder (the pin is made as the folder expands) and shows the Space; one at the top of the Space only shows it.
-   auto* row=rows->AddChildView(std::make_unique<LibraryTextButton>(pending.folder_id.empty()?show_space:show_folder(pending.folder_id),JoinSplitTitles(pending.titles)));
-   row->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-   row->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,kColorToolbarButtonIcon,18));
-   page->Track("pending:"+key+"/"+pending.id+"#"+std::to_string(pending_index++),row);
-  }
-  if(rows->children().empty()) {auto* empty=rows->AddChildView(std::make_unique<views::Label>(u"No pinned tabs yet"));empty->SetSubpixelRenderingEnabled(false);}
+  // The rows are as wide as the card; a long title ends in an ellipsis, never a bar.
+  items->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+  // The card's rows: a list that builds views only for the rows that show (sidebar_row_list.h). A click on a row does what ActivateCardRow says; a press, a drag and a release are the page's.
+  SidebarRowListHooks hooks;
+  hooks.activate=base::BindRepeating(&ActivateCardRow,base::Unretained(page),base::Unretained(card),source,window,path,id,show_space);
+  hooks.pressed=base::BindRepeating([](SpacesPage* page,bool draggable) {
+   if(draggable) page->Press(); else page->EndPress();
+  },base::Unretained(page));
+  hooks.press_ended=base::BindRepeating(&SpacesPage::EndPress,base::Unretained(page));
+  hooks.dragged=base::BindRepeating([](SpacesPage* page,SpaceCard* card,views::View* row,const SpaceOutlineRow&,const gfx::Point& press,const ui::MouseEvent& event) {
+   return page->DragRow(row,card,press,event);
+  },base::Unretained(page),base::Unretained(card));
+  hooks.released=base::BindRepeating([](SpacesPage* page,views::View* row,const ui::MouseEvent& event) {
+   return page->ReleaseRow(row,event);
+  },base::Unretained(page));
+  auto list=std::make_unique<SidebarRowList>(tokens,profile->GetWeakPtr(),std::move(hooks));
+  SidebarRowList* row_list=list.get();
+  auto outline=SpaceOutline(profile,target,id);
+  for(auto& outline_row:outline) ReadOutlineFacts(outline_row);
   auto* items_view=items.get();
-  items->SetContents(std::move(rows));card_layout->SetFlexForView(card->AddChildView(std::move(items)),1);
+  items->SetContents(std::move(list));card_layout->SetFlexForView(card->AddChildView(std::move(items)),1);
+  card->SetList(items_view,row_list);
+  row_list->SetScrollView(items_view);
+  // Every folder starts shut, unless it was opened on the page this one replaces.
+  card->SetRows(std::move(outline),page->open_folders());
   page->TrackScroll(key,items_view);
   // The footer: its own row under the list, a thin line above it. The drag handle is at its start and "⋯", which opens the Space's menu, at its end.
   auto* footer=card->AddChildView(std::make_unique<views::View>());
   footer->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(1,0,0,0),SkColorSetA(tokens.text,36)));
+  card->OnRestyle(base::BindRepeating([](views::View* footer,const ThemeTokens& tokens){footer->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(1,0,0,0),SkColorSetA(tokens.text,36)));},base::Unretained(footer)));
   auto* footer_layout=footer->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets::TLBR(6,0,0,0),0));
   footer_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-  auto* handle=footer->AddChildView(std::make_unique<SpaceCardHandle>(page.get(),card,name));
+  auto* handle=footer->AddChildView(std::make_unique<SpaceCardHandle>(page,card,name));
   page->Track("move:"+key,handle);
   auto* spacer=footer->AddChildView(std::make_unique<views::View>());footer_layout->SetFlexForView(spacer,1);
   auto* more=footer->AddChildView(std::make_unique<LibraryTextButton>(base::RepeatingClosure(),u""));
@@ -2521,10 +3267,103 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser) {
     if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false,base::RepeatingClosure(),SpaceMenuPlacement::kAboveBack);
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
-  page->AddCard(card,slot,handle);
+  page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
+  page->SetInputs(key,page->InputsStamp(profile,target,id));
+  return card;
+}
+// Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
+std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const SpacesPageState* kept) {
+ auto page=std::make_unique<SpacesPage>(browser);
+ if(kept) page->SetOpenFolders(kept->open_folders);
+ views::View* board=page->strip();
+ std::map<Profile*,BrowserWindowInterface*> targets;
+ const auto shown_row=CurrentSpaceRow();
+ page->SetRow(shown_row);
+ for(const auto& slot:shown_row) {
+  Profile* profile=nullptr;BrowserWindowInterface* target=nullptr;const base::DictValue* found=nullptr;
+  if(!ResolveSpaceCard(slot,targets,profile,target,found)) continue;
+  BuildSpaceCard(page.get(),browser,board,std::nullopt,slot,profile,target,*found);
  }
  page->EnableHandles();
  return page;
+}
+// The page's cards brought up to date without building the page again: a card whose Space or Profile changed (its header) is made again; for the others the Space's rows are built again
+// and compared with the card's list, which moves, adds or repaints only the rows that differ (their lists scroll where they were, the keyboard stays). False when the set or the order of
+// the cards changed, or a card is held: the page is then built again.
+bool SpacesPage::RefreshCards() {
+ TRACE_EVENT0("views","Crescent.Library.RefreshCards");
+ if(!window_ || pressed_ || drag_ || row_drag_ || restore_ || !GetWidget()) return false;
+ const auto shown_row=CurrentSpaceRow();
+ if(shown_row!=row_) return false;
+ struct Now {SpaceRowEntry slot;raw_ptr<Profile> profile;raw_ptr<BrowserWindowInterface> target;raw_ptr<const base::DictValue> record;std::string key;std::string signature;};
+ std::map<Profile*,BrowserWindowInterface*> targets;
+ std::vector<Now> now;
+ std::vector<std::string> now_keys,now_signatures,shown_keys,shown_signatures;
+ for(const auto& slot:shown_row) {
+  Profile* profile=nullptr;BrowserWindowInterface* target=nullptr;const base::DictValue* found=nullptr;
+  if(!ResolveSpaceCard(slot,targets,profile,target,found)) continue;
+  const std::string key=SpaceRowProfileName(slot.profile)+"/"+slot.space;
+  std::string signature=SpaceCardSignature(profile,target,*found,slot.space);
+  now_keys.push_back(key);now_signatures.push_back(signature);
+  now.push_back({slot,profile,target,found,key,std::move(signature)});
+ }
+ for(const auto& slot:cards_) {shown_keys.push_back(slot.key);shown_signatures.push_back(slot.signature);}
+ const auto plan=PlanCardRefresh(shown_keys,now_keys,shown_signatures,now_signatures);
+ if(plan.whole) return false;
+ for(const size_t index:plan.changed) ReplaceCard(index,now[index].slot,now[index].profile,now[index].target,*now[index].record);
+ for(size_t index=0;index<now.size() && index<cards_.size();++index) {
+  if(std::ranges::find(plan.changed,index)!=plan.changed.end()) continue;
+  SidebarRowList* list=cards_[index].card->row_list();
+  if(!list) continue;
+  // What this card's rows are built from has not changed since they were: nothing is walked, built or compared.
+  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space);
+  if(inputs_[cards_[index].key]==stamp) {
+   // (what its rows are built from is as it was; what they say may not be: a title, the page in front, a button)
+   list->RefreshFacts();
+   continue;
+  }
+  inputs_[cards_[index].key]=stamp;
+  TRACE_EVENT0("views","Crescent.Library.CardRows");
+  auto outline=SpaceOutline(now[index].profile,now[index].target,now[index].slot.space);
+  for(auto& row:outline) ReadOutlineFacts(row);
+  cards_[index].card->SetRows(std::move(outline),open_);
+ }
+ return true;
+}
+// The card at `index` made again, in its place; what it held (its list's scroll, the control that had the keyboard) is put back once the board is laid out.
+void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record) {
+ TRACE_EVENT0("views","Crescent.Library.ReplaceCard");
+ const std::string key=cards_[index].key;
+ SpacesPageState state;
+ state.scroll_x=scroller_->CurrentOffset().x();
+ state.open_folders=open_;
+ const views::View* focused=GetFocusManager()?GetFocusManager()->GetFocusedView():nullptr;
+ for(const auto& [name,view]:tracked_) if(view==focused && SpaceCardOwnsKey(name,key)) state.focus=name;
+ std::string focused_row;
+ if(auto* list=cards_[index].card->row_list()) focused_row=list->FocusedKey();
+ for(const auto& [name,scroll]:scrolls_) if(name==key) state.card_scroll[name]=scroll->CurrentOffset().y();
+ std::erase_if(tracked_,[&](const auto& entry){return SpaceCardOwnsKey(entry.first,key);});
+ std::erase_if(scrolls_,[&](const auto& entry){return entry.first==key;});
+ SpaceCard* old=cards_[index].card;
+ BuildSpaceCard(this,window_.get(),strip_,index,slot,profile,target,record);
+ CardSlot made=std::move(cards_.back());
+ cards_.pop_back();
+ made.card->SetPreferredSize(gfx::Size(card_width_,1));
+ made.card->SetCompact(SpaceCardChipCompact(card_width_));
+ cards_[index]=std::move(made);
+ strip_->RemoveChildViewT(old);
+ EnableHandles();
+ strip_->InvalidateLayout();
+ // This page laid out now (not the window), so that the new card's list can be scrolled where the old one was.
+ DeprecatedLayoutImmediately();
+ for(const auto& [name,scroll]:scrolls_)
+  if(const auto found=state.card_scroll.find(name);found!=state.card_scroll.end() && scroll->contents()) {
+   const float down=float(std::max(0,scroll->contents()->height()-scroll->GetVisibleRect().height()));
+   scroll->ScrollToOffset(gfx::PointF(0,std::clamp(found->second,0.f,down)));
+  }
+ if(!state.focus.empty())
+  for(const auto& [name,view]:tracked_) if(name==state.focus && view->GetWidget() && view->IsDrawn()) view->RequestFocus();
+ if(!focused_row.empty()) if(auto* list=cards_[index].card->row_list()) list->FocusRow(focused_row);
 }
 }
 bool IsInLibraryPanel(const views::View* view) {
@@ -2533,13 +3372,25 @@ bool IsInLibraryPanel(const views::View* view) {
 }
 // The page built again now (a held card has been let go of, or none was held).
 void RebuildLibrarySpaces(BrowserWindowInterface* browser) {
+ TRACE_EVENT0("views", "Crescent.Library.SpacesRebuild");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
- if(view && FindLibraryControl<SpacesPage>(view->crescent_sidebar())) ShowLibraryPage(browser,LibraryPage::kSpaces);
+ auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr;
+ // The cards that changed are made again; the whole page only when the Spaces on it (or their order) changed, or a card is held.
+ if(page && page->RefreshCards()) return;
+ if(page) ShowLibraryPage(browser,LibraryPage::kSpaces);
 }
 // What the rest of the browser calls (sync, prefs, Profiles): it asks the open page, which builds itself again when no card is being held.
 void RefreshLibrarySpaces(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.Library.Refresh");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->RequestRefresh();
+}
+void RefreshAllLibrarySpaces() {
+ ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {
+  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
+  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->LooksMayHaveChanged();
+  return true;
+ });
 }
 void RefreshAllSnoozed(BrowserWindowInterface* browser) {
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
@@ -2568,13 +3419,12 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page) {
  auto* top=rail->AddChildView(std::make_unique<views::View>());top->SetPreferredSize(gfx::Size(1,50));navigation->SetFlexForView(top,1);
  struct Section {LibraryPage page;const char16_t* label;raw_ptr<const gfx::VectorIcon> icon;};
  const Section sections[]={{LibraryPage::kMedia,u"Media",&vector_icons::kPhotoIcon},{LibraryPage::kDownloads,u"Downloads",&vector_icons::kDownloadIcon},
- {LibraryPage::kEasels,u"Easels",&vector_icons::kEditSquareIcon},{LibraryPage::kSpaces,u"Spaces",&kTabIcon},
+ {LibraryPage::kSpaces,u"Spaces",&kTabIcon},
  {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon}};
  for(const auto& section:sections) {
-  auto* button=rail->AddChildView(std::make_unique<LibraryNavButton>(base::BindRepeating([](Window w,LibraryPage page){
+  rail->AddChildView(std::make_unique<LibraryNavButton>(base::BindRepeating([](Window w,LibraryPage page){
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,LibraryPage page){if(w) ShowLibraryPage(w.get(),page);},w,page));
   },browser->GetWeakPtr(),section.page),section.label,*section.icon,page==section.page));
-  if(section.page==LibraryPage::kEasels || section.page==LibraryPage::kBoosts) {button->SetEnabled(false);button->SetTooltipText(u"Editor planned for later");}
  }
  auto* bottom=rail->AddChildView(std::make_unique<views::View>());navigation->SetFlexForView(bottom,1);
  auto* back=rail->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window w){
@@ -2583,7 +3433,8 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page) {
  std::unique_ptr<views::View> body;
  if(page==LibraryPage::kArchive) body=CreateArchivePanel(browser);
  else if(page==LibraryPage::kSnoozed) body=CreateAllSnoozedPanel(browser);
- else if(page==LibraryPage::kSpaces) body=SpacesBoard(browser);
+ else if(page==LibraryPage::kSpaces) body=SpacesBoard(browser,kept?&*kept:nullptr);
+ else if(page==LibraryPage::kBoosts) body=CreateBoostsPanel(browser);
  else body=std::make_unique<DownloadsView>(browser,false,base::RepeatingClosure(),base::RepeatingClosure(),page==LibraryPage::kMedia);
  auto* shown=views::AsViewClass<SpacesPage>(body.get());
  layout->SetFlexForView(panel->AddChildView(std::move(body)),1);

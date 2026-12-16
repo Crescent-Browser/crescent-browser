@@ -7,6 +7,7 @@
 #ifndef CRESCENT_CLOUD_ENDPOINTS_H_
 #define CRESCENT_CLOUD_ENDPOINTS_H_
 
+#include <optional>
 #include <string_view>
 
 #include "url/gurl.h"
@@ -14,6 +15,30 @@
 namespace crescent::cloud {
 
 inline constexpr char kProductionAccountsOrigin[] = "https://accounts.crescentbrowser.com";
+inline constexpr char kDevelopmentAccountsOrigin[] = "https://accounts-dev.crescentbrowser.com";
+
+// Hosted sync (Crescent Cloud). Each deployed accounts service has its own sync service; a local accounts server has none (a test maps the dev
+// hosts to loopback with --host-resolver-rules). The account token never goes to these origins: their requests are signed by the device's own key.
+inline constexpr char kProductionSyncOrigin[] = "https://sync.crescentbrowser.com";
+inline constexpr char kDevelopmentSyncOrigin[] = "https://sync-dev.crescentbrowser.com";
+// The traffic annotation of every request to a sync service.
+inline constexpr char kHostedSyncAnnotationId[] = "crescent_hosted_sync";
+
+inline std::optional<std::string_view> HostedSyncOrigin(const GURL& accounts_origin) {
+  if (accounts_origin == GURL(kProductionAccountsOrigin)) return kProductionSyncOrigin;
+  if (accounts_origin == GURL(kDevelopmentAccountsOrigin)) return kDevelopmentSyncOrigin;
+  return std::nullopt;
+}
+
+// Sealed hosted state is marked with this and never opens for the other service.
+inline std::string_view HostedRealm(const GURL& accounts_origin) {
+  return accounts_origin == GURL(kProductionAccountsOrigin) ? "production" : "development";
+}
+
+inline bool IsHostedSyncEndpoint(const GURL& url) {
+  return url.is_valid() && (url.SchemeIs("https") || url.SchemeIs("wss")) && url.IntPort() < 0 &&
+         (url.host() == GURL(kProductionSyncOrigin).host() || url.host() == GURL(kDevelopmentSyncOrigin).host());
+}
 
 // The network traffic annotation of every request to the accounts service.
 inline constexpr char kAccountsAnnotationId[] = "crescent_cloud_accounts";

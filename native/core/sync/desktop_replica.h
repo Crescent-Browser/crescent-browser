@@ -48,6 +48,10 @@ class DesktopReplica {
     std::function<HttpResponse(const DesktopHubRoute&, const HttpRequest&)> transport;
     std::function<int64_t()> now;
     bool allow_loopback = false;
+    Transport hosted_transport{};
+    // Which service a hosted replica belongs to ("production", "development"): kept in the sealed state, and state made for one
+    // never opens for the other.
+    std::string hosted_realm{};
   };
 
   explicit DesktopReplica(Config config);
@@ -61,6 +65,7 @@ class DesktopReplica {
   Json Status() const;
   Json PairStart(const std::string& code, const std::string& name);
   Json PairPoll();
+  Json Hosted(const std::string& action, const Json& arguments);
   // Abandons only a local, not-yet-enrolled attempt. It cannot revoke or
   // dismiss a request the previous Hub already received.
   Json CancelPairing(bool expired_only = false);
@@ -70,6 +75,7 @@ class DesktopReplica {
   Json SyncPull();
   // A long poll (hub_client.h: Watch): returns {ok, changed} when something arrives in the Hub's journal, or after at most `wait_seconds` (1..3) with nothing. Pulls nothing, pushes nothing.
   Json Watch(int wait_seconds);
+  std::optional<HostedWatchRequest> PrepareHostedWatch();
   Json ReplaceRoute(std::string_view host, int64_t port);
   // The Hub's address changed (a lease, a cable pulled, another network) and a discovery on the local network (Bonjour) found something there: keeps it as the first route only when it proves
   // to be THIS device's Hub. The proof is VerifyVpnRoute's, and then ReplaceRoute's: hello names the Hub key this device pinned, and the Hub signs an answer to this device's own request. A name
@@ -151,6 +157,15 @@ class DesktopReplica {
 
  private:
   bool LoadIdentity();
+  void ConfigureClient();
+  Json HostedPrepare(bool founder);
+  Json HostedBind(const Json& grant);
+  Json HostedSetup(const Json& profile);
+  Json HostedApprove(const Json& request);
+  Json MembershipRefused(const Json& answer);
+  std::string stopped_;  // what the service refused the outbox with, for Status
+  Json HostedAddProfile(const Json& profile);
+  std::string HostedPrefix() const;
   void SaveRelationship(Json state);
   bool Ready() const;
   bool BoundProfilePresent() const;

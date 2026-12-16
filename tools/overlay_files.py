@@ -5,9 +5,9 @@ called verified.
 """
 from pathlib import Path
 
-# Portable C++ built by the browser too: the sync core, the command layer (issues #64, #69), the snapshot writer and the config core (issue #279), with their tests as smokes. CMake files, READMEs and the
-# headless dev Hub and the fake phone stay in the repository.
-PORTABLE_DIRECTORIES = ('sync', 'command', 'snapshot', 'config')
+# Portable C++ built by the browser too: the sync core, the command layer (issues #64, #69), the snapshot writer, the config core (issue #279) and the update core, with their tests as smokes. CMake
+# files, READMEs and the headless dev Hub and the fake phone stay in the repository.
+PORTABLE_DIRECTORIES = ('sync', 'command', 'snapshot', 'config', 'update')
 PORTABLE_SUFFIXES = ('.h', '.cc', '.c', '.txt', '.js')  # .js: the snapshot extractor, which the browser embeds
 PORTABLE_EXCLUDED = ('CMakeLists.txt', 'dev_hub.cc', 'fake_phone.cc')
 
@@ -23,6 +23,9 @@ def owned_files(root):
         for p in sorted(base.rglob('*')):
             if p.is_file() and p.suffix in PORTABLE_SUFFIXES and p.name not in PORTABLE_EXCLUDED:
                 files[f'native/core/{sub}/{p.relative_to(base)}'] = p
+    # The update core's smokes read their signed fixtures from the staged test folder (CRESCENT_UPDATE_TEST_DIR).
+    for p in sorted((root / 'native/core/update/test').glob('*.json')):
+        files[f'native/core/update/test/{p.name}'] = p
     # The Prism engine has one source (the approved design); onboarding serves it.
     files['onboarding/prism-engine.js'] = root / 'design/prism-engine.js'
     # Original Crescent illustrations from the approved desktop first-run design.

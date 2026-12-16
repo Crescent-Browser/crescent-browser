@@ -20,6 +20,7 @@
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/snapshot_cleanup_policy.h"
 #include "crescent/snapshot_policy.h"
+#include "crescent/boost_store.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -30,6 +31,8 @@ inline constexpr char kObsoleteWebpageTopDragPref[] = "crescent.webpage_top_drag
 // A Space moved to another Profile that the browser has not finished moving (Local State; crescent/space_menu.cc: RepairInterruptedSpaceMoves).
 inline constexpr char kHubInstallationPref[] = "crescent.hub_installation";
 inline constexpr char kPendingHubReleasePref[] = "crescent.pending_hub_release";  // Profile-scoped reservation UUID.
+// Profile-scoped: the account (the service's id) this Profile chose Crescent Cloud for. A setup state of its own: it keeps a Cloud setup going across restarts.
+inline constexpr char kCloudHostedPref[] = "crescent.cloud_hosted";
 inline constexpr char kAccountReplicaPref[] = "crescent.account_replica";
 // Local State: the account (the service's id for it, never the email address) that owns the saved client replica above. Empty for a replica saved before owners were recorded; a
 // later answer for the account whose Hub it is adopts it (cloud_account_policy.h: ReplicaOwner). Switching to another account never deletes the first account's replica.
@@ -105,6 +108,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
 }
 inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPendingHubReleasePref, "");
+  registry->RegisterStringPref(kCloudHostedPref, "");
   registry->RegisterBooleanPref(kJoinPausedPref, false);
   registry->RegisterBooleanPref(kSignedOutByHubPref, false);
   registry->RegisterBooleanPref(kObsoleteWebpageTopDragPref, false);
@@ -114,6 +118,8 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kImportInPlaceUndoPref);
   registry->RegisterDictionaryPref(kWorkspaceRegistryPref);
   registry->RegisterListPref(kDeadSpacesPref);
+  // Boosts (boost_policy.h): per-site looks of this Profile; never synced, never exported.
+  boost::RegisterBoostPrefs(registry);
   registry->RegisterStringPref(kProfileEmojiPref, "");
   registry->RegisterStringPref(kProfileSyncIdPref, "");
   registry->RegisterBooleanPref(kProfileSpacesRemovedPref, false);

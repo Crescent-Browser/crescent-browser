@@ -11,7 +11,7 @@ import test from 'node:test';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => readFileSync(resolve(root, 'chromium/crescent', name), 'utf8').replace(/\r\n/g, '\n');
 const views = read('library_views.cc');
-const board = views.slice(views.indexOf('std::unique_ptr<views::View> SpacesBoard('));
+const board = views.slice(views.indexOf('SpaceCard* BuildSpaceCard('));
 const footer = board.slice(board.indexOf('// The footer: its own row'), board.indexOf('page->EnableHandles();'));
 
 test('the footer is its own row under the list, with a line above it', () => {

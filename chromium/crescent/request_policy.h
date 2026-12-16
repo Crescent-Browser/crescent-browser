@@ -16,7 +16,8 @@
 //
 // Crescent's own first-party endpoints are pinned too: the Crescent Cloud
 // accounts annotation (crescent_cloud_accounts, which carries an account
-// token) may reach only the accounts service (crescent/cloud_endpoints.h).
+// token) may reach only the accounts service, and the hosted sync annotation
+// (crescent_hosted_sync) only the two sync services (crescent/cloud_endpoints.h).
 // Disable with --disable-features=CrescentRequestPolicy for debugging.
 #pragma once
 #include <cstdint>

@@ -282,7 +282,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h" ]
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h" ]
   public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
@@ -433,7 +433,7 @@ executable("pin_state_smoke") {
 # Fail-closed policy for the browser's own requests to Google (PR 7); linked
 # into the network service.
 source_set("request_policy") {
-  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h" ]
+  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h", "updater/updater_endpoints.h" ]
   public_deps = [ "//base" ]
   deps = [ "//net", "//url" ]
 }
@@ -441,6 +441,32 @@ executable("request_policy_smoke") {
   testonly = true
   sources = [ "request_policy_smoke.cc" ]
   deps = [ ":request_policy", "//base", "//url" ]
+}
+# ---- The in-app updater (docs/plans/in-app-updater.md) ----
+# swap_app.sh, embedded: the browser writes it out and starts it when the person restarts to update.
+action("updater_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [ "updater/swap_app.sh" ]
+  outputs = [ "$target_gen_dir/updater_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=updater_resources" ] + rebase_path(inputs, root_build_dir)
+}
+# What other targets include: the service, its policy and the macOS half. The sources are compiled in //chrome/browser/ui/views/frame:browser_view
+# (they use the browser process), like crescent/cloud_account.cc.
+source_set("updater_public") {
+  public = [
+    "updater/updater_endpoints.h",
+    "updater/updater_install_mac.h",
+    "updater/updater_policy.h",
+    "updater/updater_prefs.h",
+    "updater/updater_row.h",
+    "updater/updater_service.h",
+  ]
+  public_deps = [ ":update_core", "//base", "//components/prefs", "//url" ]
+}
+executable("updater_smoke") {
+  testonly = true
+  sources = [ "updater/updater_smoke.cc" ]
+  deps = [ ":update_core", "//base", "//url" ]
 }
 executable("native_messaging_smoke") {
   testonly = true
@@ -525,7 +551,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -719,7 +745,7 @@ source_set("prism") {
 }
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
-  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h" ]
+  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
   public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
@@ -853,6 +879,37 @@ config("sync_include") {
 # The library sources are the list in sources.txt (CMake and the iOS package read it too) and the desktop-only list in desktop_sources.txt; the headers are listed here.
 sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "" ])
 sync_library_sources += filter_exclude(read_file("native/core/sync/desktop_sources.txt", "list lines"), [ "#*", "" ])
+# (In-app updater, after the portable_cpp template, which GN needs defined before use.)
+# The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
+# Ed25519 is the browser's BoringSSL, handed in by updater/updater_service.cc.
+portable_cpp("update_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/update/json_value.cc",
+    "native/core/update/json_value.h",
+    "native/core/update/manifest.cc",
+    "native/core/update/manifest.h",
+    "native/core/update/offer.cc",
+    "native/core/update/offer.h",
+    "native/core/update/pinned_keys.h",
+    "native/core/update/pointer.cc",
+    "native/core/update/pointer.h",
+    "native/core/update/sha256.cc",
+    "native/core/update/sha256.h",
+    "native/core/update/updater.cc",
+    "native/core/update/updater.h",
+    "native/core/update/version.cc",
+    "native/core/update/version.h",
+  ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("update_logic_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
+  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test") + "\"" ]
+  deps = [ ":update_core" ]
+}
 portable_cpp("sync_core") {
   kind = "source_set"
   sources = []
@@ -968,9 +1025,15 @@ executable("content_blocking_smoke") {
   sources = [ "content_blocking_smoke.cc" ]
   deps = [ ":content_blocking_policy", "//base", "//base:i18n", "//net", "//url" ]
 }
+# Boosts, per-site looks (boost_policy.h, boost_store.h): what a stored Boost may hold, the stylesheet and scripts it makes, and the preference round trip. No browser needed.
+executable("boost_smoke") {
+  testonly = true
+  sources = [ "boost_policy.h", "boost_store.h", "boost_smoke.cc" ]
+  deps = [ "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {
-  public = [ "content_blocking_prefs.h" ]
+  public = [ "content_blocking_prefs.h", "default_browser_trial_policy.h", "default_browser_trial_prefs.h" ]
   public_deps = [ ":content_blocking_policy", "//base", "//components/pref_registry", "//components/prefs" ]
 }
 source_set("content_blocking_history") {
@@ -1250,9 +1313,25 @@ source_set("sync_hub_service") {
 if (is_mac) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
-    sources = [ "sync_hub_keys.h", "sync_replica_service.cc", "sync_replica_service.h" ]
-    public_deps = [ "//base" ]
-    deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+    sources = [
+      "hosted_watch_socket.h",
+      "hosted_watch_socket.mm",
+      "sync_hub_keys.h",
+      "sync_replica_service.cc",
+      "sync_replica_service.h",
+    ]
+    frameworks = [ "Foundation.framework" ]
+    public_deps = [ "//base", "//url" ]
+    deps = [
+      ":cloud_account_policy",
+      ":sync_crypto",
+      ":sync_sealed_store",
+      ":sync_sqlite_store",
+      "//components/os_crypt/async/common",
+      "//net",
+      "//services/network/public/cpp",
+      "//services/network/public/mojom",
+    ]
   }
 }
 portable_cpp("command_core") {
@@ -1515,6 +1594,8 @@ group("sync_core_smokes") {
     ":sync_network_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
+    ":update_logic_smoke",
+    ":updater_smoke",
   ]
   if (is_mac) {
     deps += [
@@ -1531,5 +1612,43 @@ group("sync_core_smokes") {
       ":sync_http_host_smoke",
       ":sync_store_smoke",
     ]
+  }
+}
+
+# The default-browser trial and the welcome page's Local Network check (docs/plans/onboarding-cloud-checkout.md): the rules are pure and tested by the
+# smoke; the rest is compiled into //chrome/browser/ui/startup (the trial-ended bar, which needs the friend slot 0012-onboarding-native.patch gives it).
+# Standard library only, so it builds like the portable smokes (Chromium's unsafe-buffer rules refuse plain fprintf).
+portable_cpp("default_browser_trial_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "default_browser_trial_policy.h" ]
+  sources += [ "default_browser_trial_smoke.cc" ]
+  include_dirs = [ "." ]
+}
+# The outline model, the row list's geometry and the refresh kinds of the sidebar's row layer (docs/sidebar-rows-design.md): which rows come, go, move or repaint
+# between two outlines, which rows of a long list are built, and where the scroll stays. Standard library only, so it builds like the portable smokes.
+portable_cpp("sidebar_outline_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "sidebar_outline_model.h", "sidebar_refresh_policy.h", "sidebar_row_list_policy.h" ]
+  sources += [ "sidebar_outline_smoke.cc" ]
+  include_dirs = [ "." ]
+}
+source_set("onboarding_native") {
+  sources = [ "default_browser_trial.cc", "default_browser_trial.h" ]
+  public_deps = [ ":content_blocking_prefs" ]
+  deps = [
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/infobars",
+    "//chrome/browser/profiles:profile",
+    "//components/infobars/content",
+    "//components/infobars/core",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+  if (is_mac) {
+    sources += [ "default_browser_trial_mac.mm" ]
+    frameworks = [ "AppKit.framework", "Foundation.framework", "Network.framework" ]
   }
 }

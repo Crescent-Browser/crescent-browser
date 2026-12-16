@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/boost_engine.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
@@ -424,6 +425,7 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   }
   EnsureHooksBrowser(browser);
   EnsureSharedQuotes(browser);
+  EnsureBoosts(browser);
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   if (view) {
     if (!view->GetProperty(kShortcutRegistration))

@@ -1,0 +1,259 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The sidebar's row layer, as the Library's Spaces page uses it (docs/sidebar-rows-design.md 3.2, 3.4): a list of a Space's pinned rows that builds
+// views only for the rows near what shows.
+// - The rows are a flat outline (SpaceOutline's order). The list keeps their keys, which folders are open, and each shown row's place
+//   (sidebar_row_list_policy.h), so a long list costs the same to lay out as a short one.
+// - A row is one painted view (SidebarRowView): its icon, its title, its hover and pressed look and the "-" or "x" at its end are drawn, not
+//   built from a button, an image, a label and a layout. A row that leaves the band goes to a pool and is bound to another row when needed.
+// - A refresh gives the list the Space's rows again; it compares them with what it has (sidebar_outline_model.h DiffOutline) and moves, adds
+//   or repaints only what differs. A title that changed repaints one row.
+// Rows held by the keyboard (the focused row and the one before and after it, so Tab goes on) or by a drag are never recycled.
+#pragma once
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "crescent/sidebar_outline_model.h"
+#include "crescent/sidebar_row_list_policy.h"
+#include "crescent/split_row.h"
+#include "crescent/themes.h"
+#include "crescent/workspace_commands.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/models/image_model.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/views/accessibility/ax_virtual_view.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/view.h"
+#include "ui/views/view_observer.h"
+
+class Profile;
+namespace ui { class MouseEvent; }
+
+namespace crescent {
+
+class SidebarRowAX;
+class SidebarRowButton;
+class SidebarRowList;
+class SidebarRowView;
+
+// What a list asks of what owns it (the Spaces page): the page is held still while a row is pressed, and takes the drag.
+struct SidebarRowListHooks {
+  // A pin, an imported pin not made yet or a folder was clicked, or Return was pressed on it.
+  base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
+  // The left button went down on a row: `draggable` (a pending imported pin is not).
+  base::RepeatingCallback<void(bool draggable)> pressed;
+  // The press is over (capture lost, or a press that was no drag began elsewhere).
+  base::RepeatingClosure press_ended;
+  // The pointer moved with the button down: true while a drag has the event. `press`: where the press was, in the row's coordinates.
+  base::RepeatingCallback<bool(views::View* row, const SpaceOutlineRow&, const gfx::Point& press, const ui::MouseEvent&)> dragged;
+  // The button is up: true when there was a drag (so it is no click).
+  base::RepeatingCallback<bool(views::View* row, const ui::MouseEvent&)> released;
+};
+
+// The facts of a pin's row that change while it shows: whether its page is in front, its address, whether it has an icon of its own yet, its tab's
+// handle. Read from `row.tab`; nothing for a row with none.
+void ReadOutlineFacts(SpaceOutlineRow& row);
+// A pin's row brought up to date: its text (a split view's pages joined) and its facts. True when something changed.
+bool RefreshOutlinePin(SpaceOutlineRow& row);
+// The outline model's entry for a row.
+OutlineEntry EntryOf(const SpaceOutlineRow& row);
+
+// One row of the list, painted.
+class SidebarRowView : public views::View {
+  METADATA_HEADER(SidebarRowView, views::View)
+ public:
+  SidebarRowView(SidebarRowList* list, bool folder);
+  ~SidebarRowView() override;
+  // The list's row `index` is this row's now (`reset`: also forget the pointer's state: the view comes from the pool).
+  void Bind(size_t index, bool reset);
+  size_t index() const { return index_; }
+  const std::string& key() const { return key_; }
+  bool folder() const { return folder_; }
+  const SpaceOutlineRow& row() const;
+  // The row's icon as a model (a page's own, or the globe or folder glyph), for the lifted copy of a dragged row.
+  ui::ImageModel IconModel() const;
+  // The folder's glyph and name: shut or open.
+  void SetFolderOpen(bool open);
+  // The row goes back to the pool: nothing it was waiting for (an icon) comes to it. It stays a child of the list with no size, no keyboard and no
+  // place in the accessibility tree (a child that comes and goes lays the whole window out again).
+  void Park();
+  // The keyboard is on this row's button: tell assistive technology which node.
+  void FocusAX();
+  bool FocusButton();
+  // The "-" or "x" at the row's end (a pin's): where it is, whether it is drawn now (the pointer or the keyboard is on the row), and its press.
+  gfx::Rect ButtonRect() const;
+  bool ButtonDrawn() const;
+  PinRowButton button_kind() const { return button_; }
+  void PressButton(const ui::Event& event);
+  // The button the page has now (another window may have closed its copy, a pin may have been unpinned), drawn, and reachable by the keyboard only while it is drawn.
+  void RefreshButtonKind();
+  void UpdateButton();
+  // Pressed and not yet released (or dragged): such a row is never given back to the pool.
+  bool Pressed() const;
+
+  // views::View:
+  void OnPaint(gfx::Canvas* canvas) override;
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override;
+  bool OnMousePressed(const ui::MouseEvent& event) override;
+  bool OnMouseDragged(const ui::MouseEvent& event) override;
+  void OnMouseReleased(const ui::MouseEvent& event) override;
+  void OnMouseCaptureLost() override;
+  void OnMouseEntered(const ui::MouseEvent& event) override;
+  void OnMouseExited(const ui::MouseEvent& event) override;
+  bool OnKeyPressed(const ui::KeyEvent& event) override;
+  void OnFocus() override;
+  void OnBlur() override;
+  ui::Cursor GetCursor(const ui::MouseEvent& event) override;
+  bool HandleAccessibleAction(const ui::AXActionData& action_data) override;
+  void Layout(PassKey) override;
+
+ private:
+  void LoadPinIcon();
+  void OnIcon(const std::string& icon_key, const gfx::ImageSkia& image);
+  void Activate();
+
+  raw_ptr<SidebarRowList> list_;
+  const bool folder_;
+  size_t index_ = 0;
+  std::string key_;
+  bool hot_ = false;
+  bool pressed_ = false;
+  bool focus_visible_ = false;
+  std::optional<gfx::Point> press_;
+  raw_ptr<SidebarRowButton> button_view_ = nullptr;
+  std::optional<gfx::ImageSkia> favicon_;  // the page's own icon, once found; else the globe
+  std::string icon_key_;                   // the lookup under way, or done, for favicon_
+  PinRowButton button_ = PinRowButton::kNone;
+  std::u16string elided_;
+  int elided_width_ = -1;
+  base::CancelableTaskTracker icon_tasks_;
+  base::WeakPtrFactory<SidebarRowView> weak_{this};
+};
+
+class SidebarRowList : public views::View, public views::ViewObserver {
+  METADATA_HEADER(SidebarRowList, views::View)
+ public:
+  SidebarRowList(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, SidebarRowListHooks hooks);
+  ~SidebarRowList() override;
+
+  // The Space's rows now, in outline order, and the folders (ids) open in this list. What differs from the rows it had is moved, added,
+  // removed or repainted in place; the scroll stays with the row in view. Returns what changed.
+  OutlineDiff SetRows(std::vector<SpaceOutlineRow> rows, const std::set<std::string>& open);
+  // Folders opened or shut (a click on a folder row, a drop into one).
+  void SetOpenFolders(const std::set<std::string>& open);
+  // Reads the facts of every pin's row again (a title, the page in front, an icon); a row that differs is repainted. True when one did.
+  bool RefreshFacts();
+  // The card's look changed: every row paints with it.
+  void SetTokens(const ThemeTokens& tokens);
+  const ThemeTokens& tokens() const { return tokens_; }
+  // The scroll view this list is the contents of: the list builds rows for what it shows.
+  void SetScrollView(views::ScrollView* scroll);
+
+  const std::vector<SpaceOutlineRow>& rows() const { return rows_; }
+  const std::vector<std::string>& keys() const { return keys_; }
+  bool IsOpen(const std::string& folder) const { return open_.contains(folder); }
+  const SpaceOutlineRow* FindFolder(const std::string& id) const;
+  base::WeakPtr<Profile> profile() const { return profile_; }
+
+  // The rows that show (a shut folder hides what is in it), top to bottom, with where each is on screen, for working out where a drop would land.
+  struct ShownRow {
+    size_t index = 0;
+    gfx::Rect screen;
+  };
+  std::vector<ShownRow> ShownRows() const;
+  // The built row view for the row `index`, when it has one.
+  SidebarRowView* ViewFor(size_t index) const;
+
+  // The key of the row that has the keyboard (empty: none), and a way to give it back, after a page is built again.
+  std::string FocusedKey() const;
+  const SidebarRowView* FocusedRow() const;
+  // What assistive technology does to a row it reaches through the list's virtual children (every shown row has one, built or not): the click, the press of its
+  // "-" or "x", scrolling it into view.
+  void ActivateKey(const std::string& key);
+  void PressButtonKey(const std::string& key, PinRowButton announced);
+  void ScrollToKey(const std::string& key);
+  bool FocusButtonKey(const std::string& key);
+  // The row (or its button) that has the keyboard is the active descendant of its view, pointing at its virtual node, so that assistive technology follows the keyboard
+  // (the row views themselves are not in the tree).
+  void UpdateActiveDescendant();
+  bool FocusRow(const std::string& key);
+  // The row `step` places up (-1) or down (+1) from row `index` among the rows that show gets the keyboard (scrolled to and built first). False at the ends.
+  bool FocusNeighbour(size_t index, int step);
+  // A row a drag lifted stays built, whatever scrolls.
+  void HoldRow(const std::string& key);
+  void ReleaseHold();
+
+  // What a row calls.
+  const SidebarRowListHooks& hooks() const { return hooks_; }
+  void RowFocused(SidebarRowView* row);
+  int RowHeight() const { return row_height_; }
+
+  // views::View:
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override;
+  void Layout(PassKey) override;
+  // views::ViewObserver:
+  void OnViewBoundsChanged(views::View* observed) override;
+  void OnViewIsDeleting(views::View* observed) override;
+
+ private:
+  void Reflatten();
+  void RebindBuilt();
+  void Realize();
+  void PositionRows();
+  void Release(size_t index);
+  void Detach(SidebarRowView* view);
+  SidebarRowView* Acquire(bool folder);
+  std::vector<size_t> HeldPositions() const;
+  gfx::Rect RowBounds(size_t position) const;
+  void UpdateEmptyLabel();
+  void OnScrolled() { Realize(); }
+  // The accessibility tree: one virtual child for every row that shows, in the rows' order, with a child for a pin's button. The row views are not in it (they come and go
+  // and their order among the children is not the rows'), except while one has the keyboard.
+  void SyncAX();
+  void UpdateAX();
+  void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
+
+  ThemeTokens tokens_;
+  base::WeakPtr<Profile> profile_;
+  SidebarRowListHooks hooks_;
+  raw_ptr<views::ScrollView> scroll_ = nullptr;
+  raw_ptr<views::Label> empty_ = nullptr;
+  base::CallbackListSubscription scrolled_;
+  base::ScopedObservation<views::View, views::ViewObserver> scroll_observation_{this};
+
+  std::vector<SpaceOutlineRow> rows_;
+  std::vector<OutlineEntry> entries_;
+  std::vector<std::string> keys_;
+  std::map<std::string, size_t> key_index_;
+  std::set<std::string> open_;
+  std::vector<size_t> shown_;           // the rows that show, as places in rows_
+  std::vector<int> shown_at_;           // for each row, its place in shown_ (-1: hidden)
+  RowGeometry geometry_;                // of shown_
+  int row_height_ = 28;
+  int row_gap_ = 2;
+
+  std::map<size_t, raw_ptr<SidebarRowView>> built_;  // by row
+  std::vector<raw_ptr<SidebarRowView>> free_pins_, free_folders_;  // built and parked: children with no size
+  std::string hold_key_;
+  std::optional<size_t> focus_hint_;
+  std::map<std::string, raw_ptr<SidebarRowAX>> ax_by_key_;
+  int ax_width_ = 0;
+  std::optional<int> pending_scroll_top_;
+  bool realizing_ = false;
+  bool initialized_ = false;
+  base::WeakPtrFactory<SidebarRowList> weak_{this};
+};
+
+}  // namespace crescent

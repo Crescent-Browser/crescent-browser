@@ -33,7 +33,7 @@ const BLOCK = {open: '/* ', close: ' */'};
 const HTML = {open: '<!-- ', close: ' -->'};
 const STYLES = new Map([
   ['.h', SLASH], ['.cc', SLASH], ['.mm', SLASH], ['.mojom', SLASH], ['.js', SLASH], ['.mjs', SLASH], ['.ts', SLASH], ['.jsonc', SLASH],
-  ['.gn', HASH], ['.gni', HASH], ['.py', HASH], ['.toml', HASH],
+  ['.gn', HASH], ['.gni', HASH], ['.py', HASH], ['.toml', HASH], ['.sh', HASH],
   ['.css', BLOCK], ['.html', HTML], ['.svg', HTML],
 ]);
 // A note shipped without an extension (defaults/hooks/README), written with `#` comments.
