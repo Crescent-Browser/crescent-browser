@@ -10,6 +10,20 @@
 #include <vector>
 
 #include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/memory/ref_counted.h"
+#include "base/strings/string_util.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/task/sequenced_task_runner.h"
+#include "net/base/load_flags.h"
+#include "net/http/http_response_headers.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "url/gurl.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -88,6 +102,149 @@ void AddPreview(sync::Json* status, const sync::Json& answer, bool profiles) {
   status->Set(key, std::move(bounded));
 }
 
+constexpr size_t kVaultIdLength = 22;
+constexpr std::string_view kVaultPrefix = "/v2/vaults/";
+constexpr auto kHostedTraffic = net::DefineNetworkTrafficAnnotation(
+    "crescent_hosted_sync",
+    R"(
+      semantics {
+        sender: "Crescent Cloud sync"
+        description: "Exchanges device-signed membership records and encrypted browsing state."
+        trigger: "The user enables Crescent Cloud and connects this device to their encrypted vault."
+        data: "Encrypted Spaces, folders, pins and tabs, plus device signatures and vault metadata."
+        destination: OTHER
+        destination_other: "The Crescent Cloud sync service."
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Enable Crescent Cloud in Crescent account sync settings."
+        policy_exception_justification: "No enterprise policy is implemented."
+      })");
+
+struct HostedReply : base::RefCountedThreadSafe<HostedReply> {
+  base::WaitableEvent completed;
+  sync::HttpResponse response = {.status = 0};
+ private:
+  friend class base::RefCountedThreadSafe<HostedReply>;
+  ~HostedReply() = default;
+};
+
+// Keep the protocol's size limits, including snapshots larger than the
+// loader's DownloadToString limit. The consumer owns its loader and releases
+// itself when the stream finishes, exceeds its bound or detects cancellation.
+class HostedStream final : public network::SimpleURLLoaderStreamConsumer {
+ public:
+  HostedStream(std::unique_ptr<network::SimpleURLLoader> loader,
+               std::shared_ptr<std::atomic<bool>> cancelled,
+               size_t limit, scoped_refptr<HostedReply> reply)
+      : loader_(std::move(loader)), cancelled_(std::move(cancelled)),
+        limit_(limit), reply_(std::move(reply)) {}
+
+  void Start(network::SharedURLLoaderFactory* factory) {
+    loader_->DownloadAsStream(factory, this);
+  }
+
+ private:
+  ~HostedStream() override = default;
+
+  void OnDataReceived(std::string_view bytes, base::OnceClosure resume) override {
+    if (*cancelled_ || bytes.size() > limit_ - body_.size()) {
+      OnComplete(false);
+      return;
+    }
+    body_.append(bytes);
+    std::move(resume).Run();
+  }
+
+  void OnComplete(bool success) override {
+    if (success && !*cancelled_ && loader_->ResponseInfo() &&
+        loader_->ResponseInfo()->headers) {
+      const auto& headers = *loader_->ResponseInfo()->headers;
+      reply_->response.status = headers.response_code();
+      if (const auto signature = headers.GetNormalizedHeader("crescent-hub-signature")) {
+        reply_->response.headers.emplace("crescent-hub-signature", *signature);
+      }
+      reply_->response.body = std::move(body_);
+    }
+    reply_->completed.Signal();
+    delete this;
+  }
+
+  void OnRetry(base::OnceClosure start_retry) override {
+    body_.clear();
+    std::move(start_retry).Run();
+  }
+
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+  std::shared_ptr<std::atomic<bool>> cancelled_;
+  size_t limit_;
+  scoped_refptr<HostedReply> reply_;
+  std::string body_;
+};
+
+void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
+                       std::shared_ptr<std::atomic<bool>> cancelled,
+                       Clock::time_point deadline,
+                       sync::HttpRequest call,
+                       size_t response_limit,
+                       scoped_refptr<HostedReply> reply) {
+  const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+  if (*cancelled || remaining.count() <= 0) {
+    reply->completed.Signal();
+    return;
+  }
+  const GURL url = network->origin().Resolve(call.target);
+  if (!url.is_valid() || url.DeprecatedGetOriginAsURL() != network->origin() || url.PathForRequest() != call.target) {
+    reply->completed.Signal();
+    return;
+  }
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = url;
+  request->method = call.method;
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  request->load_flags = net::LOAD_DISABLE_CACHE;
+  for (const auto& [name, value] : call.headers) {
+    const std::string key = base::ToLowerASCII(name);
+    if (key == "crescent-device" || key == "crescent-signature" ||
+        key == "crescent-timestamp" || key == "crescent-nonce" || key == "crescent-protocol") {
+      request->headers.SetHeader(name, value);
+    }
+  }
+  auto loader = network::SimpleURLLoader::Create(std::move(request), kHostedTraffic);
+  if (!call.body.empty()) {
+    loader->AttachStringForUpload(std::move(call.body),
+        call.method == "PUT" && call.target.find("/v2/blob/") != std::string::npos
+            ? "application/octet-stream" : "application/json");
+  }
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(base::Milliseconds(remaining.count()));
+  auto* stream = new HostedStream(std::move(loader), std::move(cancelled),
+                                  response_limit, std::move(reply));
+  stream->Start(network->factory());
+}
+
+sync::HttpResponse SendHostedRequest(
+    scoped_refptr<HostedNetwork> network,
+    std::shared_ptr<std::atomic<bool>> cancelled, Clock::time_point deadline,
+    const sync::HttpRequest& request) {
+  constexpr size_t kInnerStart = kVaultPrefix.size() + kVaultIdLength;
+  if (!request.target.starts_with(kVaultPrefix) ||
+      request.target.size() < kInnerStart + 4 ||
+      request.target.compare(kInnerStart, 4, "/v2/") != 0 ||
+      *cancelled) return {.status = 0};
+  const auto inner = request.target.substr(kInnerStart);
+  if (request.body.size() > sync::RequestBodyLimit(inner)) return {.status = 0};
+  const auto reply = base::MakeRefCounted<HostedReply>();
+  const scoped_refptr<base::SequencedTaskRunner> runner = network->owning_task_runner();
+  if (!runner->PostTask(FROM_HERE, base::BindOnce(&LoadHostedRequest, std::move(network),
+      cancelled, deadline, request, sync::ResponseBodyLimit(inner), reply))) return {.status = 0};
+  while (!*cancelled && Clock::now() < deadline) {
+    if (reply->completed.TimedWait(base::Milliseconds(100))) return std::move(reply->response);
+  }
+  return {.status = 0};
+}
+
 }  // namespace
 
 struct SyncReplicaService::State {
@@ -98,13 +255,21 @@ struct SyncReplicaService::State {
   std::unique_ptr<sync::DesktopReplica> replica;
 };
 
+HostedNetwork::HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner,
+                             scoped_refptr<network::SharedURLLoaderFactory> factory, GURL origin, std::string realm)
+    : base::RefCountedDeleteOnSequence<HostedNetwork>(std::move(runner)),
+      factory_(std::move(factory)), origin_(std::move(origin)), realm_(std::move(realm)) {}
+HostedNetwork::~HostedNetwork() = default;
+
 SyncReplicaService::SyncReplicaService(
     base::FilePath directory,
     scoped_refptr<const os_crypt_async::Encryptor> encryptor,
-    std::shared_ptr<std::atomic<bool>> cancelled)
+    std::shared_ptr<std::atomic<bool>> cancelled,
+    scoped_refptr<HostedNetwork> hosted)
     : directory_(std::move(directory)),
       encryptor_(std::move(encryptor)),
-      cancelled_(std::move(cancelled)) {}
+      cancelled_(std::move(cancelled)),
+      hosted_(std::move(hosted)) {}
 SyncReplicaService::~SyncReplicaService() = default;
 
 std::string SyncReplicaService::Open() {
@@ -120,8 +285,7 @@ std::string SyncReplicaService::Open() {
     if (!state->file.Open(database)) return kStoreUnavailable;
     state->protected_store = std::make_unique<SyncSealedStore>(
         state->file.table(), state->crypto.table(), encryptor_, SealedSpaces());
-    state->replica = std::make_unique<sync::DesktopReplica>(
-        sync::DesktopReplica::Config{
+    sync::DesktopReplica::Config config{
           .crypto = state->crypto.table(),
           .store = state->protected_store->table(),
           .transport = [state = state.get(), cancelled = cancelled_](
@@ -129,7 +293,14 @@ std::string SyncReplicaService::Open() {
             return sync::SendToDesktopHub(route, request, state->deadline, *cancelled);
           },
           .now = [] { return base::Time::Now().InMillisecondsSinceUnixEpoch(); },
-        });
+        };
+    if (hosted_) {
+      config.hosted_realm = hosted_->realm();
+      config.hosted_transport = [state = state.get(), this](const sync::HttpRequest& request) {
+        return SendHostedRequest(hosted_, cancelled_, state->deadline, request);
+      };
+    }
+    state->replica = std::make_unique<sync::DesktopReplica>(std::move(config));
     const sync::Json result = state->replica->Open();
     const sync::Json* ok = result.Get("ok");
     if (ok && ok->is_bool() && ok->as_bool()) state_ = std::move(state);
@@ -144,6 +315,17 @@ std::string SyncReplicaService::Pair(const std::string& code, const std::string&
   try {
     state_->deadline = Clock::now() + kPassLimit;
     return sync::CanonicalJson(state_->replica->PairStart(code, name));
+  } catch (...) {
+    return kInternal;
+  }
+}
+
+std::string SyncReplicaService::Hosted(const std::string& action,
+                                       const std::string& arguments) {
+  if (!state_ || *cancelled_) return kNotReady;
+  try {
+    state_->deadline = Clock::now() + kPassLimit;
+    return sync::CanonicalJson(state_->replica->Hosted(action, sync::ParseJson(arguments)));
   } catch (...) {
     return kInternal;
   }
@@ -284,6 +466,16 @@ std::string SyncReplicaService::Watch(int wait_seconds) {
   } catch (...) {
     return kInternal;
   }
+}
+
+std::unique_ptr<sync::HostedWatchRequest> SyncReplicaService::PrepareHostedWatch() {
+  if (!state_ || *cancelled_ || !hosted_) return nullptr;
+  try {
+    if (auto request = state_->replica->PrepareHostedWatch())
+      return std::make_unique<sync::HostedWatchRequest>(std::move(*request));
+  } catch (...) {
+  }
+  return nullptr;
 }
 
 std::string SyncReplicaService::CallText(const std::string& action, const std::string& args_json) {

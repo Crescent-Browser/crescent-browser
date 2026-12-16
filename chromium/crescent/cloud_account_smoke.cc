@@ -895,6 +895,49 @@ void Linking() {
   std::cout << "ACCOUNT_LINK_PASS\n";
 }
 
+// Crescent Cloud: which sync service goes with which accounts service, what a plan answers Welcome, and the words for a refusal.
+void HostedCrescentCloud() {
+  using namespace crescent::cloud;
+  CHECK(HostedSyncOrigin(GURL("https://accounts.crescentbrowser.com")) == std::string_view("https://sync.crescentbrowser.com"));
+  CHECK(HostedSyncOrigin(GURL("https://accounts-dev.crescentbrowser.com")) == std::string_view("https://sync-dev.crescentbrowser.com"));
+  CHECK(!HostedSyncOrigin(GURL("http://localhost:8790")));
+  CHECK(!HostedSyncOrigin(GURL("https://accounts.example.com")));
+  CHECK(HostedRealm(GURL("https://accounts.crescentbrowser.com")) == "production");
+  CHECK(HostedRealm(GURL("https://accounts-dev.crescentbrowser.com")) == "development");
+  CHECK(IsHostedSyncEndpoint(GURL("https://sync.crescentbrowser.com/v2/vaults/a/v2/hello")));
+  CHECK(IsHostedSyncEndpoint(GURL("wss://sync-dev.crescentbrowser.com/v2/vaults/a/v2/watch")));
+  CHECK(!IsHostedSyncEndpoint(GURL("http://sync.crescentbrowser.com/")));
+  CHECK(!IsHostedSyncEndpoint(GURL("https://sync.crescentbrowser.com:8443/")));
+  CHECK(!IsHostedSyncEndpoint(GURL("https://sync.crescentbrowser.com.evil.example/")));
+  CHECK(!IsHostedSyncEndpoint(GURL("https://accounts.crescentbrowser.com/")));
+
+  CHECK(HostedDeviceCode("abc") == "BA78-16BF-8F01");
+
+  CHECK(HostedCheckoutPath("cloud", "month") == "/?subscribe=cloud&interval=month");
+  CHECK(HostedCheckoutPath("cloud-plus", "year") == "/?subscribe=cloud-plus&interval=year");
+  CHECK(!HostedCheckoutPath("team", "month"));
+  CHECK(!HostedCheckoutPath("cloud", "week"));
+  CHECK(!HostedCheckoutPath("cloud&x=1", "month"));
+
+  const auto state = [](const base::DictValue& answer) { return *answer.FindString("state"); };
+  CHECK(state(HostedEntitlementAnswer("entitled", "cloud", "active", false)) == "active");
+  CHECK(state(HostedEntitlementAnswer("entitled", "", "", false)) == "active");  // an operator grant has no subscription
+  CHECK(state(HostedEntitlementAnswer("preview", "", "", true)) == "active");
+  CHECK(state(HostedEntitlementAnswer("preview", "", "", false)) == "none");
+  CHECK(state(HostedEntitlementAnswer("none", "cloud", "incomplete", false)) == "pending");
+  CHECK(state(HostedEntitlementAnswer("none", "cloud", "canceled", false)) == "none");
+  const auto plus = HostedEntitlementAnswer("entitled", "cloud-plus", "active", false);
+  CHECK(*plus.FindString("plan") == "cloud-plus");
+  CHECK(plus.FindInt("devices") == 6 && plus.FindDouble("storageBytes") == 25e9);
+  const auto cloud_plan = HostedEntitlementAnswer("entitled", "cloud", "active", false);
+  CHECK(cloud_plan.FindInt("devices") == 2 && cloud_plan.FindDouble("storageBytes") == 1e9);
+
+  CHECK(HostedProblemText("subscription_required") == HostedProblemText("ENTITLEMENT_INACTIVE"));
+  CHECK(HostedProblemText("computer_session_required").find("Sign out") != std::string_view::npos);
+  CHECK(HostedProblemText("DEVICE_LIMIT") != HostedProblemText("STORAGE_FULL"));
+  CHECK(HostedProblemText("something_new").find("Try again") != std::string_view::npos);
+}
+
 }  // namespace
 
 // The account service's move answers (issue #274): the row with its move, a refusal with its code, what an old service says.
@@ -934,6 +977,7 @@ void HubMoveAnswers() {
 }
 
 int main() {
+  HostedCrescentCloud();
   Classification();
   HubMoveAnswers();
   NativeSocialSignIn();

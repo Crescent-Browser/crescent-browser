@@ -87,6 +87,17 @@ void FirstPartyAccounts() {
   std::cout << "FIRST_PARTY_ACCOUNTS_ENDPOINT_PASS\n";
 }
 
+// Hosted sync requests carry a device's signature: the two sync services only.
+void FirstPartyHostedSync() {
+  CHECK(Allowed("crescent_hosted_sync", "https://sync.crescentbrowser.com/v2/vaults/a/v2/hello"));
+  CHECK(Allowed("crescent_hosted_sync", "https://sync-dev.crescentbrowser.com/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "http://sync.crescentbrowser.com/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "https://accounts.crescentbrowser.com/x"));
+  CHECK(!Allowed("crescent_hosted_sync", "http://127.0.0.1:8787/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "https://sync.crescentbrowser.com.evil.example/x"));
+  std::cout << "FIRST_PARTY_HOSTED_SYNC_ENDPOINT_PASS\n";
+}
+
 // The in-app updater's requests (crescent/updater/updater_endpoints.h): the website's release pointer and GitHub's release assets only.
 void FirstPartyUpdater() {
   CHECK(Allowed("crescent_updater", "https://crescentbrowser.com/releases.json"));
@@ -123,6 +134,7 @@ int main() {
   GoogleHosts();
   Decisions();
   FirstPartyAccounts();
+  FirstPartyHostedSync();
   FirstPartyUpdater();
   return 0;
 }

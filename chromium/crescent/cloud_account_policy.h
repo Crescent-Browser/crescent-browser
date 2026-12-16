@@ -18,12 +18,15 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "crescent/cloud_endpoints.h"
+#include "crypto/hash.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
 
@@ -78,6 +81,51 @@ inline std::string TokenRequestBody(std::string_view device_code) {
 inline std::optional<base::DictValue> ParseObject(std::string_view body) {
   if (body.size() > kMaxResponseBytes) return std::nullopt;
   return base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+}
+
+// The code a waiting computer and the approving one both show. It comes from the key that is being approved, so a service that put another key
+// into the request would change the code.
+inline std::string HostedDeviceCode(std::string_view public_key) {
+  const std::string hex = base::HexEncode(crypto::hash::Sha256(public_key)).substr(0, 12);
+  return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4);
+}
+
+// The accounts page where a plan is bought, for the two plans and intervals it knows (apps/accounts/public/app.js). Opening it never starts a payment by itself.
+inline std::optional<std::string> HostedCheckoutPath(std::string_view plan, std::string_view interval) {
+  if ((plan != "cloud" && plan != "cloud-plus") || (interval != "month" && interval != "year")) return std::nullopt;
+  return base::StrCat({"/?subscribe=", plan, "&interval=", interval});
+}
+
+// Welcome's cloudEntitlement answer, from get-session's user.hostedAccess and the plan and subscription status of GET /api/billing.
+// The limits are packages/cloud/plans.mjs's (tests/onboarding_cloud_checkout.test.mjs checks them). "preview" opens hosted sync on the development service only.
+inline base::DictValue HostedEntitlementAnswer(std::string_view hosted_access, std::string_view plan,
+                                               std::string_view subscription_status, bool development) {
+  base::DictValue answer;
+  const bool active = hosted_access == "entitled" || (development && hosted_access == "preview");
+  answer.Set("state", active ? "active" : subscription_status == "incomplete" ? "pending" : "none");
+  const bool plus = plan == "cloud-plus";
+  answer.Set("plan", plus ? "cloud-plus" : "cloud");
+  answer.Set("devices", plus ? 6 : 2);
+  answer.Set("storageBytes", plus ? 25e9 : 1e9);
+  return answer;
+}
+
+// Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.
+inline std::string_view HostedProblemText(std::string_view code) {
+  if (code == "subscription_required" || code == "ENTITLEMENT_INACTIVE")
+    return "Your Crescent Cloud plan isn’t active. Your library stays on this Mac, and changes not sent yet are kept.";
+  if (code == "enrollment_closed") return "Crescent Cloud isn’t taking new devices for this account. Check that your plan is active, then try again.";
+  if (code == "DEVICE_LIMIT") return "Your plan has no room for another device (Cloud covers 2, Cloud Plus 6). Remove a device or change your plan.";
+  if (code == "STORAGE_FULL") return "Your Crescent Cloud storage is full. Changes not sent yet are kept on this Mac.";
+  if (code == "deletion_unresolved") return "Crescent Cloud is still dealing with this account’s earlier vault. Try again later.";
+  if (code == "hub_conflict") return "This account already has a Hub. Moving an existing Hub to Crescent Cloud comes in a later update.";
+  if (code == "computer_session_required" || code == "installation_required")
+    return "Sign out and sign in again. If you use email and password, sign in with Apple, Google or Microsoft for now.";
+  if (code == "hosted_unavailable") return "Crescent Cloud isn’t available right now. Try again later.";
+  if (code == "too_many_requests") return "Too many attempts. Wait a few minutes and try again.";
+  if (code == "placement_changed") return "Your library now syncs somewhere else. This Mac has stopped syncing and keeps its changes here.";
+  if (code == "offline" || code == "UNAVAILABLE") return "Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.";
+  return "Crescent Cloud couldn’t finish setting up. Try again.";
 }
 
 // The "error" of an OAuth error response, or empty.

@@ -1,0 +1,39 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#ifndef CRESCENT_HOSTED_WATCH_SOCKET_H_
+#define CRESCENT_HOSTED_WATCH_SOCKET_H_
+
+#include <memory>
+
+#include "base/functional/callback_forward.h"
+#include "url/gurl.h"
+
+namespace crescent::sync {
+struct HostedWatchRequest;
+}
+
+namespace crescent {
+
+// Receive-only device-authenticated socket to the hosted sync service, opened
+// only at the two sync origins (cloud_endpoints.h: IsHostedSyncEndpoint). It
+// uses NSURLSession, not Chromium's network stack. Events are delivered on the
+// caller's sequence. A hint always requires an ordinary signed journal pull.
+class HostedWatchSocket {
+ public:
+  enum class Event { kOpened, kChanged, kRevoked, kClosed };
+
+  // `origin` is the https sync origin the replica was bound at.
+  HostedWatchSocket(const GURL& origin,
+                    sync::HostedWatchRequest request,
+                    base::RepeatingCallback<void(Event)> event);
+  ~HostedWatchSocket();
+
+  void Ping(base::OnceCallback<void(bool)> done);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
+}  // namespace crescent
+
+#endif  // CRESCENT_HOSTED_WATCH_SOCKET_H_

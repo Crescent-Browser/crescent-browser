@@ -37,6 +37,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -82,6 +83,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "crescent/cloud_account.h"
+#include "crescent/cloud_account_policy.h"
 #include "crescent/content_blocking_mirror.h"
 #include "crescent/content_blocking_prefs.h"
 #include "crescent/desktop_sync_join.h"
@@ -295,6 +297,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("cancelSocialAuth", &WelcomeHandler::CancelSocialAuth);
     add("refreshSocialProviders", &WelcomeHandler::RefreshSocialProviders);
     add("accountSetup", &WelcomeHandler::AccountSetup);
+    add("cloudEntitlement", &WelcomeHandler::CloudEntitlement);
+    add("openCloudCheckout", &WelcomeHandler::OpenCloudCheckout);
     add("macSyncChoice", &WelcomeHandler::MacSyncChoice);
     add("pullFacts", &WelcomeHandler::PullFactsMessage);
     add("pullTryAgain", &WelcomeHandler::PullTryAgainMessage);
@@ -413,6 +417,17 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 #if BUILDFLAG(IS_MAC)
     auto* account = SyncAccount();
     if (!account) return result;
+    result.Set("hosted", account->UsesHostedSync());
+    result.Set("personalHub", account->AccountHasPersonalHub());
+    result.Set("hostedFounder", account->IsHostedFounder());
+    if (const std::string problem = account->HostedProblem(); !problem.empty())
+      result.Set("hostedProblem", std::string(cloud::HostedProblemText(problem)));
+    result.Set("hostedAvailable", account->MayChooseHostedSync());
+    if (account->UsesHostedSync()) {
+      result.Set("recoveryKitAvailable", !account->HostedKit().empty());
+      result.Set("recoveryKitSaved", account->HostedKitSaved());
+      result.Set("hostedRequestCode", account->HostedRequestCode());
+    }
     result.Set("canRelease", account->CanReleasePendingHost());
     result.Set("canReleaseStart", account->CanReleasePendingHost(/*starting_ok=*/true));
     const auto account_view = account->View();
@@ -445,7 +460,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       result.Set("joined", account->ReplicaJoined());
       // What this Mac does with its Hub's library once it has joined (crescent/mac_sync.h): the line under "Your Hub is here." and the one choice for a Profile that has its own library.
       result.Set("macSync", crescent::mac_sync::MacSync::Get()->WelcomeFacts());
-      result.Set("routeAvailable", !replica.vault.empty() && replica.phase != "pairing" &&
+      result.Set("routeAvailable", !replica.hosted && !replica.vault.empty() && replica.phase != "pairing" &&
                                       replica.phase != "paused" && replica.phase != "revoked");
       result.Set("routeVerified", replica.route_verified);
       result.Set("routeError", replica.route_error);
@@ -659,6 +674,40 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(left));
   }
 
+  void CloudEntitlement(const base::ListValue& args) {
+    AllowJavascript();
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    if (account && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      account->HostedEntitlement(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, base::DictValue reply) {
+        if (self) self->Resolve(id, base::Value(std::move(reply)));
+      }, weak_.GetWeakPtr(), args[0].Clone()));
+      return;
+    }
+#endif
+    Resolve(args[0], base::Value(base::DictValue().Set("error", "failed")));
+  }
+
+  void OpenCloudCheckout(const base::ListValue& args) {
+    AllowJavascript();
+    base::DictValue reply;
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    const auto* choice = args.size() == 2 ? args[1].GetIfDict() : nullptr;
+    const auto* plan = choice ? choice->FindString("plan") : nullptr;
+    const auto* interval = choice ? choice->FindString("interval") : nullptr;
+    if (account && plan && interval && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      // The person's default browser (which may be this one): the app never calls the checkout endpoint itself.
+      if (const GURL page = account->HostedCheckoutPage(*plan, *interval); page.is_valid()) {
+        platform_util::OpenExternal(page);
+        reply.Set("opened", true);
+      }
+    }
+#endif
+    if (reply.empty()) reply.Set("error", "failed");
+    Resolve(args[0], base::Value(std::move(reply)));
+  }
+
   void AccountSetup(const base::ListValue& args) {
     AllowJavascript();
     auto reply = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id,
@@ -674,6 +723,39 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     account->Refresh();
     const std::string& action = args[1].GetString();
+    const bool kit_action = action == "copyKit" || action == "confirmKit" || action == "saveKit";
+    if (action == "cloud" || (kit_action && account->UsesHostedSync())) {
+      auto* contents = web_ui()->GetWebContents();
+      if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
+        std::move(reply).Run("unavailable");
+        return;
+      }
+      if (action == "cloud" || action == "confirmKit") {
+        account->OnboardingSetup(action == "cloud" ? "cloud" : "confirmHostedKit", std::move(reply));
+      } else if (action == "copyKit" && !account->HostedKit().empty()) {
+        ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+        writer.MarkAsConfidential();
+        writer.WriteText(base::UTF8ToUTF16(account->HostedKit()));
+        std::move(reply).Run("kitCopied");
+      } else if (action == "saveKit") {
+        phone_sync::SaveRecoveryKitFile(contents, contents->GetTopLevelNativeWindow(),
+            base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
+              if (!self) return {};
+              auto* account = self->SyncAccount();
+              return account ? account->HostedKit() : std::string();
+            }, weak_.GetWeakPtr()),
+            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
+              return self && IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
+            }, weak_.GetWeakPtr()),
+            base::BindOnce([](cloud::CloudAccount::SetupReply reply, phone_sync::KitFileResult result) {
+              std::move(reply).Run(result == phone_sync::KitFileResult::kSaved ? "kitFileSaved"
+                                  : result == phone_sync::KitFileResult::kCancelled ? "recoveryKit" : "kitFileError");
+            }, std::move(reply)));
+      } else {
+        std::move(reply).Run("unavailable");
+      }
+      return;
+    }
     if (action == "copyKit" || action == "confirmKit" || action == "saveKit") {
       if (!account->IsOnboardingHost()) {
         std::move(reply).Run("unavailable");
@@ -758,6 +840,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 #endif
   }
 
+  bool CloudCheckoutAvailable() {
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    return account && account->HostedAvailable();
+#else
+    return false;
+#endif
+  }
   bool ImportAvailable() {
     return base::FeatureList::IsEnabled(kBrowserImportPreview) &&
            profile()->IsRegularProfile() &&
@@ -924,8 +1014,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
         .Set("socialAuthAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
-        // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md). Hosted checkout
-        // (cloudCheckoutAvailable) is not offered here yet; the page treats a missing flag as off.
+        // Crescent Cloud is offered only where this browser can sync through it.
+        .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
+        // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
         .Set("localNetworkStatusAvailable", BUILDFLAG(IS_MAC))
         .Set("defaultBrowserTrialAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
         .Set("socialProviders", SocialProviderList())

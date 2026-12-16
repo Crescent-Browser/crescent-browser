@@ -2981,9 +2981,10 @@ namespace {
 class KitFileSaver final : public ui::SelectFileDialog::Listener {
  public:
   KitFileSaver(content::WebContents* contents, std::string kit,
+               base::RepeatingCallback<std::string()> read_kit,
                base::OnceCallback<bool()> still_authorized,
                base::OnceCallback<void(KitFileResult)> done)
-      : contents_(contents->GetWeakPtr()), kit_(std::move(kit)),
+      : contents_(contents->GetWeakPtr()), kit_(std::move(kit)), read_kit_(std::move(read_kit)),
         still_authorized_(std::move(still_authorized)), done_(std::move(done)),
         dialog_(ui::SelectFileDialog::Create(this, std::make_unique<ChromeSelectFilePolicy>(contents))) {}
 
@@ -3005,7 +3006,7 @@ class KitFileSaver final : public ui::SelectFileDialog::Listener {
   void FileSelectionCanceled() override { Finish(KitFileResult::kCancelled); }
   void FileSelected(const ui::SelectedFileInfo& file, int) override {
     if (!contents_ || !std::move(still_authorized_).Run() ||
-        PhoneSync::Get()->view().kit != kit_) return Finish(KitFileResult::kFailed);
+        read_kit_.Run() != kit_) return Finish(KitFileResult::kFailed);
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
         base::BindOnce([](base::FilePath path, std::string kit) {
@@ -3022,6 +3023,7 @@ class KitFileSaver final : public ui::SelectFileDialog::Listener {
   }
   base::WeakPtr<content::WebContents> contents_;
   std::string kit_;
+  base::RepeatingCallback<std::string()> read_kit_;
   base::OnceCallback<bool()> still_authorized_;
   base::OnceCallback<void(KitFileResult)> done_;
   scoped_refptr<ui::SelectFileDialog> dialog_;
@@ -3031,14 +3033,24 @@ class KitFileSaver final : public ui::SelectFileDialog::Listener {
 void SaveRecoveryKitFile(content::WebContents* contents, gfx::NativeWindow parent,
                          base::OnceCallback<bool()> still_authorized,
                          base::OnceCallback<void(KitFileResult)> done) {
-  static bool saving = false;  // UI sequence, one panel for this browser's Hub.
-  auto host = PhoneSync::Get()->view();
-  if (saving || !contents || !parent || host.kind != View::Kind::kOn || host.kit.empty()) {
+  SaveRecoveryKitFile(contents, parent, base::BindRepeating([]() {
+    auto host = PhoneSync::Get()->view();
+    return host.kind == View::Kind::kOn ? std::move(host.kit) : std::string();
+  }), std::move(still_authorized), std::move(done));
+}
+
+void SaveRecoveryKitFile(content::WebContents* contents, gfx::NativeWindow parent,
+                         base::RepeatingCallback<std::string()> read_kit,
+                         base::OnceCallback<bool()> still_authorized,
+                         base::OnceCallback<void(KitFileResult)> done) {
+  static bool saving = false;  // UI sequence, one panel for this browser.
+  std::string kit = read_kit.Run();
+  if (saving || !contents || !parent || kit.empty()) {
     std::move(done).Run(KitFileResult::kFailed);
     return;
   }
   saving = true;
-  auto* saver = new KitFileSaver(contents, std::move(host.kit), std::move(still_authorized),
+  auto* saver = new KitFileSaver(contents, std::move(kit), std::move(read_kit), std::move(still_authorized),
       base::BindOnce([](base::OnceCallback<void(KitFileResult)> done, KitFileResult result) {
         saving = false;
         std::move(done).Run(result);

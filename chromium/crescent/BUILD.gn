@@ -1300,9 +1300,25 @@ source_set("sync_hub_service") {
 if (is_mac) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
-    sources = [ "sync_hub_keys.h", "sync_replica_service.cc", "sync_replica_service.h" ]
-    public_deps = [ "//base" ]
-    deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+    sources = [
+      "hosted_watch_socket.h",
+      "hosted_watch_socket.mm",
+      "sync_hub_keys.h",
+      "sync_replica_service.cc",
+      "sync_replica_service.h",
+    ]
+    frameworks = [ "Foundation.framework" ]
+    public_deps = [ "//base", "//url" ]
+    deps = [
+      ":cloud_account_policy",
+      ":sync_crypto",
+      ":sync_sealed_store",
+      ":sync_sqlite_store",
+      "//components/os_crypt/async/common",
+      "//net",
+      "//services/network/public/cpp",
+      "//services/network/public/mojom",
+    ]
   }
 }
 portable_cpp("command_core") {
