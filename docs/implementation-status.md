@@ -1519,7 +1519,8 @@ Settings choice of new tab page (`crescent/start_page.h`, `crescent/start_page_p
 The Archive in Crescent's export (port plan later backlog: round-trip export/import, 2026-11-23),
 `crescent/archive_export.h`: the export had everything but the Archive.
 - Export Data writes an `archive` list of closed pages (`id` the closed tab's identity, `url`, `title`,
-  `space`, `reason` auto/manual/none, `closedMs`): the archived tabs Recently Closed still holds that the
+  `space`, `reason` auto/manual/none, `closedMs`, and `quickWindow: true` only for a page a Quick Window archived on its own,
+  absent otherwise): the archived tabs Recently Closed still holds that the
   Archive panel would restore (a split or group is one record per page), then any an earlier import brought
   that haven't been restored; newest first, at most 5,000 records and 2 MiB in all; addresses lose any user name or password.
   Export Data waits for Recently Closed to finish loading (it starts the load and asks to try again), so the Archive
@@ -1532,10 +1533,22 @@ The Archive in Crescent's export (port plan later backlog: round-trip export/imp
   can't be written to; importing the same export again adds nothing, a newer one (which updates the Profile the earlier
   import made) adds only what is new, and the record already there is kept as it is. At the cap the newest replace the oldest.
 - The Archive panel shows them with the live entries, newest first under the same day headings, filters
-  (reason, Space, search) apply, and their accessible description ends "· Imported". Opening one switches
+  (reason, Space, search) apply, and their accessible description ends "· Imported" (a record a Quick Window made
+  ends "· Quick Window" instead: the list holds both kinds, and only an import's is called imported). Opening one switches
   to its Space, makes the page a new tab with its identity and Space, and removes the record (closing it
   archives it again as any tab); if nothing opens, the record goes back. A record whose page is already open, or whose
   Space has gone, isn't shown. The panel draws the newest 200 and says how many more a search or filter would show.
+- Archived Tabs filter panel (`archive_views.cc`, rules in `archive_policy.h` `ArchiveFilter`/`ArchiveFilterKeeps`,
+  tested in `archive_sequence_smoke` `ARCHIVE_FILTER_PASS`): the Filter button unfolds a panel under the search field
+  (Done, the Filter button or Esc folds it; folded with chips on, the button reads "Filter · N" and stays selected). Chips:
+  "How was the tab closed?" Auto-Closed / Manually Closed; "Where was the tab?" one per Space (icon and name, Space-bar
+  order; a Space still being created has none) and Quick Window. Chips of one section are alternatives (OR), the two
+  sections both have to match (AND), a section with no chip on filters nothing; a record with no reason shows only while
+  no reason chip is on. A Quick Window page also matches the chip of the Space it was filed under. A Profile with no
+  Spaces ("From <Profile>") is listed only while no "Where" chip is on, and honours the reason chips. The filter
+  stays while the page is rebuilt in place; chips follow Spaces changed in any window (a rename keeps the chip and its
+  focus; the results are built again only when a Space came or went). Not checked live: look in themes, focus and Esc,
+  VoiceOver, many Spaces.
 - Tested: `settings_actions_smoke` (`ARCHIVE_EXPORT_PASS`: records, refusals, sign-in and long-title handling, merge order,
   the record and byte caps, apply to prefs, an import at the cap, managed prefs) and `browser_import_smoke --crescent-export` (the reader: spaces mapped,
   duplicates, bad records, unknown Space). Not checked live yet: the panel rows, opening one, and
