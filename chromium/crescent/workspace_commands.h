@@ -126,7 +126,7 @@ std::vector<ArchiveRecord> ArchiveRecords(BrowserWindowInterface* browser);
 bool ArchiveReady(BrowserWindowInterface* browser);
 void ShowArchive(BrowserWindowInterface* browser);
 void ShowLibrary(BrowserWindowInterface* browser, bool downloads = false);
-enum class LibraryPage { kMedia, kDownloads, kEasels, kSpaces, kBoosts, kArchive, kSnoozed };
+enum class LibraryPage { kMedia, kDownloads, kSpaces, kBoosts, kArchive, kSnoozed };
 void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
 // One row of a Space's pinned section as the sidebar draws it, for the cards of the Library's Spaces page (SpaceOutline).

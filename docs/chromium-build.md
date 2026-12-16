@@ -113,7 +113,7 @@ python3 tools/package-macos-dev.py
 For a separately addressable QA app:
 
 ```
-python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent Browser.app'
+python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent QA.app'
 ```
 
 On the release Mac, add `--identity "Developer ID Application: Minyu Gao (RKS6P2346W)"
@@ -123,12 +123,38 @@ QA build unless `--allow-adhoc` is passed. See docs/signing.md.
 
 `--qa` changes the copied main/helper/framework bundle identifiers from the
 development prefix to `com.crescentbrowser.macos.qa`, selects `Crescent QA` as its
-default application-data directory, and signs the result again. Tests still use
+default application-data directory, and signs the result again.
+Every packaged copy is named so that it never looks like the release in the
+Applications or Open dialogs: its `CFBundleName` and `CFBundleDisplayName` are
+`Crescent Dev` (or `Crescent QA`, with the suffix after `--qa-suffix`), a raw
+development build and a packaged dev copy keep their data in `Crescent Dev`, and
+`--output` refuses the file name `Crescent Browser.app`, which belongs to the
+release. `tools/install-qa-app.py` installs the QA copy as
+`~/Applications/Crescent QA/Crescent QA.app` and moves an older copy there named
+`Crescent Browser.app` to the Trash. Tests still use
 an explicit fresh synthetic user-data directory. The distinct identifier avoids
 Launch Services choosing an old development build. Verify the launched executable
 path as well as the identifier. Current native QA used an identical signed copy
 in a task-owned folder under `~/Applications`: Downloads launches encountered
 macOS access/helper failures. No macOS privacy or sandbox settings were changed.
+
+### Moving to the Crescent Dev data folder
+
+Raw development builds used to keep their data in `~/Library/Application Support/Crescent`, the release's folder. Patch 0002
+now sets `Crescent Dev`. Two things to do once on a Mac that built with the old patch:
+
+- **The Chromium tree.** A tree patched with the old 0002 has `<string>Crescent</string>` under `CrProductDirName` in
+  `chrome/app/app-Info.plist`, so the new 0002 does not reverse or apply there. Either undo the stack with the patch files it
+  was applied with (the old commit's copies), then apply the new stack; or change that one line by hand before using the new
+  patches (run from the tree's `src` folder):
+
+  ```
+  sed -i '' '/<key>CrProductDirName<\/key>/{n;s|<string>Crescent</string>|<string>Crescent Dev</string>|;}' chrome/app/app-Info.plist
+  ```
+- **The data.** Data a development build wrote into `~/Library/Application Support/Crescent` stays there. If that folder was
+  made by a development build (not by a release), quit every Crescent copy and rename it to `Crescent Dev`. Never rename a
+  folder a release has used. Hand-installed development copies named `Crescent Browser.app` need packaging again with
+  `--output '.../Crescent Dev.app'` (the `tools/two-mac-qa` scripts now look for `~/Applications/Crescent Dev/Crescent Dev.app`).
 
 `node tools/chromium-stash-qa.mjs` starts synthetic loopback pages and prepares
 a read-only tab-observer/content-script extension in the temporary directory. It
@@ -138,10 +164,11 @@ The observer's `discarded` field supplements native UI proof that a retained pin
 is unloaded. Stop the fixture server when done. The runtime fixture does not
 launch the browser or trigger UI commands.
 
-This copies the app into `build/dev/Crescent Browser.app`, places component dylibs
+This copies the app into `build/dev/Crescent Dev.app`, places component dylibs
 inside `Contents/Frameworks` using existing rpaths, and ad-hoc signs nested code
 and the app. Strict codesign verification covers the bundle and every component
-library. It refuses existing output paths; `--output` selects another new path.
+library. It refuses existing output paths; `--output` selects another new path
+(never one named `Crescent Browser.app`).
 Only generated browser code/resources are copied, with no Profile data.
 
 Packaging requires `out/Crescent/crescent-chrome-build.json`, written atomically

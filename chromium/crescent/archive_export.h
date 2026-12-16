@@ -44,10 +44,13 @@ inline constexpr size_t kMaxArchivePanelRows = 200;
 // One closed page. `id` is the closed tab's identity (a UUID), so exporting
 // and importing again meets the same record; `space` is a Space id (the
 // export's own until an import maps it to the Profile's); `reason` is "auto",
-// "manual" or empty (an entry that predates the record of it).
+// "manual" or empty (an entry that predates the record of it). `quick_window` is true for a page a Quick Window
+// closed on its own (crescent/quick_window.cc); records from before that was written, and every page Chromium's own
+// closed-tab history holds, are false.
 struct ArchiveRecord {
   std::string id, url, title, space, reason;
   int64_t closed_ms = 0;  // milliseconds since the Unix epoch; 0 when unknown
+  bool quick_window = false;
 
   bool operator==(const ArchiveRecord&) const = default;
 };
@@ -77,6 +80,7 @@ inline std::optional<ArchiveRecord> ArchiveRecordFromDict(const base::DictValue&
   record.title = text("title");
   record.space = text("space");
   record.reason = text("reason");
+  record.quick_window = dict.FindBool("quickWindow").value_or(false);
   GURL url(record.url);
   const auto closed = dict.FindDouble("closedMs");
   if (!base::Uuid::ParseLowercase(record.id).is_valid() || record.url.size() > kMaxArchiveURLBytes ||
@@ -106,6 +110,8 @@ inline base::DictValue ArchiveRecordToDict(const ArchiveRecord& record) {
   dict.Set("space", record.space);
   dict.Set("reason", record.reason);
   dict.Set("closedMs", static_cast<double>(record.closed_ms));
+  // Written only when true, so an export of pages that no Quick Window closed reads as it always did.
+  if (record.quick_window) dict.Set("quickWindow", true);
   return dict;
 }
 

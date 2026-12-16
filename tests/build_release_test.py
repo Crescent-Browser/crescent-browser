@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -216,6 +217,23 @@ class DryRun(unittest.TestCase):
             self.assertIn('ad-hoc builds are never staged', result.stdout)
             self.assertIn('--previous-manifest (the last release\'s update manifest) or --first-release', result.stdout)
             self.assertEqual([p.name for p in work.iterdir()], ['build-release.log.jsonl'])  # only the audit log
+
+    def test_a_release_must_have_the_release_names_and_data_folder(self):
+        # Right identifier and version, but a development copy's data folder and names: never staged.
+        for key, value in (('CrProductDirName', 'Crescent Dev'), ('CFBundleName', 'Crescent Dev'),
+                           ('CFBundleDisplayName', 'Crescent Dev')):
+            with self.subTest(key), tempfile.TemporaryDirectory() as tmp:
+                app = fixtures.build_app(Path(tmp) / 'src', minimum_system='15.4', bundle_id='com.crescentbrowser.macos',
+                                         version='0.1.0')
+                plist = app / 'Contents/Info.plist'
+                info = plistlib.loads(plist.read_bytes())
+                info[key] = value
+                plist.write_bytes(plistlib.dumps(info))
+                result = run_tool('--app', app, '--work-dir', Path(tmp) / 'work', '--version', '0.1.0', '--build', 3,
+                                  '--arch', 'arm64', '--execute')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{key} is 'Crescent Dev', not", result.stdout)
+                self.assertNotIn('not the production identity', result.stdout)
 
     def test_the_work_directory_may_not_be_in_the_build_output(self):
         with tempfile.TemporaryDirectory() as tmp:

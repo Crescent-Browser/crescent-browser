@@ -20,6 +20,7 @@
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/snapshot_cleanup_policy.h"
 #include "crescent/snapshot_policy.h"
+#include "crescent/boost_store.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -114,6 +115,8 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kImportInPlaceUndoPref);
   registry->RegisterDictionaryPref(kWorkspaceRegistryPref);
   registry->RegisterListPref(kDeadSpacesPref);
+  // Boosts (boost_policy.h): per-site looks of this Profile; never synced, never exported.
+  boost::RegisterBoostPrefs(registry);
   registry->RegisterStringPref(kProfileEmojiPref, "");
   registry->RegisterStringPref(kProfileSyncIdPref, "");
   registry->RegisterBooleanPref(kProfileSpacesRemovedPref, false);
