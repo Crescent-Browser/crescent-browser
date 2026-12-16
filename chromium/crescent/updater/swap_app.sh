@@ -19,6 +19,9 @@
 # STAGEDIR (the folder holding STAGED) also holds .swap.pid (this script's process id, so that another browser does not delete the folder while
 # the swap is pending) and the file `relaunch`. When it is done the script removes STAGEDIR.
 #
+# Timing knobs (CRESCENT_SWAP_LAUNCH_POLLS, CRESCENT_SWAP_STAY_UP, CRESCENT_SWAP_BACKUP_POLLS) are read only when MODE is not "normal": the helper
+# inherits the browser's environment, and the release must not be steered by it.
+#
 # Exit 0: the new app is in place. 1: nothing was changed, or CURRENT was put back. 2: it could not even put CURRENT back (the log names both bundles).
 PID="$1"; CURRENT="$2"; STAGED="$3"; BACKUP="$4"; LOG="$5"; MODE="${6:-normal}"; REQUIREMENT="${7:-plain}"
 
@@ -41,8 +44,29 @@ LOCK="$STAGEDIR/.swap.pid"
 MARKER="$STAGEDIR/relaunch"
 printf '%s\n' "$$" >"$LOCK" 2>/dev/null
 
-# Whether a process runs from inside the folder $1 (pgrep never lists itself, which a ps | grep would).
+if [ "$MODE" = normal ]; then
+  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150
+else
+  LAUNCH_POLLS="${CRESCENT_SWAP_LAUNCH_POLLS:-150}"; STAY_UP="${CRESCENT_SWAP_STAY_UP:-5}"; BACKUP_POLLS="${CRESCENT_SWAP_BACKUP_POLLS:-150}"
+fi
+
+# Whether a process was started from inside the folder $1, by its arguments (pgrep never lists itself, which a ps | grep would). This finds a fresh
+# launch from the folder; it cannot find a process that runs from a folder that has been renamed since (its arguments keep the old path).
 running_from() { /usr/bin/pgrep -f -- "$(printf '%s/' "$1" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')" >/dev/null 2>&1; }
+# Whether any process has a file of the bundle $1 open (its executables, frameworks and helpers; mapped code counts), which holds after the bundle
+# was renamed. Without lsof this falls back to the arguments.
+LSOF=
+for candidate in /usr/sbin/lsof /usr/bin/lsof; do [ -x "$candidate" ] && LSOF="$candidate" && break; done
+bundle_in_use() {
+  [ -n "$LSOF" ] || { running_from "$1"; return; }
+  root="$1"
+  set --
+  for file in "$root"/Contents/MacOS/* "$root"/Contents/Frameworks/*.framework/Versions/*/* "$root"/Contents/Frameworks/*.framework/Versions/*/Helpers/*.app/Contents/MacOS/*; do
+    if [ -f "$file" ] && [ ! -L "$file" ]; then set -- "$@" "$file"; fi
+  done
+  [ "$#" -gt 0 ] || return 1
+  [ -n "$("$LSOF" -w -t -- "$@" 2>/dev/null)" ]
+}
 finish() { rm -f "$LOCK" "$MARKER" 2>/dev/null; }
 # The request file holds the browser's own switches, one per line ("--user-data-dir=...", say), so the new app starts the way the old one was started.
 # Only lines that are switches are passed; --restore-last-session is added here once.
@@ -99,6 +123,15 @@ case "$REQUIREMENT" in
     ;;
   *) fail_unchanged "unknown requirement" ;;
 esac
+# A launch of the old app since the browser quit (a relaunch by Chromium itself, a click on the Dock) runs from CURRENT: moving it aside and deleting it
+# would pull the files from under that process. Leave everything as it is; the staged update stays for the next quit.
+if running_from "$CURRENT/Contents"; then
+  log "a process runs from the current bundle again: nothing changed, the staged update waits for the next quit"
+  finish
+  exit 1
+fi
+# Nothing may end the script between the two renames (it would leave nothing at CURRENT).
+trap '' TERM HUP INT
 if ! mv "$CURRENT" "$BACKUP" 2>>"$LOG"; then fail_unchanged "could not move the current bundle aside"; fi
 if [ -e "$CURRENT" ]; then
   # Something appeared at the old path since: moving the staged bundle there would nest it inside.
@@ -117,6 +150,7 @@ if ! mv "$STAGED" "$CURRENT" 2>>"$LOG"; then
   finish
   exit 2
 fi
+trap - TERM HUP INT
 log "swapped"
 
 if [ "$RELAUNCH" = yes ]; then
@@ -125,13 +159,13 @@ if [ "$RELAUNCH" = yes ]; then
     # The previous app stays until the new one has started and stayed up for a few seconds; if it does not start, it is put back.
     up=no
     waited=0
-    while [ "$waited" -lt "${CRESCENT_SWAP_LAUNCH_POLLS:-150}" ]; do
+    while [ "$waited" -lt "$LAUNCH_POLLS" ]; do
       if running_from "$CURRENT/Contents/MacOS"; then up=yes; break; fi
       sleep 0.2
       waited=$((waited + 1))
     done
     if [ "$up" = yes ]; then
-      sleep "${CRESCENT_SWAP_STAY_UP:-5}"
+      sleep "$STAY_UP"
       running_from "$CURRENT/Contents/MacOS" || up=no
     fi
     if [ "$up" = no ]; then
@@ -150,11 +184,11 @@ fi
 
 # The previous bundle goes only when nothing runs from it (its helpers may outlive the main process for a moment).
 waited=0
-while running_from "$BACKUP" && [ "$waited" -lt 150 ]; do
+while bundle_in_use "$BACKUP" && [ "$waited" -lt "$BACKUP_POLLS" ]; do
   sleep 0.2
   waited=$((waited + 1))
 done
-if running_from "$BACKUP"; then
+if bundle_in_use "$BACKUP"; then
   log "a process still runs from the previous bundle: it stays at $BACKUP"
   finish
   exit 0
@@ -163,4 +197,9 @@ rm -rf "$BACKUP" 2>>"$LOG"
 finish
 rmdir "$STAGEDIR" 2>/dev/null || rm -rf "$STAGEDIR" 2>>"$LOG"
 log "removed the previous bundle"
+# The helper's own folder (this script and its log) goes with a success; a failure leaves it for the log. Only a folder made for it is removed.
+SELF_DIR=$(dirname "$0")
+case "$(basename "$SELF_DIR")" in
+  CrescentSwap*) [ "$(dirname "$LOG")" = "$SELF_DIR" ] && rm -rf "$SELF_DIR" 2>/dev/null ;;
+esac
 exit 0

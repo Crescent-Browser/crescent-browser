@@ -193,6 +193,63 @@ class SwapScript(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.version(), 'old')
 
+    def test_a_launch_of_the_current_app_since_the_quit_stops_the_swap(self):
+        # A process whose arguments name the current bundle (Chromium's own relaunch, a Dock click): nothing may move, and nothing is opened.
+        script, launched = self.opener(starts=False)
+        running = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; true', str(self.current / 'Contents/MacOS/Crescent')])
+        try:
+            time.sleep(0.3)
+            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)}, relaunch=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(self.version(), 'old')
+            self.assertTrue(self.staged.exists(), 'the staged update waits for the next quit')
+            self.assertFalse(launched.exists(), 'the app is not opened')
+            self.assertFalse((self.stage / 'relaunch').exists())
+            self.assertIn('runs from the current bundle again', self.log.read_text())
+        finally:
+            running.kill()
+            running.wait()
+
+    @unittest.skipUnless(any(os.access(p, os.X_OK) for p in ('/usr/sbin/lsof', '/usr/bin/lsof')), 'needs lsof')
+    def test_the_previous_app_stays_while_a_process_has_its_files_open(self):
+        # The holder keeps the old executable open under its old argv: only the open file shows that the renamed bundle is in use.
+        executable = self.current / 'Contents/MacOS/Crescent'
+        executable.parent.mkdir(parents=True)
+        executable.write_text('#!/bin/sh\n')
+        holder = subprocess.Popen(['/bin/sh', '-c', 'exec 3<"$HELD"; exec /bin/sleep 30'], env={**os.environ, 'HELD': str(executable)})
+        try:
+            time.sleep(0.5)
+            result = self.run_with('no-open', env={'CRESCENT_SWAP_BACKUP_POLLS': '3'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.version(), 'new')
+            self.assertTrue((self.backup / 'Contents/MacOS/Crescent').exists(), 'the previous bundle stays')
+            self.assertIn('still runs from the previous bundle', self.log.read_text())
+        finally:
+            holder.kill()
+            holder.wait()
+
+    def test_timing_knobs_are_ignored_in_normal_mode(self):
+        text = SCRIPT.read_text()
+        self.assertIn('if [ "$MODE" = normal ]; then\n  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150', text)
+        self.assertEqual(text.count('CRESCENT_SWAP_LAUNCH_POLLS:-'), 1)
+        self.assertEqual(text.count('CRESCENT_SWAP_STAY_UP:-'), 1)
+
+    def test_the_helpers_own_folder_goes_after_a_success_only(self):
+        home = self.dir / 'CrescentSwapAbc123'
+        home.mkdir()
+        copy = home / 'swap_app.sh'
+        shutil.copy(SCRIPT, copy)
+        log = home / 'swap.log'
+        def run(staged):
+            return subprocess.run(['/bin/sh', str(copy), str(self.dead_pid()), str(self.current), str(staged), str(self.backup), str(log), 'no-open', 'skip'],
+                                  capture_output=True, text=True, timeout=30)
+        shutil.rmtree(self.staged)
+        self.assertEqual(run(self.staged).returncode, 1)
+        self.assertTrue(log.exists(), 'a failure keeps the log')
+        (self.staged / 'Contents').mkdir(parents=True)
+        self.assertEqual(run(self.staged).returncode, 0)
+        self.assertFalse(home.exists(), 'a success removes the folder')
+
     def test_usage(self):
         result = subprocess.run(['/bin/sh', str(SCRIPT)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
