@@ -232,8 +232,12 @@ class Retire(unittest.TestCase):
                 self.app(self.apps / 'Crescent Qa/Crescent Browser.app', QA)
                 with mock.patch.object(os.path, 'samefile', same_file):
                     self.install('--retire')
-                # --retire moves nothing but, on a case-insensitive volume, the install folder's own old copy (migrated)
-                self.assertIn(self.retired(), ([], ['Crescent QA/Crescent Browser.app']))
+                # The only thing that may move is the old `Crescent Browser.app` copy in that folder, under either spelling: on a
+                # case-insensitive volume it is the install folder's own old copy (migrated); on a case-sensitive one (Linux CI) it is an
+                # older QA copy that --retire moves. The new app is never moved.
+                retired = self.retired()
+                self.assertLessEqual(len(retired), 1)
+                self.assertTrue(all(path.casefold() == 'crescent qa/crescent browser.app' for path in retired), retired)
                 installed = [path for path in self.apps.iterdir() if path.name.casefold() == 'crescent qa']
                 self.assertTrue(installed and all((path / 'Crescent QA.app/Contents/Info.plist').is_file() for path in installed))
 
