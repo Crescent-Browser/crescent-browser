@@ -930,6 +930,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
         }, browser->GetWeakPtr(), tab->GetWeakPtr()), label),
         window_(browser->GetWeakPtr()), tab_(tab->GetWeakPtr()), in_split_row_(in_split_row), base_label_(label),
         rows_(std::move(rows)), handle_(tab->GetHandle().raw_value()) {
+    // (named scopes for the harness: where building a row goes)
+    TRACE_EVENT0("views", "Crescent.PinRow.Create");
     // In a split view's row the page also takes the row's space nearest to it.
     if (in_split_row) SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
     MarkSidebarTabRow(this);
@@ -938,7 +940,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     // Arc's row height: 34 pt rows, 36 pt apart.
     SetPreferredSize(gfx::Size(180, RowHeight()));
     // The site's icon, also before the pin has ever been opened.
-    LoadPageIcon(this, browser->GetProfile(), tab->GetContents(), tab->GetContents()->GetVisibleURL(), &icon_tasks_);
+    { TRACE_EVENT0("views", "Crescent.PinRow.Create.Icon"); LoadPageIcon(this, browser->GetProfile(), tab->GetContents(), tab->GetContents()->GetVisibleURL(), &icon_tasks_); }
     GetViewAccessibility().SetRole(ax::mojom::Role::kTab);
     GetViewAccessibility().SetIsSelected(tab->IsSelected());
     // An unloaded pin says so here and not in its label: the row's text is the page's title alone.
@@ -953,7 +955,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
           ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
     SetTooltipText(label);
     set_context_menu_controller(this);
-    if (!in_split_row) CreateRowButton();
+    if (!in_split_row) { TRACE_EVENT0("views", "Crescent.PinRow.Create.Button"); CreateRowButton(); }
     icon_url_ = tab->GetContents()->GetVisibleURL();
     icon_size_ = FaviconSizeOf(tab->GetContents());
     mark_ = MarkOf(tab);
@@ -2821,8 +2823,12 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         continue;
       }
       if (row.size() == 1) {
-        auto* button = group->AddChildView(std::make_unique<FolderPinButton>(
-            browser, row.front(), PinLabel(row.front()), /*in_split_row=*/false, rows_.GetWeakPtr()));
+        TRACE_EVENT0("views", "Crescent.PinRow.Make");
+        FolderPinButton* button = nullptr;
+        { TRACE_EVENT0("views", "Crescent.PinRow.Make.New");
+          auto made = std::make_unique<FolderPinButton>(browser, row.front(), PinLabel(row.front()), /*in_split_row=*/false, rows_.GetWeakPtr());
+          TRACE_EVENT0("views", "Crescent.PinRow.Make.Add");
+          button = group->AddChildView(std::move(made)); }
         button->SetProperty(views::kMarginsKey, row_insets);
         button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 12, 0, 0)));
         if (IsTabDue(row.front())) button->SetSnoozeIndicator(u"Due", /*sleeping=*/false);

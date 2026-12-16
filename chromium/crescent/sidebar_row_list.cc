@@ -2,6 +2,7 @@
 #include "crescent/sidebar_row_list.h"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -34,6 +35,7 @@
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/font_list.h"
@@ -146,7 +148,6 @@ class SidebarRowButton : public views::Button {
     // go on to the next one (a view that cannot be focused any more passes the keyboard on).
     if (!on && HasFocus()) row_->RequestFocus();
     SetFocusBehavior(on ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
-    GetViewAccessibility().SetIsIgnored(!on);
   }
   // A press on the button is the row's too: the row it belongs to is not given back to the pool between the press and the release.
   bool OnMousePressed(const ui::MouseEvent& event) override {
@@ -170,10 +171,13 @@ class SidebarRowButton : public views::Button {
   }
   void OnFocus() override {
     views::Button::OnFocus();
+    // (this view is not in the tree: its virtual node is the one that has the keyboard)
+    row_->FocusAX();
     SchedulePaint();
   }
   void OnBlur() override {
     views::Button::OnBlur();
+    GetViewAccessibility().ClearActiveDescendant();
     SchedulePaint();
     // The keyboard moved on: the button stops being a stop unless the row is still hot.
     row_->UpdateButton();
@@ -193,6 +197,8 @@ SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list),
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
+  // The list's virtual children stand for the rows (SidebarRowList::SyncAX); a row is in the tree itself only while it has the keyboard.
+  GetViewAccessibility().SetIsIgnored(true);
   if (!folder_) {
     button_view_ = AddChildView(std::make_unique<SidebarRowButton>(
         this, base::BindRepeating(&SidebarRowView::PressButton, base::Unretained(this))));
@@ -220,7 +226,6 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     icon_tasks_.TryCancelAll();
   }
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
-  GetViewAccessibility().SetIsIgnored(false);
   SetTooltipText(data.title);
   button_ = PinRowButton::kNone;
   switch (data.kind) {
@@ -274,7 +279,6 @@ void SidebarRowView::Park() {
     button_view_->SetBoundsRect(gfx::Rect());
   }
   SetFocusBehavior(FocusBehavior::NEVER);
-  GetViewAccessibility().SetIsIgnored(true);
   SetBoundsRect(gfx::Rect());
 }
 
@@ -519,11 +523,26 @@ void SidebarRowView::OnFocus() {
   RefreshButtonKind();
   UpdateButton();
   list_->RowFocused(this);
+  list_->UpdateActiveDescendant();
   SchedulePaint();
+}
+
+void SidebarRowView::FocusAX() {
+  list_->UpdateActiveDescendant();
+}
+
+// Gives the keyboard to this row's button (a press by assistive technology on the button's node, a "focus" of it).
+bool SidebarRowView::FocusButton() {
+  if (!button_view_ || button_ == PinRowButton::kNone) return false;
+  RequestFocus();
+  UpdateButton();
+  button_view_->RequestFocus();
+  return button_view_->HasFocus();
 }
 
 void SidebarRowView::OnBlur() {
   views::View::OnBlur();
+  GetViewAccessibility().ClearActiveDescendant();
   UpdateButton();
   SchedulePaint();
 }
@@ -540,6 +559,54 @@ bool SidebarRowView::HandleAccessibleAction(const ui::AXActionData& action_data)
 
 BEGIN_METADATA(SidebarRowView)
 END_METADATA
+
+// ---- The list's accessibility tree ----
+
+// One row (or one pin's button) as assistive technology sees it. Every row that shows has one, built or not, in the rows' order; what is done to it is done through the list.
+// (A virtual node only hears of the actions it has said it takes: AXVirtualView::AccessibilityPerformAction.)
+class SidebarRowAX : public views::AXVirtualView {
+ public:
+  SidebarRowAX(base::WeakPtr<SidebarRowList> list, std::string key, bool button, PinRowButton announced)
+      : list_(std::move(list)), key_(std::move(key)), button_(button), announced_(announced) {
+    AddAction(ax::mojom::Action::kDoDefault);
+    AddAction(ax::mojom::Action::kFocus);
+    AddAction(ax::mojom::Action::kScrollToMakeVisible);
+  }
+  bool HandleAccessibleAction(const ui::AXActionData& data) override {
+    if (!list_) return false;
+    switch (data.action) {
+      case ax::mojom::Action::kDoDefault:
+        // (what the node announced, as a press on the button the row drew: PressPinRowButton does nothing when the page's button has become another)
+        if (button_) list_->PressButtonKey(key_, announced_);
+        else list_->ActivateKey(key_);
+        return true;
+      case ax::mojom::Action::kFocus:
+        if (button_) return list_->FocusButtonKey(key_);
+        return list_->FocusRow(key_);
+      case ax::mojom::Action::kScrollToMakeVisible:
+        list_->ScrollToKey(key_);
+        return true;
+      default:
+        return views::AXVirtualView::HandleAccessibleAction(data);
+    }
+  }
+  const std::string& key() const { return key_; }
+  // The button this node announced (a press of it is of that one).
+  void Announce(PinRowButton kind) { announced_ = kind; }
+  // What was told to assistive technology last, so that a refresh says only what changed.
+  std::u16string last_name;
+  std::optional<bool> last_open;
+  gfx::RectF last_bounds;
+  int last_position = -1, last_size = -1, last_level = -1;
+  PinRowButton button_kind = PinRowButton::kNone;
+  raw_ptr<SidebarRowAX> button_node = nullptr;
+
+ private:
+  base::WeakPtr<SidebarRowList> list_;
+  std::string key_;
+  bool button_;
+  PinRowButton announced_;
+};
 
 // ---- The list ----
 
@@ -620,6 +687,7 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
     entries_ = std::move(entries);
     for (const OutlineOp& op : diff.ops)
       if (SidebarRowView* view = ViewFor(op.to)) view->Bind(op.to, /*reset=*/false);
+    UpdateAX();
     return diff;
   }
   // The shown rows before, to keep the view where it is when rows come or go above it.
@@ -651,6 +719,7 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
   }
   PreferredSizeChanged();
   Realize();
+  SyncAX();
   return diff;
 }
 
@@ -661,6 +730,7 @@ void SidebarRowList::SetOpenFolders(const std::set<std::string>& open) {
   RebindBuilt();
   PreferredSizeChanged();
   Realize();
+  SyncAX();
 }
 
 bool SidebarRowList::RefreshFacts() {
@@ -675,6 +745,7 @@ bool SidebarRowList::RefreshFacts() {
   }
   // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
   for (const auto& [index, view] : built_) view->RefreshButtonKind();
+  UpdateAX();
   return changed;
 }
 
@@ -804,11 +875,188 @@ gfx::Size SidebarRowList::CalculatePreferredSize(const views::SizeBounds&) const
 void SidebarRowList::Layout(PassKey) {
   if (empty_ && empty_->GetVisible()) empty_->SetBoundsRect(gfx::Rect(0, 0, width(), empty_->GetPreferredSize().height()));
   Realize();
+  if (width() != ax_width_) UpdateAX();
   // Rows came or went above what shows: the row in view stays where it was.
   if (pending_scroll_top_ && scroll_ && scroll_->contents() == this) {
     const int top = *std::exchange(pending_scroll_top_, std::nullopt);
     scroll_->ScrollToOffset(gfx::PointF(0, top));
   }
+}
+
+void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position) {
+  const SpaceOutlineRow& row = rows_[index];
+  std::u16string name;
+  switch (row.kind) {
+    case SpaceOutlineRow::Kind::kFolder:
+      name = (IsOpen(row.id) ? u"Collapse folder: " : u"Expand folder: ") + row.title;
+      break;
+    case SpaceOutlineRow::Kind::kPin:
+      name = u"Open pin: " + row.title;
+      break;
+    case SpaceOutlineRow::Kind::kPending:
+      name = u"Open imported page: " + row.title;
+      break;
+  }
+  if (node.last_name != name) {
+    node.SetName(name);
+    node.last_name = std::move(name);
+  }
+  if (row.kind == SpaceOutlineRow::Kind::kFolder && node.last_open != IsOpen(row.id)) {
+    node.last_open = IsOpen(row.id);
+    if (*node.last_open) node.SetIsExpanded();
+    else node.SetIsCollapsed();
+  }
+  const int set_size = static_cast<int>(shown_.size());
+  const int level = static_cast<int>(row.depth) + 1;
+  if (node.last_position != static_cast<int>(position) + 1) node.SetPosInSet(node.last_position = static_cast<int>(position) + 1);
+  if (node.last_size != set_size) node.SetSetSize(node.last_size = set_size);
+  if (node.last_level != level) node.SetHierarchicalLevel(node.last_level = level);
+  const gfx::RectF bounds(0, static_cast<float>(geometry_.tops[position]), static_cast<float>(width()), static_cast<float>(geometry_.heights[position]));
+  if (node.last_bounds != bounds) {
+    node.last_bounds = bounds;
+    node.SetBounds(bounds);
+  }
+  // A pin's "-" or "x" is a child of its row.
+  const PinRowButton kind = row.kind == SpaceOutlineRow::Kind::kPin && row.tab ? PinRowButtonOf(row.tab.get()) : PinRowButton::kNone;
+  if (kind != node.button_kind) {
+    if (node.button_node && kind != PinRowButton::kNone) {
+      // "-" became "x" (or the other way): the same node, say what it is now (the keyboard may be on it).
+      node.button_kind = kind;
+      node.button_node->button_kind = kind;
+      node.button_node->Announce(kind);
+      const std::u16string button_name(PinRowButtonName(kind));
+      node.button_node->SetName(button_name);
+      node.button_node->last_name = button_name;
+    } else {
+      if (SidebarRowAX* old = node.button_node.get()) {
+        node.button_node = nullptr;
+        node.RemoveChildView(old);
+      }
+      node.button_kind = kind;
+    }
+    if (kind != PinRowButton::kNone && !node.button_node) {
+      auto button = std::make_unique<SidebarRowAX>(weak_.GetWeakPtr(), keys_[index], /*button=*/true, kind);
+      button->SetRole(ax::mojom::Role::kButton);
+      button->SetName(std::u16string(PinRowButtonName(kind)));
+      button->SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
+      node.button_node = button.get();
+      node.AddChildView(std::move(button));
+    }
+  }
+  if (node.button_node) {
+    // (the button is at the row's end: the other side in a right-to-left list)
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - kTail - kButtonSize), geometry_.tops[position] + (geometry_.heights[position] - kButtonSize) / 2,
+                                                   kButtonSize, kButtonSize));
+    const gfx::RectF button_bounds(at);
+    if (node.button_node->last_bounds != button_bounds) {
+      node.button_node->last_bounds = button_bounds;
+      node.button_node->SetBounds(button_bounds);
+    }
+  }
+}
+
+// The rows that show, as virtual children in their order, kept as they are where they can be: a node that is still wanted stays (and so does the one assistive technology is on),
+// one that is not is taken out, one that is new is put in its place. (A folder opened by assistive technology does not replace the node it was on.)
+void SidebarRowList::SyncAX() {
+  views::ViewAccessibility& ax = GetViewAccessibility();
+  ax_width_ = width();
+  std::set<std::string> wanted;
+  for (const size_t index : shown_) wanted.insert(keys_[index]);
+  for (auto it = ax_by_key_.begin(); it != ax_by_key_.end();) {
+    if (wanted.contains(it->first)) {
+      ++it;
+      continue;
+    }
+    // (the pointer first: what it points at is going)
+    SidebarRowAX* gone = it->second.get();
+    it = ax_by_key_.erase(it);
+    std::ignore = ax.RemoveVirtualChildView(gone);
+  }
+  for (size_t at = 0; at < shown_.size(); ++at) {
+    const size_t index = shown_[at];
+    const auto found = ax_by_key_.find(keys_[index]);
+    SidebarRowAX* node = found == ax_by_key_.end() ? nullptr : found->second.get();
+    // A node that is not where it should be (a row moved): the fewest nodes are put in again. When it is the next one along, the node in its way is what moved (a row dragged down);
+    // otherwise it is.
+    if (node && (at >= ax.virtual_children().size() || ax.virtual_children()[at].get() != node)) {
+      size_t distance = 1;
+      while (at + distance < ax.virtual_children().size() && ax.virtual_children()[at + distance].get() != node) ++distance;
+      if (distance == 1 && at < ax.virtual_children().size()) {
+        auto* other = static_cast<SidebarRowAX*>(ax.virtual_children()[at].get());
+        ax_by_key_.erase(other->key());
+        std::ignore = ax.RemoveVirtualChildView(other);
+      } else {
+        ax_by_key_.erase(keys_[index]);
+        std::ignore = ax.RemoveVirtualChildView(node);
+        node = nullptr;
+      }
+    }
+    if (!node) {
+      auto made = std::make_unique<SidebarRowAX>(weak_.GetWeakPtr(), keys_[index], /*button=*/false, PinRowButton::kNone);
+      made->SetRole(ax::mojom::Role::kButton);
+      made->SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
+      node = made.get();
+      FillAXRow(*node, index, at);
+      ax_by_key_.emplace(keys_[index], node);
+      ax.AddVirtualChildViewAt(std::move(made), at);
+      continue;
+    }
+    FillAXRow(*node, index, at);
+  }
+  UpdateActiveDescendant();
+}
+
+void SidebarRowList::UpdateAX() {
+  ax_width_ = width();
+  for (size_t at = 0; at < shown_.size(); ++at) {
+    const auto found = ax_by_key_.find(keys_[shown_[at]]);
+    if (found == ax_by_key_.end()) continue;
+    FillAXRow(*found->second, shown_[at], at);
+  }
+  // (a button that became another has a new node: the keyboard is on that one now)
+  UpdateActiveDescendant();
+}
+
+void SidebarRowList::UpdateActiveDescendant() {
+  auto* manager = GetFocusManager();
+  views::View* focused = manager ? manager->GetFocusedView() : nullptr;
+  const SidebarRowView* row = FocusedRow();
+  if (!focused || !row) return;
+  const auto found = ax_by_key_.find(row->key());
+  if (found == ax_by_key_.end()) return;
+  SidebarRowAX* node = found->second.get();
+  // The keyboard is on the row, or on its button.
+  views::AXVirtualView* target = (focused != row && node->button_node) ? static_cast<views::AXVirtualView*>(node->button_node.get()) : node;
+  focused->GetViewAccessibility().SetActiveDescendant(*target);
+}
+
+void SidebarRowList::ActivateKey(const std::string& key) {
+  const auto found = key_index_.find(key);
+  if (found == key_index_.end() || !hooks_.activate) return;
+  const SpaceOutlineRow copy = rows_[found->second];
+  hooks_.activate.Run(copy);
+}
+
+void SidebarRowList::PressButtonKey(const std::string& key, PinRowButton announced) {
+  const auto found = key_index_.find(key);
+  if (found == key_index_.end() || !rows_[found->second].tab || announced == PinRowButton::kNone) return;
+  // (assistive technology is no pointer: the press always acts. It is a press of the button it was told of: if the page's has become another, nothing happens, as for a click.)
+  const ui::KeyEvent event(ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_NONE);
+  PressPinRowButton(rows_[found->second].tab.get(), event, announced);
+}
+
+void SidebarRowList::ScrollToKey(const std::string& key) {
+  const auto found = key_index_.find(key);
+  if (found == key_index_.end() || shown_at_[found->second] < 0) return;
+  ScrollRectToVisible(RowBounds(static_cast<size_t>(shown_at_[found->second])));
+  Realize();
+}
+
+bool SidebarRowList::FocusButtonKey(const std::string& key) {
+  if (!FocusRow(key)) return false;
+  const auto found = key_index_.find(key);
+  SidebarRowView* view = found == key_index_.end() ? nullptr : ViewFor(found->second);
+  return view && view->FocusButton();
 }
 
 std::vector<SidebarRowList::ShownRow> SidebarRowList::ShownRows() const {

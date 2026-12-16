@@ -6217,6 +6217,11 @@ void SidebarRefreshPolicy() {
   CHECK(PlanCardRefresh(keys, {"a/1", "b/1", "a/2"}, {"x", "y", "z"}, {"x", "y", "z"}).whole);
   CHECK(PlanCardRefresh(keys, {"a/1", "a/2"}, {"x", "y", "z"}, {"x", "y"}).whole);
   CHECK(PlanCardRefresh(keys, keys, {"x", "y"}, {"x", "y", "z"}).whole);
+  // The Profile chip gives its room to the Space's name on narrow cards.
+  CHECK(SpaceCardChipCompact(kSpacesCardMin));
+  CHECK(SpaceCardChipCompact(kSpacesCardChipCompactBelow - 1));
+  CHECK(!SpaceCardChipCompact(kSpacesCardChipCompactBelow));
+  CHECK(!SpaceCardChipCompact(kSpacesCardMax));
   // A tracked control belongs to the card whose key it names, not to one whose key merely starts the same.
   CHECK(SpaceCardOwnsKey("title:Default/s1", "Default/s1"));
   CHECK(SpaceCardOwnsKey("pin:Default/s1/ab#0", "Default/s1"));

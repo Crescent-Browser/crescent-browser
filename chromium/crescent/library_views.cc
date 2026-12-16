@@ -28,6 +28,7 @@
 #include "base/no_destructor.h"
 #include "base/containers/lru_cache.h"
 #include "crescent/sidebar_row_drop.h"
+#include "base/json/json_writer.h"
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/sidebar_row_list.h"
 #include "crescent/page_icon.h"
@@ -1957,6 +1958,13 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  // it takes the new ones (OnRestyle).
  void OnRestyle(base::RepeatingCallback<void(const ThemeTokens&)> restyle) { restyle_.push_back(std::move(restyle)); }
  void SetTokens(const ThemeTokens& tokens);  // defined after the row's class
+ // The card is narrow (SpaceCardChipCompact): what shows in it that can be smaller is.
+ void OnCompact(base::RepeatingCallback<void(bool)> compact) { compact_cbs_.push_back(std::move(compact)); }
+ void SetCompact(bool compact) {
+  if(compact_==compact) return;
+  compact_=compact;
+  for(const auto& cb:compact_cbs_) cb.Run(compact_);
+ }
  // The card's name in the page's records ("<Profile>/<Space>"), and the key of one of its folders in the page's set of open ones.
  const std::string& key() const { return key_; }
  std::string FolderKey(const std::string& folder) const { return key_+"/"+folder; }
@@ -2000,6 +2008,8 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  base::RepeatingCallback<void(views::View*,const gfx::Point&)> show_;
  raw_ptr<views::ScrollView> list_=nullptr;raw_ptr<SidebarRowList> rows_=nullptr;
  std::vector<base::RepeatingCallback<void(const ThemeTokens&)>> restyle_;
+ std::vector<base::RepeatingCallback<void(bool)>> compact_cbs_;
+ bool compact_=false;
 };
 BEGIN_METADATA(SpaceCard)
 END_METADATA
@@ -2175,8 +2185,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  METADATA_HEADER(SpacesPage,views::View)
  public:
  explicit SpacesPage(BrowserWindowInterface* browser):window_(browser->GetWeakPtr()) {
-  profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::Queue,weak_.GetWeakPtr()));
-  feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::Dirty,weak_.GetWeakPtr()));
+  profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::PrefsChanged,weak_.GetWeakPtr()));
+  feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()));
   feed_->Sync();
   auto scroll=std::make_unique<views::ScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
@@ -2245,6 +2255,25 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // Another part of the browser (a sync, a pref, a Profile) wants the page built again: not while a card is held (a drag would lose its handle), but
  // once the press is over (Queue). RebuildLibrarySpaces is the one that rebuilds.
  void RequestRefresh() { Queue(); }
+ // What a card's rows are built from, as it is now: the Space's folders and the registry (preferences), the tabs (an epoch that counts the changes that touched the pinned tabs, and every
+ // refresh asked for from outside), and the window the card acts through. A refresh builds again only the cards whose stamp differs from the one they were built with.
+ std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space) const {
+  auto* prefs=profile->GetPrefs();
+  std::string out;
+  if(const auto* folders=prefs->GetDict(kSidebarFoldersPref).FindList("folders"))
+   for(const auto& value:*folders) {
+    const auto* record=value.GetIfDict();
+    const auto* in=record?record->FindString("space_id"):nullptr;
+    if(in && *in==space) if(const auto json=base::WriteJson(*record)) out+=*json+"\n";
+   }
+  if(const auto json=base::WriteJson(prefs->GetDict(kWorkspaceRegistryPref))) out+=*json;
+  // (whether the records as a whole are valid decides whether the Space's folders show at all)
+  out+=IsValidSidebarFolders(prefs->GetDict(kSidebarFoldersPref),prefs->GetDict(kWorkspaceRegistryPref))?"|v":"|x";
+  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
+ }
+ void SetInputs(const std::string& card_key,std::string stamp) { inputs_[card_key]=std::move(stamp); }
+ bool CardsCompact() const { return SpaceCardChipCompact(card_width_); }
+ const std::string& Inputs(const std::string& card_key) { return inputs_[card_key]; }
  // The cards whose Space changed made again, the others left as they are; false when the page has to be built again (RebuildLibrarySpaces). Defined after the cards' builder.
  bool RefreshCards();
  // Whether a drag of the handle is under way (the grabbing cursor).
@@ -2358,7 +2387,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   const auto fit=SpacesPageFit(int(cards_.size()),width()+kSpacesRailWidth+kSpacesRailGap);
   if(fit.card!=card_width_) {
    card_width_=fit.card;
-   for(const auto& slot:cards_) slot.card->SetPreferredSize(gfx::Size(card_width_,1));
+   for(const auto& slot:cards_) {slot.card->SetPreferredSize(gfx::Size(card_width_,1));slot.card->SetCompact(SpaceCardChipCompact(card_width_));}
    strip_->InvalidateLayout();
   }
   const int board=std::max(0,width()-kSpacesAddGap-kSpacesAddWidth);
@@ -2367,7 +2396,15 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   add_->SetBoundsRect(gfx::Rect(board+kSpacesAddGap,0,std::min(kSpacesAddWidth,width()),height()));
  }
  private:
- void Queue() { Dirty(DirtyKind::kStructure); }
+ // Asked for by the rest of the browser, or after a drop: the tabs may have changed too.
+ void Queue() { ++tabs_epoch_;Dirty(DirtyKind::kStructure); }
+ // A preference, a window or a Profile changed (LibraryProfileObserver): the tabs did not.
+ void PrefsChanged() { Dirty(DirtyKind::kStructure); }
+ // The tab strips changed (SpacesTabFeed): a change that touched the pinned tabs is a new epoch of the tabs.
+ void TabsChanged(DirtyKind kind) {
+  if(DirtyBuildsRows(kind)) ++tabs_epoch_;
+  Dirty(kind);
+ }
  // Something changed: the Space's rows (structure: the cards' rows are built again and compared with what shows), or only what rows say (a title, the page in front: those rows are
  // repainted). Changes gathered before the pass merge into the strongest (sidebar_refresh_policy.h).
  void Dirty(DirtyKind kind) {
@@ -2586,6 +2623,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
    if(auto* list=slot.card->row_list();list && state.focus.starts_with(prefix)) list->FocusRow(state.focus.substr(prefix.size()));
   }
  }
+ uint64_t tabs_epoch_=0;std::map<std::string,std::string> inputs_;
  Window window_;std::unique_ptr<LibraryProfileObserver> profiles_;std::unique_ptr<SpacesTabFeed> feed_;bool queued_=false;DirtyKind dirty_=DirtyKind::kNone;
  raw_ptr<views::ScrollView> scroller_=nullptr;raw_ptr<views::View> strip_=nullptr,add_=nullptr;
  std::vector<std::pair<std::string,raw_ptr<views::View>>> tracked_;
@@ -3142,6 +3180,21 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   auto* chip=header->AddChildView(std::make_unique<SpaceProfileChip>(base::RepeatingClosure(),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),tokens));
   // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
   chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
+  // On a narrow card the chip is the Profile's emoji (or first letter) alone, and the Space's name keeps its room.
+  // (the first character of the name, whole: a pair of surrogates is one; no ellipsis)
+  std::u16string chip_brief=profile_emoji;
+  if(chip_brief.empty()) {
+   const size_t first=(profile_name.size()>1 && profile_name[0]>=0xD800 && profile_name[0]<=0xDBFF && profile_name[1]>=0xDC00 && profile_name[1]<=0xDFFF)?2:1;
+   chip_brief=profile_name.empty()?u"P":profile_name.substr(0,first);
+  }
+  card->OnCompact(base::BindRepeating([](SpaceProfileChip* chip,std::u16string full,std::u16string brief,std::u16string accessible,bool compact) {
+    chip->SetText(compact?brief:full);
+    // (SetText names the button by its text: the chip is named by its Profile and what it does)
+    chip->GetViewAccessibility().SetName(accessible);
+    chip->SetPreferredSize(std::nullopt);
+    chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
+  },base::Unretained(chip),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),chip_brief,u"Profile: "+profile_name+u". Change Profile"));
+  card->SetCompact(page->CardsCompact());
   chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
     if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
   },source,path,id,base::Unretained(chip)));
@@ -3215,6 +3268,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
   page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
+  page->SetInputs(key,page->InputsStamp(profile,target,id));
   return card;
 }
 // Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
@@ -3261,6 +3315,14 @@ bool SpacesPage::RefreshCards() {
   if(std::ranges::find(plan.changed,index)!=plan.changed.end()) continue;
   SidebarRowList* list=cards_[index].card->row_list();
   if(!list) continue;
+  // What this card's rows are built from has not changed since they were: nothing is walked, built or compared.
+  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space);
+  if(inputs_[cards_[index].key]==stamp) {
+   // (what its rows are built from is as it was; what they say may not be: a title, the page in front, a button)
+   list->RefreshFacts();
+   continue;
+  }
+  inputs_[cards_[index].key]=stamp;
   TRACE_EVENT0("views","Crescent.Library.CardRows");
   auto outline=SpaceOutline(now[index].profile,now[index].target,now[index].slot.space);
   for(auto& row:outline) ReadOutlineFacts(row);
@@ -3287,6 +3349,7 @@ void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* pro
  CardSlot made=std::move(cards_.back());
  cards_.pop_back();
  made.card->SetPreferredSize(gfx::Size(card_width_,1));
+ made.card->SetCompact(SpaceCardChipCompact(card_width_));
  cards_[index]=std::move(made);
  strip_->RemoveChildViewT(old);
  EnableHandles();

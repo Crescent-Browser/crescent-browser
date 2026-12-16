@@ -239,6 +239,8 @@ Split in two, each landing on its own: **2a** (done first) is the pure model, th
 4. Drop zones, focus restore, selection and accessibility (`AXVirtualView`) move to the model, and `sidebar_visible_band.h` is retired.
 5. The Spaces page cards use `SidebarRowList` (card style) bound to the windows' models.
 
+**2b is split again.** **2b-1** (done: section 10) is the Spaces page's side: per-card input stamps (a card whose folders, registry, window and tabs are as they were is not built again) and virtual accessibility children for the list. **2b-2** is the sidebar's own pins and folders on `SidebarRowList` (replacing `FolderPinButton` rows inside folders, the drag zones that walk views, and the keyboard and selection code), and is where the sidebar targets of PR 2 are met; see section 10 for what the trace says it has to remove.
+
 ### PR 3: Today and Favorites in the row layer; no views for unseen tabs
 1. Today rows and the Favorites grid become row kinds of `SidebarRowList`.
 2. In vertical mode the sidebar stops showing Chromium's `TabStripView`. Either it is not built for the vertical orientation, or it is built with no tab node views. The person must not be able to tell. Pick whichever keeps patch 0006 smaller after a spike, and do not mix them.
@@ -350,3 +352,22 @@ Review fixes (after the first review of this PR): Tab goes through the built row
 Known gaps, for 2b: the accessibility tree's *children order* of the list follows the order the row views were made in, not the rows' order (reordering children would lay the window out again at each scroll step); rows that are not built have no accessibility node (2b's virtual children expose every row); after a refresh the keyboard comes back to a row, not to its button.
 
 Not measured: the Spaces page's scroll (rows are built as it scrolls; no harness scenario scrolls it), VoiceOver, right-to-left, a drag on the page (hand pass needed, see the PR).
+
+## 10. PR 2b-1 results (2026-12-16, build 8419fffe against b1d7d742)
+
+Same harness and mini as section 9; *large*, three runs each, medians of the runs' medians, ms.
+
+| | before | after | PR 2 target |
+|---|---|---|---|
+| Spaces page: background rename, main thread busy until | 31 | 17 | ≤ 5 — **missed** |
+| Spaces page: open, handled | 112 | 78 | ≤ 250 — met |
+| Spaces page: open, first frame | 362 | 362 | |
+| Sidebar: loaded pin / Space switch / folder toggle / far-folder rename | 62 / 310 / 67 / 56 | 63 / 380 / 67 / 56 | 2b-2; this PR does not touch them (the Space switch ran slower in all three "after" runs, 369–420 against 263–391 ms, with the mini loaded; nothing in this PR runs on a Space switch) |
+
+What changed: a refresh of the page builds only the cards whose inputs differ (`SpacesPage::InputsStamp`: that Space's folder records, the registry, the window the card acts through, and an epoch of the tabs, bumped by tab-strip changes that touch the pinned tabs and by every refresh asked for from outside). A rename in one Space builds one card (`Crescent.Library.CardRows` 15 ms → 3.7 ms in the trace). What is left of the rename is the sidebar's own folder-panel rebuild (3 ms), the one card's walk (3.7 ms) and layout.
+
+Accessibility: each list exposes one virtual child per row that shows (`SidebarRowAX`), in the rows' order, with a child for a pin's "−"/"×"; the row views are out of the tree except while one has the keyboard. Names, expanded state, set position, level and bounds are as the rows have them; "default action" clicks the row (or presses the button), "focus" and "scroll to make visible" scroll it into view. This closes the two gaps of section 9 for the Spaces page. Details that matter on macOS (Chromium 157's `AXVirtualView`): a virtual node hears only the actions it has said it takes (`AddAction`: default action, focus, scroll to make visible), or they go to the list and become a click at its centre; a view with virtual children hides all its real children, so the row that has the keyboard (or its button) is made known as the *active descendant* of its view, pointing at its virtual node; nodes are kept by key and only added, removed or moved as rows come, go or move (a folder toggled by VoiceOver does not replace the node it is on); a press of a button's node is of the button it announced (`PressPinRowButton` does nothing when the page's has become another). Not verified with VoiceOver.
+
+A narrow card (below 212 pt, `SpaceCardChipCompact`) shows its Profile chip as the emoji (or first letter) alone, so the Space's name keeps its room; the full name stays the chip's tooltip and accessible name.
+
+What the trace says about 2b-2 (sidebar): `FolderPinButton`'s constructor body is not where building a folder goes (0.07 ms a row, 26 ms of the 3.2 s of `AppendFolder` in a run of ten Space switches); the base `LabelButton`, the section's layout managers and the window's layout passes are. A painted row built only when it shows removes the first; the window layout (20–30 ms of `VerticalTabStripRegionView` per interaction at 600 tabs) is PR 3's. So 2b-2 is expected to meet the folder-toggle, Space-switch and far-rename targets, and not the loaded-pin click's (the layout is most of its 50 ms).

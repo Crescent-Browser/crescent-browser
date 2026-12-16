@@ -56,7 +56,7 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.match(list, /free_pins_/);
   assert.match(list, /AddContentsScrolledCallback\(/, 'rows are built as the list scrolls');
   // A row that is given back stays a child, with no size: a child that comes and goes (or is shown and hidden) lays the whole window out again at every step of a scroll.
-  assert.doesNotMatch(list, /RemoveChildView|ReorderChildView|DeleteSoon/, 'rows are neither removed nor reordered while the list scrolls');
+  assert.doesNotMatch(list, /(?<!\.)RemoveChildViewT?\(|ReorderChildView|DeleteSoon/, 'rows are neither removed nor reordered while the list scrolls');
   assert.match(list, /void SidebarRowView::Park\(\) \{[\s\S]{0,700}SetBoundsRect\(gfx::Rect\(\)\);/, 'a row given back has no size');
   assert.match(list, /FocusNeighbour\(index_, -1\)/, 'Up and Down move by row');
   // Tab goes through the built rows top to bottom whatever their place among the children; a pressed row and the row with the keyboard (or its button) are never given back.
@@ -82,6 +82,19 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.match(refresh, /ReplaceCard\(index,/, 'a changed header makes the card again');
   assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),open_\)/, 'the others take their rows through the list');
   assert.match(refresh, /ReadOutlineFacts\(row\)/);
+  assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
+  assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
+  assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
+  assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);
+  // The accessibility tree: every shown row is a virtual child in the rows' order; row views are in it only while they have the keyboard.
+  assert.match(list, /class SidebarRowAX : public views::AXVirtualView/);
+  assert.match(list, /ax\.AddVirtualChildViewAt\(std::move\(made\), at\)/, 'nodes are put in at their place');
+  assert.match(list, /ax\.RemoveVirtualChildView\(gone\)/, 'and only those that are not wanted any more are taken out');
+  assert.doesNotMatch(list, /RemoveAllVirtualChildViews/, 'the node that assistive technology is on is not replaced by a rebuild');
+  for (const action of ['kDoDefault', 'kFocus', 'kScrollToMakeVisible']) assert.match(list, new RegExp(`AddAction\\(ax::mojom::Action::${action}\\)`), `a node says it takes ${action} (or its actions never reach it)`);
+  assert.match(list, /SetActiveDescendant\(\*target\)/, 'the row or button that has the keyboard is named to assistive technology');
+  assert.match(list, /PressPinRowButton\(rows_\[found->second\]\.tab\.get\(\), event, announced\)/, 'a press by assistive technology is of the button it was told of');
+  assert.match(list, /GetViewAccessibility\(\)\.SetIsIgnored\(true\);\n  if \(!folder_\)/, 'a row view is not in the tree');
 });
 
 test('changes that only change what a row says repaint rows; changes of structure build the Space\'s rows again', () => {

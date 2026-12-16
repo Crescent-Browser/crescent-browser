@@ -32,6 +32,7 @@
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image_skia.h"
+#include "ui/views/accessibility/ax_virtual_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view.h"
@@ -42,6 +43,7 @@ namespace ui { class MouseEvent; }
 
 namespace crescent {
 
+class SidebarRowAX;
 class SidebarRowButton;
 class SidebarRowList;
 class SidebarRowView;
@@ -87,6 +89,9 @@ class SidebarRowView : public views::View {
   // The row goes back to the pool: nothing it was waiting for (an icon) comes to it. It stays a child of the list with no size, no keyboard and no
   // place in the accessibility tree (a child that comes and goes lays the whole window out again).
   void Park();
+  // The keyboard is on this row's button: tell assistive technology which node.
+  void FocusAX();
+  bool FocusButton();
   // The "-" or "x" at the row's end (a pin's): where it is, whether it is drawn now (the pointer or the keyboard is on the row), and its press.
   gfx::Rect ButtonRect() const;
   bool ButtonDrawn() const;
@@ -174,6 +179,15 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // The key of the row that has the keyboard (empty: none), and a way to give it back, after a page is built again.
   std::string FocusedKey() const;
   const SidebarRowView* FocusedRow() const;
+  // What assistive technology does to a row it reaches through the list's virtual children (every shown row has one, built or not): the click, the press of its
+  // "-" or "x", scrolling it into view.
+  void ActivateKey(const std::string& key);
+  void PressButtonKey(const std::string& key, PinRowButton announced);
+  void ScrollToKey(const std::string& key);
+  bool FocusButtonKey(const std::string& key);
+  // The row (or its button) that has the keyboard is the active descendant of its view, pointing at its virtual node, so that assistive technology follows the keyboard
+  // (the row views themselves are not in the tree).
+  void UpdateActiveDescendant();
   bool FocusRow(const std::string& key);
   // The row `step` places up (-1) or down (+1) from row `index` among the rows that show gets the keyboard (scrolled to and built first). False at the ends.
   bool FocusNeighbour(size_t index, int step);
@@ -205,6 +219,11 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   gfx::Rect RowBounds(size_t position) const;
   void UpdateEmptyLabel();
   void OnScrolled() { Realize(); }
+  // The accessibility tree: one virtual child for every row that shows, in the rows' order, with a child for a pin's button. The row views are not in it (they come and go
+  // and their order among the children is not the rows'), except while one has the keyboard.
+  void SyncAX();
+  void UpdateAX();
+  void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 
   ThemeTokens tokens_;
   base::WeakPtr<Profile> profile_;
@@ -229,9 +248,12 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   std::vector<raw_ptr<SidebarRowView>> free_pins_, free_folders_;  // built and parked: children with no size
   std::string hold_key_;
   std::optional<size_t> focus_hint_;
+  std::map<std::string, raw_ptr<SidebarRowAX>> ax_by_key_;
+  int ax_width_ = 0;
   std::optional<int> pending_scroll_top_;
   bool realizing_ = false;
   bool initialized_ = false;
+  base::WeakPtrFactory<SidebarRowList> weak_{this};
 };
 
 }  // namespace crescent

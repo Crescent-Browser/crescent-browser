@@ -21,6 +21,10 @@ inline constexpr int kSpacesBoardInset = 12;   // Each side of the cards.
 inline constexpr int kSpacesCardMax = 224;
 inline constexpr int kSpacesCardMin = 184;
 inline constexpr int kSpacesCardGap = 18;
+// A card narrower than this shows its Profile chip as the Profile's emoji (or first letter) alone: the Space's name keeps the room (its header has the Space's icon, the chip and the brush
+// round it, which leave the name about 24 pt at the narrowest card). The chip's full name is its tooltip and its accessible name either way.
+inline constexpr int kSpacesCardChipCompactBelow = 212;
+inline constexpr bool SpaceCardChipCompact(int card_width) { return card_width < kSpacesCardChipCompactBelow; }
 inline constexpr int kSpacesAddWidth = 34;     // The + (New Space) button.
 inline constexpr int kSpacesAddGap = 18;       // Between the cards' board and the +.
 // The web page keeps at least this much beside the Spaces page.
