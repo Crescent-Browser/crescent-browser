@@ -1,7 +1,9 @@
 # Onboarding: Crescent Cloud choice, checkout and the set-up checklist
 
 Status: the page side is built. The native side is built for the Local Network check and the default-browser trial (see "Native
-now" below; written without a Chromium build, so not compiled or run yet). Hosted checkout, the entitlement and the Cloud setup
+now" below). It compiles in the Chromium build and `default_browser_trial_smoke` passes. The onboarding harness runs against that build.
+The trial bar and the Local Network probe have not been tried live: the bar needs the test copy to be the default browser, and the
+probe makes macOS ask. Hosted checkout, the entitlement and the Cloud setup
 choice are not built: this note is the contract a later change implements in `chromium/crescent/onboarding_ui.cc` and
 `chromium/crescent/cloud_account.cc`. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`.
 
