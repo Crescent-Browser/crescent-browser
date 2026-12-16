@@ -197,9 +197,10 @@ rm -rf "$BACKUP" 2>>"$LOG"
 finish
 rmdir "$STAGEDIR" 2>/dev/null || rm -rf "$STAGEDIR" 2>>"$LOG"
 log "removed the previous bundle"
-# The helper's own folder (this script and its log) goes with a success; a failure leaves it for the log. Only a folder made for it is removed.
+# The helper's own folder (this script and its log) goes with a success; a failure leaves it for the log. Only a folder made for it is removed:
+# on macOS base::CreateNewTempDirectory("CrescentSwap") names it <bundle id>.CrescentSwap.XXXXXX.
 SELF_DIR=$(dirname "$0")
 case "$(basename "$SELF_DIR")" in
-  CrescentSwap*) [ "$(dirname "$LOG")" = "$SELF_DIR" ] && rm -rf "$SELF_DIR" 2>/dev/null ;;
+  CrescentSwap*|*.CrescentSwap.*) [ "$(dirname "$LOG")" = "$SELF_DIR" ] && rm -rf "$SELF_DIR" 2>/dev/null ;;
 esac
 exit 0

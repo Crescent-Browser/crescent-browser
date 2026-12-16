@@ -235,7 +235,21 @@ class SwapScript(unittest.TestCase):
         self.assertEqual(text.count('CRESCENT_SWAP_STAY_UP:-'), 1)
 
     def test_the_helpers_own_folder_goes_after_a_success_only(self):
-        home = self.dir / 'CrescentSwapAbc123'
+        # The name base::CreateNewTempDirectory("CrescentSwap") gives on macOS (found in the live test: the plain prefix never matched it).
+        self.check_own_folder_cleanup(self.dir / 'com.crescentbrowser.macos.dev.CrescentSwap.Abc123')
+
+    def test_a_folder_not_made_for_the_helper_stays(self):
+        home = self.dir / 'Downloads'
+        home.mkdir()
+        copy = home / 'swap_app.sh'
+        shutil.copy(SCRIPT, copy)
+        log = home / 'swap.log'
+        result = subprocess.run(['/bin/sh', str(copy), str(self.dead_pid()), str(self.current), str(self.staged), str(self.backup), str(log), 'no-open', 'skip'],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(copy.exists(), 'an ordinary folder is never removed')
+
+    def check_own_folder_cleanup(self, home):
         home.mkdir()
         copy = home / 'swap_app.sh'
         shutil.copy(SCRIPT, copy)
