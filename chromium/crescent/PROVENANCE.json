@@ -1624,6 +1624,9 @@
     "space_title_row_policy.h": {
       "provenance": "crescent"
     },
+    "spaces_board_policy.h": {
+      "provenance": "crescent"
+    },
     "spaces_page_policy.h": {
       "provenance": "crescent"
     },

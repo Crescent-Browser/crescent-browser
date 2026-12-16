@@ -64,6 +64,8 @@
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
 #include "crescent/spaces_page_policy.h"
+#include "crescent/spaces_board_policy.h"
+#include "base/uuid.h"
 #include "crescent/tab_switcher_policy.h"
 #include "crescent/tabs_left_tip_policy.h"
 #include "crescent/user_file_save.h"
@@ -685,6 +687,173 @@ void SpaceCardFooter() {
   CHECK(crescent::SpaceMenuAboveAnchor(button, 668) == gfx::Rect(400, 640, 28, 28));  // already at the display's bottom
   CHECK(crescent::SpaceMenuAboveAnchor(button, 100) == button);                    // a display above it (no change)
   std::cout << "SPACE_CARD_FOOTER_PASS\n";
+}
+
+// A Space's card on the Spaces page: which rows show while folders are shut, and the Profile chip's short name (spaces_board_policy.h).
+void SpacesBoardRows() {
+  using crescent::BoardRowRef;
+  using crescent::BoardRowsShown;
+  // Work (folder) holds a pin and Docs (folder); Docs holds a pin; a loose pin; Misc (folder) holds a pin.
+  const std::vector<BoardRowRef> rows = {{"work", "", true}, {"p1", "work", false}, {"docs", "work", true}, {"p2", "docs", false},
+                                         {"p3", "", false}, {"misc", "", true}, {"p4", "misc", false}};
+  // Every folder starts shut: only the top level shows.
+  auto shown = BoardRowsShown(rows, {});
+  CHECK((shown == std::vector<bool>{true, false, false, false, true, true, false}));
+  // Work open: its pin and the folder Docs show (shut); Docs' pin does not.
+  shown = BoardRowsShown(rows, {"work"});
+  CHECK((shown == std::vector<bool>{true, true, true, false, true, true, false}));
+  // Docs open under a shut Work: nothing of it shows (a row shows only when every folder above it is open).
+  shown = BoardRowsShown(rows, {"docs"});
+  CHECK((shown == std::vector<bool>{true, false, false, false, true, true, false}));
+  shown = BoardRowsShown(rows, {"work", "docs", "misc"});
+  CHECK(std::ranges::all_of(shown, [](bool row) { return row; }));
+  CHECK(BoardRowsShown({}, {"work"}).empty());
+  // A row whose folder is not listed (stale data) is as a top-level row of a shut folder: hidden until that folder is open.
+  CHECK((BoardRowsShown({{"x", "gone", false}}, {}) == std::vector<bool>{false}));
+  CHECK((BoardRowsShown({{"x", "gone", false}}, {"gone"}) == std::vector<bool>{true}));
+  // A loop in malformed data ends: nothing shows.
+  CHECK((BoardRowsShown({{"a", "b", true}, {"b", "a", true}, {"c", "a", false}}, {}) == std::vector<bool>{false, false, false}));
+  // The chip's name: short names whole, long ones cut with an ellipsis, an empty one "Profile"; never half of a surrogate pair.
+  CHECK(crescent::ShortProfileName(u"Work") == u"Work");
+  CHECK(crescent::ShortProfileName(u"") == u"Profile");
+  CHECK(crescent::ShortProfileName(u"Exactly 14 cha") == u"Exactly 14 cha");
+  CHECK(crescent::ShortProfileName(u"A very long Profile name") == u"A very long Pr…");
+  CHECK(crescent::ShortProfileName(u"abcdefghijklm\U0001F600tail", 14) == u"abcdefghijklm…");
+  CHECK(crescent::ShortProfileName(u"abcdefghijkl\U0001F600tail", 14) == u"abcdefghijkl\U0001F600…");
+  // A split view inside a folder (at any depth) is found; one outside it is not.
+  const std::vector<BoardRowRef> with_split = {{"f", "", true, false}, {"g", "f", true, false}, {"s", "g", false, true}, {"p", "", false, false}, {"t", "", false, true}};
+  CHECK(crescent::FolderHoldsSplitRow(with_split, "f"));
+  CHECK(crescent::FolderHoldsSplitRow(with_split, "g"));
+  CHECK(!crescent::FolderHoldsSplitRow(with_split, "p"));
+  CHECK(!crescent::FolderHoldsSplitRow({{"f", "", true, false}, {"x", "f", false, false}, {"t", "", false, true}}, "f"));
+
+  // Folders of a Space: "a" holds "b" and "c"; "b" holds "d"; "e" is another top-level folder of the same Space; "x" is in another.
+  const std::string space = "11111111-1111-4111-8111-111111111111", other = "22222222-2222-4222-8222-222222222222";
+  const auto id = [](char c) { return std::string(8, c) + "-" + std::string(4, c) + "-4" + std::string(3, c) + "-8" + std::string(3, c) + "-" + std::string(12, c); };
+  const auto folder = [&](char c, char parent, const std::string& in, const std::string& name) {
+    base::DictValue record;
+    record.Set("id", id(c));
+    record.Set("name", name);
+    record.Set("space_id", in);
+    record.Set("parent_id", parent ? id(parent) : std::string());
+    record.Set("collapsed", c == 'c');
+    record.Set("sort", "name_asc");
+    return record;
+  };
+  base::DictValue data;
+  data.Set("version", 1);
+  base::ListValue records;
+  for (auto& record : {folder('a', 0, space, "A"), folder('b', 'a', space, "B"), folder('c', 'a', space, "C"), folder('d', 'b', space, "D"), folder('e', 0, space, "E"), folder('f', 0, other, "F")})
+    records.Append(record.Clone());
+  data.Set("folders", std::move(records));
+  CHECK((crescent::FolderSubtreeIds(data, id('a')) == std::vector<std::string>{id('a'), id('b'), id('c'), id('d')}));
+  CHECK((crescent::FolderSubtreeIds(data, id('e')) == std::vector<std::string>{id('e')}));
+  CHECK(crescent::FolderSubtreeIds(data, id('z')).empty());
+  CHECK_EQ(crescent::FolderSubtreeHeight(data, id('a')), 2u);
+  CHECK_EQ(crescent::FolderSubtreeHeight(data, id('b')), 1u);
+  CHECK_EQ(crescent::FolderSubtreeHeight(data, id('e')), 0u);
+  CHECK_EQ(crescent::FolderDepth(data, ""), 0u);
+  CHECK_EQ(crescent::FolderDepth(data, id('a')), 1u);
+  CHECK_EQ(crescent::FolderDepth(data, id('d')), 3u);
+  // A folder fits under a list while its deepest folder stays within the limit.
+  CHECK(crescent::FolderSubtreeFitsUnder(data, id('a'), id('e'), data));
+  CHECK(crescent::FolderSubtreeFitsUnder(data, id('a'), "", data));
+  CHECK(!crescent::FolderSubtreeFitsUnder(data, id('z'), "", data));
+  {
+    base::DictValue deep;
+    deep.Set("version", 1);
+    base::ListValue chain;
+    std::string parent;
+    std::string last;
+    for (size_t i = 0; i < crescent::kMaxSidebarFolderDepth; ++i) {  // 32 nested folders: the last has 31 ancestors
+      const std::string made = base::Uuid::GenerateRandomV4().AsLowercaseString();
+      base::DictValue record;
+      record.Set("id", made);
+      record.Set("name", "n");
+      record.Set("space_id", other);
+      record.Set("parent_id", parent);
+      chain.Append(std::move(record));
+      parent = last = made;
+    }
+    deep.Set("folders", std::move(chain));
+    CHECK_EQ(crescent::FolderDepth(deep, last), crescent::kMaxSidebarFolderDepth);
+    CHECK(crescent::FolderSubtreeFitsUnder(data, id('e'), "", deep));   // a folder with nothing in it at the top level
+    CHECK(crescent::FolderSubtreeFitsUnder(data, id('e'), last, deep));   // under the last of 32: it has 32 folders above it, the most that may
+    CHECK(!crescent::FolderSubtreeFitsUnder(data, id('b'), last, deep));  // "b" with its "d": one level more than folders may nest
+  }
+  // The copy: new ids, the other Space, the root in the list it was dropped in with no place of its own, the rest as they were.
+  int made = 0;
+  const auto fresh = [&]() { return id(static_cast<char>('5' + made++)); };
+  base::DictValue placed = data.Clone();
+  for (auto& value : *placed.FindList("folders"))
+    if (*value.GetDict().FindString("id") == id('a')) {
+      value.GetDict().Set("before_pin", "pin-1");
+      value.GetDict().Set("slot", 3);
+    } else if (*value.GetDict().FindString("id") == id('b')) {
+      value.GetDict().Set("before_pin", "pin-2");
+    }
+  const auto copy = crescent::CopyFolderSubtree(placed, id('a'), other, id('f'), fresh);
+  CHECK(copy.has_value());
+  CHECK_EQ(copy->records.size(), 4u);
+  CHECK_EQ(copy->renamed.size(), 4u);
+  CHECK(copy->root == copy->renamed.at(id('a')));
+  for (const auto& [from, to] : copy->renamed) CHECK(from != to);
+  const auto& root = copy->records[0].GetDict();
+  CHECK(*root.FindString("id") == copy->root && *root.FindString("space_id") == other && *root.FindString("parent_id") == id('f') && *root.FindString("name") == "A");
+  CHECK(!root.Find("before_pin") && !root.Find("slot"));  // the drop places it
+  const auto& inner = copy->records[1].GetDict();  // "b"
+  CHECK(*inner.FindString("parent_id") == copy->root && *inner.FindString("space_id") == other && *inner.FindString("before_pin") == "pin-2");
+  const auto& grandchild = copy->records[3].GetDict();  // "d"
+  CHECK(*grandchild.FindString("parent_id") == copy->renamed.at(id('b')));
+  CHECK(*copy->records[2].GetDict().FindString("sort") == "name_asc" && copy->records[2].GetDict().FindBool("collapsed") == true);  // "c": its look kept
+  // The source is untouched, and the result with the copy added is a valid set of folders.
+  CHECK(*crescent::FindSidebarFolder(placed, id('a'))->FindString("space_id") == space);
+  {
+    base::DictValue registry;
+    registry.Set("version", 1);
+    base::ListValue spaces;
+    for (const std::string& each : {space, other}) {
+      base::DictValue record;
+      record.Set("id", each);
+      record.Set("name", each == space ? "Home" : "Work");
+      spaces.Append(std::move(record));
+    }
+    registry.Set("spaces", std::move(spaces));
+    base::DictValue added = placed.Clone();
+    for (const auto& record : copy->records) added.FindList("folders")->Append(record.Clone());
+    CHECK(crescent::IsValidSidebarFolders(placed, registry));
+    CHECK(crescent::IsValidSidebarFolders(added, registry));
+    CHECK_EQ(crescent::FolderSubtreeIds(added, copy->root).size(), 4u);
+  }
+
+  // What a drop says when it cannot: the sidebar's own words, and the first reason wins.
+  using crescent::BoardDropFacts;
+  using crescent::BoardReach;
+  CHECK(crescent::BoardDropRefusal({}).empty());
+  CHECK(crescent::BoardDropRefusal({.folder = true, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.split = true}).empty());  // a split view's row reorders within its Space
+  CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
+  CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherProfile}) == u"Split views can't move to another Space yet");
+  CHECK(crescent::BoardDropRefusal({.folder = true, .holds_split = true, .reach = BoardReach::kOtherSpace}).empty());
+  CHECK(!crescent::BoardDropRefusal({.folder = true, .holds_split = true, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true, .reach = BoardReach::kOtherProfile}) == u"Saved pages (snapshots) can't move to another Profile yet");
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true, .reach = BoardReach::kOtherSpace}).empty());  // a file stays in its Profile's folder: within the Profile it is fine
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true}).empty());
+  CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherProfile, .target_window = false}) == u"Open a window of that Profile first");
+  CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherSpace, .target_window = false}).empty());  // the Profile's own window moves it
+  CHECK(crescent::BoardDropRefusal({.rule_blocks = true}) == u"Choose Manual to reorder");
+  CHECK(crescent::BoardDropRefusal({.folder = true, .into_itself = true}) == u"A folder can't go inside itself");
+  CHECK(crescent::BoardDropRefusal({.folder = true, .too_deep = true}) == u"Folders can't nest that deep");
+  CHECK(crescent::BoardDropRefusal({.target_unwritable = true}) == u"That Space can't be changed right now");
+  // Near a list's edges it scrolls: up near the top, down near the bottom, faster the closer to the edge; not outside it or in the middle.
+  CHECK_EQ(crescent::BoardListScrollStep(100, 400, 250), 0);
+  CHECK(crescent::BoardListScrollStep(100, 400, 101) < 0);
+  CHECK(crescent::BoardListScrollStep(100, 400, 399) > 0);
+  CHECK(crescent::BoardListScrollStep(100, 400, 101) < crescent::BoardListScrollStep(100, 400, 120));
+  CHECK(crescent::BoardListScrollStep(100, 400, 399) > crescent::BoardListScrollStep(100, 400, 380));
+  CHECK_EQ(crescent::BoardListScrollStep(100, 400, 99), 0);
+  CHECK_EQ(crescent::BoardListScrollStep(100, 400, 400), 0);
+  std::cout << "SPACES_BOARD_PASS\n";
 }
 
 void SpacePictures() {
@@ -6011,6 +6180,7 @@ int main() {
   SpacePictures();
   SpaceDrag();
   SpaceCardFooter();
+  SpacesBoardRows();
   SpaceRowOrder();
   SpacesPageWidth();
   SpaceSlide();

@@ -147,6 +147,8 @@ void RefreshIfTokensChanged(Profile* profile, const ThemeTokens& tokens) {
     }
     return true;
   });
+  // The Spaces page paints every Space's card with its own look, in any window.
+  RefreshAllLibrarySpaces();
 }
 
 // The Profile's theme as `space_id` shows it: an unsaved preview, else what is
@@ -305,6 +307,8 @@ void PreviewSpaceLook(BrowserWindowInterface* window, const std::string& space_i
   Profile* profile = window->GetProfile()->GetOriginalProfile();
   PreviewWatch::Start();
   PreviewLooks().Begin(profile->GetPath(), space_id, owner, look);
+  // The Space's card on the Spaces page shows the preview, whether or not a window shows that Space.
+  RefreshAllLibrarySpaces();
   if (!ThemePrefsRegistered(profile->GetPrefs())) return;
   // The window being edited shows this Space. The previewed look goes through the same function a save uses, at once, so
   // every window of the Profile changes backdrop and text together.
@@ -317,7 +321,9 @@ void PreviewSpaceLook(BrowserWindowInterface* window, const std::string& space_i
 
 void EndSpaceLookPreview(const base::FilePath& profile_path, const std::string& space_id, PreviewOwner owner, bool apply) {
   // Only the editor that holds the preview ends it: an older one closing after a newer one previewed changes nothing.
-  if (!PreviewLooks().End(profile_path, space_id, owner) || !apply) return;
+  if (!PreviewLooks().End(profile_path, space_id, owner)) return;
+  RefreshAllLibrarySpaces();
+  if (!apply) return;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   Profile* profile = manager ? manager->GetProfileByPath(profile_path) : nullptr;  // None once the Profile is gone.
   if (!profile) return;
