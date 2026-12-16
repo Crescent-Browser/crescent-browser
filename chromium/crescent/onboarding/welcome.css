@@ -514,6 +514,38 @@ button:disabled { cursor: default; opacity: .55; }
 .check-why { grid-area: why; color: var(--muted); font-size: 12px; }
 .check-actions { grid-area: action; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .check-actions:empty { display: none; }
+/* A plain on/off setting: one switch, centred on the row, in the shape iOS Settings uses. */
+.check-row[data-switch-row] { grid-template-areas: "icon name pill" "icon why pill"; }
+.check-switch {
+  grid-area: pill;
+  position: relative;
+  justify-self: end;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted) 42%, var(--background));
+  cursor: pointer;
+  transition: background-color .2s ease;
+}
+.check-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px #0006;
+  transition: transform .2s ease;
+}
+.check-switch[aria-checked="true"] { background: #34c759; }
+.check-switch[aria-checked="true"]::after { transform: translateX(18px); }
+@media (prefers-reduced-motion: reduce) { .check-switch, .check-switch::after { transition: none; } }
+:root[data-mode="mono"] .check-switch[aria-checked="true"] { background: var(--accent); }
+:root[data-mode="mono"] .check-switch[aria-checked="true"]::after { background: var(--panel); }
 .check-row[data-own-line] .check-actions { margin-top: 4px; }
 .check-kind { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .check-kind.needed { color: #f0d38a; }

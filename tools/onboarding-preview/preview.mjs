@@ -130,7 +130,7 @@ try {
   assert.ok(await visible('#setup-cloud') && !(await page("document.getElementById('setup-cloud').disabled")), 'Crescent Cloud is a real option');
   assert.equal(await text('#setup-host-tag'), 'Free');
   assert.equal(await text('#setup-cloud-tag'), 'Paid');
-  assert.equal(await text('#setup-cloud-soon'), 'Coming soon to this Mac');
+  assert.equal(await text('#setup-cloud-soon'), 'Coming soon');
   assert.equal(await text('#setup-host-line'), 'Runs on your own Mac · end-to-end encrypted · no subscription');
   assert.equal(await text('#setup-cloud-line'), 'We host your Hub · from $1.99/month');
   assert.ok(!(await visible('#cloud-pricing')), 'No plans before Cloud is looked at');
@@ -177,8 +177,8 @@ try {
   // The gate off: the plan stays visible, the call to action says what is true.
   await page("__scenario.server.cloudCheckoutAvailable = false; crescentWelcome.show(9)");
   await until('crescentWelcome.step === 9', 'the Hub step with the gate off');
-  assert.equal(await text('#setup-cloud-cta'), 'Coming soon to this Mac');
-  assert.match(await text('#setup-cloud-note'), /We’ll let you know when Crescent Cloud works on this Mac\./);
+  assert.equal(await text('#setup-cloud-cta'), 'Coming soon');
+  assert.match(await text('#setup-cloud-note'), /Crescent Cloud comes to Crescent Browser in a later update\./);
   assert.ok(!/accounts\.crescentbrowser\.com/.test(await text('body')), 'No website is named');
   await page('__scenario.calls.length = 0');
   await click('#setup-cloud');
@@ -205,39 +205,40 @@ try {
   assert.equal(await step(), 15, 'Escape does not leave a waiting payment');
   await until("__scenario.calls.filter(c => c[0] === 'cloudEntitlement').length >= 2", 'a poll of the entitlement', 9000);
 
-  // 09: closing checkout while the payment is still being processed keeps waiting; with no payment it says so.
-  await page("__scenario.entitlement = {state: 'pending'}");
-  await click('#cloud-closed');
-  assert.equal(await page('crescentWelcome.cloud.phase'), 'waiting', 'A pending payment is not cancelled');
+  // 09: "I prefer free self-hosting" goes back to the Hub choices with Crescent Cloud let go and this Mac's own Hub in focus.
+  assert.equal(await text('#cloud-self-host'), 'I prefer free self-hosting');
+  await click('#cloud-self-host');
+  await until("crescentWelcome.step === 9 && crescentWelcome.cloud.chosen === false && document.activeElement.id === 'setup-host'", 'the free Hub choice in focus');
+  assert.ok(!(await visible('#cloud-pricing')), 'The plans are gone');
+  await shot('09-self-hosting-chosen');
+  // A payment that went through all the same is not lost: the Hub step says so.
+  await page("__scenario.entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9}; crescentWelcome.show(9)");
+  await until("document.getElementById('setup-cloud-line').textContent === 'Crescent Cloud Plus is active on your account'", 'the paid plan on the Hub step');
   await page("__scenario.entitlement = {state: 'none'}");
-  await click('#cloud-closed');
-  await until("crescentWelcome.cloud.phase === 'error' && crescentWelcome.cloud.error === 'cancelled'", 'the cancelled state');
-  assert.equal(await text('#title-15'), 'No payment yet.');
-  await shot('09-cloud-payment-cancelled');
-  // The payment went through after all: Try again reads the subscription first and does not open checkout again.
-  await page("__scenario.calls.length = 0; __scenario.entitlement = {state: 'pending'}");
+  // Checkout opened before is offered again rather than opened by itself.
+  await click('#setup-cloud');
+  await click('#setup-cloud');
+  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.phase === 'ready'", 'checkout offered again');
   await click('#cloud-primary');
-  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting after reading a pending payment');
-  assert.equal((await calls('openCloudCheckout')).length, 0, 'Try again read the subscription before opening checkout');
+  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting again');
   // 10: checkout cannot be reopened because the Mac is offline.
-  await page("__scenario.entitlement = {state: 'none'}; __scenario.checkout = {error: 'offline'}");
+  await page("__scenario.checkout = {error: 'offline'}");
   await click('#cloud-reopen');
   await until("crescentWelcome.cloud.phase === 'error' && crescentWelcome.cloud.error === 'offline'", 'the offline state');
   await shot('10-cloud-offline');
-
-  // 11: payment goes through: the card page says so for a moment, then moves on by itself.
-  await page("__scenario.checkout = {opened: true}; crescentWelcome.cloudAdvanceMs = 2600");
+  // The payment went through after all: Try again reads the subscription first and does not open checkout again.
+  await page("__scenario.calls.length = 0; __scenario.checkout = {opened: true}; __scenario.entitlement = {state: 'pending'}");
   await click('#cloud-primary');
-  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting again');
+  await until("crescentWelcome.cloud.phase === 'waiting'", 'waiting after reading a pending payment');
+  assert.equal((await calls('openCloudCheckout')).length, 0, 'Try again read the subscription before opening checkout');
+
+  // 11: payment goes through: straight to the checklist, with no page in between.
+  await page(`globalThis.__titles = []; new MutationObserver(() => __titles.push(document.getElementById('title-15').textContent))
+    .observe(document.getElementById('title-15'), {childList: true, characterData: true, subtree: true})`);
   await page("__scenario.entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9}");
-  await until("crescentWelcome.cloud.phase === 'active'", 'the active state', 9000);
-  assert.equal(await text('#title-15'), 'Payment received.');
-  assert.match(await text('#cloud-lede'), /Crescent Cloud Plus is ready/);
-  assert.match(await text('#cloud-summary'), /Crescent Cloud Plus.*6 devices · 25 GB storage · hub hosted for you · end-to-end encrypted/);
-  assert.ok(!/Paid, from/.test(await text('.sync-tour figcaption')), 'The picture no longer sells after paying');
-  await shot('11-cloud-payment-received');
-  await until('crescentWelcome.step === 16', 'the automatic move to the checklist', 5000);
-  await page('crescentWelcome.cloudAdvanceMs = 1200');
+  await until("crescentWelcome.step === 16 && crescentWelcome.checklist.kind === 'cloud'", 'the checklist after paying', 9000);
+  assert.deepEqual(await page('__titles'), [], 'No payment page shows in between');
+  await hover('#title-16');  // the pointer was left where the pay button stood
 
   // 12-14: the checklist for Cloud: the default browser is the hero row, in each of its states.
   assert.equal(await page('crescentWelcome.checklist.kind'), 'cloud');
@@ -249,6 +250,21 @@ try {
   assert.ok((await calls('localNetworkStatus')).length === 0, 'Local network is not asked for on a Cloud checklist');
   assert.deepEqual(await overflowing(), []);
   await shot('12-checklist-cloud-hero-not-default');
+  // Open at login and Notifications are switches: they slide at once, go both ways and keep the keyboard.
+  const isOn = action => page(`document.querySelector('[data-check=${action}]').getAttribute('aria-checked')`);
+  for (const [action, message] of [['toggleLogin', 'setOpenAtLogin'], ['toggleNotifications', 'setNotifications']]) {
+    assert.equal(await isOn(action), 'false', action + ' starts off');
+    for (const on of [true, false, true]) {
+      await page(`__scenario.calls.length = 0; document.querySelector('[data-check=${action}]').focus(); document.activeElement.click()`);
+      assert.equal(await isOn(action), String(on), action + ' moves at once');
+      await pause(350);
+      assert.equal(await isOn(action), String(on), action + ' stays');
+      assert.deepEqual((await calls(message)).map(c => c[1]), [on]);
+      assert.equal(await page('document.activeElement.dataset.check'), action, 'the switch keeps the keyboard');
+    }
+  }
+  assert.equal(await page("document.querySelectorAll('[data-row=login] .pill, [data-row=notifications] .pill').length"), 0);
+  await shot('12b-checklist-switches-on');
   await page('__scenario.calls.length = 0');
   await click('[data-check="tryDefault"]');
   await until("document.querySelector('[data-row=defaultBrowser] .pill').textContent === 'Trying · 7 days left'", 'the trial');

@@ -47,14 +47,15 @@ test('the plans agree with the account service on ids, devices and storage', () 
 test('the Cloud option is one real button, and the own-Mac options say they are free', () => {
   assert.match(html, /<button type="button" class="btn btn-ghost hub-choice hub-cloud" id="setup-cloud"(?![^>]*disabled)/);
   assert.match(html, /id="setup-cloud-tag">Paid</);
-  assert.match(html, /id="setup-cloud-soon" hidden>Coming soon to this Mac</);
+  assert.match(html, /id="setup-cloud-soon" hidden>Coming soon</);
+  assert.ok(!/to this Mac'|to this Mac</.test(html + js), '"to this Mac" read as a statement about the hardware');
   assert.equal((html.match(/hub-tag-free/g) || []).length, 2);
   assert.equal((html.match(/Runs on your own Mac · end-to-end encrypted · no subscription/g) || []).length, 2);
   assert.ok(!/no account needed/.test(html + js), 'the claim of no account is gone');
   // No second row or button for Cloud under the options, and the website is not named while the gate is off.
   assert.ok(!/cloud-pick/.test(html + js));
   assert.ok(!/accounts\.crescentbrowser\.com/.test(html + js));
-  assert.match(js, /We’ll let you know when Crescent Cloud works on this Mac\./);
+  assert.match(js, /Crescent Cloud comes to Crescent Browser in a later update\./);
   // The plan cards carry a full label and no list inside the radio.
   assert.ok(!/el\('ul', \{class: 'plan-feats'/.test(js));
   assert.match(js, /card\.setAttribute\('aria-label'/);
@@ -106,6 +107,13 @@ test('the checklist is the one place for default browser, notifications and open
   assert.ok(!/function (loadDefaultBrowser|renderDefault|renderLogin)\b/.test(js));
 });
 
+test('open at login and notifications are switches that go both ways', () => {
+  assert.match(js, /class: 'check-switch', role: 'switch'/);
+  assert.match(js, /send\('setOpenAtLogin', on\)/);
+  assert.match(js, /send\('setNotifications', on\)/);
+  assert.ok(!/\['Turn on'/.test(js), 'no Turn on button is left');
+});
+
 test('the new steps are known to the step machinery', () => {
   assert.match(js, /'Crescent Cloud checkout', 'Set up Crescent'\]/);
   assert.match(js, /15: enterCloudCheckout,\n    16: enterChecklist,/);
@@ -116,9 +124,12 @@ test('the new steps are known to the step machinery', () => {
 });
 
 test('the checkout hardening is in place', () => {
-  assert.match(js, /else if \(reply\.state === 'active' \|\| reply\.state === 'pending'\) applyEntitlement\(reply\);\n    else setCloudPhase\('error', 'cancelled'\)/);
+  // Paid goes straight to the checklist: no "Payment received" page in between.
+  assert.match(js, /if \(phase === 'active'\) \{\n      clearTimeout\(cloudFlow\.poll\);\n      return openChecklist\('cloud'\);/);
+  assert.ok(!/Payment received|cloudAdvanceMs/.test(js));
+  assert.match(html, /data-action="cloud-self-host" hidden>I prefer free self-hosting</);
   assert.match(js, /async function retryCloud\(\)/);
-  assert.match(js, /\['opening', 'waiting', 'active'\]\.includes\(cloudFlow\.phase\) \? undefined : void show\(9\)/);
+  assert.match(js, /\['opening', 'waiting'\]\.includes\(cloudFlow\.phase\) \? undefined : void show\(9\)/);
   assert.match(js, /if \(cloudFlow\.inflight\) return pollCloud\(\)/);
   assert.match(js, /\+\+cloudFlow\.errors >= 3/);
   assert.match(js, /async function recheckCloud\(\)/);

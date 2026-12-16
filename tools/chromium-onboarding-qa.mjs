@@ -197,7 +197,7 @@ try {
   check('default-browser state comes from shell integration', await waitFor(
     `['Default', 'Not default'].includes(document.querySelector('[data-row=defaultBrowser] .pill')?.textContent)`));
   await shoot('step-16-checklist-local');
-  await click('[data-check="enableNotifications"]');
+  await click('[data-check="toggleNotifications"]');
   check('notifications opt-in recorded', await waitFor(`window.crescentWelcome.server.notifications.optedIn === true`));
   const notifications = (await server()).notifications;
   check('notification default is ask; macOS prompt not triggered with SystemNotifications disabled',

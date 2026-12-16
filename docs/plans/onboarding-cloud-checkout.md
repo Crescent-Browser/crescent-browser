@@ -58,7 +58,7 @@ Not built:
 
 The two options that run on the person's own Mac carry a Free badge and "Runs on your own Mac · end-to-end encrypted · no
 subscription". Crescent Cloud is a real option with a Paid badge. While `cloudCheckoutAvailable` is false it also carries a
-"Coming soon to this Mac" tag.
+"Coming soon" tag.
 
 The Crescent Cloud card is also the pay button. There is no separate row under the options.
 
@@ -70,8 +70,8 @@ The Crescent Cloud card is also the pay button. There is no separate row under t
   and an inline primary-styled call to action. Before a plan is picked it says "Pick a plan on the right".
 - With a plan picked and checkout available, pressing the card (or Enter anywhere on the step) pays. The card is then the step's
   only `data-primary`, so Enter cannot start "Use this Mac as my Hub" by mistake.
-- With the gate off the card still shows the chosen plan, and the call to action reads "Coming soon to this Mac" and does nothing,
-  with "We'll let you know when Crescent Cloud works on this Mac." under it. The website is not named.
+- With the gate off the card still shows the chosen plan, and the call to action reads "Coming soon" and does nothing,
+  with "Crescent Cloud comes to Crescent Browser in a later update." under it. The website is not named.
 - Hovering or focusing an own-Mac option shows that option's picture and takes the plans away from it.
 - Crescent Cloud is hidden while this Mac holds an unfinished Hub (resume, starting, start error, back from the Recovery Kit) or
   shows the old-Hub choice, so a person cannot start paying for a Hub this Mac cannot give up.
@@ -81,25 +81,26 @@ The Crescent Cloud card is also the pay button. There is no separate row under t
 ### Step 15, Crescent Cloud checkout
 
 One press of the card does all of this: if the person is signed out, go to the account step and come back; read the
-subscription; if there is none, open checkout; wait; when the subscription turns active, say "Payment received." for a moment
-(`cloudAdvanceMs`, 1.2 s) and go on to the checklist by itself. "Continue" skips the wait.
+subscription; if there is none, open checkout; wait; when the subscription turns active, go straight on to the checklist, whose
+Cloud row says "Included". There is no "Payment received" page (owner decision, 2026-12-16).
 
 | State | Shows | Way out |
 | --- | --- | --- |
 | checking | spinner | none |
 | signIn | "Crescent Cloud needs an account." (only when the page was not started from the card) | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept and checkout opens |
 | ready, gate on | plan summary (only when checkout was opened before and is offered again) | "Continue to payment" |
-| ready, gate off | the same, "We'll let you know when Crescent Cloud works on this Mac." | the button reads "Coming soon to this Mac" and is disabled |
-| opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I closed checkout" side by side, "Choose another option" below; Escape does nothing |
-| active | "Payment received." (or "Crescent Cloud is ready." when already subscribed), plan, devices, storage | goes on by itself; "Continue" |
-| error: offline, openFailed, cancelled | what went wrong | "Try again", "Choose another option" |
+| ready, gate off | the same, "Crescent Cloud comes to Crescent Browser in a later update." | the button reads "Coming soon" and is disabled |
+| opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
+| active | nothing: the checklist shows at once | none |
+| error: offline, openFailed | what went wrong | "Try again", "Choose another option" |
 | error: account | "This account needs attention first." (signed in, but `changed`, `conflict` or `rejoinFailed`) | "Try again", "Choose another option" |
 
 Rules that came out of review:
 
-- "I closed checkout" with the subscription still `pending` goes back to waiting; only `none` is "No payment yet".
+- "I prefer free self-hosting" goes back to step 9 with Crescent Cloud let go and "Use this Mac as my Hub" in focus. A payment that went
+  through all the same is not lost: step 9 reads the subscription again and the Cloud card says "... is active on your account".
 - "Try again" after an error reads the subscription first and opens checkout again only when there is no payment.
-- Leaving a payment (Escape, Back) is blocked while opening, waiting or active. "Choose another option" is allowed; when step 9
+- Leaving a payment (Escape, Back) is blocked while opening or waiting. "Choose another option" is allowed; when step 9
   is shown again after a checkout was opened, the page reads the subscription again and, if it is active, the card says so
   ("... is active on your account", "Continue with Crescent Cloud →").
 - Polling: one request at a time (a tick is skipped while one is in flight, each read gives up after 10 s), every 3 s for the first
@@ -121,6 +122,8 @@ settings steps (their ids are gone; the QA tools use the checklist's). It is sho
 | Open at login | Needed | optional | optional | no |
 | Notifications | optional | optional | optional | optional |
 
+- Open at login and Notifications are switches (`role="switch"`), on and off. Open at login shows a status and "Open Login Items settings"
+  instead while macOS still has to approve it, and "Not available" where it cannot be offered.
 - The local-network row is hidden while `localNetworkStatusAvailable` is false. The first answer is the person's own press on
   "Allow access"; nothing is probed on entry or on focus before that. After the first answer the page looks again when the window
   gets focus back from System Settings.
