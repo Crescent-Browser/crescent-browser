@@ -75,7 +75,7 @@ void Paths() {
   CHECK(!IsInstalledAppPath("/Applications/Crescent Dev.app"));  // the release only updates a bundle with its own name
   CHECK(!IsInstalledAppPath("/Applications/XCrescent Browser.app"));
   CHECK(IsInstalledAppPath("/tmp/t/Apps/Crescent Dev.app", Identity::kTestCopy));
-  CHECK(IsInstalledAppPath("/Users/a/Applications/Crescent QA/Crescent QA.app", Identity::kTestCopy));
+  CHECK(IsInstalledAppPath("/Users/someone/Applications/Crescent QA/Crescent QA.app", Identity::kTestCopy));
   CHECK(!IsInstalledAppPath("/Applications/Crescent Browser.app", Identity::kTestCopy));  // a test copy is never named like the release
   CHECK(!IsInstalledAppPath("/Volumes/x/Crescent Dev.app", Identity::kTestCopy));
   CHECK(!IsInstalledAppPath("Crescent Dev.app", Identity::kTestCopy));

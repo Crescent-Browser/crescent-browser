@@ -555,7 +555,7 @@ class ResumedStaging(Signing):
             calls.append(kwargs)
 
         app = fixtures.build_app(self.root / 'src', bundle_id='com.crescentbrowser.macos', version='0.1.0',
-                                 minimum_system='15.4')
+                                 minimum_system='15.4', update_build=6)  # the build job writes it; the preflight refuses an app without it
         work = self.root / 'work'
         (work / 'dmg').mkdir(parents=True)
         (work / 'dmg/Crescent-0.1.0-arm64.dmg').write_bytes(b'dmg')
