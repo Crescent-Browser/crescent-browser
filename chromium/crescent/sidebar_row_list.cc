@@ -650,7 +650,7 @@ std::vector<size_t> SidebarRowList::HeldPositions() const {
     if (neighbours) held.push_back(at + 1);
   };
   if (auto* manager = GetFocusManager()) {
-    views::View* focused = manager->GetFocusedView();
+    const views::View* focused = manager->GetFocusedView();
     auto* row = focused ? views::AsViewClass<SidebarRowView>(focused) : nullptr;
     if (row && row->parent() == this) add(row->index(), true);
   }
@@ -756,7 +756,7 @@ std::vector<SidebarRowList::ShownRow> SidebarRowList::ShownRows() const {
 
 std::string SidebarRowList::FocusedKey() const {
   auto* manager = GetFocusManager();
-  views::View* focused = manager ? manager->GetFocusedView() : nullptr;
+  const views::View* focused = manager ? manager->GetFocusedView() : nullptr;
   auto* row = focused ? views::AsViewClass<SidebarRowView>(focused) : nullptr;
   return row && row->parent() == this ? row->key() : std::string();
 }
