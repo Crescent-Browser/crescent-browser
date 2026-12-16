@@ -28,7 +28,7 @@ and the release is then started again (neither has run on a runner).
 
 `--release` builds the production identity (com.crescentbrowser.macos, docs/identifiers.md) instead of the development one
 the patches set, and `product --version` writes the release version into the app. A macOS build without `--release` also
-keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one of releases and local builds. Everything
+keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one that only releases use. Everything
 except `args` and `check-identity` changes the machine (deletes preinstalled software, writes .cache), so it refuses to run
 outside GitHub Actions.
 """
@@ -71,9 +71,11 @@ DEVELOPMENT_ID = 'com.crescentbrowser.macos.dev'
 PRODUCTION_ID = 'com.crescentbrowser.macos'
 BRANDING = 'chrome/app/theme/chromium/BRANDING'
 APP_PLIST = 'chrome/app/app-Info.plist'
-# The app's data is in ~/Library/Application Support/<CrProductDirName>. `Crescent` (patch 0002) belongs to releases and
-# locally packaged apps, whose installs hold real data there; a test build made here keeps its data apart.
+# The app's data is in ~/Library/Application Support/<CrProductDirName>. `Crescent` belongs to releases alone, whose installs hold
+# real data there; patch 0002 sets `Crescent Dev` for raw development builds (a tree patched by the older patch says `Crescent`,
+# which is still accepted), and a test build made here keeps its data apart in `Crescent CI Test`.
 DATA_DIRECTORY = 'Crescent'
+DEVELOPMENT_DATA_DIRECTORY = 'Crescent Dev'
 TEST_DATA_DIRECTORY = 'Crescent CI Test'
 IDENTITY = 'Developer ID Application: Minyu Gao (RKS6P2346W)'
 MIN_XCODE = 27  # the pinned Chromium was built and tested here with Xcode 27 (the macOS 27 SDK)
@@ -214,8 +216,8 @@ def app_plist_text(text, release):
     """chrome/app/app-Info.plist with the data directory of a release or of a test build."""
     entry = re.compile(r'(<key>CrProductDirName</key>\s*<string>)([^<]*)(</string>)')
     found = [match.group(2) for match in entry.finditer(text)]
-    if len(found) != 1 or found[0] not in (DATA_DIRECTORY, TEST_DATA_DIRECTORY):
-        raise BuildError(f'{APP_PLIST} must set CrProductDirName once, to {DATA_DIRECTORY} (patch 0002); found {found}.')
+    if len(found) != 1 or found[0] not in (DEVELOPMENT_DATA_DIRECTORY, DATA_DIRECTORY, TEST_DATA_DIRECTORY):
+        raise BuildError(f'{APP_PLIST} must set CrProductDirName once, to {DEVELOPMENT_DATA_DIRECTORY} (patch 0002); found {found}.')
     wanted = DATA_DIRECTORY if release else TEST_DATA_DIRECTORY
     return entry.sub(lambda match: match.group(1) + wanted + match.group(3), text)
 

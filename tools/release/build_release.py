@@ -720,6 +720,7 @@ def run_steps(args, execute, work, log, steps, source, extracted, problems, prod
         found = []
         if info.get('CFBundleIdentifier') != PRODUCTION_ID:
             found.append(f'{label}: {info.get("CFBundleIdentifier")} is not the production identity {PRODUCTION_ID}')
+        found += [f'{label}: {problem}' for problem in release_verify.production_name_problems(info)]
         if info.get('CFBundleShortVersionString') != args.version:
             found.append(f'{label}: the app is version {info.get("CFBundleShortVersionString")}, not {args.version}')
         if args.identity == '-':
