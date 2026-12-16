@@ -81,7 +81,8 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.match(views, /list->RefreshFacts\(\)/, 'a title or the page in front repaints the row');
   const feed = views.slice(views.indexOf('class SpacesTabFeed'), views.indexOf('// The lifted card is about 3% larger'));
   assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab \|\| !tab->IsPinned\(\)/, 'a page loading or a Today tab changes no row');
-  assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\)/, 'a closed window is let go of');
+  assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');
+  assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');
   // The drop operations of PR #5 stay the only way to change anything.
   for (const name of ['PlaceSpaceRow', 'MovePinToSpaceAt', 'MoveFolderToSpaceAt', 'MoveRowToOtherProfile']) assert.match(views, new RegExp(`${name}\\(`));

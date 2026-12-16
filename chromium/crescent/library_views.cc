@@ -2125,7 +2125,8 @@ class SpacesTabFeed : public TabStripModelObserver {
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
     if(browser->GetType()!=BrowserWindowInterface::TYPE_NORMAL) return true;
     TabStripModel* model=browser->GetTabStripModel();
-    if(model && !observed_.IsObservingSource(model)) observed_.AddObservation(model);
+    // (a TabStripModelObserver takes itself off the strips it watches as it is deleted; Chromium forbids a scoped observation of a tab strip)
+    if(model && observed_.insert(model).second) model->AddObserver(this);
     return true;
    });
   }
@@ -2138,12 +2139,10 @@ class SpacesTabFeed : public TabStripModelObserver {
    if(type==TabChangeType::kLoadingOnly || !tab || !tab->IsPinned()) return;
    changed_.Run(DirtyKindOf(OutlineEvent::kTabTitle));
   }
-  void OnTabStripModelDestroyed(TabStripModel* model) override {
-   if(observed_.IsObservingSource(model)) observed_.RemoveObservation(model);
-  }
+  void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
  private:
   base::RepeatingCallback<void(DirtyKind)> changed_;
-  base::ScopedMultiSourceObservation<TabStripModel,TabStripModelObserver> observed_{this};
+  std::set<TabStripModel*> observed_;
 };
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;
