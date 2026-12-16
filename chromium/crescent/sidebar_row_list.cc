@@ -142,9 +142,26 @@ class SidebarRowButton : public views::Button {
   void SetReachable(bool reachable) {
     reachable_ = reachable;
     const bool on = reachable && kind_ != PinRowButton::kNone;
+    // The keyboard is on the button and it goes away (the pin's page was closed in another window, it was split): it stays with the row, and does not
+    // go on to the next one (a view that cannot be focused any more passes the keyboard on).
+    if (!on && HasFocus()) row_->RequestFocus();
     SetFocusBehavior(on ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
     GetViewAccessibility().SetIsIgnored(!on);
   }
+  // A press on the button is the row's too: the row it belongs to is not given back to the pool between the press and the release.
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    held_ = views::Button::OnMousePressed(event);
+    return held_;
+  }
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    held_ = false;
+    views::Button::OnMouseReleased(event);
+  }
+  void OnMouseCaptureLost() override {
+    held_ = false;
+    views::Button::OnMouseCaptureLost();
+  }
+  bool held() const { return held_; }
   void PaintButtonContents(gfx::Canvas* canvas) override {
     if (kind_ == PinRowButton::kNone || !row_->ButtonDrawn()) return;
     gfx::ScopedCanvas scoped(canvas);
@@ -165,6 +182,7 @@ class SidebarRowButton : public views::Button {
  private:
   raw_ptr<SidebarRowView> row_;
   bool reachable_ = false;
+  bool held_ = false;
   PinRowButton kind_ = PinRowButton::kNone;
   SkColor color_ = SK_ColorBLACK;
 };
@@ -235,6 +253,10 @@ void SidebarRowView::RefreshButtonKind() {
   button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
   UpdateButton();
   SchedulePaint();
+}
+
+bool SidebarRowView::Pressed() const {
+  return pressed_ || press_.has_value() || (button_view_ && button_view_->held());
 }
 
 void SidebarRowView::UpdateButton() {

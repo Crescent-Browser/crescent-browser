@@ -2126,15 +2126,31 @@ class SpacesTabFeed : public TabStripModelObserver {
     if(browser->GetType()!=BrowserWindowInterface::TYPE_NORMAL) return true;
     TabStripModel* model=browser->GetTabStripModel();
     // (a TabStripModelObserver takes itself off the strips it watches as it is deleted; Chromium forbids a scoped observation of a tab strip)
-    if(model && observed_.insert(model).second) model->AddObserver(this);
+    if(model && observed_.emplace(model,model->IndexOfFirstNonPinnedTab()).second) model->AddObserver(this);
     return true;
    });
   }
   // TabStripModelObserver:
-  void OnTabStripModelChanged(TabStripModel*,const TabStripModelChange& change,const TabStripSelectionChange& selection) override {
-   // A tab came, went, moved or was replaced (a pin closed in another window turns "-" into "x"): which rows there are may have changed. Otherwise only the page in front did.
-   if(change.type()!=TabStripModelChange::kSelectionOnly) changed_.Run(DirtyKindOf(change.type()==TabStripModelChange::kInserted?OutlineEvent::kTabInserted:change.type()==TabStripModelChange::kRemoved?OutlineEvent::kTabRemoved:OutlineEvent::kTabMoved));
-   else if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
+  void OnTabStripModelChanged(TabStripModel* model,const TabStripModelChange& change,const TabStripSelectionChange& selection) override {
+   // Only a change that touches the pinned tabs changes which rows there are: the number of pinned tabs differs, or a pinned tab was moved or replaced. A Today tab that came, went or moved
+   // changes no row; one that came or went may open or close a pin's page in this window (its "-" or "x"), which repaints rows.
+   const int pinned=model->IndexOfFirstNonPinnedTab();
+   const auto seen=observed_.find(model);
+   bool structure=seen!=observed_.end() && seen->second!=pinned;
+   if(seen!=observed_.end()) seen->second=pinned;
+   switch(change.type()) {
+    case TabStripModelChange::kMoved:
+     structure=structure || change.GetMove()->from_index<pinned || change.GetMove()->to_index<pinned;
+     break;
+    case TabStripModelChange::kReplaced:
+     structure=structure || change.GetReplace()->index<pinned;
+     break;
+    default:
+     break;
+   }
+   if(structure) changed_.Run(DirtyKindOf(OutlineEvent::kTabMoved));
+   else if(change.type()==TabStripModelChange::kInserted || change.type()==TabStripModelChange::kRemoved) changed_.Run(DirtyKindOf(OutlineEvent::kTabLoading));
+   if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
   }
   // A tab pinned or unpinned: its row comes or goes.
   void OnTabPinnedStateChanged(tabs::TabHandle) override { changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged)); }
@@ -2146,7 +2162,7 @@ class SpacesTabFeed : public TabStripModelObserver {
   void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
  private:
   base::RepeatingCallback<void(DirtyKind)> changed_;
-  std::set<raw_ptr<TabStripModel>> observed_;
+  std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
 };
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;

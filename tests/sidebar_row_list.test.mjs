@@ -93,7 +93,8 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');
   assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\)/, 'a pin or unpin changes which rows there are');
-  assert.match(feed, /change\.type\(\)!=TabStripModelChange::kSelectionOnly/, 'a tab that came, went, moved or was replaced does too');
+  assert.match(feed, /IndexOfFirstNonPinnedTab\(\)/, 'only a change that touches the pinned tabs changes the rows there are (a Today tab does not)');
+  assert.match(feed, /seen->second!=pinned/);
   // The drop operations of PR #5 stay the only way to change anything.
   for (const name of ['PlaceSpaceRow', 'MovePinToSpaceAt', 'MoveFolderToSpaceAt', 'MoveRowToOtherProfile']) assert.match(views, new RegExp(`${name}\\(`));
   assert.doesNotMatch(list, /PlaceSpaceRow|MovePinToSpaceAt|SetDict\(|ActivateTabAt/, 'the list changes nothing itself');

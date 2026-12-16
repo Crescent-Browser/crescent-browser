@@ -96,7 +96,7 @@ class SidebarRowView : public views::View {
   void RefreshButtonKind();
   void UpdateButton();
   // Pressed and not yet released (or dragged): such a row is never given back to the pool.
-  bool Pressed() const { return pressed_ || press_.has_value(); }
+  bool Pressed() const;
 
   // views::View:
   void OnPaint(gfx::Canvas* canvas) override;
