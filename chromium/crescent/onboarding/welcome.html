@@ -28,6 +28,14 @@
       <symbol id="lu-network" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1" /><rect x="2" y="16" width="6" height="6" rx="1" /><rect x="9" y="2" width="6" height="6" rx="1" /><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" /><path d="M12 12V8" /></symbol>
     </defs>
   </svg>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <!-- Simple outline icons drawn for Crescent's sync checklist. -->
+    <defs>
+      <symbol id="ck-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M17.7 6.6a8 8 0 1 1-11.4 0"/></symbol>
+      <symbol id="ck-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15Z"/><path d="M10 21a2 2 0 0 0 4 0"/></symbol>
+      <symbol id="ck-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></symbol>
+    </defs>
+  </svg>
 <p class="sr-only" id="announce" role="status" aria-live="polite"></p>
 <main class="ob" id="frame" aria-labelledby="title-1">
   <div id="steps" class="steps" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="6" aria-label="Setup progress"><i></i></div>
@@ -240,20 +248,27 @@
       <h2 id="title-9" tabindex="-1">Where should your Hub live?</h2>
       <p class="lede" id="hub-lede">Your Hub connects the devices that sync your Spaces, folders, pins and Today tabs.</p>
       <div class="hub-choices">
-        <button class="btn btn-ghost hub-choice" id="setup-host" aria-labelledby="setup-host-label" aria-describedby="setup-host-detail" disabled>
-          <span id="setup-host-label">Use this Mac as my Hub</span>
+        <button class="btn btn-ghost hub-choice" id="setup-host" aria-labelledby="setup-host-label" aria-describedby="setup-host-tag setup-host-line setup-host-detail" disabled>
+          <span class="hub-title"><span id="setup-host-label">Use this Mac as my Hub</span><span class="hub-tag hub-tag-free" id="setup-host-tag">Free</span></span>
+          <span class="hub-line" id="setup-host-line">Runs on your own Mac · end-to-end encrypted · no account needed</span>
           <span class="muted" id="setup-host-detail">Keep Crescent Browser open on this Mac to sync on the same Wi-Fi or through a personal VPN such as Tailscale.</span>
         </button>
-        <button class="btn btn-ghost hub-choice" id="setup-other" data-action="wait-for-hub" aria-labelledby="setup-other-label" aria-describedby="setup-other-detail" hidden>
-          <span id="setup-other-label">Use another Mac as my Hub</span>
+        <button class="btn btn-ghost hub-choice" id="setup-other" data-action="wait-for-hub" aria-labelledby="setup-other-label" aria-describedby="setup-other-tag setup-other-line setup-other-detail" hidden>
+          <span class="hub-title"><span id="setup-other-label">Use another Mac as my Hub</span><span class="hub-tag hub-tag-free" id="setup-other-tag">Free</span></span>
+          <span class="hub-line" id="setup-other-line">Runs on your own Mac · end-to-end encrypted · no account needed</span>
           <span class="muted" id="setup-other-detail">Set up a free Personal Hub on your other Mac, then connect this one.</span>
         </button>
         <div id="hub-cloud-preview">
-          <button type="button" class="btn hub-choice hub-cloud" disabled>
-            <span>Crescent Cloud · Coming soon</span>
-            <span>Paid managed sync from anywhere.</span>
+          <button type="button" class="btn btn-ghost hub-choice hub-cloud" id="setup-cloud" aria-pressed="false" aria-labelledby="setup-cloud-label" aria-describedby="setup-cloud-tag setup-cloud-line">
+            <span class="hub-title"><span id="setup-cloud-label">Crescent Cloud</span><span class="hub-tag hub-tag-paid" id="setup-cloud-tag">Paid</span></span>
+            <span class="hub-line" id="setup-cloud-line">We host your Hub · from $1.99/month</span>
           </button>
         </div>
+      </div>
+      <!-- Shown once Crescent Cloud is chosen: the plan is picked on the right half, then this continues to checkout. -->
+      <div class="cloud-pick" id="cloud-pick" hidden>
+        <p class="small muted" id="cloud-pick-summary" role="status">Choose a plan on the right.</p>
+        <button type="button" class="btn btn-primary" id="cloud-pick-continue" data-action="cloud-continue" disabled>Choose a plan</button>
       </div>
       <div class="notice" id="old-hub" hidden>
         <b>This Mac hosted a Hub before.</b>
@@ -354,6 +369,38 @@
         <button class="btn btn-ghost" id="other-hub-check" data-action="check-other-hub" data-primary>Check now</button>
       </div>
     </section>
+    <section class="step" data-step="15" aria-labelledby="title-15" hidden>
+      <div class="eyebrow">Crescent Cloud</div>
+      <h2 id="title-15" tabindex="-1">Checking Crescent Cloud.</h2>
+      <p class="lede" id="cloud-lede" role="status"></p>
+      <div class="notice cloud-summary" id="cloud-summary">
+        <b id="cloud-summary-name"></b>
+        <p id="cloud-summary-detail"></p>
+      </div>
+      <div class="cloud-wait" id="cloud-wait" aria-hidden="true"><span class="cloud-spinner"></span><span id="cloud-wait-text"></span></div>
+      <p class="small muted" id="cloud-note"></p>
+      <p class="small error" id="cloud-error" role="alert" hidden></p>
+      <div class="foot" id="cloud-foot">
+        <button type="button" class="btn btn-quiet" id="cloud-back" data-action="back"><span aria-hidden="true">←</span> Back</button>
+        <button type="button" class="btn btn-quiet" id="cloud-other" data-action="cloud-other" hidden>Choose another option</button>
+        <button type="button" class="btn btn-ghost" id="cloud-reopen" data-action="cloud-reopen" hidden>Open checkout again</button>
+        <button type="button" class="btn btn-ghost" id="cloud-closed" data-action="cloud-closed" hidden>I closed checkout</button>
+        <button type="button" class="btn btn-primary grow" id="cloud-primary" data-action="cloud-primary" data-primary disabled></button>
+      </div>
+    </section>
+
+    <section class="step" data-step="16" aria-labelledby="title-16" hidden>
+      <div class="eyebrow">Before you go on</div>
+      <h2 id="title-16" tabindex="-1">Make sure sync works.</h2>
+      <p class="lede" id="check-lede"></p>
+      <ul class="checklist" id="checklist"></ul>
+      <p class="small check-warning" id="check-warning" role="status" hidden></p>
+      <div class="foot">
+        <button type="button" class="btn btn-quiet" id="check-back" data-action="back"><span aria-hidden="true">←</span> Back</button>
+        <button type="button" class="btn btn-primary grow" id="check-continue" data-action="check-continue" data-primary>Continue</button>
+      </div>
+    </section>
+
     <section class="step pull" data-step="14" aria-labelledby="title-14" hidden>
       <div class="eyebrow">Your library</div>
       <h2 id="title-14" tabindex="-1">Bringing in your library</h2>
@@ -417,6 +464,18 @@
         </div>
         <figcaption><h3 id="tour-title"></h3><p id="tour-copy"></p></figcaption>
       </figure>
+    </section>
+    <!-- Steps 9 and 15: the Crescent Cloud plans, over the cloud picture. Built by welcome.js from CLOUD_PRICING. -->
+    <section class="cloud-pricing" id="cloud-pricing" aria-labelledby="pricing-title" hidden>
+      <div class="pricing-head">
+        <h3 id="pricing-title">Crescent Cloud plans</h3>
+        <div class="interval" id="pricing-interval" role="radiogroup" aria-label="Billing period">
+          <button type="button" class="cloud-radio" role="radio" aria-checked="true" data-interval="month" tabindex="0">Monthly</button>
+          <button type="button" class="cloud-radio" role="radio" aria-checked="false" data-interval="year" tabindex="-1">Yearly</button>
+        </div>
+      </div>
+      <div class="plans" id="pricing-plans" role="radiogroup" aria-label="Plan"></div>
+      <p class="pricing-fine">Prices in US dollars, before tax. Stripe shows your currency and tax at checkout. Cancel any time.</p>
     </section>
     <!-- Step 1 only: the logo first, then three short highlights of what Crescent does. -->
     <section class="intro" id="intro" aria-label="About Crescent Browser" data-state="logo" hidden>

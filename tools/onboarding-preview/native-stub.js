@@ -1,0 +1,49 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Stands in for the browser side of chrome://crescent-welcome when the page is opened from disk (see preview.mjs).
+// welcome.js sends chrome.send(message, [callbackId, ...args]) and waits for cr.webUIResponse(callbackId, ok, value);
+// this answers from the scenario table below, which a test or the preview script edits through window.__scenario.
+(() => {
+  const scenario = window.__scenario = {
+    // What getState answers. cloudCheckoutAvailable / localNetworkStatusAvailable are the page's two capability flags.
+    server: {
+      completed: false, mode: 'spectrum', theme: 'prism', themeOptions: {}, layout: 'sidebar', standalone: false,
+      socialProviders: [], notifications: {optedIn: false, system: true}, thirdPartyCookiesBlocked: true,
+      privacy: {adsAvailable: true, adsBlocked: false, adsWritable: true, cookiesWritable: true},
+      macSettings: {login: 'disabled', dockAvailable: false},
+      cloudCheckoutAvailable: false, localNetworkStatusAvailable: true,
+    },
+    account: 'choose',                       // accountSetup's state: 'guest' is signed out, 'choose' signed in with no Hub yet
+    entitlement: {state: 'none'},            // cloudEntitlement's reply
+    checkout: {opened: true},                // openCloudCheckout's reply
+    localNetwork: 'denied',                  // localNetworkStatus's state
+    defaultBrowser: {state: 'other', detail: '', offer: true},
+    calls: [],                               // [message, ...args], in order
+  };
+  const handlers = {
+    getState: () => scenario.server,
+    accountSetup: () => ({state: scenario.account, canRelease: false, canReleaseStart: false, accountHasNoHub: true,
+                          hostsHub: false, oldHub: false, reusedHub: false, recoveryKitSaved: false}),
+    cloudEntitlement: () => scenario.entitlement,
+    openCloudCheckout: () => scenario.checkout,
+    localNetworkStatus: () => ({state: scenario.localNetwork}),
+    getDefaultBrowser: () => scenario.defaultBrowser,
+    setDefaultBrowser: () => (scenario.defaultBrowser = {state: 'default', detail: '', offer: false}),
+    setOpenAtLogin: (enabled) => {
+      scenario.server.macSettings.login = enabled ? 'enabled' : 'disabled';
+      return {state: scenario.server, loginResult: 'applied'};
+    },
+    setNotifications: (on) => {
+      scenario.server.notifications.optedIn = !!on;
+      return scenario.server;
+    },
+    openLocalNetworkSettings: () => null,
+    openLoginSettings: () => null,
+  };
+  window.chrome = window.chrome || {};
+  window.chrome.send = (message, args) => {
+    const [id, ...rest] = args;
+    scenario.calls.push([message, ...rest]);
+    const reply = handlers[message] ? handlers[message](...rest) : null;
+    setTimeout(() => window.cr.webUIResponse(id, true, reply === undefined ? null : reply), 0);
+  };
+})();

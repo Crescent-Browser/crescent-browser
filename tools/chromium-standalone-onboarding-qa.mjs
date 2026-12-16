@@ -545,7 +545,8 @@ try {
   await account("qaAccount.state = 'choose'");
   await accountClick('#setup-retry');
   await accountStep(9);
-  assert.ok(await account("document.querySelector('.hub-cloud').matches(':disabled')"));
+  // Crescent Cloud is a real option (selectable, labelled Paid) and the two own-Mac options say they are Free.
+  assert.ok(await account("!document.querySelector('.hub-cloud').matches(':disabled') && document.getElementById('setup-cloud-tag').textContent === 'Paid' && document.getElementById('setup-host-tag').textContent === 'Free'"));
   assert.equal(await account("document.getElementById('hub-local').textContent"), 'Use without multi-device sync');
   assert.ok(await account("document.getElementById('intro').hidden && !document.getElementById('sync-tour').hidden"), 'Step 9 lost its sync mode switch');
   const tourChoice = id => `#sync-tour button[data-slide="${id}"]`;
@@ -583,7 +584,7 @@ try {
     await assertPacketsMoving(`Selected ${id} packets should move automatically`);
     await shot('hub-preview-' + id, interrupted.sessionId);
   }
-  assert.match(await account("document.getElementById('tour-title').textContent"), /Coming soon/);
+  assert.equal(await account("document.getElementById('tour-title').textContent"), 'Crescent Cloud');
   const routeCopy = "document.getElementById('tour-copy').textContent";
   const bothRoutes = /same Wi-Fi or through a personal VPN such as Tailscale/;
   for (const [id, expected] of [['setup-host', 'This Mac · Hub'], ['setup-other', 'Other Mac · Hub'], ['hub-cloud-preview', 'Cloud Hub']]) {
