@@ -22,8 +22,10 @@
 #include "native/core/sync/desktop_transport.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/icon_sync.h"
+#include "native/core/sync/pos.h"
 #include "native/core/sync/test/icon_test_support.h"
 #include "native/core/sync/theme_sync.h"
+#include "native/core/sync/transport.h"
 
 #ifdef CRESCENT_E2E_HOST
 #include CRESCENT_E2E_HOST
@@ -1062,6 +1064,7 @@ void WatchSeesTheJournal() {
   DesktopReplica& r = *mac.replica;
   CHECK_TEST(True(r.SyncPull(), "complete"));
   const size_t posts = mac.posts;
+  CHECK_TEST(!r.PrepareHostedWatch());
   // Nothing new: the long poll answers "no change" and asks for nothing to be applied or sent.
   Json quiet = r.Watch(1);
   CHECK_TEST(True(quiet) && !True(quiet, "changed"));
@@ -1192,6 +1195,245 @@ struct RawListener {
   std::optional<DesktopHubRoute> route;
 };
 
+void HostedVault() {
+  OpenSslCrypto provider;
+  const Crypto crypto(provider.table());
+  const KeyPair signer = crypto.Generate(), other = crypto.Generate();
+  E2eStore founder_disk, client_disk;
+  Hub vault(&crypto);
+  int hosted_requests = 0;
+  bool offline = false;
+  bool wrong_signer = false;
+  // The service's signed refusal of every write (a lapsed plan), or of new members only (a full plan).
+  std::string refuse_writes, refuse_members;
+  std::string prefix;
+  auto transport = [&](const HttpRequest& request) {
+    ++hosted_requests;
+    if (offline) return Down();
+    CHECK_TEST(request.target.starts_with(prefix + "/v2/"));
+    const std::string route = request.target.substr(prefix.size());
+    const std::string device = request.headers.at("Crescent-Device");
+    const std::string signature = request.headers.at("Crescent-Signature");
+    const RequestParts signed_request{request.method, request.target, ToBytes(request.body),
+        std::stoll(request.headers.at("Crescent-Timestamp")), request.headers.at("Crescent-Nonce"), device};
+    const auto member = vault.MemberOf(device);
+    Json body;
+    int status = 200;
+    if (route == "/v2/vault" && !vault.has_vault()) {
+      const Json record = ParseJson(request.body);
+      const auto chain = ApplyRecord(crypto, nullptr, record);
+      CHECK_TEST(VerifyRequest(crypto, chain.members.at(device).public_key, signed_request, signature));
+      body = vault.CreateVault(record, Now());
+    } else if (!member) {
+      return HttpResponse{.status = 401, .headers = {}, .body = "{}"};
+    } else {
+      CHECK_TEST(VerifyRequest(crypto, member->public_key, signed_request, signature));
+      auto unscoped = signed_request;
+      unscoped.path = route;
+      CHECK_TEST(!VerifyRequest(crypto, member->public_key, unscoped, signature));
+      if (!member->active) {
+        body = Object({{"ok", false}, {"error", "DEVICE_REVOKED"}});
+      } else if (route.starts_with("/v2/ops?after=")) {
+        body = vault.Pull(device, std::stoll(route.substr(14)), 100, Now());
+      } else if (!refuse_writes.empty() && request.method != "GET" && route != "/v2/ack") {
+        body = Object({{"ok", false}, {"error", refuse_writes}});
+      } else if (route == "/v2/members" && !refuse_members.empty()) {
+        body = Object({{"ok", false}, {"error", refuse_members}});
+      } else if (route == "/v2/members") {
+        body = vault.AppendMember(ParseJson(request.body), Now());
+      } else if (route == "/v2/ops") {
+        body = vault.Append(ParseJson(request.body), Now());
+      } else if (route == "/v2/ack") {
+        body = vault.Ack(device, *ParseJson(request.body).Get("seq"), Now());
+      } else if (route == "/v2/bootstrap") {
+        body = vault.Bootstrap(device, Now());
+      } else {
+        CHECK_TEST(false);
+      }
+    }
+    if (!True(body)) {
+      const ErrorInfo* error = LookupError(Str(body, "error"));
+      status = error ? error->status : 400;
+    }
+    body.Erase("ok");
+    const std::string payload = CanonicalJson(body);
+    return HttpResponse{.status = status, .headers = {{"Crescent-Hub-Signature",
+        SignResponse(crypto, wrong_signer ? other.handle : signer.handle, {signature, status, ToBytes(payload)})}}, .body = payload};
+  };
+  auto config = [&](E2eStore& disk) {
+    return DesktopReplica::Config{.crypto = provider.table(), .store = disk.table(),
+        .transport = {}, .now = Now, .hosted_transport = transport, .hosted_realm = "production"};
+  };
+  auto founder = std::make_unique<DesktopReplica>(config(founder_disk));
+  CHECK_TEST(True(founder->Open()));
+  const Json identity = founder->Hosted("prepare", Object({{"founder", true}}));
+  CHECK_TEST(True(identity) && True(identity, "founder"));
+  const std::string vault_id = Str(identity, "vault");
+  CHECK_TEST(Id22Ok(vault_id));
+  prefix = "/v2/vaults/" + vault_id;
+  const Json proof = founder->Hosted("proof", Object({{"account", "signed-account"}, {"installation", "desktop-id"}}));
+  const std::string label = "crescent/v2/hosted-claim";
+  const std::string claim = CanonicalJson(Object({{"account", "signed-account"}, {"installation", "desktop-id"}, {"vault", vault_id}}));
+  CHECK_TEST(True(proof) && crypto.Verify(DecodeBase64(Str(identity, "publicKey")),
+      ToBytes(label + '\0' + claim), DecodeBase64(Str(proof, "proof"))));
+  const Json grant = Object({{"vault", vault_id}, {"hubPublicKey", Base64(signer.public_key)}});
+  CHECK_TEST(True(founder->Hosted("bind", grant)));
+  CHECK_TEST(!True(founder->Hosted("bind", Object({{"vault", vault_id}, {"hubPublicKey", Base64(other.public_key)}}))));
+  const Json profile = Object({{"local", "Default"}, {"profile", "profile1"}, {"name", "Default"}});
+  const Json pending = founder->Hosted("setup", profile);
+  if (!True(pending)) std::fprintf(stderr, "Hosted setup: %s\n", CanonicalJson(pending).c_str());
+  CHECK_TEST(True(pending) && pending.Get("kit")->is_object());
+  CHECK_TEST(vault.records().size() == 2);
+  founder = std::make_unique<DesktopReplica>(config(founder_disk));
+  CHECK_TEST(True(founder->Open()));
+  CHECK_TEST(Str(*founder->Hosted("setup", profile).Get("kit"), "code") == Str(*pending.Get("kit"), "code"));
+  const Json confirmed = founder->Hosted("confirmKit", profile);
+  if (!True(confirmed)) std::fprintf(stderr, "Hosted confirm: %s\n", CanonicalJson(confirmed).c_str());
+  CHECK_TEST(True(confirmed));
+  CHECK_TEST(founder->LinkedProfiles().size() == 1);
+  CHECK_TEST(Str(founder->HubMacRecord(), "profile") == "profile1");
+
+  DesktopReplica joining(config(client_disk));
+  CHECK_TEST(True(joining.Open()));
+  const Json joining_identity = joining.Hosted("prepare", Json::MakeObject());
+  CHECK_TEST(True(joining_identity) && !True(joining_identity, "founder"));
+  CHECK_TEST(True(joining.Hosted("bind", grant)));
+  CHECK_TEST(!joining.PrepareHostedWatch());
+  const auto approval = founder->Hosted("approve", joining_identity);
+  CHECK_TEST(True(approval));
+  wrong_signer = true;
+  CHECK_TEST(!True(joining.Hosted("accept", approval)));
+  CHECK_TEST(Str(joining.Status(), "phase") == "idle");
+  wrong_signer = false;
+  Json expired = approval;
+  expired.Set("expiresAt", Now() - 1);
+  CHECK_TEST(!True(joining.Hosted("accept", expired)));
+  CHECK_TEST(Str(joining.Status(), "phase") == "idle");
+  CHECK_TEST(True(joining.Hosted("accept", approval), "complete"));
+  CHECK_TEST(joining.Profiles().Get("profiles")->items().size() == 1);
+  CHECK_TEST(True(joining.LinkProfile("Default", "profile1")));
+
+  const int before_watch = hosted_requests;
+  const int64_t before_watch_cursor = Int(joining.Status(), "cursor");
+  const auto watch = joining.PrepareHostedWatch();
+  const auto reconnect = joining.PrepareHostedWatch();
+  CHECK_TEST(watch && reconnect && hosted_requests == before_watch);
+  CHECK_TEST(watch->request.method == "GET" && watch->request.target == prefix + "/v2/watch" &&
+             watch->request.body.empty() && Int(joining.Status(), "cursor") == before_watch_cursor);
+  const std::string device = watch->request.headers.at("Crescent-Device");
+  const auto& proof_headers = watch->request.headers;
+  const std::string proof_signature = proof_headers.at("Crescent-Signature");
+  const RequestParts signed_watch{watch->request.method, watch->request.target, {},
+      std::stoll(proof_headers.at("Crescent-Timestamp")), proof_headers.at("Crescent-Nonce"), device};
+  CHECK_TEST(VerifyRequest(crypto, vault.MemberOf(device)->public_key, signed_watch, proof_signature));
+  CHECK_TEST(reconnect->request.headers.at("Crescent-Nonce") != signed_watch.nonce);
+  const std::string upgrade = SignResponse(crypto, signer.handle, {proof_signature, 101, {}});
+  CHECK_TEST(watch->VerifyUpgrade(crypto, 101, upgrade));
+  CHECK_TEST(!watch->VerifyUpgrade(crypto, 200, upgrade));
+  CHECK_TEST(!watch->VerifyUpgrade(crypto, 101, ""));
+  CHECK_TEST(!reconnect->VerifyUpgrade(crypto, 101, upgrade));
+  CHECK_TEST(!watch->VerifyUpgrade(crypto, 101,
+      SignResponse(crypto, other.handle, {proof_signature, 101, {}})));
+
+  auto command = Object({{"id", "offline-edit"}, {"actor", Object({{"type", "user"}})}});
+  Json ops = Json::MakeArray();
+  ops.Push(Object({{"op", "node.create"}, {"id", "cloudpin"}, {"type", "pin"}, {"parent", "fav:profile1"},
+      {"pos", PosBetween(nullptr, nullptr, "cloud")}, {"content", Page("Offline edit")}}));
+  command.Set("ops", std::move(ops));
+  offline = true;
+  CHECK_TEST(True(ParseJson(joining.CallText("command", CanonicalJson(Object({{"command", command}}))))));
+  CHECK_TEST(!True(joining.Sync()));
+  CHECK_TEST(Int(joining.Status(), "pending") == 1);
+  offline = false;
+  wrong_signer = true;
+  CHECK_TEST(!True(joining.Sync()));
+  CHECK_TEST(Int(joining.Status(), "pending") == 1);
+  wrong_signer = false;
+  CHECK_TEST(True(joining.Sync(), "complete"));
+  CHECK_TEST(Int(joining.Status(), "pending") == 0);
+  CHECK_TEST(True(founder->SyncPull(), "complete"));
+  CHECK_TEST(Str(founder->Status(), "vault") == vault_id);
+  // A lapsed plan stops the outbox and keeps what was not sent.
+  const Json unpaid = Object({{"id", "lapsed-edit"}, {"actor", Object({{"type", "user"}})},
+      {"ops", Ops({Create("lapsed-pin", "pin", "fav:profile1", "g", "content", Page("While lapsed"))})}});
+  CHECK_TEST(True(ParseJson(joining.CallText("command", CanonicalJson(Object({{"command", unpaid}}))))));
+  refuse_writes = "ENTITLEMENT_INACTIVE";
+  const Json held = joining.Sync();
+  CHECK_TEST(True(held) && !True(held, "complete") && Str(*held.Get("stopped"), "error") == "ENTITLEMENT_INACTIVE");
+  CHECK_TEST(Int(joining.Status(), "pending") == 1);
+  refuse_writes.clear();
+  CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0);
+  // State made for one service never opens for the other.
+  {
+    auto elsewhere = config(client_disk);
+    elsewhere.hosted_realm = "development";
+    DesktopReplica wrong(std::move(elsewhere));
+    CHECK_TEST(Str(wrong.Open(), "error") == "RELATIONSHIP_MISMATCH");
+  }
+  const Json extra_profile = Object({{"local", "Profile 2"}, {"profile", "profile2"}, {"name", "Extra Profile"}});
+  offline = true;
+  CHECK_TEST(True(joining.Hosted("addProfile", extra_profile), "queued"));
+  CHECK_TEST(joining.LinkedProfiles().size() == 1);
+  offline = false;
+  CHECK_TEST(True(joining.Hosted("addProfile", extra_profile)));
+  CHECK_TEST(joining.LinkedProfiles().size() == 2);
+  CHECK_TEST(!True(joining.Hosted("addProfile", Object({{"local", "Profile 3"}, {"profile", "profile2"}, {"name", "Other"}}))));
+  auto extra_command = Object({{"id", "extra-profile-space"}, {"actor", Object({{"type", "user"}})}});
+  Json space = Json::MakeArray();
+  space.Push(Create("space2", "space", "profile2", "a", "meta", Meta("Work")));
+  space.Push(Create("pin2", "pin", "space2", "a", "content", Page("Extra Profile pin")));
+  extra_command.Set("ops", std::move(space));
+  CHECK_TEST(True(ParseJson(joining.CallText("command", CanonicalJson(Object({{"command", extra_command}}))))));
+  CHECK_TEST(True(joining.Sync(), "complete"));
+  CHECK_TEST(True(founder->SyncPull(), "complete"));
+  CHECK_TEST(founder->Profiles().Get("profiles")->items().size() == 2);
+  const auto nodes = ParseJson(founder->CallText("tree", "{}"));
+  const Json* extra_pin = Find(*nodes.Get("state")->Get("nodes"), "pin2");
+  CHECK_TEST(extra_pin && Str(*extra_pin, "parent") == "space2");
+
+  // A refused approval says why and is given up, so the next computer is not BUSY behind it.
+  {
+    E2eStore third_disk, fourth_disk;
+    DesktopReplica third(config(third_disk)), fourth(config(fourth_disk));
+    CHECK_TEST(True(third.Open()) && True(fourth.Open()));
+    const Json third_identity = third.Hosted("prepare", Json::MakeObject());
+    const Json fourth_identity = fourth.Hosted("prepare", Json::MakeObject());
+    refuse_members = "DEVICE_LIMIT";
+    CHECK_TEST(Str(founder->Hosted("approve", third_identity), "error") == "DEVICE_LIMIT");
+    refuse_members = "ENTITLEMENT_INACTIVE";
+    CHECK_TEST(Str(founder->Hosted("approve", fourth_identity), "error") == "ENTITLEMENT_INACTIVE");
+    refuse_members.clear();
+    CHECK_TEST(True(founder->Hosted("approve", fourth_identity)));
+  }
+
+  // A still-unexpired approval loses its authority when the live chain revokes
+  // that device before it gets to install the approval.
+  E2eStore revoked_disk;
+  DesktopReplica revoked(config(revoked_disk));
+  CHECK_TEST(True(revoked.Open()));
+  const Json revoked_identity = revoked.Hosted("prepare", Json::MakeObject());
+  CHECK_TEST(True(revoked.Hosted("bind", grant)));
+  const Json stale = founder->Hosted("approve", revoked_identity);
+  CHECK_TEST(True(stale));
+  const auto chain = VerifyChain(crypto, vault.records());
+  const std::string revoked_id = Str(revoked_identity, "device");
+  std::vector<RevokeTarget> remaining;
+  for (const auto& [id, member] : chain.members) {
+    if (id != revoked_id && member.active) remaining.push_back({id, member.public_key});
+  }
+  Store founder_store(founder_disk.table());
+  const Json founder_state = *founder_store.GetJson(DesktopReplica::kSealedSpace, "relationship");
+  const KeyPair founder_key = crypto.ImportScalar(DecodeBase64(Str(founder_state, "scalar")));
+  const Json revoke = RevokeRecord(crypto, vault_id, vault.records().back(),
+      chain.index + 1, chain.epoch + 1, founder_key, revoked_id, remaining, crypto.Random(32));
+  crypto.Release(founder_key.handle);
+  CHECK_TEST(True(vault.AppendMember(revoke, Now())));
+  CHECK_TEST(!True(revoked.Hosted("accept", stale)));
+  CHECK_TEST(Str(revoked.Status(), "phase") == "idle");
+  crypto.Release(signer.handle);
+  crypto.Release(other.handle);
+}
+
 void TransportStops() {
   CHECK_TEST(!DesktopHubRoute::Parse("127.0.0.1", 1));
   CHECK_TEST(!DesktopHubRoute::Parse("010.0.0.1", 1));
@@ -1302,7 +1544,12 @@ void TransportRejectsBadFraming() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--hosted-only") {
+    HostedVault();
+    std::printf("%d checks, 0 failures\n", checks.load());
+    return 0;
+  }
   JoinAndDeliver();
   CancelUnapprovedPairing();
   LinkedProfiles();
@@ -1312,6 +1559,7 @@ int main() {
   QaOutboxStaysRefused();
   LegacyBindingIsOneLink();
   UnlinkAndRelink();
+  HostedVault();
   TransportStops();
   TransportBindsToTheInterface();
   LocateIsBudgeted();

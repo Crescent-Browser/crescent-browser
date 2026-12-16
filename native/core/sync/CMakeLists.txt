@@ -137,6 +137,7 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_desktop_replica_test PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_desktop_replica_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_desktop_replica COMMAND crescent_desktop_replica_test)
+    add_test(NAME crescent_hosted_desktop COMMAND crescent_desktop_replica_test --hosted-only)
 
     # Two desktops and a phone around one Hub (docs/design/mac-to-mac-sync.md): random edits, faults, and the three settle on one tree.
     add_executable(crescent_sync_two_desktop_test test/two_desktop_test.cc)

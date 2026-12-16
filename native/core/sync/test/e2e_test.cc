@@ -427,6 +427,53 @@ void ClockAndCompleteness() {
   Expect(phone.client->Sync(), "the next sync, with nothing new to pull");
   Check(acks >= 1, "asks again");
   phone.drop = nullptr; phone.seen = nullptr;
+  for (const char* id : {"a-page", "b-page", "c-page"}) {
+    Expect(d.Command(Cmd(Arr({Create(id, "pin", "home", "i", "content", Content("https://example.invalid", id))}), id)), "queue a page");
+  }
+  enum class JournalReply { current, older_head, older_bootstrap };
+  JournalReply reply = JournalReply::current;
+  int pages = 0, writes = 0;
+  HubClient short_pages(&phone.crypto, phone.core.get(), [&](const HttpRequest& req) {
+    if (req.method != "GET") ++writes;
+    HttpResponse response = HttpCall("127.0.0.1", d.port, req);
+    const bool pull = req.target.find("/v2/ops?") == 0;
+    if (response.status != 200 || (!pull && req.target != "/v2/bootstrap")) return response;
+    Json page = ParseJson(response.body);
+    if (reply == JournalReply::older_bootstrap && pull) {
+      response.status = 410;
+      page = Json::MakeObject();
+      page.Set("error", "STALE_CURSOR");
+    } else if (reply == JournalReply::older_bootstrap) {
+      page.Set("head", phone.core->cursor() - 1);
+    } else if (reply == JournalReply::older_head) {
+      page.Set("entries", Json::MakeArray());
+      page.Set("head", phone.core->cursor() - 1);
+    } else if (!page.Get("entries")->items().empty()) {
+      ++pages;
+      page.Set("entries", Arr({page.Get("entries")->items().front()}));
+    }
+    response.body = CanonicalJson(page);
+    response.headers["crescent-hub-signature"] = SignResponse(d.crypto, d.core->key_handle(),
+        {req.headers.at("Crescent-Signature"), response.status, ToBytes(response.body)});
+    return response;
+  }, Now);
+  Expect(short_pages.Sync(false), "three short pages caught up");
+  Check(pages == 3 && writes == 1, "one cumulative acknowledgment covers three pages");
+  reply = JournalReply::older_head;
+  const auto confirmed = phone.core->cursor();
+  Expect(phone.core->Command(Cmd(Arr({Move("a-page", "home", "z")}), "pending-move")), "queue an offline reorder");
+  const Json behind = short_pages.Sync();
+  Check(!Ok(behind) && S(behind, "error") == "HUB_MISMATCH" && phone.core->cursor() == confirmed && writes == 1,
+        "an older signed journal leaves the local queue intact and receives no writes");
+  const Json watch = short_pages.Watch(1);
+  Check(!Ok(watch) && S(watch, "error") == "HUB_MISMATCH", "watch detects the older journal too");
+  reply = JournalReply::older_bootstrap;
+  const Json bootstrap = short_pages.Sync();
+  Check(!Ok(bootstrap) && S(bootstrap, "error") == "HUB_MISMATCH" && phone.core->cursor() == confirmed && writes == 1,
+        "a stale-cursor response cannot reset a joined device to an older signed bootstrap");
+  reply = JournalReply::current;
+  Expect(short_pages.Sync(), "pending reorder delivered when the journal is current again");
+  Check(d.Hash() == phone.Hash(), "same workspace after resuming");
 }
 
 void MembershipWorkIsKept() {
