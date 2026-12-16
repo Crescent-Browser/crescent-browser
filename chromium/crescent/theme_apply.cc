@@ -2,6 +2,7 @@
 // Applies a Profile's Crescent theme to Chromium: light/dark scheme and the
 // seed colour that identifies the theme to AddCrescentColorMixer.
 #include "crescent/hooks_browser.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/page_bar.h"
 #include "crescent/page_frame.h"
 #include "crescent/preview_look_policy.h"
@@ -246,6 +247,7 @@ void ApplyShownLook(Profile* profile) {
 }  // namespace
 
 void ApplyCrescentTheme(Profile* profile, BrowserWindowInterface* shown) {
+  TRACE_EVENT0("views", "Crescent.ApplyCrescentTheme");
   if (!profile) return;
   // From the first window on, edited themes repaint what uses them.
   static base::NoDestructor<base::CallbackListSubscription> themes_changed(SubscribeUserThemes(base::BindRepeating(&RepaintChangedThemes)));

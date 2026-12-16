@@ -286,7 +286,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -822,7 +822,7 @@ index eaab09bd42..5d578d9437 100644
        }
        break;
      }
-@@ -3655,6 +3758,14 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3655,6 +3758,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
    }
  }
  
@@ -830,14 +830,15 @@ index eaab09bd42..5d578d9437 100644
 +                                 TabChangeType change_type) {
 +  if (change_type != TabChangeType::kLoadingOnly ||
 +      !tab->GetContents()->IsLoading()) {
-+    crescent::RefreshFoldersPanel(browser_.get());
++    // Crescent: the tab's row takes the change in place (a title, an address, an icon); the folders are not made again.
++    crescent::RefreshFolderRow(browser_.get(), tab);
 +  }
 +}
 +
  void BrowserView::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
    if (auto* container = multi_contents_view_->GetContentsContainerViewFor(
            tab->GetContents())) {
-@@ -3741,7 +3852,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
+@@ -3741,7 +3853,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
  bool BrowserView::GetAcceleratorForCommandId(
      int command_id,
      ui::Accelerator* accelerator) const {
@@ -855,7 +856,7 @@ index eaab09bd42..5d578d9437 100644
    return toolbar_->GetAcceleratorForCommandId(command_id, accelerator);
  }
  
-@@ -3785,6 +3905,9 @@ std::u16string BrowserView::GetWindowTitle() const {
+@@ -3785,6 +3906,9 @@ std::u16string BrowserView::GetWindowTitle() const {
    std::u16string title =
        WindowMetadataController::From(browser_.get())
            ->GetWindowTitleForCurrentTab(true /* include_app_name */);
@@ -865,7 +866,7 @@ index eaab09bd42..5d578d9437 100644
  #if BUILDFLAG(IS_MAC)
    bool any_tab_playing_audio = false;
    bool any_tab_playing_muted_audio = false;
-@@ -3832,8 +3955,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
+@@ -3832,8 +3956,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
    }
  
    // Add the name of the browser, unless this is an app window.
@@ -878,7 +879,7 @@ index eaab09bd42..5d578d9437 100644
      int message_id;
      switch (channel) {
        case version_info::Channel::CANARY:
-@@ -4316,6 +4441,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4316,6 +4442,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -888,7 +889,7 @@ index eaab09bd42..5d578d9437 100644
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4465,6 +4593,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+@@ -4465,6 +4594,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
    }
@@ -899,7 +900,7 @@ index eaab09bd42..5d578d9437 100644
    const int first_split_tab_index =
        browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
    const int relative_active_position = active_index - first_split_tab_index;
-@@ -4511,18 +4643,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
+@@ -4511,18 +4644,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
    // However, there are cases where inactive tab can be activated without a
    // focus change e.g. using tab shortcuts and in these cases update focus.
    if (GetWidget()->IsActive() &&
@@ -922,7 +923,7 @@ index eaab09bd42..5d578d9437 100644
  }
  
  void BrowserView::UpdateTabModalDialogHost() {
-@@ -4570,11 +4703,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+@@ -4570,11 +4704,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
  std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
    std::vector<ContentsWebView*> contents_views;
    contents_views.push_back(multi_contents_view_->GetActiveContentsView());
@@ -942,7 +943,7 @@ index eaab09bd42..5d578d9437 100644
    return contents_views;
  }
  
-@@ -4907,6 +5043,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4907,6 +5044,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
      }
    }
  
@@ -992,7 +993,7 @@ index eaab09bd42..5d578d9437 100644
    // For apps with window-controls-overlay or unframed display mode, see if
    // we're in an app defined draggable region so we can return `HTCAPTION`.
    web_app::AppBrowserController* controller =
-@@ -5028,6 +5207,9 @@ void BrowserView::Layout(PassKey) {
+@@ -5028,6 +5208,9 @@ void BrowserView::Layout(PassKey) {
  
    LayoutSuperclass<views::View>(this);
  
@@ -1002,7 +1003,7 @@ index eaab09bd42..5d578d9437 100644
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
    GetFrameView()->UpdateMinimumSize();
-@@ -5417,6 +5599,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5417,6 +5600,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
    if (!FindCommandIdForAccelerator(accelerator, &command_id)) {
      return false;
    }
@@ -1015,7 +1016,7 @@ index eaab09bd42..5d578d9437 100644
  
    UpdateAcceleratorMetrics(accelerator, command_id);
  
-@@ -5868,7 +6056,12 @@ void BrowserView::LoadAccelerators() {
+@@ -5868,7 +6057,12 @@ void BrowserView::LoadAccelerators() {
  #endif
  
      ui::Accelerator accelerator(entry.keycode, entry.modifiers);
@@ -1028,7 +1029,7 @@ index eaab09bd42..5d578d9437 100644
  
      // Also register with the focus manager.
      focus_manager->RegisterAccelerator(
-@@ -6154,11 +6347,14 @@ bool BrowserView::FindCommandIdForAccelerator(
+@@ -6154,11 +6348,14 @@ bool BrowserView::FindCommandIdForAccelerator(
      const ui::Accelerator& accelerator,
      int* command_id) const {
    auto iter = accelerator_table_.find(accelerator);
@@ -1048,7 +1049,7 @@ index eaab09bd42..5d578d9437 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6570,635 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6571,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1098,6 +1099,13 @@ index eaab09bd42..5d578d9437 100644
 +  raw_ptr<RootTabCollectionNode> root = nullptr;
 +  // The Spaces' empty states (crescent::IsSpaceFiller) the last pass hid.
 +  std::vector<base::WeakPtr<tabs::TabInterface>> fillers;
++  // RefreshSpaces settles which Space the window shows at once and posts one flush for the rest (the walk over the tabs
++  // and the views that follow): `flush_posted` while it waits, `structure_dirty` while something it must do is owed.
++  bool flush_posted = false;
++  bool structure_dirty = false;
++  // A flush that had to wait for a session restore asks again after a moment; kept apart from `flush_posted` so that a refresh that follows
++  // the restore can still post one at once.
++  bool flush_delayed = false;
 +};
 +DEFINE_UI_CLASS_PROPERTY_TYPE(CrescentWindowSpaces*)
 +namespace crescent {
@@ -1126,9 +1134,30 @@ index eaab09bd42..5d578d9437 100644
 +    view->SetProperty(kWindowSpaces, std::make_unique<CrescentWindowSpaces>());
 +  return view->GetProperty(kWindowSpaces);
 +}
++// What one pass over the tabs needs, resolved once: whether Spaces apply, the Space shown, and the Space each tab's tag
++// names (resolved against the registry once per distinct tag, not once per tab).
++struct SpacePass {
++  bool use_spaces = false;
++  std::string active;
++  raw_ptr<const base::DictValue> registry = nullptr;
++  std::map<std::string, std::string> resolved;
++  bool changed = false;  // A view was shown or hidden.
++  const std::string& Resolve(const std::string& tag) {
++    auto it = resolved.find(tag);
++    if (it == resolved.end()) it = resolved.emplace(tag, ResolveSpaceID(*registry, tag)).first;
++    return it->second;
++  }
++};
++// IsTabInActiveSpace for a tab of the pass: a Favorite is in every Space.
++bool InShownSpace(SpacePass& pass, const tabs::TabInterface* tab) {
++  auto* contents = const_cast<tabs::TabInterface*>(tab)->GetContents();
++  if (IsFavorite(contents)) return true;
++  return !pass.use_spaces || pass.Resolve(TabSpace(contents)) == pass.active;
++}
 +bool FilterSpaceNode(BrowserWindowInterface* browser, TabCollectionNode* node,
 +                     const std::set<std::string>& folder_ids,
 +                     const std::set<std::string>& imported_ids,
++                     SpacePass& pass,
 +                     bool parent_collapsed = false) {
 +  bool children_collapsed = false;
 +  if (node->type() == TabCollectionNode::Type::GROUP)
@@ -1144,13 +1173,13 @@ index eaab09bd42..5d578d9437 100644
 +    const bool folder_pin = tab->IsPinned() && folder_ids.contains(TabFolder(tab->GetContents()));
 +    // Favorites sit in the grid at the top of every Space.
 +    visible = (tab->IsPinned() && IsFavorite(tab->GetContents())) ||
-+        (IsTabInActiveSpace(browser, tab) && !folder_pin && !filler &&
++        (InShownSpace(pass, tab) && !folder_pin && !filler &&
 +         !(tab->IsPinned() && imported_ids.contains(TabArchiveIdentity(tab->GetContents()))) &&
 +         // A snoozed pin is in the Snoozed section until it wakes.
 +         !(tab->IsPinned() && SnoozeUntil(const_cast<tabs::TabInterface*>(tab)->GetContents()) > NowMs()));
 +  } else {
 +    for (const auto& child : node->children())
-+      visible = FilterSpaceNode(browser, child.get(), folder_ids, imported_ids, children_collapsed) || visible;
++      visible = FilterSpaceNode(browser, child.get(), folder_ids, imported_ids, pass, children_collapsed) || visible;
 +  }
 +  // Keep the structural scroll regions alive even when a Space has no pins.
 +  const bool hidden = !visible && (node->type() == TabCollectionNode::Type::TAB ||
@@ -1159,8 +1188,10 @@ index eaab09bd42..5d578d9437 100644
 +    view->SetProperty(kSpaceHidden, hidden);
 +    view->SetVisible(!hidden && !parent_collapsed);
 +    view->InvalidateLayout();
++    pass.changed = true;
 +  } else if (view && hidden && view->GetVisible()) {
 +    view->SetVisible(false);
++    pass.changed = true;
 +  }
 +  return visible;
 +}
@@ -1341,11 +1372,10 @@ index eaab09bd42..5d578d9437 100644
 +  // A page opening in a Space's empty state gets its row (and a new one loses it).
 +  if (hidden != IsSpaceFiller(tab)) RefreshSpaces(browser);
 +}
-+void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active) {
-+  if (g_space_refresh_pauses > 0) return;
-+  EnsureSettingsServices(browser);
-+  auto* state = WindowSpaces(browser);
-+  if (!state) return;
++namespace {
++// Whether the window shows another Space now, once the tabs' Space tags and the Space the strip is on are settled. What a caller
++// reads straight after RefreshSpaces (ActiveSpace, SpaceForTab) is right when it returns; the views follow in FlushSpaces.
++bool SettleSpaces(BrowserWindowInterface* browser, CrescentWindowSpaces* state, bool follow_active) {
 +  auto* model = browser->GetTabStripModel();
 +  const std::string previous_space = state->active;
 +  if (CanUseSpaces(browser)) {
@@ -1361,18 +1391,86 @@ index eaab09bd42..5d578d9437 100644
 +      state->last_active[state->active] = active->GetWeakPtr();
 +  }
 +  // Afterglow follows the shown Space's colours (imported Arc Spaces).
-+  if (!previous_space.empty() && previous_space != state->active)
-+    ApplyCrescentTheme(browser->GetProfile(), browser);
++  const bool shown_changed = !previous_space.empty() && previous_space != state->active;
++  if (shown_changed) ApplyCrescentTheme(browser->GetProfile(), browser);
++  return shown_changed;
++}
++void FlushSpaces(base::WeakPtr<BrowserWindowInterface> window);
++void FlushSpacesAgain(base::WeakPtr<BrowserWindowInterface> window);
++void PostSpaceFlush(BrowserWindowInterface* browser, CrescentWindowSpaces* state) {
++  if (state->flush_posted) return;
++  state->flush_posted = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&FlushSpaces, browser->GetWeakPtr()));
++}
++}  // namespace
++void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active) { TRACE_EVENT0("views", "Crescent.RefreshSpaces");
++  if (g_space_refresh_pauses > 0) return;
++  EnsureSettingsServices(browser);
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  // (Asking listens for the end of a session restore from the first refresh on: SpaceRefreshWaitsForRestore.)
++  SpaceRefreshWaitsForRestore(browser);
++  SettleSpaces(browser, state, follow_active);
++  // The walk over every tab and the views that follow it run once however many times this is asked in a task (the strip tells
++  // of every tab, and a click can ask more than once), and once when a session being restored is done.
++  state->structure_dirty = true;
++  PostSpaceFlush(browser, state);
++}
++void RefreshSpacesAfterSelection(BrowserWindowInterface* browser) { TRACE_EVENT0("views", "Crescent.RefreshSpaces.Selection");
++  if (g_space_refresh_pauses > 0) return;
++  EnsureSettingsServices(browser);
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  // Which tab is selected or in front moves no tab: only a window that now shows another Space is walked again.
++  if (!SettleSpaces(browser, state, /*follow_active=*/true)) {
++    // The blank a Space keeps while it is its only tab closes once another tab of the Space is in front (it is left behind then).
++    if (!state->fillers.empty()) CloseLeftFillers(browser);
++    return;
++  }
++  state->structure_dirty = true;
++  PostSpaceFlush(browser, state);
++}
++namespace {
++void FlushSpacesAgain(base::WeakPtr<BrowserWindowInterface> window) {
++  if (!window) return;
++  if (auto* state = WindowSpaces(window.get())) state->flush_delayed = false;
++  FlushSpaces(std::move(window));
++}
++void FlushSpaces(base::WeakPtr<BrowserWindowInterface> window) {
++  if (!window) return;
++  auto* browser = window.get();
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  state->flush_posted = false;
++  if (!state->structure_dirty) return;
++  if (SpaceRefreshWaitsForRestore(browser)) {
++    // While a session is restored: asked again shortly, in case the restore ended in the task that made the tabs (after a crash), whose
++    // announcement came before this was asked.
++    if (!std::exchange(state->flush_delayed, true))
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE, base::BindOnce(&FlushSpacesAgain, std::move(window)), base::Milliseconds(300));
++    return;
++  }
++  state->structure_dirty = false;
++  TRACE_EVENT0("views", "Crescent.RefreshSpaces.Flush");
++  auto* model = browser->GetTabStripModel();
 +  // The window may not be tracked on its first construction callback. Retry
 +  // on later model notifications; a session rebuild also captures this key.
 +  if (CanUseSpaces(browser) && model->GetActiveTab() && !model->closing_all()) {
 +    if (auto* service = SessionServiceFactory::GetForProfileIfExisting(browser->GetProfile()))
-+      service->AddWindowExtraData(browser->GetSessionID(), kSelectedSpaceKey, ActiveSpace(browser));
++      { TRACE_EVENT0("views", "Crescent.SessionSelectedSpace"); service->AddWindowExtraData(browser->GetSessionID(), kSelectedSpaceKey, ActiveSpace(browser)); }
 +  }
 +  state->fillers.clear();
++  SpacePass pass;
 +  if (state->root) {
++    pass.use_spaces = CanUseSpaces(browser);
++    if (pass.use_spaces) {
++      pass.registry = &browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
++      pass.active = ActiveSpace(browser);
++    }
 +    const auto folder_ids = PresentedFolderIDs(browser);
-+    FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser));
++    { TRACE_EVENT0("views", "Crescent.FilterSpaceNode"); FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser), pass); }
 +  } else if (LastTabWindowFor(browser) == LastTabWindow::kNormal) {
 +    // With tabs on top there is no sidebar tree to collect the last-tab blank.
 +    for (auto* tab : *model) {
@@ -1395,9 +1493,12 @@ index eaab09bd42..5d578d9437 100644
 +      button->GetViewAccessibility().SetName(name);
 +      button->SetTooltipText(name);
 +    }
-+    view->InvalidateLayout();
++    // Only a tab view shown or hidden changes what the window lays out.
++    if (pass.changed) view->InvalidateLayout();
 +  }
 +}
++}  // namespace
++
 +void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
 +  if (!tab || !tab->GetBrowserWindowInterface() || !CanMoveTabToSpace(tab)) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
@@ -5785,11 +5886,16 @@ index 720fe92..8750097 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +302,13 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +302,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);
-+  crescent::RefreshSpaces(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  // Crescent: a change that only moves the selection or the tab in front does not walk the sidebar again.
++  if (change.type() == TabStripModelChange::kSelectionOnly) {
++    crescent::RefreshSpacesAfterSelection(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  } else {
++    crescent::RefreshSpaces(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  }
 +}
 +
 +void RootTabCollectionNode::OnTabChangedAt(tabs::TabInterface* tab,

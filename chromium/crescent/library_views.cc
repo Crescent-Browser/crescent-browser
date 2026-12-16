@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/download_count.h"
 #include "crescent/download_indicator.h"
@@ -1008,6 +1009,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
     Rebuild();
   }
   void Rebuild() {
+  TRACE_EVENT0("views", "Crescent.Library.DownloadsRebuild");
     queued_ = false;
     // Don't destroy a row while its native context menu is open.
     if (download_menu_depth || views::MenuController::GetActiveInstance()) { Schedule(); return; }
@@ -2146,6 +2148,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  }
  // A Space's look changed (previewed, saved, or its Profile's theme): the cards painted with another look take the new one.
  void LooksMayHaveChanged() {
+  TRACE_EVENT0("views", "Crescent.Library.LooksMayHaveChanged");
   auto* manager=g_browser_process->profile_manager();
   if(!manager) return;
   for(const auto& slot:cards_) {
@@ -2161,7 +2164,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  void TrackScroll(const std::string& key,views::ScrollView* scroll) { scrolls_.emplace_back(key,scroll); }
  // The row as the Space bar shows it now (what a card's move is saved against), and each card with its place in it and its drag handle.
  void SetRow(std::vector<SpaceRowEntry> row) { row_=std::move(row); }
- void AddCard(SpaceCard* card,SpaceRowEntry entry,views::Button* handle,Window window) { cards_.push_back({card,std::move(entry),handle,std::move(window)}); }
+ void AddCard(SpaceCard* card,SpaceRowEntry entry,views::Button* handle,Window window,std::string signature,std::string key) { cards_.push_back({card,std::move(entry),handle,std::move(window),std::move(signature),std::move(key)}); }
  // Once every card is in: the handles that can move a card are enabled (a lone card has nowhere to go; see space_card_footer_policy.h).
  void EnableHandles() {
   for(const auto& slot:cards_) slot.handle->SetEnabled(CanMove(slot));
@@ -2176,6 +2179,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // Another part of the browser (a sync, a pref, a Profile) wants the page built again: not while a card is held (a drag would lose its handle), but
  // once the press is over (Queue). RebuildLibrarySpaces is the one that rebuilds.
  void RequestRefresh() { Queue(); }
+ // The cards whose Space changed made again, the others left as they are; false when the page has to be built again (RebuildLibrarySpaces). Defined after the cards' builder.
+ bool RefreshCards();
  // Whether a drag of the handle is under way (the grabbing cursor).
  bool Dragging() const { return drag_.has_value(); }
  // The left button went down on a card's handle. Until its release, or its capture is lost, the page is not rebuilt under it (the handle would be
@@ -2304,7 +2309,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
    if(self->window_) RebuildLibrarySpaces(self->window_.get());
   },weak_.GetWeakPtr()));
  }
- struct CardSlot {raw_ptr<SpaceCard> card;SpaceRowEntry entry;raw_ptr<views::Button> handle;Window window;};  // `window`: a normal window of the card's Profile (none: it has none open)
+ void ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record);
+ struct CardSlot {raw_ptr<SpaceCard> card;SpaceRowEntry entry;raw_ptr<views::Button> handle;Window window;std::string signature,key;};  // `window`: a normal window of the card's Profile (none: it has none open)
  // Where the row dragged now would land (RowDragTarget in the sidebar): a place in a card's Space, or why it cannot go there.
  struct BoardTarget {
   bool valid=false;               // the pointer is on a place of a card's list
@@ -3108,41 +3114,56 @@ void SpacesPage::FinishRow(bool drop) {
   if(self) self->Queue();
  },weak_.GetWeakPtr(),window_,std::move(move)));
 }
-// Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
-std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const SpacesPageState* kept) {
- auto page=std::make_unique<SpacesPage>(browser);
- if(kept) page->SetOpenFolders(kept->open_folders);
- views::View* board=page->strip();
- auto* manager=g_browser_process->profile_manager();
- std::map<Profile*,BrowserWindowInterface*> targets;
- const auto shown_row=CurrentSpaceRow();
- page->SetRow(shown_row);
- if(manager) for(const auto& slot:shown_row) {
-  auto* profile=manager->GetProfileByPath(slot.profile);
-  if(slot.space.empty() || !profile || profile->IsOffTheRecord() || !HasWritableWorkspaceRegistry(profile->GetPrefs())) continue;
-  if(!targets.contains(profile)) {
-   BrowserWindowInterface* target=nullptr;
-   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
-     if(candidate->GetProfile()==profile && candidate->GetType()==BrowserWindowInterface::TYPE_NORMAL) {target=candidate;return false;}return true;
-   });
-   targets[profile]=target;
+// What a card shows that a refresh compares (see SpacesPage::RefreshCards): the Space's name and icon, its Profile's name and icon, whether a window of the Profile is open (the
+// buttons are enabled then), and its rows as `outline` lists them (what each says, where it is, whether it is the page in front, its address). A Space's look is not in it: a
+// card paints itself again for that (LooksMayHaveChanged).
+std::string SpaceCardSignature(Profile* profile,BrowserWindowInterface* target,const base::DictValue& record,const std::string& id,const std::vector<SpaceOutlineRow>& outline) {
+ std::string out=id+"|"+*record.FindString("name")+"|"+base::UTF16ToUTF8(SpaceIcon(record))+"|"+profile->GetPrefs()->GetString(kProfileEmojiPref)+"|"+
+   base::UTF16ToUTF8(LocalProfileDisplayName(profile))+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
+ for(const auto& row:outline) {
+  out+="\n"+std::to_string(int(row.kind))+":"+row.id+":"+row.list+":"+std::to_string(row.depth)+":"+base::UTF16ToUTF8(row.title)+(row.split?":s":"")+(row.ruled?":r":"");
+  if(row.tab) {
+   // Its address, and whether the page has its own icon yet (one that arrives later replaces the globe).
+   auto* driver=favicon::ContentFaviconDriver::FromWebContents(row.tab->GetContents());
+   out+=":a"+std::to_string(row.tab->IsActivated())+":"+std::to_string(row.tab->GetHandle().raw_value())+":"+row.tab->GetContents()->GetVisibleURL().spec()+
+     ((driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty())?":f":":g");
   }
-  // A loaded Profile with no normal window still has its column, from its registry; its
-  // buttons then act as the footer's icon does (SelectSpaceFromIcon).
-  BrowserWindowInterface* target=targets[profile];
-  const auto& registry=profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
-  const auto* spaces=registry.FindList("spaces");if(!spaces) continue;
-  const base::DictValue* found=nullptr;
-  for(const auto& value:*spaces) if(*value.GetDict().FindString("id")==slot.space) found=&value.GetDict();
-  if(!found) continue;
+ }
+ return out;
+}
+// The card of one Space of the row: the Profile, the window its buttons act through, and the Space's record; false for a slot that has no card (no Profile loaded for it, a Profile
+// that cannot write its Spaces, a Space that is gone). `targets` remembers each Profile's window.
+bool ResolveSpaceCard(const SpaceRowEntry& slot,std::map<Profile*,BrowserWindowInterface*>& targets,Profile*& profile,BrowserWindowInterface*& target,const base::DictValue*& found) {
+ auto* manager=g_browser_process->profile_manager();
+ profile=manager?manager->GetProfileByPath(slot.profile):nullptr;
+ if(slot.space.empty() || !profile || profile->IsOffTheRecord() || !HasWritableWorkspaceRegistry(profile->GetPrefs())) return false;
+ if(!targets.contains(profile)) {
+  BrowserWindowInterface* window=nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
+    if(candidate->GetProfile()==profile && candidate->GetType()==BrowserWindowInterface::TYPE_NORMAL) {window=candidate;return false;}return true;
+  });
+  targets[profile]=window;
+ }
+ // A loaded Profile with no normal window still has its column, from its registry; its
+ // buttons then act as the footer's icon does (SelectSpaceFromIcon).
+ target=targets[profile];
+ const auto& registry=profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+ const auto* spaces=registry.FindList("spaces");if(!spaces) return false;
+ found=nullptr;
+ for(const auto& value:*spaces) if(*value.GetDict().FindString("id")==slot.space) found=&value.GetDict();
+ return found!=nullptr;
+}
+// One Space's column: its header, its rows and its footer. `at`: its place among the board's cards (the end when empty).
+SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views::View* board,std::optional<size_t> at,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& found) {
   const Window window=target?target->GetWeakPtr():Window();
   const auto source=browser->GetWeakPtr();
   const base::FilePath path=slot.profile;
-  const auto& record=*found;const auto id=slot.space;
+  const auto& record=found;const auto id=slot.space;
   const std::string key=SpaceRowProfileName(slot.profile)+"/"+id;
   // The Space's own look, as it paints (a preview of the theme editor too), or its Profile's theme.
   const auto tokens=SpaceThemeTokens(profile,id);
-  auto* card=board->AddChildView(std::make_unique<SpaceCard>(tokens,key));
+  auto owned=std::make_unique<SpaceCard>(tokens,key);
+  auto* card=at?board->AddChildViewAt(std::move(owned),*at):board->AddChildView(std::move(owned));
   card->SetPreferredSize(gfx::Size(kSpacesCardMax,1));
   card->SetPaintToLayer();card->layer()->SetFillsBoundsOpaquely(false);
   card->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(14));card->layer()->SetMasksToBounds(true);
@@ -3247,12 +3268,13 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
    },source,window,path,id,std::move(folder_id)); };
   std::map<std::string,int> seen_pins;
   size_t pending_index=0;
-  for(const auto& outline_row:SpaceOutline(profile,target,id)) {
-   auto* row=rows_view->AddChildView(std::make_unique<SpaceRowButton>(page.get(),card,outline_row,tokens,profile));
+  const auto outline=SpaceOutline(profile,target,id);
+  for(const auto& outline_row:outline) {
+   auto* row=rows_view->AddChildView(std::make_unique<SpaceRowButton>(page,card,outline_row,tokens,profile));
    card->AddRow(outline_row,row);
    switch(outline_row.kind) {
     case SpaceOutlineRow::Kind::kFolder:
-     row->SetCallback(base::BindRepeating(&SpacesPage::ToggleFolder,base::Unretained(page.get()),base::Unretained(card),outline_row.id));
+     row->SetCallback(base::BindRepeating(&SpacesPage::ToggleFolder,base::Unretained(page),base::Unretained(card),outline_row.id));
      page->Track("folder:"+key+"/"+outline_row.id,row);
      break;
     case SpaceOutlineRow::Kind::kPin: {
@@ -3299,7 +3321,7 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
   card->OnRestyle(base::BindRepeating([](views::View* footer,const ThemeTokens& tokens){footer->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(1,0,0,0),SkColorSetA(tokens.text,36)));},base::Unretained(footer)));
   auto* footer_layout=footer->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets::TLBR(6,0,0,0),0));
   footer_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-  auto* handle=footer->AddChildView(std::make_unique<SpaceCardHandle>(page.get(),card,name));
+  auto* handle=footer->AddChildView(std::make_unique<SpaceCardHandle>(page,card,name));
   page->Track("move:"+key,handle);
   auto* spacer=footer->AddChildView(std::make_unique<views::View>());footer_layout->SetFlexForView(spacer,1);
   auto* more=footer->AddChildView(std::make_unique<LibraryTextButton>(base::RepeatingClosure(),u""));
@@ -3313,10 +3335,80 @@ std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const S
     if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false,base::RepeatingClosure(),SpaceMenuPlacement::kAboveBack);
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
-  page->AddCard(card,slot,handle,window);
+  page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id,outline),key);
+  return card;
+}
+// Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
+std::unique_ptr<views::View> SpacesBoard(BrowserWindowInterface* browser,const SpacesPageState* kept) {
+ auto page=std::make_unique<SpacesPage>(browser);
+ if(kept) page->SetOpenFolders(kept->open_folders);
+ views::View* board=page->strip();
+ std::map<Profile*,BrowserWindowInterface*> targets;
+ const auto shown_row=CurrentSpaceRow();
+ page->SetRow(shown_row);
+ for(const auto& slot:shown_row) {
+  Profile* profile=nullptr;BrowserWindowInterface* target=nullptr;const base::DictValue* found=nullptr;
+  if(!ResolveSpaceCard(slot,targets,profile,target,found)) continue;
+  BuildSpaceCard(page.get(),browser,board,std::nullopt,slot,profile,target,*found);
  }
  page->EnableHandles();
  return page;
+}
+// The page's cards brought up to date without building the page again: the cards whose Space, Profile or rows changed are made again, the others stay as they are (their lists scroll
+// where they were, the keyboard stays). False when the set or the order of the cards changed, or a card is held: the page is then built again.
+bool SpacesPage::RefreshCards() {
+ TRACE_EVENT0("views","Crescent.Library.RefreshCards");
+ if(!window_ || pressed_ || drag_ || row_drag_ || restore_ || !GetWidget()) return false;
+ const auto shown_row=CurrentSpaceRow();
+ if(shown_row!=row_) return false;
+ struct Now {SpaceRowEntry slot;raw_ptr<Profile> profile;raw_ptr<BrowserWindowInterface> target;raw_ptr<const base::DictValue> record;std::string key;std::string signature;};
+ std::map<Profile*,BrowserWindowInterface*> targets;
+ std::vector<Now> now;
+ std::vector<std::string> now_keys,now_signatures,shown_keys,shown_signatures;
+ for(const auto& slot:shown_row) {
+  Profile* profile=nullptr;BrowserWindowInterface* target=nullptr;const base::DictValue* found=nullptr;
+  if(!ResolveSpaceCard(slot,targets,profile,target,found)) continue;
+  const std::string key=SpaceRowProfileName(slot.profile)+"/"+slot.space;
+  std::string signature=SpaceCardSignature(profile,target,*found,slot.space,SpaceOutline(profile,target,slot.space));
+  now_keys.push_back(key);now_signatures.push_back(signature);
+  now.push_back({slot,profile,target,found,key,std::move(signature)});
+ }
+ for(const auto& slot:cards_) {shown_keys.push_back(slot.key);shown_signatures.push_back(slot.signature);}
+ const auto plan=PlanCardRefresh(shown_keys,now_keys,shown_signatures,now_signatures);
+ if(plan.whole) return false;
+ for(const size_t index:plan.changed) ReplaceCard(index,now[index].slot,now[index].profile,now[index].target,*now[index].record);
+ return true;
+}
+// The card at `index` made again, in its place; what it held (its list's scroll, the control that had the keyboard) is put back once the board is laid out.
+void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record) {
+ TRACE_EVENT0("views","Crescent.Library.ReplaceCard");
+ const std::string key=cards_[index].key;
+ SpacesPageState state;
+ state.scroll_x=scroller_->CurrentOffset().x();
+ state.open_folders=open_;
+ const views::View* focused=GetFocusManager()?GetFocusManager()->GetFocusedView():nullptr;
+ for(const auto& [name,view]:tracked_) if(view==focused && SpaceCardOwnsKey(name,key)) state.focus=name;
+ for(const auto& [name,scroll]:scrolls_) if(name==key) state.card_scroll[name]=scroll->CurrentOffset().y();
+ std::erase_if(tracked_,[&](const auto& entry){return SpaceCardOwnsKey(entry.first,key);});
+ std::erase_if(scrolls_,[&](const auto& entry){return entry.first==key;});
+ SpaceCard* old=cards_[index].card;
+ BuildSpaceCard(this,window_.get(),strip_,index,slot,profile,target,record);
+ CardSlot made=std::move(cards_.back());
+ cards_.pop_back();
+ made.card->SetPreferredSize(gfx::Size(card_width_,1));
+ cards_[index]=std::move(made);
+ strip_->RemoveChildViewT(old);
+ EnableHandles();
+ strip_->InvalidateLayout();
+ // This page laid out now (not the window), so that the new card's list can be scrolled where the old one was.
+ DeprecatedLayoutImmediately();
+ for(const auto& [name,scroll]:scrolls_)
+  if(const auto found=state.card_scroll.find(name);found!=state.card_scroll.end() && scroll->contents()) {
+   const float down=float(std::max(0,scroll->contents()->height()-scroll->GetVisibleRect().height()));
+   scroll->ScrollToOffset(gfx::PointF(0,std::clamp(found->second,0.f,down)));
+  }
+ if(!state.focus.empty())
+  for(const auto& [name,view]:tracked_) if(name==state.focus && view->GetWidget() && view->IsDrawn()) view->RequestFocus();
 }
 }
 bool IsInLibraryPanel(const views::View* view) {
@@ -3325,11 +3417,16 @@ bool IsInLibraryPanel(const views::View* view) {
 }
 // The page built again now (a held card has been let go of, or none was held).
 void RebuildLibrarySpaces(BrowserWindowInterface* browser) {
+ TRACE_EVENT0("views", "Crescent.Library.SpacesRebuild");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
- if(view && FindLibraryControl<SpacesPage>(view->crescent_sidebar())) ShowLibraryPage(browser,LibraryPage::kSpaces);
+ auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr;
+ // The cards that changed are made again; the whole page only when the Spaces on it (or their order) changed, or a card is held.
+ if(page && page->RefreshCards()) return;
+ if(page) ShowLibraryPage(browser,LibraryPage::kSpaces);
 }
 // What the rest of the browser calls (sync, prefs, Profiles): it asks the open page, which builds itself again when no card is being held.
 void RefreshLibrarySpaces(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.Library.Refresh");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->RequestRefresh();
 }

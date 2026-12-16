@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/space_menu.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/space_card_footer_policy.h"
 #include "crescent/space_title_row_policy.h"
 #include "crescent/split_row.h"
@@ -189,6 +190,7 @@ std::vector<tabs::TabInterface*> SpaceTabs(BrowserWindowInterface* browser, std:
 
 // Every window shows Spaces of every Profile in its footer.
 void RefreshAll() {
+  TRACE_EVENT0("views", "Crescent.RefreshAll");
   for (auto* browser : GetAllBrowserWindowInterfaces()) {
     if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) continue;
     if (CanUseSpaces(browser)) RefreshSpaces(browser, false);
@@ -3594,6 +3596,7 @@ std::unique_ptr<views::View> CreateSpaceTitleRow(BrowserWindowInterface* browser
 }
 
 void UpdateSpaceTitleRow(views::View* row) {
+  TRACE_EVENT0("views", "Crescent.UpdateSpaceTitleRow");
   if (auto* title = views::AsViewClass<SpaceTitleRow>(row)) title->Update();
 }
 

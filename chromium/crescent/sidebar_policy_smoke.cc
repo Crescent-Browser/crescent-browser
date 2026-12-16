@@ -63,6 +63,7 @@
 #include "crescent/space_pager_policy.h"
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
+#include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
 #include "base/uuid.h"
@@ -6167,6 +6168,55 @@ void PreviewLookPolicy() {
   std::cout << "PREVIEW_LOOK_POLICY_PASS\n";
 }
 
+void SidebarRefreshPolicy() {
+  using namespace crescent;
+  // A title ticking in Today, a Favorite or a loose pin never makes the folders look again; a pin in an open folder in manual order
+  // takes it in its row; one in a shut folder or under a sort rule (or below one) does look again.
+  CHECK(!TabChangeLooksAtFolders(/*pinned=*/false, false, false, false));
+  CHECK(!TabChangeLooksAtFolders(true, /*favorite=*/true, true, true));
+  CHECK(!TabChangeLooksAtFolders(true, false, /*in_folder=*/false, true));
+  CHECK(!TabChangeLooksAtFolders(true, false, true, /*folder_shut_or_ruled=*/false));
+  CHECK(TabChangeLooksAtFolders(true, false, true, true));
+  // A click on a pin in a shut folder, or leaving one: the folders look again (a shut folder keeps the tab in front in view); between
+  // Today tabs, pins of open folders, or Today and a loose pin, they do not.
+  CHECK(!SelectionLooksAtFolders(false, false));
+  CHECK(SelectionLooksAtFolders(true, false));
+  CHECK(SelectionLooksAtFolders(false, true));
+  CHECK(SelectionLooksAtFolders(true, true));
+  // A folder's key holds the text of a split view's pages and of every pin under a rule, and no single pin's in manual order.
+  CHECK(BlockKeyHoldsRowText(/*split_view=*/true, false));
+  CHECK(BlockKeyHoldsRowText(false, /*under_sort_rule=*/true));
+  CHECK(!BlockKeyHoldsRowText(false, false));
+  // The Space bar's row: made again for a change, a first build or a drag; left alone otherwise.
+  CHECK(!SpaceRowRebuilds(/*forced=*/false, /*built=*/true, /*same_as_shown=*/true));
+  CHECK(SpaceRowRebuilds(false, true, false));
+  CHECK(SpaceRowRebuilds(false, false, true));
+  CHECK(SpaceRowRebuilds(true, true, true));
+  // A refresh waits during a restore, until the refresh after it.
+  CHECK(SpaceRefreshWaits(/*restoring=*/true, /*restored_recently=*/false));
+  CHECK(!SpaceRefreshWaits(true, true));
+  CHECK(!SpaceRefreshWaits(false, false));
+  // The Spaces page: the same cards with one changed make only that one again; another set or order, or a count that differs, makes the page.
+  const std::vector<std::string> keys{"a/1", "a/2", "b/1"};
+  auto plan = PlanCardRefresh(keys, keys, {"x", "y", "z"}, {"x", "y", "z"});
+  CHECK(!plan.whole && plan.changed.empty());
+  plan = PlanCardRefresh(keys, keys, {"x", "y", "z"}, {"x", "Y", "z"});
+  CHECK(!plan.whole && plan.changed == std::vector<size_t>{1});
+  plan = PlanCardRefresh(keys, keys, {"x", "y", "z"}, {"X", "y", "Z"});
+  CHECK(!plan.whole && plan.changed == (std::vector<size_t>{0, 2}));
+  CHECK(PlanCardRefresh(keys, {"a/1", "b/1", "a/2"}, {"x", "y", "z"}, {"x", "y", "z"}).whole);
+  CHECK(PlanCardRefresh(keys, {"a/1", "a/2"}, {"x", "y", "z"}, {"x", "y"}).whole);
+  CHECK(PlanCardRefresh(keys, keys, {"x", "y"}, {"x", "y", "z"}).whole);
+  // A tracked control belongs to the card whose key it names, not to one whose key merely starts the same.
+  CHECK(SpaceCardOwnsKey("title:Default/s1", "Default/s1"));
+  CHECK(SpaceCardOwnsKey("pin:Default/s1/ab#0", "Default/s1"));
+  CHECK(SpaceCardOwnsKey("folder:Default/s1/f2", "Default/s1"));
+  CHECK(!SpaceCardOwnsKey("title:Default/s12", "Default/s1"));
+  CHECK(!SpaceCardOwnsKey("title:Default/s", "Default/s1"));
+  CHECK(!SpaceCardOwnsKey("nocolon", "Default/s1"));
+  std::cout << "SIDEBAR_REFRESH_POLICY_PASS\n";
+}
+
 int main() {
   // Link routing canonicalizes international hosts (IDNA needs ICU data).
   CHECK(base::i18n::InitializeICU());
@@ -6183,6 +6233,7 @@ int main() {
   SpacesBoardRows();
   SpaceRowOrder();
   SpacesPageWidth();
+  SidebarRefreshPolicy();
   SpaceSlide();
   DropZones();
   RowJoins();

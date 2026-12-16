@@ -260,6 +260,12 @@ uint8_t TabOpacity(tabs::TabInterface* tab);
 // The New Folder dialog for a given Space (the Space menu).
 void ShowCreateFolderInSpace(BrowserWindowInterface* browser, const std::string& space_id);
 void RefreshFoldersPanel(BrowserWindowInterface* browser);
+// A tab's title, address, icon or load state changed: its row in a folder takes it in place (the folders are looked at again
+// only where the change can move rows).
+void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// Whether the Profile's session is still being restored: the sidebar is brought up to date once when it is done, not once for every
+// tab restored (RefreshSpaces).
+bool SpaceRefreshWaitsForRestore(BrowserWindowInterface* browser);
 std::set<std::string> PresentedFolderIDs(BrowserWindowInterface* browser);
 std::vector<std::pair<std::string, std::u16string>> PinFolderChoices(tabs::TabInterface* tab);
 bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
@@ -423,7 +429,12 @@ std::string ActiveSpace(BrowserWindowInterface* browser);
 std::string SpaceForTab(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
 bool IsTabInActiveSpace(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
 bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id);
+// Which Space the window shows is settled at once; the walk over the tabs and the views that follow it run once per task however
+// many times this is asked (the tab strip tells of every tab, and a click can ask three times).
 void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active = true);
+// The strip's tabs only changed which is selected or in front: the sidebar is not walked again unless the window now shows
+// another Space.
+void RefreshSpacesAfterSelection(BrowserWindowInterface* browser);
 // Skip RefreshSpaces while paused (bulk tab insertion); calls nest. Call
 // RefreshSpaces once after unpausing.
 void PauseSpaceRefresh(bool paused);

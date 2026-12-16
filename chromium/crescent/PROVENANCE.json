@@ -1430,6 +1430,12 @@
     "shortcut_tooltip_policy_smoke.cc": {
       "provenance": "crescent"
     },
+    "sidebar_bench.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_bench.h": {
+      "provenance": "crescent"
+    },
     "sidebar_commands.h": {
       "provenance": "crescent"
     },
@@ -1452,6 +1458,9 @@
       "provenance": "crescent"
     },
     "sidebar_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_refresh_policy.h": {
       "provenance": "crescent"
     },
     "sidebar_reveal_policy.cc": {

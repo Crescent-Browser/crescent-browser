@@ -1,6 +1,6 @@
 # Sidebar rows: one fast row layer for the sidebar and the Spaces page
 
-Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is in `tools/sidebar-latency-harness.mjs` and `tools/sidebar-bench/`.
+Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is `tools/sidebar-latency-harness.mjs` and the bench driver `chromium/crescent/sidebar_bench.{h,cc}` (built into every build, run only with its switch; PR 1 of the sequence below).
 
 Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respond to clicks". Asked: rebuild the left panel with a better structure if needed, share that layer with the Library's Spaces page, and fix latency now so it does not grow as features are added.
 
@@ -9,7 +9,7 @@ Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respo
 ### Method
 - **Build:** PR #5's head plus one measurement-only commit (not for merge). It adds:
   - `TRACE_EVENT0("views", "Crescent.*")` scopes on the hot paths: `RefreshSpaces`, `FilterSpaceNode`, the folder panel's `Rebuild`, `BlockKey`, `AppendFolder`, `UpdateSnoozed` and `UpdateImportedPages`, `RefreshSpaceSwitcher`, the Library page's rebuild, `LoadPageIcon` and the pin row's click.
-  - A QA switch, `--crescent-sidebar-bench`. The bench driver's source is in `tools/sidebar-bench/`.
+  - A QA switch, `--crescent-sidebar-bench`. The bench driver's source is `chromium/crescent/sidebar_bench.cc`.
 - **Seed:** the switch seeds a fresh synthetic Profile the way an import does. It creates Spaces and folders in prefs, then pins and Today tabs through `AddUnloadedSpaceTabs`, so the tabs are unloaded until opened.
   - Every third folder is nested inside the one before it.
   - `collapsed=50` shuts half of the shown Space's folders.
@@ -295,6 +295,32 @@ These also hold as invariants, and are checked from the trace by the harness:
   - plus a hand pass of the checklist in 3.5 with VoiceOver on, in a right-to-left language, and with tabs on top.
 
 ## 7. Notes for the implementer
-- The bench's row finder matches accessible names ("Open pin: p0012s0 Bench pin", "Expand folder: f03s0 Bench folder", Today tabs by title). Keep those names, or update `tools/sidebar-bench/sidebar_bench.cc` in the same PR.
-- `tools/sidebar-bench/sidebar_bench.cc` is the driver as last built and run (78ea90e on the mini), including `Reveal()`. Without `Reveal()`, the Today rows and some loaded pins in *large* were below the window and those samples were skipped.
+- The bench's row finder matches accessible names ("Open pin: p0012s0 Bench pin", "Expand folder: f03s0 Bench folder", Today tabs by title). Keep those names, or update `chromium/crescent/sidebar_bench.cc` in the same PR.
+- `chromium/crescent/sidebar_bench.cc` is the driver as last built and run (78ea90e on the mini), including `Reveal()`. Without `Reveal()`, the Today rows and some loaded pins in *large* were below the window and those samples were skipped.
 - Build only through the mini's queue (`m-build3.sh`). Package a test app inside the same job with `SMOKES='…/pack-live.sh …'`, and launch it with `--disable-features=MacAppCodeSignClone`. The harness does that.
+
+## 8. PR 1 results (2026-12-16, build 7bd4b665 against 4b459024)
+
+Same harness, same mini, run back to back (the mini was building other things, load 6–12, so only the pairs compare). Medians of 10 samples, ms. "Before" is PR #12's head with the bench built in and nothing else; "after" is this PR. *Large* is 600 tabs in one window, *Today-heavy* the 100 pins and 500 Today tabs mix.
+
+| | before | after | PR 1 target |
+|---|---|---|---|
+| Hover: frame − floor (large; floor is the small-scale hover, 31–34) | 40 | 4 | ≤ 10 |
+| Loaded pin click: main thread | 187 | 76 | ≤ 80 |
+| Unloaded pin click: frame with highlight | 417 | 104 | ≤ 150 |
+| Folder open or shut: main thread | 109 | 69 | ≤ 50 — **missed**: the folder's one block is built again (30–40 ms) and the window laid out once |
+| Loaded Today click: main thread (Today-heavy) | 98 | 58 | ≤ 40 — **missed**: one window layout (20–30 ms) is all that is left |
+| Space switch: main thread | 586 | 379 | ≤ 250 — **missed**: 14 blocks are built new (190–230 ms), and 60 ms flipping the tab views |
+| Background title change | 64–106 ms/s | 5–17 ms/s | no rebuild, ≤ 5 ms each — met on the pin; the Today ticker's own tab still lays the window out (PR 3) |
+| Background rename in another Space | 88 | 28 (Today-heavy 34 → 9) | ≤ 10 — **missed** at large |
+| Spaces page: background rename | 191 | 77 (Today-heavy 64 → 31) | ≤ 30 — **missed** at large |
+| Spaces page: open | single samples of 22–225 (before) and 52–892 (after) ms on identical builds | not changed by this PR | ≤ 500 — **not measurable** with one sample per run |
+| `RefreshSpaces` walks per click | 3–4 | 0–1 | ≤ 1 |
+| Session restore of 600 tabs: walks over the tabs | 552 (45 folder panel passes) | 2 (5 passes) | 1–2 |
+| One sidebar layout pass | 20–40 | 20–28 | ≤ 15 — **not done** (item 7 below) |
+
+What was left, and why:
+- **One layout pass of the sidebar still costs 20–28 ms at 600 tabs.** The flex layout of the content area takes 15 ms to propose its layout (the scroller's preferred size, which asks every container for its children) before any child is laid out. A click used to cause two to four of these and now causes one (Chromium's own forced layout in `BrowserView::UpdateUIForContents`); a hover and a refresh no longer cause one. Making the pass itself cheap is PR 3's job: `TabStripView` goes, so there is nothing to ask.
+- **A Space switch builds the new Space's blocks from scratch.** That is the "rebuilt whole" the row list in PR 2 removes.
+- **A Today tab's title change** still invalidates the window's layout through Chromium's `TabView` (PR 3).
+

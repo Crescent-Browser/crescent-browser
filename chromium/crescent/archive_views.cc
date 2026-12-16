@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/subtle_scroll.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/archive_policy.h"
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/archive_expiry_history.h"
@@ -2937,6 +2938,7 @@ void RefreshAllSnoozedCard(views::View* card) {
   if (auto* list = views::AsViewClass<AllSnoozedView>(card)) list->Schedule();
 }
 void RefreshAllSnoozedPanel(views::View* root) {
+  TRACE_EVENT0("views", "Crescent.RefreshAllSnoozedPanel");
   if (auto* panel = FindLibraryControl<AllSnoozedView>(root)) panel->Schedule();
 }
 }
