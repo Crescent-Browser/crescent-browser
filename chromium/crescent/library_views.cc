@@ -3119,10 +3119,15 @@ void SpacesPage::FinishRow(bool drop) {
 // card paints itself again for that (LooksMayHaveChanged).
 std::string SpaceCardSignature(Profile* profile,BrowserWindowInterface* target,const base::DictValue& record,const std::string& id,const std::vector<SpaceOutlineRow>& outline) {
  std::string out=id+"|"+*record.FindString("name")+"|"+base::UTF16ToUTF8(SpaceIcon(record))+"|"+profile->GetPrefs()->GetString(kProfileEmojiPref)+"|"+
-   base::UTF16ToUTF8(LocalProfileDisplayName(profile))+(target?"|w":"|n");
+   base::UTF16ToUTF8(LocalProfileDisplayName(profile))+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
  for(const auto& row:outline) {
   out+="\n"+std::to_string(int(row.kind))+":"+row.id+":"+row.list+":"+std::to_string(row.depth)+":"+base::UTF16ToUTF8(row.title)+(row.split?":s":"")+(row.ruled?":r":"");
-  if(row.tab) out+=":a"+std::to_string(row.tab->IsActivated())+":"+std::to_string(row.tab->GetHandle().raw_value())+":"+row.tab->GetContents()->GetVisibleURL().spec();
+  if(row.tab) {
+   // Its address, and whether the page has its own icon yet (one that arrives later replaces the globe).
+   auto* driver=favicon::ContentFaviconDriver::FromWebContents(row.tab->GetContents());
+   out+=":a"+std::to_string(row.tab->IsActivated())+":"+std::to_string(row.tab->GetHandle().raw_value())+":"+row.tab->GetContents()->GetVisibleURL().spec()+
+     ((driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty())?":f":":g");
+  }
  }
  return out;
 }

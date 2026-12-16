@@ -4,6 +4,10 @@
 //   --crescent-sidebar-bench=spaces=4,pins=500,folders=80,today=100,favorites=8,collapsed=50,iterations=10
 //   --crescent-sidebar-bench-out=/path/results.json   (default: <user data dir>/sidebar-bench.json)
 //
+// QA only, and only for a fresh Profile (the harness always makes one): the run writes bench Spaces, folders and pins into the Profile's
+// preferences, which a Profile signed in to a Hub or Cloud account would sync to the person's other computers and phones. It refuses to
+// run in a Profile that is signed in (Prepare below).
+//
 // "noseed" in the list skips seeding (a profile seeded by an earlier run, restored).
 // The run waits for <out>.go to exist (so a harness can start tracing first),
 // then writes <out> and <out>.done. Each sample: t0 (TimeTicks, µs, the trace
@@ -11,6 +15,7 @@
 // when the main thread went idle, and the first frame presented after idle.
 #include "crescent/sidebar_bench.h"
 
+#include <algorithm>
 #include <memory>
 #include <set>
 #include <string>
@@ -18,6 +23,7 @@
 
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/logging.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -39,6 +45,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/viz/common/frame_timing_details.h"
+#include "crescent/cloud_account.h"
 #include "crescent/folder_registry.h"
 #include "crescent/space_menu.h"
 #include "crescent/workspace_commands.h"
@@ -139,6 +146,11 @@ class SidebarBench {
 
   void Prepare() {
     if (!window_ || !Widget()) return;
+    // Seeding and the renames write Spaces and folders that a signed-in Profile would sync: never in one.
+    if (std::ranges::contains(CloudAccount::SignedInPaths(), window_->GetProfile()->GetPath())) {
+      LOG(ERROR) << "--crescent-sidebar-bench: this Profile is signed in to an account; use a fresh Profile. Not running.";
+      return;
+    }
     marks_.Set("bench_prepare_after_panel_ms", Ms(base::TimeTicks::Now() - created_));
     Widget()->SetBounds(gfx::Rect(40, 40, 1280, 900));
     if (spec_.seed) Seed();

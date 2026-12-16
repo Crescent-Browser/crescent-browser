@@ -869,6 +869,9 @@ class PinRowButtonView : public views::ImageButton {
     drawn_ = drawn;
     SetCanProcessEventsWithinSubtree(drawn);
     GetViewAccessibility().SetIsIgnored(!drawn);
+    // Not a stop for Tab while it is not drawn; one that has the keyboard when it goes gives it back to its row.
+    SetFocusBehavior(drawn ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    if (!drawn && HasFocus() && parent()) parent()->RequestFocus();
     SchedulePaint();
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
@@ -1017,7 +1020,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
     row_button_->SetPreferredSize(gfx::Size(kRowButtonSize, kRowButtonSize));
     // As a tab's own close button: the mouse and assistive technology.
-    row_button_->SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+    row_button_->SetFocusBehavior(FocusBehavior::NEVER);  // until it is drawn (PinRowButtonView::SetDrawn)
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
     views::InstallCircleHighlightPathGenerator(row_button_.get());
@@ -1065,7 +1068,11 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     if (row_button_->drawn() != drawn) {
       row_button_->SetDrawn(drawn);
       // Only the title's room changes: this row lays its own children out again, the views above it are left alone.
-      if (!in_layout) DeprecatedLayoutImmediately();
+      // (The row reuses its layout plan until it is told it is stale; it alone, not the views above it.)
+      if (!in_layout) {
+        if (auto* layout = GetLayoutManager()) layout->InvalidateLayout();
+        DeprecatedLayoutImmediately();
+      }
     }
   }
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
@@ -3037,10 +3044,8 @@ void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) 
 bool SpaceRefreshWaitsForRestore(BrowserWindowInterface* browser) {
   // When the last restore finished: the refresh that follows it is not made to wait again.
   static base::TimeTicks g_restored_at;
-  if (!browser || !SpaceRefreshWaits(SessionRestore::IsRestoring(browser->GetProfile()),
-                                     !g_restored_at.is_null() && base::TimeTicks::Now() - g_restored_at < base::Seconds(2)))
-    return false;
-  // When the restore is done (after its last tab), every window of the Profile is brought up to date once.
+  // Listening from the first ask on, not from the first ask that has to wait: a restore after a crash adds every tab and announces it is done in
+  // one task, and the refreshes it posted only run after that. When it is done every window of the Profile is brought up to date once.
   static base::NoDestructor<base::CallbackListSubscription> restored(SessionRestore::RegisterOnSessionRestoredCallback(
       base::BindRepeating([](Profile* profile, int) {
         base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<Profile> profile) {
@@ -3051,6 +3056,9 @@ bool SpaceRefreshWaitsForRestore(BrowserWindowInterface* browser) {
               RefreshSpaces(window, false);
         }, profile->GetWeakPtr()));
       })));
+  if (!browser || !SpaceRefreshWaits(SessionRestore::IsRestoring(browser->GetProfile()),
+                                     !g_restored_at.is_null() && base::TimeTicks::Now() - g_restored_at < base::Seconds(2)))
+    return false;
   return true;
 }
 std::set<std::string> PresentedFolderIDs(BrowserWindowInterface* browser) {

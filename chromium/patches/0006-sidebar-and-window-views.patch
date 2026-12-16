@@ -1049,7 +1049,7 @@ index eaab09bd42..5d578d9437 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6571,712 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6571,726 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1405,6 +1405,8 @@ index eaab09bd42..5d578d9437 100644
 +  EnsureSettingsServices(browser);
 +  auto* state = WindowSpaces(browser);
 +  if (!state) return;
++  // (Asking listens for the end of a session restore from the first refresh on: SpaceRefreshWaitsForRestore.)
++  SpaceRefreshWaitsForRestore(browser);
 +  SettleSpaces(browser, state, follow_active);
 +  // The walk over every tab and the views that follow it run once however many times this is asked in a task (the strip tells
 +  // of every tab, and a click can ask more than once), and once when a session being restored is done.
@@ -1417,7 +1419,11 @@ index eaab09bd42..5d578d9437 100644
 +  auto* state = WindowSpaces(browser);
 +  if (!state) return;
 +  // Which tab is selected or in front moves no tab: only a window that now shows another Space is walked again.
-+  if (!SettleSpaces(browser, state, /*follow_active=*/true)) return;
++  if (!SettleSpaces(browser, state, /*follow_active=*/true)) {
++    // The blank a Space keeps while it is its only tab closes once another tab of the Space is in front (it is left behind then).
++    if (!state->fillers.empty()) CloseLeftFillers(browser);
++    return;
++  }
 +  state->structure_dirty = true;
 +  PostSpaceFlush(browser, state);
 +}
@@ -1428,7 +1434,15 @@ index eaab09bd42..5d578d9437 100644
 +  auto* state = WindowSpaces(browser);
 +  if (!state) return;
 +  state->flush_posted = false;
-+  if (!state->structure_dirty || SpaceRefreshWaitsForRestore(browser)) return;
++  if (!state->structure_dirty) return;
++  if (SpaceRefreshWaitsForRestore(browser)) {
++    // While a session is restored: asked again shortly, in case the restore ended in the task that made the tabs (after a crash), whose
++    // announcement came before this was asked.
++    state->flush_posted = true;
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE, base::BindOnce(&FlushSpaces, std::move(window)), base::Milliseconds(300));
++    return;
++  }
 +  state->structure_dirty = false;
 +  TRACE_EVENT0("views", "Crescent.RefreshSpaces.Flush");
 +  auto* model = browser->GetTabStripModel();
