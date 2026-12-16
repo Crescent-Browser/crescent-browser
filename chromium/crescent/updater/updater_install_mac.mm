@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <signal.h>
+#include <sys/xattr.h>
 
 #include <algorithm>
 #include <optional>
@@ -161,6 +162,21 @@ bool StagingFolderInUse(const base::FilePath& folder) {
   return ProcessIsAlive(PidFrom(folder.Append(kSwapPidFile))) || ProcessIsAlive(PidFrom(folder.Append(kStagingPidFile)));
 }
 
+// This browser downloaded the installer, so macOS marked it, and the app copied out of it, as quarantined. The copy has just been checked
+// (codesign, and spctl for the release), so the mark is removed, as other Mac updaters do: left in place, macOS would stop the updated app at
+// its next start to ask (and refuses an ad hoc test copy outright). Links are not followed. False if a mark could not be removed.
+bool ClearQuarantine(const base::FilePath& bundle) {
+  constexpr char kQuarantine[] = "com.apple.quarantine";
+  const auto clear = [&](const base::FilePath& path) {
+    return removexattr(path.value().c_str(), kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR;
+  };
+  bool ok = clear(bundle);
+  base::FileEnumerator entries(bundle, /*recursive=*/true,
+                               base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES | base::FileEnumerator::SHOW_SYM_LINKS);
+  for (base::FilePath path = entries.Next(); !path.empty(); path = entries.Next()) ok = clear(path) && ok;
+  return ok;
+}
+
 StageResult Failed(update::ErrorKind error, std::string detail) {
   StageResult result;
   result.error = error;
@@ -244,6 +260,7 @@ StageResult StageInstaller(const base::FilePath& dmg, const Expectation& expecta
   // The copy is the one that will run: check it as it is now (a full disk or a flaky volume would show here).
   if (auto refused = VerifySignature(staged, expectation, cancel, scratch)) return discard(Failed(update::ErrorKind::kVerifyFailed, *refused));
   if (auto refused = AssessNotarization(staged, expectation, cancel, scratch)) return discard(Failed(update::ErrorKind::kVerifyFailed, *refused));
+  if (!ClearQuarantine(staged)) return discard(Failed(update::ErrorKind::kInstallFailed, "could not clear the download mark on the copied app"));
   if (Cancelled(cancel)) return discard(Failed(update::ErrorKind::kInstallFailed, "stopped"));
   StageResult result;
   result.outcome = StageResult::Outcome::kStaged;
