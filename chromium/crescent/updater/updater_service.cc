@@ -94,7 +94,7 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
 // loopback only. The release identity never makes a request with it.
 constexpr net::NetworkTrafficAnnotationTag kTestTrafficAnnotation = net::DefineNetworkTrafficAnnotation("crescent_updater_test", R"(
     semantics {
-      sender: "Crescent Browser updater (test copies)"
+      sender: "Crescent Browser updater, test copies"
       description:
         "A test copy of the browser, started with --crescent-update-test, asks a local test server for a release pointer, a manifest and an installer."
       trigger: "The same moments as the updater's ordinary requests, in a test copy only."
