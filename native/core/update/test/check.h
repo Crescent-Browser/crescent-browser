@@ -40,7 +40,9 @@ inline std::string ReadFile(const std::string& path) {
 }
 
 inline int Finish(const char* name) {
-  std::printf("%s: %d checks, %d failed\n", name, Checks(), Failures());
+  // No printf with a char* for %s: Chromium builds flag that (-Wunsafe-buffer-usage-in-libc-call).
+  const std::string line = std::string(name) + ": " + std::to_string(Checks()) + " checks, " + std::to_string(Failures()) + " failed\n";
+  std::fputs(line.c_str(), stdout);
   return Failures() == 0 && Checks() > 0 ? 0 : 1;
 }
 

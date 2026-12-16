@@ -14,9 +14,11 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/timer/wall_clock_timer.h"
@@ -94,6 +96,8 @@ class UpdaterService {
   void OnHelperStarted(bool started);
   void OnRelaunchRequested(bool requested);
   void OnClosingAllBrowsers(bool closing);
+  void OnRelaunchTimeout();
+  void WithdrawRelaunch();
   void DiscardDownload();
   void Changed();
 
@@ -113,6 +117,9 @@ class UpdaterService {
   std::string offered_tag_, offered_arch_;
   base::FilePath staged_app_, staged_dmg_;
   bool relaunch_requested_ = false;
+  bool quit_in_progress_ = false;  // the browser is closing its windows (it may wait on a "Leave site?" prompt)
+  // The request file is written and taken back on this one sequence, so a withdrawal always comes after its request, and it is not skipped at shutdown.
+  scoped_refptr<base::SequencedTaskRunner> relaunch_runner_;
   CancelFlag cancel_ = std::make_shared<std::atomic<bool>>(false);
   std::unique_ptr<network::SimpleURLLoader> loader_;
   base::WallClockTimer check_timer_;

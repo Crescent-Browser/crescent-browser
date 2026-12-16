@@ -134,9 +134,9 @@ std::optional<std::string> AssessNotarization(const base::FilePath& app, const E
 struct Mount {
   base::FilePath point;
   base::FilePath scratch;
-  bool mounted = false;
+  bool attach_started = false;  // set before `hdiutil attach` runs: a cancel or timeout in the middle of it can still leave the image mounted
   ~Mount() {
-    if (!mounted) return;
+    if (!attach_started) return;  // detaching a point that is not mounted fails harmlessly
     std::string output;
     if (!RunTool({kHdiutil, "detach", point.value()}, kDetachTimeout, nullptr, scratch, &output)) {
       RunTool({kHdiutil, "detach", "-force", point.value()}, kDetachTimeout, nullptr, scratch, &output);
@@ -170,12 +170,14 @@ bool ClearQuarantine(const base::FilePath& bundle) {
   constexpr char kQuarantine[] = "com.apple.quarantine";
   const auto clear = [&](const base::FilePath& path) {
     const char* name = path.value().c_str();
-    if (removexattr(name, kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR) return true;
+    // ENOTSUP: a volume without extended attributes holds no mark.
+    const auto gone = [](int result) { return result == 0 || errno == ENOATTR || errno == ENOTSUP; };
+    if (gone(removexattr(name, kQuarantine, XATTR_NOFOLLOW))) return true;
     // A read-only file (the bundle has some, such as gpu_shader_cache.bin) needs write permission for this: lend it, then give the mode back. The
     // mode is not part of the signature.
     struct stat info;
     if (errno != EACCES || lstat(name, &info) != 0 || S_ISLNK(info.st_mode) || chmod(name, info.st_mode | S_IWUSR) != 0) return false;
-    const bool removed = removexattr(name, kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR;
+    const bool removed = gone(removexattr(name, kQuarantine, XATTR_NOFOLLOW));
     return chmod(name, info.st_mode & 07777) == 0 && removed;
   };
   bool ok = clear(bundle);
@@ -226,11 +228,11 @@ StageResult StageInstaller(const base::FilePath& dmg, const Expectation& expecta
   mount.point = scratch.Append("installer");
   std::string output;
   if (!base::CreateDirectory(mount.point)) return Failed(update::ErrorKind::kInstallFailed, "no folder to mount the installer in");
+  mount.attach_started = true;
   if (!RunTool({kHdiutil, "attach", dmg.value(), "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.point.value()}, kAttachTimeout, cancel, scratch,
                &output)) {
     return Failed(update::ErrorKind::kVerifyFailed, "the installer would not open: " + Clip(output, 300));
   }
-  mount.mounted = true;
   if (Cancelled(cancel)) return Failed(update::ErrorKind::kInstallFailed, "stopped");
   const base::FilePath app = mount.point.Append(kInstallerBundleName);
   if (base::IsLink(app) || !base::DirectoryExists(app)) {
@@ -311,7 +313,11 @@ void RemoveStaleStaging(const base::FilePath& running) {
   base::FileEnumerator downloads(temp, /*recursive=*/false, base::FileEnumerator::DIRECTORIES, "CrescentUpdate*");
   for (base::FilePath path = downloads.Next(); !path.empty(); path = downloads.Next()) {
     base::File::Info info;
-    if (base::IsLink(path) || !base::GetFileInfo(path, &info) || base::Time::Now() - info.last_modified < kStaleAfter) continue;
+    if (base::IsLink(path) || !base::GetFileInfo(path, &info)) continue;
+    // A folder whose owner process is gone is nobody's: its mount is detached at this launch, however young. One whose owner still runs (another
+    // browser) stays. A folder without an owner file (an older build) goes by age.
+    const base::ProcessId owner = PidFrom(path.Append(kDownloadOwnerFile));
+    if (owner > 0 ? ProcessIsAlive(owner) : base::Time::Now() - info.last_modified < kStaleAfter) continue;
     base::FileEnumerator stages(path, /*recursive=*/false, base::FileEnumerator::DIRECTORIES, "stage-*");
     for (base::FilePath stage = stages.Next(); !stage.empty(); stage = stages.Next()) {
       std::string output;

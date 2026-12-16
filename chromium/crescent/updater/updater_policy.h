@@ -84,6 +84,9 @@ inline bool IsStagingFolderName(std::string_view name) { return name.size() > si
 // Files inside a staging folder: the swap script's process id (held while it waits), the staging browser's process id, and the relaunch request.
 inline constexpr char kSwapPidFile[] = ".swap.pid";
 inline constexpr char kStagingPidFile[] = ".staging.pid";
+// In the download folder ("CrescentUpdate..." in the temporary folder): the browser process that owns it, so that the next launch can tell a mount left by
+// a dead process (detached at once) from one in use by another running browser.
+inline constexpr char kDownloadOwnerFile[] = ".owner.pid";
 inline constexpr char kRelaunchFile[] = "relaunch";
 
 // The relaunch request file's text: the running browser's switches (after Chromium's autostart filter, which the caller applies), one "--name" or

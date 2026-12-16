@@ -17,6 +17,7 @@
 #include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/process/process_handle.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
@@ -213,6 +214,7 @@ UpdaterService::UpdaterService(const base::FilePath& /*user_data_dir*/, TestSwit
       keys_.push_back(std::move(key));
     }
   }
+  relaunch_runner_ = base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
   updater_ = update::Updater(OptionsFor(identity_, test_), base::Time::Now().ToTimeT());
   if (auto* prefs = g_browser_process->local_state()) updater_.SetDismissedVersion(prefs->GetString(kDismissedVersionPref));
   if (!UpdatesRun(identity_, test_)) return;
@@ -446,6 +448,7 @@ void UpdaterService::BeginDownload() {
         base::FilePath dir;
         if (!base::CreateNewTempDirectory("CrescentUpdate", &dir)) return base::FilePath();
         base::SetPosixFilePermissions(dir, 0700);
+        base::WriteFile(dir.Append(kDownloadOwnerFile), base::NumberToString(base::GetCurrentProcId()));
         return dir;
       }),
       base::BindOnce(&UpdaterService::OnDownloadFolder, weak_factory_.GetWeakPtr()));
@@ -581,8 +584,7 @@ void UpdaterService::RestartToUpdate() {
   base::CommandLine::SwitchMap switch_map = base::CommandLine::ForCurrentProcess()->GetSwitches();
   switches::RemoveSwitchesForAutostart(&switch_map);
   std::vector<std::pair<std::string, std::string>> switch_list(switch_map.begin(), switch_map.end());
-  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kCleanupTraits,
-                                               base::BindOnce(&RequestRelaunch, staged_app_, RelaunchSwitchesText(switch_list)),
+  relaunch_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&RequestRelaunch, staged_app_, RelaunchSwitchesText(switch_list)),
                                                base::BindOnce(&UpdaterService::OnRelaunchRequested, weak_factory_.GetWeakPtr()));
 }
 
@@ -594,16 +596,27 @@ void UpdaterService::OnRelaunchRequested(bool requested) {
   // The helper opens the new app once, after the swap (with --restore-last-session): nothing is set in Local State, so a quit that does not
   // happen leaves nothing behind but the request file, which is taken back when the quit is called off or does not happen within two minutes.
   relaunch_requested_ = true;
-  relaunch_timer_.Start(FROM_HERE, base::Minutes(2), base::BindOnce(&UpdaterService::OnClosingAllBrowsers, base::Unretained(this), false));
+  relaunch_timer_.Start(FROM_HERE, base::Minutes(2), base::BindOnce(&UpdaterService::OnRelaunchTimeout, base::Unretained(this)));
   if (auto* prefs = g_browser_process->local_state()) prefs->CommitPendingWrite();
   chrome::AttemptExit();
 }
 
 void UpdaterService::OnClosingAllBrowsers(bool closing) {
-  if (closing || !relaunch_requested_) return;
+  quit_in_progress_ = closing;
+  if (!closing) WithdrawRelaunch();
+}
+
+// The quit did not finish within two minutes: take the request back, unless the quit is still going (a "Leave site?" prompt is waiting for an answer;
+// if it is then called off, OnClosingAllBrowsers(false) takes the request back).
+void UpdaterService::OnRelaunchTimeout() {
+  if (!quit_in_progress_) WithdrawRelaunch();
+}
+
+void UpdaterService::WithdrawRelaunch() {
+  if (!relaunch_requested_) return;
   relaunch_requested_ = false;
   relaunch_timer_.Stop();
-  base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce(&CancelRelaunch, staged_app_));
+  relaunch_runner_->PostTask(FROM_HERE, base::BindOnce(&CancelRelaunch, staged_app_));
 }
 
 void UpdaterService::Dismiss() {

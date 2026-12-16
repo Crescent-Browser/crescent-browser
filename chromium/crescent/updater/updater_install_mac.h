@@ -53,7 +53,7 @@ bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_t
 void CancelRelaunch(const base::FilePath& staged);
 
 // At launch: removes staging folders (".CrescentUpdate-*") left next to the running app by an earlier run, unless a process named in the folder's
-// .swap.pid or .staging.pid is still alive (another instance, or a swap that is pending), and installer folders old enough to be nobody's.
+// .swap.pid or .staging.pid is still alive (another instance, or a swap that is pending), and download folders ("CrescentUpdate..." in the temporary folder) whose owner process is gone: a disk image still mounted in one is detached at once (a folder without an owner file goes by age).
 void RemoveStaleStaging(const base::FilePath& running);
 
 // "0.1.1 · Chromium 160.0.8171.0 (Official Build) dev (arm64)": the About page's version line with the app's own version in front. The
