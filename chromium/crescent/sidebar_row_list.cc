@@ -135,9 +135,15 @@ class SidebarRowButton : public views::Button {
     const std::u16string name(PinRowButtonName(kind));
     GetViewAccessibility().SetName(name);
     SetTooltipText(name);
-    GetViewAccessibility().SetIsIgnored(kind == PinRowButton::kNone);
-    SetFocusBehavior(kind == PinRowButton::kNone ? FocusBehavior::NEVER : FocusBehavior::ACCESSIBLE_ONLY);
+    SetReachable(reachable_);
     SchedulePaint();
+  }
+  // Only a button that is drawn is a stop of the keyboard and a node of the accessibility tree (so a row is one stop of Tab, as in the sidebar).
+  void SetReachable(bool reachable) {
+    reachable_ = reachable;
+    const bool on = reachable && kind_ != PinRowButton::kNone;
+    SetFocusBehavior(on ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    GetViewAccessibility().SetIsIgnored(!on);
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
     if (kind_ == PinRowButton::kNone || !row_->ButtonDrawn()) return;
@@ -152,10 +158,13 @@ class SidebarRowButton : public views::Button {
   void OnBlur() override {
     views::Button::OnBlur();
     SchedulePaint();
+    // The keyboard moved on: the button stops being a stop unless the row is still hot.
+    row_->UpdateButton();
   }
 
  private:
   raw_ptr<SidebarRowView> row_;
+  bool reachable_ = false;
   PinRowButton kind_ = PinRowButton::kNone;
   SkColor color_ = SK_ColorBLACK;
 };
@@ -212,8 +221,24 @@ void SidebarRowView::Bind(size_t index, bool reset) {
   if (button_view_) {
     button_view_->Configure(button_, SkColor(list_->tokens().tab_text));
     button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
+    UpdateButton();
   }
   SchedulePaint();
+}
+
+void SidebarRowView::RefreshButtonKind() {
+  if (!button_view_ || row().kind != SpaceOutlineRow::Kind::kPin || !row().tab) return;
+  const PinRowButton kind = PinRowButtonOf(row().tab.get());
+  if (kind == button_) return;
+  button_ = kind;
+  button_view_->Configure(button_, SkColor(list_->tokens().tab_text));
+  button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
+  UpdateButton();
+  SchedulePaint();
+}
+
+void SidebarRowView::UpdateButton() {
+  if (button_view_) button_view_->SetReachable(ButtonDrawn());
 }
 
 void SidebarRowView::Park() {
@@ -223,6 +248,7 @@ void SidebarRowView::Park() {
   button_ = PinRowButton::kNone;
   if (button_view_) {
     button_view_->Configure(PinRowButton::kNone, SK_ColorBLACK);
+    button_view_->SetReachable(false);
     button_view_->SetBoundsRect(gfx::Rect());
   }
   SetFocusBehavior(FocusBehavior::NEVER);
@@ -427,12 +453,15 @@ void SidebarRowView::OnMouseCaptureLost() {
 
 void SidebarRowView::OnMouseEntered(const ui::MouseEvent&) {
   hot_ = true;
+  RefreshButtonKind();
+  UpdateButton();
   SchedulePaint();
   if (button_view_) button_view_->SchedulePaint();
 }
 
 void SidebarRowView::OnMouseExited(const ui::MouseEvent&) {
   hot_ = false;
+  UpdateButton();
   SchedulePaint();
   if (button_view_) button_view_->SchedulePaint();
 }
@@ -465,12 +494,15 @@ bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
 void SidebarRowView::OnFocus() {
   views::View::OnFocus();
   focus_visible_ = !pressed_;
+  RefreshButtonKind();
+  UpdateButton();
   list_->RowFocused(this);
   SchedulePaint();
 }
 
 void SidebarRowView::OnBlur() {
   views::View::OnBlur();
+  UpdateButton();
   SchedulePaint();
 }
 
@@ -588,7 +620,11 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
     std::vector<std::string> shown_keys;
     shown_keys.reserve(shown_.size());
     for (const size_t index : shown_) shown_keys.push_back(keys_[index]);
-    const int anchored = AnchoredScrollTop(old_shown_keys, old_geometry, shown_keys, geometry_, scroll_top, viewport);
+    // (a row that was dropped somewhere else is not what the view stays with)
+    std::set<std::string> moved;
+    for (const OutlineOp& op : diff.ops)
+      if (op.type == OutlineOpType::kMove) moved.insert(op.key);
+    const int anchored = AnchoredScrollTop(old_shown_keys, old_geometry, shown_keys, geometry_, scroll_top, viewport, moved);
     if (anchored != scroll_top) pending_scroll_top_ = anchored;
   }
   PreferredSizeChanged();
@@ -615,6 +651,8 @@ bool SidebarRowList::RefreshFacts() {
     changed = true;
     if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
   }
+  // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
+  for (const auto& [index, view] : built_) view->RefreshButtonKind();
   return changed;
 }
 
@@ -649,11 +687,10 @@ std::vector<size_t> SidebarRowList::HeldPositions() const {
     held.push_back(at);
     if (neighbours) held.push_back(at + 1);
   };
-  if (auto* manager = GetFocusManager()) {
-    const views::View* focused = manager->GetFocusedView();
-    auto* row = focused ? views::AsViewClass<SidebarRowView>(focused) : nullptr;
-    if (row && row->parent() == this) add(row->index(), true);
-  }
+  if (const SidebarRowView* row = FocusedRow()) add(row->index(), true);
+  // A row that is pressed stays (its release must find it), whatever a wheel scrolls.
+  for (const auto& [index, view] : built_)
+    if (view->Pressed()) add(index, false);
   if (focus_hint_) add(*focus_hint_, true);
   if (!hold_key_.empty())
     if (const auto found = key_index_.find(hold_key_); found != key_index_.end()) add(found->second, false);
@@ -713,6 +750,13 @@ void SidebarRowList::Realize() {
     view->Bind(index, /*reset=*/true);
     built_.emplace(index, view);
   }
+  // The keyboard goes through the built rows top to bottom, wherever their views are among the children (a view that was given back and bound to another row
+  // keeps its place there). This moves pointers only; nothing is laid out.
+  views::View* previous = empty_;
+  for (const auto& [index, view] : built_) {
+    if (previous) view->InsertAfterInFocusList(previous);
+    previous = view.get();
+  }
   PositionRows();
 }
 
@@ -754,11 +798,19 @@ std::vector<SidebarRowList::ShownRow> SidebarRowList::ShownRows() const {
   return out;
 }
 
-std::string SidebarRowList::FocusedKey() const {
+// The row of this list that has the keyboard: itself, or its "-" or "x".
+const SidebarRowView* SidebarRowList::FocusedRow() const {
   auto* manager = GetFocusManager();
   const views::View* focused = manager ? manager->GetFocusedView() : nullptr;
-  auto* row = focused ? views::AsViewClass<SidebarRowView>(focused) : nullptr;
-  return row && row->parent() == this ? row->key() : std::string();
+  if (!focused) return nullptr;
+  const views::View* candidate = views::AsViewClass<SidebarRowView>(focused);
+  if (!candidate && focused->parent()) candidate = views::AsViewClass<SidebarRowView>(focused->parent());
+  return candidate && candidate->parent() == this ? static_cast<const SidebarRowView*>(candidate) : nullptr;
+}
+
+std::string SidebarRowList::FocusedKey() const {
+  const SidebarRowView* row = FocusedRow();
+  return row ? row->key() : std::string();
 }
 
 bool SidebarRowList::FocusRow(const std::string& key) {

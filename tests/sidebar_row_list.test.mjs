@@ -59,6 +59,14 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.doesNotMatch(list, /RemoveChildView|ReorderChildView|DeleteSoon/, 'rows are neither removed nor reordered while the list scrolls');
   assert.match(list, /void SidebarRowView::Park\(\) \{[\s\S]{0,700}SetBoundsRect\(gfx::Rect\(\)\);/, 'a row given back has no size');
   assert.match(list, /FocusNeighbour\(index_, -1\)/, 'Up and Down move by row');
+  // Tab goes through the built rows top to bottom whatever their place among the children; a pressed row and the row with the keyboard (or its button) are never given back.
+  assert.match(list, /view->InsertAfterInFocusList\(previous\)/);
+  assert.match(list, /if \(view->Pressed\(\)\) add\(index, false\);/);
+  assert.match(list, /FocusedRow\(\)/);
+  // A pin's button follows its page, and is a stop of the keyboard only while it is drawn.
+  assert.match(list, /void SidebarRowView::OnMouseEntered\(const ui::MouseEvent&\) \{\n  hot_ = true;\n  RefreshButtonKind\(\);/);
+  assert.match(list, /on \? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER/);
+  assert.match(list, /moved\.insert\(op\.key\)/, 'a dropped row is not what the view stays with');
   // The geometry is the policy's, not a layout manager's.
   const layout = list.slice(list.indexOf('void SidebarRowList::Layout('), list.indexOf('std::vector<SidebarRowList::ShownRow>'));
   assert.doesNotMatch(layout, /SetLayoutManager|BoxLayout/);
@@ -84,6 +92,8 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');
   assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');
+  assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\)/, 'a pin or unpin changes which rows there are');
+  assert.match(feed, /change\.type\(\)!=TabStripModelChange::kSelectionOnly/, 'a tab that came, went, moved or was replaced does too');
   // The drop operations of PR #5 stay the only way to change anything.
   for (const name of ['PlaceSpaceRow', 'MovePinToSpaceAt', 'MoveFolderToSpaceAt', 'MoveRowToOtherProfile']) assert.match(views, new RegExp(`${name}\\(`));
   assert.doesNotMatch(list, /PlaceSpaceRow|MovePinToSpaceAt|SetDict\(|ActivateTabAt/, 'the list changes nothing itself');

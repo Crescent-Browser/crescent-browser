@@ -2131,9 +2131,13 @@ class SpacesTabFeed : public TabStripModelObserver {
    });
   }
   // TabStripModelObserver:
-  void OnTabStripModelChanged(TabStripModel*,const TabStripModelChange&,const TabStripSelectionChange& selection) override {
-   if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
+  void OnTabStripModelChanged(TabStripModel*,const TabStripModelChange& change,const TabStripSelectionChange& selection) override {
+   // A tab came, went, moved or was replaced (a pin closed in another window turns "-" into "x"): which rows there are may have changed. Otherwise only the page in front did.
+   if(change.type()!=TabStripModelChange::kSelectionOnly) changed_.Run(DirtyKindOf(change.type()==TabStripModelChange::kInserted?OutlineEvent::kTabInserted:change.type()==TabStripModelChange::kRemoved?OutlineEvent::kTabRemoved:OutlineEvent::kTabMoved));
+   else if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
   }
+  // A tab pinned or unpinned: its row comes or goes.
+  void OnTabPinnedStateChanged(tabs::TabHandle) override { changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged)); }
   void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
    // A page loading changes nothing a row says; a Today tab has no row here.
    if(type==TabChangeType::kLoadingOnly || !tab || !tab->IsPinned()) return;

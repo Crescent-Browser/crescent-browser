@@ -6,6 +6,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -86,13 +87,15 @@ inline int ClampScrollTop(int top, int total, int viewport) { return std::clamp(
 
 // Where the scroll goes when the rows change: the first row in view stays where it was on screen. `old_keys` and `new_keys`
 // are the keys of the rows shown before and after, `scroll_top` the old scroll offset. A row that is gone is stood in for by
-// the next one that is still there; with none, the offset is only kept within the new height.
+// the next one that is still there; with none, the offset is only kept within the new height. A row in `moved` (a drop took it somewhere else)
+// is not an anchor: the view stays with the rows around it, it does not follow the row.
 inline int AnchoredScrollTop(const std::vector<std::string>& old_keys, const RowGeometry& old_geometry,
                              const std::vector<std::string>& new_keys, const RowGeometry& new_geometry, int scroll_top,
-                             int viewport) {
+                             int viewport, const std::set<std::string>& moved = {}) {
   if (old_keys.empty() || new_keys.empty() || old_keys.size() != old_geometry.size() || new_keys.size() != new_geometry.size())
     return ClampScrollTop(scroll_top, new_geometry.total, viewport);
   for (size_t i = RowIndexAt(old_geometry, scroll_top); i < old_keys.size(); ++i) {
+    if (moved.contains(old_keys[i])) continue;
     const auto found = std::find(new_keys.begin(), new_keys.end(), old_keys[i]);
     if (found == new_keys.end()) continue;
     const size_t j = static_cast<size_t>(found - new_keys.begin());

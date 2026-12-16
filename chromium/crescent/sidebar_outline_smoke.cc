@@ -252,6 +252,12 @@ void Geometry() {
   // (row 21 was at 630, 25 below the view's top at 605; now it is row 20, at 600: 600 - 25 = 575)
   Check(AnchoredScrollTop(old_keys, g, removed, UniformRowGeometry(99, 28, 2), 605, 300) == 575, "a removed row is stood in for by the next");
   // Nothing in common: the offset is kept, within the new height.
+  // The first row in view is dropped five places down: the view stays with the rows around it, it does not follow the row.
+  std::vector<std::string> dropped = old_keys;
+  dropped.erase(dropped.begin() + 20);
+  dropped.insert(dropped.begin() + 25, "k20");
+  Check(AnchoredScrollTop(old_keys, g, dropped, g, 605, 300, {"k20"}) == 575, "a moved row is not the anchor");
+  Check(AnchoredScrollTop(old_keys, g, dropped, g, 605, 300) == 755, "(it would have followed the row)");
   Check(AnchoredScrollTop(old_keys, g, {"x"}, UniformRowGeometry(1, 28, 2), 605, 300) == 0, "another list: back at the top");
   Check(AnchoredScrollTop({}, RowGeometry{}, new_keys, bigger, 40, 300) == 40, "from an empty list the offset stays");
   Check(ClampScrollTop(5000, 2998, 300) == 2698 && ClampScrollTop(-4, 2998, 300) == 0 && ClampScrollTop(10, 100, 300) == 0, "clamped to the list");

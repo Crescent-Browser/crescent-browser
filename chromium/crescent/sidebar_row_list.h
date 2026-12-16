@@ -92,6 +92,11 @@ class SidebarRowView : public views::View {
   bool ButtonDrawn() const;
   PinRowButton button_kind() const { return button_; }
   void PressButton(const ui::Event& event);
+  // The button the page has now (another window may have closed its copy, a pin may have been unpinned), drawn, and reachable by the keyboard only while it is drawn.
+  void RefreshButtonKind();
+  void UpdateButton();
+  // Pressed and not yet released (or dragged): such a row is never given back to the pool.
+  bool Pressed() const { return pressed_ || press_.has_value(); }
 
   // views::View:
   void OnPaint(gfx::Canvas* canvas) override;
@@ -168,6 +173,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
 
   // The key of the row that has the keyboard (empty: none), and a way to give it back, after a page is built again.
   std::string FocusedKey() const;
+  const SidebarRowView* FocusedRow() const;
   bool FocusRow(const std::string& key);
   // The row `step` places up (-1) or down (+1) from row `index` among the rows that show gets the keyboard (scrolled to and built first). False at the ends.
   bool FocusNeighbour(size_t index, int step);
