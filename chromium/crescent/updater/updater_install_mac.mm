@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/xattr.h>
 
 #include <algorithm>
@@ -168,7 +169,14 @@ bool StagingFolderInUse(const base::FilePath& folder) {
 bool ClearQuarantine(const base::FilePath& bundle) {
   constexpr char kQuarantine[] = "com.apple.quarantine";
   const auto clear = [&](const base::FilePath& path) {
-    return removexattr(path.value().c_str(), kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR;
+    const char* name = path.value().c_str();
+    if (removexattr(name, kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR) return true;
+    // A read-only file (the bundle has some, such as gpu_shader_cache.bin) needs write permission for this: lend it, then give the mode back. The
+    // mode is not part of the signature.
+    struct stat info;
+    if (errno != EACCES || lstat(name, &info) != 0 || S_ISLNK(info.st_mode) || chmod(name, info.st_mode | S_IWUSR) != 0) return false;
+    const bool removed = removexattr(name, kQuarantine, XATTR_NOFOLLOW) == 0 || errno == ENOATTR;
+    return chmod(name, info.st_mode & 07777) == 0 && removed;
   };
   bool ok = clear(bundle);
   base::FileEnumerator entries(bundle, /*recursive=*/true,
