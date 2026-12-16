@@ -77,6 +77,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/pin_state.h"
 #include "crescent/profile_delete.h"
+#include "crescent/residency.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collector.h"
@@ -3751,6 +3752,7 @@ struct RowMoveToProfile {
     }
   }
   base::WeakPtr<BrowserWindowInterface> from, to;
+  base::WeakPtr<BrowserWindowInterface> notes;  // the window the person is looking at (the Library's): where a take-back says why
   base::FilePath source, target;
   bool is_folder = false;
   bool first = false;
@@ -3764,8 +3766,14 @@ struct RowMoveToProfile {
   base::OneShotTimer watchdog;
 };
 
-void NoteRowNotMoved(const base::WeakPtr<BrowserWindowInterface>& window, const std::u16string& note) {
-  if (window && window->GetWindow()) ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"Nothing was moved", note);
+// Said over the window the person is in (the Library's), else over the window the row was in, else the receiving one: `from` may be a hidden window of its Profile.
+void NoteRowNotMoved(const RowMoveToProfile& move, const std::u16string& note) {
+  for (const base::WeakPtr<BrowserWindowInterface>* window : {&move.notes, &move.from, &move.to}) {
+    if (*window && (*window)->GetWindow()) {
+      ShowProfileNote((*window)->GetWindow()->GetNativeWindow(), u"Nothing was moved", note);
+      return;
+    }
+  }
 }
 
 // What was made in the other Profile is closed again and forgotten, and the new folders go: this Profile keeps all it had.
@@ -3794,10 +3802,11 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
   BrowserWindowInterface* to = move->to.get();
   const auto stop = [&](const std::u16string& note) {
     TakeBackRowCopies(*move);
-    NoteRowNotMoved(move->from, note);
+    NoteRowNotMoved(*move, note);
   };
   if (!source || !target || !to) {
     TakeBackRowCopies(*move);
+    NoteRowNotMoved(*move, u"A window or Profile went away while the pages were being made, so nothing was moved.");
     return;
   }
   if (!written) {
@@ -3860,7 +3869,8 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
 }  // namespace
 
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
-                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first) {
+                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
+                                     base::WeakPtr<BrowserWindowInterface> notes) {
   if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
   Profile* source = from->GetProfile();
   Profile* target = to->GetProfile();
@@ -3955,7 +3965,7 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   }
   // A page that asks "Leave site?" when it closes could be answered Stay, and the pin would then be in both Profiles: such a move is refused up front (nothing is closed that could say no).
   for (const auto& weak : closing)
-    if (weak && weak->NeedToFireBeforeUnloadOrUnloadEvents()) return u"A page asks before it closes. Close it or answer it first, then move it.";
+    if (weak && PageMayAskBeforeLeaving(weak.get())) return u"A page asks before it closes. Close it or answer it first, then move it.";
   // Held to the end: neither Space is moved meanwhile, and phone sync takes no snapshot while the pages are in both Profiles.
   if (!MovesInProgress().Begin(source_key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
   move->keys.push_back(source_key);
@@ -3964,6 +3974,7 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   if (auto* sync = phone_sync::PhoneSync::Get()) move->hold = sync->BeginSpaceMove();
   move->from = from->GetWeakPtr();
   move->to = to->GetWeakPtr();
+  move->notes = std::move(notes);
   move->source = source->GetPath();
   move->target = target->GetPath();
   move->is_folder = is_folder;
@@ -3993,7 +4004,7 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
         move->finished = true;
         LOG(WARNING) << "a row move is taken back: the receiving Profile did not save in time";
         TakeBackRowCopies(*move);
-        NoteRowNotMoved(move->from, u"The other Profile did not save the pages in time, so nothing was moved.");
+        NoteRowNotMoved(*move, u"The other Profile did not save the pages in time, so nothing was moved.");
       },
       base::Unretained(move.get())));
   FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));

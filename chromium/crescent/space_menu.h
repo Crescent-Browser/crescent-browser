@@ -121,9 +121,10 @@ size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folde
 // and the folders (names, nesting, under new ids) are created in that Profile, and only when every page arrived are they removed here, without a record in the Archive (they did
 // not close; they moved). Cookies and site data do not move: the pages load with the other Profile's sign-ins. A split view is not carried. As a Space's move: refused while the other
 // Profile waits for "Restore pages?", is being deleted or has the Space moving; its session is written and the pages leave here only once that write holds (else all is taken back, with
-// a note), so what returns is only a refusal: a failure later is told in a note over `from`'s window.
+// a note), so what returns is only a refusal: a failure later is told in a note over `notes` (the window the person is in; else `from`'s, else `to`'s).
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
-                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first);
+                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
+                                     base::WeakPtr<BrowserWindowInterface> notes = base::WeakPtr<BrowserWindowInterface>());
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).

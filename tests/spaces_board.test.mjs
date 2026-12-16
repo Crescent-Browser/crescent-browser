@@ -61,7 +61,7 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(views, /void SpaceCard::SetTokens\(/);
   const looks = views.slice(views.indexOf('void LooksMayHaveChanged'), views.indexOf('// A control a rebuilt page gives the keyboard back to'));
   assert.doesNotMatch(looks, /Queue\(\)/, 'a preview step does not build the page again');
-  assert.match(views, /IconCache\(\)/, 'page icons found once are kept across rebuilds');
+  assert.match(views, /base::HashingLRUCache<std::string,ui::ImageModel>/, 'page icons found once are kept across rebuilds, the least recently used going first');
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
@@ -122,7 +122,9 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
   assert.match(across, /SpaceMovesNow\(/);
   assert.match(across, /SnapshotsInRow\(source, is_folder, folder, tab\.get\(\)\)/, 'a saved page does not go');
-  assert.match(across, /NeedToFireBeforeUnloadOrUnloadEvents/, 'a page that asks before it closes is refused up front');
+  assert.match(across, /PageMayAskBeforeLeaving\(weak\.get\(\)\)/, 'a page that may ask before it closes is refused up front');
+  assert.match(read('residency.cc'), /facts\.beforeunload = PageMayAskBeforeLeaving\(contents\)/, 'by the residency rule, not by every unload handler');
+  assert.match(across, /move->notes = std::move\(notes\)/, 'a take-back says why over the window the person is in');
   const after = menu.slice(menu.indexOf('void AfterRowSessionWritten('), menu.indexOf('std::u16string MoveRowToOtherProfile('));
   assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing)'), 'nothing leaves before everything arrived');
   assert.ok(after.indexOf('KeepSpaceTabInFront') < after.indexOf('CloseTabs(move->closing)'), 'the window keeps a tab before the pins close');

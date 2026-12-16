@@ -24,6 +24,7 @@
 #include "crescent/profile_delete.h"
 #include "ui/views/view_tracker.h"
 #include "base/no_destructor.h"
+#include "base/containers/lru_cache.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/page_icon.h"
 #include "ui/views/layout/proposed_layout.h"
@@ -2725,8 +2726,9 @@ class SpaceRowButton : public views::LabelButton {
  private:
  // The page's own icon once it has one: its favicon as the tab shows it, else the one stored for its address, else a globe.
 // Page icons found in the favicon database, kept across the page's rebuilds (a card lists every pin of its Space, a rebuild would ask the database for each again).
- static std::map<std::string,ui::ImageModel>& IconCache() {
-  static base::NoDestructor<std::map<std::string,ui::ImageModel>> cache;
+ static base::HashingLRUCache<std::string,ui::ImageModel>& IconCache() {
+  // The most recently used 5000 (several Profiles of ~600 pins each fit in one rebuild).
+  static base::NoDestructor<base::HashingLRUCache<std::string,ui::ImageModel>> cache(5000);
   return *cache;
  }
  void LoadPinIcon() {
@@ -2745,7 +2747,7 @@ class SpaceRowButton : public views::LabelButton {
   auto* profile=profile_.get();
   if(!profile || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
   const std::string key=profile->GetPath().AsUTF8Unsafe()+"|"+url.spec();
-  if(const auto found=IconCache().find(key);found!=IconCache().end()) {
+  if(const auto found=IconCache().Get(key);found!=IconCache().end()) {
    globe_=false;
    SetImageModel(STATE_NORMAL,found->second);
    return;
@@ -2754,9 +2756,7 @@ class SpaceRowButton : public views::LabelButton {
   if(!service) return;
   service->GetFaviconImageForPageURL(url,base::BindOnce([](base::WeakPtr<SpaceRowButton> row,std::string key,const favicon_base::FaviconImageResult& result) {
     if(result.image.IsEmpty()) return;
-    auto& cache=IconCache();
-    if(cache.size()>=2000) cache.clear();
-    cache.insert_or_assign(key,ui::ImageModel::FromImage(result.image));
+    IconCache().Put(key,ui::ImageModel::FromImage(result.image));
     if(row) {row->globe_=false;row->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromImage(result.image));}
   },weak_.GetWeakPtr(),key),&icon_tasks_);
  }
@@ -3100,7 +3100,7 @@ void SpacesPage::FinishRow(bool drop) {
   } else if(!move.to_window) {
    note=u"Open a window of that Profile first.";
   } else {
-   note=MoveRowToOtherProfile(move.from_window.get(),folder,move.row.id,move.row.tab,move.to_window.get(),move.to_space,move.list,move.before,move.first);
+   note=MoveRowToOtherProfile(move.from_window.get(),folder,move.row.id,move.row.tab,move.to_window.get(),move.to_space,move.list,move.before,move.first,shown);
   }
   if(self && !move.open_key.empty() && note.empty()) self->open_.insert(move.open_key);  // dropped into a folder: it opens, to show where it went
   if(!note.empty() && shown && shown->GetWindow()) ShowProfileNote(shown->GetWindow()->GetNativeWindow(),u"Nothing was moved",note);
