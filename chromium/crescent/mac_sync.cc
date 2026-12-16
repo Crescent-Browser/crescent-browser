@@ -83,6 +83,7 @@
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include <native/core/sync/apply.h>
+#include <native/core/sync/hub_client.h>
 #include <native/core/sync/publisher.h>
 
 namespace crescent::mac_sync {
@@ -788,7 +789,10 @@ void MacSync::Start() {
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
   // The Hub may have another address on the network this Mac is on now: a look for it is decided after the pull this wakes (a network that has gone looks for nothing).
   HubRediscovery::Get()->NetworkChanged();
-  if (type == net::NetworkChangeNotifier::CONNECTION_NONE) return;  // nothing to reach yet: the change that brings a network back is the one that wakes
+  if (type == net::NetworkChangeNotifier::CONNECTION_NONE) {
+    if (hosted_watch_) RetryHostedWatch(hosted_watch_generation_);
+    return;  // nothing to reach yet: the change that brings a network back is the one that wakes
+  }
   WakeFor(Wake::kNetworkChange);
 }
 
@@ -806,6 +810,7 @@ void MacSync::WakeFor(Wake wake) {
   Qa(base::DictValue().Set("event", "wake").Set("why", wake == Wake::kLongPoll ? "long-poll" : wake == Wake::kNetworkChange ? "network" : "resume"));
   // A short moment later: the network that just came back needs a second before the first request goes through.
   if (wake != Wake::kLongPoll) {
+    StopHostedWatch();  // a socket from before the sleep or the network change is not trusted to be alive
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&MacSync::Tick, weak_.GetWeakPtr()), base::Seconds(2));
   } else {
     Tick();
@@ -836,6 +841,146 @@ void MacSync::OnWatched(std::string answer) {
   // The Hub did not answer: the poll is not tried again before the back-off, and an ordinary round says what is wrong.
   ++failures_;
   not_before_ms_ = NowMs() + first_pull::PullBackoffMs(pull_.state, links_.empty(), failures_);
+}
+
+void MacSync::StopHostedWatch() {
+  ++hosted_watch_generation_;
+  hosted_watch_.reset();
+  hosted_watch_key_.clear();
+  hosted_watch_timer_.Stop();
+  hosted_tick_.Stop();
+  hosted_watch_starting_ = hosted_watch_open_ = hosted_pull_pending_ = false;
+  hosted_watch_failures_ = 0;
+  hosted_watch_not_before_ms_ = 0;
+}
+
+bool MacSync::MaintainHostedWatch() {
+  auto* join = DesktopSyncJoin::Get();
+  const auto replica = join->view();
+  if (move_paused_ || !replica.hosted || join->hosted_origin().is_empty()) {
+    if (!hosted_watch_key_.empty()) StopHostedWatch();
+    return replica.hosted;
+  }
+
+  const std::string key = replica.vault + ":" + replica.hub_public_key;
+  if (hosted_watch_key_ != key) {
+    StopHostedWatch();
+    hosted_watch_key_ = key;
+  }
+  if (round_ || hosted_watch_ || hosted_watch_starting_ ||
+      NowMs() < hosted_watch_not_before_ms_) return true;
+
+  const uint64_t generation = ++hosted_watch_generation_;
+  hosted_watch_starting_ = true;
+  hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
+      base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
+  const bool posted = join->PostToReplica<std::unique_ptr<sync::HostedWatchRequest>>(
+      base::BindOnce([](SyncReplicaService* service, base::FilePath) {
+        return service->PrepareHostedWatch();
+      }),
+      base::BindOnce(&MacSync::OnHostedWatchPrepared, weak_.GetWeakPtr(), generation));
+  if (!posted) RetryHostedWatch(generation);
+  return true;
+}
+
+void MacSync::OnHostedWatchPrepared(
+    uint64_t generation,
+    std::unique_ptr<sync::HostedWatchRequest> request) {
+  if (generation != hosted_watch_generation_) return;
+  hosted_watch_starting_ = false;
+  auto* join = DesktopSyncJoin::Get();
+  const GURL origin = join->hosted_origin();
+  const auto replica = join->view();
+  if (!Eligible(nullptr) || move_paused_ || !replica.hosted ||
+      hosted_watch_key_ != replica.vault + ":" + replica.hub_public_key) {
+    StopHostedWatch();
+    return;
+  }
+  if (!request || origin.is_empty()) {
+    RetryHostedWatch(generation);
+    return;
+  }
+  hosted_watch_ = std::make_unique<HostedWatchSocket>(
+      origin, std::move(*request),
+      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation));
+  hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
+      base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
+}
+
+void MacSync::OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event event) {
+  if (generation != hosted_watch_generation_) return;
+  switch (event) {
+    case HostedWatchSocket::Event::kOpened:
+      hosted_watch_open_ = true;
+      ArmHostedPing(generation);
+      // A pull after subscription closes the race between the last verified
+      // cursor and the upgrade. It also catches up after a disconnected period.
+      break;
+    case HostedWatchSocket::Event::kChanged:
+      break;
+    case HostedWatchSocket::Event::kRevoked:
+      // Only a signed HTTP answer can change membership.
+      [[fallthrough]];
+    case HostedWatchSocket::Event::kClosed:
+      RetryHostedWatch(generation);
+      return;
+  }
+  Qa(base::DictValue().Set("event", "hosted-watch")
+                      .Set("state", event == HostedWatchSocket::Event::kOpened ? "opened" : "changed"));
+  hosted_pull_pending_ = true;
+  QueueHostedTick();
+}
+
+void MacSync::ArmHostedPing(uint64_t generation) {
+  hosted_watch_timer_.Start(FROM_HERE, base::Seconds(45),
+      base::BindOnce(&MacSync::PingHostedWatch, weak_.GetWeakPtr(), generation));
+}
+
+void MacSync::PingHostedWatch(uint64_t generation) {
+  if (generation != hosted_watch_generation_ || !hosted_watch_open_) return;
+  hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
+      base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
+  hosted_watch_->Ping(base::BindOnce([](base::WeakPtr<MacSync> self,
+                                       uint64_t generation, bool ok) {
+    if (!self || generation != self->hosted_watch_generation_) return;
+    if (ok) {
+      self->hosted_watch_failures_ = 0;
+      self->ArmHostedPing(generation);
+    } else {
+      self->RetryHostedWatch(generation);
+    }
+  }, weak_.GetWeakPtr(), generation));
+}
+
+void MacSync::RetryHostedWatch(uint64_t generation) {
+  if (generation != hosted_watch_generation_) return;
+  ++hosted_watch_generation_;
+  hosted_watch_timer_.Stop();
+  hosted_watch_.reset();
+  hosted_watch_starting_ = false;
+  hosted_watch_not_before_ms_ = NowMs() + BackoffMs(++hosted_watch_failures_);
+  if (hosted_watch_open_) {
+    hosted_watch_open_ = false;
+    hosted_pull_pending_ = true;
+    QueueHostedTick();
+    Qa(base::DictValue().Set("event", "hosted-watch").Set("state", "closed"));
+  }
+}
+
+void MacSync::QueueHostedTick() {
+  if (!hosted_tick_.IsRunning()) {
+    hosted_tick_.Start(FROM_HERE, base::Milliseconds(250),
+                       base::BindOnce(&MacSync::Tick, weak_.GetWeakPtr()));
+  }
+}
+
+bool MacSync::RecordsCurrent() const {
+  if (move_paused_ || view_.last_synced.is_null()) return false;
+  if (!hosted_watch_key_.empty() && (hosted_pull_pending_ || round_ || failures_ != 0)) return false;
+  // A joined computer plans from what it last pulled, so only while that is recent (a Hub is asked every 10 seconds while it answers; Crescent
+  // Cloud says over its socket when to ask).
+  const auto maximum_age = hosted_watch_open_ ? base::Milliseconds(kHostedReconcileMs) : base::Seconds(60);
+  return base::Time::Now() - view_.last_synced <= maximum_age;
 }
 
 void MacSync::SyncNow() {
@@ -1044,6 +1189,7 @@ void MacSync::Tick() {
   Profile* candidate = nullptr;
   ineligible_ = !Eligible(&candidate);
   if (ineligible_) {
+    if (!hosted_watch_key_.empty()) StopHostedWatch();
     if (view_.phase != View::Phase::kOff && !round_) SetPhase(View::Phase::kOff);
     if (qa_stopped_ || (QaOn() && DesktopSyncJoin::Get()->view().phase == "revoked")) {  // (the QA enrollment's Stop, or a pairing the Hub ended: only its own "connect" / "rejoin" is looked for in the edits file meanwhile)
       RunQaEdits();
@@ -1054,6 +1200,7 @@ void MacSync::Tick() {
   if (view_.phase == View::Phase::kOff) SetPhase(View::Phase::kWaiting);
   EnsurePullWindows();
   EvaluatePull();
+  const bool hosted = MaintainHostedWatch();
   if (round_) return;
   RunQaEdits();
   if (!qa_edits_text_.empty()) ProcessQaEdits(std::string());
@@ -1092,6 +1239,10 @@ void MacSync::Tick() {
   facts.busy = false;
   facts.now_ms = now;
   facts.last_pull_ms = last_pull_ms_;
+  if (hosted) {
+    facts.pull_every_ms = HostedPullEveryMs(hosted_watch_open_);
+    facts.pull_pending = hosted_pull_pending_;
+  }
   facts.not_before_ms = not_before_ms_;
   facts.requested = requested_;
   facts.send_owed = send_owed_;
@@ -1106,6 +1257,7 @@ void MacSync::Tick() {
   WatchFacts watch;
   watch.busy = round_ != nullptr || move_paused_;  // (a long poll holds the replica's sequence; none starts while it must hold still)
   watch.watching = watching_;
+  watch.hosted = hosted;
   watch.linked = !links_.empty();
   watch.pulled_once = last_pull_ms_ >= 0;
   watch.now_ms = now;
@@ -1123,6 +1275,7 @@ void MacSync::StartRound(RoundReason kind) {
   round_->pairing = pairing_generation_;
   round_->spaces_gone.at_end = [this](const mass_removal::SpacesGone& gone) { TellSpacesGone(gone); };
   round_->kind = kind;
+  hosted_pull_pending_ = false;
   round_->pull = true;
   round_->gate_pending = local_change_ready_;  // a look said "send": this round owns the gate until it has sent (or given up)
   requested_ = false;
@@ -1142,10 +1295,12 @@ void MacSync::EndRound(uint64_t id, bool failed) {
   if (failed) {
     ++failures_;
     not_before_ms_ = NowMs() + first_pull::PullBackoffMs(pull_.state, links_.empty(), failures_);
+    if (!hosted_watch_key_.empty()) hosted_pull_pending_ = true;
   }
   round_watchdog_.Stop();
   CutLinkShort();  // a link that never completed must not leave the Hub Profile's id on this Profile
   round_.reset();  // (this tells the Spaces the round removed: Round::spaces_gone)
+  if (!failed && hosted_pull_pending_) QueueHostedTick();  // (something changed while the round ran)
   Notify();
 }
 
@@ -1164,6 +1319,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     return;
   }
   if (read.revoked) {
+    StopHostedWatch();
     other_feed_->Clear();  // this computer was removed from the Hub: it has no business with the others' tabs
     SetPhase(View::Phase::kError, "DEVICE_REVOKED");
     // The join's own view learns it now (its phase becomes "revoked"): Settings and Welcome show the removed Mac's words and **Join your Hub again** from it, and this loop rests (MayRun).
@@ -1171,6 +1327,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     EndRound(id, false);
     return;
   }
+  DesktopSyncJoin::Get()->RecordHostedPull(read.pulled);
   if (!read.pulled) {
     // What the pull applied before it stopped may have been a revocation: the members the replica now has are applied (the rows are not read again: the tree was not read).
     TakeOtherMembers(r.pairing, read);
@@ -1202,6 +1359,8 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   other_feed_->Read(std::move(read.other_tabs), std::move(read.other_members));
   ProjectOtherComputers();
   view_.unsent = read.unsent;
+  // (Crescent Cloud is asked seldom: what could not be sent is owed, or it would wait for the next pull)
+  if (!hosted_watch_key_.empty() && read.unsent > 0) r.send_owed = true;
   r.kept = read.kept;
   r.pending = read.pending;
   pull_pending_links_ = read.pending;
@@ -1421,6 +1580,11 @@ void MacSync::TellSpacesGone(const mass_removal::SpacesGone& gone) {
 }
 
 void MacSync::AddNotice(Notice notice) {
+  if (DesktopSyncJoin::Get()->view().hosted) {
+    // The notices are written for a Hub; on Crescent Cloud the library is there.
+    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub Mac", "your first Mac");
+    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub", "Crescent Cloud");
+  }
   view_.notices = ::crescent::mac_sync::AddNotice(view_.notices, std::move(notice));
   SaveNotices();
   Notify();
@@ -1510,6 +1674,7 @@ void MacSync::PairingClosed() {
   other_feed_->Clear();   // the others' tabs of a pairing that is closed are never shown, opened or copied
   other_vault_.clear();
   if (round_) EndRound(round_->id, false);
+  StopHostedWatch();  // (after the round: ending it must not queue a tick for the socket that goes)
 }
 
 void MacSync::PairingRetired() {
@@ -3557,6 +3722,7 @@ base::DictValue MacSync::PullFacts() {
   {
     // How this Mac reaches the Hub: a VPN address this Mac verified (the provider's name when the Hub said it), else the same network.
     const auto join = DesktopSyncJoin::Get()->view();
+    facts.Set("cloud", join.hosted);
     facts.Set("route", join.vpn_verified ? "vpn" : join.route_verified ? "network" : "");
     if (join.vpn_verified && !join.hub_vpn_provider.empty()) {
       const std::string& provider = join.hub_vpn_provider;

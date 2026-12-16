@@ -162,7 +162,7 @@
     personal: ['Personal Hub', 'Your Mac hosts the Hub. Your other devices sync securely ' + personalHubRoute],
     // Before paying the picture says what it costs; once paid it does not.
     get cloud() {
-      const paid = state.step === 16 && checklist.kind === 'cloud';
+      const paid = (state.step === 16 && checklist.kind === 'cloud') || (state.step === 11 && setupHosted);
       return ['Crescent Cloud', 'We host your encrypted library, so your Mac can even be switched off.' +
         (paid ? '' : ` Paid, from ${money(cheapestMonthly())}/month.`)];
     },
@@ -367,9 +367,10 @@
   tourReduced.addEventListener('change', scheduleIntro);
   document.addEventListener('visibilitychange', scheduleIntro);
 
-  let tourHostShown = false;
+  let tourHostShown = false, tourHostedShown = false;
   function renderScene() {
     tourHostShown = hubHostHere();
+    tourHostedShown = setupHosted;
     const preview = [5, 6, 8].includes(state.step);
     const routeStage = routeStageShown();
     const sticker = routeStage ? undefined : {
@@ -394,7 +395,7 @@
       $('tour-screen').append(canvas);
       const choice = activeTourChoice();
       if (choice) displaySlide(choice[1], choice[2]);
-      else if (pricingVisible() || state.step === 15) displaySlide('cloud');
+      else if (pricingVisible() || state.step === 15 || (state.step === 11 && setupHosted)) displaySlide('cloud');
       else displaySlide(defaultTourHost() ? 'personal' : 'single');
     } else if ($('tour-screen').contains(canvas)) {
       tour.before(canvas);
@@ -423,7 +424,11 @@
     if (state.step === 7) return void backFromPrivacy();
     // A payment that is open, waiting or done is not left with Escape.
     if (state.step === 15) return ['opening', 'waiting'].includes(cloudFlow.phase) ? undefined : void show(9);
-    if (state.step === 16) return void show(checklist.back || 9);
+    if (state.step === 16) {
+      if (cloudCommitted()) return;
+      if (checklist.kind === 'cloud') { cloudSetup.letGo = true; cloudSetup.token++; clearTimeout(cloudSetup.timer); }
+      return void show(checklist.back || 9);
+    }
     if (state.step === 10 || state.step === 12) {
       if (state.step === 10 && activeSetup?.control) return;
       queuedSetup = null;
@@ -1340,6 +1345,10 @@
         : setupState === 'initialized' ? 'This Mac hosts your Personal Hub.'
         : 'Crescent Browser will keep checking for your Personal Hub.',
     };
+    if (setupHosted) {
+      details.local = 'Your library syncs through Crescent Cloud.';
+      details.client = setupState === 'connected' ? 'This Mac is connected to Crescent Cloud.' : 'Crescent Browser will keep checking Crescent Cloud.';
+    }
     $('dock-help').hidden = !navigator.platform.startsWith('Mac');
     $('sync-summary').hidden = !!state.server?.completed;
     $('sync-summary-detail').textContent = details[state.route];
@@ -1393,9 +1402,10 @@
   // Refusals of an account that has no Hub yet (it is this Mac that cannot host one): only these may go on without multi-device sync.
   const accountsWithoutHub = new Set(['otherAccount', 'leftover']);
   const recoveryStates = new Set(['recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host']);
-  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubOffline', 'connected', 'managed']);
+  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubOffline', 'connected', 'managed',
+    'cloudWaiting', 'cloudError', 'cloudMoved']);
   const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubOffline', 'connected']);
-  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubOffline']);
+  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved']);
   // This Mac may go on to its own settings (Appearance, Privacy, Mac settings) only once its Hub is here.
   // Nothing in those steps is synced yet, so they belong to this Mac, but walking through them while the Hub is
   // still being set up or reached would be busywork: the wait itself offers only Check again and Use without multi-device sync.
@@ -1445,6 +1455,11 @@
     failed: 'Crescent Browser couldn’t complete sign-in. Try again.',
   };
   let setupState = 'loading';
+  // Crescent Cloud (native `hosted` and `personalHub`): this Mac syncs through it; the account has a Personal Hub, so it is never sent to pay.
+  let setupHosted = false, accountPersonalHub = false;
+  // A Mac joining a library that is on Crescent Cloud, and the states in which the Mac that made it finishes on the checklist.
+  const cloudJoinStates = new Set(['cloudWaiting', 'cloudError', 'cloudMoved', 'connecting', 'connected', 'hubOffline']);
+  const cloudFounderStates = new Set(['cloudKit', 'cloudReady', 'cloudError', 'cloudMoved', 'hubOffline']);
   let setupTimer;
   let activeSetup = null;
   let queuedSetup = null;
@@ -1458,19 +1473,23 @@
   const HOST_DETAIL = $('setup-host-detail').textContent, OTHER_DETAIL = $('setup-other-detail').textContent;
   // Step 11, under "Your Hub is here.": what this Mac does with the Hub's library (native `macSync`, crescent/mac_sync.h), and the one choice for a Profile that has Spaces or pins of its own.
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const MAC_SYNC_TEXT = {keep: document.querySelector('input[value="keep"][name="mac-sync-choice"]').parentElement.querySelector('.small'),
+                         merge: document.querySelector('input[value="merge"][name="mac-sync-choice"]').parentElement.querySelector('b')};
   function renderMacSync(facts, joinedHere) {
+    MAC_SYNC_TEXT.merge.textContent = setupHosted ? 'Add this Mac\u2019s Spaces to Crescent Cloud' : 'Add this Mac\u2019s Spaces to my Hub';
+    MAC_SYNC_TEXT.keep.textContent = `${setupHosted ? 'Your Crescent Cloud library' : 'Your Hub\u2019s library'} opens in a new Profile. This one stays as it is and does not sync.`;
     const choice = $('mac-sync-choice'), progress = $('mac-sync-progress');
     const mac = joinedHere && facts ? facts : {state: 'off'};
     choice.hidden = mac.state !== 'choose';
     if (mac.state === 'choose') {
-      $('mac-sync-merge-text').textContent = `Your ${plural(mac.ownSpaces || 0, 'Space', 'Spaces')} and ${plural(mac.ownPins || 0, 'pin', 'pins')} join the ones on your Hub and appear on your other devices. Nothing is removed.`;
+      $('mac-sync-merge-text').textContent = `Your ${plural(mac.ownSpaces || 0, 'Space', 'Spaces')} and ${plural(mac.ownPins || 0, 'pin', 'pins')} join the ones ${setupHosted ? 'in Crescent Cloud' : 'on your Hub'} and appear on your other devices. Nothing is removed.`;
     }
-    const hub = mac.hubName || 'your Hub Mac';
+    const hub = setupHosted ? 'Crescent Cloud' : mac.hubName || 'your Hub Mac';
     let text = '';
     if (mac.state === 'linking' || mac.state === 'syncing') {
       text = mac.total > 0 && mac.have < mac.total ? `Bringing in your Spaces and pins from ${hub}. ${mac.have} of ${mac.total}.` : `Bringing in your Spaces and pins from ${hub}.`;
     } else if (mac.state === 'upToDate') text = 'Your library is on this Mac.';
-    else if (mac.state === 'updateHub') text = 'Update Crescent Browser on your Hub Mac to sync this Mac.';
+    else if (mac.state === 'updateHub') text = `Update Crescent Browser on your ${setupHosted ? 'first' : 'Hub'} Mac to sync this Mac.`;
     else if (mac.state === 'needsWindow') text = 'Your library arrives as soon as a window of this Profile is open.';
     progress.textContent = text;
     progress.hidden = !text;
@@ -1481,6 +1500,7 @@
     const picked = document.querySelector('input[name="mac-sync-choice"]:checked');
     send('macSyncChoice', picked ? picked.value : 'merge').catch(() => {});
   }
+  const CLIENT_NOTE = $('client-per-mac-note').textContent, SIGNOUT_HINT = $('client-signout-hint').textContent;
   const JOINED_SILENT_TEXT = 'This Mac has already joined your Hub, so you can go on. It syncs again by itself when your other Mac is awake with Crescent Browser open.';
   const OLD_HUB_HOST_DETAIL = 'Your earlier Hub is still on this Mac. Using this Mac again reconnects that same Hub to your account: its paired phones stay, and if you saved its Recovery Kit you won’t be asked for it again.';
   const OLD_HUB_OTHER_DETAIL = 'Your earlier Hub on this Mac is kept. If you connect to another Mac’s Hub, you’ll be asked first to retire the old one; nothing is deleted.';
@@ -1869,7 +1889,7 @@
   // The panel belongs to a Hub that is here: this Mac's own, on its Recovery Kit step, or the one this Mac joined.
   function routeActive() {
     if (state.step === 10) return recoveryStates.has(setupState);
-    return state.step === 11 && clientHubHere && !['initialized', 'managed'].includes(setupState);
+    return state.step === 11 && clientHubHere && !setupHosted && !['initialized', 'managed'].includes(setupState);
   }
   const routeStageShown = () => routeActive() && (state.step === 11 || route.on);
 
@@ -2245,6 +2265,8 @@
     canReleaseStart = result.canReleaseStart === true;
     oldHubHere = result.oldHub === true;
     if (result.reusedHub === true) hubReusedNote = true;
+    setupHosted = result.hosted === true;
+    accountPersonalHub = result.personalHub === true;
     if (['guest', 'changed', 'conflict', 'choose', 'rejoinFailed'].includes(setupState)) {
       hubReusedNote = false;
       kitReadyToConfirm = false;
@@ -2258,6 +2280,19 @@
     if (request.thenLocal && ['release', 'releaseStart'].includes(action) && setupState === 'choose') {
       // The reservation is free again, so local-only is now valid on this Mac.
       return updateSetup({control: request.control, action: 'local', args: []});
+    }
+    // This Mac made (or is making) the account's library on Crescent Cloud: the checklist is where that is finished, with its Recovery Kit.
+    // A person who went back from it before the library existed gets the Hub choices again.
+    if (setupHosted && result.hostedFounder === true && cloudFounderStates.has(setupState)) {
+      if (cloudSetup.letGo && !['cloudKit', 'cloudReady'].includes(setupState)) setupState = 'choose';
+      else {
+        showSetupPending('');
+        document.body.dataset.ready = 'true';
+        cloudSetup.token++;
+        applyCloudSetup(result);
+        openChecklist('cloud');
+        return;
+      }
     }
     let destination = state.step;
     if (['loading', 'guest', 'local', 'changed', 'conflict', 'rejoinFailed'].includes(setupState)) destination = 1;
@@ -2299,7 +2334,8 @@
       }
     }
     // Signing in from the Crescent Cloud checkout comes back to it, with the plan still chosen.
-    if (cloud.resume && requestStep === 1 && destination === 9) destination = 15;
+    // (An account with a Personal Hub goes there too: it is told why there is nothing to pay.)
+    if (cloud.resume && requestStep === 1 && (destination === 9 || accountPersonalHub)) destination = 15;
     if (destination !== state.step) {
       // The response already represents this account step (the import step is the exception: it still has to load its sources).
       show(destination, {focus: false, load: pastKit});
@@ -2383,17 +2419,30 @@
     $('client-message').textContent = silent ? JOINED_SILENT_TEXT : checking ? 'Crescent Browser is checking that your Hub answers.'
       : joinedClient && answering ? setupMessages.connected : status || message;
     clientHubHere = hubHereStates.has(setupState) || joinedClient || (clientHubHere && setupState === 'connecting');
+    if (setupHosted) {
+      $('title-11').textContent = setupState === 'cloudWaiting' ? 'Approve this Mac.' : setupState === 'cloudMoved' ? 'Sync is paused.'
+        : setupState === 'cloudError' ? 'Crescent Cloud isn\u2019t connected.' : answering ? 'Your library is here.'
+        : silent ? 'Crescent Cloud isn\u2019t answering.' : setupState === 'hubOffline' ? 'Waiting for Crescent Cloud.' : 'Connecting to Crescent Cloud.';
+      $('eyebrow-11').textContent = 'Crescent Cloud \u00b7 another Mac';
+      $('client-message').textContent = setupState === 'cloudWaiting'
+        ? `On your first Mac, open Settings \u203a Account and approve this Mac. Check that it shows the code ${result.hostedRequestCode || ''}.`
+        : ['cloudError', 'cloudMoved'].includes(setupState) ? result.hostedProblem || 'Crescent Browser couldn\u2019t connect to Crescent Cloud.'
+        : answering ? 'Connected to Crescent Cloud.' : silent || setupState === 'hubOffline' ? 'Changes on this Mac wait until Crescent Cloud answers.'
+        : 'Crescent Browser is bringing your library to this Mac.';
+    }
+    $('client-per-mac-note').textContent = setupHosted ? CLIENT_NOTE.replace('your Hub', 'Crescent Cloud') : CLIENT_NOTE;
+    $('client-signout-hint').textContent = setupHosted ? SIGNOUT_HINT.replace('your Hub', 'Crescent Cloud') : SIGNOUT_HINT;
     renderMacSync(result.macSync, joinedClient || connected);
     $('client-continue').hidden = !clientHubHere;
     $('client-per-mac-note').hidden = !(clientHubHere && !initialized && !managed);
-    $('client-network').hidden = answering || initialized || managed;
+    $('client-network').hidden = setupHosted || answering || initialized || managed;
     $('client-retry').hidden = answering || initialized || managed;
     // An account that has a Hub: this Mac reaches it to finish Welcome (2026-12-06; there is no "Use without multi-device sync" here). While it is still connecting for the first time, or the Hub has not
     // answered yet, the other way forward is signing out of the account, which keeps everything on this Mac and uses it on its own. A Mac that has already joined goes on with its Hub's library, and
     // the Hub syncs again by itself, so it has no need to.
     $('client-signout').hidden = !((skippableStates.has(setupState) && !joinedClient) || (state.step === 11 && setupState === 'unavailable'));
     $('client-signout-hint').hidden = $('client-signout').hidden;
-    if (hubHostHere() !== tourHostShown) renderScene();
+    if (hubHostHere() !== tourHostShown || setupHosted !== tourHostedShown) renderScene();
     const route = $('hub-route-options');
     route.hidden = !result.routeAvailable;
     if (result.routeAvailable && !routeShown) {
@@ -2420,7 +2469,7 @@
     if ([10, 11].includes(state.step)) refreshRoute('describe', route.provider);
     if (runQueuedSetup()) return;
     showSetupPending('');
-    if (state.step === 12 || (state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'connected', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
+    if (state.step === 12 || (state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'connected', 'cloudWaiting', 'cloudError', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
       setupTimer = setTimeout(updateSetup, setupState === 'loading' ? 250 : state.step === 13 ? 1000 : 5000);
     }
   }
@@ -2567,7 +2616,7 @@
   //                           localNetworkStatusAvailable: true once it can answer localNetworkStatus (default false),
   //                           defaultBrowserTrialAvailable: true once setDefaultBrowser takes {mode, days} (default false).
   //   cloudEntitlement     -> {state: 'none' | 'pending' | 'active', plan: 'cloud' | 'cloud-plus', devices, storageBytes}; may also arrive as a pushed event of the same name.
-  //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed'}
+  //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed' | 'computerSession' (this sign-in cannot set up Cloud: nothing to pay)}
   //   localNetworkStatus   -> {state: 'allowed' | 'denied' | 'unknown'};  openLocalNetworkSettings -> nothing.
   //   setDefaultBrowser    {mode: 'always'} or {mode: 'trial', days: 7} -> the default-browser info (state 'default' | 'trial' | ...).
   // None of these is sent while its flag is off, so a browser without them never receives a message it does not know.
@@ -2615,7 +2664,8 @@
 
   // The plans are visible while Crescent Cloud is hovered, focused or selected, while its tab is chosen, and on the checkout step.
   function pricingVisible() {
-    if (state.step === 15) return true;
+    // (no plans beside "there is nothing to pay")
+    if (state.step === 15) return !(cloudFlow.phase === 'error' && cloudFlow.error === 'personalHub');
     if (state.step !== 9 || oldHubShown || joiningChoice() || cloudBlocked()) return false;
     // Hovering or focusing one of the Mac options shows that option's picture, never the plans over it.
     const choice = activeTourChoice();
@@ -2704,8 +2754,14 @@
     cta.textContent = text;
     cta.dataset.state = ctaState;
     $('setup-cloud-note').hidden = !(chosen && !open);
-    card.setAttribute('aria-disabled', String(chosen && ctaState !== 'go'));
-    const ready = chosen && ctaState === 'go';
+    // An account with a Personal Hub is never sent to pay: the card says why instead of offering it.
+    const personal = open && accountPersonalHub;
+    if (personal) {
+      $('setup-cloud-line').textContent = 'Moving a Personal Hub to Crescent Cloud comes in a later update';
+      cta.hidden = true;
+    }
+    card.setAttribute('aria-disabled', String(personal || (chosen && ctaState !== 'go')));
+    const ready = !personal && chosen && ctaState === 'go';
     card.toggleAttribute('data-primary', ready);
     // Enter must pay only while Crescent Cloud is the chosen, ready option.
     if (ready) $('setup-host').removeAttribute('data-primary');
@@ -2731,6 +2787,7 @@
       return;
     }
     if (!cloudPlan()) { if (event.detail === 0) focusPlans(); return; }
+    if (accountPersonalHub) return;
     if (!cloudCheckoutAvailable()) return;
     cloud.auto = true;
     show(15);
@@ -2778,6 +2835,8 @@
     // Paid (or already subscribed): straight on to the checklist, whose Cloud row says the Hub is included. No page in between.
     if (phase === 'active') {
       clearTimeout(cloudFlow.poll);
+      cloudSetup.state = '';
+      cloudSetup.letGo = false;
       return openChecklist('cloud');
     }
     renderCloudCheckout();
@@ -2810,9 +2869,22 @@
       return setCloudPhase('signIn');
     }
     // Signed in, but this account cannot take Crescent Cloud as it is (another account's connection here, a changed account, a refusal).
-    if (['changed', 'conflict', 'rejoinFailed'].includes(account.state)) return setCloudPhase('error', 'account');
+    if (['changed', 'conflict', 'rejoinFailed', 'cloudMoved', 'oldHub'].includes(account.state)) return setCloudPhase('error', 'account');
     // Without hosted sync in this browser nothing is asked of the native side: the plans are only shown.
     if (!cloudCheckoutAvailable()) return setCloudPhase('ready');
+    // Decided before anyone pays: an account with a Personal Hub cannot move it yet.
+    accountPersonalHub = account.personalHub === true;
+    if (accountPersonalHub) return setCloudPhase('error', 'personalHub');
+    // The library is on Crescent Cloud already and another Mac made it: this Mac asks to join, on the step that shows its code.
+    if (account.hosted === true && account.hostedFounder !== true && cloudJoinStates.has(account.state)) {
+      cloud.auto = false;
+      cloud.resume = false;
+      setupHosted = true;
+      setupState = account.state;
+      show(11);
+      return;
+    }
+    if (account.hosted !== true && account.hostedAvailable === false) return setCloudPhase('error', 'account');
     const entitlement = await readEntitlement();
     if (staleCloud(token)) return;
     if (entitlement.error) return setCloudPhase('error', 'offline');
@@ -2871,7 +2943,7 @@
     if (staleCloud(token)) return;
     cloudFlow.retryCheckout = true;
     if (reply?.opened === true) { cloud.opened = true; setCloudPhase('waiting'); }
-    else setCloudPhase('error', reply?.error === 'offline' ? 'offline' : 'openFailed');
+    else setCloudPhase('error', ['offline', 'computerSession'].includes(reply?.error) ? reply.error : 'openFailed');
   }
   // "I prefer free self-hosting": back to the Hub choices with Crescent Cloud let go and this Mac's own Hub in focus. A payment that went
   // through meanwhile is not lost: the Hub step reads the subscription again (recheckCloud) and its card then says so.
@@ -2893,9 +2965,20 @@
     if (reply.state === 'active' || reply.state === 'pending') return applyEntitlement(reply);
     startCheckout();
   }
+  // Signs out and returns to the account step with the plan kept: after signing in there, checkout is offered again.
+  async function signInAgainForCloud() {
+    const token = cloudFlow.token;
+    await send('accountSetup', 'signOut').catch(() => null);
+    if (staleCloud(token)) return;
+    cloud.resume = true;
+    cloud.auto = true;
+    show(1);
+  }
   function cloudPrimary() {
     if (state.step !== 15) return;
     const phase = cloudFlow.phase;
+    if (phase === 'error' && cloudFlow.error === 'personalHub') return preferSelfHosting();
+    if (phase === 'error' && cloudFlow.error === 'computerSession') return signInAgainForCloud();
     if (phase === 'signIn') { cloud.resume = true; cloud.auto = true; show(1); }
     else if (phase === 'ready') startCheckout();
     else if (phase === 'error') cloudFlow.retryCheckout && cloudFlow.error !== 'account' ? retryCloud() : checkCloudAccount();
@@ -2916,6 +2999,8 @@
         offline: ['You’re offline.', 'Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.'],
         openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open your web browser. Try again, or choose another option.'],
         account: ['This account needs attention first.', 'Crescent Browser can’t use Crescent Cloud with this account as it is. Choose another option, or go back to the account step.'],
+        computerSession: ['Sign in another way for Crescent Cloud.', 'This sign-in can’t set up Crescent Cloud, so checkout wasn’t opened. Sign out, then sign in with Apple, Google or Microsoft. Email and password can’t set up Cloud yet.'],
+        personalHub: ['You already have a Personal Hub.', 'Moving a Personal Hub to Crescent Cloud comes in a later update, so there is nothing to pay. You can keep using your Personal Hub, free.'],
       }[cloudFlow.error] || ['Something went wrong.', 'Try again, or choose another option.'],
     }[phase];
     const [title, lede] = copy;
@@ -2924,7 +3009,8 @@
     $('cloud-lede').hidden = !lede;
     // The plan summary names what is being bought.
     const summary = $('cloud-summary');
-    summary.hidden = ['checking', 'opening'].includes(phase) || phase === 'error' && cloudFlow.error === 'offline' && !plan;
+    const personal = phase === 'error' && cloudFlow.error === 'personalHub';
+    summary.hidden = personal || ['checking', 'opening'].includes(phase) || phase === 'error' && cloudFlow.error === 'offline' && !plan;
     if (plan) {
       $('cloud-summary-name').textContent = `${plan.name} · ${money(plan.price[cloud.interval])} / ${perInterval(cloud.interval)}`;
       $('cloud-summary-detail').textContent = [`${plan.devices} devices`, `${plan.storageGb} GB storage`, ...CLOUD_PRICING.features.map(text => text.toLowerCase())].join(' · ');
@@ -2943,7 +3029,7 @@
     const primary = $('cloud-primary');
     const label = {
       signIn: 'Sign in or create an account', ready: open ? 'Continue to payment' : 'Coming soon',
-      error: 'Try again',
+      error: personal ? 'Keep my Personal Hub' : cloudFlow.error === 'computerSession' ? 'Sign out' : 'Try again',
     }[phase];
     primary.hidden = !label;
     primary.textContent = label || '';
@@ -2951,7 +3037,7 @@
     primary.dataset.phase = phase;
     $('cloud-foot').dataset.phase = phase;
     $('cloud-back').hidden = ['waiting', 'opening'].includes(phase);
-    $('cloud-other').hidden = !['waiting', 'error'].includes(phase);
+    $('cloud-other').hidden = personal || !['waiting', 'error'].includes(phase);
     $('cloud-reopen').hidden = phase !== 'waiting';
     $('cloud-self-host').hidden = phase !== 'waiting';
     if (cloudFlow.announced !== title) { cloudFlow.announced = title; $('announce').textContent = title; }
@@ -2966,6 +3052,8 @@
      why: () => 'Links from Mail, Slack and Messages open in your Spaces.'},
     {id: 'localNetwork', icon: 'lu-wifi', name: 'Local network access', needed: ['host', 'other'], kinds: ['host', 'other'],
      why: kind => kind === 'host' ? 'Lets your other devices on this Wi-Fi reach this Mac’s Hub.' : 'Lets Crescent find your Hub on the same Wi-Fi.'},
+    // The library is being made, or its kit is not saved yet; "Your Hub in the cloud" takes the row's place once it is.
+    {id: 'cloudKit', icon: 'ck-cloud', name: 'Save your Recovery Kit', needed: ['cloud'], kinds: ['cloud'], why: () => cloudKitLine()},
     {id: 'cloudHub', icon: 'ck-cloud', name: 'Your Hub in the cloud', needed: [], kinds: ['cloud'],
      why: () => 'We host your Hub, so sync keeps going when this Mac is off.'},
     {id: 'login', icon: 'ck-power', name: 'Open at login', needed: ['host'], kinds: ['host', 'other', 'cloud'],
@@ -2979,10 +3067,62 @@
     defaultBrowser: ['Links open where you work', 'Links from Mail, Slack and Messages land in your Spaces as tabs.'],
     localNetwork: ['Pin on your phone, see it on your Mac', 'Your devices on the same Wi-Fi keep each other up to date.'],
     cloudHub: ['Your Hub keeps syncing', 'Crescent Cloud hosts your encrypted library, so your Mac can be switched off.'],
+    cloudKit: ['Only your devices can read it', 'Your library is encrypted before it leaves this Mac. The Recovery Kit opens it if you lose every device.'],
     login: ['Ready when you open your Mac', 'Your Hub is awake and your tabs are waiting.'],
     notifications: ['Only what matters', 'A quiet note when a device joins or sync needs you.'],
   };
-  const checkRows = () => CHECK_ROWS.filter(row => row.kinds.includes(checklist.kind) && (row.id !== 'localNetwork' || localNetworkAvailable()));
+  // --- Crescent Cloud: the library and its Recovery Kit, made while the checklist shows (native accountSetup 'cloud', 'saveKit', 'copyKit', 'confirmKit') ---
+  const cloudSetup = {state: '', problem: '', note: '', taken: false, letGo: false, token: 0, timer: 0};
+  // The library exists: there is no going back to another choice.
+  const cloudCommitted = () => state.step === 16 && checklist.kind === 'cloud' && ['cloudKit', 'cloudReady'].includes(cloudSetup.state);
+  function cloudKitLine() {
+    if (cloudSetup.state === 'error') return cloudSetup.problem;
+    if (cloudSetup.state === 'cloudKit') return cloudSetup.note || 'Losing every device without it loses your library.';
+    return 'Setting up your encrypted library\u2026';
+  }
+  function applyCloudSetup(result) {
+    clearTimeout(cloudSetup.timer);
+    if (result.state === 'busy' || result.state === 'loading') {
+      cloudSetup.state = 'working';
+      const token = cloudSetup.token;
+      cloudSetup.timer = setTimeout(() => { if (token === cloudSetup.token) runCloudSetup(); }, 700);
+      return;
+    }
+    // Another computer of the account made the library first: this Mac joins it.
+    if (result.hosted === true && result.hostedFounder !== true && cloudJoinStates.has(result.state)) {
+      if (state.step !== 16) return;
+      setupHosted = true;
+      setupState = result.state;
+      show(11);
+      return;
+    }
+    cloudSetup.state = ['cloudKit', 'cloudReady'].includes(result.state) ? result.state : 'error';
+    cloudSetup.problem = result.hostedProblem || (result.state === 'conflict'
+      ? 'Crescent Cloud can\u2019t be set up for this account on this Mac.' : 'Crescent Browser couldn\u2019t reach Crescent Cloud.');
+  }
+  async function runCloudSetup() {
+    const token = ++cloudSetup.token;
+    clearTimeout(cloudSetup.timer);
+    cloudSetup.state = 'working';
+    renderChecklist();
+    const result = await send('accountSetup', 'cloud').catch(() => ({state: 'unavailable'}));
+    if (token !== cloudSetup.token) return;
+    applyCloudSetup(result);
+    renderChecklist();
+  }
+  async function cloudKitAction(action) {
+    const result = await send('accountSetup', action).catch(() => ({state: 'unavailable'}));
+    if (result.state === 'kitFileSaved' || result.state === 'kitCopied') {
+      cloudSetup.taken = true;
+      cloudSetup.note = result.state === 'kitFileSaved' ? 'Recovery Kit file saved.' : 'Copied. Save it somewhere private, then continue.';
+    } else if (result.state === 'kitFileError') cloudSetup.note = 'Couldn\u2019t save the file. Try again or copy the kit.';
+    else if (action === 'confirmKit' && result.state !== 'busy') applyCloudSetup(result);
+    // ('recoveryKit' is a save that was cancelled: nothing changes.)
+    else if (result.state !== 'recoveryKit') cloudSetup.note = 'That didn\u2019t work. Try again.';
+  }
+  const checkRows = () => CHECK_ROWS.filter(row => row.kinds.includes(checklist.kind) && (row.id !== 'localNetwork' || localNetworkAvailable()) &&
+    (row.id !== 'cloudKit' || (cloudCheckoutAvailable() && cloudSetup.state !== 'cloudReady')) &&
+    (row.id !== 'cloudHub' || !cloudCheckoutAvailable() || cloudSetup.state === 'cloudReady'));
   const rowNeeded = row => row.needed.includes(checklist.kind);
 
   // `next` is where Continue goes; `back` is the step Back returns to.
@@ -3002,6 +3142,10 @@
       return checklist.probed ? {tone: 'warn', pill: 'Couldn’t check', ok: false} : {tone: 'warn', pill: 'Not asked yet', ok: false};
     }
     if (id === 'cloudHub') return {tone: 'ok', pill: 'Included', ok: true};
+    if (id === 'cloudKit') {
+      return cloudSetup.state === 'error' ? {tone: 'bad', pill: 'Not set up', ok: false}
+        : cloudSetup.state === 'cloudKit' ? {tone: 'warn', pill: 'Not saved', ok: false} : {tone: 'neutral', pill: 'Setting up\u2026', ok: false};
+    }
     if (id === 'login') {
       const login = server?.macSettings?.login;
       const needed = rowNeeded(CHECK_ROWS.find(row => row.id === 'login'));
@@ -3029,6 +3173,12 @@
     return id === 'notifications' ? {action: 'toggleNotifications', on: !!state.server?.notifications?.optedIn} : null;
   }
   function rowActions(id, status) {
+    if (id === 'cloudKit') {
+      if (cloudSetup.state === 'error') return [['Try again', 'retryCloudSetup', 'primary']];
+      if (cloudSetup.state !== 'cloudKit') return [];
+      const take = [['Save\u2026', 'saveCloudKit', cloudSetup.taken ? 'ghost' : 'primary'], ['Copy', 'copyCloudKit', 'ghost']];
+      return cloudSetup.taken ? [['I\u2019ve saved it', 'confirmCloudKit', 'primary'], ...take] : take;
+    }
     if (id === 'localNetwork') {
       if (checklist.localNetwork === 'allowed') return [];
       if (checklist.localNetwork === 'denied') return [['Open Local Network settings', 'openLocalNetwork', 'primary'], ['Check again', 'checkLocalNetwork', 'ghost']];
@@ -3049,6 +3199,7 @@
     localNetwork: {host: 'your other devices can’t reach this Mac’s Hub on your Wi-Fi (Tailscale still works)',
                    other: 'this Mac can’t find your Hub on your Wi-Fi (Tailscale still works)'},
     login: {host: 'sync stops whenever Crescent is closed on this Mac'},
+    cloudKit: {cloud: 'your library isn\u2019t synced yet (Settings \u203a Account finishes it)'},
   };
 
   function checkIcon(name) {
@@ -3104,6 +3255,7 @@
     $('check-warning').textContent = problems.length
       ? `Without ${problems.length > 1 ? 'these' : 'this'}, ${problems.map(id => WARNINGS[id][checklist.kind]).join(', and ')}.` : '';
     if (!problems.length) checklist.warned = false;
+    $('check-back').hidden = cloudCommitted();
     // The warning says what the lede said, so it takes the lede's place while it shows.
     $('check-lede').hidden = !$('check-warning').hidden;
     $('check-continue').textContent = checklist.warned && problems.length ? 'Continue anyway' : 'Continue';
@@ -3114,7 +3266,8 @@
   function showScene(id) {
     const scene = SCENES[id] ? id : 'defaultBrowser';
     checklist.scene = scene;
-    for (const node of $('showcase').querySelectorAll('.scene')) node.toggleAttribute('data-on', node.dataset.scene === scene);
+    const picture = scene === 'cloudKit' ? 'cloudHub' : scene;
+    for (const node of $('showcase').querySelectorAll('.scene')) node.toggleAttribute('data-on', node.dataset.scene === picture);
     $('showcase-title').textContent = SCENES[scene][0];
     $('showcase-line').textContent = SCENES[scene][1];
   }
@@ -3152,6 +3305,7 @@
   function enterChecklist() {
     renderChecklist();
     refreshChecklist();
+    if (checklist.kind === 'cloud' && cloudCheckoutAvailable() && cloudSetup.state === '') runCloudSetup();
   }
   async function setDefault(mode) {
     // The mode is sent only to a browser that says it understands it; any other browser gets the plain request.
@@ -3167,7 +3321,11 @@
     if (toggle) toggle.setAttribute('aria-checked', String(on)); else renderChecklist();
     const slid = toggle && new Promise(resolve => setTimeout(resolve, 220));
     try {
-      if (action === 'openLocalNetwork') await send('openLocalNetworkSettings').catch(() => {});
+      if (action === 'retryCloudSetup') await runCloudSetup();
+      else if (action === 'saveCloudKit') await cloudKitAction('saveKit');
+      else if (action === 'copyCloudKit') await cloudKitAction('copyKit');
+      else if (action === 'confirmCloudKit') await cloudKitAction('confirmKit');
+      else if (action === 'openLocalNetwork') await send('openLocalNetworkSettings').catch(() => {});
       else if (action === 'checkLocalNetwork') await checkLocalNetwork(false);
       else if (action === 'openLogin') await send('openLoginSettings').catch(() => {});
       else if (action === 'toggleLogin') {
@@ -3208,7 +3366,7 @@
     }
     if (checklist.kind === 'other') return show(12);
     if (checklist.kind === 'local') return checklist.next?.();
-    // A Hub Mac goes on to import. Crescent Cloud goes on like an account that uses this Mac alone: native does not yet record the Cloud choice, see the design note.
+    // A Hub Mac goes on to import. So does a Mac that made its library on Crescent Cloud (native lets it, MayImportHere).
     state.route = checklist.kind === 'host' ? 'host' : 'local';
     state.afterChecklist = true;
     show(2);

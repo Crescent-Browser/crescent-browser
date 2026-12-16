@@ -634,6 +634,12 @@
     "hooks_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_watch_socket.h": {
+      "provenance": "crescent"
+    },
+    "hosted_watch_socket.mm": {
+      "provenance": "crescent"
+    },
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },

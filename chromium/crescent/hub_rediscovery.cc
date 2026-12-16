@@ -71,7 +71,7 @@ rediscovery::Facts HubRediscovery::CurrentFacts() const {
   // A pairing that syncs: it holds the Hub's vault and is in none of the states in which nothing is pulled or the Hub is not this Mac's to find.
   const bool open = !view.vault.empty() && view.phase != "pairing" && view.phase != "revoked" && view.phase != "paused" && view.phase != "idle" && view.phase != "hostData" &&
                     view.phase != "relationshipMismatch" && view.phase != "unavailable";
-  facts.joined = open && !join->shut_down() && !join->forgetting() && !mac_sync::MacSync::Get()->move_paused() &&
+  facts.joined = open && !view.hosted && !join->shut_down() && !join->forgetting() && !mac_sync::MacSync::Get()->move_paused() &&
                  !view.bonjour_hint.empty() && !view.hub_device.empty();
   facts.hub_answering = answering_;
   // (an address read that failed, or is old, says nothing: the look reads again, and what it finds decides)

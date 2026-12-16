@@ -13,6 +13,9 @@
       cloudCheckoutAvailable: false, localNetworkStatusAvailable: true, defaultBrowserTrialAvailable: true,
     },
     account: 'choose',                       // accountSetup's state: 'guest' is signed out, 'choose' signed in with no Hub yet
+    accountExtra: {},                        // more of accountSetup's answer: hosted, hostedFounder, personalHub, hostedRequestCode, hostedProblem
+    // Crescent Cloud on the Mac that makes the library: what each action answers (the browser makes the vault, saves or copies the kit).
+    cloudSetup: {cloud: 'cloudKit', saveKit: 'kitFileSaved', copyKit: 'kitCopied', confirmKit: 'cloudReady'},
     entitlement: {state: 'none'},            // cloudEntitlement's reply
     checkout: {opened: true},                // openCloudCheckout's reply
     localNetwork: 'denied',                  // localNetworkStatus's state
@@ -21,8 +24,12 @@
   };
   const handlers = {
     getState: () => scenario.server,
-    accountSetup: () => ({state: scenario.account, canRelease: false, canReleaseStart: false, accountHasNoHub: true,
-                          hostsHub: false, oldHub: false, reusedHub: false, recoveryKitSaved: false}),
+    accountSetup: (action) => {
+      const answer = {state: scenario.account, canRelease: false, canReleaseStart: false, accountHasNoHub: true,
+                      hostsHub: false, oldHub: false, reusedHub: false, recoveryKitSaved: false};
+      const cloud = scenario.cloudSetup[action];
+      return cloud ? {...answer, state: cloud, hosted: true, hostedFounder: true, ...scenario.accountExtra} : {...answer, ...scenario.accountExtra};
+    },
     cloudEntitlement: () => scenario.entitlement,
     openCloudCheckout: () => scenario.checkout,
     localNetworkStatus: () => ({state: scenario.localNetwork}),

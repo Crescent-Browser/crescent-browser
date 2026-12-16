@@ -5217,6 +5217,16 @@ void SyncStatusPolicy() {
     const SyncStatus status = SyncStatusOf(facts(phase, none));
     CHECK(status.kind != SyncStatusKind::kHidden && !status.word.empty() && status.word.size() <= 12 && status.sentence.size() > status.word.size());
   }
+  // On Crescent Cloud no sentence speaks of a Hub.
+  for (SyncStatusPhase phase : {SyncStatusPhase::kWaiting, SyncStatusPhase::kUpdateHub, SyncStatusPhase::kChoose, SyncStatusPhase::kLinking, SyncStatusPhase::kSyncing,
+                                SyncStatusPhase::kUpToDate, SyncStatusPhase::kHubSilent, SyncStatusPhase::kNeedsWindow, SyncStatusPhase::kError}) {
+    for (const bool linked : {true, false}) {
+      SyncStatusFacts cloud = facts(phase, none);
+      cloud.cloud = true;
+      cloud.profile_linked = linked;
+      CHECK(SyncStatusOf(cloud).sentence.find(u"Hub") == std::u16string::npos);
+    }
+  }
   std::cout << "SYNC_STATUS_PASS\n";
 }
 

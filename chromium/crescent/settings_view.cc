@@ -3806,11 +3806,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
             if (main_view.kind == Kind::kSignedIn) Label(card, main_view.name.empty() ? main_view.email : main_view.name + u" · " + main_view.email, false);
           }
           if (line == crescent::mac_sync::ProfileAccountLine::kNotSynced) {
-            Label(card, u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with your Hub.", true);
+            Label(card, DesktopSyncJoin::Get()->view().hosted
+                            ? u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with Crescent Cloud."
+                            : u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with your Hub.", true);
           } else if (main && main->IsOnboardingHost()) {
             Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your phones and Macs through the account signed in on this Mac. Cookies and site data never sync.", true);
           } else {
-            Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your Hub through the account signed in on this Mac. Cookies and site data never sync.", true);
+            Label(card, DesktopSyncJoin::Get()->view().hosted
+                            ? u"This Profile’s Spaces, folders and pins are kept in step with Crescent Cloud through the account signed in on this Mac. Cookies and site data never sync."
+                            : u"This Profile’s Spaces, folders and pins are kept in step with your Hub through the account signed in on this Mac. Cookies and site data never sync.", true);
           }
           break;
         }
@@ -4063,28 +4067,31 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     using Phase = crescent::mac_sync::View::Phase;
     if (view.phase == Phase::kOff || view.phase == Phase::kWaiting) return;
     ShareRows(card);  // this computer's open tabs go to the Hub like the Hub computer's do
+    const bool cloud_sync = DesktopSyncJoin::Get()->view().hosted;
+    // Who holds the library, in the words of a sentence.
+    const std::string holder = cloud_sync ? "Crescent Cloud" : "your Hub";
     // What the person is told and keeps until they dismiss it (a Space that went because another device deleted it, a Profile the Hub deleted).
     for (const auto& notice : view.notices) {
       Action(card, base::UTF8ToUTF16(notice.text), u"Dismiss",
              base::BindRepeating([](std::string id) { crescent::mac_sync::MacSync::Get()->DismissNotice(id); }, notice.id));
     }
     // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
-    HeldRows(card, view.held, view.hub_name.empty() ? "your Hub" : view.hub_name, view.hub_name.empty() ? "your Hub" : view.hub_name, /*on_hub_mac=*/false,
+    HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name, view.hub_name.empty() ? holder : view.hub_name, /*on_hub_mac=*/false,
              base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(direction, profile, remove); }));
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
-      Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on your Hub, not on this Mac"), u"Add",
+      Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
              base::BindRepeating([](std::string remote, base::WeakPtr<BrowserWindowInterface> window) { crescent::mac_sync::MacSync::Get()->AddHubProfile(remote, window); },
                                  profile.id, browser_));
     }
-    for (const std::string& name : view.waiting_profiles) Note(card, base::UTF8ToUTF16(name + " · opens with your Hub’s library"));
+    for (const std::string& name : view.waiting_profiles) Note(card, base::UTF8ToUTF16(name + " · opens with " + (cloud_sync ? "your library" : "your Hub’s library")));
     // A Profile that syncs but is not getting everything: said here, never "Up to date" (crescent/unplaced_policy.h).
     for (const auto& unplaced : view.unplaced) {
-      Note(card, base::UTF8ToUTF16(crescent::mac_sync::UnplacedText(unplaced.name, unplaced.count, "your Hub")));
+      Note(card, base::UTF8ToUTF16(crescent::mac_sync::UnplacedText(unplaced.name, unplaced.count, holder)));
     }
     // A Profile whose send was refused rests a few minutes and is tried again; the others sync as usual.
     for (const std::string& name : view.refused) {
-      Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to your Hub just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
+      Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to " + holder + " just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
     }
   }
 
@@ -4097,30 +4104,35 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     using Phase = crescent::mac_sync::View::Phase;
     const auto view = sync->view();
-    const std::u16string hub = view.hub_name.empty() ? u"your Hub Mac" : base::UTF8ToUTF16(view.hub_name);
+    const bool hosted = DesktopSyncJoin::Get()->view().hosted;
+    const std::u16string hub = hosted ? u"Crescent Cloud"
+        : view.hub_name.empty() ? u"your Hub Mac" : base::UTF8ToUTF16(view.hub_name);
     auto plural = [](int n, const char16_t* one, const char16_t* many) { return base::NumberToString16(n) + u" " + (n == 1 ? one : many); };
     auto sync_now = [&] {
-      Action(card, u"Ask your Hub for what is new, and send what changed on this Mac.", u"Sync now",
+      Action(card, hosted ? u"Ask Crescent Cloud for what is new, and send what changed on this Mac."
+                          : u"Ask your Hub for what is new, and send what changed on this Mac.", u"Sync now",
              base::BindRepeating([] { crescent::mac_sync::MacSync::Get()->SyncNowAsked(); }));
     };
     switch (view.phase) {
       case Phase::kOff:
         return;
       case Phase::kWaiting:
-        Note(card, u"Waiting for your Hub’s first answer.");
+        Note(card, hosted ? u"Waiting for Crescent Cloud’s first answer." : u"Waiting for your Hub’s first answer.");
         return;
       case Phase::kUpdateHub:
-        Note(card, u"Update Crescent Browser on your Hub Mac to sync this Mac.");
+        Note(card, hosted ? u"Update Crescent Browser on your first Mac to sync this Mac." : u"Update Crescent Browser on your Hub Mac to sync this Mac.");
         return;
       case Phase::kChoose:
         Label(card, u"This Mac already has Spaces and pins.");
         Action(card, u"Your " + plural(view.own_spaces, u"Space", u"Spaces") + u" and " + plural(view.own_pins, u"pin", u"pins") +
-                         u" join the ones on your Hub and appear on your other devices. Nothing is removed.",
-               u"Add this Mac’s Spaces to my Hub",
+                         (hosted ? u" join the ones in Crescent Cloud and appear on your other devices. Nothing is removed."
+                                 : u" join the ones on your Hub and appear on your other devices. Nothing is removed."),
+               hosted ? u"Add this Mac’s Spaces to Crescent Cloud" : u"Add this Mac’s Spaces to my Hub",
                base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
                  crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kMerge, window);
                }, browser_));
-        Action(card, u"Your Hub’s library opens in a new Profile. This one stays as it is and does not sync.", u"Keep them on this Mac only",
+        Action(card, hosted ? u"Your Crescent Cloud library opens in a new Profile. This one stays as it is and does not sync."
+                            : u"Your Hub’s library opens in a new Profile. This one stays as it is and does not sync.", u"Keep them on this Mac only",
                base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
                  crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kKeep, window);
                }, browser_));
@@ -4143,24 +4155,28 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         // (a Mac the system will not let onto the local network says how to allow it, once: nothing searches again by itself)
         if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
         else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
-        else Note(card, u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
+        else Note(card, hosted ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries." : u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
         sync_now();
         return;
       case Phase::kNeedsWindow:
-        Note(card, u"Opens with your Hub’s library. Open a window of the linked Profile to bring it in.");
+        Note(card, hosted ? u"Opens with your Crescent Cloud library. Open a window of the linked Profile to bring it in."
+                          : u"Opens with your Hub’s library. Open a window of the linked Profile to bring it in.");
         return;
       case Phase::kError:
         if (view.error == "DEVICE_REVOKED") {
           // The Hub Mac removed this Mac from its device list: nothing here is removed, and nothing more is sent or brought in.
-          Note(card, base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
+          Note(card, hosted ? std::u16string(u"This Mac was removed from your Crescent Cloud library. Everything on this Mac stays as it is, and nothing more is sent.")
+                            : base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
           return;
         }
         if (view.error == "PROFILE_MISSING") {
-          Note(card, u"The Profile your Hub Mac syncs from is not on your Hub (it may have been deleted there). Nothing was changed on this Mac.");
+          Note(card, hosted ? u"The Profile your first Mac syncs from is not in Crescent Cloud (it may have been deleted there). Nothing was changed on this Mac."
+                            : u"The Profile your Hub Mac syncs from is not on your Hub (it may have been deleted there). Nothing was changed on this Mac.");
           return;
         }
         if (view.error.rfind("EXPORT_FAILED", 0) == 0) {
-          Note(card, u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into your Hub. Free some disk space or open a window of the Profile, then press Sync now.");
+          Note(card, hosted ? u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into Crescent Cloud. Free some disk space or open a window of the Profile, then press Sync now."
+                            : u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into your Hub. Free some disk space or open a window of the Profile, then press Sync now.");
           sync_now();
           return;
         }
@@ -4307,6 +4323,74 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (qa) action(u"Keep the relationship on this Mac.", u"Pause connection", &DesktopSyncJoin::Disconnect);
   }
 #endif
+#if BUILDFLAG(IS_MAC)
+  // Settings > Account on a Mac that syncs through Crescent Cloud: how it stands, what stopped it, and the computers asking to join.
+  void HostedCard(views::View* card, cloud::CloudAccount* hosted) {
+    auto* join = DesktopSyncJoin::Get();
+    if (!join_subscription_) {
+      join_subscription_ = join->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const auto replica = join->view();
+    const std::string problem = hosted->HostedProblem();
+    if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
+    auto open_setup = [&](const char16_t* description) {
+      Action(card, description, u"Open setup", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+               if (browser) ShowCrescentWelcome(browser.get());
+             }, browser_));
+    };
+    if (hosted->IsHostedFounder() && !hosted->HostedKitSaved()) {
+      open_setup(u"Save your Recovery Kit to finish setting up sync. Without it, losing every device loses your library.");
+    } else if (!hosted->HostedRequestCode().empty()) {
+      Note(card, u"Waiting for approval. On your first Mac, open Settings > Account and approve this Mac with code " +
+                     base::UTF8ToUTF16(hosted->HostedRequestCode()) + u".");
+    } else if (hosted->ReplicaJoined()) {
+      if (problem.empty()) {
+        Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
+                           crescent::mac_sync::MacSync::Get()->view().phase == crescent::mac_sync::View::Phase::kHubSilent
+                       ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries."
+                       : u"Your encrypted library syncs over the internet.");
+      }
+      MacSyncRows(card);
+      if (hosted->MayAddHostedProfile(browser_->GetProfile())) {
+        if (!hosted_profile_status_.empty()) Note(card, hosted_profile_status_);
+        Action(card, u"Sync this Profile’s Spaces, folders, pins and Today tabs", u"Sync this Profile",
+               base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+                 if (!self) return;
+                 auto* account = self->SyncAccount();
+                 if (!account) return;
+                 account->AddHostedProfile(self->browser_->GetProfile(),
+                     base::BindOnce([](base::WeakPtr<SettingsView> self, std::string result) {
+                       if (!self) return;
+                       self->hosted_profile_status_ = result == "profileQueued"
+                           ? u"Profile setup is queued. Try again when Crescent Cloud is reachable."
+                           : result == "profileLinked" ? u"This Profile is linked."
+                           : result == "profileConflict" ? u"This Profile already has a saved connection."
+                           : u"Crescent Cloud couldn’t link this Profile. Try again.";
+                       self->QueueSelect(kPageAccount);
+                     }, self));
+               }, weak_.GetWeakPtr()));
+      }
+    } else if (problem.empty()) {
+      Note(card, u"Waiting for the first Crescent Cloud sync.");
+    }
+    for (const auto& request : hosted->HostedApprovals()) {
+      Action(card, u"A computer is asking to join. Approve it only if it shows the code " + base::UTF8ToUTF16(request.code) + u".", u"Approve",
+             base::BindRepeating([](base::WeakPtr<SettingsView> self, const std::string& id) {
+               if (self) {
+                 if (auto* account = self->SyncAccount()) account->ApproveHostedDevice(id);
+               }
+             }, weak_.GetWeakPtr(), request.id));
+    }
+    Action(card, u"Check Crescent Cloud and connected devices", u"Check now",
+           base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+             if (self) {
+               if (auto* account = self->SyncAccount()) account->CheckSetupNow();
+             }
+           }, weak_.GetWeakPtr()));
+  }
+#endif
   // Whether the Phone sync card offers Turn Off. Not on a Mac that hosts an account's Hub: the Hub is every device's source of truth, and turning it off stops it for all of them (owner decision
   // 2026-12-06, mac_sync_policy.h: OffersTurnOff). A Mac with no account's Hub on it (phone sync turned on by hand, nobody signed in) keeps it.
   bool OffersPhoneSyncTurnOff() const {
@@ -4329,6 +4413,19 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if BUILDFLAG(IS_MAC)
     auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
     {
+      auto* hosted = SyncAccount();
+      if (hosted && hosted->UsesHostedSync()) {
+        Header(u"Crescent Cloud");
+        HostedCard(Card(), hosted);
+        return;
+      }
+      if (account && account->MayChooseHostedSync()) {
+        Header(u"Crescent Cloud");
+        Action(Card(), u"Sync your encrypted library from anywhere", u"Open setup",
+               base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+                 if (browser) ShowCrescentWelcome(browser.get());
+               }, browser_));
+      }
       crescent::mac_sync::SyncCardFacts facts;
       facts.qa = DesktopSyncJoin::QaEnabled();
       // This Mac's sync belongs to the account's own Profile: a window of another Profile of this Mac (an added one) has the same answers.
@@ -4801,6 +4898,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   bool social_cancelling_ = false;
   std::u16string social_status_;
   base::CallbackListSubscription phone_sync_subscription_;
+#if BUILDFLAG(IS_MAC)
+  std::u16string hosted_profile_status_;
+#endif
   base::DictValue vpn_state_;  // the last answer of crescent/hub_routes.h, of the SAVED route, shown by VpnCard
   bool vpn_requested_ = false;
   bool vpn_requested_as_host_ = false;  // the role the last request was made in (VpnCard asks again when it changed)

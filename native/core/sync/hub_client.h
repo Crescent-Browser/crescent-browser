@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "native/core/sync/core.h"
@@ -18,10 +19,22 @@ namespace crescent::sync {
 // Sends one request and returns the answer; status 0 means the network failed.
 using Transport = std::function<HttpResponse(const HttpRequest& request)>;
 
+// The receive-only socket uses the same proof as a signed GET. The host
+// verifies the empty 101 response before it listens for hints.
+struct HostedWatchRequest {
+  HttpRequest request;
+  Bytes hub_key;
+  bool VerifyUpgrade(const Crypto& crypto, int status,
+                     const std::string& hub_signature) const;
+};
+
 class HubClient {
  public:
-  HubClient(const Crypto* crypto, DeviceCore* core, Transport transport, std::function<int64_t()> clock)
-      : crypto_(crypto), core_(core), transport_(std::move(transport)), clock_(std::move(clock)) {}
+  HubClient(const Crypto* crypto, DeviceCore* core, Transport transport, std::function<int64_t()> clock,
+            std::string route_prefix = {}, Bytes hub_key = {})
+      : crypto_(crypto), core_(core), transport_(std::move(transport)),
+        clock_(std::move(clock)), route_prefix_(std::move(route_prefix)),
+        hub_key_(std::move(hub_key)) {}
 
   // How much one Sync may do before it reports {"complete":false}: pages of the journal pulled, rounds of (pull, send), envelopes sent per round.
   struct Limits { int pages = 64; int rounds = 6; int batch = 100; };
@@ -41,6 +54,7 @@ class HubClient {
   // request limit) for something to arrive before it answers. Applies nothing and sends nothing. {"ok":true,"changed":bool} (`changed`: entries are waiting, or the cursor is stale and
   // a pull has to bootstrap again), or what Call answers for a failure (status 0 / UNAVAILABLE when the Hub did not answer).
   Json Watch(int wait_seconds);
+  std::optional<HostedWatchRequest> PrepareHostedWatch();
   // A signed call: returns {"status":n,"body":{…}} (status 0 and "error":"UNAVAILABLE" when the network failed or the answer's signature is wrong).
   Json Call(const std::string& method, const std::string& target, const Json* body);
   // Checkpoint and ship a snapshot (a phone does this rarely).
@@ -54,6 +68,7 @@ class HubClient {
   Json ListFiles(int64_t page = 1000);
 
  private:
+  HttpRequest MakeSignedRequest(const std::string& method, const std::string& target, std::string body);
   // Sends a signed request and verifies the signed answer. With `raw`, an octet-stream answer goes there instead of "body".
   Json Signed(const std::string& method, const std::string& target, std::string body, std::string* raw);
   Json BootstrapNow();
@@ -63,6 +78,7 @@ class HubClient {
   DeviceCore* core_;
   Transport transport_;
   std::function<int64_t()> clock_;
+  const std::string route_prefix_;
   std::string pairing_id_;
   Bytes hub_key_;
   int64_t acked_ = 0;  // the cursor the Hub last confirmed it has from us

@@ -1,19 +1,35 @@
 # Onboarding: Crescent Cloud choice, checkout and the set-up checklist
 
-Status: the page side is built. The native side is built for the Local Network check and the default-browser trial (see "Native
-now" below). It compiles in the Chromium build and `default_browser_trial_smoke` passes. The onboarding harness runs against that build.
-The trial bar and the Local Network probe have not been tried live: the bar needs the test copy to be the default browser, and the
-probe makes macOS ask. Hosted checkout, the entitlement and the Cloud setup
-choice are not built: this note is the contract a later change implements in `chromium/crescent/onboarding_ui.cc` and
-`chromium/crescent/cloud_account.cc`. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`.
+Status: the page and the native side are built, including hosted sync itself on macOS. The native code has been type-checked against
+the Chromium 160 headers and the browser-free parts are tested (native core, policy smokes, the preview harness, an interop run against the
+sync Worker under local workerd), but **it has not been built into the app or run there yet**, and no real payment or hosted account has
+been used. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`; the native side is `chromium/crescent/onboarding_ui.cc`,
+`cloud_account.cc` and the hosted replica (`native/core/sync/desktop_replica.cc`, `chromium/crescent/sync_replica_service.cc`).
 
 ## Native now, and what is left
 
-Built (on `desktop/cloud-onboarding-pricing`, gate for hosted sync still off):
+Built:
 
-- `getState` reports `localNetworkStatusAvailable` (true on macOS) and `defaultBrowserTrialAvailable` (true on macOS for a regular
-  Profile). `cloudCheckoutAvailable` is not reported, so the page treats it as false; `cloudEntitlement` and `openCloudCheckout` are
-  not registered.
+- `getState` reports `localNetworkStatusAvailable` (true on macOS), `defaultBrowserTrialAvailable` (true on macOS for a regular
+  Profile) and `cloudCheckoutAvailable` (true on macOS when the accounts origin is the production or the development one, which
+  each have their own sync service; false for a local accounts server and in the manual Hub-joining QA mode).
+- `cloudEntitlement` reads `GET /api/auth/get-session` (`user.hostedAccess` alone decides `active`; `preview` counts on the
+  development service only) and `GET /api/billing` (plan, and `pending` while a subscription is incomplete), both with the app's
+  session. Device and storage limits are `packages/cloud/plans.mjs`'s. A failure is `{error: 'offline' | 'failed'}`. No event is
+  pushed; the page polls.
+- `openCloudCheckout` checks the plan and interval against fixed lists and opens `<accounts origin>/?subscribe=<plan>&interval=<interval>`
+  in the default browser (which may be Crescent itself). The app never calls the checkout endpoint. **First** it asks whether this
+  sign-in could set up the vault at all (`hub-setup` "ready" for a Hub that does not exist: only a computer's own session gets as far
+  as `not_owner`). An email-and-password sign-in cannot, so it is answered `{error: 'computerSession'}`, no page opens, and Welcome
+  offers to sign out.
+- The Cloud choice is its own setup state: the Profile pref `crescent.cloud_hosted` holds the account id that chose it, written
+  before anything else, so a relaunch or a reopened Welcome goes on with it. `MayImportHere` allows import for that account.
+  `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit` and `saveKit`, and answers `cloudKit`, `cloudReady`,
+  `cloudWaiting`, `cloudError`, `cloudMoved`, `connected` or `hubOffline`, with `hosted`, `hostedFounder`, `hostedRequestCode`,
+  `hostedProblem` and `personalHub`.
+- The first computer makes the vault and must save its Recovery Kit before sync counts as set up. Another computer of the account
+  shows its code and waits for approval in Settings > Account on a computer already syncing.
+- An account with a Personal Hub is not sent to pay: the card says that moving a Hub to Crescent Cloud comes in a later update.
 - `localNetworkStatus` probes with Network.framework: it browses for Crescent's own Bonjour service (`_crescent-hub._tcp`, already
   in the app's `NSBonjourServices`) off the main thread. A browser that becomes ready is `allowed`; DNS service error
   `kDNSServiceErr_PolicyDenied` (-65570, also -65555) is `denied`; no answer in 3 seconds, or a failure, is `unknown`. The first
@@ -47,9 +63,10 @@ Built (on `desktop/cloud-onboarding-pricing`, gate for hosted sync still off):
 
 Not built:
 
-- Hosted checkout: `cloudEntitlement`, its event, `openCloudCheckout`, and `cloudCheckoutAvailable: true` (needs hosted sync in the
-  browser first).
-- The Cloud setup choice: recording it as a setup state, `MayImportHere` and `accountSetup` for it (see "After checkout").
+- Moving a library between a Personal Hub and Crescent Cloud, in either direction. If the service says the library is somewhere
+  else than this Mac knows, the Mac stops syncing, keeps its changes and says so.
+- Email-and-password sign-in cannot set up Crescent Cloud (or a Personal Hub): the accounts service gives it no computer session.
+  The message asks to sign in with Apple, Google or Microsoft.
 - A native bar for the other platforms: the trial is macOS only.
 
 ## What the page does
@@ -82,7 +99,7 @@ The Crescent Cloud card is also the pay button. There is no separate row under t
 
 One press of the card does all of this: if the person is signed out, go to the account step and come back; read the
 subscription; if there is none, open checkout; wait; when the subscription turns active, go straight on to the checklist, whose
-Cloud row says "Included". There is no "Payment received" page (owner decision, 2026-12-16).
+first Cloud row is "Save your Recovery Kit". There is no "Payment received" page (owner decision, 2026-12-16).
 
 | State | Shows | Way out |
 | --- | --- | --- |
@@ -118,7 +135,8 @@ settings steps (their ids are gone; the QA tools use the checklist's). It is sho
 | --- | --- | --- | --- | --- |
 | Default browser (hero) | optional | optional | optional | optional |
 | Local network access | Needed | Needed | no | no |
-| Your Hub in the cloud ("Included") | no | no | yes | no |
+| Save your Recovery Kit (until saved) | no | no | Needed | no |
+| Your Hub in the cloud ("Included") | no | no | once the kit is saved | no |
 | Open at login | Needed | optional | optional | no |
 | Notifications | optional | optional | optional | optional |
 
@@ -180,7 +198,7 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 | `getState` (existing) | none | adds `cloudCheckoutAvailable`, `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable`, all bool |
 | `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
-| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed'}` |
+| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed' \| 'computerSession'}` |
 | `localNetworkStatus` | none | `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time, which is why the page sends it only from the person's own press. |
 | `openLocalNetworkSettings` | none | nothing; opens System Settings, Privacy & Security, Local Network |
 | `setDefaultBrowser` | none, or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs |
@@ -188,20 +206,12 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 The page also reuses `accountSetup` with `lookup` to learn whether the person is signed in, and `setOpenAtLogin`,
 `openLoginSettings`, `setNotifications`, `getDefaultBrowser` and `defaultBrowserReturned` as they are.
 
-## After checkout, and what native must do
+## After checkout
 
-The page continues a Cloud person like a Mac that uses its library on its own: route `local`, then import, appearance,
-privacy, Mac settings. It does **not** send `accountSetup('local')`, and it cannot fake that: native refuses import when the Mac is
-neither signed out nor an onboarding host nor `kSignedIn && setup_unclaimed_ && setup_local_` (`MayImportHere` in
-`cloud_account.cc`). So with this page alone, a Cloud person who reaches the import step is refused there. A later native change has
-to:
-
-1. Record the Cloud choice as a setup state of its own (so Welcome, reopened or after a relaunch, knows the choice and goes on to
-   the right step instead of showing the Hub choices again).
-2. Let `MayImportHere` allow import for that state.
-3. Answer `accountSetup` for it so the page can leave the choice step.
-
-Hosted sync itself is also not in the browser yet, which is why `cloudCheckoutAvailable` is false there today.
+The page goes straight to the checklist and sends `accountSetup('cloud')`. Its first row, "Save your Recovery Kit", shows the
+progress while the vault is made ("Try again" after a failure, with a short reason), then "Save file" and "Copy", then "I've saved
+it", which sends `confirmHostedKit`. Losing every device without the kit loses the library. When the account turns out to have a
+vault already, this Mac is a second computer and goes to step 11, which shows its code and where to approve it.
 
 ## Prices and plans
 

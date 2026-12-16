@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 
 namespace crescent {
 
@@ -11,6 +12,7 @@ namespace crescent {
 enum class SyncStatusPhase { kOff, kWaiting, kUpdateHub, kChoose, kLinking, kSyncing, kUpToDate, kHubSilent, kNeedsWindow, kError };
 
 struct SyncStatusFacts {
+  bool cloud = false;          // this Mac syncs through Crescent Cloud, not a Hub: the sentences say so
   bool hub_mac = false;        // this Mac hosts the account's Hub, which publishes the Profile to the other computers and the phones
   bool paused = false;         // the connection to the Hub is paused (DesktopSyncJoin's phase "paused")
   bool profile_linked = false; // the Profile in the window syncs through this Mac's connection to the Hub
@@ -32,7 +34,19 @@ struct SyncStatus {
 // A Mac that never set sync up shows nothing (a "Not syncing" on every window of someone who does not use sync would be noise); once sync is set up on this Mac, a Profile that is not part of it says "Not syncing".
 // The Hub's not answering is "Offline" (Settings > Account says "Your Hub isn't answering").
 inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
-  auto make = [](SyncStatusKind kind, const char16_t* word, const char16_t* sentence) { return SyncStatus{kind, word, sentence}; };
+  auto make = [&facts](SyncStatusKind kind, const char16_t* word, const char16_t* sentence) {
+    SyncStatus status{kind, word, sentence};
+    if (facts.cloud) {
+      // The longer name first, so that "your Hub Mac" is not read as "your Hub".
+      for (const auto& [from, to] : {std::pair<std::u16string, std::u16string>{u"your Hub Mac", u"your first Mac"},
+                                     {u"Your Hub", u"Crescent Cloud"},
+                                     {u"your Hub", u"Crescent Cloud"}}) {
+        for (size_t at = status.sentence.find(from); at != std::u16string::npos; at = status.sentence.find(from, at + to.size()))
+          status.sentence.replace(at, from.size(), to);
+      }
+    }
+    return status;
+  };
   if (facts.hub_mac) return make(SyncStatusKind::kSynced, u"Synced", u"Synced. This Mac is your Hub: your other computers and phones sync with it.");
   if (facts.paused) return make(SyncStatusKind::kPaused, u"Paused", u"Sync with your Hub is paused. Open Settings > Account to resume.");
   if (facts.phase == SyncStatusPhase::kOff) return SyncStatus{};  // sync is not set up on this Mac

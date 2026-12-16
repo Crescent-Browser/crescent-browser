@@ -33,6 +33,7 @@
 #include "net/base/network_change_notifier.h"
 #include "base/values.h"
 #include "crescent/first_pull_policy.h"
+#include "crescent/hosted_watch_socket.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/unplaced_policy.h"
@@ -115,6 +116,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void Start();
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
+  // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).
+  bool RecordsCurrent() const;
   // The person pressed Sync now (Settings): the same, and a Hub that does not answer is looked for on the local network again at once (hub_rediscovery.h).
   void SyncNowAsked();
   // Rediscovery (hub_rediscovery.h): the look began or ended (the line in Settings); the Hub answered at another address, which is saved: a round at once, whatever the back-off; and a trace line for QA.
@@ -208,6 +211,15 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void WakeFor(Wake wake);
   void StartWatch();
   void OnWatched(std::string answer);
+  // Crescent Cloud's socket: opened while a hosted replica is open and linked, and only ever a hint to pull.
+  void StopHostedWatch();
+  bool MaintainHostedWatch();  // true when the open replica is a hosted one
+  void OnHostedWatchPrepared(uint64_t generation, std::unique_ptr<sync::HostedWatchRequest> request);
+  void OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event event);
+  void PingHostedWatch(uint64_t generation);
+  void ArmHostedPing(uint64_t generation);
+  void RetryHostedWatch(uint64_t generation);
+  void QueueHostedTick();
   bool ReleaseGone(uint64_t round);
   void OnReleased(uint64_t round, std::string folder, std::string remote, bool hub_deleted, std::string name, bool ok);
   bool ProfileDeleted(const std::string& folder) const;
@@ -341,6 +353,16 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::map<std::string, int> unplaced_rounds_;  // per Hub Profile: how many apply rounds in a row had something skipped that could not be placed (the line shows after two)
   bool watching_ = false;                 // a long poll is under way on the replica's sequence
   int64_t watch_started_ms_ = 0, watch_not_before_ms_ = 0;
+  std::unique_ptr<HostedWatchSocket> hosted_watch_;
+  std::string hosted_watch_key_;  // vault and Hub key of the replica the socket is for
+  uint64_t hosted_watch_generation_ = 0;
+  bool hosted_watch_starting_ = false;
+  bool hosted_watch_open_ = false;
+  bool hosted_pull_pending_ = false;
+  int hosted_watch_failures_ = 0;
+  int64_t hosted_watch_not_before_ms_ = 0;
+  base::OneShotTimer hosted_watch_timer_;
+  base::OneShotTimer hosted_tick_;
   int64_t next_look_ms_ = 0;              // the browser is not read again before this (mac_sync_policy.h: LookGapMs)
   mass_removal::Answers answers_;
   std::map<std::string, int64_t> refused_until_;          // Hub Profile id -> when it is sent again: a Profile whose send was refused rests, the others go on
