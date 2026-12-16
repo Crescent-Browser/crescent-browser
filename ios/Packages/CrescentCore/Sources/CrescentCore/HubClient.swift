@@ -500,7 +500,8 @@ public actor HubClient {
     /// bootstrap answered to this very request is signed by the service key the account named; its membership chain still begins with the one the
     /// approving device saw, so the service has not rolled it back; and the core finds this phone's own record in that chain and opens the vault
     /// key from it. Except for the rollback check, this is what a joining computer does (`desktop_replica.cc`, `accept`).
-    public func joinHosted(_ hub: HostedHub, record: JSON, membership: [JSON], expiresAt: Int64) async throws -> HostedJoin {
+    public func joinHosted(_ hub: HostedHub, record: JSON, membership: [JSON], expiresAt: Int64,
+                           stillWanted: @Sendable () async -> Bool = { true }) async throws -> HostedJoin {
         guard !joining else { return .unreachable }
         joining = true
         defer { joining = false }
@@ -522,6 +523,8 @@ public actor HubClient {
         guard !membership.isEmpty, live.count >= membership.count, Array(live.prefix(membership.count)) == membership else {
             return .unverified("BAD_MEMBERSHIP")
         }
+        // (asked last, with the answer in hand: who asked may have signed out, or changed account, while the service was answering)
+        guard await stillWanted() else { return .unreachable }
         // Which service this is comes first: a stop between the two writes leaves a phone with no vault, not a vault without its service.
         try await core.setAppValue(Data(hub.realm.rawValue.utf8), for: Self.realmKey)
         guard !Task.isCancelled else { return .unreachable }
