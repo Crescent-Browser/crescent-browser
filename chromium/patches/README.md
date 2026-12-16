@@ -126,3 +126,16 @@ each difference in the registry or in the `chrome` preset.
 ## In-app updater (0011, hand-written, not compiled)
 
 `0011-in-app-updater.patch` (2026-12-16) is the Chromium side of `docs/plans/in-app-updater.md`: it starts the updater service from `chrome_browser_main.cc`, registers its Local State preferences, adds the sidebar's update row above the Space bar, replaces the Keystone `version_updater_mac.mm` of Settings > About, makes Relaunch there restart to update, and adds the app's own version to the About version line. Its code is in `chromium/crescent/updater/`. Unlike the area patches it was not exported from a checkout: it was written against the pinned tree's files as the other patches leave them, and `git apply --check` passes on them. It has not been compiled. After it builds, run `python3 tools/export-chromium-patches.py` so the hunks fold into the area patches (0004, 0006, 0007, 0008) and this file disappears.
+
+## Onboarding native side (0012)
+
+`0012-onboarding-native.patch` is written by hand, against the stack through `0010`. It
+holds the four small edits the welcome page's Local Network check and 7-day
+default-browser trial need outside `chromium/crescent/`: the friend slot the desktop
+infobar gate (`confirm_infobar_creation_allowlist.h`) requires for the "Keep Crescent as
+your default browser?" bar, the one call in `infobar_utils.cc` that runs once per
+launch, and two `deps +=` lines for `//crescent:onboarding_native`. The code is in
+`chromium/crescent/default_browser_trial*.{h,cc,mm}`; see
+`docs/plans/onboarding-cloud-checkout.md`. The exporter does not produce this file yet, so
+it needs adding to the exporter's areas (or the file keeping out of its removal) before the
+next export.

@@ -190,7 +190,20 @@ try {
 
   // 2. Local browsing can import from synthetic data.
   await click('#setup-continue');
-  check('Use without multi-device sync advances to import', await waitFor(`window.crescentWelcome.step === 2`));
+  // The checklist is the one place for the default browser, notifications and open at login, on every way on.
+  check('Use without multi-device sync reaches the checklist', await waitFor(`window.crescentWelcome.step === 16 && window.crescentWelcome.checklist.kind === 'local'`));
+  check('the local checklist has the default browser (first) and notifications only',
+        await evaluate(`[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row).join() === 'defaultBrowser,notifications'`));
+  check('default-browser state comes from shell integration', await waitFor(
+    `['Default', 'Not default'].includes(document.querySelector('[data-row=defaultBrowser] .pill')?.textContent)`));
+  await shoot('step-16-checklist-local');
+  await click('[data-check="toggleNotifications"]');
+  check('notifications opt-in recorded', await waitFor(`window.crescentWelcome.server.notifications.optedIn === true`));
+  const notifications = (await server()).notifications;
+  check('notification default is ask; macOS prompt not triggered with SystemNotifications disabled',
+        notifications.default === 'ask' && notifications.system === false, notifications);
+  await click('#check-continue');
+  check('Continue on the checklist advances to import', await waitFor(`window.crescentWelcome.step === 2`));
   check('sources rendered (the five main ones plus detected Brave)', await waitFor(`document.querySelectorAll('#sources [data-source]').length === 6`));
   const sources = await evaluate(`[...document.querySelectorAll('#sources [data-source]')].map(b => ({id: b.dataset.source, checked: b.getAttribute('aria-checked') === 'true', badge: !!b.querySelector('.badge'), label: b.getAttribute('aria-label')}))`);
   result.sources = sources;
@@ -323,17 +336,12 @@ try {
   check('privacy offers cookies and omits diagnostics', /third-party cookies/.test(privacy) && !/diagnostic report/i.test(privacy), privacy);
   await click('#cookies');
   check('third-party cookie blocking on', await waitFor(`window.crescentWelcome.server.thirdPartyCookiesBlocked === true`));
-  await click('#notifications');
-  check('notifications opt-in recorded', await waitFor(`window.crescentWelcome.server.notifications.optedIn === true`));
-  const notifications = (await server()).notifications;
-  check('notification default is ask; macOS prompt not triggered with SystemNotifications disabled',
-        notifications.default === 'ask' && notifications.system === false, notifications);
+  check('privacy no longer carries notifications', await evaluate(`!document.getElementById('notifications')`));
   await shoot('step-7-privacy');
 
   await key('Enter', 'Enter');
   check('Mac settings follow privacy', await waitFor(`window.crescentWelcome.step === 8`));
-  check('default-browser state comes from shell integration', await waitFor(
-    `['default', 'not-default', 'unknown'].includes(document.getElementById('default-browser').dataset.state)`));
+  check('Mac settings no longer carry the default browser or open at login', await evaluate(`!document.getElementById('default-browser') && !document.getElementById('open-at-login')`));
   check('finish says the Welcome guide is next', await evaluate(`!document.getElementById('summary-next').hidden`));
   await shoot('step-8-mac-settings');
   await click('.step[data-step="8"] [data-primary]');
