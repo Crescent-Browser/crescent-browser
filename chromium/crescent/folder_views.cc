@@ -829,12 +829,12 @@ class PinRows {
   }
   FolderPinButton* Find(int32_t handle) const {
     const auto it = rows_.find(handle);
-    return it == rows_.end() ? nullptr : it->second;
+    return it == rows_.end() ? nullptr : it->second.get();
   }
-  const std::map<int32_t, FolderPinButton*>& rows() const { return rows_; }
+  const std::map<int32_t, raw_ptr<FolderPinButton>>& rows() const { return rows_; }
   base::WeakPtr<PinRows> GetWeakPtr() { return weak_.GetWeakPtr(); }
  private:
-  std::map<int32_t, FolderPinButton*> rows_;
+  std::map<int32_t, raw_ptr<FolderPinButton>> rows_;
   base::WeakPtrFactory<PinRows> weak_{this};
 };
 // A pin row's "−" or "×". It is always in the row's layout and only drawn (and hit) while the row shows it, so the
@@ -851,8 +851,8 @@ class PinRowButtonView : public views::ImageButton {
     GetViewAccessibility().SetIsIgnored(!drawn);
     SchedulePaint();
   }
-  void OnPaint(gfx::Canvas* canvas) override {
-    if (drawn_) views::ImageButton::OnPaint(canvas);
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (drawn_) views::ImageButton::PaintButtonContents(canvas);
   }
  private:
   bool drawn_ = false;
@@ -1891,7 +1891,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change, const TabStripSelectionChange& selection) override {
     // Only the front or selected rows change: each row says so for itself, the folders are not made again.
     if (change.type() == TabStripModelChange::kSelectionOnly &&
-        (selection.active_tab_changed() || selection.selected_tabs_changed()))
+        (selection.active_tab_changed() || selection.selection_changed()))
       SelectionChanged(selection);
     if (!selection.active_tab_changed() || !selection.new_contents) return;
     // A session being restored selects its tabs one after another, and a window is busy settling

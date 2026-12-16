@@ -1136,7 +1136,7 @@ index eaab09bd42..5d578d9437 100644
 +struct SpacePass {
 +  bool use_spaces = false;
 +  std::string active;
-+  const base::DictValue* registry = nullptr;
++  raw_ptr<const base::DictValue> registry = nullptr;
 +  std::map<std::string, std::string> resolved;
 +  bool changed = false;  // A view was shown or hidden.
 +  const std::string& Resolve(const std::string& tag) {
