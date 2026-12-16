@@ -14,8 +14,8 @@ Upstream copyright/license headers remain in their source files. This patch does
 not replace branding, icons, licenses or the release/security/update pipeline.
 
 `0002-macos-crescent-brand-and-data-directory.patch` prepares the Crescent Browser
-product name, a development bundle ID and a separate `Crescent` application-data
-directory through Chromium's documented `CrProductDirName` key. It preserves the
+product name, a development bundle ID and a separate `Crescent Dev` application-data
+directory (the release's `Crescent` is set when it is built) through Chromium's documented `CrProductDirName` key. It preserves the
 upstream copyright fields. This patch is applied and compiled; the resulting
 bundle metadata matches those values. Icons, Windows/Linux identity, installed-Profile migration and
 production signing identifiers require further work.

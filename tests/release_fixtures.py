@@ -95,6 +95,7 @@ def build_app(root, real_code=False, bundle_id=None, version=None, minimum_syste
         if bundle_id:
             info['CFBundleIdentifier'] = info['CFBundleIdentifier'].replace('com.crescentbrowser.macos.dev', bundle_id, 1)
         if relative == 'Contents/Info.plist':
+            info.update({'CrProductDirName': 'Crescent', 'CFBundleName': 'Crescent', 'CFBundleDisplayName': 'Crescent Browser'})
             if version:
                 info['CFBundleShortVersionString'] = version
             if minimum_system:

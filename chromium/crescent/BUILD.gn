@@ -732,7 +732,7 @@ source_set("prism") {
 }
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
-  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h" ]
+  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
   public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
@@ -1011,6 +1011,12 @@ executable("content_blocking_smoke") {
   testonly = true
   sources = [ "content_blocking_smoke.cc" ]
   deps = [ ":content_blocking_policy", "//base", "//base:i18n", "//net", "//url" ]
+}
+# Boosts, per-site looks (boost_policy.h, boost_store.h): what a stored Boost may hold, the stylesheet and scripts it makes, and the preference round trip. No browser needed.
+executable("boost_smoke") {
+  testonly = true
+  sources = [ "boost_policy.h", "boost_store.h", "boost_smoke.cc" ]
+  deps = [ "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {

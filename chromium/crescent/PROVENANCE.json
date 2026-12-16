@@ -137,6 +137,33 @@
     "archive_views.cc": {
       "provenance": "crescent"
     },
+    "boost_editor.cc": {
+      "provenance": "crescent"
+    },
+    "boost_editor.h": {
+      "provenance": "crescent"
+    },
+    "boost_engine.cc": {
+      "provenance": "crescent"
+    },
+    "boost_engine.h": {
+      "provenance": "crescent"
+    },
+    "boost_policy.h": {
+      "provenance": "crescent"
+    },
+    "boost_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "boost_store.h": {
+      "provenance": "crescent"
+    },
+    "boost_views.cc": {
+      "provenance": "crescent"
+    },
+    "boost_views.h": {
+      "provenance": "crescent"
+    },
     "browser_import.cc": {
       "provenance": "crescent"
     },
