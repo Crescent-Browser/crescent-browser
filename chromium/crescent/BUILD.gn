@@ -435,36 +435,6 @@ executable("request_policy_smoke") {
   deps = [ ":request_policy", "//base", "//url" ]
 }
 # ---- The in-app updater (docs/plans/in-app-updater.md) ----
-# The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
-# Ed25519 is the browser's BoringSSL, handed in by updater/updater_service.cc.
-portable_cpp("update_core") {
-  kind = "source_set"
-  sources = [
-    "native/core/update/json_value.cc",
-    "native/core/update/json_value.h",
-    "native/core/update/manifest.cc",
-    "native/core/update/manifest.h",
-    "native/core/update/offer.cc",
-    "native/core/update/offer.h",
-    "native/core/update/pinned_keys.h",
-    "native/core/update/pointer.cc",
-    "native/core/update/pointer.h",
-    "native/core/update/sha256.cc",
-    "native/core/update/sha256.h",
-    "native/core/update/updater.cc",
-    "native/core/update/updater.h",
-    "native/core/update/version.cc",
-    "native/core/update/version.h",
-  ]
-  public_configs = [ ":sync_include" ]
-}
-portable_cpp("update_logic_smoke") {
-  kind = "executable"
-  testonly = true
-  sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
-  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test", root_build_dir) + "\"" ]
-  deps = [ ":update_core" ]
-}
 # swap_app.sh, embedded: the browser writes it out and starts it when the person restarts to update.
 action("updater_resources") {
   script = "onboarding/embed_resources.py"
@@ -896,6 +866,37 @@ config("sync_include") {
 # The library sources are the list in sources.txt (CMake and the iOS package read it too) and the desktop-only list in desktop_sources.txt; the headers are listed here.
 sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "" ])
 sync_library_sources += filter_exclude(read_file("native/core/sync/desktop_sources.txt", "list lines"), [ "#*", "" ])
+# (In-app updater, after the portable_cpp template, which GN needs defined before use.)
+# The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
+# Ed25519 is the browser's BoringSSL, handed in by updater/updater_service.cc.
+portable_cpp("update_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/update/json_value.cc",
+    "native/core/update/json_value.h",
+    "native/core/update/manifest.cc",
+    "native/core/update/manifest.h",
+    "native/core/update/offer.cc",
+    "native/core/update/offer.h",
+    "native/core/update/pinned_keys.h",
+    "native/core/update/pointer.cc",
+    "native/core/update/pointer.h",
+    "native/core/update/sha256.cc",
+    "native/core/update/sha256.h",
+    "native/core/update/updater.cc",
+    "native/core/update/updater.h",
+    "native/core/update/version.cc",
+    "native/core/update/version.h",
+  ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("update_logic_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
+  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test", root_build_dir) + "\"" ]
+  deps = [ ":update_core" ]
+}
 portable_cpp("sync_core") {
   kind = "source_set"
   sources = []
