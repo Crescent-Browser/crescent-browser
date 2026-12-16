@@ -12,6 +12,7 @@
 
 #include "native/core/sync/client.h"
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/hub.h"
 #include "native/core/sync/hub_move.h"
 #include "native/core/sync/hub_server.h"
@@ -231,6 +232,136 @@ void HubMoveVectors(const Crypto& crypto) {
   Eq(HubMoveHash(crypto, m1) == HubMoveHash(crypto, m1), true, "a record hashes the same twice");
   ReportThrows([&] { CheckHubMoveShape(crypto, [&] { Json x = m1; x.Set("extra", 1); return x; }()); }, "BAD_HUB_MOVE", "an unknown field");
   HubVectors(crypto, "hub-move.json", 1);
+}
+
+// ---- hosting transfer (SPEC 10) ----
+Json HostingPinsJson(const Bytes& source, const Bytes& destination) {
+  Json out = Json::MakeObject();
+  out.Set("source", Base64(source)); out.Set("destination", Base64(destination));
+  return out;
+}
+
+// What one case gets back from this code, in the shape its `expect` has.
+Json HostingCheck(const Crypto& crypto, const Json& chains, const Json& c) {
+  const std::string kind = Str(c, "kind");
+  const Json membership = c.Has("chain") ? At(chains, Str(c, "chain").c_str()) : Json();
+  const auto expected = [&] {
+    const Json& e = At(c, "expected");
+    HostingExpected out;
+    out.source = DecodeBase64(Str(e, "source"));
+    out.destination = DecodeBase64(Str(e, "destination"));
+    out.previous.index = Int(At(e, "previous"), "index");
+    out.previous.hash = Str(At(e, "previous"), "hash");
+    if (!Str(e, "known").empty()) out.known_membership = At(chains, Str(e, "known").c_str());
+    out.minimum_head = Int(e, "minimumHead");
+    return out;
+  };
+  const auto accepted = [&](const HostingAccepted& r) {
+    Json out = HostingPinsJson(r.source, r.destination);
+    out.Set("index", r.index); out.Set("hash", r.hash);
+    return out;
+  };
+  if (kind == "intent" || kind == "offer" || kind == "ready") {
+    const auto check = kind == "intent" ? VerifyHostingIntent : kind == "offer" ? VerifyHostingOffer : VerifyHostingReady;
+    const HostingPins pins = check(crypto, At(c, "record"), membership, expected());
+    return HostingPinsJson(pins.source, pins.destination);
+  }
+  if (kind == "receipt") return accepted(VerifyHostingReceipt(crypto, At(c, "record"), membership, expected()));
+  if (kind == "authorities") return accepted(VerifyHostingReceiptAuthorities(crypto, At(c, "record")));
+  Json out = Json::MakeObject();
+  if (kind == "refusal") {
+    const Json& e = At(c, "expected");
+    out.Set("payload", VerifyHostingRefusal(crypto, At(c, "record"), Str(e, "vault"), Str(e, "moveId"), Str(e, "direction"), DecodeBase64(Str(e, "authority"))));
+  } else if (kind == "follow") {
+    HostingFollowParams params;
+    params.receipts = At(c, "receipts");
+    params.membership = membership;
+    params.pinned = DecodeBase64(Str(c, "pinned"));
+    params.previous.index = Int(At(c, "previous"), "index");
+    params.previous.hash = Str(At(c, "previous"), "hash");
+    if (!Str(c, "known").empty()) params.known_membership = At(chains, Str(c, "known").c_str());
+    params.minimum_head = Int(c, "minimumHead");
+    params.from_head = Int(c, "fromHead");
+    const HostingFollowed followed = FollowHostingReceipts(crypto, params);
+    out.Set("index", followed.index); out.Set("hash", followed.hash); out.Set("head", followed.head); out.Set("hubKey", Base64(followed.hub_key));
+  } else if (kind == "inventory") {
+    out = DescribeHostingInventory(crypto, At(c, "files"));
+  } else if (kind == "checkpoint") {
+    out = DescribeHostingCheckpoint(crypto, membership, At(c, "checkpoint"));
+  } else if (kind == "copy") {
+    out = VerifyHostingCopy(crypto, At(c, "record"), membership, At(c, "checkpoint"), At(c, "files"));
+  } else {
+    ReportFailure("unknown kind " + kind);
+  }
+  return out;
+}
+
+void HostingTransferVectors(const Crypto& crypto) {
+  Section("hosting transfer");
+  const Json v = Vector("hosting-transfer.json");
+  const Json& chains = At(v, "chains");
+  size_t passed = 0, refused = 0;
+  for (const Json& c : At(v, "cases").items()) {
+    const std::string name = Str(c, "name");
+    const Json& expect = At(c, "expect");
+    Json got;
+    std::string error;
+    try { got = HostingCheck(crypto, chains, c); } catch (const ProtocolError& e) { error = e.code(); }
+    const Json* ok = expect.Get("ok");
+    if (ok && ok->as_bool()) {
+      ++passed;
+      Report(error.empty(), name + ": refused with " + error);
+      if (!error.empty()) continue;
+      got.Set("ok", true);
+      EqStr(CanonicalJson(got), CanonicalJson(expect), name);
+    } else {
+      ++refused;
+      EqStr(error, Str(expect, "error"), name + " refused");
+    }
+  }
+  Report(passed >= 20 && refused >= 100, "the hosting transfer vectors carry their cases");
+
+  // What this code makes is what the reference makes: the same payload, signatures that verify, and a receipt either way round.
+  const auto key = [&](const std::string& name) {
+    const Json& k = At(At(v, "secretKeys"), name.c_str());
+    const KeyPair pair = crypto.ImportScalar(DecodeHex(Str(k, "privateKey")));
+    EqStr(Hex(pair.public_key), Str(k, "publicKey"), "the public key of " + name);
+    return pair;
+  };
+  for (const Json& leg : At(v, "make").items()) {
+    const std::string name = "made " + Str(leg, "name");
+    const Json& chain = At(chains, Str(leg, "chain").c_str());
+    const KeyPair source = key(Str(leg, "source")), destination = key(Str(leg, "destination")), member = key(Str(leg, "member"));
+    HostingIntentFields fields;
+    fields.source = source.public_key;
+    fields.destination = destination.public_key;
+    fields.member = DeviceIdOf(crypto, member.public_key);
+    fields.move_id = Str(leg, "moveId");
+    fields.member_key = member;
+    fields.previous.index = Int(At(leg, "previous"), "index");
+    fields.previous.hash = Str(At(leg, "previous"), "hash");
+    fields.membership = chain;
+    fields.checkpoint = At(At(v, "checkpoints"), Str(leg, "checkpoint").c_str());
+    fields.files = At(At(v, "files"), Str(leg, "files").c_str());
+    try {
+      const Json intent = AuthorizeHostingTransfer(crypto, fields);
+      EqStr(CanonicalJson(At(intent, "payload")), CanonicalJson(At(leg, "payload")), name + " payload");
+      HostingExpected expected;
+      expected.source = source.public_key;
+      expected.destination = destination.public_key;
+      expected.previous = fields.previous;
+      const std::string direction = Str(leg, "direction");
+      const bool up = direction == "to-cloud";
+      const Json middle = up ? OfferHostingTransfer(crypto, intent, source, chain, expected) : ReadyHostingTransfer(crypto, intent, destination, chain, expected);
+      const Json receipt = up ? AcceptHostingTransfer(crypto, middle, destination, chain, expected) : SwitchHostingTransfer(crypto, middle, source, chain, expected);
+      Eq(VerifyHostingReceipt(crypto, receipt, chain, expected).index, fields.previous.index + 1, name + " receipt");
+      const std::string vault = Str(At(leg, "payload"), "vault");
+      const Json refusal = RefuseHostingTransfer(crypto, vault, fields.move_id, direction, source);
+      VerifyHostingRefusal(crypto, refusal, vault, fields.move_id, direction, source.public_key);
+    } catch (const ProtocolError& e) { ReportFailure(name + " threw " + e.code() + ": " + e.what()); }
+    crypto.Release(source.handle); crypto.Release(destination.handle); crypto.Release(member.handle);
+  }
+  Report(At(v, "make").items().size() == 3, "the hosting transfer vectors make all three legs");
 }
 
 // ---- pairing, transport, recovery ----
@@ -565,6 +696,7 @@ void LocateVectors(const Crypto& crypto) {
 void RunMoreVectors(const Crypto& crypto) {
   HubVectors(crypto);
   HubMoveVectors(crypto);
+  HostingTransferVectors(crypto);
   PairingVectors(crypto);
   TransportVectors(crypto);
   RecoveryVectors(crypto);
