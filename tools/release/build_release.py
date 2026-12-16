@@ -507,6 +507,8 @@ def main(argv=None):
                         help='the last published release\'s update manifest for this target: --build must be above its build')
     number.add_argument('--first-release', action='store_true',
                         help='the target\'s first release: there is no earlier build for --build to be above')
+    parser.add_argument('--allow-missing-update-build', action='store_true',
+                        help='accept an app built before the build job wrote CrescentUpdateBuild (a legacy rebuild of an old tag); never for a new release')
     parser.add_argument('--allow-build-jump', action='store_true', help='allow --build more than 100 above the previous one')
     parser.add_argument('--steps', default=','.join(STEPS), help='comma-separated subset of ' + ','.join(STEPS))
     parser.add_argument('--execute', action='store_true', help='run the steps (default: dry run)')
@@ -726,9 +728,11 @@ def run_steps(args, execute, work, log, steps, source, extracted, problems, prod
         if have is not None and (have != args.build or isinstance(have, bool)):
             found.append(f'{label}: the app\'s CrescentUpdateBuild is {have!r}, not --build {args.build} '
                          '(the build job writes it: ci_build.py product --update-build)')
-        if have is None:
-            log.event('update-build', 'missing', message=f'{label}: the app has no CrescentUpdateBuild, so the in-app updater cannot '
-                      'know its own build (ci_build.py product --update-build writes it)')
+        if have is None and not args.allow_missing_update_build:
+            found.append(f'{label}: the app has no CrescentUpdateBuild: the release build writes it (ci_build.py product --update-build); the '
+                         'in-app updater needs it to know its own build')
+        elif have is None:
+            log.event('update-build', 'missing', message=f'{label}: the app has no CrescentUpdateBuild (--allow-missing-update-build)')
         if args.identity == '-':
             found.append(f'{label}: a release needs a real identity and notarization (ad-hoc builds are never '
                          'staged, nor signed for with the update key)')
