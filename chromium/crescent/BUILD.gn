@@ -1523,7 +1523,9 @@ group("sync_core_smokes") {
 
 # The default-browser trial and the welcome page's Local Network check (docs/plans/onboarding-cloud-checkout.md): the rules are pure and tested by the
 # smoke; the rest is compiled into //chrome/browser/ui/startup (the trial-ended bar, which needs the friend slot 0012-onboarding-native.patch gives it).
-executable("default_browser_trial_smoke") {
+# Standard library only, so it builds like the portable smokes (Chromium's unsafe-buffer rules refuse plain fprintf).
+portable_cpp("default_browser_trial_smoke") {
+  kind = "executable"
   testonly = true
   sources = [ "default_browser_trial_policy.h" ]
   sources += [ "default_browser_trial_smoke.cc" ]
