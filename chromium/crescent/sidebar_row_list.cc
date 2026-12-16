@@ -590,6 +590,9 @@ class SidebarRowAX : public views::AXVirtualView {
         return views::AXVirtualView::HandleAccessibleAction(data);
     }
   }
+  const std::string& key() const { return key_; }
+  // The button this node announced (a press of it is of that one).
+  void Announce(PinRowButton kind) { announced_ = kind; }
   // What was told to assistive technology last, so that a refresh says only what changed.
   std::u16string last_name;
   std::optional<bool> last_open;
@@ -916,12 +919,22 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
   // A pin's "-" or "x" is a child of its row.
   const PinRowButton kind = row.kind == SpaceOutlineRow::Kind::kPin && row.tab ? PinRowButtonOf(row.tab.get()) : PinRowButton::kNone;
   if (kind != node.button_kind) {
-    if (SidebarRowAX* old = node.button_node.get()) {
-      node.button_node = nullptr;
-      node.RemoveChildView(old);
+    if (node.button_node && kind != PinRowButton::kNone) {
+      // "-" became "x" (or the other way): the same node, say what it is now (the keyboard may be on it).
+      node.button_kind = kind;
+      node.button_node->button_kind = kind;
+      node.button_node->Announce(kind);
+      const std::u16string name(PinRowButtonName(kind));
+      node.button_node->SetName(name);
+      node.button_node->last_name = name;
+    } else {
+      if (SidebarRowAX* old = node.button_node.get()) {
+        node.button_node = nullptr;
+        node.RemoveChildView(old);
+      }
+      node.button_kind = kind;
     }
-    node.button_kind = kind;
-    if (kind != PinRowButton::kNone) {
+    if (kind != PinRowButton::kNone && !node.button_node) {
       auto button = std::make_unique<SidebarRowAX>(weak_.GetWeakPtr(), keys_[index], /*button=*/true, kind);
       button->SetRole(ax::mojom::Role::kButton);
       button->SetName(std::u16string(PinRowButtonName(kind)));
@@ -963,11 +976,20 @@ void SidebarRowList::SyncAX() {
     const size_t index = shown_[at];
     const auto found = ax_by_key_.find(keys_[index]);
     SidebarRowAX* node = found == ax_by_key_.end() ? nullptr : found->second.get();
-    // A node that is not where it should be (its row moved) is put in again.
+    // A node that is not where it should be (a row moved): the fewest nodes are put in again. When it is the next one along, the node in its way is what moved (a row dragged down);
+    // otherwise it is.
     if (node && (at >= ax.virtual_children().size() || ax.virtual_children()[at].get() != node)) {
-      ax_by_key_.erase(found);
-      std::ignore = ax.RemoveVirtualChildView(node);
-      node = nullptr;
+      size_t distance = 1;
+      while (at + distance < ax.virtual_children().size() && ax.virtual_children()[at + distance].get() != node) ++distance;
+      if (distance == 1 && at < ax.virtual_children().size()) {
+        auto* other = static_cast<SidebarRowAX*>(ax.virtual_children()[at].get());
+        ax_by_key_.erase(other->key());
+        std::ignore = ax.RemoveVirtualChildView(other);
+      } else {
+        ax_by_key_.erase(keys_[index]);
+        std::ignore = ax.RemoveVirtualChildView(node);
+        node = nullptr;
+      }
     }
     if (!node) {
       auto made = std::make_unique<SidebarRowAX>(weak_.GetWeakPtr(), keys_[index], /*button=*/false, PinRowButton::kNone);
@@ -991,6 +1013,8 @@ void SidebarRowList::UpdateAX() {
     if (found == ax_by_key_.end()) continue;
     FillAXRow(*found->second, shown_[at], at);
   }
+  // (a button that became another has a new node: the keyboard is on that one now)
+  UpdateActiveDescendant();
 }
 
 void SidebarRowList::UpdateActiveDescendant() {

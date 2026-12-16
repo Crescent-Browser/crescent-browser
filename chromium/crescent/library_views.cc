@@ -3181,11 +3181,19 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   // Compact: a long name ends in an ellipsis rather than pushing the Space's own name out of the header.
   chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
   // On a narrow card the chip is the Profile's emoji (or first letter) alone, and the Space's name keeps its room.
-  card->OnCompact(base::BindRepeating([](SpaceProfileChip* chip,std::u16string full,std::u16string brief,bool compact) {
+  // (the first character of the name, whole: a pair of surrogates is one; no ellipsis)
+  std::u16string chip_brief=profile_emoji;
+  if(chip_brief.empty()) {
+   const size_t first=(profile_name.size()>1 && profile_name[0]>=0xD800 && profile_name[0]<=0xDBFF && profile_name[1]>=0xDC00 && profile_name[1]<=0xDFFF)?2:1;
+   chip_brief=profile_name.empty()?u"P":profile_name.substr(0,first);
+  }
+  card->OnCompact(base::BindRepeating([](SpaceProfileChip* chip,std::u16string full,std::u16string brief,std::u16string accessible,bool compact) {
     chip->SetText(compact?brief:full);
+    // (SetText names the button by its text: the chip is named by its Profile and what it does)
+    chip->GetViewAccessibility().SetName(accessible);
     chip->SetPreferredSize(std::nullopt);
     chip->SetPreferredSize(gfx::Size(std::min(chip->GetPreferredSize().width(),68),24));
-  },base::Unretained(chip),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),profile_emoji.empty()?ShortProfileName(profile_name,1):profile_emoji));
+  },base::Unretained(chip),(profile_emoji.empty()?u"":profile_emoji+u" ")+ShortProfileName(profile_name,6),chip_brief,u"Profile: "+profile_name+u". Change Profile"));
   card->SetCompact(page->CardsCompact());
   chip->SetCallback(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* chip){
     if(s) ShowSpaceProfileMenu(s.get(),path,id,chip);
