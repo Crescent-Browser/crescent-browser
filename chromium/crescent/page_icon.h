@@ -3,6 +3,7 @@
 // icon stored for its page (imported from the source browser, or from an
 // earlier visit), else a globe. Compiled with the browser view.
 #pragma once
+#include "base/trace_event/trace_event.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "base/functional/bind.h"
 #include "base/task/cancelable_task_tracker.h"
@@ -26,6 +27,7 @@ namespace crescent {
 // finishes after the row is gone is cancelled.
 inline void LoadPageIcon(views::LabelButton* button, Profile* profile, content::WebContents* loaded,
                          const GURL& url, base::CancelableTaskTracker* tracker) {
+  TRACE_EVENT0("views", "Crescent.LoadPageIcon");
   button->SetImageModel(views::Button::STATE_NORMAL,
                         ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 16));
   button->SetImageLabelSpacing(8);

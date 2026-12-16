@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/download_count.h"
 #include "crescent/download_indicator.h"
@@ -1008,6 +1009,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
     Rebuild();
   }
   void Rebuild() {
+  TRACE_EVENT0("views", "Crescent.Library.SpacesRebuild");
     queued_ = false;
     // Don't destroy a row while its native context menu is open.
     if (download_menu_depth || views::MenuController::GetActiveInstance()) { Schedule(); return; }
@@ -2146,6 +2148,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  }
  // A Space's look changed (previewed, saved, or its Profile's theme): the cards painted with another look take the new one.
  void LooksMayHaveChanged() {
+  TRACE_EVENT0("views", "Crescent.Library.LooksMayHaveChanged");
   auto* manager=g_browser_process->profile_manager();
   if(!manager) return;
   for(const auto& slot:cards_) {
@@ -3330,6 +3333,7 @@ void RebuildLibrarySpaces(BrowserWindowInterface* browser) {
 }
 // What the rest of the browser calls (sync, prefs, Profiles): it asks the open page, which builds itself again when no card is being held.
 void RefreshLibrarySpaces(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.Library.RefreshLibrarySpaces");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->RequestRefresh();
 }

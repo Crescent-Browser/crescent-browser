@@ -1,5 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <functional>
+#include "base/trace_event/trace_event.h"
+#include "crescent/sidebar_bench.h"
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -823,6 +825,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
                   bool in_split_row = false)
       : views::LabelButton(base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window,
             base::WeakPtr<tabs::TabInterface> target, const ui::Event& event) {
+  TRACE_EVENT0("views", "Crescent.PinRow.Click");
           if (!window || !target || target->GetBrowserWindowInterface() != window.get() ||
               !target->IsPinned() || !IsTabInActiveSpace(window.get(), target.get())) return;
           auto* model = window->GetTabStripModel();
@@ -1057,6 +1060,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   }
   // A press and drag lifts the pin out of the folder.
   bool OnMousePressed(const ui::MouseEvent& event) override {
+  TRACE_EVENT0("views", "Crescent.PinRow.MousePressed");
     // A middle click on a split view's row closes it, as on the tab strip's rows.
     if (ClosesRow(event)) return true;
     drag_.Pressed(event);
@@ -1202,6 +1206,7 @@ class FolderPreviewContents : public views::View,
         base::BindOnce(&FolderPreviewContents::Rebuild, weak_.GetWeakPtr()));
   }
   void Rebuild() {
+  TRACE_EVENT0("views", "Crescent.FolderPreview.Rebuild");
     queued_ = false;
     if (!window_ || ActiveSpace(window_.get()) != space_ ||
         !LocalFeatureEnabled(window_->GetProfile()->GetPrefs(), kFolderPreviews)) {
@@ -1753,6 +1758,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         [](CrescentFolderPanel* panel, BrowserWindowInterface*) { panel->UpdateSidebarMetrics(/*now_in_front=*/true); },
         base::Unretained(this)));
     Rebuild();
+    MaybeStartSidebarBench(browser);
   }
   ~CrescentFolderPanel() override {
     if (window_) window_->GetTabStripModel()->RemoveObserver(this);
@@ -1784,6 +1790,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   }
   // What the snooze labels say now; the sidebar is built again when it changes.
   void CheckSnooze() {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.CheckSnooze");
     auto* browser = window_.get();
     if (!browser || !CanUseFolders(browser)) return;
     const int64_t now = NowMs();
@@ -1936,6 +1943,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     bool built = false;  // Its rows exist; otherwise an empty placeholder.
   };
   void Rebuild() {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");
     queued_ = false;
     // The rows are sized with this window's own metrics, also while another Profile's window is in front.
     ScopedSidebarMetrics own_metrics(applied_metrics_);
@@ -2062,6 +2070,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // rebuilt (the dragged row is in one of them); the full rebuild waits for
   // the drop.
   void BuildIncoming() {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.BuildIncoming");
     auto* browser = window_.get();
     if (!parent() || !CanUseFolders(browser) || !CanUseSpaces(browser)) return;
     const VisibleBand band = CurrentBand();
@@ -2103,6 +2112,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // its views.
   std::string BlockKey(BrowserWindowInterface* browser, const SidebarFolderChildren& children,
       const FolderPins& pins, const KeptTabs& kept_tabs, const base::DictValue& record) {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.BlockKey");
     std::string key;
     std::vector<const base::DictValue*> stack{&record};
     for (size_t guard = 0; !stack.empty() && guard <= kMaxSidebarFolders; ++guard) {
@@ -2180,6 +2190,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         base::BindOnce(&CrescentFolderPanel::CheckBand, weak_.GetWeakPtr()));
   }
   void CheckBand() {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.CheckBand");
     band_queued_ = false;
     const VisibleBand band = CurrentBand();
     for (auto& [id, block] : blocks_) {
@@ -2204,6 +2215,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // The Snoozed section: the Space's sleeping pins, soonest first, each with its
   // folder underneath and the time it has left.
   void UpdateSnoozed(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.UpdateSnoozed");
     views::View* block = snoozed_.view();
     if (!block) {
       auto fresh = std::make_unique<views::View>();
@@ -2301,6 +2313,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     Schedule();
   }
   void UpdateImportedPages(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.UpdateImportedPages");
     views::View* block = imported_.view();
     if (!block) {
       auto fresh = std::make_unique<views::View>();
@@ -2320,6 +2333,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   }
   // The folders' disclosure rows, in every block.
   std::vector<FolderPreviewTitle*> Titles() {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.Titles");
     std::vector<FolderPreviewTitle*> out;
     std::function<void(views::View*)> walk = [&](views::View* view) {
       if (auto* title = views::AsViewClass<FolderPreviewTitle>(view)) out.push_back(title);
@@ -2392,6 +2406,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   views::View* AppendFolder(views::View* parent, BrowserWindowInterface* browser, const SidebarFolderChildren& children,
       const FolderPins& pins, const KeptTabs& kept_tabs, const base::DictValue& folder, size_t depth,
       const std::set<int32_t>* only = nullptr) {
+  TRACE_EVENT0("views", "Crescent.FolderPanel.AppendFolder");
     if (depth > kMaxSidebarFolderDepth) return nullptr;
     {
       const auto& id = *folder.FindString("id");
@@ -2754,6 +2769,7 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser) {
   if (auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID))) panel->Schedule();
 }
 std::set<std::string> PresentedFolderIDs(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.PresentedFolderIDs");
   if (!CanUseFolders(browser)) return {};
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   if (!view || !view->GetViewByID(kFoldersPanelID)) return {};

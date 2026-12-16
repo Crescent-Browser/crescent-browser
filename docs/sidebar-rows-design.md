@@ -1,6 +1,6 @@
 # Sidebar rows: one fast row layer for the sidebar and the Spaces page
 
-Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is in `tools/sidebar-latency-harness.mjs` and `tools/sidebar-bench/`.
+Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is `tools/sidebar-latency-harness.mjs` and the bench driver `chromium/crescent/sidebar_bench.{h,cc}` (built into every build, run only with its switch; PR 1 of the sequence below).
 
 Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respond to clicks". Asked: rebuild the left panel with a better structure if needed, share that layer with the Library's Spaces page, and fix latency now so it does not grow as features are added.
 
@@ -9,7 +9,7 @@ Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respo
 ### Method
 - **Build:** PR #5's head plus one measurement-only commit (not for merge). It adds:
   - `TRACE_EVENT0("views", "Crescent.*")` scopes on the hot paths: `RefreshSpaces`, `FilterSpaceNode`, the folder panel's `Rebuild`, `BlockKey`, `AppendFolder`, `UpdateSnoozed` and `UpdateImportedPages`, `RefreshSpaceSwitcher`, the Library page's rebuild, `LoadPageIcon` and the pin row's click.
-  - A QA switch, `--crescent-sidebar-bench`. The bench driver's source is in `tools/sidebar-bench/`.
+  - A QA switch, `--crescent-sidebar-bench`. The bench driver's source is `chromium/crescent/sidebar_bench.cc`.
 - **Seed:** the switch seeds a fresh synthetic Profile the way an import does. It creates Spaces and folders in prefs, then pins and Today tabs through `AddUnloadedSpaceTabs`, so the tabs are unloaded until opened.
   - Every third folder is nested inside the one before it.
   - `collapsed=50` shuts half of the shown Space's folders.
@@ -295,6 +295,6 @@ These also hold as invariants, and are checked from the trace by the harness:
   - plus a hand pass of the checklist in 3.5 with VoiceOver on, in a right-to-left language, and with tabs on top.
 
 ## 7. Notes for the implementer
-- The bench's row finder matches accessible names ("Open pin: p0012s0 Bench pin", "Expand folder: f03s0 Bench folder", Today tabs by title). Keep those names, or update `tools/sidebar-bench/sidebar_bench.cc` in the same PR.
-- `tools/sidebar-bench/sidebar_bench.cc` is the driver as last built and run (78ea90e on the mini), including `Reveal()`. Without `Reveal()`, the Today rows and some loaded pins in *large* were below the window and those samples were skipped.
+- The bench's row finder matches accessible names ("Open pin: p0012s0 Bench pin", "Expand folder: f03s0 Bench folder", Today tabs by title). Keep those names, or update `chromium/crescent/sidebar_bench.cc` in the same PR.
+- `chromium/crescent/sidebar_bench.cc` is the driver as last built and run (78ea90e on the mini), including `Reveal()`. Without `Reveal()`, the Today rows and some loaded pins in *large* were below the window and those samples were skipped.
 - Build only through the mini's queue (`m-build3.sh`). Package a test app inside the same job with `SMOKES='…/pack-live.sh …'`, and launch it with `--disable-features=MacAppCodeSignClone`. The harness does that.

@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <functional>
+#include "base/trace_event/trace_event.h"
 #include <optional>
 #include <utility>
 #include "crescent/workspace_commands.h"
@@ -675,6 +676,7 @@ void SpaceIconButton::OnMouseCaptureLost() {
 }
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser) {return std::make_unique<SpaceSwitcher>(browser);}
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.RefreshSpaceSwitcher");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(view) if(auto* switcher=FindLibraryControl<SpaceSwitcher>(view)) switcher->Queue();
  // The Space the window shows may have changed: a Create a Space panel for another Space leaves.
