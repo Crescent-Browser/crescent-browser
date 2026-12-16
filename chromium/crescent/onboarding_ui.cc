@@ -6,6 +6,8 @@
 #include "crescent/file_settings.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/default_browser.h"
+#include "crescent/default_browser_trial.h"
+#include "crescent/default_browser_trial_prefs.h"
 #include "crescent/start_page.h"
 #include "crescent/import_sources.h"
 
@@ -27,6 +29,7 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -319,6 +322,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("setAdsAndTrackers", &WelcomeHandler::SetAdsAndTrackers);
     add("getDefaultBrowser", &WelcomeHandler::GetDefaultBrowser);
     add("setDefaultBrowser", &WelcomeHandler::SetDefaultBrowser);
+    add("localNetworkStatus", &WelcomeHandler::LocalNetworkStatusMessage);
+    add("openLocalNetworkSettings", &WelcomeHandler::OpenLocalNetworkSettingsMessage);
     add("defaultBrowserReturned", &WelcomeHandler::DefaultBrowserReturned);
     add("setOpenAtLogin", &WelcomeHandler::SetOpenAtLogin);
     add("openLoginSettings", &WelcomeHandler::OpenLoginSettings);
@@ -919,6 +924,10 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
         .Set("socialAuthAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md). Hosted checkout
+        // (cloudCheckoutAvailable) is not offered here yet; the page treats a missing flag as off.
+        .Set("localNetworkStatusAvailable", BUILDFLAG(IS_MAC))
+        .Set("defaultBrowserTrialAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
         .Set("socialProviders", SocialProviderList())
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
@@ -1467,11 +1476,20 @@ class WelcomeHandler : public content::WebUIMessageHandler {
                                          base::Unretained(this)));
     return *default_browser_;
   }
+  // The trial's record, if any (Local State: one per computer, default_browser_trial_prefs.h).
+  std::optional<DefaultBrowserTrial> Trial() const {
+    return g_browser_process ? ReadDefaultBrowserTrial(g_browser_process->local_state(), TrialNowSeconds()) : std::nullopt;
+  }
+  // "default", "trial" (the page's name, with `daysLeft`) or what the check says. A trial only shows while Crescent is the default.
   base::DictValue DefaultBrowserInfo() {
     const auto& status = DefaultBrowser();
     const DefaultBrowserText text = status.Text(DefaultBrowserSurface::kWelcome);
+    const auto trial = Trial();
+    const int64_t now = TrialNowSeconds();
+    const TrialPhase phase = TrialPhaseAt(trial, now);
     return base::DictValue()
-        .Set("state", DefaultBrowserCheckName(status.check()))
+        .Set("state", DefaultBrowserStateName(DefaultBrowserCheckName(status.check()), phase))
+        .Set("daysLeft", phase == TrialPhase::kRunning && status.check() == DefaultBrowserCheck::kDefault ? TrialDaysLeft(trial, now) : 0)
         .Set("detail", DefaultBrowserWelcomeDetail(status.check(), text))
         .Set("offer", text.offer)
         .Set("waiting", status.ask() == DefaultBrowserAsk::kWaiting);
@@ -1479,6 +1497,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void DefaultBrowserChanged() {
     if (!IsJavascriptAllowed() || !default_browser_) return;
     if (default_browser_->check() == DefaultBrowserCheck::kChecking) return;
+    // The request ended and Crescent is not the default (the person said no to macOS's question): there is no trial to count.
+    if (default_browser_->check() == DefaultBrowserCheck::kNotDefault && default_browser_->ask() == DefaultBrowserAsk::kUnchanged && g_browser_process)
+      ClearDefaultBrowserTrial(g_browser_process->local_state());
     for (auto& id : std::exchange(default_browser_waiting_, {}))
       Resolve(id, base::Value(DefaultBrowserInfo()));
     FireWebUIListener("default-browser-changed", DefaultBrowserInfo());
@@ -1492,11 +1513,57 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     Resolve(args[0], base::Value(DefaultBrowserInfo()));
   }
-  // macOS asks the person to confirm; Windows opens its Settings.
+  // macOS asks the person to confirm; Windows opens its Settings. The page may send {mode: "always" | "trial", days}; nothing is "always". With "trial", the
+  // previous default browser and the trial's end are written down first, so that the "Keep Crescent as your default browser?" bar can ask when it is over
+  // (default_browser_trial.h).
   void SetDefaultBrowser(const base::ListValue& args) {
     AllowJavascript();
+    DefaultBrowserMode mode = DefaultBrowserMode::kAlways;
+    int days = kDefaultTrialDays;
+    if (args.size() >= 2 && args[1].is_dict()) {
+      const base::DictValue& request = args[1].GetDict();
+      if (const std::string* word = request.FindString("mode")) mode = ParseDefaultBrowserMode(*word).value_or(DefaultBrowserMode::kAlways);
+      if (const std::optional<int> asked = request.FindInt("days")) days = *asked;
+    }
+#if BUILDFLAG(IS_MAC)
+    if (mode == DefaultBrowserMode::kTrial && profile()->IsRegularProfile() && g_browser_process) {
+      // LaunchServices blocks: look up the current default browser off the UI thread, then record the trial and ask.
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+          base::BindOnce(&CurrentDefaultHttpHandler),
+          base::BindOnce(&WelcomeHandler::StartTrial, weak_.GetWeakPtr(), args[0].Clone(), days));
+      return;
+    }
+#endif
+    // "Always" ends any trial that was running.
+    if (g_browser_process) ClearDefaultBrowserTrial(g_browser_process->local_state());
     DefaultBrowser().MakeDefault();
     Resolve(args[0], base::Value(DefaultBrowserInfo()));
+  }
+  void StartTrial(base::Value id, int days, BrowserHandler previous) {
+    if (!IsJavascriptAllowed() || !g_browser_process) return;
+    PrefService* local_state = g_browser_process->local_state();
+    // Already the default: there is nothing to go back to, so no record (and an earlier record stays as it is).
+    if (previous.bundle_id.empty() || !base::EqualsCaseInsensitiveASCII(previous.bundle_id, OwnBundleId())) {
+      const int64_t now = TrialNowSeconds();
+      WriteDefaultBrowserTrial(local_state, DefaultBrowserTrial{previous.bundle_id, now, now + TrialSecondsFor(days)});
+    }
+    DefaultBrowser().MakeDefault();
+    Resolve(id, base::Value(DefaultBrowserInfo()));
+  }
+
+  // Local Network: the page asks after the person's own "Allow access" press (the first probe makes macOS ask), and again when the window is active again.
+  void LocalNetworkStatusMessage(const base::ListValue& args) {
+    AllowJavascript();
+    ProbeLocalNetwork(base::BindOnce(&WelcomeHandler::LocalNetworkAnswered, weak_.GetWeakPtr(), args[0].Clone()));
+  }
+  void LocalNetworkAnswered(base::Value id, LocalNetworkState state) {
+    if (!IsJavascriptAllowed()) return;
+    Resolve(id, base::Value(base::DictValue().Set("state", LocalNetworkStateName(state))));
+  }
+  void OpenLocalNetworkSettingsMessage(const base::ListValue& args) {
+    AllowJavascript();
+    Resolve(args[0], base::Value(::crescent::OpenLocalNetworkSettings()));
   }
   // The welcome tab's window became active again.
   void DefaultBrowserReturned(const base::ListValue& args) {

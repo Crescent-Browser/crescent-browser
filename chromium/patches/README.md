@@ -122,3 +122,16 @@ So a desktop key is changed in the registry, never in a patch.
 `tests/fixtures/chromium_default_keys.json` is a copy of Chromium's own keys; run
 `python3 tools/chromium_default_keys.py` after a move to a new Chromium, and answer
 each difference in the registry or in the `chrome` preset.
+
+## Onboarding native side (0012)
+
+`0012-onboarding-native.patch` is written by hand, against the stack through `0010`. It
+holds the four small edits the welcome page's Local Network check and 7-day
+default-browser trial need outside `chromium/crescent/`: the friend slot the desktop
+infobar gate (`confirm_infobar_creation_allowlist.h`) requires for the "Keep Crescent as
+your default browser?" bar, the one call in `infobar_utils.cc` that runs once per
+launch, and two `deps +=` lines for `//crescent:onboarding_native`. The code is in
+`chromium/crescent/default_browser_trial*.{h,cc,mm}`; see
+`docs/plans/onboarding-cloud-checkout.md`. The exporter does not produce this file yet, so
+it needs adding to the exporter's areas (or the file keeping out of its removal) before the
+next export.

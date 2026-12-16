@@ -957,7 +957,7 @@ executable("content_blocking_smoke") {
 }
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {
-  public = [ "content_blocking_prefs.h" ]
+  public = [ "content_blocking_prefs.h", "default_browser_trial_policy.h", "default_browser_trial_prefs.h" ]
   public_deps = [ ":content_blocking_policy", "//base", "//components/pref_registry", "//components/prefs" ]
 }
 source_set("content_blocking_history") {
@@ -1518,5 +1518,32 @@ group("sync_core_smokes") {
       ":sync_http_host_smoke",
       ":sync_store_smoke",
     ]
+  }
+}
+
+# The default-browser trial and the welcome page's Local Network check (docs/plans/onboarding-cloud-checkout.md): the rules are pure and tested by the
+# smoke; the rest is compiled into //chrome/browser/ui/startup (the trial-ended bar, which needs the friend slot 0012-onboarding-native.patch gives it).
+executable("default_browser_trial_smoke") {
+  testonly = true
+  sources = [ "default_browser_trial_policy.h" ]
+  sources += [ "default_browser_trial_smoke.cc" ]
+  include_dirs = [ "." ]
+}
+source_set("onboarding_native") {
+  sources = [ "default_browser_trial.cc", "default_browser_trial.h" ]
+  public_deps = [ ":content_blocking_prefs" ]
+  deps = [
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/infobars",
+    "//chrome/browser/profiles:profile",
+    "//components/infobars/content",
+    "//components/infobars/core",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+  if (is_mac) {
+    sources += [ "default_browser_trial_mac.mm" ]
+    frameworks = [ "AppKit.framework", "Foundation.framework", "Network.framework" ]
   }
 }

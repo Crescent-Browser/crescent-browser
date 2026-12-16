@@ -380,6 +380,24 @@
     "default_browser_policy.h": {
       "provenance": "crescent"
     },
+    "default_browser_trial.cc": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_mac.mm": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_policy.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_prefs.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_smoke.cc": {
+      "provenance": "crescent"
+    },
     "default_keys.cc": {
       "provenance": "crescent"
     },
@@ -1907,7 +1925,8 @@
       "0007-macos-shell-integration.patch",
       "0008-browser-services-and-features.patch",
       "0009-engine-media-and-network.patch",
-      "0010-desktop-hub-client.patch"
+      "0010-desktop-hub-client.patch",
+      "0012-onboarding-native.patch"
     ]
   }
 }

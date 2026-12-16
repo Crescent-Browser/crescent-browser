@@ -1,8 +1,49 @@
 # Onboarding: Crescent Cloud choice, checkout and the set-up checklist
 
-Status: the page side is built; the native side is not. This note is the contract a later change implements in
-`chromium/crescent/onboarding_ui.cc` and `chromium/crescent/cloud_account.cc`. The page is
-`chromium/crescent/onboarding/welcome.{html,js,css}`.
+Status: the page side is built. The native side is built for the Local Network check and the default-browser trial (see "Native
+now" below; written without a Chromium build, so not compiled or run yet). Hosted checkout, the entitlement and the Cloud setup
+choice are not built: this note is the contract a later change implements in `chromium/crescent/onboarding_ui.cc` and
+`chromium/crescent/cloud_account.cc`. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`.
+
+## Native now, and what is left
+
+Built (on `desktop/cloud-onboarding-pricing`, gate for hosted sync still off):
+
+- `getState` reports `localNetworkStatusAvailable` (true on macOS) and `defaultBrowserTrialAvailable` (true on macOS for a regular
+  Profile). `cloudCheckoutAvailable` is not reported, so the page treats it as false; `cloudEntitlement` and `openCloudCheckout` are
+  not registered.
+- `localNetworkStatus` probes with Network.framework: it browses for Crescent's own Bonjour service (`_crescent-hub._tcp`, already
+  in the app's `NSBonjourServices`) off the main thread. A browser that becomes ready is `allowed`; DNS service error
+  `kDNSServiceErr_PolicyDenied` (-65570, also -65555) is `denied`; no answer in 3 seconds, or a failure, is `unknown`. The first
+  probe is what makes macOS ask, so the page only sends it after "Allow access". It could not be tested yet that macOS 15 and 26
+  report denial through the browser's state handler rather than only through results; if it does not, `denied` never appears and
+  the page's row stays on its "not sure" wording.
+- `openLocalNetworkSettings` opens `x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork`.
+- `setDefaultBrowser` takes `{mode, days}`; no argument is `always`. `trial` looks up the current default http handler
+  (`NSWorkspace`, on a thread that may block), writes `{previous bundle id, started, ends}` to Local State
+  (`crescent.default_browser_trial`, registered with the content-blocking Local State prefs so no `browser_prefs.cc` change is
+  needed), then asks macOS. `always` clears any record. If the person says no to macOS, the record is cleared when the request ends.
+  If Crescent is already the default there is nothing to go back to, so no record is written.
+- `getDefaultBrowser` and `default-browser-changed` report `{state, daysLeft}`. The existing state name for "not the default" is
+  kept (`not-default`, what the page already reads); a running trial is `trial` with `daysLeft` rounded up.
+- When the trial is over and Crescent is still the default, the first browser window of a launch gets an infobar-style bar,
+  "Keep Crescent as your default browser?", with Keep and "Switch back to <previous browser name>". Keep clears the record. Switch
+  back asks macOS to give http and https to the previous browser and clears the record; if macOS refuses, or the previous browser is
+  gone or never known, the button reads "Open Desktop & Dock settings" and opens that pane. Closing the bar leaves the record, so it
+  asks again next launch. A record is dropped quietly when Crescent is no longer the default at launch.
+- Test switch `--crescent-default-browser-trial-seconds=N` (1 to 86400) shortens the trial to N seconds. It is honored only when the
+  bundle id is not the release app's `com.crescentbrowser.macos`; the release app ignores it.
+- The rules are in `chromium/crescent/default_browser_trial_policy.h` (standard library only) and tested by
+  `default_browser_trial_smoke` (`tools/build-chromium.py --target default_browser_trial_smoke`; it also compiles with a plain C++20
+  compiler). The system calls are in `default_browser_trial_mac.mm`; the bar and the glue in `default_browser_trial.cc`.
+- `chromium/patches/0012-onboarding-native.patch`: the friend slot the desktop infobar gate requires, the one startup call, two deps.
+
+Not built:
+
+- Hosted checkout: `cloudEntitlement`, its event, `openCloudCheckout`, and `cloudCheckoutAvailable: true` (needs hosted sync in the
+  browser first).
+- The Cloud setup choice: recording it as a setup state, `MayImportHere` and `accountSetup` for it (see "After checkout").
+- A native bar for the other platforms: the trial is macOS only.
 
 ## What the page does
 
@@ -92,9 +133,9 @@ and a status pill: "Default", "Trying · 7 days left" or "Not default".
 - "Make Crescent my default browser" sends `setDefaultBrowser` with `{mode: 'always'}`.
 - "Try it for 7 days" sends `setDefaultBrowser` with `{mode: 'trial', days: 7}`.
 
-Today's native `setDefaultBrowser` takes no arguments and means "always". Phase 2 adds the `mode` argument, so the page sends the
-arguments, and shows the trial button, only when `getState` says `defaultBrowserTrialAvailable: true`; otherwise it sends the
-plain message and shows one button. Phase 2 (native, not built):
+Native `setDefaultBrowser` takes no argument, meaning "always", or `{mode, days}`. The page sends the arguments, and shows the trial
+button, only when `getState` says `defaultBrowserTrialAvailable: true`; otherwise it sends the plain message and shows one button.
+What native does (built, see "Native now" above):
 
 1. On `trial`, remember the previous default browser and the trial's end date, then make Crescent the default.
 2. `getDefaultBrowser` and `default-browser-changed` report `{state: 'trial', daysLeft}` while it runs.
