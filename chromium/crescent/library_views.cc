@@ -2153,7 +2153,11 @@ class SpacesTabFeed : public TabStripModelObserver {
    if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
   }
   // A tab pinned or unpinned: its row comes or goes.
-  void OnTabPinnedStateChanged(tabs::TabHandle) override { changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged)); }
+  // (Pinning the first Today tab or unpinning the last pin moves nothing, so the strips' counts are read again here, or a later change would be compared with a stale one.)
+  void OnTabPinnedStateChanged(tabs::TabHandle) override {
+   for(auto& [strip,count]:observed_) count=strip->IndexOfFirstNonPinnedTab();
+   changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged));
+  }
   void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
    // A page loading changes nothing a row says; a Today tab has no row here.
    if(type==TabChangeType::kLoadingOnly || !tab || !tab->IsPinned()) return;

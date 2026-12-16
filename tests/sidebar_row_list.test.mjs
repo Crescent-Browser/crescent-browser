@@ -95,6 +95,7 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\)/, 'a pin or unpin changes which rows there are');
   assert.match(feed, /IndexOfFirstNonPinnedTab\(\)/, 'only a change that touches the pinned tabs changes the rows there are (a Today tab does not)');
   assert.match(feed, /seen->second!=pinned/);
+  assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\) override \{\n   for\(auto& \[strip,count\]:observed_\) count=strip->IndexOfFirstNonPinnedTab\(\);/, 'a pin or unpin that moves nothing still refreshes the counts the feed compares with');
   // The drop operations of PR #5 stay the only way to change anything.
   for (const name of ['PlaceSpaceRow', 'MovePinToSpaceAt', 'MoveFolderToSpaceAt', 'MoveRowToOtherProfile']) assert.match(views, new RegExp(`${name}\\(`));
   assert.doesNotMatch(list, /PlaceSpaceRow|MovePinToSpaceAt|SetDict\(|ActivateTabAt/, 'the list changes nothing itself');
