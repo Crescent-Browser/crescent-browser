@@ -205,6 +205,11 @@ CRESCENT_API crescent_status crescent_pairing_make_request(crescent_core* core, 
                                                            const char* platform, crescent_buffer* out);
 /* Phone: the Hub's answer. Verifies it (SPEC 9.3), stores the chain and vault key. -> {"ok":true,"state":"approved"|"pending"|"denied"}. */
 CRESCENT_API crescent_status crescent_pairing_accept(crescent_core* core, const char* response_json, crescent_buffer* out);
+/* Phone: the first enrolment in a vault on Crescent Cloud. The HOST first checks that the pinned service key signed a current bootstrap of this vault;
+ * `enrollment_json` is {"vault":…,"hubPublicKey":<that key, b64>,"record":{this device's member.add},"membership":[the whole chain of that bootstrap]}.
+ * The core verifies the chain and that the record is this device's own, takes the vault key from it, and pins the service key. The next sync
+ * bootstraps. -> {"ok":true}, or {"ok":false,"error":"BAD_MEMBERSHIP"|"NOT_READY"} with nothing stored. */
+CRESCENT_API crescent_status crescent_core_accept_hosted_membership(crescent_core* core, const char* enrollment_json, crescent_buffer* out);
 /* Restore with a Recovery Kit (code or file JSON) and a backup bundle (SPEC 11) on a new device. Checks the Kit against the bundle, installs
  * the state and chain at the snapshot's checkpoint, and makes the record that adds THIS device, signed by the Kit key.
  * -> {"ok":true,"record":{member.add},"seed":{"membership":[…],"snapshot":{…}}} ("seed" is what crescent_hub_call "seed" takes when
