@@ -76,6 +76,9 @@ test('the list is the Space\'s outline as the sidebar draws it, with folders shu
   const outline = read('folder_views.cc');
   assert.match(outline, /OrderOutlineList\(identities, placements, \/\*unplaced_first=\*\/list\.empty\(\)\)/, 'the outline uses the sidebar\'s ordering');
   assert.match(outline, /SortedOutlineFor\(\*own, outline, row_tabs, list_folders, source\.children, source\.pins\)/, 'and its sort rules');
+  // A folder's contents are listed with the folder's id copied: a reference into the growing list dangled and put every row after the first at the top level.
+  assert.match(outline, /void AppendOutlineList\(const OutlineSource& source, const std::string list, size_t depth/);
+  assert.doesNotMatch(outline, /AppendOutlineList\(source, out\.back\(\)/);
   assert.match(read('workspace_commands.h'), /std::vector<SpaceOutlineRow> SpaceOutline\(Profile\* profile, BrowserWindowInterface\* window, const std::string& space_id\);/);
 });
 
