@@ -88,11 +88,15 @@ test('local network is asked for only by the person pressing its row, and its ro
 test('the checklist rows are right for each way on, with the default browser first', () => {
   const block = js.match(/const CHECK_ROWS = \[([\s\S]*?)\n  \];/)[1];
   const rows = [...block.matchAll(/\{id: '(\w+)', icon: '[\w-]+', name: '([^']+)', needed: \[([^\]]*)\], kinds: \[([^\]]+)\]/g)];
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   const forKind = kind => rows.filter(row => row[4].includes(`'${kind}'`)).map(row => row[1]);
   assert.deepEqual(forKind('host'), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
   assert.deepEqual(forKind('other'), ['defaultBrowser', 'localNetwork', 'login', 'notifications']);
-  assert.deepEqual(forKind('cloud'), ['defaultBrowser', 'cloudHub', 'login', 'notifications']);
+  // The Recovery Kit row and the "Included" row take the same place: never both, so the checklist stays under five rows.
+  assert.deepEqual(forKind('cloud'), ['defaultBrowser', 'cloudKit', 'cloudHub', 'login', 'notifications']);
+  assert.match(js, /\(row\.id !== 'cloudKit' \|\| \(cloudCheckoutAvailable\(\) && cloudSetup\.state !== 'cloudReady'\)\) &&/);
+  assert.match(js, /\(row\.id !== 'cloudHub' \|\| !cloudCheckoutAvailable\(\) \|\| cloudSetup\.state === 'cloudReady'\)\);/);
+  assert.deepEqual(rows.filter(row => row[3].includes('cloud')).map(row => row[1]), ['cloudKit']);
   assert.deepEqual(forKind('local'), ['defaultBrowser', 'notifications']);
   assert.deepEqual(rows.filter(row => row[3].includes('host')).map(row => row[1]), ['localNetwork', 'login']);
   assert.deepEqual(rows.filter(row => row[3].includes('other')).map(row => row[1]), ['localNetwork']);
@@ -119,13 +123,14 @@ test('the new steps are known to the step machinery', () => {
   assert.match(js, /15: enterCloudCheckout,\n    16: enterChecklist,/);
   assert.match(html, /data-step="15"/);
   assert.match(html, /data-step="16"/);
+  assert.match(js, /scene === 'cloudKit' \? 'cloudHub' : scene/);
   for (const scene of ['defaultBrowser', 'localNetwork', 'login', 'notifications', 'cloudHub'])
     assert.ok(html.includes(`data-scene="${scene}"`), scene);
 });
 
 test('the checkout hardening is in place', () => {
   // Paid goes straight to the checklist: no "Payment received" page in between.
-  assert.match(js, /if \(phase === 'active'\) \{\n      clearTimeout\(cloudFlow\.poll\);\n      return openChecklist\('cloud'\);/);
+  assert.match(js, /if \(phase === 'active'\) \{\n      clearTimeout\(cloudFlow\.poll\);\n      cloudSetup\.state = '';\n      cloudSetup\.letGo = false;\n      return openChecklist\('cloud'\);/);
   assert.ok(!/Payment received|cloudAdvanceMs/.test(js));
   assert.match(html, /data-action="cloud-self-host" hidden>I prefer free self-hosting</);
   assert.match(js, /async function retryCloud\(\)/);
@@ -141,4 +146,21 @@ test('the design note says what native must do', () => {
   for (const text of ['DUMP_WILL_BE_NOTREACHED', 'MayImportHere', 'defaultBrowserTrialAvailable', 'Keep Crescent as your default browser',
                       'packages/cloud/README.md'])
     assert.ok(note.includes(text), text);
+});
+
+test('an account with a Personal Hub is told so and never sent to pay', () => {
+  assert.match(js, /if \(accountPersonalHub\) return;\n    if \(!cloudCheckoutAvailable\(\)\) return;\n    cloud\.auto = true;/);
+  // The checkout step decides it before it reads the subscription or opens checkout.
+  const check = js.match(/async function checkCloudAccount\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.ok(check.indexOf("setCloudPhase('error', 'personalHub')") > 0);
+  assert.ok(check.indexOf("setCloudPhase('error', 'personalHub')") < check.indexOf('readEntitlement()'));
+  assert.match(js, /Moving a Personal Hub to Crescent Cloud comes in a later update/);
+});
+
+test('a Cloud Mac saves its Recovery Kit on the checklist, and a second Mac shows its code', () => {
+  for (const message of ["send('accountSetup', 'cloud')", "cloudKitAction('saveKit')", "cloudKitAction('copyKit')", "cloudKitAction('confirmKit')"])
+    assert.ok(js.includes(message), message);
+  assert.match(js, /approve this Mac\. Check that it shows the code \$\{result\.hostedRequestCode/);
+  // The kit itself never reaches the page: native saves or copies it.
+  assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));
 });

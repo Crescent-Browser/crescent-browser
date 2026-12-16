@@ -240,6 +240,26 @@ try {
   assert.deepEqual(await page('__titles'), [], 'No payment page shows in between');
   await hover('#title-16');  // the pointer was left where the pay button stood
 
+  // 11a-11c: the library is made while the checklist shows, and its Recovery Kit is the Needed row until it is saved.
+  await until("document.querySelector('[data-row=cloudKit] .pill')?.textContent === 'Not saved'", 'the Recovery Kit row');
+  assert.deepEqual(await rows(), ['defaultBrowser', 'cloudKit', 'login', 'notifications']);
+  assert.ok(await page("document.getElementById('check-back').hidden"), 'No way back once the library exists');
+  assert.equal(await page("[...document.querySelectorAll('[data-row=cloudKit] [data-check]')].map(b => b.textContent).join('|')"), 'Save…|Copy');
+  assert.match(await text('#check-lede'), /Needed for sync: save your recovery kit\./);
+  await shot('11a-checklist-cloud-kit');
+  await click('#check-continue');
+  assert.match(await text('#check-warning'), /^Without this, your library isn’t synced yet/);
+  await click('[data-check="saveCloudKit"]');
+  await until("document.querySelector('[data-check=confirmCloudKit]')", 'the confirm button after saving');
+  assert.match(await text('[data-row=cloudKit] .check-why'), /Recovery Kit file saved\./);
+  assert.deepEqual((await calls('accountSetup')).map(c => c[1]).filter(a => ['cloud', 'saveKit'].includes(a)), ['cloud', 'saveKit']);
+  assert.deepEqual(await overflowing(), []);
+  await shot('11b-checklist-cloud-kit-saved');
+  await click('[data-check="confirmCloudKit"]');
+  await until("document.querySelector('[data-row=cloudHub] .pill')", 'the library is set up');
+  await page('document.activeElement?.blur()');
+  await hover('#title-16');
+
   // 12-14: the checklist for Cloud: the default browser is the hero row, in each of its states.
   assert.equal(await page('crescentWelcome.checklist.kind'), 'cloud');
   assert.deepEqual(await rows(), ['defaultBrowser', 'cloudHub', 'login', 'notifications']);
@@ -288,6 +308,47 @@ try {
   assert.equal(await page('crescentWelcome.checklist.scene'), 'cloudHub');
   assert.equal(await pill('cloudHub'), 'Included');
   await shot('15-scene-cloud-hub', {keepPointer: true});
+
+  // 15b-15d: what stops Crescent Cloud is said in its row, with Try again.
+  await page("__scenario.cloudSetup.cloud = 'cloudError'; __scenario.accountExtra = {hostedProblem: 'Your Crescent Cloud plan is not active.'}");
+  await page("__scenario.entitlement = {state: 'active', plan: 'cloud', devices: 2, storageBytes: 1e9}; __scenario.account = 'choose'; crescentWelcome.show(9)");
+  await until("crescentWelcome.step === 9", 'the Hub step');
+  await click('#setup-cloud');
+  await page("document.querySelector('[data-plan=cloud]').click()");
+  await click('#setup-cloud');
+  await until("crescentWelcome.step === 16 && document.querySelector('[data-row=cloudKit] .pill')?.textContent === 'Not set up'", 'the refusal in the row');
+  assert.match(await text('[data-row=cloudKit] .check-why'), /Your Crescent Cloud plan is not active\./);
+  assert.equal(await text('[data-row=cloudKit] [data-check]'), 'Try again');
+  assert.ok(!(await page("document.getElementById('check-back').hidden")), 'Back is offered while nothing exists');
+  await shot('15b-checklist-cloud-error');
+  await click('#check-back');
+  await until("crescentWelcome.step === 9 && !document.getElementById('setup-host').disabled", 'the Hub choices again after going back');
+  await page("__scenario.cloudSetup.cloud = 'cloudKit'; __scenario.accountExtra = {}");
+
+  // 15e: a second Mac: the account's library is on Crescent Cloud, and this Mac waits with its code.
+  await page("__scenario.account = 'cloudWaiting'; __scenario.accountExtra = {hosted: true, hostedRequestCode: '1A2B-3C4D-5E6F'}; crescentWelcome.show(1)");
+  await until("crescentWelcome.step === 11 && document.getElementById('title-11').textContent === 'Approve this Mac.'", 'the waiting Mac');
+  assert.match(await text('#client-message'), /Settings › Account and approve this Mac\. Check that it shows the code 1A2B-3C4D-5E6F\./);
+  assert.ok(!(await visible('#client-network')), 'No Personal Hub notice on Crescent Cloud');
+  assert.ok(!(await visible('#route-panel-client')), 'No VPN route on Crescent Cloud');
+  assert.deepEqual(await overflowing(), []);
+  assert.equal(await page("document.querySelector('#sync-tour [data-slide=cloud]').getAttribute('aria-pressed')"), 'true', 'The picture is the cloud one');
+  assert.ok(!/Paid/.test(await text('#tour-copy')), 'A Mac that waits to join is not told a price');
+  await shot('15e-cloud-waiting-for-approval');
+  await page("__scenario.account = 'connected'; __scenario.accountExtra = {hosted: true, joined: true}");
+  await until("document.getElementById('title-11').textContent === 'Your library is here.'", 'approved and connected', 9000);
+  await shot('15f-cloud-joined');
+
+  // 15g: an account with a Personal Hub is told, before anything is paid, that moving comes later.
+  await page("__scenario.account = 'choose'; __scenario.accountExtra = {}; __scenario.entitlement = {state: 'none'}; crescentWelcome.show(9)");
+  await until("crescentWelcome.step === 9", 'the Hub step again');
+  await page("__scenario.account = 'hubOffline'; __scenario.accountExtra = {personalHub: true}; __scenario.calls.length = 0; crescentWelcome.show(15)");
+  await until("crescentWelcome.step === 15 && crescentWelcome.cloud.error === 'personalHub'", 'the Personal Hub answer');
+  assert.equal(await text('#cloud-primary'), 'Keep my Personal Hub');
+  assert.equal((await calls('openCloudCheckout')).length + (await calls('cloudEntitlement')).length, 0, 'Nothing is read or opened for payment');
+  assert.ok(!(await visible('#cloud-pricing')), 'No prices beside "there is nothing to pay"');
+  await shot('15g-cloud-personal-hub');
+  await page("__scenario.account = 'choose'; __scenario.accountExtra = {}");
 
   // 16-18: the Hub Mac's checklist. Local network is asked for only by pressing its button.
   await page("__scenario.localNetwork = 'denied'; __scenario.server.macSettings.login = 'disabled'; __scenario.calls.length = 0; crescentWelcome.openChecklist('host')");
