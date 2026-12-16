@@ -160,6 +160,50 @@ inline bool IsLocalNetworkDeniedCode(int dns_service_error) {
 // How long the probe may wait for an answer before the page is told "unknown".
 inline constexpr int kLocalNetworkProbeMilliseconds = 3000;
 
+// A browser can reach "ready" and then move to "waiting" with the policy-denied error, so ready alone is only tentative: it counts as allowed after this long
+// without a denial, or at once when a browse result arrives (results only come when the system lets the app browse).
+inline constexpr int kLocalNetworkReadyGraceMilliseconds = 1000;
+
+// What the browser reports to the probe.
+enum class LocalNetworkEvent {
+  kReady,         // the browser reached "ready"
+  kNotReady,      // it left "ready" (back to waiting or starting) without a denial
+  kDenied,        // an error with a denied code (IsLocalNetworkDeniedCode)
+  kBrowseResult,  // a browse result arrived
+  kFailed,        // the browser failed for another reason
+  kGraceElapsed,  // kLocalNetworkReadyGraceMilliseconds after the browser became ready
+  kTimeout,       // kLocalNetworkProbeMilliseconds without an answer
+};
+
+// The probe's decision, one event at a time. Step returns the answer once there is one; after that every event returns nothing. A denial always wins until
+// the answer is given.
+class LocalNetworkProbeDecision {
+ public:
+  std::optional<LocalNetworkState> Step(LocalNetworkEvent event) {
+    if (answered_) return std::nullopt;
+    switch (event) {
+      case LocalNetworkEvent::kReady: ready_ = true; return std::nullopt;
+      case LocalNetworkEvent::kNotReady: ready_ = false; return std::nullopt;
+      case LocalNetworkEvent::kDenied: return Answer(LocalNetworkState::kDenied);
+      case LocalNetworkEvent::kBrowseResult: return Answer(LocalNetworkState::kAllowed);
+      case LocalNetworkEvent::kFailed: return Answer(LocalNetworkState::kUnknown);
+      case LocalNetworkEvent::kGraceElapsed:
+        if (!ready_) return std::nullopt;
+        return Answer(LocalNetworkState::kAllowed);
+      case LocalNetworkEvent::kTimeout: return Answer(ready_ ? LocalNetworkState::kAllowed : LocalNetworkState::kUnknown);
+    }
+    return std::nullopt;
+  }
+
+ private:
+  LocalNetworkState Answer(LocalNetworkState state) {
+    answered_ = true;
+    return state;
+  }
+  bool ready_ = false;
+  bool answered_ = false;
+};
+
 }  // namespace crescent
 
 #endif  // CRESCENT_DEFAULT_BROWSER_TRIAL_POLICY_H_

@@ -90,6 +90,46 @@ int main() {
             LocalNetworkStateName(LocalNetworkState::kUnknown) == "unknown",
         "local network names");
 
+  // The probe's decision: ready is tentative, a denial in the grace period wins, a browse result settles it.
+  {
+    LocalNetworkProbeDecision d;
+    Check(!d.Step(LocalNetworkEvent::kReady), "ready alone gives no answer");
+    Check(d.Step(LocalNetworkEvent::kGraceElapsed) == LocalNetworkState::kAllowed, "ready and a quiet grace period: allowed");
+    Check(!d.Step(LocalNetworkEvent::kDenied) && !d.Step(LocalNetworkEvent::kTimeout), "nothing after the answer");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    d.Step(LocalNetworkEvent::kReady);
+    Check(d.Step(LocalNetworkEvent::kDenied) == LocalNetworkState::kDenied, "denial after ready wins");
+    Check(!d.Step(LocalNetworkEvent::kGraceElapsed), "the late grace timer says nothing");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    d.Step(LocalNetworkEvent::kReady);
+    Check(d.Step(LocalNetworkEvent::kBrowseResult) == LocalNetworkState::kAllowed, "a browse result is allowed at once");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    d.Step(LocalNetworkEvent::kReady);
+    d.Step(LocalNetworkEvent::kNotReady);
+    Check(!d.Step(LocalNetworkEvent::kGraceElapsed), "left ready: the grace timer gives no answer");
+    Check(d.Step(LocalNetworkEvent::kTimeout) == LocalNetworkState::kUnknown, "never ready: timeout is unknown");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    Check(!d.Step(LocalNetworkEvent::kGraceElapsed), "grace without ready gives no answer");
+    Check(d.Step(LocalNetworkEvent::kFailed) == LocalNetworkState::kUnknown, "failure is unknown");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    d.Step(LocalNetworkEvent::kReady);
+    Check(d.Step(LocalNetworkEvent::kTimeout) == LocalNetworkState::kAllowed, "ready at the timeout: allowed");
+  }
+  {
+    LocalNetworkProbeDecision d;
+    Check(d.Step(LocalNetworkEvent::kDenied) == LocalNetworkState::kDenied, "denial before ready");
+  }
+
   if (failures) return EXIT_FAILURE;
   std::puts("default browser trial smoke passed");
   return EXIT_SUCCESS;

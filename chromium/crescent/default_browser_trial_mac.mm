@@ -7,6 +7,7 @@
 #include <dispatch/dispatch.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -108,6 +109,7 @@ void ProbeLocalNetwork(base::OnceCallback<void(LocalNetworkState)> done) {
     scoped_refptr<base::SequencedTaskRunner> runner;
     nw_browser_t browser = nil;
     bool finished = false;
+    LocalNetworkProbeDecision decision;
   };
   auto shared = std::make_shared<Shared>();
   shared->done = std::move(done);
@@ -131,18 +133,31 @@ void ProbeLocalNetwork(base::OnceCallback<void(LocalNetworkState)> done) {
   }
   shared->browser = browser;
   nw_browser_set_queue(browser, queue);
+  // `ready` is only tentative (a denial can follow it); LocalNetworkProbeDecision decides. Everything runs on `queue`.
+  auto step = [shared, finish](LocalNetworkEvent event) {
+    if (shared->finished) return;
+    if (std::optional<LocalNetworkState> answer = shared->decision.Step(event)) finish(*answer);
+  };
   nw_browser_set_state_changed_handler(browser, ^(nw_browser_state_t state, nw_error_t error) {
     if (error && nw_error_get_error_domain(error) == nw_error_domain_dns && IsLocalNetworkDeniedCode(nw_error_get_error_code(error))) {
-      finish(LocalNetworkState::kDenied);
+      step(LocalNetworkEvent::kDenied);
     } else if (state == nw_browser_state_ready) {
-      finish(LocalNetworkState::kAllowed);
+      step(LocalNetworkEvent::kReady);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kLocalNetworkReadyGraceMilliseconds) * NSEC_PER_MSEC), queue, ^{
+        step(LocalNetworkEvent::kGraceElapsed);
+      });
     } else if (state == nw_browser_state_failed) {
-      finish(LocalNetworkState::kUnknown);
+      step(LocalNetworkEvent::kFailed);
+    } else {
+      step(LocalNetworkEvent::kNotReady);
     }
+  });
+  nw_browser_set_browse_results_changed_handler(browser, ^(nw_browse_result_t, nw_browse_result_t, bool) {
+    step(LocalNetworkEvent::kBrowseResult);
   });
   nw_browser_start(browser);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kLocalNetworkProbeMilliseconds) * NSEC_PER_MSEC), queue, ^{
-    finish(LocalNetworkState::kUnknown);
+    step(LocalNetworkEvent::kTimeout);
   });
 }
 

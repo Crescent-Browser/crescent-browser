@@ -7,7 +7,9 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -87,6 +89,15 @@ bool SameBundle(const std::string& a, const std::string& b) {
   return !a.empty() && base::EqualsCaseInsensitiveASCII(a, b);
 }
 
+// On a thread that may block: SetDefaultHttpHandler looks the application up through LaunchServices. If macOS refuses, System Settings opens on the UI thread.
+void SwitchBackOffMainThread(std::string previous_bundle_id, scoped_refptr<base::SequencedTaskRunner> ui_runner) {
+  crescent::SetDefaultHttpHandler(previous_bundle_id, base::BindOnce(
+                                                          [](scoped_refptr<base::SequencedTaskRunner> ui_runner, bool accepted) {
+                                                            if (!accepted) ui_runner->PostTask(FROM_HERE, base::BindOnce(base::IgnoreResult(&crescent::OpenDesktopAndDockSettings)));
+                                                          },
+                                                          std::move(ui_runner)));
+}
+
 }  // namespace
 
 // The bar. It is in the global namespace because the desktop infobar gate (confirm_infobar_creation_allowlist.h) names its friends that way
@@ -100,7 +111,8 @@ class CrescentDefaultBrowserTrialInfoBarDelegate : public ConfirmInfoBarDelegate
   }
 
   // infobars::InfoBarDelegate:
-  InfoBarIdentifier GetIdentifier() const override { return INVALID; }
+  // A real identifier: the infobar container DCHECKs against INVALID. The value is added by chromium/patches/0012-onboarding-native.patch.
+  InfoBarIdentifier GetIdentifier() const override { return CRESCENT_DEFAULT_BROWSER_TRIAL_INFOBAR_DELEGATE; }
   // The question stays until the person answers or closes it; closing leaves the trial for the next launch to ask again.
   bool ShouldExpire(const NavigationDetails&) const override { return false; }
 
@@ -122,9 +134,9 @@ class CrescentDefaultBrowserTrialInfoBarDelegate : public ConfirmInfoBarDelegate
   bool Cancel() override {
     crescent::ClearDefaultBrowserTrial(g_browser_process->local_state());
     if (switch_back_ == crescent::TrialSwitchBack::kSwitchBack) {
-      crescent::SetDefaultHttpHandler(previous_.bundle_id, base::BindOnce([](bool accepted) {
-                                        if (!accepted) crescent::OpenDesktopAndDockSettings();
-                                      }));
+      // Off the UI thread: the lookup of the previous browser blocks in LaunchServices.
+      base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+                                 base::BindOnce(&SwitchBackOffMainThread, previous_.bundle_id, base::SequencedTaskRunner::GetCurrentDefault()));
     } else {
       crescent::OpenDesktopAndDockSettings();
     }

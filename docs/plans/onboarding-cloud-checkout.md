@@ -31,6 +31,11 @@ Built (on `desktop/cloud-onboarding-pricing`, gate for hosted sync still off):
   back asks macOS to give http and https to the previous browser and clears the record; if macOS refuses, or the previous browser is
   gone or never known, the button reads "Open Desktop & Dock settings" and opens that pane. Closing the bar leaves the record, so it
   asks again next launch. A record is dropped quietly when Crescent is no longer the default at launch.
+- Making Crescent the default from Chromium's own Settings during a trial does not end the trial: the record stays and the bar asks "Keep?" when
+  the trial is over. Ending it would need a hook in Chromium's settings handler (a patch plus a build dependency) for a harmless extra question, so it
+  is left.
+- The Local Network probe treats a browser that is `ready` as tentative: `allowed` after 1 second without a denial, or at once when a browse result
+  arrives; a denial in between wins (`LocalNetworkProbeDecision` in `default_browser_trial_policy.h`). The bar has its own infobar identifier, added by patch 0012.
 - Test switch `--crescent-default-browser-trial-seconds=N` (1 to 86400) shortens the trial to N seconds. It is honored only when the
   bundle id is not the release app's `com.crescentbrowser.macos`; the release app ignores it.
 - The rules are in `chromium/crescent/default_browser_trial_policy.h` (standard library only) and tested by
