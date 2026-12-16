@@ -126,7 +126,7 @@ std::vector<ArchiveRecord> ArchiveRecords(BrowserWindowInterface* browser);
 bool ArchiveReady(BrowserWindowInterface* browser);
 void ShowArchive(BrowserWindowInterface* browser);
 void ShowLibrary(BrowserWindowInterface* browser, bool downloads = false);
-enum class LibraryPage { kMedia, kDownloads, kEasels, kSpaces, kBoosts, kArchive, kSnoozed };
+enum class LibraryPage { kMedia, kDownloads, kSpaces, kBoosts, kArchive, kSnoozed };
 void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
 // Whether `view` is the Library's panel or inside it: a sideways scroll there

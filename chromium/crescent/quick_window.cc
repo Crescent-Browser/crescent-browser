@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/quick_window.h"
 #include "content/public/browser/page_navigator.h"
+#include "crescent/boost_engine.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/url_display.h"
 
@@ -1118,6 +1119,7 @@ BrowserWindowInterface* OpenQuickWindow(Profile* profile,
     IdleWatches()[window->GetSessionID()] = std::make_unique<IdleWatch>(window);
   auto contents = content::WebContents::Create(content::WebContents::CreateParams(profile));
   content::WebContents* page = contents.get();
+  AttachBoosts(page);  // a Quick Window's page gets its site's Boosts like a tab's (crescent/boost_engine.h)
   window->GetTabStripModel()->AppendWebContents(std::move(contents), /*foreground=*/true);
   page->GetController().LoadURLWithParams(load);
   // Show alone can leave it behind the main window when the other app's hand-
