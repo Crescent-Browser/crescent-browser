@@ -84,6 +84,8 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', {width: 950, height: 560, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.enable');
   await cdp('Page.addScriptToEvaluateOnNewDocument', {source: readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'native-stub.js'), 'utf8')});
+  // A string as a JavaScript literal for the page's code: JSON plus escapes for the characters that could end a script or a line.
+  const literal = value => JSON.stringify(String(value)).replace(/[<>\/\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   const page = async expression => {
     const result = await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
@@ -93,7 +95,7 @@ try {
     for (let waited = 0; waited < ms; waited += 100, await pause(100)) if (await page(`Boolean(${expression})`)) return;
     throw new Error('Timed out: ' + label);
   };
-  const center = async selector => page(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+  const center = async selector => page(`(() => { const r = document.querySelector(${literal(selector)}).getBoundingClientRect();
     return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
   const move = async (x, y) => cdp('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   const hover = async selector => { const p = await center(selector); await move(p.x, p.y); await pause(500); };
@@ -112,9 +114,9 @@ try {
     await (await import('node:fs/promises')).writeFile(path, Buffer.from(data, 'base64'));
     console.log('shot', path);
   };
-  const visible = selector => page(`(() => { const e = document.querySelector(${JSON.stringify(selector)});
+  const visible = selector => page(`(() => { const e = document.querySelector(${literal(selector)});
     return !!e && !e.closest('[hidden]') && !!e.getClientRects().length; })()`);
-  const text = selector => page(`(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`);
+  const text = selector => page(`(document.querySelector(${literal(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`);
   const step = () => page('crescentWelcome.step');
   const overflowing = () => page(`[...document.querySelectorAll('.step:not([hidden]) *, .cloud-pricing *')].filter(e => e.getClientRects().length &&
     e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && e.children.length === 0 && e.clientWidth > 0)
@@ -122,7 +124,7 @@ try {
 
   await cdp('Page.navigate', {url: `${origin}/welcome.html`});
   await until('document.body.dataset.ready === "true" && crescentWelcome.step === 9', 'the Hub step');
-  const calls = name => page(`__scenario.calls.filter(c => c[0] === ${JSON.stringify(name)})`);
+  const calls = name => page(`__scenario.calls.filter(c => c[0] === ${literal(name)})`);
   const pill = row => text(`[data-row=${row}] .pill`);
   const rows = () => page("[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row)");
 
