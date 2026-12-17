@@ -261,6 +261,7 @@ inline bool RefusalWaits(std::string_view code) {
 // ---- Waiting ----
 
 inline constexpr int64_t kPollMs = 15 * 60 * 1000;       // the status is read this often
+inline constexpr int64_t kBlockedPollMs = 60 * 1000;     // ... while this computer is blocked: another one may have taken the library, or the plan may be paid again
 inline constexpr int64_t kFocusMs = 60 * 1000;           // ... and on focus, at most this often
 inline constexpr int64_t kReadyMs = 30 * 1000;           // a store that is not open yet, a Hub move under way: looked at again
 inline constexpr int64_t kDiskMs = 15 * 60 * 1000;       // after running out of space, or a check that did not pass

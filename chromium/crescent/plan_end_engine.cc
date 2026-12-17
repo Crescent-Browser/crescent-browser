@@ -567,7 +567,8 @@ void Engine::ReadStatus() {
     const int64_t now = host_->Now();
     if (answer.http == 200 && answer.carried) {
       read_failures_ = 0;
-      next_poll_ = now + kPollMs;
+      const bool blocked = status_ && ViewOf(&*status_, host_->here(account_.id), from_disk_, memory_.vault).block;
+      next_poll_ = now + (blocked ? kBlockedPollMs : kPollMs);
     } else if (OldService(answer.http, answer.error)) {
       // No plan ends where the service does not know how: the answer kept here goes too.
       status_.reset();

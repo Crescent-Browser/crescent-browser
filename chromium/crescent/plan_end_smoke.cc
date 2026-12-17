@@ -1187,7 +1187,9 @@ void PlanEndChoices() {
   w.service.Choose("a");  // someone else chooses meanwhile: this computer has an old version
   w.b().online = true;
   Check(Claim(w, w.b()) == "changed" && w.b().engine->view().target && w.b().engine->view().target->id == "c-a", "the newer choice stands and is shown");
-  Check(Claim(w, w.b()) == "", "and the next try has its version");
+  std::string again = Claim(w, w.b());
+  if (again == "changed") again = Claim(w, w.b());  // (the first computer heard that it is chosen, and its disk report moved the version on)
+  Check(again == "", "and the next try has its version");
   Check(Said(*w.b().engine, w, [](pe::Engine& e, pe::Engine::Done d) { e.Retarget("c-a", d); }) == "" && w.service.choice == "a", "choose another computer");
   Check(Said(*w.b().engine, w, [](pe::Engine& e, pe::Engine::Done d) { e.Retarget("c-nobody", d); }) == "invalidTarget", "one that cannot be chosen");
   w.b().online = false;
@@ -1235,6 +1237,23 @@ void PlanEndKeeping() {
     w.b().Launch();
     w.Go(kMinute);
     Check(w.b().engine->view().from_disk && !w.b().engine->view().block, "and nothing is remembered for the other");
+  }
+  {  // Two computers are blocked; one takes the library, and the other hears of it within about a minute, not at the next quarter of an hour.
+    World w(2);
+    Settle(w);
+    w.service.Lapse();
+    w.a().engine->Read();
+    w.b().engine->Read();
+    w.Go(kMinute);
+    Check(w.a().engine->view().block && w.b().engine->view().block, "both are blocked while nobody is chosen");
+    w.service.Choose("a");
+    w.Go(3 * kMinute);
+    Check(w.a().hub && !w.a().engine->view().block, "the chosen one read that by itself and took the library");
+    Check(!w.b().engine->view().block && w.b().engine->view().phase == "moved", "and the other is free again");
+    const int reads = w.b().Sent("GET /api/plan-end");
+    w.Go(10 * kMinute);
+    Check(w.b().Sent("GET /api/plan-end") == reads, "which then reads as seldom as before");
+    Sound(w, "blocked computers read often");
   }
   {  // The move is done and the service cannot be asked: the old answer does not keep this computer blocked.
     World w;
