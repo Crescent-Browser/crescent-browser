@@ -1016,7 +1016,7 @@ End Drive(Computer& c, bool upload, const std::function<void(const Json&, int)>&
     // The screens have a text for each of the codes hosting_move.h lists, and for no other.
     static const std::set<std::string> listed = {"offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
                                                  "membership", "otherMove", "notMember", "notFounder", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict",
-                                                 "replica"};
+                                                 "replica", "removing"};
     Check(S(answer, "problem").empty() || listed.count(S(answer, "problem")), "a problem no screen knows: " + S(answer, "problem"));
     const std::string state = S(answer, "state");
     if (end.states.empty() || end.states.back() != state) end.states.push_back(state);
@@ -2477,6 +2477,27 @@ void NoPlacement(bool upload) {
   else CheckHome(c, "done");
 }
 
+// Back to the service soon after a move home: it first deletes the copy that move left there. The move says so, waits, can be cancelled, and goes on by itself with the same ID.
+void StillRemoving(bool cancel) {
+  g_scenario = std::string("upload while the last copy is being removed") + (cancel ? ", cancelled" : "");
+  Network net;
+  Computer c(&net);
+  OwnHub(c);
+  net.accounts.refuses = "retirement_pending";
+  Begin(c, "upload");
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  const Json waiting = Steps(c, 5);
+  Check(S(waiting, "state") == "starting" && S(waiting, "problem") == "removing" && IntOf(waiting, "nextDelayMs") > 0, "it waits: " + CanonicalJson(waiting));
+  const std::vector<Json> asked = Requests(net, "prepare");
+  Check(asked.size() >= 2, "it keeps asking");
+  if (cancel) Must(c.mover->Cancel(), "put down");
+  net.accounts.refuses = nullptr;
+  const End end = Drive(c, true);
+  Check(S(end.answer, "state") == (cancel ? "cancelled" : "done") && S(end.answer, "problem").empty(), "it ends: " + CanonicalJson(end.answer));
+  for (const Json& request : Requests(net, "prepare")) Check(S(request, "moveId") == S(asked[0], "moveId"), "the same move: " + CanonicalJson(request));
+  CheckUpload(c, cancel ? "cancelled" : "done");
+}
+
 // ---- a follower that is behind ----
 // Somebody joined while this follower was away, so the receipts stand on a longer chain than it knows: it asks the place the vault is at now.
 void FollowerBehind(bool to_cloud) {
@@ -2612,6 +2633,8 @@ int main() {
   SwitchAnswerLost(false);
   UnsignedNotFound(true);
   UnsignedNotFound(false);
+  StillRemoving(false);
+  StillRemoving(true);
   for (const bool upload : {true, false}) {
     PlacementIsKept(upload);
     NoPlacement(upload);

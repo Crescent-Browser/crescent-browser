@@ -656,7 +656,8 @@ struct HostingMove::Impl {
     else if (code == "subscription_required") Finish(n, "failed", "planEnded");
     else if (code == "move_conflict") Finish(n, "failed", "otherMove");
     else if (code == "retirement_conflict") Wait("conflict");
-    else Wait(status == 0 ? "offline" : "unavailable");  // hosted_unavailable, move_retry, retirement_pending, billing_busy and anything else: the same move ID again
+    else if (code == "retirement_pending") Wait("removing");  // the same move ID again, as below
+    else Wait(status == 0 ? "offline" : "unavailable");  // hosted_unavailable, move_retry, billing_busy and anything else: the same move ID again
     return false;
   }
 

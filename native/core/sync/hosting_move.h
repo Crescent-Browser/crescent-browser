@@ -109,7 +109,8 @@ class HostingMove {
   // signed in (below); "realm"; "updateRequired" the record is from a newer version; "store" a store of this computer failed; "files" a file is damaged; "membership" membership
   // work of this computer is waiting; "otherMove" another move of this vault is under way; "notMember" this computer cannot prove it is a member, or was removed from the vault (the
   // move stops by itself); "notFounder" the accounts service cannot tell that this account founded the vault this Hub would upload; "notTarget" the accounts service no longer wants this
-  // computer to move; "unavailable" the service refused to book it; "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
+  // computer to move; "unavailable" the service refused to book it; "removing" the service is still deleting the copy an earlier move home left there (up to half an hour;
+  // the move then goes on by itself); "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
   // accounts service named another service key than this computer knows; "conflict" the two services disagree (support); "replica" this computer's replica cannot be used.
   //
   // Signed out, or signed in to another account, a move takes no step of its own and nothing is asked of the accounts service. Step still asks the sync service what became of it
