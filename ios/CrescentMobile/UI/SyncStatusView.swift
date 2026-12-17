@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// Where this phone stands with the person's computer, in one place for the Sync screen, the account screen and onboarding. The phone pairs only
-/// through the Crescent account (`AccountLink`; owner, 2026-12-02: no QR code, no typed code), so what it can say depends on the engine, the
-/// account and the link together. `make` is a pure function of them, tested over every combination; the first match wins:
+/// Where this phone stands with the person's computer or with Crescent Cloud, in one place for the Sync screen, the account screen and onboarding. The
+/// phone pairs only through the Crescent account (`AccountLink`; owner, 2026-12-02: no QR code, no typed code), so what it can say depends on the
+/// engine, the account, the link and `CloudJoin` together. `make` is a pure function of them, tested over every combination; the first match wins.
+///
+/// A held pairing and a library on Crescent Cloud have states of their own (`held`, `onCloud`), and so does asking to join (`joining`). For a
+/// computer's Hub:
 ///
 /// paired (signed out of the account whose Hub it is: asked to sign in) → needs an update → removed by the computer (signed out of the account, told so) → a
 /// Disconnect that did not finish → a pairing under way (an older version's, with its check number, or the link's) → signed out → Local Network refused →
@@ -22,6 +25,8 @@ struct SyncStatus: Equatable {
         /// A removed phone forgets its old self and joins again as a new phone (after the person confirms).
         case reconnectAsNewPhone
         case retryDisconnect
+        /// Stop waiting for a computer to approve this phone.
+        case cancelJoin
     }
 
     struct Input: Equatable {
@@ -37,6 +42,17 @@ struct SyncStatus: Equatable {
         var localNetwork: LocalNetworkAccess
         var cleanupFailed: Bool
         var cleanupMessage: String?
+        /// Asking to join a library on Crescent Cloud (`CloudJoin.status`).
+        var cloud: CloudJoin.Status = .idle
+        var plan: AccountPlan = .free
+        /// This phone's library is on Crescent Cloud (`SyncEngine.isHosted`), and what is true of it.
+        var hosted = false
+        var syncing = false
+        var moved = false
+        var problem: SyncEngine.CloudProblem?
+        var otherAccount = false
+        /// A computer's pairing is held: `true` as the library is on Crescent Cloud, `false` while the account has not said; `nil` when it is not held.
+        var heldForCloud: Bool?
     }
 
     /// For UI tests: which state is shown.
@@ -45,16 +61,127 @@ struct SyncStatus: Equatable {
     var detail: String?
     /// The six digits to compare with the computer, for a pairing from a code (an older version of the app left it waiting).
     var checkNumber: String?
+    /// The code a computer shows when it approves this phone for Crescent Cloud.
+    var code: String?
     var tone: Tone
     var actions: [Action] = []
 
     /// What a phone its computer removed says, in the status and, where the status is not shown, on the account screen (the iOS words of the desktop's notice).
     static let removedTitle = "Your computer signed this phone out"
     static let removedDetail = "Everything on this phone stays here. Sign in again to rejoin your computer."
+    static let removedFromCloud = "A computer removed this iPhone. Everything on this iPhone stays here. Sign in again to ask to rejoin."
     static let signedOutTitle = "Sign in to keep syncing"
     static let signedOutDetail = "This phone stays on your computer’s Hub while you’re signed out, but it isn’t syncing. Your tabs, Spaces and pins stay on this phone. Sign in with the same account to carry on."
 
+    private static func held(forCloud: Bool) -> SyncStatus {
+        if forCloud {
+            return SyncStatus(id: "cloudHeld", title: "Sync is paused",
+                              detail: "This iPhone is connected to a library on a computer, and this account’s library is on Crescent Cloud. Nothing is merged or "
+                                + "removed: the connection, and any changes not sent yet, stay on this iPhone.",
+                              tone: .problem)
+        }
+        return SyncStatus(id: "cloudChecking", title: "Sync is paused",
+                          detail: "Checking where this account’s library is. What you change stays on this iPhone until then.",
+                          tone: .waiting, actions: [.tryAgain])
+    }
+
+    /// A phone whose library is on Crescent Cloud.
+    private static func onCloud(_ input: Input) -> SyncStatus {
+        if input.otherAccount {
+            return SyncStatus(id: "cloudOtherAccount", title: "Sync is paused",
+                              detail: "This iPhone holds the library of another Crescent account, and none of it is sent to this one. "
+                                + "Sign in with that account to sync again.", tone: .problem)
+        }
+        if input.engine == .revoked {
+            return SyncStatus(id: "cloudRemoved", title: "A computer removed this iPhone",
+                              detail: "Everything on this iPhone stays here. Sign in again to ask to rejoin; a computer approves it.",
+                              tone: .problem, actions: [input.signedIn ? .reconnectAsNewPhone : .signIn])
+        }
+        if !input.signedIn {
+            return SyncStatus(id: "cloudSignedOut", title: signedOutTitle,
+                              detail: "Your library stays on this iPhone, but it isn’t syncing while you’re signed out. Sign in with the same account to carry on.",
+                              tone: .offer, actions: [.signIn])
+        }
+        if input.moved {
+            return SyncStatus(id: "cloudMoved", title: "Your library moved",
+                              detail: "Your library now syncs somewhere else. This iPhone has stopped syncing and keeps everything, including changes it has not sent.",
+                              tone: .problem)
+        }
+        if input.suspended { return SyncStatus(id: "cloudAccountCheck", title: "Checking your account…", tone: .working) }
+        if input.engine == .needsUpdate {
+            return SyncStatus(id: "syncNeedsUpdate", title: "Update Crescent to keep syncing",
+                              detail: "Your library has changes this version can’t read. Update Crescent from the App Store. Your tabs on this iPhone stay.",
+                              tone: .problem)
+        }
+        switch input.problem {
+        case .planEnded:
+            return SyncStatus(id: "cloudSyncPlanEnded", title: "Your Crescent Cloud plan has ended",
+                              detail: "What you change stays on this iPhone and is sent if the plan is active again. Check your account on your computer.",
+                              tone: .problem)
+        case .storageFull:
+            return SyncStatus(id: "cloudStorageFull", title: "Your Crescent Cloud storage is full",
+                              detail: "What you change stays on this iPhone and is sent once there is room. Free up space from your computer.", tone: .problem)
+        case .deviceLimit:
+            return SyncStatus(id: "cloudSyncDeviceLimit", title: "Device limit reached",
+                              detail: "What you change stays on this iPhone. Check your devices in Crescent Browser on your computer.", tone: .problem)
+        case .mismatch:
+            return SyncStatus(id: "cloudMismatch", title: "Sync is paused",
+                              detail: "The copy on Crescent Cloud is older than what this iPhone has, so nothing is sent. Open Crescent Browser on your computer.",
+                              tone: .problem)
+        case .offline:
+            return SyncStatus(id: "cloudOffline", title: "Offline",
+                              detail: "Can’t reach Crescent Cloud. What you change stays on this iPhone and syncs when it can.", tone: .problem)
+        case nil: break
+        }
+        if input.syncing { return SyncStatus(id: "cloudSyncing", title: "Syncing…", tone: .working) }
+        return SyncStatus(id: "cloudSynced", title: "Synced through Crescent Cloud", tone: .good)
+    }
+
+    /// A phone with no Hub yet whose library is on Crescent Cloud; `nil` when it is not (the computer's states apply).
+    private static func joining(_ input: Input) -> SyncStatus? {
+        switch input.cloud {
+        case .idle:
+            // (a plan with Crescent Cloud and no computer asked: the account has not said yet where the library is)
+            guard input.plan == .cloud, input.link == .idle else { return nil }
+            return SyncStatus(id: "cloudLooking", title: "Looking for your library…", tone: .working)
+        case .waiting(let code):
+            return SyncStatus(id: "cloudWaiting", title: "Approve this iPhone on your Mac",
+                              detail: "On your Mac, open Crescent Browser > Settings > Account and approve this iPhone. It shows the same code. "
+                                + "If your Mac says the device limit is reached, remove a device there first.",
+                              code: code, tone: .working, actions: [.cancelJoin])
+        case .joining:
+            return SyncStatus(id: "cloudJoining", title: "Setting up sync…", tone: .working)
+        case .expired:
+            return SyncStatus(id: "cloudExpired", title: "The request ran out",
+                              detail: "A request lasts ten minutes. Try again, then approve this iPhone on your Mac.", tone: .problem, actions: [.tryAgain])
+        case .cancelled:
+            return SyncStatus(id: "cloudCancelled", title: "Sync isn’t set up",
+                              detail: "You cancelled the request. Try again when you’re ready. This iPhone keeps its own Spaces and tabs.",
+                              tone: .offer, actions: [.tryAgain])
+        case .unverified:
+            return SyncStatus(id: "cloudUnverified", title: "The approval couldn’t be checked",
+                              detail: "Nothing was added to this iPhone. Try again.", tone: .problem, actions: [.tryAgain])
+        case .planEnded:
+            return SyncStatus(id: "cloudPlanEnded", title: "Your Crescent Cloud plan has ended",
+                              detail: "This iPhone can’t join your library. Check your account on your computer.", tone: .problem)
+        case .deviceLimit:
+            return SyncStatus(id: "cloudDeviceLimit", title: "Device limit reached",
+                              detail: "Your plan has no room for another device. Remove one in Crescent Browser on your computer, then try again.",
+                              tone: .problem, actions: [.tryAgain])
+        case .busy:
+            return SyncStatus(id: "cloudBusy", title: "Too many requests",
+                              detail: "Wait a few minutes. This iPhone tries again by itself.", tone: .waiting)
+        case .unreachable:
+            return SyncStatus(id: "cloudUnreachable", title: "Can’t reach Crescent Cloud",
+                              detail: "Check this iPhone’s internet connection. Trying again shortly.", tone: .problem, actions: [.tryAgain])
+        }
+    }
+
     static func make(_ input: Input) -> SyncStatus {
+        if input.engine != .unpaired {
+            if let forCloud = input.heldForCloud { return held(forCloud: forCloud) }
+            if input.hosted { return onCloud(input) }
+        }
         switch input.engine {
         case .paired:
             if input.suspended {
@@ -94,6 +221,7 @@ struct SyncStatus: Equatable {
                               detail: "Sign in with the account you use in Crescent Browser on your computer, and this phone connects by itself. You can browse without signing in.",
                               tone: .offer, actions: [.signIn])
         }
+        if let status = joining(input) { return status }
         if input.localNetwork == .denied {
             return SyncStatus(id: "syncLocalNetwork", title: "Allow Local Network for Crescent",
                               detail: "Your phone reaches your computer over your Wi-Fi. Turn on Local Network for Crescent in Settings.",
@@ -135,18 +263,23 @@ struct SyncStatusView: View {
         let link = environment.accountLink
         return SyncStatus.Input(engine: sync.state, signedIn: environment.account.isSignedIn, email: environment.account.account?.email,
                                 link: link.status, linkOwnsPairing: link.ownsPairing, suspended: sync.isSuspended, removedByComputer: sync.removedByComputer,
-                                localNetwork: localNetwork, cleanupFailed: sync.cleanupFailed, cleanupMessage: sync.lastError)
+                                localNetwork: localNetwork, cleanupFailed: sync.cleanupFailed, cleanupMessage: sync.lastError,
+                                cloud: environment.cloudJoin.status, plan: environment.account.plan, hosted: sync.isHosted, syncing: sync.isSyncing,
+                                moved: sync.moved != nil, problem: sync.cloudProblem, otherAccount: sync.isForAnotherAccount,
+                                heldForCloud: sync.isHeld ? sync.hold?.onCloud : nil)
     }
 
     /// Looking for the computer: the only time Local Network access matters here.
-    private var looking: Bool { environment.sync.state == .unpaired && environment.account.isSignedIn }
+    private var looking: Bool {
+        environment.sync.state == .unpaired && environment.account.isSignedIn && environment.cloudJoin.status == .idle && environment.account.plan != .cloud
+    }
 
     var body: some View {
         let status = SyncStatus.make(input)
         VStack(alignment: centred ? .center : .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if status.tone == .working || status.tone == .waiting { ProgressView() }
-                else if status.tone == .offer { Image(systemName: "desktopcomputer").foregroundStyle(Prism.accent) }
+                else if status.tone == .offer { Image(systemName: status.id.hasPrefix("cloud") ? "icloud" : "desktopcomputer").foregroundStyle(Prism.accent) }
                 else { Image(systemName: status.tone == .good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(status.tone == .good ? .green : .orange) }
                 Text(status.title).font(.headline)
             }
@@ -154,6 +287,13 @@ struct SyncStatusView: View {
             .accessibilityIdentifier(status.id)
             if let number = status.checkNumber {
                 Text(number).font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()).accessibilityIdentifier("checkNumber")
+                    .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+            }
+            if let code = status.code {
+                // (one line at any text size, and read out letter by letter: it is compared with what the computer shows)
+                Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5)
+                    .speechSpellsOutCharacters()
+                    .accessibilityIdentifier("cloudCode")
                     .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
             }
             if let detail = status.detail {
@@ -172,7 +312,9 @@ struct SyncStatusView: View {
         .confirmationDialog("Reconnect as a new phone?", isPresented: $confirmingReconnect, titleVisibility: .visible) {
             Button("Reconnect") { Task { await environment.reconnectAsNewPhone() } }.accessibilityIdentifier("syncReconnectConfirm")
         } message: {
-            Text("This phone forgets its old connection and joins your computer again as a new phone. Your tabs on this phone stay.")
+            Text(environment.sync.isHosted
+                 ? "This iPhone forgets its old connection and asks to join your library again; a computer approves it. Your tabs on this iPhone stay."
+                 : "This phone forgets its old connection and joins your computer again as a new phone. Your tabs on this phone stay.")
         }
     }
 
@@ -186,7 +328,7 @@ struct SyncStatusView: View {
         case .signIn:
             if let signIn { Button("Sign In") { signIn() }.accessibilityIdentifier("syncSignInButton") }
         case .tryAgain:
-            Button("Try Again") { environment.accountLink.tryAgain(); checkLocalNetwork() }.accessibilityIdentifier("syncTryAgain")
+            Button("Try Again") { environment.lookAgain(); checkLocalNetwork() }.accessibilityIdentifier("syncTryAgain")
         case .openSettings:
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -197,6 +339,8 @@ struct SyncStatusView: View {
             Button("Reconnect as a New Phone…") { confirmingReconnect = true }.accessibilityIdentifier("syncReconnect")
         case .retryDisconnect:
             Button("Try Disconnect Again", role: .destructive) { Task { await environment.retryDisconnect() } }.accessibilityIdentifier("syncRetryDisconnect")
+        case .cancelJoin:
+            Button("Cancel", role: .cancel) { environment.cloudJoin.cancel() }.accessibilityIdentifier("syncCancelJoin")
         }
     }
 }

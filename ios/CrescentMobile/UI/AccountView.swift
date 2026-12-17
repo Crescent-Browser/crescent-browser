@@ -48,7 +48,8 @@ struct AccountView: View {
             case .signedOut:
                 if environment.sync.removedByComputer {
                     Section {
-                        Label(SyncStatus.removedTitle + ". " + SyncStatus.removedDetail, systemImage: "exclamationmark.triangle.fill")
+                        Label(environment.sync.isHosted ? SyncStatus.removedFromCloud : SyncStatus.removedTitle + ". " + SyncStatus.removedDetail,
+                              systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange).accessibilityIdentifier("accountRemovedNotice")
                     }
                 }
@@ -81,14 +82,14 @@ struct AccountView: View {
                 }
                 Section {
                     SyncStatusView(environment: environment).padding(.vertical, 4)
-                } header: { Text("Your computer") }
+                } header: { Text(environment.sync.isHosted || environment.cloudJoin.status != .idle ? "Sync" : "Your computer") }
                 if account.deletion != .working {
                     Section {
                         Button("Sign Out") { Task { await account.signOut() } }
                             .accessibilityIdentifier("accountSignOut")
                     } footer: {
                         Text("Signs out this phone only. Your computer and other devices stay signed in."
-                             + (environment.sync.hubAccount == nil ? ""
+                             + (environment.sync.hubAccount == nil && !environment.sync.isHosted ? ""
                                 : " This phone keeps its tabs, Spaces and pins and stops syncing until you sign in again with the same account."))
                     }
                 }
@@ -109,7 +110,9 @@ struct AccountView: View {
             Button("Delete Account", role: .destructive) { Task { await account.deleteAccount() } }
                 .accessibilityIdentifier("accountDeleteConfirm")
         } message: {
-            Text("This deletes your account and signs it out on every device, including your computer. It can’t be undone. Your tabs, and sync between your phone and computer, stay.")
+            Text(environment.sync.isHosted
+                 ? "This deletes your account, including its library on Crescent Cloud, and signs it out on every device. It can’t be undone. Your tabs on this iPhone stay."
+                 : "This deletes your account and signs it out on every device, including your computer. It can’t be undone. Your tabs, and sync between your phone and computer, stay.")
         }
         .task { await account.refresh() }
         .onDisappear { account.clearDeletion() }
@@ -149,7 +152,7 @@ enum SyncSummary {
     static func text(plan: AccountPlan, state: SyncEngine.State, connectedOver: RouteKind?) -> String {
         guard state == .paired else {
             return plan == .cloud
-                ? "Your plan includes Crescent Cloud, which syncs from anywhere once it opens."
+                ? "Your plan includes Crescent Cloud, which syncs from anywhere."
                 : "Free sync works on the same Wi-Fi, or anywhere both devices are on your own Tailscale network."
         }
         let over = connectedOver.map { " Last connected over: \($0.label)." } ?? ""
@@ -157,7 +160,7 @@ enum SyncSummary {
         case .free:
             return "Free sync: on the same Wi-Fi, or anywhere both devices are on your own Tailscale network. Your phone picks the one that works." + over
         case .cloud:
-            return "Your plan includes Crescent Cloud, which syncs from anywhere once it opens (after December 1). Until then your phone syncs on the same Wi-Fi or your Tailscale network." + over
+            return "Your plan includes Crescent Cloud. This phone syncs with your computer on the same Wi-Fi or your Tailscale network." + over
         }
     }
 }

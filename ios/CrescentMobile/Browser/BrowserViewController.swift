@@ -627,10 +627,12 @@ final class BrowserViewController: UIViewController {
         // A snapshot only this phone has says so: where it waits to be copied, why it cannot be (the computer's room is full), or that nothing keeps it elsewhere.
         var note: String?
         if !capture.isOnHub {
+            let onCloud = environment.sync.isHosted
             switch environment.snapshotUploader?.waitingStatus(of: node) {
-            case .storageFull?: note = "Your computer’s snapshot storage is full. This snapshot stays on this iPhone."
-            case .failed?: note = "This snapshot couldn’t be copied to your computer."
-            case .waiting?: note = "Waiting to copy to your computer"
+            case .storageFull?: note = onCloud ? "Your Crescent Cloud storage is full. This snapshot stays on this iPhone."
+                : "Your computer’s snapshot storage is full. This snapshot stays on this iPhone."
+            case .failed?: note = "This snapshot couldn’t be copied to \(onCloud ? "Crescent Cloud" : "your computer")."
+            case .waiting?: note = "Waiting to copy to \(onCloud ? "Crescent Cloud" : "your computer")"
             case nil: note = environment.sync.state == .unpaired ? "Saved on this iPhone." : nil
             }
         }
@@ -708,6 +710,7 @@ final class BrowserViewController: UIViewController {
         if let id = state.activeNodeID, mountedNodeIDs == [id], let session = engine.existingSession(for: id) {
             if session.isSnapshot, session.snapshotState != .shown {
                 content = AnyView(SnapshotNoticeView(state: session.snapshotState, lastReached: engine.snapshotWorld.lastReached,
+                                                     onCloud: engine.snapshotWorld.onCrescentCloud,
                                                      onAction: { [weak self] action in self?.perform(action, forSnapshot: id) },
                                                      onOpenLive: { [weak self] in self?.openLivePage(of: id) },
                                                      onDelete: { [weak self] in self?.deleteSnapshotTab(id) }))
