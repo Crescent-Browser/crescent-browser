@@ -887,6 +887,21 @@
     "mass_removal_policy.h": {
       "provenance": "crescent"
     },
+    "memory_defaults.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief.cc": {
+      "provenance": "crescent"
+    },
+    "memory_relief.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_policy.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_smoke.cc": {
+      "provenance": "crescent"
+    },
     "move_to_panel.cc": {
       "provenance": "crescent"
     },

@@ -284,6 +284,7 @@ class PeekController : public TabStripModelObserver {
   void Promote(tabs::TabInterface* source);
   // The source of the Peek shown for the active tab, if any.
   tabs::TabInterface* ShowingSource();
+  bool Has(tabs::TabInterface* source) const { return peeks_.contains(source); }
   PeekView* ViewFor(tabs::TabInterface* source) {
     auto it = peeks_.find(source);
     return it == peeks_.end() ? nullptr : it->second->view();
@@ -897,6 +898,11 @@ bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id) {
   else
     controller->PromoteSoon(source);
   return true;
+}
+
+bool TabOwnsPeek(tabs::TabInterface* tab) {
+  PeekController* controller = tab ? PeekController::For(tab->GetBrowserWindowInterface(), false) : nullptr;
+  return controller && controller->Has(tab);
 }
 
 }  // namespace crescent

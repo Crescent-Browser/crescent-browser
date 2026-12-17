@@ -77,7 +77,7 @@ Chromium can be done a part at a time and a part can be reviewed alone:
 | `0006-sidebar-and-window-views.patch` | `chrome/browser/ui/views` and `ui/views`: the vertical tab strip and pinned container, browser view and layout, split views, drag, toolbar. |
 | `0007-macos-shell-integration.patch` | Every macOS-only file wherever it lives (`.mm`, `*_mac.*`, Cocoa, remote_cocoa, `ui/views/cocoa`): menus, global shortcuts, app controller, native windows, notifications. Three of those sit under `ui/views` (`browser_native_widget_mac.mm`, `immersive_mode_controller_mac.mm`, `native_widget_mac_ns_window_host.mm`). |
 | `0008-browser-services-and-features.patch` | Extensions, search, performance, downloads, profiles and prefs, WebUI and component edits (omnibox, lens, safety check, Safe Browsing). |
-| `0009-engine-media-and-network.patch` | `content`, `services`, blink, media sessions and the quarantine service. |
+| `0009-engine-media-and-network.patch` | `content`, `services`, blink, media sessions and the quarantine service. Also turns `kKillSpareRenderOnMemoryPressure` on by default (`content/browser/renderer_host/spare_render_process_host_manager_impl.cc`), so the spare renderer is released under memory pressure; it is edited here because `crescent/feature_defaults.h` is chrome-layer code and cannot include that `content/browser` header. Its two parameters stay at upstream defaults (docs/plans/memory.md, stage 1c). |
 
 `0001` and `0002` stay fixed; where a file is also edited by them
 (`chrome/app/app-Info.plist`) its patch is stacked on them,

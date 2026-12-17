@@ -1,7 +1,7 @@
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -1099,7 +1099,13 @@
+@@ -1100,7 +1100,13 @@
      ]
    }
    if (is_mac) {
