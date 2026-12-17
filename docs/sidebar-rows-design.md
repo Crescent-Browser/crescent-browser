@@ -372,24 +372,24 @@ A narrow card (below 212 pt, `SpaceCardChipCompact`) shows its Profile chip as t
 
 What the trace says about 2b-2 (sidebar): `FolderPinButton`'s constructor body is not where building a folder goes (0.07 ms a row, 26 ms of the 3.2 s of `AppendFolder` in a run of ten Space switches); the base `LabelButton`, the section's layout managers and the window's layout passes are. A painted row built only when it shows removes the first; the window layout (20–30 ms of `VerticalTabStripRegionView` per interaction at 600 tabs) is PR 3's. So 2b-2 is expected to meet the folder-toggle, Space-switch and far-rename targets, and not the loaded-pin click's (the layout is most of its 50 ms).
 
-## 11. PR 2b-2a results (build 599f0243 against 0cc27788)
+## 11. PR 2b-2a results (build 9a239190 against 0cc27788)
 
 2b-2 is split once more. **2b-2a** (this section) is what the trace of 2b-1 said to look for: why a folder's rows cost about a millisecond each, and a Space switch about 400 ms. It adds no row layer. **2b-2b** (not done) is the painted, recycled rows in the sidebar's own folders, with the drag zones, keyboard and selection moved onto them; the numbers below are what is left for it.
 
-Same harness and mini, *large*; the two builds were run alternately (before, after, before, after, ...) three times each on a mini with a load of 8 to 9 (other jobs share it); medians of the runs' medians, ms. "Main thread" is *main thread busy until*.
+Same harness and mini, *large*; the two builds were run alternately, seven runs of main and six of this build, on a mini with a load of 8 to 12 (other jobs share it); medians of the runs' medians, ms, the runs' values in brackets. "Main thread" is *main thread busy until*.
 
 | | before | after | PR 2 target |
 |---|---|---|---|
-| Space switch: main thread | 408 | **66** | ≤ 120 — met |
-| Loaded pin click: main thread | 67 | **46** | ≤ 50 — met |
-| Unloaded pin click: frame with highlight | 104 | **71** | ≤ 90 — met |
-| Folder open or shut: main thread | 72 | **29** | ≤ 10 — **missed**: the folder is built in 3 ms; a window layout of 12 ms is left, with the rebuild's 10 ms |
-| Loaded Today click: main thread | 52 | **43** | ≤ 35 — **missed**: one window layout (15–20 ms) is all that is left (PR 3) |
-| Background rename, a folder far off-screen | 60 | **24** | |
-| Background rename, another Space's folder | 13 | 20 | ≤ 3 — **missed**, unchanged within the noise (13, 27, 12 before; 27, 19, 16, 20 after) |
-| Spaces page: background rename | 25 | **20** | ≤ 5 — **missed** |
-| Spaces page: open | 286 | 220 | one sample a run (174–384 before, 162–475 after): **no change claimed** |
-| Hover: first frame | 33 | 35 | floor |
+| Space switch: main thread | 408 (285–488) | **75** (67–84) | ≤ 120 — met |
+| Loaded pin click: main thread | 64 (58–81) | **43** (38–48) | ≤ 50 — met |
+| Unloaded pin click: frame with highlight | 104 | **86** | ≤ 90 — met, narrowly |
+| Folder open or shut: main thread | 71 (59–77) | **29** (25–33) | ≤ 10 — **missed**: the rebuild is 10 ms and a window layout of 12 ms is left |
+| Loaded Today click: main thread | 54 (49–66) | **41** (38–49) | ≤ 35 — **missed**: one window layout (15–20 ms) is all that is left (PR 3) |
+| Background rename, a folder far off-screen | 53 (27–61) | **26** (17–33) | |
+| Background rename, another Space's folder | 18 (12–27) | 22 (19–26) | ≤ 3 — **missed**, unchanged within the noise |
+| Spaces page: background rename | 25 (19–34) | 25 (16–33) | ≤ 5 — **missed**, unchanged |
+| Spaces page: open | 276 (108–407) | 412 (117–900) | **not measurable**: one sample a run. The first two runs of the freshly packed app were 897 and 900 (the trace shows 12–30 ms text shaping runs: cold font caches), the next four 465, 358, 117 and 265. This change does not touch the page's own code (the sidebar's rebuilds that run while it opens are batched); no improvement is claimed, and whether the cold runs were noise is not settled, so it is on the list to look at in the live test |
+| Hover: first frame | 34 | 36 | floor |
 
 **What the trace and a `sample` of the running app showed** (`LabelButton::OnThemeChanged` was 1.4 ms for every row and folder title put in, and it had nothing to do with the button): every `InvalidateLayout` that reaches Chromium's `TabCollectionAnimatingLayoutManager` makes it recalculate its target layout *at once*, and that is a pass over all the container's children: at 600 tabs, 0.7 to 1.4 ms (`PinnedTabContainerViewVerticalLayout::CalculateProposedLayout`, and in it `TabViewVerticalLayout::IsChildVisible` for each of the 600 tab views, hidden or not). A row put in invalidates twice (its image, its border), a tab view shown or hidden twice (`SetVisible` and the explicit `InvalidateLayout`): a Space switch did that 130 times in the rebuild and 90 times in the pass over the tab views.
 
