@@ -228,6 +228,8 @@ void HostedFollow::OnEnd(hf::End end, const std::string& computer) {
   if (end == hf::End::kFollowed) {
     // The setup looks at once, so that Settings and Welcome say where the library is now.
     if (cloud::CloudAccount* acting = Acting(account_)) acting->CheckSetupNow();
+    // And the next pull is now, not when the wait of the place it left is over: until it has run, the sidebar says that nothing answers.
+    mac_sync::MacSync::Get()->HubFoundAgain();
   }
   if (std::exchange(asked_again_, false) && end != hf::End::kFollowed) Look(hf::Reason::kAsked, account_);
 }

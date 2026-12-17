@@ -1017,7 +1017,7 @@ void MacSync::SetLocalNetworkDenied(bool denied) {
 }
 
 void MacSync::HubFoundAgain() {
-  // The Hub answered at a new address and DesktopSyncJoin saved it: whatever the back-off had reached, the next round is now.
+  // The Hub answered at a new address and DesktopSyncJoin saved it, or this Mac followed its library to another place: whatever the back-off had reached, the next round is now.
   failures_ = 0;
   not_before_ms_ = 0;
   last_pull_ms_ = -1;
