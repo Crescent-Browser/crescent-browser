@@ -22,12 +22,18 @@ void Check(bool ok, const std::string& what) {
 // BEGIN hosted-move-text-smoke
 namespace mt = crescent::hosted_move;
 
-const std::vector<std::string> kStates = {"starting", "preparing", "copying", "kit", "switching", "checking", "finishing", "cancelling", "done", "cancelled", "failed"};
-const std::vector<std::string> kDirections = {"upload", "home", ""};
+std::vector<std::string> States() {
+  return {"starting", "preparing", "copying", "kit", "switching", "checking", "finishing", "cancelling", "done", "cancelled", "failed"};
+}
+std::vector<std::string> Directions() {
+  return {"upload", "home", ""};
+}
 // Every code of the driver (hosting_move.h).
-const std::vector<std::string> kProblems = {"", "offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
+std::vector<std::string> Problems() {
+  return {"", "offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
                                             "membership", "otherMove", "notMember", "notFounder", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict",
                                             "replica"};
+}
 
 std::string Lower(std::string text) {
   for (char& c : text) {
@@ -49,9 +55,9 @@ void TextEveryCard() {
   const std::string unknown_ended = mt::EndedText([] { mt::MoveFacts f; f.state = "failed"; f.problem = "no such code"; return f; }());
   Check(!unknown_waiting.empty() && !unknown_ended.empty(), "a code of a later version is still answered");
   Check(!mt::CardFor(mt::MoveFacts()).has_value(), "no move, no card");
-  for (const std::string& state : kStates) {
-    for (const std::string& direction : kDirections) {
-      for (const std::string& problem : kProblems) {
+  for (const std::string& state : States()) {
+    for (const std::string& direction : Directions()) {
+      for (const std::string& problem : Problems()) {
         for (int flags = 0; flags < 8; ++flags) {
           mt::MoveFacts f;
           f.state = state;
@@ -91,7 +97,7 @@ void TextEveryCard() {
     }
   }
   // What the person can do about each wait.
-  for (const std::string& problem : kProblems) {
+  for (const std::string& problem : Problems()) {
     const bool helps = !(problem.empty() || problem == "realm" || problem == "updateRequired" || problem == "notMember" || problem == "notFounder" || problem == "notTarget" ||
                          problem == "refused");
     Check(mt::TryAgainHelps("copying", problem) == helps, "try again for " + problem);
@@ -180,7 +186,7 @@ void TextOffers() {
   }
   Check(mt::ConfirmMove("upload").lines[2].find("Recovery Kit stays the same") != std::string::npos, "the kit stays");
   Check(mt::ConfirmMove("home").lines[2].find("doesn’t cancel your plan") != std::string::npos, "the plan stays");
-  for (const std::string& direction : kDirections) {
+  for (const std::string& direction : Directions()) {
     const mt::Confirm confirm = mt::ConfirmSignOut(direction);
     Check(confirm.lines.size() == 2 && !confirm.lines[0].empty() && confirm.button == "Sign Out" && confirm.cancel == "Stay Signed In", "sign-out " + direction);
     Plain(confirm.title, direction);
@@ -207,8 +213,8 @@ void TextRefusals() {
 
 void TextNeedsAndStands() {
   using crescent::MoveNeed;
-  for (const std::string& state : kStates) {
-    for (const std::string& problem : kProblems) {
+  for (const std::string& state : States()) {
+    for (const std::string& problem : Problems()) {
       const MoveNeed need = mt::NeedFor(state, problem);
       const MoveNeed wanted = mt::Over(state)        ? MoveNeed::kNone
                               : problem == "account" ? MoveNeed::kSignIn
