@@ -1952,12 +1952,16 @@ void NothingStartsSignedOut() {
 
 // ---- removed from the vault ----
 // The record another computer of the vault makes to remove this one.
+Json RemovalOf(Follower& by, const std::string& device);
 Json Removal(Follower& by, Computer& c) {
   std::string device;
   Must(c.replica->WithDeviceKey([&](const KeyPair&, const std::string& id) {
     device = id;
     return Object({{"ok", Json(true)}});
   }), "this computer's ID");
+  return RemovalOf(by, device);
+}
+Json RemovalOf(Follower& by, const std::string& device) {
   MemoryStore copy;  // made on a copy: the other computer's own state is not the test's business
   copy.Load(by.rows.Dump());
   Store rows(copy.table());
@@ -2512,6 +2516,65 @@ void FollowerBehind(bool to_cloud) {
   Check(Ok(level) && True(level, "moved"), "no chain offered stands for its own: " + CanonicalJson(level));
 }
 
+// ---- removed while away, and the vault moved afterwards ----
+// The chain this follower knows is too short, and the place the vault went to gives a removed computer no chain. It comes out as removed, on that place's signed word only.
+void FollowerRemovedBeforeTheMove(bool to_cloud) {
+  g_scenario = std::string("a follower removed before the vault went to ") + (to_cloud ? "the service" : "a computer");
+  Network net;
+  Computer c(&net);
+  if (to_cloud) OwnHub(c);
+  else CloudBorn(c);
+  Follower f(&net), other(&net);
+  if (to_cloud) {
+    f.Join(c);
+    other.Join(c);
+    f.Edit("unsent");
+    Must(c.hub->Call("revoke", Object({{"device", At(f.Status(), "device")}})), "removed at the computer");
+  } else {
+    f.Enrol(c);
+    Settle(c);
+    other.Enrol(c);
+    Settle(c);
+    f.Edit("unsent");
+    Must(net.service.hub->Call("appendMember", List({RemovalOf(other, S(f.Status(), "device"))}), Now()), "removed at the service");
+    Settle(c);
+  }
+  Begin(c, to_cloud ? "upload" : "home");
+  Check(S(Drive(c, to_cloud).answer, "state") == "done", "moved");
+  const Json receipts = ArrayOf(net.service.published);
+  const Json short_of = f.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(S(short_of, "error") == "BAD_HOSTING_TRANSFER", "its own chain is too short: " + CanonicalJson(short_of));
+  if (!to_cloud) {
+    OpenHome(c);
+    f.reached = c.hub.get();
+  }
+  const Transport place = [&](const HttpRequest& r) { return to_cloud ? net.Send(r) : f.ToComputer(r); };
+  const auto removed = [&] { return S(f.Status(), "phase") == "revoked"; };
+  const auto altered = [&](const std::function<void(const HttpRequest&, HttpResponse&)>& change) {
+    return f.replica->ChainAt([&](const HttpRequest& r) {
+      HttpResponse answer = place(r);
+      change(r, answer);
+      return answer;
+    }, to_cloud, receipts);
+  };
+  const Json unsigned_word = altered([](const HttpRequest&, HttpResponse& answer) { answer.headers.clear(); });
+  Check(S(unsigned_word, "error") == "UNAVAILABLE" && !removed(), "an unsigned word removes nothing: " + CanonicalJson(unsigned_word));
+  const Json forged = altered([&](const HttpRequest& r, HttpResponse& answer) {
+    const KeyPair stranger = net.service.crypto.Generate();
+    answer.headers.clear();
+    answer.headers["crescent-hub-signature"] = SignResponse(net.service.crypto, stranger.handle, {r.headers.at("Crescent-Signature"), answer.status, ToBytes(answer.body)});
+    net.service.crypto.Release(stranger.handle);
+  });
+  Check(S(forged, "error") == "UNAVAILABLE" && !removed(), "nor does a stranger's signature: " + CanonicalJson(forged));
+  const Json nobodys = f.replica->ChainAt(place, to_cloud, List({receipts.items().front().Get("payload") ? Object({{"payload", At(receipts.items().front(), "payload")}}) : Json()}));
+  Check(S(nobodys, "error") == "BAD_HOSTING_TRANSFER" && !removed(), "nor handovers that do not verify: " + CanonicalJson(nobodys));
+  Check(S(f.replica->ChainAt(place, to_cloud), "error") == "DEVICE_REVOKED" && !removed(), "without the handovers the refusal is only passed on");
+  const Json told = f.replica->ChainAt(place, to_cloud, receipts);
+  Check(S(told, "error") == "DEVICE_REVOKED" && removed(), "the place that holds it says so: it is removed: " + CanonicalJson(told));
+  const Json after = f.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(S(after, "error") == "DEVICE_REVOKED" && IntOf(f.Status(), "pending") == 1, "and stays so, with what it never sent: " + CanonicalJson(after));
+}
+
 // ---- the matrix ----
 struct Shape {
   const char* name;
@@ -2651,6 +2714,8 @@ int main() {
   FileGoneAfterListing();
   FollowerBehind(true);
   FollowerBehind(false);
+  FollowerRemovedBeforeTheMove(true);
+  FollowerRemovedBeforeTheMove(false);
   Matrix({"matrix: upload", true, OwnHub});
   Matrix({"matrix: home, born at the service", false, CloudBorn});
   const auto lapsed = [](Computer& c) { CloudBorn(c); Lapse(c); };

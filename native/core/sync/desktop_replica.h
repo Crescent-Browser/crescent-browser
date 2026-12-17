@@ -88,8 +88,9 @@ class DesktopReplica {
   Json FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port);
   // For when that chain is too short (devices were added before the move that this computer never saw): the chain of the place the last receipt names, as its
   // GET /v2/handover gives it to this member. `send` reaches that place; `hosted` says it is the hosted service, whose paths carry the vault. -> {ok, membership},
-  // which FollowHosting takes only if it extends the known chain and the receipts fit it.
-  Json ChainAt(const Transport& send, bool hosted);
+  // which FollowHosting takes only if it extends the known chain and the receipts fit it. A computer removed before the move is refused there (DEVICE_REVOKED) and can
+  // verify no chain; given the `receipts`, the refusal is kept as the removal when the key they lead to from the pinned one signed it, and is UNAVAILABLE when not.
+  Json ChainAt(const Transport& send, bool hosted, const Json& receipts = Json::MakeArray());
   // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
   // and this device's id; the handle is good only while the call lasts and is not the caller's to release
   // (a DeviceCore given it would release it). NOT_READY unless this is a member of a hosted vault.

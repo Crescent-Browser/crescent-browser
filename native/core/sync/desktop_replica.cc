@@ -53,6 +53,18 @@ Json Ok() {
   return result;
 }
 
+// The key the handovers after number `after` lead to from `pinned`, by their two transport signatures alone: what receipts prove without the chain under them.
+Bytes KeyHandedTo(const Crypto& crypto, Bytes pinned, int64_t after, const Json& receipts) {
+  for (const Json& receipt : receipts.items()) {
+    const Json* payload = receipt.is_object() ? receipt.Get("payload") : nullptr;
+    const Json* index = payload && payload->is_object() ? payload->Get("index") : nullptr;
+    const Json* source = payload && payload->is_object() ? payload->Get("source") : nullptr;
+    if (!index || !index->is_int() || index->as_int() <= after || !source || !source->is_string() || source->as_string() != Base64(pinned)) continue;
+    pinned = VerifyHostingReceiptAuthorities(crypto, receipt).destination;
+  }
+  return pinned;
+}
+
 Json Fail(const std::string& code) {
   Json result = Json::MakeObject();
   result.Set("ok", false);
@@ -809,17 +821,36 @@ Json DesktopReplica::FollowHosting(const Json& receipts, const Json& membership,
   }
 }
 
-Json DesktopReplica::ChainAt(const Transport& send, bool hosted) {
+Json DesktopReplica::ChainAt(const Transport& send, bool hosted, const Json& receipts) {
   if (!opened_ || !core_ || core_->vault().empty() || !send) return Fail("NOT_READY");
   if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
   try {
     HubClient place(crypto_.get(), core_.get(), send, config_.now, hosted ? HostedPrefix() : std::string());
-    const HttpResponse response = send(place.HandoverRequest());
+    const HttpRequest request = place.HandoverRequest();
+    const HttpResponse response = send(request);
     if (response.status == 0) return Fail("UNAVAILABLE");
-    // No signature of this answer is looked at: the key pinned here is the old place's. The chain says who signed each of its records, and FollowHosting checks that.
+    // No signature of a chain is looked at: the key pinned here is the old place's. The chain says who signed each of its records, and FollowHosting checks that.
     const Json body = ParseJson(response.body);
     const Json* membership = body.Get("membership");
-    if (response.status != 200 || !membership || !membership->is_array()) return Fail(RefusalCode(body));
+    if (response.status != 200 || !membership || !membership->is_array()) {
+      const std::string code = RefusalCode(body);
+      if (code != "DEVICE_REVOKED" || !receipts.is_array() || receipts.items().empty()) return Fail(code);
+      // "You were removed" would sign this computer out, so it is believed only from the computer or service that holds the library now.
+      const auto history = store_->GetJson(kSealedSpace, kHostingKey);
+      const Json* last = history ? history->Get("receipt") : nullptr;
+      const Json* seen = last && last->is_object() ? last->Get("payload") : nullptr;
+      const Bytes key = KeyHandedTo(*crypto_, DecodeBase64(Str(state_, "hubKey"), 65, 65), seen ? Int(*seen, "index") : 0, receipts);
+      const auto asked = request.headers.find("Crescent-Signature");
+      std::string signature;
+      for (const auto& header : response.headers) {
+        std::string name = header.first;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name == "crescent-hub-signature") signature = header.second;
+      }
+      if (asked == request.headers.end() || !VerifyResponse(*crypto_, key, ResponseParts{asked->second, response.status, ToBytes(response.body)}, signature)) return Fail("UNAVAILABLE");
+      core_->OutboxResult("", body);
+      return Fail(code);
+    }
     Json result = Ok();
     result.Set("membership", *membership);
     return result;
