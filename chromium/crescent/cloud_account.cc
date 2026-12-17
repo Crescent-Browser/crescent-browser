@@ -97,7 +97,10 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
           "account creation, a social provider and short-lived authorization "
           "proof when using social sign-in, and the account session token on authenticated "
           "requests. Personal Hub linking also exchanges its public identity, "
-          "private network addresses and a short-lived enrollment invitation."
+          "private network addresses and a short-lived enrollment invitation. "
+          "A signed-in Mac also sends its name, platform, the identifier and size "
+          "of the library it syncs through Crescent Cloud and, when a plan ends, "
+          "its free disk space."
         destination: OTHER
         destination_other:
           "The Crescent Cloud accounts service (accounts.crescentbrowser.com)."
@@ -987,7 +990,20 @@ std::string CloudAccount::HostedRelationshipOf(const std::string& account) {
 
 GURL CloudAccount::ServiceOrigin() { return ConfiguredOrigin(); }
 
-void CloudAccount::ForgetHostedChoice() { profile_->GetPrefs()->ClearPref(kCloudHostedPref); }
+void CloudAccount::ForgetHostedChoice() {
+  profile_->GetPrefs()->ClearPref(kCloudHostedPref);
+#if BUILDFLAG(IS_MAC)
+  // The pairing with Crescent Cloud was closed by the move. Without this, Settings and Welcome show Crescent Cloud until the next start.
+  hosted_loader_.reset();
+  hosted_sync_ = hosted_flow_ = setup_client_ = false;
+  hosted_problem_.clear();
+  hosted_enrollment_.clear();
+  hosted_request_code_.clear();
+  hosted_requests_.clear();
+  confirmed_setup_relationship_.clear();
+#endif
+  Notify();
+}
 
 void CloudAccount::HostedMoveCall(const std::string& method, const std::string& path, const std::string& body,
                                   base::OnceCallback<void(int, std::string)> done) {
@@ -1954,6 +1970,8 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // The Hub Mac does not sign out while it hosts the Hub (mac_sync_policy.h: MaySignOut): Welcome says why in the line below the button.
   if (action == "signOut") {
     if (!crescent::mac_sync::MaySignOut(HostsHubHere(), ProfilesSignedInToThisAccount())) { std::move(done).Run("signOutBlocked"); return; }
+    // A move of the library waits while its account is signed out, and the person is told before they sign out: Settings asks first.
+    if (HostedMoveUnderWay()) { std::move(done).Run("signOutMoving"); return; }
     if (parking_host_ || sign_out_failed_) { std::move(done).Run("unavailable"); return; }
     SignOut();
     std::move(done).Run("loading");

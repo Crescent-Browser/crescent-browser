@@ -304,6 +304,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void SendStep(uint64_t round);
   void OnSent(uint64_t round, SendResult sent);
   void EndRound(uint64_t round, bool failed);
+  // Crescent Cloud's sweep of unused saved pages (mac_sync_policy.h: MaySweep).
+  void MaybeSweep(bool hosted);
+  void OnSwept(std::string answer);
   void SetPhase(View::Phase phase, const std::string& error = std::string());
   void Notify() { callbacks_.Notify(); }
   void Qa(base::DictValue event);
@@ -353,6 +356,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   bool qa_stopped_ = false;               // the QA enrollment's own Stop (it has no account to hold the pause)
   std::map<std::string, int> unplaced_rounds_;  // per Hub Profile: how many apply rounds in a row had something skipped that could not be placed (the line shows after two)
   bool watching_ = false;                 // a long poll is under way on the replica's sequence
+  bool sweeping_ = false;                 // a look at the sweep is
+  int64_t sweep_due_ms_ = 0;              // when the next one comes (wall clock)
   int64_t watch_started_ms_ = 0, watch_not_before_ms_ = 0;
   std::unique_ptr<HostedWatchSocket> hosted_watch_;
   std::string hosted_watch_key_;  // vault and Hub key of the replica the socket is for

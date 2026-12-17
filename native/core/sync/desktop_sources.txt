@@ -5,6 +5,7 @@ hosting_move.cc
 desktop.cc
 publisher.cc
 desktop_replica.cc
+sweep_report.cc
 theme_sync.cc
 theme_host.cc
 icon_sync.cc

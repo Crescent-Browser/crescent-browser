@@ -37,8 +37,12 @@ is false. In that case:
   choices and explains why.
 - The stored `safebrowsing.enabled` value is not changed. If a key is supplied at
   run time (`GOOGLE_API_KEY`), protection follows the user's choice again.
-- Local download warnings for risky file types still apply. They come from the
-  file type policy that ships with the browser.
+- A download is not held for its file type alone (disk images, installers,
+  scripts). Without Safe Browsing nothing can check such a file, so the warning
+  only said that it could not be verified. On macOS the file is quarantined and
+  Gatekeeper checks it when it is opened. Still held: a file whose server calls
+  it something else (a disk image sent as a PDF), a download over an unencrypted
+  connection, and whatever a download policy blocks.
 
 Status: verified on the packaged QA app (see Verification).
 
@@ -205,6 +209,8 @@ in a running build.
 | When | While the Profile is signed in: a journal pull every 30 s without the socket and every 5 min with it (a ping every 45 s), one at once after a change on either side, and the account's vault and waiting approvals about once a minute. A paused or lapsed plan refuses writes; unsent changes stay on the Mac. |
 | Sent to sync | Requests signed by this computer's own key (never the account token, no cookies): the vault ID, the device ID and public keys in the membership records, and end-to-end encrypted changes. The service can see sizes, times and the network address. |
 | Sent to accounts | For the first computer: the signed founding record (public), a signature tying it to the account and this installation, and the installation identifier. For a joining computer: its public key and a random number; the approving computer answers with membership records, whose vault key is wrapped for the new device only. The account token alone never joins a computer: a computer already in the vault has to approve it, showing the same code. |
+| A move of the library | Only after the person confirms one, or by itself when their plan ends (below). To accounts: `POST /api/hosted-hub/move` and `GET /api/hosted-hub/handover`, with the move's ID, the library's ID and public keys and signatures. To sync: the encrypted library itself, and signed requests about the move. |
+| A plan that ends | A signed-in Mac tells the accounts service that it exists (`PUT /api/computers/this`): its name as other devices see it, its platform, and the ID and size of the library it syncs through Crescent Cloud, if any. Sent when one of these changes; signing out takes the Mac off the list (`DELETE`). It asks `GET /api/plan-end` every 15 minutes, and when a window comes to the front, at most once a minute. Before a plan's library comes to this Mac it also sends how much disk space is needed and free (`POST /api/plan-end/space`). Choosing a computer, ending a plan or keeping it are `POST`s to the same address, sent only when the person chooses them. |
 | Stored | The vault key, device key and Recovery Kit (until saved) sealed with OSCrypt in the account's own client folder; the Cloud choice (an account ID) in the Profile's prefs. Production and development state do not open for each other. |
 
 ## Components
@@ -222,7 +228,7 @@ PDF raises nothing.
 | PKI metadata (CT log list, pinning) | CT enforcement | Keep (security; required by CT) |
 | Certificate error assistant | Better certificate-error pages | Keep (security) |
 | Safety tips | Look-alike address warnings | Keep (anti-phishing) |
-| File type policies | Download danger levels | Keep (used without Safe Browsing) |
+| File type policies | Download danger levels | Keep (they say which files count as risky when a server mislabels one, and which never open by themselves) |
 | Origin trials | Google's switch for experimental web features | Keep (safety) |
 | Zxcvbn data | Local password strength | Keep |
 | Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |

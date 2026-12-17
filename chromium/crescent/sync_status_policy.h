@@ -11,6 +11,9 @@ namespace crescent {
 // MacSync's phase (mac_sync.h: View::Phase), copied so this header needs no browser types.
 enum class SyncStatusPhase { kOff, kWaiting, kUpdateHub, kChoose, kLinking, kSyncing, kUpToDate, kHubSilent, kNeedsWindow, kError };
 
+// A move of the library to or from Crescent Cloud that waits for the person (hosted_move_text.h: NeedFor).
+enum class MoveNeed { kNone, kKit, kDisk, kSignIn };
+
 struct SyncStatusFacts {
   bool cloud = false;          // this Mac syncs through Crescent Cloud, not a Hub: the sentences say so
   bool hub_mac = false;        // this Mac hosts the account's Hub, which publishes the Profile to the other computers and the phones
@@ -21,6 +24,7 @@ struct SyncStatusFacts {
   SyncStatusPhase phase = SyncStatusPhase::kOff;
   int unsent = 0;              // commands waiting to be sent
   bool unplaced = false;       // things from the Hub that this Profile could not put anywhere (MacSync: View::unplaced)
+  MoveNeed move = MoveNeed::kNone;
 };
 
 enum class SyncStatusKind { kHidden, kNotSyncing, kSynced, kSyncing, kOffline, kPaused, kError, kSetUp, kWaiting, kPartial };
@@ -47,6 +51,16 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
     }
     return status;
   };
+  // First: a move that waits for the person shows whatever else this Mac is in the middle of, signed out included. Its sentences name no Hub, so both kinds of Mac read them alike.
+  switch (facts.move) {
+    case MoveNeed::kNone: break;
+    case MoveNeed::kKit:
+      return {SyncStatusKind::kError, u"Save Kit", u"Moving your library waits for you to save your new Recovery Kit. Open Settings > Account."};
+    case MoveNeed::kDisk:
+      return {SyncStatusKind::kError, u"Disk full", u"Moving your library needs more free space on this Mac. Open Settings > Account."};
+    case MoveNeed::kSignIn:
+      return {SyncStatusKind::kError, u"Sign in", u"Moving your library waits for you to sign back in. Open Settings > Account."};
+  }
   if (facts.hub_mac) return make(SyncStatusKind::kSynced, u"Synced", u"Synced. This Mac is your Hub: your other computers and phones sync with it.");
   if (facts.paused) return make(SyncStatusKind::kPaused, u"Paused", u"Sync with your Hub is paused. Open Settings > Account to resume.");
   if (facts.phase == SyncStatusPhase::kOff) return SyncStatus{};  // sync is not set up on this Mac

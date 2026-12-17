@@ -3456,6 +3456,9 @@ void AddUnloadedSpaceTabs(BrowserWindowInterface* window, const std::vector<Spac
   Profile* profile = window->GetProfile();
   PauseImportedStoreUpdates(true);
   PauseSpaceRefresh(true);
+  // Each tab put in invalidates the tab strip's layouts, and each of them calculated its target again (a pass over every tab view there is, more with every
+  // tab): the strip calculates it once, when the last tab is in (TabLayoutBatch).
+  TabLayoutBatch batch;
   for (const auto& spec : tabs) {
     auto entry = content::NavigationController::CreateNavigationEntry(
         GURL(spec.url), content::Referrer(), std::nullopt, std::nullopt,

@@ -127,7 +127,7 @@ inline std::string_view HostedProblemText(std::string_view code) {
   if (code == "DEVICE_LIMIT") return "Your plan has no room for another device (Cloud covers 2, Cloud Plus 6). Remove a device or change your plan.";
   if (code == "STORAGE_FULL") return "Your Crescent Cloud storage is full. Changes not sent yet are kept on this Mac.";
   if (code == "deletion_unresolved") return "Crescent Cloud is still dealing with this account’s earlier vault. Try again later.";
-  if (code == "hub_conflict") return "This account already has a Hub. Moving an existing Hub to Crescent Cloud comes in a later update.";
+  if (code == "hub_conflict") return "This account already has a Hub. To move it to Crescent Cloud, open Settings › Account on the computer that hosts it.";
   if (code == "computer_session_required" || code == "installation_required")
     return "Sign out and sign in again. If you use email and password, sign in with Apple, Google or Microsoft for now.";
   if (code == "hosted_unavailable") return "Crescent Cloud isn’t available right now. Try again later.";

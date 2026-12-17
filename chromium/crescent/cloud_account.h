@@ -97,7 +97,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   using EntitlementReply = base::OnceCallback<void(base::DictValue)>;
   void HostedEntitlement(EntitlementReply done);
   // The accounts page for this plan, to open in the default browser; empty when nothing may be sold here: an account that has a Personal Hub
-  // is never sent to pay (moving it comes in a later update), and neither is one whose answer is not known yet.
+  // is never sent to pay from Welcome (the Hub computer's Settings > Account moves it: hosted_move.h), and neither is one whose answer is not known yet.
   GURL HostedCheckoutPage(std::string_view plan, std::string_view interval) const;
   // Asked before that page is opened: can this sign-in make the vault it would pay for? "" when it can, else "computerSession", "offline" or "failed"
   // (cloud_account_policy.h: ComputerSessionAnswer). Changes nothing on the service.
@@ -201,7 +201,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // One request about this computer and the plan (/api/computers/this and /api/plan-end) to the accounts service, on a slot of its own. `done` runs with the HTTP status (0: no answer, one
   // is already on its way, or this Profile is not signed in) and the body.
   void PlanEndCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
-  // The library is on this computer now: this Profile no longer asks for Crescent Cloud.
+  // The library is on this computer now: this Profile no longer asks for Crescent Cloud, and no longer counts as one of its computers.
   void ForgetHostedChoice();
   // A move is kept on this computer and its own part is not finished (Local State crescent.hosted_move): the other ways this computer changes what it is stand aside.
   static bool HostedMoveUnderWay();

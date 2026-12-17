@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/callback_list.h"
@@ -28,6 +29,7 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "crescent/hosted_move_policy.h"
+#include "crescent/hosted_move_text.h"
 
 namespace os_crypt_async {
 class Encryptor;
@@ -52,6 +54,8 @@ struct View {
   int64_t files_done = 0, files_total = 0, bytes_done = 0, bytes_total = 0;
   int64_t need_bytes = 0, free_bytes = -1;  // with the problem "disk"
   bool can_cancel = false;
+  bool can_dismiss = false;    // the move is over and nothing of it is left to do here: Dismiss() is accepted
+  std::string qa_offer;        // QA only: which offer to start the screens draw (hosted_move_text.h: QaOfferFacts)
   std::string kit_code, kit_file;  // the new Recovery Kit the person must save, in the state "kit"; KitSaved() once they have
 };
 
@@ -132,6 +136,7 @@ class HostedMove {
   void StartQa();
   void QaPoll();
   void OnQa(std::string text);
+  void QaShow(View* view) const;
   void QaTrace(base::DictValue event);
 
   base::DictValue record_;
@@ -141,6 +146,8 @@ class HostedMove {
   bool hub_fenced_ = false;
   View view_;
   std::string kit_code_, kit_file_;  // what the last step showed; in memory only
+  std::optional<MoveFacts> qa_shown_;  // QA only: a move that does not exist, drawn instead of the real one
+  std::string qa_offer_;               // QA only
   base::RepeatingClosureList callbacks_;
   std::deque<Wish> wishes_;
   Done start_done_;

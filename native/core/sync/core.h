@@ -33,6 +33,19 @@ constexpr int64_t kPairingKeepMs = 24LL * 60 * 60 * 1000;  // how long a finishe
 // delivered (core.pending). The other spaces hold ids, public records and sealed bytes.
 constexpr const char* kSecretSpaces[] = {"core.keys", "core.meta", "core.state", "core.pending"};
 
+// What a member that reports the hosted vault's sweep keeps of the journal entries it applies (SPEC 8.8, the reporter's duties; sweep_report.h). The core tells it which nodes
+// each entry created or changed and has it saved inside the transaction that saves the cursor, so neither is ever kept without the other, and nothing is acknowledged before both are.
+class EntryRecord {
+ public:
+  virtual ~EntryRecord() = default;
+  // A node of the confirmed tree that the entry at `seq` created or changed, as that change left it.
+  virtual void Changed(const Node& node, int64_t seq) = 0;
+  // Every entry after `after` up to `through` has been applied, and Changed was told what each did.
+  virtual void Applied(int64_t after, int64_t through) = 0;
+  // Inside the store transaction that saves `cursor` in the journal `journal` names (a vault at one place; a move changes it). Throws to undo the whole save.
+  virtual void Save(Store& store, const std::string& journal, int64_t cursor) = 0;
+};
+
 class DeviceCore {
  public:
   // Loads what an earlier run stored (an empty store is a new device). The tables must outlive the object.
@@ -40,6 +53,11 @@ class DeviceCore {
   ~DeviceCore();
   DeviceCore(const DeviceCore&) = delete;
   DeviceCore& operator=(const DeviceCore&) = delete;
+
+  // The record of what entries name, for a host that reports the hosted vault's sweep; it must outlive the core. Without one nothing is kept.
+  void set_record(EntryRecord* record) { record_ = record; }
+  // Which journal the cursor is a position in: the vault, and the moves of it this device has followed.
+  std::string JournalName() const;
 
   // Which key handle is this device's key. The public key must match the one stored (KEY_MISMATCH otherwise).
   Json SetDeviceKey(uint64_t handle, const Bytes& public_key);
@@ -180,6 +198,7 @@ class DeviceCore {
 
   Crypto crypto_;
   Store store_;
+  EntryRecord* record_ = nullptr;
   KeyPair key_;
   bool has_key_ = false;
   std::string device_id_, vault_, role_ = "none";
