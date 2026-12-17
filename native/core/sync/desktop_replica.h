@@ -77,6 +77,12 @@ class DesktopReplica {
   //   the member the accounts service booked: the checkpoint first, then the Kit's record. Safe to repeat: the same Kit is shown until `confirmRepairKit`.
   //   `confirmRepairKit` -> {ok}: the person saved the Kit.
   Json Hosted(const std::string& action, const Json& arguments);
+  // For a computer that follows the Hub, after the whole Hub moved (README, "Move the whole Hub"): `receipts` are the vault's, oldest first, and `membership` the chain
+  // under them, both arrays. `realm` names the hosted service, used when the vault went there; `host` and `port` are where the computer that took it was found on the
+  // local network, used when it went to one. Only receipts that verify from the pinned key move it, with the relationship, in one transaction
+  // (DeviceCore::AcceptHostingMove); the commands waiting stay queued. -> {ok, moved, to?:"cloud"|"computer", hubPublicKey?, index?}. NO_PRIVATE_ROUTE: it went to a
+  // computer and no usable address was given; nothing changed. When `moved`, this object is finished: open a new one, configured for the new place.
+  Json FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port);
   // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
   // and this device's id; the handle is good only while the call lasts. NOT_READY unless this is a member of a hosted vault.
   Json WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);

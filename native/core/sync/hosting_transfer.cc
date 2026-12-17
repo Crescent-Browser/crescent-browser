@@ -306,6 +306,62 @@ HostingFollowed FollowHostingReceipts(const Crypto& crypto, const HostingFollowP
   return out;
 }
 
+HostingPin FollowHostingPin(const Crypto& crypto, const HostingPinParams& p) {
+  if (!p.receipts.is_array() || p.receipts.items().size() > kMaxHostingHistory || !p.membership.is_array()) Invalid("receipt history");
+  const std::vector<Json>& all = p.receipts.items();
+  HostingPin out;
+  if (all.empty()) return out;
+  const std::string pinned = Base64(p.pinned);
+  // The vault may be where this device looks already (it left and came back unseen): nothing to change. What this device learned there since is newer than any receipt.
+  if (StrAt(At(all.back(), "payload"), "destination") == pinned) return out;
+  std::vector<size_t> starts;  // where the part this device has not seen can begin
+  if (p.position) {
+    size_t i = 0;
+    for (; i < all.size() && IntAt(At(all[i], "payload"), "index") <= p.position->index; ++i)
+      if (IntAt(At(all[i], "payload"), "index") == p.position->index && HostingTransferHash(crypto, all[i]) != p.position->hash) Invalid("receipt history forks");
+    if (i == all.size()) return out;
+    starts.push_back(i);
+  } else {
+    // The pinned key may have handed the vault over more than once; an old handover is refused by what this device knows.
+    for (size_t i = 0; i < all.size(); ++i) if (StrAt(At(all[i], "payload"), "source") == pinned) starts.push_back(i);
+    if (starts.empty()) Invalid("no receipt leaves the Hub this device follows");
+  }
+  for (size_t k = 0; k < starts.size(); ++k) {
+    try {
+      const Json& first = At(all[starts[k]], "payload");
+      HostingPosition previous = p.position ? *p.position : HostingPosition{IntAt(first, "index") - 1, StrAt(first, "prev")};
+      if (previous.index < 0 || (previous.index == 0) != (previous.hash == kZeroHash)) Invalid("receipt history");
+      Bytes source = p.pinned;
+      int64_t head = 0;
+      for (size_t at = starts[k]; at < all.size(); at += kMaxFollowedReceipts) {
+        const bool last = all.size() - at <= kMaxFollowedReceipts;
+        HostingFollowParams batch;
+        batch.receipts = Json::MakeArray();
+        for (size_t i = at; i < all.size() && i < at + kMaxFollowedReceipts; ++i) batch.receipts.Push(all[i]);
+        batch.membership = p.membership;
+        batch.pinned = source;
+        batch.previous = previous;
+        batch.from_head = head;
+        if (last) { batch.known_membership = p.known_membership; batch.minimum_head = p.minimum_head; }
+        out.followed = FollowHostingReceipts(crypto, batch);
+        previous = {out.followed.index, out.followed.hash};
+        source = out.followed.hub_key;
+        head = out.followed.head;
+      }
+      break;
+    } catch (const ProtocolError& e) {
+      if (e.code() == "CRYPTO" || k + 1 == starts.size()) throw;
+    }
+  }
+  const Json& last = At(all.back(), "payload");
+  const std::string member = StrAt(last, "member");
+  // The member of a move is the computer's own key: the move left it (an upload) or arrived at it (a move home).
+  if (DeviceIdOf(crypto, DecodeBase64(StrAt(last, "source"), 65, 65)) == member) out.to_cloud = true;
+  else if (DeviceIdOf(crypto, DecodeBase64(StrAt(last, "destination"), 65, 65)) != member) Invalid("a receipt between neither end and its member");
+  out.moved = true;
+  return out;
+}
+
 Json VerifyHostingCheckpoint(const Crypto& crypto, const Json& offer, const Json& membership, const Json& snapshot) {
   const Json& payload = At(offer, "payload");
   CheckTransfer(crypto, payload);

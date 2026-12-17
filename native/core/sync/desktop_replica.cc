@@ -773,6 +773,40 @@ Json DesktopReplica::HostedRepairKit() {
   return result;
 }
 
+Json DesktopReplica::FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port) {
+  if (!opened_ || !core_ || core_->vault().empty() || !True(state_, "enrolled") || !membership.is_array()) return Fail("NOT_READY");
+  try {
+    // (The relationship's pin, not the core's: the founder of a vault made at the service holds none in the core.)
+    const Json answer = core_->FollowHosting(DecodeBase64(Str(state_, "hubKey"), 65, 65), receipts, membership.items(), [&](const Json& moved) {
+      Json state = state_;
+      state.Set("hubKey", Str(moved, "hubPublicKey"));
+      state.Set("founder", false);
+      for (const char* key : {"host", "port", "vpnHost", "vpnPort", "vpnVerified", "invitationExpires", "hosted", "realm"}) state.Erase(key);
+      if (Str(moved, "to") == "cloud") {
+        if (realm.empty()) throw ProtocolError("BAD_REQUEST", "no service realm");
+        state.Set("hosted", true);
+        state.Set("realm", realm);
+      } else {
+        const auto route = DesktopHubRoute::Parse(host, port, config_.allow_loopback);
+        if (!route) throw ProtocolError("NO_PRIVATE_ROUTE", "no address of the computer that has the vault");
+        state.Set("host", route->Host());
+        state.Set("port", static_cast<int64_t>(route->port));
+        state.Set("routeVerified", false);  // until something the new Hub signed comes from there
+      }
+      Json history = Json::MakeObject();  // the vault has been on the hosted service: it never moves between computers directly again (SPEC 8.9)
+      history.Set("history", true);
+      history.Set("receipt", receipts.items().back());
+      return std::vector<DeviceCore::CaptureReceipt>{{kSealedSpace, kRelationshipKey, std::move(state)}, {kSealedSpace, kHostingKey, std::move(history)}};
+    });
+    if (True(answer, "moved")) opened_ = false;
+    return answer;
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  } catch (const std::exception&) {
+    return Fail("INTERNAL");
+  }
+}
+
 Json DesktopReplica::WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
   if (!opened_ || !core_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
   if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");

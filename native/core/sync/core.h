@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -67,6 +68,13 @@ class DeviceCore {
   int64_t hub_move_index() const { return hub_move_index_; }
   const std::string& hub_move_hash() const { return hub_move_hash_; }
   bool rebase_after_move() const { return rebase_after_move_; }
+
+  // ---- moving the whole Hub (README, "Move the whole Hub") ----
+  // A device that follows a Hub, after the vault moved to Crescent Cloud or to a computer: `receipts` are the vault's (an array, oldest first; they may start before the
+  // ones this device saw) and `membership` the chain, which must extend the one this device knows. They are verified from the Hub key this device pinned (hosting_transfer.h:
+  // FollowHostingPin); then, in ONE store transaction, the chain, the pin and the position. The commands waiting stay queued and go to the new Hub.
+  // {"ok":true,"moved":false} when there is nothing to change, else {"ok":true,"moved":true,"to":"cloud"|"computer","hubPublicKey":..,"index":n}; an error changes nothing.
+  Json AcceptHostingMove(const Json& receipts, const std::vector<Json>& membership);
 
   // ---- commands and delivery (SPEC 7) ----
   // {"id"?,"actor","cause"?,"at"?,"ops"} -> {"ok":true,"commandId","deviceSeq","existing"?}
@@ -138,12 +146,18 @@ class DeviceCore {
   // with the outbox row. Both records must be in this same device store.
   struct CaptureReceipt { const char* space; std::string key; Json value; };
   Json CommandWithReceipt(const Json& command, const CaptureReceipt* receipt);
+  // AcceptHostingMove for a computer: `pinned` is the key its relationship holds (the founder of a vault made at the service holds none in the core), and `also` gives
+  // the rows to commit with the new pin, from the answer. It may throw to refuse, with nothing changed.
+  Json FollowHosting(const Bytes& pinned, const Json& receipts, const std::vector<Json>& membership,
+                     const std::function<std::vector<CaptureReceipt>(const Json& answer)>& also);
   struct PendingEntry { Json command; int64_t base_seq = 0; Json envelope; bool delivered = false; };
   struct PairSession { Bytes secret; int64_t expires = 0; int attempts = 0; std::string bound_device; std::string pairing_id; };
   struct Joiner { std::string device, name, platform; Bytes public_key; std::string state; Json response; Json staged; int64_t at = 0; };
 
   void Load();
-  void Save(const CaptureReceipt* receipt = nullptr);                       // the whole device state, one transaction
+  void Save(const CaptureReceipt* receipt = nullptr, const std::vector<CaptureReceipt>* rows = nullptr);  // the whole device state, one transaction
+  // Takes a longer chain that was checked to extend the known one: its keys, a waiting change it holds, this device's revocation.
+  void Adopt(const std::vector<Json>& membership);
   void Reload();                     // drop memory, read the store again (after a failed save)
   void BuildReplica(const Json& state, int64_t cursor, int64_t floor);
   Json Fail(const std::string& code, const std::string& message) const;
@@ -175,6 +189,8 @@ class DeviceCore {
   int64_t hub_move_index_ = 0;               // the last hub.move this device accepted, or made the Hub of (SPEC 8.9)
   std::string hub_move_hash_;
   bool rebase_after_move_ = false;           // a move placed the Hub below this device's cursor: bootstrap from the Hub and send this device's state as a union
+  int64_t hosting_index_ = 0;                // the last receipt of a move of the whole Hub this device followed
+  std::string hosting_hash_;
   std::vector<Json> records_;                // the known chain
   size_t k_ = 0;                             // membership entries consumed from the journal stream
   std::optional<Chain> state_;               // the chain after k_ records

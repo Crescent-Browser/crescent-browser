@@ -4,6 +4,7 @@
 // effect, refused, unsigned, signed by another key) and every durable write is followed or preceded by a crash, one run each, and every run ends in the same check: exactly one place
 // serves the vault, no edit is lost or doubled, and every file opens.
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "native/core/sync/crescent_sync.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
 #include "native/core/sync/envelope.h"
@@ -669,6 +671,7 @@ struct Computer : HostingMoveHost {
   CrashBlobs files{&power}, home_files{&power};
   Bytes scalar = Bytes(32, 0x21);
   std::optional<Bytes> kept_key;
+  Json prompt;  // the pairing request the Hub shows
   std::unique_ptr<DesktopHub> hub;
   std::unique_ptr<DesktopReplica> replica;
   std::unique_ptr<HostingMove> mover;
@@ -687,6 +690,7 @@ struct Computer : HostingMoveHost {
     config.hub_store = rows;
     config.blobs = blobs;
     config.now = Now;
+    config.events = DesktopHub::TextEvents([this](const std::string& kind, const std::string& json) { if (kind == "pairing") prompt = ParseJson(json); }, nullptr);
     return config;
   }
   Json OpenHub() {
@@ -1070,6 +1074,70 @@ void UploadThenHome() {
   CheckHome(c, "done");
 }
 
+// ---- the computers and phones that follow ----
+// Another computer of the vault: joined to a computer's Hub, or enrolled at the service. It learns of a move of the whole Hub only from the receipts.
+struct Follower {
+  OpenSslCrypto provider;
+  MemoryStore rows;
+  Network* net;
+  std::unique_ptr<DesktopReplica> replica;
+  DesktopHub* reached = nullptr;  // the computer it reaches, when it is not the service
+  explicit Follower(Network* n) : net(n) {}
+
+  HttpResponse ToComputer(const HttpRequest& request) {
+    if (!reached) return HttpResponse{.status = 0, .headers = {}, .body = {}};
+    const auto lower = [](const std::map<std::string, std::string>& headers) {
+      std::map<std::string, std::string> out;
+      for (const auto& [k, v] : headers) { std::string name = k; for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); out[name] = v; }
+      return out;
+    };
+    HttpRequest wire = request;
+    wire.headers = lower(request.headers);
+    HttpResponse answer = reached->Handle(wire, false);
+    answer.headers = lower(answer.headers);
+    return answer;
+  }
+  void Open(bool hosted) {
+    DesktopReplica::Config config{.crypto = provider.table(), .store = rows.table(), .transport = {}, .now = Now, .allow_loopback = true};
+    if (hosted) {
+      config.hosted_transport = [this](const HttpRequest& r) { return net->Send(r); };
+      config.hosted_realm = "production";
+    } else {
+      config.transport = [this](const DesktopHubRoute&, const HttpRequest& r) { return ToComputer(r); };
+    }
+    replica = std::make_unique<DesktopReplica>(std::move(config));
+    Must(replica->Open(), "the follower opens");
+  }
+  void Join(Computer& c) {  // paired with a computer's Hub
+    reached = c.hub.get();
+    Open(false);
+    const Json code = c.hub->Call("pairingCode", Object({{"routes", List({Object({{"k", Json("ip")}, {"host", Json("127.0.0.1")}, {"port", Json(4242)}})})}}));
+    Must(code, "a pairing code");
+    Check(S(replica->PairStart(S(code, "url"), "Second Mac"), "state") == "pending", "pairing waits");
+    Must(c.hub->Call("approve", Object({{"pairingId", At(c.prompt, "pairingId")}})), "approved");
+    Check(S(replica->PairPoll(), "state") == "approved", "a member");
+    Settle();
+    Must(replica->LinkProfile("Default", "pa"), "its Profile");
+  }
+  void Enrol(Computer& c) {  // enrolled at the service, approved by its founder there
+    Open(true);
+    const Json identity = Must(replica->Hosted("prepare", Json::MakeObject()), "prepare");
+    const Json status = c.replica->Status();
+    Must(replica->Hosted("bind", Object({{"vault", At(status, "vault")}, {"hubPublicKey", At(status, "hubPublicKey")}})), "bind");
+    Must(replica->Hosted("accept", Must(c.replica->Hosted("approve", identity), "approved")), "it joins");
+    Settle();
+    Must(replica->LinkProfile("Default", "pa"), "its Profile");
+  }
+  void Settle() { for (int i = 0; i < 4; ++i) replica->Sync(); }
+  void Edit(const std::string& id) { Must(ParseJson(replica->CallText("command", CanonicalJson(Object({{"command", PinCommand(id)}})))), "an edit on the follower"); }
+  Json Status() { return replica->Status(); }
+  bool WaitsQuietly(int64_t edits) { return !Status().Has("stopped") && IntOf(Status(), "pending") == edits; }
+  Json Follow(const std::vector<Json>& receipts, const char* host = "127.0.0.1", int port = 4243) {
+    return replica->FollowHosting(ArrayOf(receipts), ArrayOf(net->service.state().records()), "production", host, port);
+  }
+  std::string Tree() { return CanonicalJson(ParseJson(replica->CallText("tree", "{}"), ParseOptions{false, 128}), 96); }
+};
+
 // Another computer took the vault home and uploaded it again while this one was away: the old Hub follows the receipts before it receives.
 void FormerHubFollows() {
   g_scenario = "a former Hub follows";
@@ -1147,12 +1215,22 @@ void FormerHubFollows() {
   c.replica.reset();
   c.OpenReplica();
   Settle(c);
+  // A computer that joins now has seen none of those handovers, and an old one shown to it moves nothing. Its joining and an edit are newer than all of them.
+  Follower late(&net);
+  late.Enrol(c);
+  c.Edit("since");
+  Settle(c);
+  const std::vector<Json> three = net.service.published;
+  Check(three.size() == 3 && !True(Must(late.Follow(three), "the whole history"), "moved"), "the vault is where it looks");
+  Check(S(late.Follow({three[0], three[1]}), "error") == "BAD_HOSTING_TRANSFER", "a handover from before it joined is refused");
   c.NewMover();
   Must(c.mover->Clear(), "over");
   Begin(c, "home");
   const End end = Drive(c, false);
   Check(S(end.answer, "state") == "done", "came home: " + CanonicalJson(end.answer));
   Check(net.service.published.size() == 4, "four receipts");
+  const Json followed = Must(late.Follow(net.service.published), "it follows the one handover it has not seen");
+  Check(True(followed, "moved") && S(followed, "to") == "computer" && IntOf(followed, "index") == 4, "home: " + CanonicalJson(followed));
   CheckHome(c, "done");
 }
 
@@ -1347,6 +1425,143 @@ void AnotherAccount() {
   CheckHome(c, "done");
 }
 
+// The computer's Hub as it is after a move home, on the stores the move staged.
+void OpenHome(Computer& c) {
+  c.mover.reset();
+  c.hub = std::make_unique<DesktopHub>(c.HubConfig(&c.home_device.table, &c.journal.table, &c.files));
+  Must(c.hub->Open(*c.kept_key), "the computer's Hub opens");
+}
+bool HoldsAll(const Json& view, std::initializer_list<const char*> ids) {
+  for (const char* id : ids) if (!Holds(view, id)) return false;
+  return true;
+}
+
+// The computer it is joined to takes the vault to the service, and later home again. Both times the follower goes on where the receipts say, with what it had queued.
+void FollowerOfAComputer() {
+  g_scenario = "a follower of a computer";
+  Network net;
+  Computer c(&net);
+  OwnHub(c);
+  Follower f(&net);
+  f.Join(c);
+  f.Edit("f1");
+  f.Settle();
+  Begin(c, "upload");
+  bool edited = false;
+  const End up = Drive(c, true, [&](const Json& answer, int) {
+    if (edited || S(answer, "state") != "copying") return;
+    edited = true;
+    f.Edit("f2");  // the Hub is frozen: it waits, and nothing is reported stopped
+    f.replica->Sync();
+    Check(f.WaitsQuietly(1), "it waits quietly: " + CanonicalJson(f.Status()));
+  });
+  Check(edited && S(up.answer, "state") == "done", "uploaded");
+  f.Edit("f3");
+  f.replica->Sync();
+  Check(S(f.Status(), "stopped") == "HUB_MOVED", "the old Hub says it moved: " + CanonicalJson(f.Status()));
+
+  const std::vector<Json> first = net.service.published;
+  Json forged = first.front();
+  forged.Set("sourceSignature", At(forged, "destinationSignature"));
+  Check(S(f.Follow({forged}), "error") == "BAD_HOSTING_TRANSFER", "a receipt the pinned Hub did not sign moves nothing");
+  Check(S(f.Follow({}), "error").empty() && !True(f.Follow({}), "moved"), "no receipt, nothing to do");
+  Check(f.Status().Has("host") && !True(f.Status(), "hosted"), "still joined to the computer");
+
+  const Json followed = Must(f.Follow(first), "it follows");
+  Check(True(followed, "moved") && S(followed, "to") == "cloud" && S(followed, "hubPublicKey") == net.service.Key(), "to the service: " + CanonicalJson(followed));
+  f.reached = nullptr;
+  f.Open(true);
+  f.Settle();
+  Check(f.WaitsQuietly(0) && True(f.Status(), "hosted"), "what waited is there: " + CanonicalJson(f.Status()));
+  Check(!True(Must(f.Follow(first), "asked again"), "moved"), "the same receipts move nothing again");
+
+  // Home again: the list the follower is given starts with what it saw.
+  c.mover.reset();
+  c.hub.reset();
+  c.OpenReplica();
+  Settle(c);
+  c.NewMover();
+  Must(c.mover->Clear(), "over");
+  Begin(c, "home");
+  Check(S(Drive(c, false).answer, "state") == "done", "came home");
+  f.Edit("f4");
+  f.replica->Sync();
+  Check(f.WaitsQuietly(1), "the retired service proves nothing: " + CanonicalJson(f.Status()));
+  std::vector<Json> forked = net.service.published;
+  forked.front().Set("memberSignature", At(forked.back(), "memberSignature"));
+  Check(S(f.Follow(forked), "error") == "BAD_HOSTING_TRANSFER", "a history that forks from what it followed");
+  Check(S(f.Follow(net.service.published, "", 0), "error") == "NO_PRIVATE_ROUTE" && True(f.Status(), "hosted"), "without an address nothing changes");
+  const Json home = Must(f.Follow(net.service.published), "it follows home");
+  Check(True(home, "moved") && S(home, "to") == "computer" && IntOf(home, "index") == 2, "to the computer: " + CanonicalJson(home));
+  OpenHome(c);
+  f.reached = c.hub.get();
+  f.Open(false);
+  f.Settle();
+  Check(f.WaitsQuietly(0) && !True(f.Status(), "hosted"), "what waited is there: " + CanonicalJson(f.Status()));
+  Must(c.hub->Call("sync", Json::MakeObject()), "sync");
+  Check(HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "f4", "pin1", "midway"}) || HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "f4", "pin1"}),
+        "every edit is at the computer");
+}
+
+// A follower of the service, when the vault goes to a computer: the receipts are all there is, and the C interface a phone uses reads them the same way.
+void FollowerOfTheService() {
+  g_scenario = "a follower of the service";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  Follower f(&net);
+  f.Enrol(c);
+  f.Edit("f1");
+  f.Settle();
+  Settle(c);
+  Begin(c, "home");
+  bool edited = false;
+  const End end = Drive(c, false, [&](const Json& answer, int) {
+    if (edited || std::find(net.log.begin(), net.log.end(), "/v2/hosting/pause") == net.log.end()) return;
+    edited = true;
+    Check(net.service.phase == "paused", "paused: " + net.service.phase + " " + S(answer, "state"));
+    f.Edit("f2");  // the service is paused
+    f.replica->Sync();
+    Check(f.WaitsQuietly(1), "it waits quietly: " + CanonicalJson(f.Status()));
+  });
+  Check(edited && S(end.answer, "state") == "done", "came home: " + CanonicalJson(end.answer));
+  f.Edit("f3");
+  f.replica->Sync();
+  Check(f.WaitsQuietly(2), "the retired service proves nothing: " + CanonicalJson(f.Status()));
+
+  {
+    MemoryStore copy;
+    copy.Load(f.rows.Dump());
+    Store rows(copy.table());
+    OpenSslCrypto provider;
+    const Crypto crypto(provider.table());
+    const KeyPair key = crypto.ImportScalar(DecodeBase64(S(*rows.GetJson("desktop.client", "relationship"), "scalar"), 32, 32));
+    crescent_core* core = nullptr;
+    Check(crescent_core_open(provider.table(), copy.table(), &core) == CRESCENT_OK, "a core");
+    crescent_buffer out{};
+    Check(crescent_core_set_device_key(core, key.handle, key.public_key.data(), &out) == CRESCENT_OK, "its key");
+    crescent_buffer_free(&out);
+    const std::string receipts = CanonicalJson(ArrayOf(net.service.published)), chain = CanonicalJson(ArrayOf(net.service.state().records()));
+    for (const bool moves : {true, false}) {  // and asked again
+      Check(crescent_core_accept_hosting_move(core, receipts.c_str(), chain.c_str(), &out) == CRESCENT_OK, "accepts");
+      const Json answer = ParseJson(std::string(reinterpret_cast<const char*>(out.data), out.size));
+      Check(Ok(answer) && True(answer, "moved") == moves, "through the C interface: " + CanonicalJson(answer));
+      crescent_buffer_free(&out);
+    }
+    crescent_core_close(core);
+    crypto.Release(key.handle);
+  }
+
+  const Json home = Must(f.Follow(net.service.published), "it follows");
+  Check(True(home, "moved") && S(home, "to") == "computer", "to the computer: " + CanonicalJson(home));
+  OpenHome(c);
+  f.reached = c.hub.get();
+  f.Open(false);
+  f.Settle();
+  Check(f.WaitsQuietly(0), "what waited is there: " + CanonicalJson(f.Status()));
+  Check(HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "pin1"}), "every edit is at the computer");
+}
+
 // ---- the matrix ----
 struct Shape {
   const char* name;
@@ -1414,6 +1629,8 @@ int main() {
   UploadThenHome();
   FormerHubFollows();
   OldHubStoreStays();
+  FollowerOfAComputer();
+  FollowerOfTheService();
   CancelAt(true, "accounts prepare");
   CancelAt(true, "/v2/hosting/preflight");
   CancelAt(true, "/v2/hosting/prepare");
