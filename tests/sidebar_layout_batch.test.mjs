@@ -90,7 +90,7 @@ test('the strip\'s and the pinned area\'s layouts keep their proposals until the
       const body = source.slice(at, source.indexOf('\n}\n', at));
       assert.match(body, new RegExp(`${member}\\.Clear\\(\\);`), `${hook} clears the memo`);
       assert.ok(body.includes(`${base}::${hook.split('(')[0]}(`), `${hook} goes on to ${base}`);
-      assert.ok(header.includes(hook.replace(/^On/, 'On') + ' override;') || header.includes(hook.split('(')[0] + '('), `${hook} is declared`);
+      assert.ok(header.includes(`${hook} override;`), `${hook} is declared as an override`);
     }
   }
   // The smoke and the build know the header.
