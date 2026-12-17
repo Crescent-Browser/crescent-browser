@@ -95,7 +95,7 @@ A second pull request, beside it:
   worker does no per-page work. Blocking behaviour, the list of sites with blocking off, and the rule check once per browser
   session stay exactly as they are.
   Branch `memory/blocking-worker-sleep` (pages read a keyed index from `chrome.storage.local`; see
-  `docs/plans/content-blocking-desktop.md`, "How a page gets its selectors"): tests pass, not built or run in a browser.
+  `docs/plans/content-blocking-desktop.md`, "How a page gets its selectors"): built and tried in a test copy 2026-12-17.
 
 ### Stage 2: the tab lifecycle, the main saving
 
