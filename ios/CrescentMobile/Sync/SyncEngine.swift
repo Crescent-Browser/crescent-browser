@@ -108,7 +108,7 @@ final class SyncEngine {
     enum MovedBy: String, Codable { case service, account }
     private(set) var moved: MovedBy? { didSet { save(moved, as: "syncHostedMoved") } }
     /// Why the last pass with Crescent Cloud could not send or read.
-    enum CloudProblem: Equatable { case offline, planEnded, storageFull, deviceLimit, mismatch }
+    enum CloudProblem: Equatable { case offline, planEnded, storageFull, deviceLimit, moving, mismatch }
     private(set) var cloudProblem: CloudProblem?
 
     /// A pairing with a computer that waits for the account that is signed in: the account's library is on Crescent Cloud, or it has not said yet where
@@ -786,6 +786,7 @@ final class SyncEngine {
         case "ENTITLEMENT_INACTIVE": .planEnded
         case "STORAGE_FULL": .storageFull
         case "DEVICE_LIMIT": .deviceLimit
+        case "MOVE_IN_PROGRESS": .moving          // (paused for a move home: it takes no writes until the move ends)
         case "HUB_MISMATCH": .mismatch
         case "UNAVAILABLE": report.verified ? nil : .offline
         default: nil

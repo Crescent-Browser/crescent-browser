@@ -422,6 +422,8 @@ public actor HubClient {
         case "TOO_LARGE": return .tooLarge
         case "STORAGE_FULL": return .storageFull
         case "RATE_LIMITED", "UNAVAILABLE": return .busy
+        // Not now, rather than never: a vault paused for a move, or whose plan is not active, takes the same file later.
+        case "MOVE_IN_PROGRESS", "ENTITLEMENT_INACTIVE": return .busy
         case "": return status >= 500 ? .busy : .refused("UNKNOWN")
         default: return status >= 500 ? .busy : .refused(code)
         }

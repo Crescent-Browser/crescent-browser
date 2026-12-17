@@ -361,6 +361,7 @@ enum UITestHooks {
         case "cloud-offline": onCloud(problem: .offline)
         case "cloud-plan-ended": onCloud(problem: .planEnded)
         case "cloud-storage-full": onCloud(problem: .storageFull)
+        case "cloud-moving": onCloud(problem: .moving)
         case "cloud-moved": onCloud(moved: .service)
         case "cloud-removed": onCloud(state: .revoked)
         case "cloud-other-account": onCloud(HostedOwner(account: "uitest-bo", realm: .production))

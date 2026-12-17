@@ -62,7 +62,8 @@ final class CloudSyncUITests: XCTestCase {
             ("cloud-waiting", "cloudWaiting"), ("cloud-joining", "cloudJoining"), ("cloud-expired", "cloudExpired"), ("cloud-closed", "cloudPlanEnded"),
             ("cloud-device-limit", "cloudDeviceLimit"), ("cloud-unverified", "cloudUnverified"), ("cloud-busy", "cloudBusy"),
             ("cloud-unreachable", "cloudUnreachable"), ("cloud-synced", "cloudSynced"), ("cloud-offline", "cloudOffline"),
-            ("cloud-plan-ended", "cloudSyncPlanEnded"), ("cloud-storage-full", "cloudStorageFull"), ("cloud-moved", "cloudMoved"),
+            ("cloud-plan-ended", "cloudSyncPlanEnded"), ("cloud-storage-full", "cloudStorageFull"), ("cloud-moving", "cloudMoving"),
+            ("cloud-moved", "cloudMoved"),
             ("cloud-removed", "cloudRemoved"), ("cloud-held", "cloudHeld"), ("cloud-other-account", "cloudOtherAccount"),
         ]
         for (scenario, shown) in states {

@@ -282,6 +282,17 @@ final class HostedHubTests: XCTestCase {
         try await assertKeptThenSent(code: "STORAGE_FULL", status: 507)
     }
 
+    func testAFileRefusedOnlyForNowIsNotRefusedForGood() async throws {
+        let fixture = try await HostedFixture.make()
+        let phone = fixture.client()
+        try await fixture.joined(phone)
+        for (code, status) in [("MOVE_IN_PROGRESS", 409), ("ENTITLEMENT_INACTIVE", 403)] {
+            fixture.service.rule = { _ in .signed(status, "{\"error\":\"\(code)\"}") }
+            let put = await phone.putFile(hash: String(repeating: "a", count: 64), sealed: Data("sealed".utf8))
+            XCTAssertEqual(put, .failed(.busy), "the app offers it again: \(code)")
+        }
+    }
+
     private func assertKeptThenSent(code: String, status: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
         let fixture = try await HostedFixture.make()
         let phone = fixture.client()

@@ -399,6 +399,7 @@ private final class CloudPhone {
     var email: String? = "ana@example.com"
     var foreground = false
     var sockets: FakeSockets?
+    var now: () -> Date = Date.init
     let defaults = UserDefaults(suiteName: "cloud-phone-\(UUID().uuidString)")!
     private let directory = makeTempDirectory("cloud-phone")
     private let service = "com.crescentbrowser.ios.tests.cloud-\(UUID().uuidString)"
@@ -419,7 +420,7 @@ private final class CloudPhone {
         configuration.makeHosted = { [hosted = fixture.service] _ in hosted }
         let sockets = sockets
         configuration.makeSocket = { sockets?.make($0) ?? FakeSocket(events: []) }
-        let sync = SyncEngine(configuration: configuration, defaults: defaults)
+        let sync = SyncEngine(configuration: configuration, now: { [unowned self] in now() }, defaults: defaults)
         sync.hostedRealm = realm
         sync.signedInOwner = { [unowned self] in owner }
         sync.accountEmail = { [unowned self] in email }
@@ -601,7 +602,7 @@ final class CloudSyncEngineTests: XCTestCase {
 
     func testWritesAreKeptWhileThePlanIsInactiveOrStorageIsFullAndSentLater() async throws {
         for (code, status, problem) in [("ENTITLEMENT_INACTIVE", 403, SyncEngine.CloudProblem.planEnded), ("STORAGE_FULL", 507, .storageFull),
-                                        ("DEVICE_LIMIT", 403, .deviceLimit)] {
+                                        ("DEVICE_LIMIT", 403, .deviceLimit), ("MOVE_IN_PROGRESS", 409, .moving)] {
             let phone = try await phone()
             let sync = await phone.joined()
             try await phone.write(sync)
@@ -616,6 +617,43 @@ final class CloudSyncEngineTests: XCTestCase {
             XCTAssertEqual(sync.queued, 0, code)
             XCTAssertNil(sync.cloudProblem, code)
         }
+    }
+
+    func testALibraryBeingMovedIsWaitedOutAndNothingIsDropped() async throws {
+        let phone = try await phone()
+        var time = Date()
+        phone.now = { time }
+        let sync = await phone.joined()
+        try await phone.write(sync)
+        let core = try XCTUnwrap(sync.core)
+        let waiting = try await core.outboxNext(max: 10).text
+        let service = phone.fixture.service
+        // a paused vault takes no writes, and still answers reads
+        service.rule = { $0.method == "POST" && $0.path.hasSuffix("/v2/ops") ? .signed(409, #"{"error":"MOVE_IN_PROGRESS"}"#) : nil }
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertEqual(sync.cloudProblem, .moving)
+        XCTAssertNil(sync.lastError, "the status says it in words")
+        XCTAssertNil(sync.moved, "not moved: the move may yet be cancelled")
+        XCTAssertEqual(sync.state, .paired)
+        var kept = try await core.outboxNext(max: 10).text
+        XCTAssertEqual(kept, waiting, "the very same change still waits")
+
+        var asked = service.requests.count
+        _ = await sync.sync(reason: .manual)
+        XCTAssertEqual(service.requests.count, asked, "the app's own requests wait out the back-off")
+        time += SyncEngine.pollBackoffLimit + 1
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(service.requests.count, asked, "and it is tried again")
+        XCTAssertEqual(sync.cloudProblem, .moving)
+        kept = try await core.outboxNext(max: 10).text
+        XCTAssertEqual(kept, waiting)
+
+        service.rule = nil
+        asked = service.requests.count
+        time += SyncEngine.pollBackoffLimit + 1
+        _ = await sync.sync(reason: .poll)
+        XCTAssertNil(sync.cloudProblem, "it clears by itself")
+        XCTAssertEqual(sync.queued, 0)
     }
 
     func testNoAnswerIsOfflineAndNothingIsLost() async throws {
@@ -894,6 +932,11 @@ final class CloudStatusTests: XCTestCase {
         XCTAssertEqual(made { $0.problem = .planEnded }.id, "cloudSyncPlanEnded")
         XCTAssertTrue(made { $0.problem = .planEnded }.detail?.contains("stays on this iPhone") ?? false)
         XCTAssertEqual(made { $0.problem = .storageFull }.id, "cloudStorageFull")
+        let moving = made { $0.problem = .moving }
+        XCTAssertEqual(moving.id, "cloudMoving")
+        XCTAssertEqual(moving.tone, .waiting)
+        XCTAssertEqual(moving.actions, [])
+        XCTAssertTrue(moving.detail?.contains("stays on this iPhone") ?? false)
         XCTAssertEqual(made { $0.problem = .deviceLimit }.title, "Device limit reached")
         XCTAssertEqual(made { $0.problem = .mismatch }.id, "cloudMismatch")
         XCTAssertEqual(made { $0.moved = true }.title, "Your library moved")
@@ -929,7 +972,7 @@ final class CloudStatusTests: XCTestCase {
             texts.append(status.title + " " + (status.detail ?? ""))
         }
         for engine in [SyncEngine.State.paired, .revoked, .needsUpdate] {
-            for problem in [SyncEngine.CloudProblem.offline, .planEnded, .storageFull, .deviceLimit, .mismatch] {
+            for problem in [SyncEngine.CloudProblem.offline, .planEnded, .storageFull, .deviceLimit, .moving, .mismatch] {
                 for moved in [false, true] {
                     var shown = input(engine)
                     shown.hosted = true

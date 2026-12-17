@@ -124,6 +124,9 @@ struct SyncStatus: Equatable {
         case .deviceLimit:
             return SyncStatus(id: "cloudSyncDeviceLimit", title: "Device limit reached",
                               detail: "What you change stays on this iPhone. Check your devices in Crescent Browser on your computer.", tone: .problem)
+        case .moving:
+            return SyncStatus(id: "cloudMoving", title: "Your library is being moved",
+                              detail: "What you change stays on this iPhone and is sent when the move is done.", tone: .waiting)
         case .mismatch:
             return SyncStatus(id: "cloudMismatch", title: "Sync is paused",
                               detail: "The copy on Crescent Cloud is older than what this iPhone has, so nothing is sent. Open Crescent Browser on your computer.",
