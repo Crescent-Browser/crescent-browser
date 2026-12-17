@@ -1914,6 +1914,8 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // The Hub Mac does not sign out while it hosts the Hub (mac_sync_policy.h: MaySignOut): Welcome says why in the line below the button.
   if (action == "signOut") {
     if (!crescent::mac_sync::MaySignOut(HostsHubHere(), ProfilesSignedInToThisAccount())) { std::move(done).Run("signOutBlocked"); return; }
+    // A move of the library waits while its account is signed out, and the person is told before they sign out: Settings asks first.
+    if (HostedMoveUnderWay()) { std::move(done).Run("signOutMoving"); return; }
     if (parking_host_ || sign_out_failed_) { std::move(done).Run("unavailable"); return; }
     SignOut();
     std::move(done).Run("loading");
