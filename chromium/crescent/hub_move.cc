@@ -1000,9 +1000,9 @@ void HubMove::FinishDemote() {
 // ============================================================================================
 
 Blocker HubMove::BlockerNow(std::string* hub_name) const {
-  // While this computer moves to or from Crescent Cloud it does not move the Hub too.
-  if (cloud::CloudAccount::HostedMoveUnderWay()) return Blocker::kNotJoined;
   Facts facts;
+  // While this computer moves to or from Crescent Cloud it does not move the Hub too.
+  facts.cloud_move = cloud::CloudAccount::HostedMoveUnderWay();
   const auto sync = mac_sync::MacSync::Get()->view();
   const auto join = DesktopSyncJoin::Get()->view();
   if (hub_name) *hub_name = sync.hub_name;

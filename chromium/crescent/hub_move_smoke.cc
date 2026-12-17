@@ -243,6 +243,10 @@ void Blockers() {
   Check(FirstBlocker(g) == Blocker::kNoInternet, "nor without the internet");
   g = f; g.joined = false; g.hub_answers = false;
   Check(FirstBlocker(g) == Blocker::kNotJoined, "the first reason is the one told");
+  g.cloud_move = true;
+  Check(FirstBlocker(g) == Blocker::kCloudMove, "a move to or from Crescent Cloud is told before what it may be the cause of");
+  g = f; g.cloud_move = true;
+  Check(FirstBlocker(g) == Blocker::kCloudMove, "and stops a move of the Hub by itself");
 }
 
 void Profiles() {
@@ -285,6 +289,13 @@ void Words() {
   Check(FailureText("target_hosts", "") == "This computer already hosts another account’s Hub.", "target hosts");
   Check(FailureText("NOT_LEVEL", "Mac mini") == "This computer wasn’t up to date with Mac mini. Your Hub did not move. Try again.", "not level");
   Check(FailureText("OFFLINE", "") == "Finishing the move needs the internet. It continues by itself.", "no internet after the freeze");
+  Check(BlockerText(Blocker::kCloudMove, "Mac mini") == "Your library is moving to or from Crescent Cloud. Try again once that has finished.", "a Cloud move under way");
+  Check(FailureText("HOSTED", "Mac mini") ==
+            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.",
+        "a library that has been on Crescent Cloud goes by way of it");
+  Check(FailureText("HOSTED", "").find("On your Hub, choose Move to Crescent Cloud.") != std::string::npos, "with no name for the Hub");
+  Check(FailureText("UNAVAILABLE", "Mac mini") == "This computer couldn’t check your library with Mac mini just now, so your Hub did not move. Try again in a moment.",
+        "the library could not be checked");
   Check(kHubRowText == "This computer is your Hub.", "the Hub computer's row");
   Check(kHubNoteText == "To move your Hub, open Crescent Browser on the other computer and choose Settings › Account › Make this computer the Hub.", "its note");
   Check(HubMovingText("MacBook Pro") == "Moving your Hub to MacBook Pro…", "while it moves");
