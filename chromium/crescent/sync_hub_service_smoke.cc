@@ -214,6 +214,12 @@ void LinkedFiles() {
   // Done again over what is there, as after a crash part way: nothing is written into a shared file.
   Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up again");
   Check(kept.Get(a) == bytes("first") && taken.Get(a) == bytes("first") && kept.Get(c) == bytes("third"), "the same files");
+  // A link left under a file's name is taken away, never written through.
+  const base::FilePath elsewhere = temp.GetPath().AppendASCII("elsewhere");
+  std::string outside;
+  Check(base::WriteFile(elsewhere, "untouched") && base::DeleteFile(to.AppendASCII(a)) && base::CreateSymbolicLink(elsewhere, to.AppendASCII(a)), "a link in the way");
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up over it");
+  Check(base::ReadFileToString(elsewhere, &outside) && outside == "untouched" && taken.Get(a) == bytes("first"), "what it pointed to is as it was");
   Check(taken.Put(a, bytes("replaced")) && taken.Delete(b), "one replaced and one removed here");
   Check(kept.Get(a) == bytes("first") && kept.Get(b) == bytes("second"), "the kept folder is as it was");
   Check(kept.Put(c, bytes("changed")) && kept.Delete(a), "and the other way round");
