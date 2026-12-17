@@ -13,9 +13,10 @@ open CrescentMobile.xcodeproj          # or:
 xcodebuild -scheme CrescentMobile -destination 'platform=iOS Simulator,name=iPhone 17' \
   build CODE_SIGNING_ALLOWED=NO
 
-# Unit tests (model, outbox, persistence, real-WebKit Profile isolation, relaunch restore, blocking)
+# Unit tests (model, outbox, persistence, real-WebKit Profile isolation, relaunch restore, blocking). Signed to run locally: an unsigned app
+# has no Keychain, which the sync tests use
 xcodebuild -scheme CrescentMobile -destination 'platform=iOS Simulator,name=iPhone 17' \
-  test -only-testing:CrescentMobileTests CODE_SIGNING_ALLOWED=NO
+  test -only-testing:CrescentMobileTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
 
 # UI tests drive the real app against a local page server
 python3 -I Tools/test-server.py 8765 &
@@ -431,6 +432,33 @@ service, with its link requests). Development builds take `-accounts-origin http
 `http://127.0.0.1:8790`; release builds use production only. Outside tests a development build remembers the service it was last
 launched with, so a phone opened from the Home Screen stays on it; launch once with `-accounts-origin https://accounts.crescentbrowser.com`
 to go back to production.
+
+## A library on Crescent Cloud
+
+An account's library can be on Crescent Cloud in place of a computer. The phone then syncs through the service, from anywhere.
+
+- **Where it is.** `CloudJoin` asks the accounts service (`GET /api/hosted-hub`). The account's token goes to that service only, never to the
+  sync service.
+- **Joining.** The phone shows a short code, and a computer signed in to the account approves it (Settings › Account). The approval is installed
+  only with a bootstrap signed by the service key the account named, for this phone and that vault, whose membership chain has not gone back
+  (`HubClient.joinHosted`).
+- **Syncing.** Every call is signed with the phone's key, and every answer is checked against that one service key (`HostedHub`). While the app
+  is on screen a change socket says when there is something new, and the 15-second poll stays quiet unless something waits to be sent, the last
+  pass did not finish, or five minutes have passed.
+- **What stops it.** A plan that is not active, full storage or a library being moved: changes stay on the phone and are sent later. A removed
+  phone, or a library that is not where the phone syncs any more (`SyncEngine.libraryMoved`): sync stops and everything stays. Following a moved
+  library is not built.
+- **Nothing is mixed.** A phone paired with a computer keeps that pairing, paused, when the account's library is on Crescent Cloud, and a phone
+  holding one account's library sends none of it to another.
+- **Two services.** `accounts-dev` goes with `sync-dev`, and each has its own database, device key and sealing key on the phone.
+
+The phone's client against the real sync Worker under local workerd (no hosted resource is used):
+
+```sh
+(cd packages/cloud/worker && npm ci)          # from the repository root
+cmake -S native/core/sync -B build/sync -G Ninja && cmake --build build/sync --target crescent_hosted_replica
+CRESCENT_HOSTED_REPLICA=$PWD/build/sync/crescent_hosted_replica node --test packages/cloud/worker/phone-interop.test.mjs
+```
 
 ## What the owner needs to do (cannot be done from code)
 
