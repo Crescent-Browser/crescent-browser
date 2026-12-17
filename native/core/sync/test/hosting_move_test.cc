@@ -998,7 +998,6 @@ void HomeWithoutKit() {
     Must(core.SetDeviceKey(key.handle, key.public_key), "the key");
     const Json revoked = Must(core.RevokeDevice(kit_device), "the Kit is revoked");
     Must(net.service.hub->Call("appendMember", List({At(revoked, "record")}), Now()), "the service takes it");
-    c.crypto.Release(key.handle);
   }
   c.replica.reset();
   c.OpenReplica();
@@ -1209,7 +1208,6 @@ void FormerHubFollows() {
     accepting.previous = back.previous;
     service.receipt = AcceptHostingTransfer(service.crypto, offer, service.key, records, accepting);
     service.published.push_back(service.receipt);
-    c.crypto.Release(mine.handle);
   }
   c.crypto.Release(other.handle);
   c.replica.reset();
@@ -1548,8 +1546,7 @@ void FollowerOfTheService() {
       Check(Ok(answer) && True(answer, "moved") == moves, "through the C interface: " + CanonicalJson(answer));
       crescent_buffer_free(&out);
     }
-    crescent_core_close(core);
-    crypto.Release(key.handle);
+    crescent_core_close(core);  // and releases the key it was given
   }
 
   const Json home = Must(f.Follow(net.service.published), "it follows");

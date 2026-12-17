@@ -84,7 +84,8 @@ class DesktopReplica {
   // computer and no usable address was given; nothing changed. When `moved`, this object is finished: open a new one, configured for the new place.
   Json FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port);
   // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
-  // and this device's id; the handle is good only while the call lasts. NOT_READY unless this is a member of a hosted vault.
+  // and this device's id; the handle is good only while the call lasts and is not the caller's to release
+  // (a DeviceCore given it would release it). NOT_READY unless this is a member of a hosted vault.
   Json WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
   // The vault's files at the hosted service: {"ok":true,"blobs":[{hash,bytes}..]} (every one, sorted by hash), and one of them, checked against its hash.
   Json HostedFiles();
