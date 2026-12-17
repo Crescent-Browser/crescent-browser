@@ -39,6 +39,25 @@ network and storage 21 MiB, page processes about 234 MiB. The development build'
 - **Limits:** the machine was busy (3 of 6 runs invalid: memory pressure warning or swap growth), the two builds come from
   different source revisions, and settles were 20 s, not this plan's 300 s. Read the direction, not the decimals.
 
+**Stages 1a-1d, 2a and 2c against main, 2026-12-17:** development builds of main (3fe4a50d) and of the same commit with the
+four changes, a profile used once before, three runs each, alternating; medians. The Mac was at the memory pressure warning
+level in most readings, so read the direction, not the decimals.
+
+| State | main | With the changes |
+|---|---|---|
+| 10 pins and 6 Today tabs, pages loading | 1,214 MiB | 1,180 MiB |
+| The same, left alone | 1,142 MiB | 1,145 MiB |
+| The same, after critical memory pressure | 920 MiB (5 of 16 unloaded) | 386 MiB (15 of 16 unloaded) |
+| `benchmark_browser.py`: first window | 204 MiB | 208 MiB |
+| 10 tabs | 533 MiB | 543 MiB |
+| After discarding 5 of the 10 | 440 MiB | 450 MiB |
+| Then critical memory pressure | 439 MiB | 428 MiB |
+
+- **The gain is under pressure.** main never unloads a pin. While pages load, the content-blocking worker's process (35 MiB) is gone.
+- **The cost is about 5 MiB in the browser process,** probably for the content-blocking extension's larger store, and up to about
+  0.3 MiB in each page. The first version cost each page about 0.8 MiB more: every page read all the exceptions.
+- **Start-up did not change:** first paint 3.4 s on both.
+
 **Why this was picked up again:** a development build used as a daily browser was listed at 1.70 GB in macOS's "out of
 application memory" dialog, while a Chromium build was also running and swap was nearly full. That number cannot be split
 from these readings; stage 0 measures it properly.
