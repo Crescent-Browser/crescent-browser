@@ -244,6 +244,7 @@ inline CloudPlan CloudPlanFrom(std::string_view state, std::string_view error) {
 
 struct OfferFacts {
   bool signed_in = false;
+  bool several_accounts = false; // the Profiles of this browser are signed in to different accounts
   bool cloud_available = false;  // this build and account service offer Crescent Cloud
   bool hub_here = false;         // this Mac hosts the signed-in account's Hub
   bool cloud_computer = false;   // this Mac syncs the account's library through Crescent Cloud
@@ -265,8 +266,13 @@ inline std::string_view MoveButtonText(std::string_view direction) { return dire
 inline std::optional<Offer> OfferFor(const OfferFacts& facts) {
   if (!facts.signed_in || !facts.cloud_available || facts.move_kept || facts.hub_move) return std::nullopt;
   Offer offer;
+  if (!facts.hub_here && !facts.cloud_computer) return std::nullopt;
+  offer.direction = facts.hub_here ? "upload" : "home";
+  if (facts.several_accounts) {
+    offer.text = "To move your library, use the same account in every Profile that is signed in.";
+    return offer;
+  }
   if (facts.hub_here) {
-    offer.direction = "upload";
     if (!facts.hub_running) {
       offer.text = "To move to Crescent Cloud, your Hub needs to be running on this Mac.";
     } else if (facts.kit_unsaved) {
@@ -296,8 +302,6 @@ inline std::optional<Offer> OfferFor(const OfferFacts& facts) {
     }
     return offer;
   }
-  if (!facts.cloud_computer) return std::nullopt;
-  offer.direction = "home";
   offer.text = "You can make this Mac your Hub and keep your library here instead of on Crescent Cloud.";
   offer.move = true;
   return offer;
@@ -403,6 +407,8 @@ inline std::optional<OfferFacts> QaOfferFacts(std::string_view name) {
   if (name == "home") {
     facts.hub_here = false;
     facts.cloud_computer = true;
+  } else if (name == "accounts") {
+    facts.several_accounts = true;
   } else if (name == "hubdown") {
     facts.hub_running = false;
   } else if (name == "kitunsaved") {

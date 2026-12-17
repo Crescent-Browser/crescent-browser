@@ -4380,6 +4380,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* account = SyncAccount();
     if (!account || account->View().kind != cloud::AccountView::Kind::kSignedIn) return facts;
     facts.signed_in = true;
+    facts.several_accounts = !cloud::CloudAccount::SignedInProfilesShareOneAccount();
     facts.cloud_available = account->HostedAvailable();
     facts.hub_here = account->HostsHubHere();
     facts.cloud_computer = !facts.hub_here && account->UsesHostedSync() && account->ReplicaJoined();

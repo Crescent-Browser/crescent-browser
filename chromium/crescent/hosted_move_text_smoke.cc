@@ -139,7 +139,7 @@ void TextProgressAndSizes() {
 }
 
 void TextOffers() {
-  for (int bits = 0; bits < 256; ++bits) {
+  for (int bits = 0; bits < 512; ++bits) {
     for (const mt::CloudPlan plan : {mt::CloudPlan::kUnknown, mt::CloudPlan::kActive, mt::CloudPlan::kPending, mt::CloudPlan::kNone, mt::CloudPlan::kCheckFailed}) {
       mt::OfferFacts f;
       f.signed_in = bits & 1;
@@ -150,10 +150,11 @@ void TextOffers() {
       f.kit_unsaved = bits & 32;
       f.hub_move = bits & 64;
       f.move_kept = bits & 128;
+      f.several_accounts = bits & 256;
       f.plan = plan;
       const std::string where = "offer " + std::to_string(bits) + "/" + std::to_string(static_cast<int>(plan));
       const auto offer = mt::OfferFor(f);
-      const bool may = f.signed_in && f.cloud_available && !f.hub_move && !f.move_kept &&
+      const bool may = f.signed_in && !f.several_accounts && f.cloud_available && !f.hub_move && !f.move_kept &&
                        (f.hub_here ? f.hub_running && !f.kit_unsaved && plan == mt::CloudPlan::kActive : f.cloud_computer);
       Check((offer && offer->move) == may, where + ": offered exactly when it can start");
       if (!offer) continue;
@@ -163,7 +164,7 @@ void TextOffers() {
       if (offer->move) {
         mt::StartFacts start;
         start.upload = offer->direction == "upload";
-        start.one_account = f.signed_in;
+        start.one_account = f.signed_in && !f.several_accounts;
         start.hub_move = f.hub_move;
         start.move_kept = f.move_kept;
         start.hosts_hub = f.hub_here;
@@ -171,7 +172,7 @@ void TextOffers() {
         start.cloud_computer = f.cloud_computer;
         Check(mt::MayStart(start) == mt::Refusal::kNone, where + ": the start accepts it");
       }
-      Check(!offer->account_page || (f.hub_here && !offer->move), where + ": the account page only where a plan is missing");
+      Check(!offer->account_page || (f.hub_here && !f.several_accounts && !offer->move), where + ": the account page only where a plan is missing");
     }
   }
   Check(mt::CloudPlanFrom("active", "") == mt::CloudPlan::kActive && mt::CloudPlanFrom("pending", "") == mt::CloudPlan::kPending &&
@@ -256,7 +257,7 @@ void TextQaLines() {
   facts = mt::ParseQaShow("show off");
   Check(facts && facts->state == "idle", "show off");
   Check(!mt::ParseQaShow("show") && !mt::ParseQaShow("upload") && !mt::ParseQaShow(""), "other lines are not a show");
-  for (const char* name : {"upload", "home", "hubdown", "kitunsaved", "pending", "noplan", "checkfailed"}) {
+  for (const char* name : {"upload", "home", "accounts", "hubdown", "kitunsaved", "pending", "noplan", "checkfailed"}) {
     const auto offer_facts = mt::QaOfferFacts(name);
     Check(offer_facts && mt::OfferFor(*offer_facts).has_value(), std::string("offer ") + name);
   }
