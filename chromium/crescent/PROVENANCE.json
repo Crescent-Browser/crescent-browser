@@ -1278,6 +1278,24 @@
     "pinned_divider_policy.h": {
       "provenance": "crescent"
     },
+    "plan_end.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_engine.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end_engine.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_policy.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_smoke.cc": {
+      "provenance": "crescent"
+    },
     "preview_look_policy.h": {
       "provenance": "crescent"
     },

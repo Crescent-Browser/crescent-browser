@@ -919,7 +919,7 @@ portable_cpp("sync_core") {
   }
   sources += [
     "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
-    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
+    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hosting_disk.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
     "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
     "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
@@ -1015,6 +1015,20 @@ executable("hub_move_hosted_smoke") {
 executable("hosted_move_smoke") {
   testonly = true
   sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
+}
+# What this Mac does when a Crescent Cloud plan ends: the rules (plan_end_policy.h) and the service that keeps and acts on the account service's answer (plan_end_engine.h), with no
+# Chromium in them; the browser gives it its host (plan_end.h). The engine reads the answer with the core's JSON reader, which throws, hence portable_cpp.
+portable_cpp("plan_end_engine") {
+  kind = "source_set"
+  sources = [ "plan_end_engine.cc", "plan_end_engine.h", "plan_end_policy.h" ]
+  public_deps = [ ":sync_core" ]
+}
+# The same against a played account service, two computers that ask, a move that can fail and a crash after every write.
+portable_cpp("plan_end_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "plan_end_smoke.cc" ]
+  deps = [ ":plan_end_engine" ]
 }
 # What the screens say about that move, and which buttons they offer (hosted_move_text.h), pure.
 executable("hosted_move_text_smoke") {
@@ -1639,6 +1653,7 @@ group("sync_core_smokes") {
     ":hub_move_smoke",
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
+    ":plan_end_smoke",
     ":hosted_move_text_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
