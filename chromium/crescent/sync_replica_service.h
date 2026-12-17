@@ -134,6 +134,9 @@ class SyncReplicaService {
   // (GET /v2/bootstrap, fetched here), with the device key sealed as a Hub's own key is (sync_hub_keys.h). `moves_json` is the array of hub.move records the old Hub offered.
   // {"ok":true,"device","head","index"} or {"ok":false,"error"} (NOT_LEVEL, BAD_SNAPSHOT, BAD_HUB_MOVE, UNSENT_CHANGES, ...). Nothing in the answer is secret. On a refusal the caller deletes `staged`.
   std::string StageHub(const base::FilePath& staged, const std::string& moves_json);
+  // Whether anything this computer has of the vault shows it has been on Crescent Cloud, when it is never handed over between computers: the replica's own store, and the Hub stores
+  // (hub.sqlite) of `hub_folders`, which no Hub may be serving. {"ok":true,"hosted":bool} or {"ok":false,"error"}.
+  std::string HostedHistory(const std::vector<base::FilePath>& hub_folders) const;
 
   // ---- Moving the Hub to or from Crescent Cloud (hosted_move.h) ----
   // Opens the replica if it is not open (never making a new one: replica.sqlite must be there) and runs `use` with its parts, on this sequence, with `budget` for its network requests.

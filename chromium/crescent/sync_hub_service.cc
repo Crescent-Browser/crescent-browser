@@ -18,8 +18,11 @@
 #include "base/memory/raw_ptr.h"
 #include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/strings/stringprintf.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/hub_move_policy.h"
 #include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_network.h"
@@ -65,6 +68,43 @@ bool HoldsVaultState(const crescent_store* store) {
               },
               &found);
   return found;
+}
+
+// Whether the device store holds any of the rows of a vault, the ones the core looks at before it founds one.
+bool HoldsDeviceRows(const crescent_store* store) {
+  bool found = false;
+  for (const char* space : {"core.keys", "core.state", "core.chain", "core.ids", "core.pending", "core.pairings", "core.snapshot"}) {
+    store->scan(store->user, space, reinterpret_cast<const uint8_t*>(""), 0,
+                [](void* ctx, const uint8_t*, size_t, const uint8_t*, size_t) {
+                  *static_cast<bool*>(ctx) = true;
+                  return 1;  // one is enough
+                },
+                &found);
+  }
+  return found;
+}
+
+// A Hub folder that holds the traces of a move to or from Crescent Cloud and no vault would refuse every new Hub. It is set aside whole, never deleted, before one is founded. When anything
+// here cannot be read the folder is left where it is, and the start says what is wrong with it.
+void SetAsideHistoryOnlyHub(const base::FilePath& directory) {
+  const base::FilePath hub = directory.AppendASCII("hub.sqlite"), device = directory.AppendASCII("device.sqlite");
+  if (!base::PathExists(hub)) return;
+  {
+    SyncSqliteStore hub_file, device_file;
+    sync::providers::OpenSslCrypto crypto;
+    if (!hub_file.Open(hub) || !device_file.Open(device)) return;
+    const std::optional<base::DictValue> facts =
+        base::JSONReader::ReadDict(sync::CanonicalJson(sync::DesktopHub::HostedHistoryOf(crypto.table(), hub_file.table())), base::JSON_PARSE_RFC);
+    if (!facts || !facts->FindBool("ok").value_or(false)) return;
+    if (!hub_move::SetAsideBeforeFounding(facts->FindBool("hubVault").value_or(true), facts->FindBool("hosting").value_or(false), facts->FindBool("hosted").value_or(false),
+                                          HoldsDeviceRows(device_file.table()))) {
+      return;
+    }
+  }
+  base::Time::Exploded now;
+  base::Time::Now().UTCExplode(&now);
+  const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  base::Move(directory, directory.DirName().AppendASCII(hub_move::SetAsideHubFolder(stamp)));
 }
 
 }  // namespace
@@ -171,6 +211,7 @@ bool SyncHubService::OpenVault(bool existing_only) {
                         !base::PathExists(options_.directory.AppendASCII("hub.sqlite")))) {
     return Fail("STORE_UNAVAILABLE");
   }
+  if (!existing_only) SetAsideHistoryOnlyHub(options_.directory);
   state_ = std::make_unique<State>();
 
   if (!base::CreateDirectory(options_.directory)) {

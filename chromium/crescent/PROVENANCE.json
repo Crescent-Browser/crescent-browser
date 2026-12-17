@@ -679,6 +679,9 @@
     "hub_move_files.h": {
       "provenance": "crescent"
     },
+    "hub_move_hosted_smoke.cc": {
+      "provenance": "crescent"
+    },
     "hub_move_policy.h": {
       "provenance": "crescent"
     },

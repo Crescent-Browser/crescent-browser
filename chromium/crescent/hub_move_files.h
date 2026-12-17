@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "crescent/hub_move_policy.h"
@@ -21,6 +22,8 @@ inline constexpr char kRecordsDone[] = "records.done";  // written last after th
 bool WriteWhole(const base::FilePath& path, const std::string& text);
 // The client folder of an account's pairing (replica_slots.h).
 std::string ClientFolderOf(const std::string& account);
+// The folders under `user_data` that hold, or may hold, a Hub store this computer has had: `Crescent Sync/` and every retired Hub. Read for the vault's hosted history.
+std::vector<base::FilePath> HubStoreFolders(const base::FilePath& user_data);
 
 // The Hub Profiles of this computer's Hub as links of a joined computer, JSON [{"local","remote"}]: the Profile folders the Hub's host knew that still exist, minus the ones the person
 // deleted or kept out. nullopt when the lists cannot be read (or are damaged): no link is made on a guess.

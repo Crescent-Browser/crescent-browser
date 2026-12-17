@@ -21,6 +21,7 @@
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/process/launch.h"
@@ -513,6 +514,45 @@ void RefusalsRatherThanGuesses() {
   Check(no_dir.Start() == -1 && no_dir.last_error() == "BAD_CONFIG", "no directory is a refusal");
 }
 
+// A `Crescent Sync/` that holds nothing but the traces of a move to or from Crescent Cloud, and no vault, would refuse every new Hub: it is set aside whole and a new one is founded. A Hub
+// with a vault is left where it is, whatever traces it keeps.
+void HostedTracesDoNotBlockANewHub() {
+  g_scenario = "hosted traces with no vault";
+  base::ScopedTempDir temp;
+  Check(temp.CreateUniqueTempDir(), "temp dir");
+  const base::FilePath dir = temp.GetPath().AppendASCII("Crescent Sync");
+  Check(base::CreateDirectory(dir) && base::WriteFile(dir.AppendASCII("marker"), "kept"), "a folder");
+  const auto trace = [&dir] {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(dir.AppendASCII("hub.sqlite")), "open the Hub file");
+    const crescent_store* t = raw.table();
+    Check(t->begin(t->user) == 0 && t->put(t->user, "hub.hosting", reinterpret_cast<const uint8_t*>("history"), 7, reinterpret_cast<const uint8_t*>("true"), 4) == 0 && t->commit(t->user) == 0,
+          "it says the vault was on Crescent Cloud");
+  };
+  trace();
+  Encryptor keychain = os_crypt_async::GetTestEncryptorForTesting();
+  Prompts prompts;
+  const auto set_aside = [&temp] {
+    std::vector<base::FilePath> found;
+    base::FileEnumerator folders(temp.GetPath(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES, "Crescent Set Aside Hub *");
+    for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) found.push_back(folder);
+    return found;
+  };
+  {
+    auto service = MakeService(dir, keychain, &prompts);
+    Check(service->Start() > 0 && S(Parse(service->open_result()), "state") == "founded", "a new Hub is founded: " + service->last_error());
+  }
+  Check(set_aside().size() == 1 && base::PathExists(set_aside()[0].AppendASCII("marker")) && base::PathExists(set_aside()[0].AppendASCII("hub.sqlite")) &&
+            !base::PathExists(dir.AppendASCII("marker")),
+        "and the old folder is set aside whole, nothing of it deleted");
+  trace();
+  {
+    auto service = MakeService(dir, keychain, &prompts);
+    Check(service->Start() > 0 && S(Parse(service->open_result()), "state") == "opened", "a Hub with a vault is opened where it is: " + service->last_error());
+  }
+  Check(set_aside().size() == 1, "and is not set aside");
+}
+
 #if BUILDFLAG(IS_MAC)
 // Runs dns-sd for `seconds` and returns what it printed.
 std::string DnsSd(const std::vector<std::string>& arguments, int seconds) {
@@ -710,6 +750,7 @@ int main(int argc, char** argv) {
   PhoneSyncRestartRevoke();
   FrozenHubStaysFrozen();
   RefusalsRatherThanGuesses();
+  HostedTracesDoNotBlockANewHub();
   RoutesAndBonjour();
   CallsFromManyThreadsAndStop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

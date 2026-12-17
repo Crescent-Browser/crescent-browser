@@ -36,6 +36,13 @@ bool WriteWhole(const base::FilePath& path, const std::string& text) {
 
 std::string ClientFolderOf(const std::string& account) { return cloud::ReplicaSlotFolder(cloud::ReplicaSlotKey(account)); }
 
+std::vector<base::FilePath> HubStoreFolders(const base::FilePath& user_data) {
+  std::vector<base::FilePath> folders = {user_data.AppendASCII(kHubFolder)};
+  base::FileEnumerator retired(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES, RetiredHubFolder("*"));
+  for (base::FilePath folder = retired.Next(); !folder.empty(); folder = retired.Next()) folders.push_back(folder);
+  return folders;
+}
+
 // The Hub Profiles of this computer as links of a joined computer: the Profile folders the Hub's host knew (profiles.json) that still exist, minus the ones the person deleted.
 // A folder that is pending or a rejoin's pair (held_folders.h: the lists this Hub carries), or kept apart AND holding a held pair's id (GuardedKeptOnDisk: the Hub never collected it), is never a link,
 // whatever profiles.json or its own id says: it holds a Hub Profile's id and is not linked (mac_sync_policy.h: the invariant); the lists go back into the new client folder as lists (FinishStagedClient).

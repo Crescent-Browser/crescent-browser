@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/hub_move_policy.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
@@ -587,6 +588,38 @@ std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std
     if (const sync::Json* device = staged_result.Get("device")) answer.Set("device", *device);
     if (const sync::Json* head = staged_result.Get("head")) answer.Set("head", *head);
     if (const sync::Json* index = staged_result.Get("index")) answer.Set("index", *index);
+    return sync::CanonicalJson(answer);
+  } catch (...) {
+    return kInternal;
+  }
+}
+
+std::string SyncReplicaService::HostedHistory(const std::vector<base::FilePath>& hub_folders) const {
+  if (!state_ || *cancelled_) return kNotReady;
+  try {
+    const sync::Json own = sync::DesktopHub::HostedHistoryOf(state_->crypto.table(), state_->protected_store->table());
+    const sync::Json* ok = own.Get("ok");
+    if (!ok || !ok->is_bool() || !ok->as_bool()) return sync::CanonicalJson(own);
+    const std::string vault = Field(own, "vault");
+    const auto forbids = [&vault](const sync::Json& store) {
+      const sync::Json* hosted = store.Get("hosted");
+      return hub_move::StoreForbidsHandover(hosted && hosted->is_bool() && hosted->as_bool(), Field(store, "vault"), vault);
+    };
+    bool hosted = forbids(own);
+    for (const base::FilePath& folder : hub_folders) {
+      const base::FilePath database = folder.AppendASCII("hub.sqlite");
+      if (hosted || !base::PathExists(database)) continue;
+      SyncSqliteStore file;
+      sync::providers::OpenSslCrypto crypto;
+      if (!file.Open(database)) return kStoreUnavailable;
+      const sync::Json other = sync::DesktopHub::HostedHistoryOf(crypto.table(), file.table());
+      const sync::Json* read = other.Get("ok");
+      if (!read || !read->is_bool() || !read->as_bool()) return sync::CanonicalJson(other);
+      hosted = forbids(other);
+    }
+    sync::Json answer = sync::Json::MakeObject();
+    answer.Set("ok", true);
+    answer.Set("hosted", hosted);
     return sync::CanonicalJson(answer);
   } catch (...) {
     return kInternal;

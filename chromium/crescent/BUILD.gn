@@ -991,6 +991,11 @@ executable("hub_move_smoke") {
   sources = [ "hub_move_smoke.cc", "hub_move_policy.h", "mac_sync_policy.h", "held_folders.h", "hub_link_policy.h", "profile_node_name.h" ]
   deps = [ ":sync_core", "//base" ]  # (hub_link_policy.h reads the record: crescent::sync::Published)
 }
+# The handover and a vault that has been on Crescent Cloud (hub_move_policy.h), pure.
+executable("hub_move_hosted_smoke") {
+  testonly = true
+  sources = [ "hub_move_hosted_smoke.cc", "hub_move_policy.h" ]
+}
 # The move of the whole Hub to Crescent Cloud and back, the Mac's rules: what stands still, who the driver is made for, and the demote and the swap with a crash after every step
 # (hosted_move_policy.h), pure.
 executable("hosted_move_smoke") {
@@ -1305,7 +1310,7 @@ portable_cpp("sync_blob_store") {
   public_deps = [ ":sync_core", "//base" ]
 }
 source_set("sync_hub_service") {
-  sources = [ "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
+  sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
   deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
 }
@@ -1315,6 +1320,7 @@ if (is_mac) {
     sources = [
       "hosted_watch_socket.h",
       "hosted_watch_socket.mm",
+      "hub_move_policy.h",
       "sync_hub_keys.h",
       "sync_replica_service.cc",
       "sync_replica_service.h",
@@ -1603,6 +1609,7 @@ group("sync_core_smokes") {
     ":sync_hosting_smoke",
     ":sync_hosting_move_smoke",
     ":hub_move_smoke",
+    ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
