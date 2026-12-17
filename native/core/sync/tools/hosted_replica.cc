@@ -286,6 +286,8 @@ int main() {
         const Json made = core.RevokeDevice(Field(command, "device"));
         const Json* record = made.Get("record");
         result = record ? signed_call("POST", "/v2/members", CanonicalJson(*record)) : made;
+      } else if (action == "chain") {
+        result = replica.ChainAt(Ask, true);
       } else if (action == "follow") {
         result = replica.FollowHosting(*command.Get("receipts"), *command.Get("membership"), "production", Field(command, "host"), command.Get("port")->as_int());
       } else if (action == "watch") {

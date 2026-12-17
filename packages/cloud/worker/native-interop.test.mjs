@@ -336,6 +336,9 @@ const skip = binary ? false : 'CRESCENT_HOSTED_REPLICA is not set';
 test('a vault made at Crescent Cloud comes home, and the other computer follows it', { skip }, async t => {
   const c = await computers(t);
   const { membership } = await c.born();
+  // What a follower that is behind asks the place the vault is at: its chain, in a signed request.
+  const chain = c.ok(await c.run({ client: 'second', do: 'chain' }), 'chain');
+  assert.deepEqual(chain.membership, membership);
   c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
   const { answer } = await c.steps('founder');
   assert.equal(answer.state, 'done', JSON.stringify(answer));
