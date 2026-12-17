@@ -118,6 +118,7 @@
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 #include "crescent/keyboard_parity.h"
@@ -140,6 +141,11 @@
 #include "ui/views/event_monitor.h"
 
 namespace crescent {
+struct TabLayoutBatch::Impl {
+  TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch batch;
+};
+TabLayoutBatch::TabLayoutBatch() : impl_(std::make_unique<Impl>()) {}
+TabLayoutBatch::~TabLayoutBatch() = default;
 namespace internal {
 // Whether AppKit is tracking a native menu or a window resize (floating_sidebar_mac.mm; floating_sidebar.cc
 // answers false elsewhere). Chromium's own menus, a pin row's among them, are seen this way.
@@ -1961,6 +1967,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   }
   // The rows of single pins bring themselves up to date: the one in front, the selected ones, titles, loaded or not.
   void RefreshRows() {
+    TabLayoutBatch batch;
     for (const auto& [handle, row] : rows_.rows()) row->UpdateState();
   }
   // Whether `folder`, or one above it, is shut (what a shut folder keeps in view follows the pages in front), or sorted by a rule when
@@ -2155,6 +2162,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   void Rebuild() {
   TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");
     queued_ = false;
+    // The tab strip's layouts calculate their target once, at the end, not for each view put in or changed (TabLayoutBatch).
+    TabLayoutBatch batch;
     // The rows are sized with this window's own metrics, also while another Profile's window is in front.
     ScopedSidebarMetrics own_metrics(applied_metrics_);
     // The menu runner is owned by a row. Keep that row alive until the menu
@@ -2212,9 +2221,12 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     // Whether anything the list is made of changed: the views above this panel lay out again only then.
     bool changed = false;
     if (const auto top = children.find(""); top != children.end()) {
+      // The folders of the Space that was shown go first, so that a new folder is put in where it belongs (a Space switch used to put
+      // each one in at the front and then move every one of them into place).
+      for (const auto* record : top->second) live.insert(*record->FindString("id"));
+      changed |= RemoveBlocks(live);
       for (const auto* record : top->second) {
         const auto& id = *record->FindString("id");
-        live.insert(id);
         block_order_.push_back(id);
         auto& block = blocks_[id];
         block.placement = ReadOutlinePlacement(*record);
@@ -2225,7 +2237,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
           // The same side margins the panel gives its title row.
           fresh->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
               gfx::Insets::VH(0, 8)));
-          view = parent()->AddChildViewAt(std::move(fresh), *parent()->GetIndexOf(this) + 1);
+          // The folders before this one are already right after the panel, in order.
+          view = parent()->AddChildViewAt(std::move(fresh), *parent()->GetIndexOf(this) + block_order_.size());
           block.view.SetView(view);
           block_observations_.AddObservation(view);
           block.built = false;
@@ -2257,7 +2270,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         block.key = std::move(key);
       }
     }
-    changed |= RemoveBlocks(live);
+    changed |= RemoveBlocks(live);  // (those of the Space shown before are gone already when it has folders)
     // Keyboard and accessibility order: the folders right after the panel.
     size_t index = *parent()->GetIndexOf(this) + 1;
     for (const auto& id : block_order_)
@@ -2696,7 +2709,10 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         return nullptr;
       const bool collapsed = IsSidebarFolderCollapsed(folder);
       // No box around an open folder: Arc draws its rows as the Space's other rows (owner, 2026-12-08).
-      auto* group = parent->AddChildView(std::make_unique<SidebarFolderGroup>(/*show_backdrop=*/false));
+      // Built apart from the window and put in when it is whole: every view added to a tree that is in a window tells each view above it (the strip, the browser
+      // view, ...); a tree that is not in one tells only its own.
+      auto owned_group = std::make_unique<SidebarFolderGroup>(/*show_backdrop=*/false);
+      auto* group = owned_group.get();
       if (depth) group->SetProperty(views::kMarginsKey, FolderChildRowInsets(depth));
       group->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
           gfx::Insets(), SidebarRowGap()));
@@ -2766,14 +2782,14 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       const std::set<int32_t>* filter = only;
       if (!only && collapsed) {
         const auto kept = kept_tabs.find(id);
-        if (kept == kept_tabs.end() || kept->second.empty()) return group;
+        if (kept == kept_tabs.end() || kept->second.empty()) return parent->AddChildView(std::move(owned_group));
         filter = &kept->second;
         const size_t shown = kept->second.size();
         title->GetViewAccessibility().SetName(u"Expand folder: " + name + u", " +
             base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown"));
       }
       AppendList(group, browser, children, pins, kept_tabs, id, depth + 1, filter);
-      return group;
+      return parent->AddChildView(std::move(owned_group));
     }
   }
   // A folder's own pins and the folders inside it, in outline order (a folder

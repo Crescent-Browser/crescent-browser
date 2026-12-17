@@ -239,7 +239,7 @@ Split in two, each landing on its own: **2a** (done first) is the pure model, th
 4. Drop zones, focus restore, selection and accessibility (`AXVirtualView`) move to the model, and `sidebar_visible_band.h` is retired.
 5. The Spaces page cards use `SidebarRowList` (card style) bound to the windows' models.
 
-**2b is split again.** **2b-1** (done: section 10) is the Spaces page's side: per-card input stamps (a card whose folders, registry, window and tabs are as they were is not built again) and virtual accessibility children for the list. **2b-2** is the sidebar's own pins and folders on `SidebarRowList` (replacing `FolderPinButton` rows inside folders, the drag zones that walk views, and the keyboard and selection code), and is where the sidebar targets of PR 2 are met; see section 10 for what the trace says it has to remove.
+**2b is split again.** **2b-1** (done: section 10) is the Spaces page's side: per-card input stamps (a card whose folders, registry, window and tabs are as they were is not built again) and virtual accessibility children for the list. **2b-2** is the sidebar's own pins and folders on `SidebarRowList` (replacing `FolderPinButton` rows inside folders, the drag zones that walk views, and the keyboard and selection code), and is where the sidebar targets of PR 2 are met; see section 10 for what the trace says it has to remove. **2b-2 is split once more:** **2b-2a** (section 11) removes what made building and showing folder rows cost a millisecond a view (the tab strip's animating layout recalculated every tab view's place for each view that changed), with no new row layer; **2b-2b** (not done) is the painted, recycled rows in the sidebar's folders themselves.
 
 ### PR 3: Today and Favorites in the row layer; no views for unseen tabs
 1. Today rows and the Favorites grid become row kinds of `SidebarRowList`.
@@ -371,3 +371,34 @@ Accessibility: each list exposes one virtual child per row that shows (`SidebarR
 A narrow card (below 212 pt, `SpaceCardChipCompact`) shows its Profile chip as the emoji (or first letter) alone, so the Space's name keeps its room; the full name stays the chip's tooltip and accessible name.
 
 What the trace says about 2b-2 (sidebar): `FolderPinButton`'s constructor body is not where building a folder goes (0.07 ms a row, 26 ms of the 3.2 s of `AppendFolder` in a run of ten Space switches); the base `LabelButton`, the section's layout managers and the window's layout passes are. A painted row built only when it shows removes the first; the window layout (20–30 ms of `VerticalTabStripRegionView` per interaction at 600 tabs) is PR 3's. So 2b-2 is expected to meet the folder-toggle, Space-switch and far-rename targets, and not the loaded-pin click's (the layout is most of its 50 ms).
+
+## 11. PR 2b-2a results (build 599f0243 against 0cc27788)
+
+2b-2 is split once more. **2b-2a** (this section) is what the trace of 2b-1 said to look for: why a folder's rows cost about a millisecond each, and a Space switch about 400 ms. It adds no row layer. **2b-2b** (not done) is the painted, recycled rows in the sidebar's own folders, with the drag zones, keyboard and selection moved onto them; the numbers below are what is left for it.
+
+Same harness and mini, *large*; the two builds were run alternately (before, after, before, after, ...) three times each on a mini with a load of 8 to 9 (other jobs share it); medians of the runs' medians, ms. "Main thread" is *main thread busy until*.
+
+| | before | after | PR 2 target |
+|---|---|---|---|
+| Space switch: main thread | 408 | **66** | ≤ 120 — met |
+| Loaded pin click: main thread | 67 | **46** | ≤ 50 — met |
+| Unloaded pin click: frame with highlight | 104 | **71** | ≤ 90 — met |
+| Folder open or shut: main thread | 72 | **29** | ≤ 10 — **missed**: the folder is built in 3 ms; a window layout of 12 ms is left, with the rebuild's 10 ms |
+| Loaded Today click: main thread | 52 | **43** | ≤ 35 — **missed**: one window layout (15–20 ms) is all that is left (PR 3) |
+| Background rename, a folder far off-screen | 60 | **24** | |
+| Background rename, another Space's folder | 13 | 20 | ≤ 3 — **missed**, unchanged within the noise (13, 27, 12 before; 27, 19, 16, 20 after) |
+| Spaces page: background rename | 25 | **20** | ≤ 5 — **missed** |
+| Spaces page: open | 286 | 220 | one sample a run (174–384 before, 162–475 after): **no change claimed** |
+| Hover: first frame | 33 | 35 | floor |
+
+**What the trace and a `sample` of the running app showed** (`LabelButton::OnThemeChanged` was 1.4 ms for every row and folder title put in, and it had nothing to do with the button): every `InvalidateLayout` that reaches Chromium's `TabCollectionAnimatingLayoutManager` makes it recalculate its target layout *at once*, and that is a pass over all the container's children: at 600 tabs, 0.7 to 1.4 ms (`PinnedTabContainerViewVerticalLayout::CalculateProposedLayout`, and in it `TabViewVerticalLayout::IsChildVisible` for each of the 600 tab views, hidden or not). A row put in invalidates twice (its image, its border), a tab view shown or hidden twice (`SetVisible` and the explicit `InvalidateLayout`): a Space switch did that 130 times in the rebuild and 90 times in the pass over the tab views.
+
+What changed:
+- `TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch` (patch 0006, a few lines in the manager): while one is open, an invalidation that reaches a top-level manager only remembers it, and the last batch to close recalculates each remembered manager once. `crescent::TabLayoutBatch` (`workspace_commands.h`) wraps it for the sidebar; the folder panel's `Rebuild` and `RefreshRows`, and the Space switch's pass over the tab views (`FilterSpaceNode`), are one batch each. Nothing else reads the target while a batch is open: the batches are synchronous, and a layout pass inside one recalculates by itself if the available size changed.
+- The pinned container's layout no longer asks a row of another Space for its preferred size before it finds it hidden (450 of 600 tab views at each layout).
+- Hiding a tab view no longer invalidates it again (hiding already invalidates its parents); showing one still does.
+- A folder is built apart from the window and put in whole (every view added to a tree that is in a window tells each view above it); a Space switch removes the old Space's folders first and puts each new one where it belongs, so the order pass has nothing to move.
+
+Where a Space switch goes now (trace, one sample): the pass over the tab views 5 ms (was 58–73), the rebuild 16 ms (was 129; the 14 folders 1 ms each), two window layouts 12 + 15 ms, `ActivateTab` 22 ms of which 12 ms is Chromium's own forced layout. What is left in a click or a folder toggle is the window layout, which is PR 3's (nothing to ask a tab view for).
+
+Not measured or not changed: the Spaces page open (one sample a run), press-highlight and deferred heavy work (2b-2b), VoiceOver, drag and drop and right-to-left (nothing in this slice touches them; the rows and drop zones are the same views), the Today-heavy mix (it did not start in the earlier runs either).
