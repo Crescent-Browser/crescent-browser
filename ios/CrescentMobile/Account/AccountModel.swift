@@ -8,7 +8,8 @@ import Observation
 /// The person taps Continue; the approval page opens in a Safari sheet, where they sign in or create an account (Apple, Google, Microsoft or a
 /// password) and allow this phone. Once signed in, `AccountLink` links the phone to the computer signed in to the same account.
 ///
-/// Nothing runs unless the person acts (signs in, opens the Account screen) or the phone is linking; there is no telemetry.
+/// Signed out, nothing runs unless the person signs in. Signed in, the app also reads the account when it comes to the front, for the plan and where the
+/// library is; there is no telemetry.
 @MainActor
 @Observable
 final class AccountModel {

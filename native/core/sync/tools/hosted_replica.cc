@@ -1,10 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Computers driven over stdin and stdout, for the interop tests against the real sync Worker (packages/cloud/worker/native-interop.test.mjs): hosted desktop replicas, a
-// computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON value per line. A command is {"client","do",...}. While one runs,
-// each request a computer makes to the service is written as {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts
-// service can do is written as {"accounts":{..}}, {"lookup":true} and {"handover":after} (a page of receipts), each answered {status,body}. The command ends with {"result":...}. State
-// lives in memory; the files a test makes are text. {"do":"advance","ms":n} moves the one clock of all of them on (the test moves the service's by as much). A client may be
-// a phone instead (the "phone..." commands): a plain core, which sends what a joined Mac may not, such as a saved page set or taken off.
+// Computers driven over stdin and stdout, for the interop tests against the real sync Worker (packages/cloud/worker/native-interop.test.mjs and
+// phone-interop.test.mjs): hosted desktop replicas, a computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON
+// value per line. A command is {"client","do",...}. While one runs, each request a computer makes to the service is written as
+// {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts service can do is written as {"accounts":{..}},
+// {"lookup":true} and {"handover":after} (a page of receipts), each answered {status,body}. The command ends with {"result":...}. State lives in memory; the files
+// a test makes are text. {"do":"advance","ms":n} moves the one clock of all of them on (the test moves the service's by as much). A client may be a phone instead
+// (the "phone..." commands): a plain core, which sends what a joined Mac may not, such as a saved page set or taken off.
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -264,6 +265,24 @@ int main() {
       }
       result.Set("ok", true);
       result.Set("files", std::move(list));
+    } else if (action == "wire") {
+      // One request as it reaches this computer's listener, from a device that is not one of these clients (the phone, in phone-interop.test.mjs).
+      result.Set("status", Json(0));
+      if (c->hub) {
+        HttpRequest request;
+        request.method = Field(command, "method");
+        request.target = Field(command, "target");
+        request.body = Field(command, "body");
+        request.peer = "127.0.0.1";
+        if (const Json* headers = command.Get("headers"))
+          for (const auto& [key, value] : headers->members()) request.headers[key] = value.as_string();
+        const HttpResponse answer = c->hub->Handle(request, false);
+        Json headers = Json::MakeObject();
+        for (const auto& [key, value] : Lower(answer.headers)) headers.Set(key, value);
+        result.Set("status", answer.status);
+        result.Set("headers", std::move(headers));
+        result.Set("body", answer.body);
+      }
     } else if (action == "move") {
       const std::string what = Field(command, "action");
       if (!c->mover) {

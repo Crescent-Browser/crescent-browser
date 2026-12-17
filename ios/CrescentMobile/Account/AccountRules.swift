@@ -18,6 +18,8 @@ enum AccountRules {
     /// Where the account's library is, and joining it when it is on Crescent Cloud.
     static let hostedPath = "/api/hosted-hub"
     static let enrollmentPath = "/api/hosted-hub/enroll"
+    /// The signed receipts of the library's moves, for a phone that follows it.
+    static let handoverPath = "/api/hosted-hub/handover"
     /// A ready enrollment carries the vault's whole membership chain, so it may be as long as any other answer of SPEC 10.
     static let maxEnrollmentBytes = 1 << 20
 
@@ -34,6 +36,11 @@ enum AccountRules {
     static func isEnrollmentID(_ id: String) -> Bool {
         guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else { return false }
         return uuid.uuid.6 >> 4 == 4 && uuid.uuid.8 >> 6 == 2
+    }
+
+    /// A link request's id: it goes into a URL path.
+    static func isLinkID(_ id: String) -> Bool {
+        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") } && (16...64).contains(id.count)
     }
 
     /// The account's id at the service: printable ASCII, as the service writes it.
@@ -174,7 +181,8 @@ enum AccountRules {
         if value is NSNull { return .signedOut }
         guard let dict = value as? [String: Any], dict["session"] is [String: Any], let user = dict["user"] as? [String: Any],
               let email = user["email"] as? String, !email.isEmpty else { return .unknown }
-        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"]), id: userID(user["id"])))
+        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"]), id: userID(user["id"]),
+                                     planEnd: PlanEnd(user["planEnd"])))
     }
 }
 
@@ -185,6 +193,8 @@ struct AccountInfo: Codable, Equatable, Sendable {
     var plan: AccountPlan = .free
     /// The account at the service (`nil` in a session an earlier version saved, until the next check). The email is for showing: it can change.
     var id: String? = nil
+    /// Where the end of a Crescent Cloud plan stands, as the service last said: kept with the session, so that a launch without network knows.
+    var planEnd: PlanEnd? = nil
 }
 
 /// Whose vault on Crescent Cloud this is: the account at the service, and which service. Saved with the vault, so it never opens for another.
