@@ -16,9 +16,11 @@ While the accounts service says the browser is blocked and this Mac syncs the Cl
 
 **Checked:** `plan_end_text_smoke` (every case and code; a button only where its call can be accepted; “try again” only with the button) and `plan_end_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
 
-**Seen in a running build (2026-12-18):** every case below, the panel over a window with a page and Settings open, menu commands and Settings… while covered, and the window as it was after the panel went.
+**Seen in a running build (2026-12-18):** every case above, the panel over a window with a page and Settings open, menu commands, Settings… and typing while covered, and the window as it was after the panel went. The page behind the panel is taken out of the accessibility tree.
 
-**Not checked:** VoiceOver, full screen, a window made while covered, and a real plan that ends.
+**A plan that ended, with two test copies on one computer and a local copy of the services (2026-12-18):** with an end date set, both showed it in Settings. Once the plan had ended, both were covered; Make This Mac My Hub on one moved the library home in a few seconds and its panel went, and the other was free about twenty seconds later, following the new Hub.
+
+**Not checked:** VoiceOver itself, full screen, a window made while covered, and a plan that ends in Stripe.
 
 ## Following a library another computer moved (2026-12-18, branch `desktop/follow-moved-library`)
 
