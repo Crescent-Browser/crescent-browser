@@ -317,9 +317,6 @@ struct Phone {
   std::unique_ptr<HubClient> client;
   KeyPair key;
   explicit Phone(Cloud& c) : cloud(c) {}
-  ~Phone() {
-    if (core) cloud.crypto.Release(key.handle);
-  }
   void Join(Mac& founder, const Json& grant) {
     core = std::make_unique<DeviceCore>(cloud.provider.table(), disk.table());
     key = cloud.crypto.Generate();
