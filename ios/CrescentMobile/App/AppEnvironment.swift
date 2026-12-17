@@ -822,6 +822,9 @@ final class AppEnvironment {
         }
     }
 
+    /// This phone's sync is with Crescent Cloud: it holds a library there, or is asking to join one. The screens then do not speak of a computer's Hub.
+    var syncsThroughCrescentCloud: Bool { sync.isHosted || cloudJoin.status != .idle }
+
     /// Try Again, from the sync status.
     func lookAgain() {
         cloudJoin.tryAgain()

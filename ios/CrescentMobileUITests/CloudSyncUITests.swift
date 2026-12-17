@@ -71,6 +71,11 @@ final class CloudSyncUITests: XCTestCase {
             open("row-sync")
             XCTAssertTrue(element(shown).waitForExistence(timeout: 30), "\(scenario) shows \(shown)")
             XCTAssertFalse(element("disconnect").exists, "\(scenario): a phone on Crescent Cloud leaves by signing out")
+            let footer = element("syncFooter")
+            XCTAssertTrue(footer.exists, scenario)
+            XCTAssertFalse(footer.label.contains("computer"), "\(scenario): \(footer.label)")
+            // only a phone that will send what waits says that it is sent later
+            XCTAssertEqual(footer.label.contains("is sent when"), scenario == "cloud-synced" || scenario == "cloud-offline", "\(scenario): \(footer.label)")
             bothAppearances(scenario)
         }
     }
@@ -99,6 +104,41 @@ final class CloudSyncUITests: XCTestCase {
         XCTAssertTrue(code.exists)
         XCTAssertLessThanOrEqual(code.frame.maxX, app.frame.maxX)
         shot("cloud-waiting-large-text")
+    }
+
+    func testAPhoneThatOnlyAsksToJoinSpeaksOfCrescentCloudToo() {
+        launch("cloud-waiting")
+        openSettings()
+        let row = element("row-sync")
+        for _ in 0..<4 where !row.exists || !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(row.label.contains("Computer"), row.label)
+        shot("cloud-settings-row-waiting-light")
+    }
+
+    func testDeletingTheAccountSaysWhatHappensToTheLibraryOnCrescentCloud() {
+        for scenario in ["cloud-waiting", "cloud-held"] {
+            launch(scenario)
+            open("row-account")
+            let delete = element("accountDelete")
+            for _ in 0..<4 where !delete.exists || !delete.isHittable { app.swipeUp() }
+            XCTAssertTrue(delete.waitForExistence(timeout: 5), scenario)
+            delete.tap()
+            let message = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "library on Crescent Cloud")).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5), scenario)
+        }
+    }
+
+    func testOnboardingShowsTheCodeInLightAndDark() {
+        app.terminate()
+        app.launchArguments = ["-uitest-reset", "-uitest-onboarding", "-uitest-sync-scenario", "cloud-waiting"]
+        app.launch()
+        let next = element("onboardingNext")
+        XCTAssertTrue(next.waitForExistence(timeout: 30))
+        for _ in 0..<8 where !element("onboardingEmail").exists && next.exists { next.tap() }
+        XCTAssertTrue(element("cloudWaiting").waitForExistence(timeout: 30))
+        XCTAssertTrue(element("cloudCode").exists)
+        bothAppearances("cloud-onboarding")
     }
 
     func testTheSettingsAndAccountScreensOfAPhoneOnCrescentCloud() {

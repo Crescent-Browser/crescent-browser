@@ -82,7 +82,7 @@ struct AccountView: View {
                 }
                 Section {
                     SyncStatusView(environment: environment).padding(.vertical, 4)
-                } header: { Text(environment.sync.isHosted || environment.cloudJoin.status != .idle ? "Sync" : "Your computer") }
+                } header: { Text(environment.syncsThroughCrescentCloud ? "Sync" : "Your computer") }
                 if account.deletion != .working {
                     Section {
                         Button("Sign Out") { Task { await account.signOut() } }
@@ -110,7 +110,8 @@ struct AccountView: View {
             Button("Delete Account", role: .destructive) { Task { await account.deleteAccount() } }
                 .accessibilityIdentifier("accountDeleteConfirm")
         } message: {
-            Text(environment.sync.isHosted
+            // (a pairing held for a library on Crescent Cloud is this account's library too)
+            Text(environment.syncsThroughCrescentCloud || (environment.sync.isHeld && environment.sync.hold?.onCloud == true)
                  ? "This deletes your account, including its library on Crescent Cloud, and signs it out on every device. It can’t be undone. Your tabs on this iPhone stay."
                  : "This deletes your account and signs it out on every device, including your computer. It can’t be undone. Your tabs, and sync between your phone and computer, stay.")
         }

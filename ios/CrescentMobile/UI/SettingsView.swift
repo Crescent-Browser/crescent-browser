@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }
                     behaviour
                     SettingsGroup {
-                        SettingsNavigationRow(environment.sync.isHosted ? "Sync" : "Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
+                        SettingsNavigationRow(environment.syncsThroughCrescentCloud ? "Sync" : "Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
                         SettingsDivider()
                         ExtensionsRow(environment: environment)
                     }
@@ -420,12 +420,24 @@ struct SyncView: View {
     /// What is in the Device name field (not trimmed while it is typed: a space between two words must stay); the stored name is the trimmed one.
     @State private var deviceNameDraft = ""
 
+    /// Under the status. That changes are sent later is only said of a phone that will send them.
+    private var statusFooter: String {
+        let engine = environment.sync
+        let keepsWorking = "Your iPhone keeps working either way."
+        if engine.isHosted, engine.state == .paired, !engine.isSuspended, engine.moved == nil, engine.cloudProblem == nil || engine.cloudProblem == .offline {
+            return "What you change while offline waits here and is sent when Crescent Cloud can be reached. " + keepsWorking
+        }
+        if environment.syncsThroughCrescentCloud || engine.isHeld { return keepsWorking }
+        return "Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
+            + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver)
+    }
+
     var body: some View {
         let engine = environment.sync
         let defaultDeviceName = DeviceName.currentDefault()
         let _ = environment.store.revision          // the count of Share pins still waiting is part of the tab model: redraw when it changes
         // (the name goes to the computer a phone pairs with; a library on Crescent Cloud is joined by a code, and takes none)
-        let onCloud = engine.isHosted || environment.cloudJoin.status != .idle
+        let onCloud = environment.syncsThroughCrescentCloud
         Form {
             if !onCloud {
             Section {
@@ -468,10 +480,7 @@ struct SyncView: View {
                     .accessibilityIdentifier("syncNow")
                 }
             } footer: {
-                Text(engine.isHosted
-                     ? "What you change while offline waits here and is sent when Crescent Cloud can be reached. Your iPhone keeps working either way."
-                     : "Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
-                        + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver))
+                Text(statusFooter).accessibilityIdentifier("syncFooter")
             }
             if engine.state == .paired {
                 Section {

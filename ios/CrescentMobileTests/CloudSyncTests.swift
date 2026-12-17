@@ -517,6 +517,8 @@ final class CloudSyncEngineTests: XCTestCase {
             XCTAssertFalse(everything.contains("phone-token"), request.path)
         }
         XCTAssertEqual(fixture.service.rejected, 0)
+        let backup = try await sync.makeBackup()          // (the backup file of a library on Crescent Cloud, as of one on a computer)
+        XCTAssertFalse(backup.isEmpty)
     }
 
     func testARelaunchKeepsTheVaultAndWhoseItIs() async throws {
