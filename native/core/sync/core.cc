@@ -216,6 +216,7 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
     }
     if (receipt) store_.PutJson(receipt->space, receipt->key, receipt->value);
     if (rows) for (const CaptureReceipt& row : *rows) store_.PutJson(row.space, row.key, row.value);
+    if (record_) record_->Save(store_, JournalName(), replica_->cursor());
     store_.Commit();
   } catch (...) {
     store_.Rollback();
@@ -235,6 +236,10 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
     joiners_dirty_ = false;
   }
   mutated_ = false;
+}
+
+std::string DeviceCore::JournalName() const {
+  return vault_ + " " + Base64(hub_public_) + " " + std::to_string(hosting_index_) + " " + std::to_string(hub_move_index_);
 }
 
 // ---- key, status ----
@@ -559,7 +564,14 @@ Json DeviceCore::ApplyJournal(const Json& input) {
         throw;
       }
     };
-    replica_->Remote(*entries, open, on_member);
+    Replica::ChangeFn on_change;
+    if (record_) on_change = [&](int64_t seq, const State& state, const ApplyObserver::Change& change) {
+      if (change.removed) return;
+      const auto node = state.nodes.find(change.id);
+      if (node != state.nodes.end()) record_->Changed(node->second, seq);
+    };
+    replica_->Remote(*entries, open, on_member, on_change);
+    if (record_) record_->Applied(cursor_before, replica_->cursor());
     // pending entries the journal has confirmed are gone from the replica: drop ours too
     std::set<std::string> still;
     for (const auto& p : replica_->pending()) still.insert(StrOf(p.command, "id"));

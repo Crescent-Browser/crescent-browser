@@ -3,7 +3,8 @@
 // computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON value per line. A command is {"client","do",...}. While one runs,
 // each request a computer makes to the service is written as {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts
 // service can do is written as {"accounts":{..}}, {"lookup":true} and {"handover":after} (a page of receipts), each answered {status,body}. The command ends with {"result":...}. State
-// lives in memory; the files a test makes are text.
+// lives in memory; the files a test makes are text. {"do":"advance","ms":n} moves the one clock of all of them on (the test moves the service's by as much). A client may be
+// a phone instead (the "phone..." commands): a plain core, which sends what a joined Mac may not, such as a saved page set or taken off.
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "native/core/sync/core.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
+#include "native/core/sync/hub_client.h"
 #include "native/core/sync/hosting_move.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/store.h"
@@ -66,14 +68,17 @@ HttpResponse Ask(const HttpRequest& request) {
   return response;
 }
 
+int64_t skew = 0;  // how far the test has moved the clock on
+
 int64_t Now() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  return skew + std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 struct Client {
   MemoryStore disk;  // the replica's
   MemoryStore device, journal, record, home_device, home_journal;
   MemoryBlobStore files, home_files;
+  MemoryBlobStore held;  // the sealed files a hosted replica keeps (DesktopReplica::Config::files)
   Bytes scalar, kept;
   Json prompt;  // the pairing request the Hub shows
   bool fresh = false;
@@ -82,6 +87,8 @@ struct Client {
   std::optional<HostedWatchRequest> watch;
   std::unique_ptr<HostingMoveHost> host;
   std::unique_ptr<HostingMove> mover;
+  std::unique_ptr<DeviceCore> phone;  // a phone instead of a computer
+  std::unique_ptr<HubClient> phone_link;
 };
 
 struct Host : HostingMoveHost {
@@ -156,7 +163,7 @@ int main() {
     Client* c = client.get();
     const auto open = [&] {
       c->replica = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider.table(), .store = c->disk.table(),
-          .transport = {}, .now = Now, .hosted_transport = Ask, .hosted_realm = "production"});
+          .transport = {}, .now = Now, .hosted_transport = Ask, .hosted_realm = "production", .files = &c->held});
       return c->replica->Open();
     };
     // A replica joined to another client's Hub.
@@ -213,7 +220,10 @@ int main() {
       return hash;
     };
     Json result = Json::MakeObject();
-    if (action == "hub") {
+    if (action == "advance") {
+      skew += command.Get("ms")->as_int();
+      result.Set("ok", true);
+    } else if (action == "hub") {
       if (!c->hub) {
         c->scalar = Bytes(32, 0x51);
         open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
@@ -275,6 +285,38 @@ int main() {
                : what == "kitSaved" ? c->mover->KitSaved()
                : what == "clear" ? c->mover->Clear()
                                  : c->mover->Status();
+    } else if (action == "phone") {
+      // A new phone: its identity, for a member to approve.
+      c->phone = std::make_unique<DeviceCore>(provider.table(), c->disk.table());
+      const KeyPair key = crypto.Generate();  // the core releases it
+      result = c->phone->SetDeviceKey(key.handle, key.public_key);
+      result.Set("device", DeviceIdOf(crypto, key.public_key));
+      result.Set("publicKey", Base64(key.public_key));
+      result.Set("nonce", Hex(crypto.Random(16)));
+    } else if (action == "phoneJoin") {
+      const Json& args = *command.Get("args");
+      result = c->phone->AcceptHostedMembership(args);
+      if (const Json* ok = result.Get("ok"); ok && ok->as_bool()) {
+        c->phone_link = std::make_unique<HubClient>(&crypto, c->phone.get(), Ask, Now, "/v2/vaults/" + Field(args, "vault"), DecodeBase64(Field(args, "hubPublicKey"), 65, 65));
+        result = c->phone_link->Sync();
+      }
+    } else if (action == "phoneEdit") {
+      Json made = Json::MakeObject(), actor = Json::MakeObject();
+      actor.Set("type", "user");
+      made.Set("actor", std::move(actor));
+      made.Set("ops", *command.Get("ops"));
+      result = c->phone->Command(made);
+      if (const Json* ok = result.Get("ok"); ok && ok->as_bool()) result = c->phone_link->Sync();
+    } else if (action == "phoneSync") {
+      result = c->phone_link->Sync();
+    } else if (action == "phonePutFile") {
+      const std::string text = Field(command, "text"), hash = put(nullptr, text);
+      result = c->phone_link->PutFile(hash, ToBytes(text));
+      result.Set("hash", hash);
+    } else if (action == "phoneDeleteFile") {
+      result = c->phone_link->DeleteFile(Field(command, "hash"));
+    } else if (action == "phoneFiles") {
+      result = c->phone_link->ListFiles();
     } else {
       if (!c->replica) open();
       DesktopReplica& replica = *c->replica;
@@ -308,6 +350,9 @@ int main() {
         const std::string text = Field(command, "text"), hash = put(nullptr, text);
         result = signed_call("PUT", "/v2/blob/" + hash, text);
         result.Set("hash", hash);
+      } else if (action == "keepFile") {
+        result.Set("ok", true);
+        result.Set("hash", put(&c->held, Field(command, "text")));
       } else if (action == "revoke") {
         // Another device (a Recovery Kit) removed by this one: the record is made on a copy of its core and sent with its key.
         MemoryStore copy;

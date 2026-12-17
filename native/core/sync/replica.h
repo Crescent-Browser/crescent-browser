@@ -24,6 +24,8 @@ class Replica {
   using Opener = std::function<Json(const Json& envelope)>;
   // Installs a membership record; throws ProtocolError (with a code) when it must not be accepted: the replica stops there and the cursor does not pass it.
   using MemberFn = std::function<void(const Json& record, int64_t seq)>;
+  // Told of each node of the confirmed tree that the entry at `seq` changed, as model.h's ApplyObserver reports it.
+  using ChangeFn = std::function<void(int64_t seq, const State& state, const ApplyObserver::Change& change)>;
 
   // `allow_opened`: accept entries that carry an already-opened `command` (the rebase vectors do). A device syncing from a Hub must NOT: an opened entry
   // skips every signature, key and reader check. `local_ids`: command ids made on this device that survived a restart (persisted with the outbox).
@@ -35,7 +37,7 @@ class Replica {
   bool Local(const Json& command);
   // Hub order. An entry is {seq, kind:"op", envelope}, {seq, kind:"member", record}, or already opened: {seq, device, baseSeq, command, minReaderVersion?}.
   // A pending command leaves the queue when an entry of THIS device carries its id.
-  void Remote(const Json& entries, const Opener& open, const MemberFn& on_member = nullptr);
+  void Remote(const Json& entries, const Opener& open, const MemberFn& on_member = nullptr, const ChangeFn& on_change = nullptr);
   State View() const;
 
   void set_device(std::string device) { device_ = std::move(device); }  // the device id is known once the key is set
