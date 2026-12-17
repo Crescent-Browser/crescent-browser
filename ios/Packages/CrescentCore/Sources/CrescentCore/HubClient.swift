@@ -989,7 +989,10 @@ public actor HubClient {
                 switch outcome["action"]?.string {
                 case "done": continue
                 case "stop": report.stopped = answer.body
-                case "retry": report.retry = true
+                case "retry":
+                    report.retry = true
+                    // (a vault paused for a move takes no write: that wait is not the same as a busy Hub, and the screens say which it is)
+                    if answer.errorCode == "MOVE_IN_PROGRESS" { report.error = "MOVE_IN_PROGRESS" }
                 default: break   // "pull" or "reseal": the journal or the epoch moved; the next round starts from there
                 }
                 break
