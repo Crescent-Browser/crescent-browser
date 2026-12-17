@@ -466,18 +466,22 @@ async function selectorsFor(host, tokens) {
 // The same data as hiding-cookie-banners.json, one chrome.storage.local key for each thing a page looks up (content_script.js holds the other half of this layout):
 //   ch:i          the index: {format, version, sites, tokens}. Written LAST, and removed FIRST: a page that finds it can trust the keys below, one that does not asks the worker.
 //   ch:g          {a: genericAlways, h: noHiding, n: noGeneric}: what every page reads (a few KB).
-//   ch:x          the exceptions of every domain, {l: [the distinct selector lists], d: {domain: index into l}} (28 KB on the real list: 1,111 domains, 277 distinct lists). Every page
-//                 reads it with the index, so a page never applies generic selectors without the exceptions that go with its host. It is validated with the index.
+//   ch:x:<n>      the exceptions, {l: [the distinct selector lists], d: {domain: index into l}}, in 64 tables (0 to 63; exceptionsKey says which one a domain is in). All 64 are always
+//                 written, an empty one too, so a missing one is damage and not "no exceptions". A page reads the tables of its domain chain with the index, so it never applies
+//                 generic selectors without the exceptions that go with its host. They are validated with the index. (One table, 28 KB on the real list, cost every page that read
+//                 it about 0.8 MiB.)
 //   ch:s:<domain> {s: the selectors for that domain}. A page reads the keys of its domain chain.
 //   ch:t:<token>  the generic selectors that go with a token ("#id" or ".class"). A page reads the keys of the tokens it has.
 // `version` names the format and the hiding list (its sequence and SHA-256 from lists-manifest.json): another version, or another format, is rewritten.
 // A value is always a whole list of selectors of one version, so a page that reads a mixture of two versions can only hide what one of them names (see content_script.js).
 // A ch:s or ch:t value that is not what this worker writes is damage: the page does not use it and asks, and the worker that answers sees that the keys of that page are right and
-// writes the index again if they are not. A key that is simply missing cannot be told from a domain with no entry, and costs only hiding (a missing exception is not possible: ch:x).
-const HIDING_FORMAT = 'ch2';
+// writes the index again if they are not. A key that is simply missing cannot be told from a domain with no entry, and costs only hiding (a missing exception is not possible: ch:x:<n>).
+const HIDING_FORMAT = 'ch3';
 const HIDING_INDEX_KEY = 'ch:i';
 const HIDING_GENERIC_KEY = 'ch:g';
-const HIDING_EXCEPTIONS_KEY = 'ch:x';
+const HIDING_EXCEPTIONS_PREFIX = 'ch:x:';
+const HIDING_EXCEPTION_TABLES = 64;
+const HIDING_EXCEPTIONS_KEYS = Array.from({length: HIDING_EXCEPTION_TABLES}, (_, n) => HIDING_EXCEPTIONS_PREFIX + n);
 const HIDING_SITE_PREFIX = 'ch:s:';
 const HIDING_TOKEN_PREFIX = 'ch:t:';
 const HIDING_PREFIX = 'ch:';
@@ -499,13 +503,21 @@ function tokenValue(data, token) {
   return selectors.length ? selectors : undefined;
 }
 
-// {l, d}: the exceptions of every domain that has any, the distinct lists once.
-function exceptionTable(data) {
+// The key of the table a domain's exceptions are in. content_script.js has the same rule.
+function exceptionsKey(domain) {
+  let hash = 0;
+  for (let i = 0; i < domain.length; i++) hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
+  return HIDING_EXCEPTIONS_PREFIX + hash % HIDING_EXCEPTION_TABLES;
+}
+
+// {l, d}: the exceptions of the domains that have any and belong in the table `key`, the distinct lists once.
+function exceptionTable(data, key) {
   const exceptions = objectOf(data && data.exceptions);
   const lists = [];
   const at = new Map();
   const d = Object.create(null);                 // a domain named "__proto__" is a key here, not the prototype
   for (const domain of Object.keys(exceptions)) {
+    if (exceptionsKey(domain) !== key) continue;
     const selectors = selectorList(exceptions[domain]);
     if (!selectors.length) continue;
     const text = JSON.stringify(selectors);
@@ -526,7 +538,7 @@ function hidingEntries(data) {
     const value = tokenValue(data, token);
     if (value) entries[HIDING_TOKEN_PREFIX + token] = value;
   }
-  entries[HIDING_EXCEPTIONS_KEY] = exceptionTable(data);
+  for (const key of HIDING_EXCEPTIONS_KEYS) entries[key] = exceptionTable(data, key);
   entries[HIDING_GENERIC_KEY] = {a: selectorList(data && data.genericAlways), h: selectorList(data && data.noHiding), n: selectorList(data && data.noGeneric)};
   return entries;
 }
@@ -540,7 +552,7 @@ function usableGeneric(value) {
   return Boolean(value) && typeof value === 'object' && ['a', 'h', 'n'].every(key => Array.isArray(value[key]) && value[key].every(selector => typeof selector === 'string'));
 }
 
-// The one rule for ch:x, which content_script.js applies to the domains it reads: `l` is an array of arrays of strings, `d` is a plain object whose every value is an integer that
+// The one rule for a ch:x:<n>, which content_script.js applies to the domains it reads: `l` is an array of arrays of strings, `d` is a plain object whose every value is an integer that
 // is an index into `l`. A table that is not so is damage, and the index is written again.
 function usableExceptions(value) {
   if (!value || typeof value !== 'object' || !Array.isArray(value.l) || !value.d || typeof value.d !== 'object' || Array.isArray(value.d)) return false;
@@ -550,10 +562,10 @@ function usableExceptions(value) {
 
 // Is the index there, of this format and version, with the keys every page reads? (The keys in between were written before the index, which is the last write.)
 async function hidingIndexIsCurrent(version) {
-  const stored = await chrome.storage.local.get([HIDING_INDEX_KEY, HIDING_GENERIC_KEY, HIDING_EXCEPTIONS_KEY]);
+  const stored = await chrome.storage.local.get([HIDING_INDEX_KEY, HIDING_GENERIC_KEY, ...HIDING_EXCEPTIONS_KEYS]);
   const index = stored[HIDING_INDEX_KEY];
   return Boolean(index) && typeof index === 'object' && index.format === HIDING_FORMAT && index.version === version && usableGeneric(stored[HIDING_GENERIC_KEY])
-    && usableExceptions(stored[HIDING_EXCEPTIONS_KEY]);
+    && HIDING_EXCEPTIONS_KEYS.every(key => usableExceptions(stored[key]));
 }
 
 async function storedKeys() {
@@ -578,7 +590,7 @@ async function writeHidingIndex(data, version) {
     await area.set(part);
   }
   const sites = names.filter(name => name.startsWith(HIDING_SITE_PREFIX)).length;
-  await area.set({[HIDING_INDEX_KEY]: {format: HIDING_FORMAT, version, sites, tokens: names.length - sites - 2}});
+  await area.set({[HIDING_INDEX_KEY]: {format: HIDING_FORMAT, version, sites, tokens: names.length - sites - 1 - HIDING_EXCEPTION_TABLES}});
 }
 
 // Writes the index when it is not there as it should be (or when `force`: a page found a key of its own that is not right). One at a time. The list is parsed only when the index is
@@ -661,19 +673,19 @@ function ensureHidingIndex(force = false) {
   return indexing;
 }
 
-// Are the keys a page reads (its domain chain: the site keys, and its exceptions in ch:x; for a question about tokens, those tokens) what the list says? Compared one by one, never
-// as a whole: the browser stores an object with its keys in order, not in the order they were written, so ch:x is compared domain by domain.
+// Are the keys a page reads (its domain chain: the site keys, and its exceptions in ch:x:<n>; for a question about tokens, those tokens) what the list says? Compared one by one, never
+// as a whole: the browser stores an object with its keys in order, not in the order they were written, so the exceptions are compared domain by domain.
 async function keysAreDamaged(host, tokens) {
   const data = await hiding();
   const chain = domainChain(String(host).toLowerCase());
   const want = {};
   for (const domain of chain) want[HIDING_SITE_PREFIX + domain] = siteValue(data, domain);
   for (const token of tokens || []) want[HIDING_TOKEN_PREFIX + token] = tokenValue(data, token);
-  const stored = await chrome.storage.local.get([...Object.keys(want), HIDING_EXCEPTIONS_KEY]);
+  const stored = await chrome.storage.local.get([...Object.keys(want), ...new Set(chain.map(exceptionsKey))]);
   if (Object.keys(want).some(key => JSON.stringify(stored[key]) !== JSON.stringify(want[key]))) return true;
-  const table = stored[HIDING_EXCEPTIONS_KEY];
-  if (!usableExceptions(table)) return true;
   for (const domain of chain) {
+    const table = stored[exceptionsKey(domain)];
+    if (!usableExceptions(table)) return true;
     const exceptions = selectorList(own(objectOf(data && data.exceptions), domain));
     const has = Object.prototype.hasOwnProperty.call(table.d, domain);
     if (exceptions.length === 0 ? has : !has || JSON.stringify(table.l[table.d[domain]]) !== JSON.stringify(exceptions)) return true;
@@ -738,6 +750,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 // A service worker that starts for any other reason (a page's message after it was stopped for being idle) checks that the rules are the wanted ones only if no pass has run
 // to its end in this browser session; the session storage is emptied when the browser quits, so every browser start has its pass. The same start sees to the hiding index (a
-// new version of the lists, which restarts the worker, is rewritten here; one that is there as it should be costs a read of the manifest and of two keys).
+// new version of the lists, which restarts the worker, is rewritten here; one that is there as it should be costs a read of the manifest and of 66 small keys).
 verifyOnce();
 ensureHidingIndex();

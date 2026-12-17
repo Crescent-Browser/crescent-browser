@@ -346,6 +346,9 @@ const WORKER_PATH = process.env.CRESCENT_SERVICE_WORKER || resolve(root, 'chromi
 const WORKER_SOURCE = readFileSync(WORKER_PATH, 'utf8');
 const STATE_KEY = 'crescentBlocking';
 const INDEX_KEY = 'ch:i';
+// Which of the 64 tables a domain's exceptions are in, worked out here and not by the extension.
+const xKey = domain => 'ch:x:' + [...domain].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 2 ** 32, 0) % 64;
+const X_KEYS = Array.from({length: 64}, (_, n) => 'ch:x:' + n);
 const stateOn = (extra = {}) => ({v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: [], session: 's', seq: 1, ...extra});
 
 // The real service worker, run on a storage of its own (a Map). Its install writes the hiding index there; `selectorsFor` is its own answer to a page that asks, which is the oracle
@@ -438,7 +441,7 @@ test('what a page reads: one read for the page (the mirror, the index, the gener
   const p = indexedPage(oracle.storage, oracle, 'a.sub.site.example', ['#cookies', '.consent']);
   await p.settle();
   assert.deepEqual(p.log.reads, [
-    [STATE_KEY, INDEX_KEY, 'ch:g', 'ch:x', 'ch:s:a.sub.site.example', 'ch:s:sub.site.example', 'ch:s:site.example', 'ch:s:example'],
+    [STATE_KEY, INDEX_KEY, 'ch:g', ...new Set(['a.sub.site.example', 'sub.site.example', 'site.example', 'example'].map(xKey)), 'ch:s:a.sub.site.example', 'ch:s:sub.site.example', 'ch:s:site.example', 'ch:s:example'],
     [STATE_KEY, INDEX_KEY, 'ch:t:#cookies', 'ch:t:.consent'],
   ]);
   const late = p.add({name: 'late', classes: ['x-two']});
@@ -532,18 +535,19 @@ test('no index, a stale or unknown format, a damaged index, a failing read, or n
     'an empty storage': {store: new Map()},
     'the index key missing': {store: without(INDEX_KEY)},
     'an index of an older format': {store: withValue(INDEX_KEY, {...good.get(INDEX_KEY), format: 'ch1'})},
-    'an index of a newer format': {store: withValue(INDEX_KEY, {...good.get(INDEX_KEY), format: 'ch3'})},
-    'an index with no version': {store: withValue(INDEX_KEY, {format: 'ch2'})},
-    'an index that is a string': {store: withValue(INDEX_KEY, 'ch2')},
+    'an index of a newer format': {store: withValue(INDEX_KEY, {...good.get(INDEX_KEY), format: 'ch4'})},
+    'an index with no version': {store: withValue(INDEX_KEY, {format: 'ch3'})},
+    'an index that is a string': {store: withValue(INDEX_KEY, 'ch3')},
     'an index that is null': {store: withValue(INDEX_KEY, null)},
     'no generic key': {store: without('ch:g')},
     'a generic key that is not one': {store: withValue('ch:g', {a: 'x', h: [], n: []})},
     'a generic key whose selectors are not strings': {store: withValue('ch:g', {a: [1], h: [], n: []})},
-    'no exceptions key': {store: without('ch:x')},
-    'an exceptions key that is a string': {store: withValue('ch:x', 'junk')},
-    'an exceptions key with no table': {store: withValue('ch:x', {l: [], d: []})},
-    'an exception list that is not a list of strings': {store: withValue('ch:x', {l: [[1]], d: {'site.example': 0, 'sub.site.example': 0}})},
-    'an exception that points nowhere': {store: withValue('ch:x', {l: [], d: {'site.example': 3, 'sub.site.example': 3}})},
+    'no exceptions key': {store: without(xKey('site.example'))},
+    'no table for a domain with no exceptions (missing is damage, not "none")': {store: without(xKey('example'))},
+    'an exceptions key that is a string': {store: withValue(xKey('site.example'), 'junk')},
+    'an exceptions key with no table': {store: withValue(xKey('site.example'), {l: [], d: []})},
+    'an exception list that is not a list of strings': {store: withValue(xKey('site.example'), {l: [[1]], d: {'site.example': 0, 'sub.site.example': 0}})},
+    'an exception that points nowhere': {store: withValue(xKey('site.example'), {l: [], d: {'site.example': 3, 'sub.site.example': 3}})},
     'a site value that is a string': {store: withValue('ch:s:sub.site.example', 'junk')},
     'a site value whose selectors are not strings': {store: withValue('ch:s:site.example', {s: ['#ok', 7]})},
     'a site value with no selectors': {store: withValue('ch:s:site.example', {})},
@@ -619,7 +623,7 @@ test('a page that reads between any two writes of an update, in any order of its
   snapshots.push(new Map(storage));                                                       // the moment before the update
   const next = await runWorker(v2, {storage, sha: 'v2', sequence: 2, snapshots});
   assert.ok(snapshots.length >= 6, 'the update is several writes: ' + snapshots.length);
-  assert.equal(next.storage.get(INDEX_KEY).version, 'ch2:2:v2');
+  assert.equal(next.storage.get(INDEX_KEY).version, 'ch3:2:v2');
   const tokens = [...TOKENS, '#fresh'];
   const fresh = await runWorker(v2, {sha: 'v2', sequence: 2});
   for (const host of ['site.example', 'sub.site.example', 'other.example', 'plain.example']) {
@@ -664,8 +668,9 @@ test('on the real hiding list: the index the worker writes gives every host and 
   // the budget (counted from the real list): chrome.storage.local allows 10 MB (QUOTA_BYTES) without the unlimitedStorage permission, and counts a key's name and its JSON value
   const keys = [...oracle.storage.keys()].filter(k => k.startsWith('ch:'));
   const bytes = keys.reduce((sum, k) => sum + k.length + JSON.stringify(oracle.storage.get(k)).length, 0);
-  assert.equal(keys.length, index.sites + index.tokens + 3, 'the sites, the tokens, the index, the generic key and the exceptions');
-  assert.ok(JSON.stringify(oracle.storage.get('ch:x')).length < 50000, 'the exceptions, which every page reads with the index: ' + JSON.stringify(oracle.storage.get('ch:x')).length);
+  assert.equal(keys.length, index.sites + index.tokens + 66, 'the sites, the tokens, the index, the generic key and the 64 tables of exceptions');
+  const tables = X_KEYS.map(k => JSON.stringify(oracle.storage.get(k)).length);
+  assert.ok(Math.max(...tables) < 3000, 'a table of exceptions, of which a page reads a few: ' + Math.max(...tables));
   assert.ok(keys.length < 40000 && bytes < 2_500_000, `${keys.length} keys, ${bytes} bytes`);
   const manifest = JSON.parse(readFileSync(resolve(root, 'chromium/crescent/content_blocking/extension/manifest.json'), 'utf8'));
   assert.deepEqual(manifest.permissions, ['declarativeNetRequest', 'storage'], 'no unlimitedStorage is needed');
@@ -755,9 +760,9 @@ test('a key that is missing hides less and never more: each one removed in turn,
   }
 });
 
-test('the exceptions cannot be lost on their own: with ch:x gone the page asks the worker, and with it present the exceptions of a domain with no selectors of its own apply', async () => {
+test('the exceptions cannot be lost on their own: with the tables gone the page asks the worker, and with it present the exceptions of a domain with no selectors of its own apply', async () => {
   const oracle = await runWorker(HIDING);
-  const gone = new Map(oracle.storage); gone.delete('ch:x');
+  const gone = new Map(oracle.storage); for (const key of X_KEYS) gone.delete(key);
   for (const host of ['site.example', 'excepted.example', 'sub.site.example', 'both.example']) {
     const want = await expectedHiding(oracle, host, TOKENS);
     const p = indexedPage(gone, oracle, host, TOKENS);
@@ -765,7 +770,7 @@ test('the exceptions cannot be lost on their own: with ch:x gone the page asks t
     assert.equal(p.log.messages[0].t, 'page', host);
     assert.deepEqual(p.hiddenSelectors(), [...want.first, ...want.second], host + ': what the worker answers');
   }
-  assert.ok(!oracle.storage.has('ch:s:excepted.example'), 'excepted.example has exceptions and no selectors: its exceptions are in ch:x, not in a key that can be lost alone');
+  assert.ok(!oracle.storage.has('ch:s:excepted.example'), 'excepted.example has exceptions and no selectors: its exceptions are in a table, not in a key that can be lost alone');
   const p = indexedPage(oracle.storage, oracle, 'excepted.example', TOKENS);
   await p.settle();
   assert.ok(!p.hiddenSelectors().includes('.x-one') && !p.hiddenSelectors().includes('.x-two'));
@@ -785,10 +790,11 @@ test('a selector that two tokens share is hidden once, not twice', async () => {
 
 test('a ch:x reference the worker would refuse is refused by the page for the domains it reads (an integer that is an index into the lists, a list of strings there), and a table damaged elsewhere is not the page\'s business', async () => {
   const oracle = await runWorker(HIDING);
-  const table = oracle.storage.get('ch:x');
+  const key = xKey('site.example');
+  const table = oracle.storage.get(key);
   assert.equal(table.d['site.example'], 0);
   assert.ok(table.l.length < 99);
-  const withTable = change => { const copy = structuredClone(table); change(copy); const storage = new Map(oracle.storage); storage.set('ch:x', copy); return storage; };
+  const withTable = change => { const copy = structuredClone(table); change(copy); const storage = new Map(oracle.storage); storage.set(key, copy); return storage; };
   for (const [name, change] of [
     ['a reference that is a string', t => { t.d['site.example'] = '0'; }],
     ['a reference that is not an integer', t => { t.d['site.example'] = 0.5; }],

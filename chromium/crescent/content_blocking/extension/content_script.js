@@ -10,7 +10,7 @@
 //     usable index (a first start, an update that is writing it, a format this script does not know) the script asks the worker once, with the message below, as
 //     it always did, and the worker answers from the list itself and repairs the index. A read of the tokens that finds the index gone or of another version
 //     asks the worker for that look alone. Whatever a read returns is a whole list of selectors written by one version of the index, so a page that reads
-//     during an update can only hide what one of the two versions names, and no read waits for another. The exceptions of every domain are one key (ch:x) that is
+//     during an update can only hide what one of the two versions names, and no read waits for another. The exceptions of every domain are in 64 small tables (ch:x:<n>), one key each, and the ones of this host's chain are
 //     read, and checked, with the index, so generic selectors are never applied without the exceptions of the host; a value of this page's own keys that is not an
 //     array of strings is damage, which is not used (the page asks the worker, which sees that the index is put right);
 //   - for 10 seconds after the document is done it looks again when the page changes. If one of those selectors matches an element whose computed `display`
@@ -47,10 +47,10 @@
 
   // The keys of the hiding index (service_worker.js writes them) and of the browser's mirror of its switches. FORMAT is the index format this script reads.
   const STATE_KEY = 'crescentBlocking';
-  const FORMAT = 'ch2';
+  const FORMAT = 'ch3';
   const INDEX_KEY = 'ch:i';
   const GENERIC_KEY = 'ch:g';
-  const EXCEPTIONS_KEY = 'ch:x';
+  const EXCEPTIONS_PREFIX = 'ch:x:';
   const SITE_PREFIX = 'ch:s:';
   const TOKEN_PREFIX = 'ch:t:';
   const HOST = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;   // the worker's rules for the list of sites, so that both read the mirror alike
@@ -115,6 +115,14 @@
     return Boolean(value) && typeof value === 'object' && selectorList(value.a) && selectorList(value.h) && selectorList(value.n);
   }
 
+  // The key of the table a domain's exceptions are in (the worker's rule: service_worker.js, exceptionsKey). A page reads only the tables of its own chain: the whole of it, read by
+  // every page, cost each page's process about 0.8 MiB.
+  function exceptionsKey(domain) {
+    let hash = 0;
+    for (let i = 0; i < domain.length; i++) hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
+    return EXCEPTIONS_PREFIX + hash % 64;
+  }
+
   function usableExceptions(value) {
     return Boolean(value) && typeof value === 'object' && Array.isArray(value.l) && Boolean(value.d) && typeof value.d === 'object' && !Array.isArray(value.d);
   }
@@ -126,15 +134,16 @@
   async function fromIndex() {
     const host = hostOf();
     const chain = domainChain(host);
-    const got = await read([STATE_KEY, INDEX_KEY, GENERIC_KEY, EXCEPTIONS_KEY, ...chain.map(domain => SITE_PREFIX + domain)]);
+    const got = await read([STATE_KEY, INDEX_KEY, GENERIC_KEY, ...new Set(chain.map(exceptionsKey)), ...chain.map(domain => SITE_PREFIX + domain)]);
     if (!got) return null;
     if (blockingOff(got[STATE_KEY], host)) return {on: false, selectors: []};
     const generic = got[GENERIC_KEY];
-    const table = got[EXCEPTIONS_KEY];
-    if (!usableIndex(got[INDEX_KEY]) || !usableGeneric(generic) || !usableExceptions(table)) return null;
-    // the exceptions of the chain come from the table that was read with the index, so the generic selectors never apply without them
+    if (!usableIndex(got[INDEX_KEY]) || !usableGeneric(generic)) return null;
+    // the exceptions of the chain come from the tables that were read with the index, so the generic selectors never apply without them
     const excluded = new Set();
     for (const domain of chain) {
+      const table = got[exceptionsKey(domain)];
+      if (!usableExceptions(table)) return null;      // every table is written, an empty one too: one that is missing is damage
       if (!has(table.d, domain)) continue;
       // the worker's rule for ch:x, for the domains read here: an integer that is an index into the lists, and a list of strings there
       const at = table.d[domain];

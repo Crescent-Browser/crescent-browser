@@ -313,10 +313,10 @@ try {
       const browser = await start(profile);
       const sw = await worker(browser);
       const index = await waitFor(() => sw.eval(`chrome.storage.local.get('ch:i').then(r => r['ch:i'] || null)`), {timeout: 60000, what: 'the hiding index'});
-      assert.equal(index.format, 'ch2');
+      assert.equal(index.format, 'ch3');
       await waitFor(async () => (await dynamicCount(sw)) === EXPECTED_RULES, {timeout: 60000, what: `${EXPECTED_RULES} dynamic rules`});
       const stored = await sw.eval(`(async () => { const keys = (await chrome.storage.local.getKeys()).filter(k => k.startsWith('ch:')); return {keys: keys.length, bytesInUse: await chrome.storage.local.getBytesInUse(null)}; })()`);
-      assert.equal(stored.keys, index.sites + index.tokens + 3, JSON.stringify([index, stored]));
+      assert.equal(stored.keys, index.sites + index.tokens + 66, JSON.stringify([index, stored]));
       await sw.detach();
       await waitFor(async () => (await runningWorkers(browser)).length === 0, {timeout: 120000, step: 1000, what: 'the service worker to go idle after the install'});
       // From here the worker's life is watched, not sampled: a page's session (the ServiceWorker domain exists on a page's session, not on the browser's) is told every change of

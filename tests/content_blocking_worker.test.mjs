@@ -86,9 +86,9 @@ function startWorker(st, crash = null, files = FILES, restart = true) {
       if (!isSession && st.writing && [].concat(key).some(k => k.startsWith('ch:s:') || k.startsWith('ch:t:'))) st.violations.push([].concat(key));   // the keys of a page, read while the index is being written
       if (!isSession && [].concat(key).some(k => k.startsWith('ch:s:') || k.startsWith('ch:t:'))) st.compareReads += 1;
       const out = {}; for (const k of [].concat(key)) if (map.has(k)) out[k] = clone(map.get(k));
-      if (!isSession && st.garbleTableInComparison && out['ch:x'] && [].concat(key).some(k => k.startsWith('ch:s:'))) out['ch:x'] = {l: 'junk', d: {}};   // only the read that compares the keys of a page sees it
+      if (!isSession && st.garbleTableInComparison && [].concat(key).some(k => k.startsWith('ch:s:'))) for (const k of Object.keys(out)) if (k.startsWith('ch:x:')) out[k] = {l: 'junk', d: {}};   // only the read that compares the keys of a page sees it
       if (!isSession && st.holdGetResult && [].concat(key).some(k => k.startsWith('ch:s:'))) { const hold = st.holdGetResult; st.holdGetResult = null; await hold; }   // the answer is what was there when it was asked
-      if (!isSession && st.holdIndexCheck && [].concat(key).includes('ch:i') && [].concat(key).includes('ch:x')) { const hold = st.holdIndexCheck; st.holdIndexCheck = null; await hold; }   // the worker's own check of the index, held
+      if (!isSession && st.holdIndexCheck && [].concat(key).includes('ch:i') && [].concat(key).includes('ch:x:0')) { const hold = st.holdIndexCheck; st.holdIndexCheck = null; await hold; }   // the worker's own check of the index, held
       return out;
     }),
     getKeys: () => gate('storage.getKeys', async () => [...map.keys()]),
@@ -753,16 +753,24 @@ const filesWith = (hiding, sha = 'h-hiding', sequence = 1) => {
   return files;
 };
 const hidingKeys = st => [...st.storage.keys()].filter(k => k.startsWith('ch:')).sort();
+// Which of the 64 tables a domain's exceptions are in, worked out here and not by the extension.
+const xKey = domain => 'ch:x:' + [...domain].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 2 ** 32, 0) % 64;
+const X_KEYS = Array.from({length: 64}, (_, n) => 'ch:x:' + n);
+// `count` domains whose exceptions are in one table.
+const together = count => Array.from({length: 2000}, (_, i) => `t${i}.example`).filter(d => xKey(d) === xKey('t0.example')).slice(0, count);
 // What the index must hold for HIDING, worked out here and not by the worker.
 const EXPECTED_KEYS = {
   'ch:g': {a: ['.always-a', '#always-b'], h: ['nohide.example'], n: ['plain.example']},
-  'ch:x': {l: [['#onetrust'], ['.x-one', '.x-two'], ['#nope']], d: {'site.example': 0, 'excepted.example': 1, 'both.example': 2}},
+  ...Object.fromEntries(X_KEYS.map(k => [k, {l: [], d: {}}])),
+  [xKey('site.example')]: {l: [['#onetrust']], d: {'site.example': 0}},
+  [xKey('excepted.example')]: {l: [['.x-one', '.x-two']], d: {'excepted.example': 0}},
+  [xKey('both.example')]: {l: [['#nope']], d: {'both.example': 0}},
   'ch:s:site.example': {s: ['#site-banner', '.site-wide']},
   'ch:s:sub.site.example': {s: ['#sub-only']},
   'ch:s:both.example': {s: ['#both']},
   'ch:t:#cookies': ['#cookies', 'div#cookies'], 'ch:t:.consent': ['.consent', 'p.consent'], 'ch:t:#onetrust': ['#onetrust'],
 };
-const VERSION = 'ch2:1:h-hiding';
+const VERSION = 'ch3:1:h-hiding';
 const writtenIndex = st => ({...Object.fromEntries(hidingKeys(st).map(k => [k, st.storage.get(k)]))});
 const message = (worker, body, url = 'https://site.example/') => new Promise(resolve => {
   const kept = worker.listeners.message[0](body, {id: 'blocker', tab: {}, frameId: 0, url}, reply => resolve(JSON.parse(JSON.stringify(reply))));   // across the vm's realm
@@ -774,7 +782,7 @@ test('a new Profile gets the hiding index: one key for each domain and token, th
   setState(st, ON);
   const worker = startWorker(st, null, filesWith(HIDING));
   await worker.idle();
-  assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch2', version: VERSION, sites: 3, tokens: 3}});
+  assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch3', version: VERSION, sites: 3, tokens: 3}});
   assert.equal(worker.probe.fetched.filter(u => u.endsWith('hiding-cookie-banners.json')).length, 1, 'the list is parsed once, to write it');
 });
 
@@ -831,7 +839,7 @@ test('a new version of the list rewrites the index: the new keys are in, the key
   assert.ok(!keys.includes('ch:s:sub.site.example') && !keys.includes('ch:t:.consent'), keys.join(' '));
   assert.deepEqual(st.storage.get('ch:s:new.example'), {s: ['#new']});
   assert.deepEqual(st.storage.get('ch:t:#fresh'), ['#fresh']);
-  assert.deepEqual(st.storage.get(INDEX_KEY), {format: 'ch2', version: 'ch2:2:h2-hiding', sites: 3, tokens: 3});
+  assert.deepEqual(st.storage.get(INDEX_KEY), {format: 'ch3', version: 'ch3:2:h2-hiding', sites: 3, tokens: 3});
   const ops = st.ops.filter(o => o.keys.some(k => k.startsWith('ch:')));
   assert.deepEqual(ops[0], {op: 'remove', keys: [INDEX_KEY]});
   assert.deepEqual(ops[ops.length - 1], {op: 'set', keys: [INDEX_KEY]});
@@ -853,9 +861,9 @@ test('the list changing in its hash alone, or in its sequence alone, is a new ve
   setState(st, ON);
   await startWorker(st, null, filesWith(HIDING)).idle();
   await startWorker(st, null, filesWith(HIDING, 'h2-hiding', 1)).idle();
-  assert.equal(st.storage.get(INDEX_KEY).version, 'ch2:1:h2-hiding');
+  assert.equal(st.storage.get(INDEX_KEY).version, 'ch3:1:h2-hiding');
   await startWorker(st, null, filesWith(HIDING, 'h2-hiding', 2)).idle();
-  assert.equal(st.storage.get(INDEX_KEY).version, 'ch2:2:h2-hiding');
+  assert.equal(st.storage.get(INDEX_KEY).version, 'ch3:2:h2-hiding');
 });
 
 test('the install event of the extension writes the index that is missing, in a worker that is already awake', async () => {
@@ -881,20 +889,20 @@ test('a format bump rewrites the index: an index of another format is not believ
   st.storage.set('ch:s:old-format-only.example', {s: ['#old']});
   const worker = startWorker(st, null, filesWith(HIDING));
   await worker.idle();
-  assert.deepEqual(st.storage.get(INDEX_KEY), {format: 'ch2', version: VERSION, sites: 3, tokens: 3});
+  assert.deepEqual(st.storage.get(INDEX_KEY), {format: 'ch3', version: VERSION, sites: 3, tokens: 3});
   assert.ok(!st.storage.has('ch:s:old-format-only.example'), 'a key the format no longer has is removed');
   assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: st.storage.get(INDEX_KEY)});
 });
 
 test('a missing or damaged index is written again: no index, an index that is not a record, no generic key, a generic key that is not one', async () => {
   for (const damage of [st => st.storage.delete(INDEX_KEY), st => st.storage.set(INDEX_KEY, 'garbage'), st => st.storage.set(INDEX_KEY, null),
-    st => st.storage.delete('ch:g'), st => st.storage.set('ch:g', {a: 'x'}), st => st.storage.set(INDEX_KEY, {format: 'ch2', version: 'older', sites: 1, tokens: 1})]) {
+    st => st.storage.delete('ch:g'), st => st.storage.set('ch:g', {a: 'x'}), st => st.storage.set(INDEX_KEY, {format: 'ch3', version: 'older', sites: 1, tokens: 1})]) {
     const st = stores();
     setState(st, ON);
     await startWorker(st, null, filesWith(HIDING)).idle();
     damage(st);
     await startWorker(st, null, filesWith(HIDING)).idle();
-    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch2', version: VERSION, sites: 3, tokens: 3}}, String(damage));
+    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch3', version: VERSION, sites: 3, tokens: 3}}, String(damage));
   }
 });
 
@@ -911,10 +919,10 @@ test('a worker stopped at any call of the index write leaves no index that is no
     // whatever the worker left: an index, if there is one, is the new one and every key it names is there; the old list's keys do not stand next to a new index
     const index = st.storage.get(INDEX_KEY);
     if (index && index.version === VERSION) assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: index}, JSON.stringify(crash));
-    else assert.ok(!index || index.version === 'ch2:0:h0-hiding', JSON.stringify(crash));
+    else assert.ok(!index || index.version === 'ch3:0:h0-hiding', JSON.stringify(crash));
     const next = startWorker(st, null, filesWith(HIDING));
     await next.idle();
-    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch2', version: VERSION, sites: 3, tokens: 3}}, `after ${JSON.stringify(crash)}`);
+    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch3', version: VERSION, sites: 3, tokens: 3}}, `after ${JSON.stringify(crash)}`);
     return worker.probe.calls;
   };
   const calls = await run(null);
@@ -981,25 +989,27 @@ test('the keys of an older list that are gone are removed right after the index 
   assert.ok(ops.slice(2, -1).every(o => o.op === 'set'));
 });
 
-test('the exceptions are one validated key: shared lists are written once, and a domain with exceptions only has no site key', async () => {
+test('the exceptions are 64 validated keys, all written: in a table shared lists are written once, and a domain with exceptions only has no site key', async () => {
   const hiding = structuredClone(HIDING);
-  hiding.exceptions = {'a.example': ['#x', '#y'], 'b.example': ['#x', '#y'], 'c.example': ['#z'], 'empty.example': []};
+  const [a, b, c, empty] = together(4);
+  hiding.exceptions = {[a]: ['#x', '#y'], [b]: ['#x', '#y'], [c]: ['#z'], [empty]: []};
   const st = stores();
   setState(st, ON);
   await startWorker(st, null, filesWith(hiding)).idle();
-  assert.deepEqual(st.storage.get('ch:x'), {l: [['#x', '#y'], ['#z']], d: {'a.example': 0, 'b.example': 0, 'c.example': 1}});
-  assert.ok(![...st.storage.keys()].some(k => k === 'ch:s:a.example'));
+  assert.deepEqual(st.storage.get(xKey(a)), {l: [['#x', '#y'], ['#z']], d: {[a]: 0, [b]: 0, [c]: 1}});
+  for (const key of X_KEYS) if (key !== xKey(a)) assert.deepEqual(st.storage.get(key), {l: [], d: {}}, key + ' is written though it is empty');
+  assert.ok(!st.storage.has('ch:s:' + a));
 });
 
 test('a damaged exceptions key is damage: the index is written again', async () => {
-  for (const damage of [st => st.storage.delete('ch:x'), st => st.storage.set('ch:x', 'junk'), st => st.storage.set('ch:x', {l: {}, d: {}}), st => st.storage.set('ch:x', {l: [], d: []}),
+  for (const damage of [st => st.storage.delete(xKey('site.example')), st => st.storage.delete('ch:x:0'), st => st.storage.delete('ch:x:63'), st => st.storage.set('ch:x:7', 'junk'), st => st.storage.set('ch:x:7', {l: {}, d: {}}), st => st.storage.set('ch:x:7', {l: [], d: []}),
     st => st.storage.set('ch:g', {a: [1], h: [], n: []})]) {
     const st = stores();
     setState(st, ON);
     await startWorker(st, null, filesWith(HIDING)).idle();
     damage(st);
     await startWorker(st, null, filesWith(HIDING)).idle();
-    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch2', version: VERSION, sites: 3, tokens: 3}}, String(damage));
+    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch3', version: VERSION, sites: 3, tokens: 3}}, String(damage));
   }
 });
 
@@ -1023,7 +1033,7 @@ test('a page that found a key of its own damaged asks, and the worker that answe
     const reply = await message(worker, ask);
     await ticks(worker);
     assert.deepEqual(reply, ask.t === 'page' ? SITE_ANSWER : {on: true, selectors: ['#cookies', 'div#cookies']}, name + ': the answer is the list\'s');
-    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch2', version: VERSION, sites: 3, tokens: 3}}, name + ': the index is right again');
+    assert.deepEqual(writtenIndex(st), {...EXPECTED_KEYS, [INDEX_KEY]: {format: 'ch3', version: VERSION, sites: 3, tokens: 3}}, name + ': the index is right again');
   }
 });
 
@@ -1086,29 +1096,31 @@ test('the worker refuses every ch:x the page refuses, and more: the whole table 
     const st = stores();
     setState(st, ON);
     await startWorker(st, null, filesWith(HIDING)).idle();
-    const table = structuredClone(st.storage.get('ch:x'));
+    const key = xKey('site.example');
+    const table = structuredClone(st.storage.get(key));
     damage(table);
-    st.storage.set('ch:x', table);
+    st.storage.set(key, table);
     await startWorker(st, null, filesWith(HIDING)).idle();
-    assert.deepEqual(st.storage.get('ch:x'), EXPECTED_KEYS['ch:x'], name + ': rewritten');
+    assert.deepEqual(st.storage.get(key), EXPECTED_KEYS[key], name + ': rewritten');
   }
 });
 
 test('the questions of a page compare its exceptions domain by domain: a wrong list, a missing domain, an entry for a domain with none, a list of another shape are rewritten', async () => {
   const fresh = async () => { const st = stores(); setState(st, ON); const worker = startWorker(st, null, filesWith(HIDING)); await ticks(worker); return {st, worker}; };
-  for (const [name, damage, host] of [
-    ['a domain points at the list of another domain', t => { t.d['site.example'] = 1; }, 'site.example'],
-    ['a domain that has exceptions has no entry', t => { delete t.d['site.example']; }, 'sub.site.example'],
-    ['a domain with no exceptions has an entry', t => { t.d['other.example'] = 0; }, 'other.example'],
-    ['a list that has lost a selector', t => { t.l[1] = ['.x-one']; }, 'excepted.example'],
+  for (const [name, damage, host, domain = host] of [
+    ['a domain points at the list of another domain', t => { t.l.push(['.x-one']); t.d['site.example'] = 1; }, 'site.example'],
+    ['a domain that has exceptions has no entry', t => { delete t.d['site.example']; }, 'sub.site.example', 'site.example'],
+    ['a domain with no exceptions has an entry', t => { t.l = [['.x-one']]; t.d['other.example'] = 0; }, 'other.example'],
+    ['a list that has lost a selector', t => { t.l[0] = ['.x-one']; }, 'excepted.example'],
   ]) {
     const {st, worker} = await fresh();
-    const table = structuredClone(st.storage.get('ch:x'));
+    const key = xKey(domain);
+    const table = structuredClone(st.storage.get(key));
     damage(table);
-    st.storage.set('ch:x', table);
+    st.storage.set(key, table);
     await message(worker, {t: 'page'}, `https://${host}/`);
     await ticks(worker);
-    assert.deepEqual(st.storage.get('ch:x'), EXPECTED_KEYS['ch:x'], name);
+    assert.deepEqual(st.storage.get(key), EXPECTED_KEYS[key], name);
   }
 });
 
@@ -1116,19 +1128,21 @@ test('a table that the browser hands back with its keys in another order is not 
   const st = stores();
   st.sortKeys = true;
   setState(st, ON);
-  const worker = startWorker(st, null, filesWith(HIDING));
+  const [a, b, c] = together(3).sort().reverse();
+  const hiding = {...structuredClone(HIDING), exceptions: {[a]: ['#one'], [b]: ['#two'], [c]: ['#three']}};
+  const worker = startWorker(st, null, filesWith(hiding));
   await ticks(worker);
-  assert.deepEqual(Object.keys(EXPECTED_KEYS['ch:x'].d), ['site.example', 'excepted.example', 'both.example'], 'written unsorted');
+  assert.deepEqual(Object.keys(st.storage.get(xKey(a)).d), [a, b, c], 'written unsorted');
   const sets = INDEX_SETS(st);
   assert.equal(sets, 1);
-  for (const host of ['site.example', 'excepted.example', 'both.example', 'sub.site.example', 'other.example']) {
+  for (const host of [a, b, c, 'site.example', 'sub.site.example', 'other.example']) {
     await message(worker, {t: 'page'}, `https://${host}/`);
     await message(worker, {t: 'tokens', tokens: ['#cookies', '.consent', '#onetrust']}, `https://${host}/`);
   }
   await ticks(worker);
   assert.equal(INDEX_SETS(st), sets, 'no rewrite');
-  assert.deepEqual(Object.keys(sortedKeys(st.storage.get('ch:x')).d), ['both.example', 'excepted.example', 'site.example'], 'the fake does hand it back sorted');
-  await ticks(startWorker(st, null, filesWith(HIDING)));
+  assert.deepEqual(Object.keys(sortedKeys(st.storage.get(xKey(a))).d), [c, b, a], 'the fake does hand it back sorted');
+  await ticks(startWorker(st, null, filesWith(hiding)));
   assert.equal(INDEX_SETS(st), sets, 'nor does a start');
 });
 
@@ -1140,11 +1154,12 @@ test('names like __proto__ and constructor are keys of the exceptions: written, 
   setState(st, ON);
   const worker = startWorker(st, null, filesWith(hiding));
   await ticks(worker);
-  const table = st.storage.get('ch:x');
+  const table = st.storage.get(xKey('__proto__'));
+  const other = st.storage.get(xKey('constructor'));
   assert.ok(Object.prototype.hasOwnProperty.call(table.d, '__proto__'), 'an own key, not a prototype');
-  assert.ok(Object.prototype.hasOwnProperty.call(table.d, 'constructor'));
+  assert.ok(Object.prototype.hasOwnProperty.call(other.d, 'constructor'));
   assert.deepEqual(table.l[table.d['__proto__']], ['#p']);
-  assert.deepEqual(table.l[table.d.constructor], ['#c']);
+  assert.deepEqual(other.l[other.d.constructor], ['#c']);
   assert.equal(Object.getPrototypeOf(table.d), Object.prototype, 'the table is a plain object once stored');
   const sets = INDEX_SETS(st);
   assert.deepEqual(await message(worker, {t: 'page'}, 'https://__proto__/'), {on: true, selectors: ['#c', '.keep']});
@@ -1184,7 +1199,7 @@ test('a failed write\'s wait is kept for the list version: a worker that starts 
   const next = startWorker(st, null, filesWith(HIDING, 'h2-hiding', 2), false);
   await ticks(next);
   assert.equal(ATTEMPTS(st), 3, 'a new list version resets the wait');
-  assert.equal(st.session.get(RETRY_KEY).version, 'ch2:2:h2-hiding');
+  assert.equal(st.session.get(RETRY_KEY).version, 'ch3:2:h2-hiding');
   // the browser starts again: the session storage is empty
   const started = startWorker(st, null, filesWith(HIDING), true);
   await ticks(started);
