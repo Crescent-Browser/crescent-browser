@@ -825,7 +825,8 @@ struct HostingMove::Impl {
       for (const Json& receipt : published.items())
         if (Int(At(receipt, "payload"), "index") > Int(At(held, "payload"), "index") && next.items().size() < kMaxFollowedReceipts) next.Push(receipt);
       if (next.items().empty()) return Wait("unconfirmed");
-      const Json followed = hub->Hosting([&](Hub& h) { return h.HostingFollow(next, membership, membership, head, config.now()); });
+      // (Held to what this Hub itself knew: what the vault took after the last of those moves is not theirs to cover.)
+      const Json followed = hub->Hosting([&](Hub& h) { return h.HostingFollow(next, membership, Json::MakeArray(), 0, config.now()); });
       if (!Ok(followed)) return Wait(Str(followed, "error") == "MOVE_IN_PROGRESS" ? "otherMove" : "unconfirmed");
       return Moved();
     }
