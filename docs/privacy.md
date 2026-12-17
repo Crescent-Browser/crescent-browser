@@ -37,8 +37,12 @@ is false. In that case:
   choices and explains why.
 - The stored `safebrowsing.enabled` value is not changed. If a key is supplied at
   run time (`GOOGLE_API_KEY`), protection follows the user's choice again.
-- Local download warnings for risky file types still apply. They come from the
-  file type policy that ships with the browser.
+- A download is not held for its file type alone (disk images, installers,
+  scripts). Without Safe Browsing nothing can check such a file, so the warning
+  only said that it could not be verified. On macOS the file is quarantined and
+  Gatekeeper checks it when it is opened. Still held: a file whose server calls
+  it something else (a disk image sent as a PDF), a download over an unencrypted
+  connection, and whatever a download policy blocks.
 
 Status: verified on the packaged QA app (see Verification).
 
@@ -222,7 +226,7 @@ PDF raises nothing.
 | PKI metadata (CT log list, pinning) | CT enforcement | Keep (security; required by CT) |
 | Certificate error assistant | Better certificate-error pages | Keep (security) |
 | Safety tips | Look-alike address warnings | Keep (anti-phishing) |
-| File type policies | Download danger levels | Keep (used without Safe Browsing) |
+| File type policies | Download danger levels | Keep (they say which files count as risky when a server mislabels one, and which never open by themselves) |
 | Origin trials | Google's switch for experimental web features | Keep (safety) |
 | Zxcvbn data | Local password strength | Keep |
 | Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |
