@@ -58,3 +58,5 @@ run_block hub-move-hosted-smoke "$crescent/hub_move_hosted_smoke.cc" "hub_move_p
 run_block plan-end-smoke "$crescent/plan_end_smoke.cc" "plan_end_engine.h plan_end_policy.h native/core/sync/json.h" \
   "PlanEndRules PlanEndTable PlanEndMoves PlanEndCancel PlanEndChoices PlanEndKeeping PlanEndAccounts PlanEndGuards PlanEndRestarts PlanEndSimulation" "" \
   "chromium/crescent/plan_end_engine.cc native/core/sync/json.cc"
+run_block plan-end-text-smoke "$crescent/plan_end_text_smoke.cc" "plan_end_text.h" \
+  "TextPanelCases TextList TextSettingsCases TextConfirm TextCodes TextSidebar TextQaCases TextEverything" ""

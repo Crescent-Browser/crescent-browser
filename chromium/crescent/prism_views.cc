@@ -43,6 +43,7 @@
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
 #include "crescent/mac_sync.h"
+#include "crescent/plan_end.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/workspace_commands.h"
 #include "base/task/single_thread_task_runner.h"
@@ -548,7 +549,7 @@ bool ReleaseHiddenBackdrops() {
 // The sidebar's header, beside the traffic lights: the button that hides it.
 // Back, forward, reload and the address are in the page bars.
 // The sync status: a cloud and one short word beside the sidebar toggle, quieter than the toggle (the secondary text colour, small, no fill but a faint hover). From the Profile's real state: this Mac's connection to the Hub
-// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount), and whether a move of the library to or from Crescent Cloud waits for the person (HostedMove). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
+// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends, waits for the person (HostedMove, PlanEnd). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
 SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   using Phase = mac_sync::View::Phase;
   switch (phase) {
@@ -584,6 +585,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
+  facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
   if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
   return facts;
 }
@@ -642,6 +644,7 @@ class SyncStatusButton : public views::Button {
     mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
     join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
+    plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
     follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
@@ -703,7 +706,7 @@ class SyncStatusButton : public views::Button {
   base::WeakPtr<BrowserWindowInterface> browser_;
   SyncStatus status_;
   bool queued_ = false;
-  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, follow_subscription_;
+  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, plan_subscription_, follow_subscription_;
   base::WeakPtrFactory<SyncStatusButton> weak_{this};
 };
 BEGIN_METADATA(SyncStatusButton)

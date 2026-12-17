@@ -308,19 +308,20 @@ index 7b2ff4654f..bbd4e478a4 100644
      chrome_extra_part->PostMainMessageLoopRun();
    }
 diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
-index 27b7773fef..eb9f362dd0 100644
+index 27b7773fef..0feb5e3a23 100644
 --- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
 +++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  
  #include "chrome/browser/chrome_content_browser_client_navigation_throttles.h"
  
 +#include "crescent/peek.h"
++#include "crescent/plan_end_gate.h"
 +
  #include "base/command_line.h"
  #include "base/feature_list.h"
  #include "build/build_config.h"
-@@ -310,6 +312,11 @@ void CreateAndAddChromeThrottlesForNavigation(
+@@ -310,6 +313,15 @@ void CreateAndAddChromeThrottlesForNavigation(
      // NavigationThrottleRegistry::AddThrottle().
      page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
  
@@ -328,6 +329,10 @@ index 27b7773fef..eb9f362dd0 100644
 +    // (crescent/peek.h). It can cancel, so it comes after the metrics
 +    // throttle.
 +    crescent::MaybeAddPeekThrottle(registry);
++#if BUILDFLAG(IS_MAC)
++    // While a plan that ended covers the browser, a menu does not take a page behind the panel elsewhere (crescent/plan_end_gate.h).
++    crescent::plan_end::AddBlockThrottle(registry);
++#endif
 +
      // Appends the X-Geo header to the navigation request if needed.
      if (auto throttle =
@@ -2086,10 +2091,10 @@ index e0224615ed..b44c6d5bd0 100644
                bwi))
            .SetActionId(kActionShowDownloadsPage)
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 7a28550f0e..a07bf7b5fb 100644
+index 7a28550f0e..6dfa5daf1f 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -2,9 +2,32 @@
+@@ -2,9 +2,33 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -2103,6 +2108,7 @@ index 7a28550f0e..a07bf7b5fb 100644
 +#include "crescent/command_bar.h"
 +#include "crescent/keyboard_parity.h"
 +#include "crescent/peek.h"
++#include "crescent/plan_end_gate.h"
 +#include "crescent/tab_switcher.h"
 +#include "crescent/clear_today.h"
 +#include "crescent/workspace_prefs.h"
@@ -2122,7 +2128,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  #include <string>
  #include <string_view>
  
-@@ -50,6 +73,8 @@
+@@ -50,6 +74,8 @@
  #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -2131,7 +2137,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-@@ -77,6 +102,8 @@
+@@ -77,6 +103,8 @@
  #include "components/tabs/public/tab_interface.h"
  #include "components/translate/core/browser/translate_manager.h"
  #include "components/zoom/zoom_controller.h"
@@ -2140,7 +2146,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/profiling.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -160,6 +187,253 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
+@@ -160,6 +188,253 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
  }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -2394,7 +2400,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  }  // namespace
  
  ///////////////////////////////////////////////////////////////////////////////
-@@ -233,6 +507,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
+@@ -233,6 +508,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
    }
  
    profile_pref_registrar_.Init(profile()->GetPrefs());
@@ -2408,7 +2414,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  #if BUILDFLAG(IS_LINUX)
    profile_pref_registrar_.Add(
        prefs::kUseCustomChromeFrame,
-@@ -379,6 +660,12 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -379,6 +661,12 @@ bool BrowserCommandController::IsReservedCommandOrKey(
      return false;
    }
  
@@ -2421,7 +2427,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  #if BUILDFLAG(IS_CHROMEOS)
    // On Chrome OS, the top row of keys are mapped to browser actions like
    // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +715,21 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -428,7 +716,21 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
@@ -2444,7 +2450,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +746,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -445,6 +747,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -2459,7 +2465,7 @@ index 7a28550f0e..a07bf7b5fb 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +829,66 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -520,10 +830,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -2468,6 +2474,10 @@ index 7a28550f0e..a07bf7b5fb 100644
  }
  
  bool BrowserCommandController::IsCommandEnabled(int id) const {
++#if BUILDFLAG(IS_MAC)
++  // A Crescent Cloud plan that ended covers the browser: what would reach its pages is greyed out and does not run (crescent/plan_end_gate.h).
++  if (crescent::plan_end::CommandBlocked(id)) return false;
++#endif
 +  if (crescent::IsKeyboardParityCommand(id))
 +    return !IsInLockedFullscreenMode(/*allow_ontask=*/false) &&
 +           crescent::CanRunKeyboardParityCommand(browser_, id);
@@ -2526,7 +2536,7 @@ index 7a28550f0e..a07bf7b5fb 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +914,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -549,6 +919,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
@@ -2539,7 +2549,7 @@ index 7a28550f0e..a07bf7b5fb 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1793,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1422,8 +1798,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -2551,7 +2561,7 @@ index 7a28550f0e..a07bf7b5fb 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2074,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1702,10 +2079,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -2570,7 +2580,7 @@ index 7a28550f0e..a07bf7b5fb 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2177,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1798,6 +2182,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -2586,7 +2596,7 @@ index 7a28550f0e..a07bf7b5fb 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2348,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1960,3 +2353,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome

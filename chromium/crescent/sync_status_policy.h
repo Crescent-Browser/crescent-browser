@@ -14,6 +14,9 @@ enum class SyncStatusPhase { kOff, kWaiting, kUpdateHub, kChoose, kLinking, kSyn
 // A move of the library to or from Crescent Cloud that waits for the person (hosted_move_text.h: NeedFor).
 enum class MoveNeed { kNone, kKit, kDisk, kSignIn };
 
+// A Crescent Cloud plan that ends and waits for the person while the browser can still be used (plan_end_text.h: NeedFor).
+enum class PlanNeed { kNone, kChoose, kSpace, kSignIn };
+
 struct SyncStatusFacts {
   bool cloud = false;          // this Mac syncs through Crescent Cloud, not a Hub: the sentences say so
   bool hub_mac = false;        // this Mac hosts the account's Hub, which publishes the Profile to the other computers and the phones
@@ -25,6 +28,7 @@ struct SyncStatusFacts {
   int unsent = 0;              // commands waiting to be sent
   bool unplaced = false;       // things from the Hub that this Profile could not put anywhere (MacSync: View::unplaced)
   MoveNeed move = MoveNeed::kNone;
+  PlanNeed plan = PlanNeed::kNone;
   std::u16string moved_waiting;  // the sentence while the library is on a computer this Mac cannot reach yet (hosted_follow_policy.h: WaitingText), "" otherwise
 };
 
@@ -61,6 +65,16 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
       return {SyncStatusKind::kError, u"Disk full", u"Moving your library needs more free space on this Mac. Open Settings > Account."};
     case MoveNeed::kSignIn:
       return {SyncStatusKind::kError, u"Sign in", u"Moving your library waits for you to sign back in. Open Settings > Account."};
+  }
+  // Then a plan that ends, for the same reason: what it asks for has a date.
+  switch (facts.plan) {
+    case PlanNeed::kNone: break;
+    case PlanNeed::kChoose:
+      return {SyncStatusKind::kError, u"Plan ends", u"Your Crescent Cloud plan is ending. Choose a computer for your library. Open Settings > Account."};
+    case PlanNeed::kSpace:
+      return {SyncStatusKind::kError, u"No room", u"The computer chosen for your library doesn’t have enough space for it. Open Settings > Account."};
+    case PlanNeed::kSignIn:
+      return {SyncStatusKind::kError, u"Sign in", u"Your Crescent Cloud plan is ending. Sign out and sign in again. Open Settings > Account."};
   }
   if (facts.hub_mac) return make(SyncStatusKind::kSynced, u"Synced", u"Synced. This Mac is your Hub: your other computers and phones sync with it.");
   if (facts.paused) return make(SyncStatusKind::kPaused, u"Paused", u"Sync with your Hub is paused. Open Settings > Account to resume.");

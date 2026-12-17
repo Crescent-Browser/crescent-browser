@@ -426,8 +426,9 @@ void Engine::Schedule(const std::optional<Step>& step) {
 void Engine::Publish() {
   View view;
   if (!account_.id.empty()) {
-    view = ViewOf(status_ ? &*status_ : nullptr, host_->here(account_.id), from_disk_);
+    view = ViewOf(status_ ? &*status_ : nullptr, host_->here(account_.id), from_disk_, memory_.vault);
     view.signed_in = true;
+    view.unreachable = from_disk_ && read_failures_ > 1;  // (the first read of a launch may go out before the Profile's session is read)
     view.sign_in_again = sign_in_again_;
     view.wish = memory_.wish;
     view.busy = done_ != nullptr || choice_.has_value();
@@ -566,7 +567,8 @@ void Engine::ReadStatus() {
     const int64_t now = host_->Now();
     if (answer.http == 200 && answer.carried) {
       read_failures_ = 0;
-      next_poll_ = now + kPollMs;
+      const bool blocked = status_ && ViewOf(&*status_, host_->here(account_.id), from_disk_, memory_.vault).block;
+      next_poll_ = now + (blocked ? kBlockedPollMs : kPollMs);
     } else if (OldService(answer.http, answer.error)) {
       // No plan ends where the service does not know how: the answer kept here goes too.
       status_.reset();

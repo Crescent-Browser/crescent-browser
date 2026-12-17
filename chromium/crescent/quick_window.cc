@@ -122,6 +122,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "crescent/page_bar_mac.h"
+#include "crescent/plan_end_gate.h"
 #endif
 
 namespace crescent {
@@ -1104,6 +1105,9 @@ BrowserWindowInterface* OpenQuickWindow(Profile* profile,
   BrowserWindowInterface* window = CreateBrowserWindow(std::move(params));
   if (!window) return nullptr;
   QuickWindowIds().insert(window->GetSessionID());
+#if BUILDFLAG(IS_MAC)
+  ResumeLibraryMoves(profile);  // this may be the only window of a start
+#endif
   if (auto* view = BrowserView::GetBrowserViewForBrowser(window)) {
     if (auto* location = view->GetLocationBarView()) {
       // Chromium's ordinary popup fields are read-only. Little Crescent
@@ -1277,6 +1281,10 @@ void PublishProfileNamesForLinkRoutes() {
 
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch) {
   if (!profile) return false;
+#if BUILDFLAG(IS_MAC)
+  // While a plan that ended covers the browser, a link from another app waits behind the panel as a tab, not in a window of its own over it.
+  if (plan_end::Blocked()) return false;
+#endif
   const bool restoring = SessionRestore::IsAnySessionCurrentlyRestoring();
   const ExternalLinkFacts link{.setting_on = profile->GetPrefs()->GetBoolean(kQuickWindowPref),
                                .off_the_record = profile->IsOffTheRecord(),

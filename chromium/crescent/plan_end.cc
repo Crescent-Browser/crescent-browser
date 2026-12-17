@@ -148,6 +148,7 @@ void PlanEnd::Start() {
   windows_.Observe(GlobalBrowserCollection::GetInstance());
   StartQa();
   engine_.Start();
+  engine_.Tick();  // what was kept is told at once: a browser that was blocked is covered from its first window
 }
 
 void PlanEnd::WindowOpened(Profile* profile) {
@@ -331,11 +332,37 @@ Engine::Done Once(PlanEnd::Done done) {
 }
 }  // namespace
 
-void PlanEnd::Claim(Done done) { engine_.Claim(Once(std::move(done))); }
-void PlanEnd::Retarget(const std::string& computer, Done done) { engine_.Retarget(computer, Once(std::move(done))); }
-void PlanEnd::SpaceCheck(bool later, Done done) { engine_.SpaceCheck(later, Once(std::move(done))); }
-void PlanEnd::CancelPlan(Done done) { engine_.CancelPlan(Once(std::move(done))); }
-void PlanEnd::ResumePlan(Done done) { engine_.ResumePlan(Once(std::move(done))); }
+bool PlanEnd::Pretend(Done& done) {
+  if (!shown_) return false;
+  if (done) std::move(done).Run(std::string());
+  return true;
+}
+void PlanEnd::Claim(Done done) {
+  if (!Pretend(done)) engine_.Claim(Once(std::move(done)));
+}
+void PlanEnd::Retarget(const std::string& computer, Done done) {
+  if (!Pretend(done)) engine_.Retarget(computer, Once(std::move(done)));
+}
+void PlanEnd::SpaceCheck(bool later, Done done) {
+  if (!Pretend(done)) engine_.SpaceCheck(later, Once(std::move(done)));
+}
+void PlanEnd::CancelPlan(Done done) {
+  if (!Pretend(done)) engine_.CancelPlan(Once(std::move(done)));
+}
+void PlanEnd::ResumePlan(Done done) {
+  if (!Pretend(done)) engine_.ResumePlan(Once(std::move(done)));
+}
+void PlanEnd::Read() {
+  if (!shown_) engine_.Read();
+}
+void PlanEnd::SignOut() {
+  if (shown_) return;
+  ProfileManager* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  Profile* profile = manager && !speaker_.empty() ? manager->GetProfileByPath(speaker_) : nullptr;
+  cloud::CloudAccount* account = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
+  // (A Mac that hosts the account's Hub cannot sign out; it is not blocked, for the library is on it.)
+  if (account && account->SignOutBlockedText().empty()) account->SignOut();
+}
 
 // ---- QA ----
 void PlanEnd::StartQa() {
@@ -371,6 +398,11 @@ void PlanEnd::OnQa(std::string text) {
       case QaCommand::Kind::kCancelPlan: CancelPlan(QaDone("cancelplan")); break;
       case QaCommand::Kind::kResume: ResumePlan(QaDone("resume")); break;
       case QaCommand::Kind::kRead: engine_.Read(); break;
+      case QaCommand::Kind::kShow:  // "off", like a name there is no case of, goes back to the real one
+        shown_ = QaShown(command.shown);
+        Trace(base::WriteJson(base::DictValue().Set("event", "show").Set("case", command.shown).Set("drawn", shown_.has_value())).value_or("{}"));
+        callbacks_.Notify();
+        break;
     }
   }
 }

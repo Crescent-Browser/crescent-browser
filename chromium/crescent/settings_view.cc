@@ -84,6 +84,10 @@
 #include "crescent/hosted_follow.h"
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
+#include "crescent/plan_end.h"
+#include "crescent/plan_end_cover.h"
+#include "crescent/plan_end_gate.h"
+#include "crescent/plan_end_text.h"
 #include "crescent/hub_move.h"
 #include "crescent/mac_sync.h"
 #include "crescent/mass_removal_policy.h"
@@ -3608,8 +3612,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if BUILDFLAG(IS_MAC)
     // While the whole library is being moved its card stands in place of the sync cards: what they offer would collide with the move.
     if (!HostedMoveCards()) {
+      // What a Crescent Cloud plan that ends asks comes first. It has its own ways to move the library, so the offer of a move stays away while there is such a plan.
+      const bool plan = PlanEndCard();
       PhoneSyncCard();
-      HostedMoveOfferCard();
+      if (!plan) HostedMoveOfferCard();
       VpnCard();
       ThemeSyncCard();
     }
@@ -4241,22 +4247,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
 
   // ---- Moving the whole library to or from Crescent Cloud (crescent/hosted_move.h). Every sentence and choice of button is hosted_move_text.h's. ----
-  static crescent::hosted_move::MoveFacts MoveFactsOf(const crescent::hosted_move::View& view) {
-    crescent::hosted_move::MoveFacts facts;
-    facts.state = view.state;
-    facts.direction = view.direction;
-    facts.problem = view.problem;
-    facts.files_done = view.files_done;
-    facts.files_total = view.files_total;
-    facts.bytes_done = view.bytes_done;
-    facts.bytes_total = view.bytes_total;
-    facts.need_bytes = view.need_bytes;
-    facts.free_bytes = view.free_bytes;
-    facts.can_cancel = view.can_cancel;
-    facts.can_dismiss = view.can_dismiss;
-    facts.has_kit = !view.kit_code.empty();
-    return facts;
-  }
   // The card of a move under way or just over. True while it stands in place of the page's other sync cards.
   bool HostedMoveCards() {
     if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return false;
@@ -4267,7 +4257,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }, weak_.GetWeakPtr()));
     }
     const auto& state = move->view();
-    if (const auto card = crescent::hosted_move::CardFor(MoveFactsOf(state))) {
+    if (const auto card = crescent::hosted_move::CardFor(crescent::plan_end::MoveFactsOf(state))) {
       Header(u"Your library");
       hosted_move_card_ = body_->AddChildView(std::make_unique<HostedMoveCard>(base::BindRepeating(&SettingsView::OnHostedMoveButton, weak_.GetWeakPtr())));
       ShowHostedMove(*card);
@@ -4305,7 +4295,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!hosted_move_card_) return false;
     const auto& state = crescent::hosted_move::HostedMove::Get()->view();
     if (!crescent::hosted_move::CardStandsAlone(state.state, state.can_dismiss) || HostedMovePage() != hosted_move_page_) return false;
-    const auto card = crescent::hosted_move::CardFor(MoveFactsOf(state));
+    const auto card = crescent::hosted_move::CardFor(crescent::plan_end::MoveFactsOf(state));
     if (!card) return false;
     ShowHostedMove(*card);
     return true;
@@ -4346,6 +4336,128 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
                                                                                     : u"Couldn’t save the Recovery Kit file. Try again.";
           self->QueueSelect(kPageAccount);
         }, weak_.GetWeakPtr()));
+  }
+  // What a Crescent Cloud plan that ends asks of the person, or says of where the library went (crescent/plan_end_text.h), and the list of computers to choose from in its place.
+  // True when the account has such a plan, so that the page offers no other move of the library.
+  bool PlanEndCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return false;
+    auto* plan = crescent::plan_end::PlanEnd::Get();
+    if (!plan_end_subscription_) {
+      plan_end_subscription_ = plan->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        // (The service says more than the card does: only a card that would differ is drawn again, so the focus and the place in the page stay.)
+        if (!view || view->section_ != kPageAccount) return;
+        std::string page = view->PlanEndPage();
+        if (page == view->plan_end_page_) return;
+        view->plan_end_page_ = std::move(page);  // drawn once for a change, also while the move’s card stands in this one’s place
+        view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    plan_end_page_ = PlanEndPage();
+    // The service speaks for the account signed in; a window with none has nothing to say of its plan. (A case QA shows is drawn for any.)
+    if (!plan->shown()) {
+      auto* account = SyncAccount();
+      if (!account || account->View().kind != cloud::AccountView::Kind::kSignedIn) return false;
+    }
+    const crescent::plan_end::Facts facts = crescent::plan_end::ScreenFacts();
+    const bool has_plan = facts.view.signed_in && facts.view.known && !facts.view.phase.empty() && facts.view.phase != "none";
+    if (facts.view.unreachable || facts.view.phase == "none") plan_end_list_ = false;  // nothing can be chosen then
+    const auto card = crescent::plan_end::SettingsFor(facts);
+    if (plan_end_list_) {
+      PlanEndList(facts);
+      return true;
+    }
+    if (!card) return has_plan;
+    Header(u"Crescent Cloud plan");
+    auto* group = Card();
+    for (const std::string& line : card->lines) Label(group, base::UTF8ToUTF16(line));
+    if (!plan_end_chosen_.empty() && (plan->shown() || (facts.view.target && facts.view.target->id == plan_end_chosen_)))
+      Note(group, base::UTF8ToUTF16(crescent::plan_end::ChosenText(plan_end_chosen_name_)));
+    if (!card->note.empty()) Note(group, base::UTF8ToUTF16(card->note));
+    if (!card->buttons.empty()) {
+      auto* row = Row(group, u"");
+      for (const crescent::plan_end::Button& button : card->buttons)
+        AddPlainButton(row, base::UTF8ToUTF16(button.label), base::BindRepeating(&SettingsView::OnPlanEndButton, weak_.GetWeakPtr(), button.action));
+    }
+    return has_plan;
+  }
+  void PlanEndList(const crescent::plan_end::Facts& facts) {
+    const crescent::plan_end::ComputerList list = crescent::plan_end::ListFor(facts);
+    Header(base::UTF8ToUTF16(list.title));
+    auto* group = Card();
+    if (!list.empty.empty()) Label(group, base::UTF8ToUTF16(list.empty));
+    for (const crescent::plan_end::ComputerRow& computer : list.rows) {
+      const std::u16string name = base::UTF8ToUTF16(computer.name);
+      const std::u16string choose = base::UTF8ToUTF16(crescent::plan_end::kChooseRow);
+      auto* button = Action(group, name, choose, base::BindRepeating(&SettingsView::ChoosePlanEndComputer, weak_.GetWeakPtr(), computer.id, computer.name),
+                            choose + u" " + name + u", " + base::UTF8ToUTF16(computer.detail));
+      if (auto* row = views::AsViewClass<SettingsRow>(button->parent())) row->AddSubtitle(base::UTF8ToUTF16(computer.detail));
+    }
+    if (!facts.view.error.empty()) Note(group, base::UTF8ToUTF16(crescent::plan_end::CodeText(facts.view.error, facts.view)));
+    AddPlainButton(Row(group, u""), base::UTF8ToUTF16(crescent::plan_end::kBack), base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      if (!self) return;
+      self->plan_end_list_ = false;
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr()));
+  }
+  // What the card or the list in its place says now, to tell whether it must be drawn again.
+  std::string PlanEndPage() {
+    const crescent::plan_end::Facts facts = crescent::plan_end::ScreenFacts();
+    std::string page = facts.view.phase + "\n" + facts.view.error + "\n";
+    if (const auto card = crescent::plan_end::SettingsFor(facts)) {
+      for (const std::string& line : card->lines) page += line + "\n";
+      page += card->note + "\n";
+      for (const crescent::plan_end::Button& button : card->buttons) page += button.label + "\n";
+    }
+    if (plan_end_list_)
+      for (const crescent::plan_end::ComputerRow& computer : crescent::plan_end::ListFor(facts).rows) page += computer.id + computer.name + computer.detail + "\n";
+    return page;
+  }
+  void OnPlanEndButton(crescent::plan_end::Action action) {
+    using Action = crescent::plan_end::Action;
+    auto* plan = crescent::plan_end::PlanEnd::Get();
+    plan_end_chosen_.clear();
+    switch (action) {
+      case Action::kChoose:
+        plan_end_list_ = true;
+        QueueSelect(kPageAccount);
+        break;
+      case Action::kClaim: plan->Claim(PlanEndDone()); break;
+      case Action::kSpaceRetry: plan->SpaceCheck(/*later=*/false, PlanEndDone()); break;
+      case Action::kLater: plan->SpaceCheck(/*later=*/true, PlanEndDone()); break;
+      case Action::kResume: plan->ResumePlan(PlanEndDone()); break;
+      case Action::kCancelPlan:
+        AskFirst(crescent::plan_end::ConfirmCancel(crescent::plan_end::ScreenFacts()), base::BindOnce(&SettingsView::CancelCrescentPlan, weak_.GetWeakPtr()));
+        break;
+      case Action::kCancelAgain: CancelCrescentPlan(); break;
+      case Action::kRead: plan->Read(); break;
+      case Action::kAccountPage: OpenAccountPage(); break;
+      case Action::kSignOut: plan->SignOut(); break;
+      // The move's own buttons are on its card, and on the panel that covers the browser.
+      case Action::kMoveRetry:
+      case Action::kSaveKit:
+      case Action::kCopyKit:
+      case Action::kKitSaved:
+      case Action::kCancelMove: break;
+    }
+  }
+  void CancelCrescentPlan() { crescent::plan_end::PlanEnd::Get()->CancelPlan(PlanEndDone()); }
+  // The card is drawn again when a choice has had its answer: what became of it is in the view.
+  crescent::plan_end::PlanEnd::Done PlanEndDone() {
+    return base::BindOnce([](base::WeakPtr<SettingsView> self, std::string) {
+      if (self) self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr());
+  }
+  void ChoosePlanEndComputer(const std::string& computer, const std::string& name) {
+    crescent::plan_end::PlanEnd::Get()->Retarget(computer, base::BindOnce([](base::WeakPtr<SettingsView> self, std::string id, std::string chosen, std::string code) {
+      if (!self) return;
+      // "changed": someone else chose a moment ago, so the list stays, with that said on it.
+      if (code != "changed") self->plan_end_list_ = false;
+      if (code.empty()) {
+        self->plan_end_chosen_ = id;
+        self->plan_end_chosen_name_ = chosen;
+      }
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr(), computer, name));
   }
   // The offer to start a move, under the sync card: only one that can start, or what stands in its way.
   void HostedMoveOfferCard() {
@@ -5343,6 +5455,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   bool hosted_move_wants_focus_ = false;
   crescent::hosted_move::CloudPlan cloud_plan_ = crescent::hosted_move::CloudPlan::kUnknown;
   std::optional<std::u16string> cloud_plan_for_;  // whose access was asked
+  base::CallbackListSubscription plan_end_subscription_;
+  std::string plan_end_page_;                           // what the plan's card said when the page was drawn (PlanEndPage)
+  bool plan_end_list_ = false;                          // the list of computers stands in the card's place
+  std::string plan_end_chosen_, plan_end_chosen_name_;  // the computer just chosen from it
 #endif
   views::ViewTracker join_code_;
   views::ViewTracker join_route_;
@@ -5420,6 +5536,10 @@ class SettingsNativeWidgetMac : public views::NativeWidgetMac {
 #endif
 bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate) {
   if (!browser || browser->GetProfile()->IsOffTheRecord()) return false;
+#if BUILDFLAG(IS_MAC)
+  // While a plan that ended covers the browser, nothing opens over the panel; "true", or Chromium's own settings page would open in a tab instead. (The app menu's Settings… is no command.)
+  if (crescent::plan_end::Blocked()) return true;
+#endif
   auto* owner = BrowserView::GetBrowserViewForBrowser(browser);
   if (!owner) return false;
   if (!owner->GetProperty(kSettingsWindow))
