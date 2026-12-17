@@ -30,6 +30,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_service.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
@@ -185,6 +186,39 @@ size_t CountRows(crescent::SyncSqliteStore& file, const char* space) {
   t->scan(t->user, space, reinterpret_cast<const uint8_t*>(""), 0,
           [](void* ctx, const uint8_t*, size_t, const uint8_t*, size_t) { ++*static_cast<size_t*>(ctx); return 0; }, &count);
   return count;
+}
+
+// The files a Hub takes up from the Hub kept beside it: linked rather than copied, and neither folder can change what the other holds.
+void LinkedFiles() {
+  g_scenario = "linked files";
+  base::ScopedTempDir temp;
+  Check(temp.CreateUniqueTempDir(), "temp dir");
+  const base::FilePath from = temp.GetPath().AppendASCII("kept"), to = temp.GetPath().AppendASCII("taken");
+  crescent::SyncBlobStore kept(from), taken(to);
+  const std::string a(64, 'a'), b(64, 'b'), c(64, 'c');
+  const auto bytes = [](const std::string& text) { return std::vector<uint8_t>(text.begin(), text.end()); };
+  const auto inode = [](const base::FilePath& file) {
+    struct stat info = {};
+    return stat(file.value().c_str(), &info) == 0 ? info.st_ino : 0;
+  };
+  Check(kept.Put(a, bytes("first")) && kept.Put(b, bytes("second")) && kept.Put(c, bytes("third")), "three files");
+  Check(base::WriteFile(from.AppendASCII("half-written.tmp"), "x"), "and a stray one");
+  // A file marked unchangeable cannot be linked.
+  Check(chflags(from.AppendASCII(c).value().c_str(), UF_IMMUTABLE) == 0, "one that will not link");
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up");
+  Check(chflags(from.AppendASCII(c).value().c_str(), 0) == 0, "unmarked");
+  Check(taken.Get(a) == bytes("first") && taken.Get(b) == bytes("second") && taken.Get(c) == bytes("third"), "every file is there");
+  Check(inode(from.AppendASCII(a)) == inode(to.AppendASCII(a)) && inode(from.AppendASCII(b)) == inode(to.AppendASCII(b)), "once on the disk");
+  Check(inode(from.AppendASCII(c)) != inode(to.AppendASCII(c)), "copied where it cannot be linked");
+  Check(!base::PathExists(to.AppendASCII("half-written.tmp")), "only files under a hash's name");
+  // Done again over what is there, as after a crash part way: nothing is written into a shared file.
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up again");
+  Check(kept.Get(a) == bytes("first") && taken.Get(a) == bytes("first") && kept.Get(c) == bytes("third"), "the same files");
+  Check(taken.Put(a, bytes("replaced")) && taken.Delete(b), "one replaced and one removed here");
+  Check(kept.Get(a) == bytes("first") && kept.Get(b) == bytes("second"), "the kept folder is as it was");
+  Check(kept.Put(c, bytes("changed")) && kept.Delete(a), "and the other way round");
+  Check(taken.Get(a) == bytes("replaced") && taken.Get(c) == bytes("third"), "this folder is as it was");
+  Check(crescent::SyncBlobStore::LinkFiles(temp.GetPath().AppendASCII("none"), to.AppendASCII("empty")), "no folder, no files");
 }
 
 void FirstRunAndSecretsAtRest() {
@@ -746,6 +780,7 @@ void CallsFromManyThreadsAndStop() {
 int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
+  LinkedFiles();
   FirstRunAndSecretsAtRest();
   PhoneSyncRestartRevoke();
   FrozenHubStaysFrozen();

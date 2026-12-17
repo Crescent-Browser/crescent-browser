@@ -29,6 +29,11 @@ class SyncBlobStore : public sync::BlobStore {
   bool Delete(const std::string& hash) override;
   std::vector<std::pair<std::string, int64_t>> List() override;
 
+  // Gives the folder `to` every file of the folder `from` without keeping it twice: a hard link to each, or a copy where it cannot be linked. Safe between two folders of this
+  // class, because a file here is never written into: Put renames a new file over the name and Delete takes only the name away, so neither folder changes what the other holds.
+  // False: a file could not be brought over.
+  static bool LinkFiles(const base::FilePath& from, const base::FilePath& to);
+
  private:
   base::FilePath PathOf(const std::string& hash) const;  // empty for anything that is not a file's hash
   const base::FilePath directory_;

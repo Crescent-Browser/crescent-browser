@@ -69,7 +69,8 @@ bool MakeOwnerOnly(const base::FilePath& folder) {
   return base::CreateDirectory(folder) && base::SetPosixFilePermissions(folder, base::FILE_PERMISSION_USER_MASK);
 }
 
-// The staged Hub folder, made from `from` (the Hub this computer was; only copied) or empty when `from` is. The same one again when it was made the same way.
+// The staged Hub folder, made from `from` (the Hub this computer was; left as it is) or empty when `from` is. The same one again when it was made the same way. The journal is
+// copied; the files, which nothing ever writes into, are shared with it (SyncBlobStore::LinkFiles), so that taking them up again needs no room on the disk.
 bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from) {
   const base::FilePath mark = folder.AppendASCII(kStoreMark);
   const std::string want = from.empty() ? "new" : "kept";
@@ -81,8 +82,7 @@ bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from)
     if (!base::CopyFile(from.AppendASCII(kHubFile), folder.AppendASCII(kHubFile))) return false;
     const base::FilePath log = from.AppendASCII(std::string(kHubFile) + "-wal");
     if (base::PathExists(log) && !base::CopyFile(log, folder.AppendASCII(std::string(kHubFile) + "-wal"))) return false;
-    const base::FilePath kept = from.AppendASCII(SyncBlobStore::kFolder);
-    if (base::DirectoryExists(kept) && !base::CopyDirectory(kept, files, /*recursive=*/true)) return false;
+    if (!SyncBlobStore::LinkFiles(from.AppendASCII(SyncBlobStore::kFolder), files)) return false;
   }
   return MakeOwnerOnly(files) && base::ImportantFileWriter::WriteFileAtomically(mark, want);
 }

@@ -1,12 +1,15 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/sync_blob_store.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
+#include "base/posix/eintr_wrapper.h"
 #include <native/core/sync/json.h>
 
 namespace crescent {
@@ -64,6 +67,19 @@ std::vector<std::pair<std::string, int64_t>> SyncBlobStore::List() {
   }
   std::sort(out.begin(), out.end());
   return out;
+}
+
+bool SyncBlobStore::LinkFiles(const base::FilePath& from, const base::FilePath& to) {
+  if (!base::CreateDirectory(to)) return false;
+  base::SetPosixFilePermissions(to, base::FILE_PERMISSION_USER_MASK);
+  SyncBlobStore source(from);
+  for (const auto& [hash, size] : source.List()) {  // files under a hash's name only: no link, no half-written file
+    const base::FilePath file = source.PathOf(hash), target = to.AppendASCII(hash);
+    // The name is taken away first: a copy onto a name already linked would write into the file the other folder holds.
+    if (!base::DeleteFile(target)) return false;
+    if (HANDLE_EINTR(link(file.value().c_str(), target.value().c_str())) != 0 && !base::CopyFile(file, target)) return false;
+  }
+  return true;
 }
 
 }  // namespace crescent

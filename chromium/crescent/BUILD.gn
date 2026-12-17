@@ -1547,6 +1547,7 @@ if (is_posix) {
     testonly = true
     sources = [ "sync_hub_service_smoke.cc" ]
     deps = [
+      ":sync_blob_store",
       ":sync_crypto",
       ":sync_hub_service",
       ":sync_http",
