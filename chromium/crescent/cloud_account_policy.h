@@ -26,6 +26,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "crescent/cloud_endpoints.h"
+#include "crescent/hosted_follow_policy.h"
 #include "crypto/hash.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
@@ -132,7 +133,7 @@ inline std::string_view HostedProblemText(std::string_view code) {
     return "Sign out and sign in again. If you use email and password, sign in with Apple, Google or Microsoft for now.";
   if (code == "hosted_unavailable") return "Crescent Cloud isn’t available right now. Try again later.";
   if (code == "too_many_requests") return "Too many attempts. Wait a few minutes and try again.";
-  if (code == "placement_changed") return "Your library now syncs somewhere else. This Mac has stopped syncing and keeps its changes here.";
+  if (code == "placement_changed") return hosted_follow::kMovedText;  // (only where this Mac cannot go after it by itself: hosted_follow.h)
   if (code == "offline" || code == "UNAVAILABLE") return "Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.";
   return "Crescent Cloud couldn’t finish setting up. Try again.";
 }

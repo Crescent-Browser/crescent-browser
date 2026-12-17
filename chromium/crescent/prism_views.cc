@@ -39,6 +39,7 @@
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/cloud_account.h"
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
 #include "crescent/mac_sync.h"
@@ -583,6 +584,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
+  if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
   return facts;
 }
 
@@ -640,6 +642,7 @@ class SyncStatusButton : public views::Button {
     mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
     join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
+    follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
     Update();
@@ -700,7 +703,7 @@ class SyncStatusButton : public views::Button {
   base::WeakPtr<BrowserWindowInterface> browser_;
   SyncStatus status_;
   bool queued_ = false;
-  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_;
+  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, follow_subscription_;
   base::WeakPtrFactory<SyncStatusButton> weak_{this};
 };
 BEGIN_METADATA(SyncStatusButton)

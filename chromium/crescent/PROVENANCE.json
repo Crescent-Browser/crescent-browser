@@ -634,6 +634,24 @@
     "hooks_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_follow.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_policy.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_smoke.cc": {
+      "provenance": "crescent"
+    },
     "hosted_move.cc": {
       "provenance": "crescent"
     },

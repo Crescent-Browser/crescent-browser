@@ -27,6 +27,10 @@
 #include "native/core/sync/hub_move.h"
 #include "native/core/sync/membership.h"
 #include "native/core/sync/providers/openssl_crypto.h"
+#ifdef CRESCENT_TEST_BROWSER_FOLLOW  // set by the CMake build alone, which has the stand-ins in test/follow
+#include "crescent/hosted_follow_core.h"
+#include "crescent/sync_replica_service.h"
+#endif
 #include "native/core/sync/publisher.h"
 #include "native/core/sync/store.h"
 #include "native/core/sync/transport.h"
@@ -1952,12 +1956,16 @@ void NothingStartsSignedOut() {
 
 // ---- removed from the vault ----
 // The record another computer of the vault makes to remove this one.
+Json RemovalOf(Follower& by, const std::string& device);
 Json Removal(Follower& by, Computer& c) {
   std::string device;
   Must(c.replica->WithDeviceKey([&](const KeyPair&, const std::string& id) {
     device = id;
     return Object({{"ok", Json(true)}});
   }), "this computer's ID");
+  return RemovalOf(by, device);
+}
+Json RemovalOf(Follower& by, const std::string& device) {
   MemoryStore copy;  // made on a copy: the other computer's own state is not the test's business
   copy.Load(by.rows.Dump());
   Store rows(copy.table());
@@ -2533,6 +2541,184 @@ void FollowerBehind(bool to_cloud) {
   Check(Ok(level) && True(level, "moved"), "no chain offered stands for its own: " + CanonicalJson(level));
 }
 
+// ---- the browser's own calls for following (chromium/crescent/hosted_follow_core.cc) ----
+#ifdef CRESCENT_TEST_BROWSER_FOLLOW
+namespace fc = crescent::follow_core;
+namespace hf = crescent::hosted_follow;
+
+// One page of receipts as the browser keeps it: the status, and the body as it came.
+fc::Page PageOf(const Json& reply) { return fc::Page{static_cast<int>(IntOf(reply, "status")), CanonicalJson(At(reply, "body"))}; }
+std::shared_ptr<crescent::HostedNetwork> ServiceOf(Network& net) {
+  auto network = std::make_shared<crescent::HostedNetwork>();
+  network->answer = [&net](const HttpRequest& r) { return net.Send(r); };
+  return network;
+}
+
+// Following to Crescent Cloud: the receipts from the account, what is read of the open pairing, and the follow, with the chain asked of the service.
+void BrowserFollowsToTheService() {
+  g_scenario = "the browser follows to the service";
+  Network net;
+  Computer c(&net);
+  OwnHub(c);
+  Follower f(&net), newer(&net);
+  f.Join(c);
+  Follower gone(&net);
+  gone.Join(c);
+  newer.Join(c);  // records `f` has not seen: its own chain is too short
+  f.Edit("unsent");
+  Must(c.hub->Call("revoke", Object({{"device", At(gone.Status(), "device")}})), "one is removed");
+  gone.replica->Sync();
+
+  std::map<int64_t, fc::Page> pages;
+  const fc::Receipts first = fc::ReadReceipts(pages);
+  Check(first.missing == std::optional<int64_t>(0), "the first page is asked for");
+  pages[0] = PageOf(net.accounts.Handover(0));
+  Check(fc::ReadReceipts(pages).state == hf::Receipts::kNone && !fc::ReadReceipts(pages).missing, "a library that never moved has none");
+  for (const fc::Page& bad : {fc::Page{404, R"({"error":"other"})"}, fc::Page{404, "<html>"}, fc::Page{500, R"({"error":"not_found"})"}, fc::Page{0, ""},
+                              fc::Page{200, R"({"receipts":[],"more":false})"}}) {
+    pages[0] = bad;
+    Check(fc::ReadReceipts(pages).state == hf::Receipts::kLater, "no receipts and no word that there are none: " + std::to_string(bad.status) + " " + bad.body);
+  }
+
+  Begin(c, "upload");
+  Check(S(Drive(c, true).answer, "state") == "done", "moved");
+  pages[0] = PageOf(net.accounts.Handover(0));
+  const fc::Receipts receipts = fc::ReadReceipts(pages);
+  Check(receipts.state == hf::Receipts::kHave && !receipts.missing && receipts.key == net.service.Key() && !receipts.device.empty() && !receipts.list.empty(), "the receipts, and who has it now");
+
+  crescent::SyncReplicaService service(f.replica.get());
+  const fc::Pairing pairing = fc::ReadPairing(&service, receipts.device);
+  Check(pairing.ok && !pairing.removed && pairing.vault == S(f.Status(), "vault") && pairing.hint == S(f.Status(), "bonjourHint") && !pairing.hint.empty(), "the open pairing");
+  crescent::SyncReplicaService removed(gone.replica.get());
+  const fc::Pairing out = fc::ReadPairing(&removed, receipts.device);
+  Check(out.ok && out.removed, "a removed Mac reads as removed: " + CanonicalJson(gone.Status()));
+
+  auto cancelled = std::make_shared<std::atomic<bool>>(true);
+  const std::string before = CanonicalJson(f.Status());
+  Check(fc::Follow(&service, receipts.list, std::nullopt, true, ServiceOf(net), cancelled).followed == hf::Followed::kFailed, "dropped: nothing is asked");
+  *cancelled = false;
+  Check(fc::Follow(&service, receipts.list, std::nullopt, true, nullptr, cancelled).followed == hf::Followed::kFailed, "no service to ask");
+  Check(CanonicalJson(f.Status()) == before, "and nothing changed");
+  const hf::Answer answer = fc::Follow(&service, receipts.list, std::nullopt, true, ServiceOf(net), cancelled);
+  Check(answer.followed == hf::Followed::kMoved && answer.to_cloud, "followed to Crescent Cloud");
+  f.Open(true);
+  f.Settle();
+  c.mover.reset();  // the computer that moved it, looking at the service now
+  c.hub.reset();
+  c.OpenReplica();
+  Settle(c);
+  Check(f.WaitsQuietly(0) && HoldsAll(ParseJson(c.replica->CallText("tree", "{}"), ParseOptions{false, 128}), {"unsent", "pin1"}), "what waited is there: " + CanonicalJson(f.Status()));
+  crescent::SyncReplicaService again(f.replica.get());
+  Check(fc::Follow(&again, receipts.list, std::nullopt, true, ServiceOf(net), cancelled).followed == hf::Followed::kNotMoved, "there already");
+}
+
+// Following home to a computer: its address from the pairing code it makes, only from that computer's own, and nothing without an address.
+void BrowserFollowsToAComputer() {
+  g_scenario = "the browser follows to a computer";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  Follower f(&net);
+  f.Enrol(c);
+  // The computer's own name, written while it was on the service: the move home gives it the computer's device key, so that is the id the name is under.
+  const std::string computer = S(c.replica->Status(), "device");
+  const Json label = Object({{"op", Json("collection.put")}, {"collection", Json("devices")}, {"key", Json(computer)},
+                             {"value", Object({{"name", Json("Study Mac")}, {"platform", Json("mac")}})}});
+  Must(c.ReplicaCommand(Command("cmd-label", {label})), "its label");
+  Settle(c);
+  f.Settle();
+  f.Edit("unsent");
+  Begin(c, "home");
+  Check(S(Drive(c, false).answer, "state") == "done", "came home");
+  OpenHome(c);
+  const std::map<int64_t, fc::Page> pages{{0, PageOf(net.accounts.Handover(0))}};
+  const fc::Receipts receipts = fc::ReadReceipts(pages);
+  Check(receipts.state == hf::Receipts::kHave && receipts.device == computer, "the receipts name that computer");
+
+  crescent::SyncReplicaService service(f.replica.get());
+  const fc::Pairing pairing = fc::ReadPairing(&service, receipts.device);
+  Check(pairing.ok && pairing.computer == "Study Mac", "the computer's name: " + pairing.computer);
+
+  const Json code = c.hub->Call("pairingCode", Object({{"routes", List({Object({{"k", Json("ip")}, {"host", Json("192.168.1.20")}, {"port", Json(4243)}})})}}));
+  Must(code, "a pairing code");
+  const std::vector<hf::Address> found = fc::CodeRoutes(S(code, "url"), receipts.key, pairing.vault);
+  Check(found == std::vector<hf::Address>{{"192.168.1.20", 4243}}, "its address: " + std::to_string(found.size()));
+  Check(fc::CodeRoutes(S(code, "url"), net.service.Key(), pairing.vault).empty(), "not from another computer's code");
+  Check(fc::CodeRoutes(S(code, "url"), receipts.key, "another").empty(), "not from another library's");
+  Check(fc::CodeRoutes("crescent://nothing", receipts.key, pairing.vault).empty() && fc::CodeRoutes(S(code, "url"), "", pairing.vault).empty(), "nothing from nothing");
+
+  auto cancelled = std::make_shared<std::atomic<bool>>(false);
+  const std::string before = CanonicalJson(f.Status());
+  Check(fc::Follow(&service, receipts.list, std::nullopt, false, nullptr, cancelled).followed == hf::Followed::kNoAddress, "a computer, and no address");
+  Check(fc::Follow(&service, "[]x", std::nullopt, false, nullptr, cancelled).followed == hf::Followed::kFailed && CanonicalJson(f.Status()) == before, "nothing changed");
+  const hf::Answer answer = fc::Follow(&service, receipts.list, hf::Address{"127.0.0.1", 4243}, false, nullptr, cancelled);
+  Check(answer.followed == hf::Followed::kMoved && !answer.to_cloud, "followed to the computer");
+  f.reached = c.hub.get();
+  f.Open(false);
+  f.Settle();
+  Check(f.WaitsQuietly(0) && HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"unsent", "pin1"}), "what waited is there: " + CanonicalJson(f.Status()));
+}
+#endif
+
+// ---- removed while away, and the vault moved afterwards ----
+// The chain this follower knows is too short, and the place the vault went to gives a removed computer no chain. It comes out as removed, on that place's signed word only.
+void FollowerRemovedBeforeTheMove(bool to_cloud) {
+  g_scenario = std::string("a follower removed before the vault went to ") + (to_cloud ? "the service" : "a computer");
+  Network net;
+  Computer c(&net);
+  if (to_cloud) OwnHub(c);
+  else CloudBorn(c);
+  Follower f(&net), other(&net);
+  if (to_cloud) {
+    f.Join(c);
+    other.Join(c);
+    f.Edit("unsent");
+    Must(c.hub->Call("revoke", Object({{"device", At(f.Status(), "device")}})), "removed at the computer");
+  } else {
+    f.Enrol(c);
+    Settle(c);
+    other.Enrol(c);
+    Settle(c);
+    f.Edit("unsent");
+    Must(net.service.hub->Call("appendMember", List({RemovalOf(other, S(f.Status(), "device"))}), Now()), "removed at the service");
+    Settle(c);
+  }
+  Begin(c, to_cloud ? "upload" : "home");
+  Check(S(Drive(c, to_cloud).answer, "state") == "done", "moved");
+  const Json receipts = ArrayOf(net.service.published);
+  const Json short_of = f.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(S(short_of, "error") == "BAD_HOSTING_TRANSFER", "its own chain is too short: " + CanonicalJson(short_of));
+  if (!to_cloud) {
+    OpenHome(c);
+    f.reached = c.hub.get();
+  }
+  const Transport place = [&](const HttpRequest& r) { return to_cloud ? net.Send(r) : f.ToComputer(r); };
+  const auto removed = [&] { return S(f.Status(), "phase") == "revoked"; };
+  const auto altered = [&](const std::function<void(const HttpRequest&, HttpResponse&)>& change) {
+    return f.replica->ChainAt([&](const HttpRequest& r) {
+      HttpResponse answer = place(r);
+      change(r, answer);
+      return answer;
+    }, to_cloud, receipts);
+  };
+  const Json unsigned_word = altered([](const HttpRequest&, HttpResponse& answer) { answer.headers.clear(); });
+  Check(S(unsigned_word, "error") == "UNAVAILABLE" && !removed(), "an unsigned word removes nothing: " + CanonicalJson(unsigned_word));
+  const Json forged = altered([&](const HttpRequest& r, HttpResponse& answer) {
+    const KeyPair stranger = net.service.crypto.Generate();
+    answer.headers.clear();
+    answer.headers["crescent-hub-signature"] = SignResponse(net.service.crypto, stranger.handle, {r.headers.at("Crescent-Signature"), answer.status, ToBytes(answer.body)});
+    net.service.crypto.Release(stranger.handle);
+  });
+  Check(S(forged, "error") == "UNAVAILABLE" && !removed(), "nor does a stranger's signature: " + CanonicalJson(forged));
+  const Json nobodys = f.replica->ChainAt(place, to_cloud, List({receipts.items().front().Get("payload") ? Object({{"payload", At(receipts.items().front(), "payload")}}) : Json()}));
+  Check(S(nobodys, "error") == "BAD_HOSTING_TRANSFER" && !removed(), "nor handovers that do not verify: " + CanonicalJson(nobodys));
+  Check(S(f.replica->ChainAt(place, to_cloud), "error") == "DEVICE_REVOKED" && !removed(), "without the handovers the refusal is only passed on");
+  const Json told = f.replica->ChainAt(place, to_cloud, receipts);
+  Check(S(told, "error") == "DEVICE_REVOKED" && removed(), "the place that holds it says so: it is removed: " + CanonicalJson(told));
+  const Json after = f.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(S(after, "error") == "DEVICE_REVOKED" && IntOf(f.Status(), "pending") == 1, "and stays so, with what it never sent: " + CanonicalJson(after));
+}
+
 // ---- the matrix ----
 struct Shape {
   const char* name;
@@ -2674,6 +2860,12 @@ int main() {
   FileGoneAfterListing();
   FollowerBehind(true);
   FollowerBehind(false);
+#ifdef CRESCENT_TEST_BROWSER_FOLLOW
+  BrowserFollowsToTheService();
+  BrowserFollowsToAComputer();
+#endif
+  FollowerRemovedBeforeTheMove(true);
+  FollowerRemovedBeforeTheMove(false);
   Matrix({"matrix: upload", true, OwnHub});
   Matrix({"matrix: home, born at the service", false, CloudBorn});
   const auto lapsed = [](Computer& c) { CloudBorn(c); Lapse(c); };

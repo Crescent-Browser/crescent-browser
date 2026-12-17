@@ -152,6 +152,7 @@ struct StageInput {
   std::string from_device;    // A's device id (the `from` of the record)
   std::string from_name;      // what A is called
   int port = 0;
+  std::set<std::string> gone_folders;  // linked folders that are no Profile here any more (hub_move_policy.h: GoneFolders)
 };
 
 // Every store this computer has of the replica's vault (on the replica's sequence): whether one shows it has been on Crescent Cloud.
@@ -182,6 +183,7 @@ std::string StageTask(StageInput in, SyncReplicaService* service, base::FilePath
   HubRecords records;
   records.client_dir = client_dir;
   records.links_json = service->Links();
+  records.gone_folders = in.gone_folders;
   records.devices = in.host_devices;
   records.deleted = in.host_deleted;
   records.own_device = own_device;
@@ -1398,14 +1400,27 @@ void HubMove::StartStaging(const base::DictValue& status) {
   Put("state", base::Value(std::string(ToName(ToState::kStaging))));
   Save();
   busy_ = true;
+  // The links first: which of those Profiles were deleted here is asked on this thread, and the Hub is staged without them.
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
-      base::BindOnce([](StageInput in, SyncReplicaService* service, base::FilePath dir) { return StageTask(std::move(in), service, std::move(dir)); }, std::move(in)),
-      base::BindOnce(&HubMove::OnStaged, weak_.GetWeakPtr()));
-  if (!queued) {
-    busy_ = false;
-    Put("state", base::Value(std::string(ToName(ToState::kWaiting))));
-    OpenReplica();
-  }
+      base::BindOnce([](SyncReplicaService* service, base::FilePath) { return service->Links(); }),
+      base::BindOnce(
+          [](base::WeakPtr<HubMove> self, StageInput in, std::string links_json) {
+            if (!self) return;
+            in.gone_folders = GoneFolders(LinkedFolders(links_json), [](const std::string& folder) { return mac_sync::MacSync::Get()->ProfileDeleted(folder); });
+            const bool staging = DesktopSyncJoin::Get()->PostToReplica<std::string>(
+                base::BindOnce([](StageInput in, SyncReplicaService* service, base::FilePath dir) { return StageTask(std::move(in), service, std::move(dir)); }, std::move(in)),
+                base::BindOnce(&HubMove::OnStaged, self));
+            if (!staging) self->StagingNotStarted();
+          },
+          weak_.GetWeakPtr(), std::move(in)));
+  if (!queued) StagingNotStarted();
+}
+
+// No replica is open to stage from: it is opened, and the next look at the old Hub stages again.
+void HubMove::StagingNotStarted() {
+  busy_ = false;
+  Put("state", base::Value(std::string(ToName(ToState::kWaiting))));
+  OpenReplica();
 }
 
 void HubMove::OnStaged(std::string error) {

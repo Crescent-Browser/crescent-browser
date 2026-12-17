@@ -159,6 +159,7 @@ class HubMove {
   void PollHub();
   void OnPolled(std::string answer);
   void StartStaging(const base::DictValue& status);
+  void StagingNotStarted();
   void OnStaged(std::string error);
   void SendAccept();
   void OnAccept(cloud::HubMoveAnswer answer);

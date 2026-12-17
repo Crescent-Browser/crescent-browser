@@ -81,6 +81,7 @@
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
 #include "crescent/hub_move.h"
@@ -4539,7 +4540,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         // (a Mac the system will not let onto the local network says how to allow it, once: nothing searches again by itself)
         if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
         else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
-        else Note(card, hosted ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries." : u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
+        else if (!HostedFollow::Get()->view().waiting)  // (a library that moved has its own sentence at the top of the card: FollowWaitingRow)
+          Note(card, hosted ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries." : u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
         sync_now();
         return;
       case Phase::kNeedsWindow:
@@ -4585,11 +4587,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }, weak_.GetWeakPtr()));
     }
     join->StartIfEnabled();
+    FollowWaitingRow(card);
     auto state = join->view();
     const bool qa = DesktopSyncJoin::QaEnabled();
     // (A Mac the Hub removed says so in words below, never by its code.)
     // (A Hub that cannot be reached says so in words below, "Your Hub isn’t answering…", never by its code; found on a real Mac while the Hub Mac was quit, 2026-12-06.)
-    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != state.route_error)
+    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != "HUB_MOVED" &&
+        state.error != state.route_error)
       Note(card, u"Sync error: " + base::UTF8ToUTF16(state.error));
     auto action = [&](std::u16string description, std::u16string text, void (DesktopSyncJoin::*method)()) {
       Action(card, description, text, base::BindRepeating(method, base::Unretained(join)));
@@ -4708,6 +4712,19 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
 #endif
 #if BUILDFLAG(IS_MAC)
+  // A computer has the library and this Mac cannot reach it yet (hosted_follow.h): the one sentence for that, with Try Again, in place of what would be said about the old place.
+  bool FollowWaitingRow(views::View* card) {
+    if (!follow_subscription_) {
+      follow_subscription_ = HostedFollow::Get()->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const HostedFollow::View& follow = HostedFollow::Get()->view();
+    if (!follow.waiting) return false;
+    Action(card, base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer)), base::UTF8ToUTF16(std::string(hosted_follow::kTryAgainText)),
+           base::BindRepeating([] { HostedFollow::Get()->Asked(); }));
+    return true;
+  }
   // Settings > Account on a Mac that syncs through Crescent Cloud: how it stands, what stopped it, and the computers asking to join.
   void HostedCard(views::View* card, cloud::CloudAccount* hosted) {
     auto* join = DesktopSyncJoin::Get();
@@ -4719,6 +4736,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const auto replica = join->view();
     const std::string problem = hosted->HostedProblem();
     if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
+    const bool waiting = FollowWaitingRow(card);
     auto open_setup = [&](const char16_t* description) {
       Action(card, description, u"Open setup", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
                if (browser) ShowCrescentWelcome(browser.get());
@@ -4730,7 +4748,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       Note(card, u"Waiting for approval. On your first Mac, open Settings > Account and approve this Mac with code " +
                      base::UTF8ToUTF16(hosted->HostedRequestCode()) + u".");
     } else if (hosted->ReplicaJoined()) {
-      if (problem.empty()) {
+      if (problem.empty() && !waiting) {
         Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
                            crescent::mac_sync::MacSync::Get()->view().phase == crescent::mac_sync::View::Phase::kHubSilent
                        ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries."
@@ -5311,6 +5329,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription join_subscription_;
   base::CallbackListSubscription mac_sync_subscription_;
   base::CallbackListSubscription hub_move_subscription_;
+  base::CallbackListSubscription follow_subscription_;
   base::CallbackListSubscription theme_sync_subscription_;
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
 #if BUILDFLAG(IS_MAC)

@@ -30,6 +30,9 @@ std::vector<base::FilePath> HubStoreFolders(const base::FilePath& user_data);
 // deleted or kept out. nullopt when the lists cannot be read (or are damaged): no link is made on a guess.
 std::optional<std::string> LinksOfHub(const base::FilePath& user_data);
 
+// The local folders of the links a replica answers ({"ok":true,"links":[{"local","remote"}]}); empty for anything else.
+std::vector<std::string> LinkedFolders(const std::string& links_json);
+
 // What a new Hub keeps beside its stores.
 struct HubRecords {
   base::FilePath client_dir;   // this computer's joined folder: published.json and ids.json are carried from it
