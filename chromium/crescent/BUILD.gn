@@ -142,6 +142,14 @@ source_set("onboarding_public") {
   public = [ "onboarding.h", "mac_notifications.h", "prism_views.h", "floating_sidebar.h" ]
   public_deps = [ "//base" ]
 }
+# The one place the browser process listens for memory pressure (docs/plans/memory.md, stage 1b); the owners of caches
+# register hooks with it. Base only: it knows nothing of views or Profiles. Its users are the browser view's sources (site
+# previews, Space pictures, sidebar backdrops), which name it in their deps (patch 0006, next to onboarding_public).
+source_set("memory_relief") {
+  sources = [ "memory_relief.cc" ]
+  public = [ "memory_relief.h", "memory_relief_policy.h" ]
+  public_deps = [ "//base" ]
+}
 # The Keep Loaded flag, read by the performance manager's policies.
 # Header-only; its users already depend on //base and //content. No public
 # deps, so adding it does not change their compile flags.
@@ -232,6 +240,7 @@ executable("download_choices_smoke") {
     "//components/download/public/common:test_support",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/connectors/core",
+    "//google_apis",
     "//ui/events",
     "//ui/views",
     "//components/safe_browsing/core/common",
@@ -274,7 +283,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h" ]
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
@@ -543,7 +552,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -615,6 +624,11 @@ executable("archive_sequence_smoke") {
 executable("residency_smoke") {
   testonly = true
   sources = [ "residency_policy.h", "residency_smoke.cc" ]
+  deps = [ "//base" ]
+}
+executable("memory_relief_smoke") {
+  testonly = true
+  sources = [ "memory_relief_policy.h", "memory_relief_smoke.cc" ]
   deps = [ "//base" ]
 }
 executable("keyboard_policy_smoke") {
@@ -907,7 +921,7 @@ portable_cpp("sync_core") {
     "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
     "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
     "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
-    "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
+    "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   if (is_mac) {
@@ -1461,6 +1475,13 @@ portable_cpp("sync_hosting_move_smoke") {
   sources = [ "native/core/sync/test/hosting_move_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# The hosted vault's sweep, reported (native/core/sync/sweep_report.h): hosted replicas and a phone against a played Crescent Cloud.
+portable_cpp("sync_sweep_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/sweep_report_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1582,6 +1603,7 @@ group("sync_core_smokes") {
     ":sync_hub_move_smoke",
     ":sync_hosting_smoke",
     ":sync_hosting_move_smoke",
+    ":sync_sweep_smoke",
     ":hub_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",

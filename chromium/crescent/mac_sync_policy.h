@@ -506,6 +506,23 @@ struct WatchFacts {
 };
 inline bool MayWatch(const WatchFacts& f) { return !f.hosted && !f.busy && !f.watching && f.linked && f.pulled_once && f.now_ms >= f.not_before_ms; }
 
+// ---- The sweep of unused saved pages ----
+// Crescent Cloud cannot read what names its saved pages, so a Mac with a library there tells it now and then (SPEC 8.8). The first look comes some minutes after start; each look says when to come
+// back, which is kept within these bounds. Times are the wall clock's, so that a Mac that slept looks soon after it wakes.
+inline constexpr int64_t kSweepAfterStartMs = 10 * 60 * 1000;
+inline constexpr int64_t kSweepSoonestMs = 10 * 60 * 1000;
+inline constexpr int64_t kSweepLatestMs = 6 * 60 * 60 * 1000;
+inline constexpr int64_t kSweepFailedAgainMs = 60 * 60 * 1000;
+struct SweepFacts {
+  bool busy = false;        // a look is under way, or the replica must hold still
+  bool hosted = false;      // the library is on Crescent Cloud
+  bool up_to_date = false;  // the last round reached it and brought in all there was
+  int64_t now_ms = 0, due_ms = 0;
+};
+// (A due time further off than the latest a look can ask for means the clock was set back.)
+inline bool MaySweep(const SweepFacts& f) { return f.hosted && f.up_to_date && !f.busy && (f.now_ms >= f.due_ms || f.due_ms - f.now_ms > kSweepLatestMs); }
+inline int64_t SweepNextMs(bool answered, int64_t again_in_ms) { return answered ? std::clamp(again_in_ms, kSweepSoonestMs, kSweepLatestMs) : kSweepFailedAgainMs; }
+
 // ---- What a round may send ----
 // Only right after a pull that reached the Hub in this very round (nothing is queued while the Hub is off), with the record and the ids readable, and not while actions of the Hub's are still
 // to be made here (they come first: what the browser has not got yet must not read as deleted).

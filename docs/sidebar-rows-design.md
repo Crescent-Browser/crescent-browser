@@ -239,7 +239,7 @@ Split in two, each landing on its own: **2a** (done first) is the pure model, th
 4. Drop zones, focus restore, selection and accessibility (`AXVirtualView`) move to the model, and `sidebar_visible_band.h` is retired.
 5. The Spaces page cards use `SidebarRowList` (card style) bound to the windows' models.
 
-**2b is split again.** **2b-1** (done: section 10) is the Spaces page's side: per-card input stamps (a card whose folders, registry, window and tabs are as they were is not built again) and virtual accessibility children for the list. **2b-2** is the sidebar's own pins and folders on `SidebarRowList` (replacing `FolderPinButton` rows inside folders, the drag zones that walk views, and the keyboard and selection code), and is where the sidebar targets of PR 2 are met; see section 10 for what the trace says it has to remove. **2b-2 is split once more:** **2b-2a** (section 11) removes what made building and showing folder rows cost a millisecond a view (the tab strip's animating layout recalculated every tab view's place for each view that changed), with no new row layer; **2b-2b** (not done) is the painted, recycled rows in the sidebar's folders themselves.
+**2b is split again.** **2b-1** (done: section 10) is the Spaces page's side: per-card input stamps (a card whose folders, registry, window and tabs are as they were is not built again) and virtual accessibility children for the list. **2b-2** is the sidebar's own pins and folders on `SidebarRowList` (replacing `FolderPinButton` rows inside folders, the drag zones that walk views, and the keyboard and selection code), and is where the sidebar targets of PR 2 are met; see section 10 for what the trace says it has to remove. **2b-2 is split once more:** **2b-2a** (section 11) removes what made building and showing folder rows cost a millisecond a view (the tab strip's animating layout recalculated every tab view's place for each view that changed), with no new row layer; **2b-2b** is the painted, recycled rows in the sidebar's folders themselves, landed in slices: **slice 1** (section 12) takes what a trace of the window layout pointed at; the row views, drop zones, keyboard and selection are not moved yet.
 
 ### PR 3: Today and Favorites in the row layer; no views for unseen tabs
 1. Today rows and the Favorites grid become row kinds of `SidebarRowList`.
@@ -402,3 +402,56 @@ What changed:
 Where a Space switch goes now (trace, one sample): the pass over the tab views 5 ms (was 58–73), the rebuild 16 ms (was 129; the 14 folders 1 ms each), two window layouts 12 + 15 ms, `ActivateTab` 22 ms of which 12 ms is Chromium's own forced layout. What is left in a click or a folder toggle is the window layout, which is PR 3's (nothing to ask a tab view for).
 
 Not measured or not changed: the Spaces page open (one sample a run), press-highlight and deferred heavy work (2b-2b), VoiceOver, drag and drop and right-to-left (nothing in this slice touches them; the rows and drop zones are the same views), the Today-heavy mix (it did not start in the earlier runs either).
+
+## 12. PR 2b-2b, slice 1 (build 175d1426 against 279bd92f)
+
+The slice's reason, from a trace of the layout pass at 600 tabs: a click or a folder toggle spent 12 to 20 ms in one window layout, and almost all of it was the vertical strip's flex layout asking `TabStripViewLayout` for its size **12 to 40 times** in that pass (0.4 to 0.6 ms each, the pinned area's proposal inside it 0.3 to 0.4). Chromium's `LayoutManagerBase` keeps the proposal for the host's own size and the unbounded preferred size and calculates every other query again (`GetPreferredSize(host, bounds)` with a bounded width is not cached), so each probe was a pass over the 600 tab views.
+
+What changed:
+- `crescent/proposal_memo.h` (pure; `PROPOSAL_MEMO_PASS` in `sidebar_policy_smoke`): the proposals of a layout for the sizes asked (eight kept; a calculation that invalidates its own layout keeps nothing). `TabStripViewLayout` (vertical) and `PinnedTabContainerViewVerticalLayout` use it and drop it in `OnLayoutChanged` (where the layout manager drops its own caches, and which its hooks for a child added, removed, shown or hidden call), and again in those hooks themselves: a proposal lists the hidden children too (other Spaces' pins), and a pin closed while hidden must not come back out of the memo as a freed view. The key holds the row gap, which a proposal reads and which is the window's own (patch 0006; the two layouts' headers are patched for the member and the hooks).
+- A pin row is drawn as the page in front when the left button goes down on it (`MarkPress`), inside the press and not after the click's work: a release that opens the page makes the mark its own (`UpdateState`); a drag, a capture lost or a release elsewhere takes it back. Not done with a modifier, in a split view's row, or for a row that is in front already.
+
+Same harness and mini, *large*, the two builds alternately (before: 279bd92f, six runs; after: three runs), medians of the runs' medians, ms, the runs in brackets; main thread is *main thread busy until*:
+
+| | before | after | target |
+|---|---|---|---|
+| Loaded pin click | 49 (40–65) | **33** (32–52) | ≤ 50 — met |
+| Loaded Today click | 44 (38–51) | **34** (32–38) | ≤ 35 — met, narrowly |
+| Space switch | 72 (45–82) | **61** (59–68) | no regression — met (≤ 120) |
+| Folder open or shut | 28 (18–39) | 25 (22–30) | ≤ 10 — **missed** (a build with the layout trace scopes measured 17 against 34 on a quieter mini; the runs above are the final build) |
+| Unloaded pin click: frame with highlight | 81 | 86 (runs of 58, 49 and 97 main) | no regression — within the noise |
+| Rename: far folder / another Space's / Spaces page | 22 / 19 / 28 | 21 / 22 / 27 | unchanged |
+| Spaces page open | 208 (176–251) | 346 (120–1561) | not measurable: one sample a run, and the first run of a freshly packed app is cold (1561) |
+
+In a trace of a loaded Today tab's click after the change, the window layout is 1 ms of a 22 ms click; the rest is Chromium's own (`SetWebContents`, the toolbar). The press mark is not in the harness (its click is a press and a release in one task): it was checked in the code only.
+
+What is left of the folder toggle (the rebuild of the folder's block, 6 to 24 ms with the mini's noise, then a layout of 8 to 12 ms where the folder's rows change the container's height) is what the painted rows are for; the layout part is bounded by the tab views that PR 3 removes.
+
+## 13. PR 3: the spike for item 2, and slice a (build 7e20b301 against 3fe4a50d)
+
+### The spike: which way to take Chromium's tab views out of the vertical sidebar
+
+**What the numbers say first.** After 2b-2a and 2b-2b slice 1 the 600 tab views no longer cost what they did. The same harness on main (3fe4a50d), *main thread busy until* in ms, a window of 19 tabs (no extra tab views: the floor) against *large* (601 tabs):
+
+| | 19 tabs | 601 tabs | §5 after PR 3 |
+|---|---|---|---|
+| Loaded pin click | 17 | 38 (33 on the quieter runs of #29) | ≤ 25 |
+| Loaded Today click | 20 | 32 | ≤ 20 |
+| Unloaded pin click: frame with highlight | 53 | 85 | ≤ 60 |
+| Folder open or shut | 5 | 23 | ≤ 10 |
+| Rename in a far folder | 6 | 28 | |
+| Spaces page rename | 6 | 21 | ≤ 5 |
+
+So taking the tab views out is worth about **10 to 20 ms per interaction** at 600 tabs (the §5 targets of PR 3 are the 19-tab floors), and, not in these numbers, the cost of *making* the views (inserting a tab, 11.8 ms at 450 open in the first measurement), the memory of ~600 `TabView`s (each with its icon, title, alert, close and hover children) and the view count a screen reader walks. Nothing in the interactions is left that is not Chromium's own: in a trace of a loaded pin's click the window layout is 4 ms of 18.
+
+**Option A: not building `TabStripView` for the vertical orientation.** `TabStripView` is the host of the pinned and unpinned scroll views, the line and its "Clear", the collapse state, the dragged-tabs container and `TabDragHandler`; `RootTabCollectionNode` (the `TABSTRIP` node) creates it, and the node tree under it is what `FilterSpaceNode` walks, what `RefreshSpaces`' bookkeeping and the AX tree read. 20 non-test files in `chrome/browser/ui/views` name `TabView`; the common tab code is shared with the horizontal strip ("Tabs on top"), so A needs a second host built beside the shared code and the root node kept or replaced. The vertical region (`vertical_tab_strip_region_view.cc`, 1,470 lines, patched in 0006) would build its own content.
+
+**Option B: built, with no tab node views.** The node tree, `TabStripView`, the containers, the scroll views and the drag handler stay; `TabCollectionNode` creates no `TabView` for a `TAB` node (and no `SplitTabView`/`TabGroupView`) in vertical orientation, and the row layer draws what the containers' children drew. The change is where the views are made (`CreateViewForNode`, `AddNewChild`, `RemoveChild`, `EnsureFocusOrder`) and the places that expect `node->view()` of a tab to exist: of the 376 uses of `view()` in `tabs/common`, the containers' (`PINNED`, `UNPINNED`, `TABSTRIP`) are unchanged and the tab's are the ones to guard.
+
+**Pick: B.** It keeps the node tree, which the Space filter, the drag model and the AX posinset/setsize already use; it keeps `TabStripView` and the animating layouts that 0006 already patches (the vertical strip's layout, the pinned and unpinned containers' layouts, the folder panel inside the pinned container), so the patch grows by the guards and shrinks by the `IsSpaceViewHidden` checks and the hidden-children handling; and it is reversible slice by slice (a tab kind without a view can be switched back to a `TabView` while a feature is still on it). A would have to rebuild the region and the drag host, and keep two code paths for the shared tab code. B depends on the row layer drawing the sidebar's rows first (the folder panel's `FolderPinButton` rows, then Today and Favorites), so the order of the slices is: the row list for pins and folders (2b-2b, still to do), Today and Favorites as row kinds, then the views for tab nodes go.
+
+### Slice a: bulk insertion of tabs
+
+A tab put into the strip invalidates its layouts and each of them calculated its target again, a pass over every tab view there is (§ 11, 12): so putting in N tabs one by one cost N passes, each longer than the last. `AddUnloadedSpaceTabs` (a Space's pins, an import batch, a phone-sync apply) and the import materializer's batches now hold one `TabLayoutBatch` for the loop.
+
+Seeding the *large* profile (601 tabs through `AddUnloadedSpaceTabs`, four Spaces), the harness's `seed_total_ms`, two runs of each build alternately: before 7,037 and 5,184 ms (per Space 536 / 1,557 / 1,862 / 3,041), after 2,110 and 2,894 ms (276 / 462 / 463 / 885). A session restore of the same profile was tried the same way (`RestoreTabsToBrowser`, patch 0004) and **did not change** (main thread busy in the 20 s startup trace 1.8 s before and 2.0 s after): it is not in this slice.

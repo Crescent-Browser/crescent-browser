@@ -66,3 +66,51 @@ test('a folder is built apart from the window and put in whole, in its place, af
   assert.ok(rebuild.indexOf('changed |= RemoveBlocks(live);') < rebuild.indexOf('AddChildViewAt(std::move(fresh)'), 'folders that left go first');
   assert.match(rebuild, /AddChildViewAt\(std::move\(fresh\), std::min\(\*parent\(\)->GetIndexOf\(this\) \+ block_order_\.size\(\), parent\(\)->children\(\)\.size\(\)\)\)/, 'a new folder is put in where it belongs, not at the front');
 });
+
+test('the strip\'s and the pinned area\'s layouts keep their proposals until they are invalidated (step 2b-2b)', () => {
+  const memo = read('chromium/crescent/proposal_memo.h');
+  assert.match(memo, /template <typename Calculate>\n\s*Value GetOrCalculate\(/);
+  assert.deepEqual([...memo.matchAll(/#include "([^"]+)"/g)], [], 'the memo is portable: standard headers only');
+  assert.match(memo, /int salt = 0;/, 'what the bounds do not say (the row gap) is part of the key');
+  const layouts = [
+    ['chrome/browser/ui/views/tabs/common/tab_strip_view_layout', 'TabStripViewLayout', 'views::LayoutManagerBase', 'vertical_memo_'],
+    ['chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout', 'PinnedTabContainerViewVerticalLayout', 'PinnedTabContainerView::LayoutManager', 'memo_'],
+  ];
+  for (const [file, cls, base, member] of layouts) {
+    const source = added(`${file}.cc`);
+    const header = added(`${file}.h`);
+    assert.match(source, new RegExp(`${member}\\.GetOrCalculate\\(crescent::ProposalKeyOf\\(size_bounds, crescent::SidebarRowGap\\(\\)\\)`), `${cls} asks its memo, with the row gap in the key`);
+    assert.match(header, new RegExp(`mutable crescent::ProposalMemo<views::ProposedLayout> ${member};`));
+    // The memo goes with the layout manager's caches, and with every change of the children: a proposal lists the hidden ones too (other Spaces' pins), and a
+    // view that was closed while hidden must not come back out of the memo.
+    for (const hook of ['OnLayoutChanged()', 'OnViewAdded(views::View* host, views::View* view)', 'OnViewRemoved(views::View* host, views::View* view)',
+                        'OnViewVisibilitySet(views::View* host, views::View* view, bool visible)', 'OnChildViewIncludedInLayoutSet(views::View* child_view, bool included)']) {
+      const at = source.indexOf(`${cls}::${hook} {`);
+      assert.ok(at >= 0, `${cls} overrides ${hook}`);
+      const body = source.slice(at, source.indexOf('\n}\n', at));
+      assert.match(body, new RegExp(`${member}\\.Clear\\(\\);`), `${hook} clears the memo`);
+      assert.ok(body.includes(`${base}::${hook.split('(')[0]}(`), `${hook} goes on to ${base}`);
+      assert.ok(header.includes(`${hook} override;`), `${hook} is declared as an override`);
+    }
+  }
+  // The smoke and the build know the header.
+  const build = read('chromium/crescent/BUILD.gn');
+  assert.ok(build.includes('"preview_look_policy.h", "proposal_memo.h" ]'), 'the header is public (gn check) in sidebar_commands');
+  assert.match(read('chromium/crescent/sidebar_policy_smoke.cc'), /PROPOSAL_MEMO_PASS/);
+  assert.equal(JSON.parse(read('chromium/crescent/PROVENANCE.json')).files['proposal_memo.h']?.provenance, 'crescent');
+});
+
+test('a pressed pin row: the mark is taken back only if the row is still there, and only rows that take changes in place are marked', () => {
+  const row = folders.slice(folders.indexOf('  void MarkPress('), folders.indexOf('  static int MarkOf'));
+  assert.match(row, /!registered_/, 'a Snoozed section\'s row (not in rows_) is not marked: UpdateState would not take the mark back');
+  assert.match(folders, /const auto self = weak_\.GetWeakPtr\(\);\n\s*views::LabelButton::OnMouseReleased\(event\);\n\s*if \(self\) UnmarkPress\(\);/, 'the click can remove the row');
+  assert.match(folders, /base::WeakPtrFactory<FolderPinButton> weak_\{this\};/);
+});
+
+test('a bulk insertion of tabs (a Space\'s pins, an import batch) calculates the strip\'s layout target once (PR 3 slice a)', () => {
+  const menu = read('chromium/crescent/space_menu.cc');
+  const add = menu.slice(menu.indexOf('void AddUnloadedSpaceTabs('), menu.indexOf('RefreshSpaces(window, false);', menu.indexOf('void AddUnloadedSpaceTabs(')));
+  assert.match(add, /PauseSpaceRefresh\(true\);[\s\S]*?TabLayoutBatch batch;[\s\S]*?for \(const auto& spec : tabs\)/, 'the batch is open for the whole loop');
+  const materializer = read('chromium/crescent/import_materializer.cc');
+  assert.match(materializer, /PauseSpaceRefresh\(true\);[\s\S]*?TabLayoutBatch layout_batch;[\s\S]*?for \(size_t i = start; i < end; \+\+i\)/);
+});

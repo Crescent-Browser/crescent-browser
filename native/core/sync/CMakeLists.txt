@@ -118,6 +118,12 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_compile_options(crescent_sync_icon_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_icon COMMAND crescent_sync_icon_test)
 
+  # The reporter of the hosted vault's sweep (SPEC 8.8, sweep_report.h): hosted replicas and a phone against a played Crescent Cloud, every duty and random runs.
+  add_executable(crescent_sync_sweep_test test/sweep_report_test.cc)
+  target_link_libraries(crescent_sync_sweep_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_sweep_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_sweep COMMAND crescent_sync_sweep_test)
+
   add_executable(crescent_sync_capi_test test/capi_test.cc)
   target_link_libraries(crescent_sync_capi_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_capi_test PRIVATE ${CRESCENT_STRICT})

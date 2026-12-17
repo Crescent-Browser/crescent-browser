@@ -8,6 +8,8 @@
 #include "ui/gfx/geometry/vector2d_conversions.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "base/no_destructor.h"
+#include "crescent/memory_relief.h"
+#include "ui/views/widget/widget.h"
 
 #include <algorithm>
 #include <string_view>
@@ -16,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -290,11 +293,23 @@ std::vector<FrameBlend::Fill> FrameBlendFills(BrowserView* browser_view, const T
   return fills;
 }
 
+class SidebarFacetWash;
+// Every window's backdrop, for giving back the hidden windows' (below).
+std::set<SidebarFacetWash*>& LiveFacetWashes() {
+  static base::NoDestructor<std::set<SidebarFacetWash*>> washes;
+  return *washes;
+}
+// The Mac is short of memory (crescent/memory_relief.h): windows that are not on screen drop their backdrop picture. It is
+// drawn again when the window paints next.
+bool ReleaseHiddenBackdrops();
+
 class SidebarFacetWash : public views::View, public views::ViewObserver, public gfx::AnimationDelegate {
   METADATA_HEADER(SidebarFacetWash, views::View)
 
  public:
   explicit SidebarFacetWash(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {
+    LiveFacetWashes().insert(this);
+    RegisterMemoryRelief(ReliefKind::kBackdropCaches, base::BindRepeating(&ReleaseHiddenBackdrops));
     fade_.SetSlideDuration(base::Milliseconds(240));
     fade_.SetTweenType(gfx::Tween::EASE_OUT);
     SetID(kSidebarFacetWashViewId);
@@ -304,6 +319,22 @@ class SidebarFacetWash : public views::View, public views::ViewObserver, public 
     GetViewAccessibility().SetIsIgnored(true);
     ObserveThemePrefs(preferences_, browser->GetProfile(),
                       base::BindRepeating(&SidebarFacetWash::LookChanged, base::Unretained(this)));
+  }
+
+  ~SidebarFacetWash() override { LiveFacetWashes().erase(this); }
+
+  // The window is not on screen: drops the backdrop picture and a swipe's blend picture. A hidden window paints nothing,
+  // and both are drawn again when it paints next. A swipe's blend state does not hold this up (a window hidden mid-swipe
+  // may keep it for good); only a fade does, which lasts 240 ms and reads the old look while it runs: false, asked again
+  // soon.
+  bool ReleaseCacheIfHidden() {
+    const views::Widget* widget = GetWidget();
+    if (widget && widget->IsVisible()) return true;
+    if (fade_.is_animating()) return false;
+    cache_ = gfx::ImageSkia();
+    cache_size_ = gfx::Size();
+    blend_ = gfx::ImageSkia();
+    return true;
   }
 
   // views::View:
@@ -502,6 +533,14 @@ class SidebarFacetWash : public views::View, public views::ViewObserver, public 
 
 BEGIN_METADATA(SidebarFacetWash)
 END_METADATA
+
+bool ReleaseHiddenBackdrops() {
+  bool done = true;
+  for (SidebarFacetWash* wash : LiveFacetWashes()) {
+    if (!wash->ReleaseCacheIfHidden()) done = false;
+  }
+  return done;
+}
 
 // The sidebar's header, beside the traffic lights: the button that hides it.
 // Back, forward, reload and the address are in the page bars.
