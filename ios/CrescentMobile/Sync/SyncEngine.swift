@@ -156,6 +156,9 @@ final class SyncEngine {
     /// The library on this phone is on Crescent Cloud and another account is signed in: the two are never mixed.
     var isForAnotherAccount: Bool { isHosted && signedInOwner() != nil && signedInOwner() != hostedOwner }
 
+    /// This phone syncs through a computer and has nothing against it: what is said of a library on Crescent Cloud is over for it.
+    var syncsWithComputer: Bool { state == .paired && !isHosted && !isHeld && moved == nil && !seekingComputer }
+
     /// Whether files may be asked of the Hub, and what it answers used.
     var mayReachHub: Bool { state == .paired && !isSuspended && moved == nil }
 

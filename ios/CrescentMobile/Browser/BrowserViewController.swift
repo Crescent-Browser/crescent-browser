@@ -1574,6 +1574,24 @@ final class BrowserViewController: UIViewController {
         }
         #endif
         presentOnboardingIfNeeded()
+        showPlanBlockIfNeeded()
+    }
+
+    /// The screen for a Crescent Cloud plan that stopped sync, once in a run of the app for each thing it says. It can be put away (browsing needs no sync),
+    /// and it goes by itself when there is no longer anything to say.
+    func showPlanBlockIfNeeded() {
+        let notice = environment.planNotice.flatMap { $0.blocking ? $0 : nil }
+        if let shown = presentedViewController as? PlanBlockController {
+            if notice?.id != shown.notice.id { shown.dismiss(animated: true) { [weak self] in self?.showPlanBlockIfNeeded() } }
+            return
+        }
+        guard let notice, view.window != nil, presentedViewController == nil, !environment.onboardingShowing,
+              !environment.shownPlanBlocks.contains(notice.id) else { return }
+        environment.shownPlanBlocks.insert(notice.id)
+        let host = PlanBlockController(notice: notice) { [weak self] in self?.dismiss(animated: true) }
+        host.modalPresentationStyle = traitCollection.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
+        host.isModalInPresentation = true
+        present(host, animated: true)
     }
 
     /// The first launch shows onboarding once, in one window, over the browser (so finishing it lands on a ready start page).

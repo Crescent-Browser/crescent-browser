@@ -181,7 +181,8 @@ enum AccountRules {
         if value is NSNull { return .signedOut }
         guard let dict = value as? [String: Any], dict["session"] is [String: Any], let user = dict["user"] as? [String: Any],
               let email = user["email"] as? String, !email.isEmpty else { return .unknown }
-        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"]), id: userID(user["id"])))
+        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"]), id: userID(user["id"]),
+                                     planEnd: PlanEnd(user["planEnd"])))
     }
 }
 
@@ -192,6 +193,8 @@ struct AccountInfo: Codable, Equatable, Sendable {
     var plan: AccountPlan = .free
     /// The account at the service (`nil` in a session an earlier version saved, until the next check). The email is for showing: it can change.
     var id: String? = nil
+    /// Where the end of a Crescent Cloud plan stands, as the service last said: kept with the session, so that a launch without network knows.
+    var planEnd: PlanEnd? = nil
 }
 
 /// Whose vault on Crescent Cloud this is: the account at the service, and which service. Saved with the vault, so it never opens for another.

@@ -55,6 +55,8 @@ final class AppEnvironment {
     var downloads: DownloadCenter { engine.downloads }
     /// A window is showing the first-launch onboarding (only one does).
     var onboardingShowing = false
+    /// The blocking plan notices already shown in this run of the app: each takes the screen once.
+    @ObservationIgnored var shownPlanBlocks: Set<String> = []
     let network = NetworkMonitor()
     /// Puts back the Hub's files that it lost and this phone still has.
     private(set) var snapshotRepair: SnapshotRepair?
@@ -758,6 +760,34 @@ final class AppEnvironment {
         return await disconnectFromComputer()
     }
 
+    /// "Remove this library from this iPhone", for a library on Crescent Cloud, so that the iPhone can sync another account's. Tabs, Spaces and pins stay on the
+    /// iPhone; nothing is deleted on Crescent Cloud. A phone signed in to the library's own account is signed out, or it would ask to join the same one again.
+    func removeLibrary() async {
+        guard sync.mayRemoveLibrary else { return }
+        if account.isSignedIn, !sync.isForAnotherAccount { await account.signOut() }
+        accountLink.pause()
+        cloudJoin.reset()
+        guard await sync.disconnect() else { return }
+        if account.isSignedIn { accountLink.resume() }
+    }
+
+    /// What to say about the account's Crescent Cloud plan, from the last answer of the accounts service. Nothing of it for a phone that holds another
+    /// account's library.
+    var planNotice: PlanNotice? {
+        guard !sync.isForAnotherAccount else { return nil }
+        return PlanNotice.make(account.account?.planEnd, syncsWithComputer: sync.syncsWithComputer)
+    }
+
+    /// Reads the account again, where the plan's end is said, and shows what it says. What was known before is shown first, network or none.
+    func checkPlan() async {
+        showPlanNotice()
+        guard account.isSignedIn, account.hostedRealm != nil else { return }
+        await account.refresh()
+        showPlanNotice()
+    }
+
+    private func showPlanNotice() { windows.compactMap(\.controller).forEach { $0.showPlanBlockIfNeeded() } }
+
     /// A phone the computer removed, or one signed in to another account than its pairing's, joins again as a new one: forget the old identity, then look for the
     /// computer (signed out: once signed in).
     @discardableResult
@@ -862,6 +892,7 @@ final class AppEnvironment {
         guard !modelWaitsForUnlock else { return nil }
         if reason == .foreground { engine.nudgeSnapshots(.foreground); Task { await snapshotUploader?.nudge() } }      // (the person may have come back from Settings, or from joining the computer's Wi-Fi)
         if reason == .foreground { accountLink.start() }     // signed in and not paired yet: look for the computer on this account
+        if reason == .foreground { Task { await checkPlan() } }
         if reason == .foreground || reason == .networkChanged || reason == .userAsked || reason == .poll {
             // (beside the sync, not before it: a computer on this network must not wait for the internet)
             Task { await followLibrary(immediately: reason != .poll) }
