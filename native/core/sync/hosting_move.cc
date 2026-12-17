@@ -40,6 +40,14 @@ Json Object(std::initializer_list<std::pair<const char*, Json>> fields) {
 }
 Json Refused(const std::string& code) { return Object({{"ok", Json(false)}, {"error", Json(code)}}); }
 bool Over(const std::string& step) { return step == "done" || step == "cancelled" || step == "failed"; }
+// The code the screens are told when an answer sends the move to ask what became of it. The record keeps the answer's own code, which decides what is done.
+const char* Shown(const std::string& why) {
+  if (why == "offline" || why == "UNAVAILABLE") return "offline";
+  if (why == "ENTITLEMENT_INACTIVE") return "planEnded";
+  if (why == "DEVICE_LIMIT") return "deviceLimit";
+  if (why == "STORAGE_FULL") return "storageFull";
+  return why == "timedOut" ? "timedOut" : "unconfirmed";
+}
 // The steps in which what happened is known and only has to be applied and told: nothing stops them.
 bool Settled(const std::string& step) { return step == "complete" || step == "abort" || step == "open" || step == "discard" || step == "stage" || step == "ack" || step == "tell" || Over(step); }
 
@@ -282,7 +290,7 @@ struct HostingMove::Impl {
   void Resolve(Json& n, const std::string& from, const std::string& why) {
     n.Set("from", from); n.Set("why", why);
     Go(n, "resolve");
-    Wait(why);
+    Wait(Shown(why));
   }
 
   // ======================================================================== an upload: this computer's Hub the source
@@ -542,7 +550,7 @@ struct HostingMove::Impl {
       return Wait("unconfirmed");
     }
     Go(n, from.c_str());
-    Wait(why == "offline" ? "offline" : "unconfirmed");
+    Wait(Shown(why));
   }
 
   // The result is applied: the sync service may let go of its evidence, and then the accounts service is told. Both until they answer.
@@ -1007,7 +1015,7 @@ struct HostingMove::Impl {
     std::string back = from;
     if (from == "switch" && why == "NOT_READY") back = "pause";  // the service was never paused: ask again for the same intent
     Go(n, back.c_str());
-    Wait(why == "offline" ? "offline" : why == "ENTITLEMENT_INACTIVE" ? "planEnded" : "unconfirmed");
+    Wait(Shown(why));
   }
 
   void Discard(Json& n, PersistentHub* hub) {

@@ -838,6 +838,10 @@ End Drive(Computer& c, bool upload, const std::function<void(const Json&, int)>&
       Check(false, "a step failed: " + CanonicalJson(answer));
       break;
     }
+    // The screens have a text for each of the codes hosting_move.h lists, and for no other.
+    static const std::set<std::string> listed = {"offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
+                                                 "membership", "otherMove", "notMember", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict", "replica"};
+    Check(S(answer, "problem").empty() || listed.count(S(answer, "problem")), "a problem no screen knows: " + S(answer, "problem"));
     const std::string state = S(answer, "state");
     if (end.states.empty() || end.states.back() != state) end.states.push_back(state);
     end.answer = answer;
