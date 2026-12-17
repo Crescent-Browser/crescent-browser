@@ -10,6 +10,16 @@ Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for
 - **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
 - **Checked 2026-12-17 in a test copy** with `tools/chromium-idle-unload-qa.mjs <app>`: under urgent unloads the idle pins and the idle Today tab went and kept their place, title and last-used time; the open page, pages with typed text, one that asks before leaving and one with a Peek stayed; an unloaded pin opened again loaded once. The six-hour timer itself was not waited for.
 
+## Downloads are no longer held for their file type (2026-12-17, branch `desktop/no-unverified-download-hold`)
+
+A disk image, installer or script from a site first visited the same day was held as "Unverified download blocked: This file can't be verified because Safe Browsing is off", with a "Turn on Safe Browsing" link that turns nothing on (the builds carry no key for it). Chromium uses that warning when Safe Browsing cannot check a file; a browser with a key asks Google about the file and shows nothing when the answer is fine.
+
+- **Change (patch 0008).** `DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning`, Chromium's own switch for this case, is on whenever `crescent::SafeBrowsingAvailable()` is false. Its other conditions stay: a download policy or a managed or extension-set Safe Browsing state keeps the warnings. With a key nothing changes.
+- **Still held:** a risky file whose server declares another type (`ContentTypeContradictsFile`: a disk image sent as a PDF), downloads over an unencrypted connection, and policy blocks. The held file's page now describes the file type and no longer offers the Safe Browsing link (`ShouldShowWarningForNoSafeBrowsing`).
+- **What still checks the file:** macOS. Downloads are quarantined, so Gatekeeper looks at them when they are opened.
+- **Tests:** `download_choices_smoke` (`AHeldFileTypeNeverOffersSafeBrowsing`) and `tools/chromium-download-hold-qa.mjs <app>` (a new Profile clicks a link on a site it has just met; nine files; reads the folder and the quarantine mark).
+- **Checked 2026-12-17 in test copies:** `main` held seven of the eight files this change is about (not the .zip); this branch saved all eight, quarantined, and still held the disk image sent as a PDF.
+
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
 The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pays on the accounts site in the default browser, and the Mac makes an end-to-end encrypted vault, saves a Recovery Kit and syncs; another Mac of the account joins by being approved on a syncing one (Settings > Account). The client was brought over from the parked `cloud/desktop-hosted-sync` work and checked against today's server.

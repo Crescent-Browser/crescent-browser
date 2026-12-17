@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
-index 9e1c648dbf..0de9562743 100644
+index 9e1c648dbf..10ff344169 100644
 --- a/chrome/browser/download/BUILD.gn
 +++ b/chrome/browser/download/BUILD.gn
 @@ -183,6 +183,7 @@ source_set("impl") {
@@ -10,11 +10,12 @@ index 9e1c648dbf..0de9562743 100644
      ":status_text_builder_utils",
      "//chrome/browser:browser_process",
      "//chrome/browser:primitives",
-@@ -233,6 +234,7 @@ source_set("impl") {
+@@ -233,6 +234,8 @@ source_set("impl") {
      "//components/strings",
      "//components/supervised_user/core/browser",
      "//components/supervised_user/core/common",
 +    "//crescent:download_names",
++    "//google_apis",
      "//third_party/re2",
      "//ui/base/unowned_user_data",
      "//url",
@@ -84,18 +85,19 @@ index a3c565167c..ee0f7d4983 100644
  }
  
 diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
-index cc9f37a562..fbce917386 100644
+index cc9f37a562..a18f5bf354 100644
 --- a/chrome/browser/download/download_target_determiner.cc
 +++ b/chrome/browser/download/download_target_determiner.cc
-@@ -66,6 +66,7 @@
+@@ -66,6 +66,8 @@
  #include "content/public/browser/plugin_service.h"
  #include "content/public/browser/render_process_host.h"
  #include "content/public/common/webplugininfo.h"
 +#include "crescent/download_names.h"
++#include "crescent/safe_browsing_availability.h"
  #endif
  
  #if BUILDFLAG(IS_WIN)
-@@ -1400,6 +1401,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+@@ -1400,6 +1402,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
      return DownloadFileType::NOT_DANGEROUS;
    }
  
@@ -113,6 +115,55 @@ index cc9f37a562..fbce917386 100644
    // A danger level of ALLOW_ON_USER_GESTURE is used to label potentially
    // dangerous file types that have a high frequency of legitimate use. We would
    // like to avoid prompting for the legitimate cases as much as possible. To
+@@ -1484,10 +1497,23 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
+ 
+ bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+-  if (!base::FeatureList::IsEnabled(
++  // Crescent: a build without a Safe Browsing key can check no file, so a
++  // warning by file type alone would hold every disk image and installer from
++  // a site first visited today, whatever is in it. Those files are saved as
++  // any other; macOS checks them when they are opened (they are quarantined).
++  // With a key, Chromium's own switch decides.
++  if (crescent::SafeBrowsingAvailable() &&
++      !base::FeatureList::IsEnabled(
+           safe_browsing::kSafeBrowsingNoProtectionSuppressWarnings)) {
+     return false;
+   }
++  // A server that calls such a file something else (a disk image sent as a
++  // PDF) keeps its warning: see GetDangerLevel().
++  if (crescent::ContentTypeContradictsFile(
++          download_->GetOriginalMimeType(),
++          GetFileDisplayName().FinalExtension())) {
++    return false;
++  }
+   const PrefService& prefs = *GetProfile()->GetPrefs();
+   if (safe_browsing::GetSafeBrowsingState(prefs) !=
+       safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING) {
+diff --git a/chrome/browser/download/download_ui_safe_browsing_util.cc b/chrome/browser/download/download_ui_safe_browsing_util.cc
+index 58852a0d70..d56b26d615 100644
+--- a/chrome/browser/download/download_ui_safe_browsing_util.cc
++++ b/chrome/browser/download/download_ui_safe_browsing_util.cc
+@@ -12,6 +12,7 @@
+ #include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/core/common/features.h"
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ #if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+ #include "chrome/browser/browser_process.h"
+@@ -61,6 +62,11 @@ bool WasSafeBrowsingVerdictObtained(const download::DownloadItem* item) {
+ 
+ bool ShouldShowWarningForNoSafeBrowsing(Profile* profile) {
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
++  // Crescent: "Turn on Safe Browsing" leads nowhere in a build without a key
++  // for it, so the warning is the one about the file's type.
++  if (!crescent::SafeBrowsingAvailable()) {
++    return false;
++  }
+   return safe_browsing::GetSafeBrowsingState(*profile->GetPrefs()) ==
+          safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING;
+ #else
 diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
 index 743054847d..8e9561d15c 100644
 --- a/chrome/browser/extensions/BUILD.gn

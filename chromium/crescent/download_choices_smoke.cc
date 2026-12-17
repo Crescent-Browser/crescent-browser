@@ -55,6 +55,7 @@
 #include "crescent/download_choices_chromium.h"
 #include "crescent/download_count.h"
 #include "crescent/download_manager_signal.h"
+#include "crescent/safe_browsing_availability.h"
 #include "mojo/core/embedder/scoped_ipc_support.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -837,6 +838,18 @@ TEST_F(DownloadChoicesTest, APressCarriesOutOnlyWhatIsStillOffered) {
   ON_CALL(*item, GetDangerType()).WillByDefault(Return(download::DOWNLOAD_DANGER_TYPE_UNCOMMON_CONTENT));
   EXPECT_TRUE(PlanOffers(PlanDownloadRow(ReadDownload(item.get()).facts), DownloadCommands::KEEP));
   EXPECT_FALSE(MayPressDownloadChoice(item.get(), shown, DownloadCommands::KEEP));
+}
+
+// The builds under test carry no Safe Browsing key, so a file held for its type never points to a switch that cannot turn anything on.
+TEST_F(DownloadChoicesTest, AHeldFileTypeNeverOffersSafeBrowsing) {
+  ASSERT_FALSE(SafeBrowsingAvailable());
+  for (const bool safe_browsing : {true, false}) {
+    auto item = Make({.danger = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE, .safe_browsing = safe_browsing});
+    const DownloadReading reading = ReadDownload(item.get());
+    EXPECT_NE(reading.link_command, std::make_optional(DownloadCommands::OPEN_SAFE_BROWSING_SETTING));
+    EXPECT_EQ(reading.summary.find(u"Safe Browsing"), std::u16string::npos) << reading.summary;
+    EXPECT_FALSE(reading.summary.empty());
+  }
 }
 
 // Chromium's popup's protection on the list's choices: a press too soon after
