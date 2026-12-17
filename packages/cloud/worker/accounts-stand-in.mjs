@@ -47,5 +47,14 @@ export function accountsService(cloud, { accountId, installation }) {
     }
     return answer(200, { phase: 'committed' });
   }
-  return { ask, published, founders };
+  // What GET /api/hosted-hub/handover?after=<index> answers the account's devices: the published receipts after that index, eight to a page. The phone
+  // reads `moves` and `more`.
+  function handover(after = 0) {
+    if (!published.length) return answer(404, { error: 'not_found' });
+    const last = published.at(-1).payload;
+    const later = published.filter(receipt => receipt.payload.index > after);
+    return answer(200, { hosting: 'cloud', relationship: 'owner', vault: last.vault, hubPublicKey: last.destination, moves: later.slice(0, 8),
+      more: later.length > 8 });
+  }
+  return { ask, handover, published, founders };
 }

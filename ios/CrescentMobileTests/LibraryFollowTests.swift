@@ -433,10 +433,15 @@ final class LibraryFollowTests: XCTestCase {
 
     // MARK: What the account is asked
 
+    /// What `GET /api/hosted-hub/handover?after=<index>` answers, as the accounts service writes it; the phone reads `moves` and `more`.
+    private func handover(_ moves: [String], more: Bool, listedAs name: String = "moves") -> AccountResponse {
+        let text = #"{"hosting":"cloud","relationship":"owner","vault":"a-vault","hubPublicKey":"a-key","\#(name)":[\#(moves.joined(separator: ","))],"more":\#(more)}"#
+        return AccountResponse(status: 200, body: Data(text.utf8))
+    }
+
     func testReceiptsAreReadPageByPage() async {
         func page(_ indexes: [Int], more: Bool) -> AccountResponse {
-            let list = indexes.map { #"{"payload":{"index":\#($0)}}"# }.joined(separator: ",")
-            return AccountResponse(status: 200, body: Data(#"{"receipts":[\#(list)],"more":\#(more)}"#.utf8))
+            handover(indexes.map { #"{"payload":{"index":\#($0)}}"# }, more: more)
         }
         func read(_ answers: [String: AccountResponse]) async -> (receipts: [Int64]?, asked: [String]) {
             var asked: [String] = []
@@ -448,6 +453,9 @@ final class LibraryFollowTests: XCTestCase {
         XCTAssertEqual(got.receipts, [1, 2, 3])
         XCTAssertEqual(got.asked, ["\(base)?after=0", "\(base)?after=2"])
 
+        got = await read(["\(base)?after=0": handover([#"{"payload":{"index":1}}"#], more: false, listedAs: "receipts")])
+        XCTAssertNil(got.receipts, "the list is `moves`: an answer without it is not read as a library that never moved")
+
         got = await read(["\(base)?after=0": AccountResponse(status: 404, body: Data(#"{"error":"not_found"}"#.utf8))])
         XCTAssertEqual(got.receipts, [], "a library that never moved")
         got = await read(["\(base)?after=0": AccountResponse(status: 500, body: Data())])
@@ -457,6 +465,22 @@ final class LibraryFollowTests: XCTestCase {
         got = await read(["\(base)?after=0": page([1], more: true), "\(base)?after=1": page([1], more: true)])
         XCTAssertNil(got.receipts, "a page that does not move on is not asked for again and again")
         XCTAssertEqual(got.asked.count, 2)
+    }
+
+    func testTheAppAsksTheAccountsServiceForTheReceipts() async throws {
+        let service = ScriptedAccounts()
+        service.on("/api/hosted-hub/handover?after=0", handover([#"{"payload":{"index":1}}"#], more: false))
+        let store = AccountStore(origin: URL(string: "https://accounts-test-\(UUID().uuidString.lowercased()).example")!)
+        defer { store.delete() }
+        store.save(.init(token: "phone-token", account: AccountInfo(name: "Ana", email: "ana@example.com", plan: .cloud, id: "ana-id")))
+        let account = AccountModel(origin: AccountRules.productionOrigin, transport: service, store: store, sleep: AccountModelTests.quickSleep)
+        account.load()
+        let env = makeEnvironment(sync: SyncEngine(configuration: .init(directory: makeTempDirectory("asks"), keyService: "asks", sealService: "asks.seal",
+                                                                         allowSecureEnclave: false),
+                                                   defaults: UserDefaults(suiteName: "asks-\(UUID().uuidString)")!), account: account)
+        defer { env.accountLink.stop() }
+        let receipts = await env.sync.publishedReceipts()
+        XCTAssertEqual(receipts?.compactMap { $0["payload"]?["index"]?.int }, [1])
     }
 
     func testAQueryReachesTheAccountsServiceAsAQuery() async {

@@ -193,7 +193,7 @@ async function world(t, { bornAt }) {
       atHome = false;
       return { ok: true };
     },
-    '/test/handover': async () => ({ receipts: accounts.published }),
+    '/test/handover': async () => accounts.handover(0).body,
   };
 
   // What the phone asked of the service, and of the computer.

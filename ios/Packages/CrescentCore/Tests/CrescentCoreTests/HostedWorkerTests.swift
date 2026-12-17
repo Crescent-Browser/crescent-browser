@@ -156,7 +156,7 @@ final class HostedWorkerTests: XCTestCase {
         XCTAssertEqual(outbox, 1)
 
         // The receipt was made under a longer chain than this phone knows, and only the computer can give it: with no address, nothing changes.
-        let receipts = try await device.ask("handover")["receipts"]?.array ?? []
+        let receipts = try await device.ask("handover")["moves"]?.array ?? []
         XCTAssertEqual(receipts.count, 1)
         var followed = try await phone.follow(receipts)
         XCTAssertEqual(followed, .noChain(refusal: nil))
@@ -211,7 +211,7 @@ final class HostedWorkerTests: XCTestCase {
         XCTAssertEqual(report.gone, "HUB_MOVED", "\(report)")
         var outbox = try await device.waiting()
         XCTAssertEqual(outbox, 1)
-        var receipts = try await device.ask("handover")["receipts"]?.array ?? []
+        var receipts = try await device.ask("handover")["moves"]?.array ?? []
         XCTAssertEqual(receipts.count, 1)
         var followed = try await phone.follow(receipts) { _ in [computer] }
         guard case .toCloud(let cloud) = followed else { return XCTFail("\(followed)") }
@@ -229,7 +229,7 @@ final class HostedWorkerTests: XCTestCase {
         report = try await phone.sync()
         XCTAssertFalse(report.ok, "\(report)")
         XCTAssertNil(report.gone, "an unsigned answer moves nothing")
-        receipts = try await device.ask("handover")["receipts"]?.array ?? []
+        receipts = try await device.ask("handover")["moves"]?.array ?? []
         XCTAssertEqual(receipts.count, 2)          // (every receipt there is, the one already followed too)
         followed = try await phone.follow(receipts) { _ in [computer] }
         guard case .toComputer(let hubKey) = followed else { return XCTFail("\(followed)") }

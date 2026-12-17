@@ -7,8 +7,8 @@ enum HostingReceipts {
     /// The most the core reads of one library (`kMaxHostingHistory`).
     static let limit = 1024
 
-    /// Every published receipt of the signed-in account's library, oldest first (`GET /api/hosted-hub/handover?after=<index>`, 8 to a page); `[]` when there
-    /// are none, `nil` when they could not be read.
+    /// Every published receipt of the signed-in account's library, oldest first: the `moves` of `GET /api/hosted-hub/handover?after=<index>`, 8 to a page.
+    /// `[]` when there are none, `nil` when they could not be read.
     @MainActor
     static func all(_ get: (_ path: String) async -> AccountResponse?) async -> [JSON]? {
         var receipts: [JSON] = []
@@ -16,7 +16,7 @@ enum HostingReceipts {
         while true {
             guard let answer = await get("\(AccountRules.handoverPath)?after=\(after)") else { return nil }
             if answer.status == 404 { return receipts }
-            guard answer.status == 200, let page = try? JSON(parsing: answer.body), let list = page["receipts"]?.array else { return nil }
+            guard answer.status == 200, let page = try? JSON(parsing: answer.body), let list = page["moves"]?.array else { return nil }
             receipts += list
             guard page["more"]?.bool == true else { return receipts }
             // (a page that does not move on would be asked for ever)
