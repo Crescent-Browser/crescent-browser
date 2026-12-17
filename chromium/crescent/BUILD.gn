@@ -1447,6 +1447,13 @@ portable_cpp("sync_hub_move_smoke") {
   sources = [ "native/core/sync/test/hub_move_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# Moving the whole Hub to Crescent Cloud and back (native/core/sync/README.md): the signed records between a computer, Crescent Cloud played by the test, and a phone.
+portable_cpp("sync_hosting_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1566,6 +1573,7 @@ group("sync_core_smokes") {
     ":theme_sync_smoke",
     ":site_icon_store_smoke",
     ":sync_hub_move_smoke",
+    ":sync_hosting_smoke",
     ":hub_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
