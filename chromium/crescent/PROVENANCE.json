@@ -655,6 +655,12 @@
     "hub_move.h": {
       "provenance": "crescent"
     },
+    "hub_move_files.cc": {
+      "provenance": "crescent"
+    },
+    "hub_move_files.h": {
+      "provenance": "crescent"
+    },
     "hub_move_policy.h": {
       "provenance": "crescent"
     },
