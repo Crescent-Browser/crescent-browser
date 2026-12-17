@@ -11,6 +11,7 @@
 #include "base/uuid.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
@@ -879,7 +880,10 @@ void CloudAccount::Forget() {
   hosted_request_code_.clear();
   hosted_requests_.clear();
   // Not while another Profile of this computer is still signed in to the same account: that Profile still uses the pairing.
-  if (session_ && !AnotherProfileUsesThisAccount()) DesktopSyncJoin::Get()->ReleaseAccount(session_->account_id);
+  if (session_ && !AnotherProfileUsesThisAccount()) {
+    HostedFollow::Get()->Forget(session_->account_id);
+    DesktopSyncJoin::Get()->ReleaseAccount(session_->account_id);
+  }
 #endif
   ForgetRecordedAccount();
   host_relationship_.clear();
@@ -1005,13 +1009,33 @@ void CloudAccount::ForgetHostedChoice() {
   Notify();
 }
 
+void CloudAccount::FollowedLibrary() {
+#if BUILDFLAG(IS_MAC)
+  hosted_sync_ = personal_hub_ = false;
+  hosted_kit_.clear();
+  hosted_problem_.clear();
+  hosted_enrollment_.clear();
+  hosted_request_code_.clear();
+  hosted_requests_.clear();
+#endif
+  setup_request_.clear();
+  confirmed_setup_relationship_.clear();
+  registered_relationship_.clear();
+  last_replica_pull_ = base::TimeTicks();
+  if (session_ && !session_->relationship.empty()) {
+    session_->relationship.clear();  // (the next lookup says it again)
+    Store();
+  }
+  Notify();
+}
+
 void CloudAccount::HostedMoveCall(const std::string& method, const std::string& path, const std::string& body,
                                   base::OnceCallback<void(int, std::string)> done) {
   const GURL url = origin_.Resolve(path);
-  // The move's own routes only, one request at a time: the caller asks again.
+  // The move's own routes only (and the link relay, where following a moved library asks its computer for its addresses), one request at a time: the caller asks again.
   if (!session_ || phase_ != Phase::kSignedIn || hosted_move_loader_ || (method != "GET" && method != "POST") ||
       !url.is_valid() || url.DeprecatedGetOriginAsURL() != origin_.DeprecatedGetOriginAsURL() ||
-      !(url.path().starts_with("/api/hosted-hub/") || url.path() == "/api/hub-setup")) {
+      !(url.path().starts_with("/api/hosted-hub/") || url.path() == "/api/hub-setup" || url.path() == "/api/link" || url.path().starts_with("/api/link/"))) {
     std::move(done).Run(0, std::string());
     return;
   }
@@ -1482,8 +1506,16 @@ void CloudAccount::FailHosted(std::string problem, SetupReply done) {
   std::move(done).Run("cloudError");
 }
 
-// The service publishes another placement than the one this Mac pinned: nothing more is sent, the pairing is closed and kept with its unsent changes, and the person is told.
+// The service publishes another placement than the one this Mac pinned. A Mac that may follow its library keeps the pairing open and goes after it (hosted_follow.h). Any other
+// stops: the pairing is closed and kept with its unsent changes, and the person is told.
 void CloudAccount::HostedMoved(SetupReply done) {
+  personal_hub_ = personal_hub_ || HostedSlot();  // nothing is sold here for a library that left Crescent Cloud
+  if (session_ && HostedFollow::Get()->Takes(session_->account_id)) {
+    hosted_problem_.clear();
+    HostedFollow::Get()->Look(hosted_follow::Reason::kPlacement, session_->account_id);
+    std::move(done).Run("connecting");
+    return;
+  }
   hosted_problem_ = "placement_changed";
   if (session_) DesktopSyncJoin::Get()->ReleaseAccount(session_->account_id);
   std::move(done).Run("cloudMoved");
@@ -1935,6 +1967,10 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     return;
   }
 #if BUILDFLAG(IS_MAC)
+  if (action != "signOut" && HostedFollow::Get()->Repair(session_->account_id)) {
+    std::move(done).Run("busy");
+    return;
+  }
   if (action == "cloud") {
     if (!HostedChosen() && !HostedSlot() && !MayChooseHostedSync()) {
       std::move(done).Run("conflict");
@@ -2211,6 +2247,11 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
     std::move(done).Run("moving");
     return;
   }
+  // A follow began writing while this answer was on its way (hosted_follow.h): what is saved beside the replica is half changed, and nothing is judged or opened from it.
+  if (action != "signOut" && HostedFollow::Get()->Repair(session_->account_id)) {
+    std::move(done).Run("busy");
+    return;
+  }
 #endif
   confirmed_setup_relationship_.clear();
   auto row = ParseObject(body);
@@ -2256,6 +2297,12 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     std::move(done).Run("moving");
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (action != "signOut" && HostedFollow::Get()->Repair(session_->account_id)) {  // (or the follow did)
+    std::move(done).Run("busy");
+    return;
+  }
+#endif
   old_hub_on_disk_ = old_hub_on_disk;
   confirmed_setup_relationship_.clear();
   auto row = ParseObject(body);
@@ -2279,7 +2326,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     personal_hub_ = false;
     setup_owner_ = setup_unclaimed_ = setup_local_ = false;
     if (!SavedRelationship().empty() && !HostedSlot()) {
-      // This Mac is paired with a Personal Hub and the account's library is now on Crescent Cloud. Moving is not in this version: the pairing and its unsent changes are kept.
+      // This Mac is paired with a Personal Hub and the account's library is now on Crescent Cloud: it follows (the pairing and its unsent changes are kept).
       HostedMoved(std::move(done));
       return;
     }
@@ -2295,6 +2342,11 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
   // nothing stale left. A pairing of the registered Hub is never touched, and nothing is judged without an answer, while several Profiles are signed in, or without a saved
   // pairing. Each account has its own pairing (replica_slots.h): one another account saved (or one whose owner cannot be shown) is never judged by this account's answer, it stays
   // on disk untouched, so that signing back in to that account resumes it without pairing again.
+  // The library of a pairing with Crescent Cloud is on a computer now: the pairing is not stale, and nothing is forgotten, claimed or paired over it.
+  if (const auto* hosting = row->FindString("hosting"); hosting && hosted_follow::KeepsPairing(HostedSlot(), *role, *hosting)) {
+    HostedMoved(std::move(done));
+    return;
+  }
   {
     const auto* registered_now = row->FindString("relationship");
     const std::string registered_text = registered_now ? *registered_now : std::string();

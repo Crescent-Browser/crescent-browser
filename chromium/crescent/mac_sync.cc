@@ -64,6 +64,7 @@
 #include "crescent/appearance.h"
 #include "crescent/crescent_export_writer.h"
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
 #include "crescent/hub_rediscovery.h"
 #include "crescent/first_pull_gate.h"
 #include "crescent/first_pull_policy.h"
@@ -795,6 +796,7 @@ void MacSync::Start() {
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
   // The Hub may have another address on the network this Mac is on now: a look for it is decided after the pull this wakes (a network that has gone looks for nothing).
   HubRediscovery::Get()->NetworkChanged();
+  if (type != net::NetworkChangeNotifier::CONNECTION_NONE) HostedFollow::Get()->Asked();
   if (type == net::NetworkChangeNotifier::CONNECTION_NONE) {
     if (hosted_watch_) RetryHostedWatch(hosted_watch_generation_);
     return;  // nothing to reach yet: the change that brings a network back is the one that wakes
@@ -803,6 +805,7 @@ void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) 
 }
 
 void MacSync::OnResume() {
+  HostedFollow::Get()->Asked();
   WakeFor(Wake::kResume);
 }
 
@@ -997,6 +1000,7 @@ void MacSync::SyncNow() {
 
 void MacSync::SyncNowAsked() {
   HubRediscovery::Get()->SyncNowAsked();
+  HostedFollow::Get()->Asked();
   SyncNow();
 }
 
@@ -1013,7 +1017,7 @@ void MacSync::SetLocalNetworkDenied(bool denied) {
 }
 
 void MacSync::HubFoundAgain() {
-  // The Hub answered at a new address and DesktopSyncJoin saved it: whatever the back-off had reached, the next round is now.
+  // The Hub answered at a new address and DesktopSyncJoin saved it, or this Mac followed its library to another place: whatever the back-off had reached, the next round is now.
   failures_ = 0;
   not_before_ms_ = 0;
   last_pull_ms_ = -1;
@@ -1365,6 +1369,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     if (view_.phase != View::Phase::kChoose && view_.phase != View::Phase::kUpdateHub) SetPhase(View::Phase::kHubSilent, read.pull_error);
     Qa(base::DictValue().Set("event", "pull").Set("ok", false).Set("error", read.pull_error));
     HubRediscovery::Get()->PullDone(read.pull_answered, read.pull_error);  // (a Hub that did not answer may have moved: it is looked for on the local network)
+    HostedFollow::Get()->PullDone(false, read.pull_error);  // (or the library may have moved to another computer or to Crescent Cloud)
     EndRound(id, true);
     return;
   }
@@ -1372,6 +1377,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   r.device = read.device;
   failures_ = 0;
   HubRediscovery::Get()->PullDone(true, std::string());
+  HostedFollow::Get()->PullDone(true, std::string());
   last_pull_ms_ = NowMs();
   view_.last_synced = base::Time::Now();
   if (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kWaiting || view_.phase == View::Phase::kError) SetPhase(View::Phase::kSyncing);

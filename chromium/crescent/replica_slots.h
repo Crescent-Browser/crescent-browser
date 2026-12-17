@@ -6,7 +6,7 @@
 // Local State, which Hub it is paired with ("relationship") and whether its first full pull finished ("joined"). Several accounts can sign in to one browser in turn, so each
 // account has its own slot:
 //
-//   Local State  crescent.account_replicas  { "<slot key>": { "relationship": <uuid>, "folder": "<folder name>", "joined": <uuid>?, "reached": <unix seconds>? }, ... }
+//   Local State  crescent.account_replicas  { "<slot key>": { "relationship": <uuid>, "folder": "<folder name>", "joined": <uuid>?, "reached": <unix seconds>?, "follow": <uuid>? }, ... }
 //   user data    "Crescent Sync Client <slot key>/"  for a pairing made after this layout existed
 //                "Crescent Sync Client/"            for a pairing made before it (the slot's "folder" says so: it is never moved or renamed)
 //
@@ -77,6 +77,8 @@ struct ReplicaSlot {
   std::string relationship;  // the Hub it is paired with
   std::string joined;        // == relationship once its first full pull finished
   double reached = 0;        // unix seconds the Hub last answered, 0 for never
+  // While this pairing may be changing kind (hosted_follow_policy.h: the note): the account's id of the pairing as a Personal Hub's. "" otherwise.
+  std::string follow;
 };
 
 inline std::optional<ReplicaSlot> ReadSlot(const base::DictValue& slots, std::string_view key) {
@@ -91,6 +93,7 @@ inline std::optional<ReplicaSlot> ReadSlot(const base::DictValue& slots, std::st
   slot.relationship = *relationship;
   if (const std::string* joined = entry->FindString("joined")) slot.joined = *joined;
   slot.reached = entry->FindDouble("reached").value_or(0);
+  if (const std::string* follow = entry->FindString("follow")) slot.follow = *follow;
   return slot;
 }
 
@@ -100,6 +103,7 @@ inline base::DictValue WriteSlot(base::DictValue slots, const ReplicaSlot& slot)
   entry.Set("folder", slot.folder);
   if (!slot.joined.empty()) entry.Set("joined", slot.joined);
   if (slot.reached > 0) entry.Set("reached", slot.reached);
+  if (!slot.follow.empty()) entry.Set("follow", slot.follow);
   slots.Set(slot.key, std::move(entry));
   return slots;
 }

@@ -5228,6 +5228,15 @@ void SyncStatusPolicy() {
       CHECK(SyncStatusOf(cloud).sentence.find(u"Hub") == std::u16string::npos);
     }
   }
+  // A library that moved to a computer this Mac cannot reach: its sentence, as it is, whatever the old place does; a Profile that is not synced still says so.
+  for (SyncStatusPhase phase : {SyncStatusPhase::kSyncing, SyncStatusPhase::kUpToDate, SyncStatusPhase::kHubSilent, SyncStatusPhase::kError}) {
+    SyncStatusFacts moved = facts(phase, none);
+    moved.cloud = true;
+    moved.moved_waiting = u"Your library moved to your Hub.";
+    CHECK(SyncStatusOf(moved).word == u"Offline" && SyncStatusOf(moved).kind == SyncStatusKind::kOffline && SyncStatusOf(moved).sentence == moved.moved_waiting);
+    moved.profile_linked = false;
+    CHECK(SyncStatusOf(moved).word == u"Not syncing");
+  }
   std::cout << "SYNC_STATUS_PASS\n";
 }
 

@@ -113,6 +113,10 @@ inline bool PictureIsFresh(uint64_t picture_signature, uint64_t now_signature, b
 // How long a window swap waits for the picture of the window it hides.
 inline constexpr int kHidePictureWaitMs = 60;
 
+// How long a picture may take to arrive before it is given up on (a hidden window may never get its frame): its bitmaps
+// are freed and a result that comes later is not read.
+inline constexpr int kPictureLifeMs = 10000;
+
 // The window swap. The target is shown over the source, and the source is hidden once the target has presented a
 // frame (or after `kFirstFrameTimeoutMs`), so the desktop never shows between them.
 inline constexpr int kFirstFrameTimeoutMs = 250;

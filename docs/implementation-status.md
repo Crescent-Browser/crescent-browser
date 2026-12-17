@@ -18,6 +18,26 @@ While the accounts service says the browser is blocked and this Mac syncs the Cl
 
 **Not checked:** not checked in a running build, so no screen has been seen; covering and uncovering, focus, keyboard use, VoiceOver, full screen, dragging a covered window and the hooks in the patches are untried. No real accounts service, plan or move was involved.
 
+## Following a library another computer moved (2026-12-18, branch `desktop/follow-moved-library`)
+
+When one Mac moves the library to Crescent Cloud or home to another computer, every other Mac of the account now goes after it by itself, keeping its Profile links, its data and the changes it has not sent. Before, such a Mac stopped and released its pairing. It follows only with the account its pairing belongs to, only on a pairing that held the library, and not while it keeps anything of a move of its own or of the Hub between computers. Normally nothing is shown. While a computer has the library and cannot be reached, Settings > Account and the sidebar say so in one sentence, with **Try Again**; it is looked for again after about a minute, doubling to 30, and at once after Try Again, Sync Now, a network change or waking.
+
+**Where:** `chromium/crescent/hosted_follow_policy.h` (when to look, who follows, the order of the steps and what is written, the sentences), `hosted_follow.cc` (the browser's part) and `hosted_follow_core.cc` (the calls into the sync core), with small edits in `cloud_account.cc` (where a moved library used to stop the Mac, and no setup answer is acted on during a follow), `desktop_sync_join.cc`, `mac_sync.cc`, `settings_view.cc`, `prism_views.cc` and `sync_status_policy.h`.
+
+**The computer's address** comes from Bonjour, then the pairing code the computer makes for the account (`/api/link`), then a VPN address set on this Mac. Each is tried only if what answers there shows the key the move names, and the core proves the move from the key this Mac pinned.
+
+**Written beside the replica, in order:** a note in the account's slot (Local State), the core's own transaction, the folder's `account` file, the slot, the choice of Cloud, the session's saved Hub id, then the note is removed. A browser that stops anywhere leaves the note; the next start opens the replica as each kind in turn and writes the rest again from the one that opens. Nothing else opens the pairing while the note is there.
+
+**Core:** `DesktopReplica::ChainAt` also takes the move receipts, so that a Mac removed before the move learns it at the new place and keeps that, instead of seeing no answer for good.
+
+**Also:** a move of the Hub between two computers no longer stages a Profile deleted on the computer taking over, but not let go yet, as still present.
+
+**Checked:** `hosted_follow_smoke` (every stop before and after every write, both directions, and again during the repair), `hub_move_hosted_smoke`, `tests/hosted_follow.test.mjs`, the sync core's tests (its move test also runs `hosted_follow_core.cc` against the real core and the played services, with stand-ins in `native/core/sync/test/follow`), `tools/check-policy-smokes.sh`, `npm test`, `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+
+**Checked in a running build (2026-12-18, two copies of the app and a test account on the development services):** a Mac that was off for four moves followed them all at its next launch and had what was pinned meanwhile; a Mac whose library went home to a computer that was then shut said so in Settings and the sidebar, kept a pin made while it waited, followed by itself after the computer was back, and sent the pin once.
+
+**Not checked:** a computer found through the link relay or a VPN address instead of Bonjour, and an account with several Profiles.
+
 ## Moving the library to Crescent Cloud and back: the screens (2026-12-17, branch `desktop/hosted-move-screens`)
 
 Settings > Account has the screens for a move a person chooses: **Move to Crescent Cloud** on the Hub Mac and **Move to this Mac** on a Mac that syncs through Crescent Cloud, each after a confirmation. When something the person can fix stands in the way, the offer says what. While a move is kept, one card stands in place of the other sync cards: what is happening, progress in files and size, what it waits for and what to do, Try Again and Cancel Move where they are accepted, the new Recovery Kit when the move makes one, and how it ended. When a move waits for the person (the new Recovery Kit, free disk space, signing in), the sidebar's sync status says so and opens Settings. Signing out during a move asks first in Settings, and Welcome leaves it to Settings. A move of the Hub between computers says why it can't go when Crescent Cloud is involved.
@@ -31,9 +51,21 @@ Settings > Account has the screens for a move a person chooses: **Move to Cresce
 
 The lines themselves move, store and ask for nothing, and the Kit shown, copied or saved is a made-up one. On a drawn card, Try Again, Cancel Move, Dismiss and I’ve Saved It have no move to act on (`show off` closes it). The button of a drawn offer and its confirmation are the real ones: confirming starts a move if one can start, and otherwise shows why not, so use a test profile that is signed out.
 
-**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`.
 
-**Not checked:** the app has **not been built or run** with this, so no screen has been seen, VoiceOver and keyboard focus are untried, and the QA lines above have not been used. No real accounts service, plan or move was involved.
+**Checked 2026-12-18 in a development build** against the development accounts and sync services, with a test account and a library of one Profile: a move to this Mac and one back to Crescent Cloud, started and confirmed in Settings; a pin made in between came along; a move cancelled while it waited; a move that went on after the browser was quit while it waited, and after it was killed during the switch. The cards for the states `kit`, `copying`, `switching`, `checking`, `done` and `failed` were drawn with the QA lines and looked at.
+
+**Not checked:** a library with files in it or with several Profiles, another Mac or phone that follows the move, VoiceOver, and the sign-out question.
+
+## Idle tabs give their memory back (2026-12-17, branch `memory/unload-idle-tabs`)
+
+Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for six hours is unloaded: it stays in the sidebar and loads again when it is opened. When the Mac is critically short of memory, an idle pin or Favorite may be unloaded too, one page at a time, the longest unused first.
+
+- **Never unloaded on its own:** the page that is open, a visible split view, sound, picture in picture, capture, unsaved input, a page that asks before leaving, Keep Loaded, and a page with a Peek over it. The checks Chromium lacks are `crescent::MayUnloadOnItsOwn` (`residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008).
+- **Pins are not unloaded by the timer,** only under critical pressure. Auto-archive is unchanged: it goes by when a tab was last used, which unloading keeps.
+- **The six hours** are Chromium's Memory Saver at its longest setting, as a default (`memory_defaults.h`): Settings > Performance or a policy still wins.
+- **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
+- **Checked 2026-12-17 in a test copy** with `tools/chromium-idle-unload-qa.mjs <app>`: under urgent unloads the idle pins and the idle Today tab went and kept their place, title and last-used time; the open page, pages with typed text, one that asks before leaving and one with a Peek stayed; an unloaded pin opened again loaded once. The six-hour timer itself was not waited for.
 
 ## Downloads are no longer held for their file type (2026-12-17, branch `desktop/no-unverified-download-hold`)
 

@@ -20,6 +20,7 @@ struct ResidencyFacts {
   bool edited = false;             // Form input or other user edits.
   bool beforeunload = false;       // The page would ask before leaving.
   bool kept_loaded = false;        // The user chose Keep Loaded.
+  bool owns_peek = false;          // A Peek is open over it, which goes when the page does.
 };
 
 // Why a tab can't be unloaded. The order is the order they are reported in.
@@ -33,6 +34,7 @@ enum class UnloadBlock {
   kEdited,
   kBeforeUnload,
   kKeptLoaded,
+  kOwnsPeek,
 };
 
 // These protect a page whoever asks, including an explicit Unload.
@@ -55,10 +57,12 @@ inline std::optional<UnloadBlock> ManualUnloadBlock(const ResidencyFacts& f) {
 }
 
 // Anything else that would release the page (automatic discards, freezing,
-// bulk actions, closing a pin) also respects Keep Loaded.
+// bulk actions, closing a pin) also respects Keep Loaded, and a Peek open over
+// the page: the Peek closes with it and may hold unsaved input of its own.
 inline std::optional<UnloadBlock> AutomaticUnloadBlock(const ResidencyFacts& f) {
   if (auto block = ProtectedRegardless(f)) return block;
   if (f.kept_loaded) return UnloadBlock::kKeptLoaded;
+  if (f.owns_peek) return UnloadBlock::kOwnsPeek;
   return std::nullopt;
 }
 
@@ -80,6 +84,7 @@ inline std::u16string_view UnloadBlockLabel(UnloadBlock block) {
     case UnloadBlock::kEdited: return u"Can't Unload: Unsaved Input";
     case UnloadBlock::kBeforeUnload: return u"Can't Unload: Page Asks Before Leaving";
     case UnloadBlock::kKeptLoaded: return u"Kept Loaded";
+    case UnloadBlock::kOwnsPeek: return u"Can't Unload: A Peek Is Open";
   }
   return u"Can't Unload";
 }

@@ -634,6 +634,24 @@
     "hooks_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_follow.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_policy.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_smoke.cc": {
+      "provenance": "crescent"
+    },
     "hosted_move.cc": {
       "provenance": "crescent"
     },
@@ -885,6 +903,21 @@
       "provenance": "crescent"
     },
     "mass_removal_policy.h": {
+      "provenance": "crescent"
+    },
+    "memory_defaults.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief.cc": {
+      "provenance": "crescent"
+    },
+    "memory_relief.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_policy.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_smoke.cc": {
       "provenance": "crescent"
     },
     "move_to_panel.cc": {

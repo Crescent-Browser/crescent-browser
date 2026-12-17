@@ -19,6 +19,19 @@
 
 namespace crescent::hub_move {
 
+// ---- A Hub staged from this computer's own pairing ----
+// The linked folders that are no Profile of this browser any more (deleted here, and not let go of yet because the joined computer's rounds are held during a move). The new Hub is
+// staged without them (WriteStagedHubRecords): staged as present they would be Profiles the Hub has and no browser shows, and could end up deleted everywhere. `deleted(folder)`
+// says whether one is.
+template <typename Deleted>
+std::set<std::string> GoneFolders(const std::vector<std::string>& linked, Deleted deleted) {
+  std::set<std::string> gone;
+  for (const std::string& folder : linked) {
+    if (!folder.empty() && deleted(folder)) gone.insert(folder);
+  }
+  return gone;
+}
+
 // ---- The states that survive a restart (Local State crescent.hub_move) ----
 enum class FromState { kPrepared, kFrozen, kOffered, kMoved, kCancelling };
 // kAccepting: an `accept` may have been sent. It is on disk before the request leaves, and from then on only the account service ends the move.

@@ -142,6 +142,14 @@ source_set("onboarding_public") {
   public = [ "onboarding.h", "mac_notifications.h", "prism_views.h", "floating_sidebar.h" ]
   public_deps = [ "//base" ]
 }
+# The one place the browser process listens for memory pressure (docs/plans/memory.md, stage 1b); the owners of caches
+# register hooks with it. Base only: it knows nothing of views or Profiles. Its users are the browser view's sources (site
+# previews, Space pictures, sidebar backdrops), which name it in their deps (patch 0006, next to onboarding_public).
+source_set("memory_relief") {
+  sources = [ "memory_relief.cc" ]
+  public = [ "memory_relief.h", "memory_relief_policy.h" ]
+  public_deps = [ "//base" ]
+}
 # The Keep Loaded flag, read by the performance manager's policies.
 # Header-only; its users already depend on //base and //content. No public
 # deps, so adding it does not change their compile flags.
@@ -553,7 +561,7 @@ executable("sidebar_policy_smoke") {
 # network side (cloud_account.cc) is compiled into
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("cloud_account_policy") {
-  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h" ]
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
 source_set("cloud_session_store") {
@@ -616,6 +624,11 @@ executable("archive_sequence_smoke") {
 executable("residency_smoke") {
   testonly = true
   sources = [ "residency_policy.h", "residency_smoke.cc" ]
+  deps = [ "//base" ]
+}
+executable("memory_relief_smoke") {
+  testonly = true
+  sources = [ "memory_relief_policy.h", "memory_relief_smoke.cc" ]
   deps = [ "//base" ]
 }
 executable("keyboard_policy_smoke") {
@@ -1003,6 +1016,11 @@ executable("hosted_move_smoke") {
   testonly = true
   sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
 }
+# Following a library another computer moved: when to look, when not to follow, the steps and what is kept over a stop, and what the person reads (hosted_follow_policy.h), pure.
+executable("hosted_follow_smoke") {
+  testonly = true
+  sources = [ "hosted_follow_policy.h", "hosted_follow_smoke.cc" ]
+}
 # What this Mac does when a Crescent Cloud plan ends: the rules (plan_end_policy.h) and the service that keeps and acts on the account service's answer (plan_end_engine.h), with no
 # Chromium in them; the browser gives it its host (plan_end.h). The engine reads the answer with the core's JSON reader, which throws, hence portable_cpp.
 portable_cpp("plan_end_engine") {
@@ -1372,6 +1390,13 @@ if (is_mac) {
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
     deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }
+  # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
+  portable_cpp("hosted_follow_core") {
+    kind = "source_set"
+    sources = [ "hosted_follow_core.cc", "hosted_follow_core.h", "hosted_follow_policy.h" ]
+    public_deps = [ ":sync_replica_service", "//base" ]
+    deps = [ ":sync_core", ":sync_crypto" ]
+  }
 }
 portable_cpp("command_core") {
   kind = "source_set"
@@ -1646,6 +1671,7 @@ group("sync_core_smokes") {
     ":hub_move_smoke",
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
+    ":hosted_follow_smoke",
     ":plan_end_smoke",
     ":plan_end_text_smoke",
     ":hosted_move_text_smoke",

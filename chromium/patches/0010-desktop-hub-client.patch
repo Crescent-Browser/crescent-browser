@@ -1,14 +1,15 @@
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -1099,7 +1099,14 @@
+@@ -1100,7 +1100,15 @@
      ]
    }
    if (is_mac) {
-+    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
++    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
 +    # Core WLAN reads the network name and Core Location only its authorization status (wifi_info_mac.mm).
 +    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
      deps += [
++      "//crescent:hosted_follow_core",
 +      "//crescent:hosted_move_worker",
 +      "//crescent:plan_end_engine",
 +      "//crescent:sync_replica_service",
