@@ -40,4 +40,4 @@ run_block hosted-move-smoke "$crescent/hosted_move_smoke.cc" "hosted_move_policy
 run_block hosted-move-text-smoke "$crescent/hosted_move_text_smoke.cc" "hosted_move_text.h" \
   "TextEveryCard TextProgressAndSizes TextOffers TextRefusals TextNeedsAndStands TextQaLines" ""
 run_block hub-move-hosted-smoke "$crescent/hub_move_hosted_smoke.cc" "hub_move_policy.h" \
-  "CloudFrozenHub CloudOfferAnswers CloudAccepting CloudHistory CloudFounding" ""
+  "CloudFrozenHub CloudOfferAnswers CloudAccepting CloudHistory CloudFounding CloudGoneFolders" ""

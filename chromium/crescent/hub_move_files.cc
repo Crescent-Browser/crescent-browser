@@ -111,6 +111,18 @@ std::optional<std::string> LinksOfHub(const base::FilePath& user_data) {
   return base::WriteJson(links).value_or("[]");
 }
 
+std::vector<std::string> LinkedFolders(const std::string& links_json) {
+  std::vector<std::string> folders;
+  if (const auto answer = ReadDict(links_json)) {
+    if (const base::ListValue* list = answer->FindList("links")) {
+      for (const base::Value& value : *list) {
+        if (const base::DictValue* one = value.GetIfDict()) folders.push_back(StrOf(*one, "local"));
+      }
+    }
+  }
+  return folders;
+}
+
 bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
   bool ok = true;
   // The pairing's links, {folder, Hub Profile id}.

@@ -13,7 +13,6 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_reader.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -705,15 +704,8 @@ void HostedMove::OnReplicaFacts(std::unique_ptr<ReplicaFacts> facts) {
   base::FilePath kept_hub;
   if (const std::string folder = StrOf(kept, "folder"); !folder.empty() && StrOf(kept, "account") == Str("account")) kept_hub = root.AppendASCII(folder);
   // A Profile deleted here and not let go of yet (the joined computer's rounds have been held since the move began to switch) is not one of the new Hub's.
-  std::set<std::string> gone;
-  if (const auto links = base::JSONReader::ReadDict(facts->links_json, base::JSON_PARSE_RFC)) {
-    if (const base::ListValue* list = links->FindList("links")) {
-      for (const base::Value& one : *list) {
-        const std::string local = one.is_dict() ? StrOf(one.GetDict(), "local") : std::string();
-        if (mac_sync::MacSync::Get()->ProfileDeleted(local)) gone.insert(local);
-      }
-    }
-  }
+  const std::set<std::string> gone = hub_move::GoneFolders(hub_move::LinkedFolders(facts->links_json),
+                                                           [](const std::string& local) { return mac_sync::MacSync::Get()->ProfileDeleted(local); });
   files_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&WriteStagedRecords, root.AppendASCII(hub_move::StagedHubFolder(answer_.move_id)), root.AppendASCII(Str("folder")), kept_hub,

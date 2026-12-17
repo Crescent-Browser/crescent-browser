@@ -4,7 +4,9 @@
 // service has decided; and a Hub folder that holds only the traces of a hosted move does not stop a new Hub. Also run with no Chromium build by tools/check-policy-smokes.sh.
 #include <stdio.h>
 
+#include <set>
 #include <string>
+#include <vector>
 
 #include "crescent/hub_move_policy.h"
 
@@ -101,6 +103,18 @@ void CloudFounding() {
   const std::string aside = hm::SetAsideHubFolder("20260101-000000");
   Check(aside.rfind(hm::RetiredHubFolder(""), 0) != 0, "it is not counted among the Hubs this computer had: its vault cannot be named");
 }
+// What is staged for a new Hub leaves out the linked folders that are no Profile any more.
+void CloudGoneFolders() {
+  const std::vector<std::string> linked = {"Default", "Profile 1", "Profile 2", ""};
+  std::set<std::string> asked;
+  const std::set<std::string> gone = hm::GoneFolders(linked, [&asked](const std::string& folder) {
+    asked.insert(folder);
+    return folder == "Profile 1" || folder.empty();
+  });
+  Check(gone == std::set<std::string>{"Profile 1"}, "a Profile deleted here and still linked is one of the gone ones, and no other");
+  Check(asked == std::set<std::string>{"Default", "Profile 1", "Profile 2"}, "every linked folder is asked about");
+  Check(hm::GoneFolders({}, [](const std::string&) { return true; }).empty(), "no links, nothing gone");
+}
 // END hub-move-hosted-smoke
 
 }  // namespace
@@ -111,6 +125,7 @@ int main() {
   CloudAccepting();
   CloudHistory();
   CloudFounding();
+  CloudGoneFolders();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
