@@ -168,6 +168,10 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_sync_hosting_move_test PRIVATE crescent_sync_test_crypto)
     target_compile_options(crescent_sync_hosting_move_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_sync_hosting_move COMMAND crescent_sync_hosting_move_test)
+    # The same played services answer the browser's own calls for following such a move (chromium/crescent/hosted_follow_core.cc), built with stand-ins for what it takes of Chromium.
+    target_sources(crescent_sync_hosting_move_test PRIVATE ${CRESCENT_REPO_ROOT}/chromium/crescent/hosted_follow_core.cc)
+    target_include_directories(crescent_sync_hosting_move_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test/follow ${CRESCENT_REPO_ROOT}/chromium)
+    target_compile_definitions(crescent_sync_hosting_move_test PRIVATE CRESCENT_TEST_BROWSER_FOLLOW)
 
     # A phone for testing the desktop without one (see tools/fake_phone.cc): pairs with a code, syncs, can pin a page and check what arrived.
     add_executable(crescent_fake_phone tools/fake_phone.cc)

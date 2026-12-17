@@ -14,7 +14,7 @@ When one Mac moves the library to Crescent Cloud or home to another computer, ev
 
 **Also:** a move of the Hub between two computers no longer stages a Profile deleted on the computer taking over, but not let go yet, as still present.
 
-**Checked:** `hosted_follow_smoke` (every stop before and after every write, both directions, and again during the repair), `hub_move_hosted_smoke`, `tests/hosted_follow.test.mjs`, the sync core's tests, `tools/check-policy-smokes.sh`, `npm test`, `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+**Checked:** `hosted_follow_smoke` (every stop before and after every write, both directions, and again during the repair), `hub_move_hosted_smoke`, `tests/hosted_follow.test.mjs`, the sync core's tests (its move test also runs `hosted_follow_core.cc` against the real core and the played services, with stand-ins in `native/core/sync/test/follow`), `tools/check-policy-smokes.sh`, `npm test`, `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
 
 **Not checked:** the app has **not been built, linked or run** with this, and GN has not generated the new target. No real accounts service, link relay, Bonjour lookup or pair of Macs was involved, and the two new places for the sentence have not been seen.
 
