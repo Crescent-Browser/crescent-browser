@@ -297,7 +297,7 @@ void TextSettingsCases() {
   }
   {
     const auto hub = CardOf(Case("moved-hub"), "moved hub");
-    Check(hub.lines.empty() && Exactly(hub.buttons, {Action::kResume}) && hub.buttons[0].label == "Move Back to Crescent Cloud", "on the Hub only the way back");
+    Check(Line(hub.lines) == "Your library is on this Mac now." && Exactly(hub.buttons, {Action::kResume}) && hub.buttons[0].label == "Move Back to Crescent Cloud", "on the Hub only the way back");
     const auto other = CardOf(Case("moved"), "moved");
     Check(Line(other.lines) == "Syncing through Mac mini." && Exactly(other.buttons, {Action::kResume}), "elsewhere: " + Line(other.lines));
     const auto ended = CardOf(Case("resume-ended"), "resume ended");
@@ -328,7 +328,7 @@ void TextSettingsCases() {
   }
   {
     const auto c = CardOf(Case("cancel"), "cancel");
-    Check(c.lines.empty() && Exactly(c.buttons, {Action::kCancelPlan}) && c.buttons[0].label == "Cancel Crescent Cloud…", "a plan that renews can be cancelled");
+    Check(Line(c.lines) == "Your library is on Crescent Cloud." && Exactly(c.buttons, {Action::kCancelPlan}) && c.buttons[0].label == "Cancel Crescent Cloud…", "a plan that renews can be cancelled");
     const auto failed = CardOf(Case("cancel-failed"), "cancel failed");
     Check(failed.note == "Your library is on this Mac now, but the subscription couldn’t be cancelled. Try again." && Exactly(failed.buttons, {Action::kCancelAgain}) &&
               failed.buttons[0].label == "Try Again",

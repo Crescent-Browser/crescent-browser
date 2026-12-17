@@ -16,7 +16,9 @@ While the accounts service says the browser is blocked and this Mac syncs the Cl
 
 **Checked:** `plan_end_text_smoke` (every case and code; a button only where its call can be accepted; “try again” only with the button) and `plan_end_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
 
-**Not checked:** not checked in a running build, so no screen has been seen; covering and uncovering, focus, keyboard use, VoiceOver, full screen, dragging a covered window and the hooks in the patches are untried. No real accounts service, plan or move was involved.
+**Seen in a running build (2026-12-18):** every case below, the panel over a window with a page and Settings open, menu commands and Settings… while covered, and the window as it was after the panel went.
+
+**Not checked:** VoiceOver, full screen, a window made while covered, and a real plan that ends.
 
 ## Following a library another computer moved (2026-12-18, branch `desktop/follow-moved-library`)
 

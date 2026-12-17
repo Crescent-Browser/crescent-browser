@@ -399,6 +399,7 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
     }
   } else if (view.phase == "moved") {
     if (view.hosts_hub) {
+      card.lines = {"Your library is on this Mac now."};
       offer(Action::kResume, "Move Back to Crescent Cloud");
     } else if (view.of_library) {
       card.lines = {"Syncing through " + HubName(view) + "."};
@@ -419,7 +420,10 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
       card.lines = {"Your library is moving back to Crescent Cloud."};
     }
   }
-  if (MayCancel(view)) offer(Action::kCancelPlan, "Cancel Crescent Cloud…");
+  if (MayCancel(view)) {
+    if (view.phase == "none" && view.error != "moveFirst") card.lines = {"Your library is on Crescent Cloud."};  // (that one says where it is)
+    offer(Action::kCancelPlan, "Cancel Crescent Cloud…");
+  }
   card.note = CodeText(view.error, view);
   if (view.error == "disk" && !ShortText(facts).empty()) card.note = ShortText(facts);
   if (AccountPageHelps(view.error)) offer(Action::kAccountPage, hosted_move::ButtonText(hosted_move::Button::kAccountPage));
