@@ -55,6 +55,8 @@ class HubClient {
   // a pull has to bootstrap again), or what Call answers for a failure (status 0 / UNAVAILABLE when the Hub did not answer).
   Json Watch(int wait_seconds);
   std::optional<HostedWatchRequest> PrepareHostedWatch();
+  // A signed GET /v2/handover for a place this device does not trust yet, which the caller sends itself (desktop_replica.h, ChainAt).
+  HttpRequest HandoverRequest() { return MakeSignedRequest("GET", "/v2/handover", {}); }
   // A signed call: returns {"status":n,"body":{…}} (status 0 and "error":"UNAVAILABLE" when the network failed or the answer's signature is wrong).
   Json Call(const std::string& method, const std::string& target, const Json* body);
   // Checkpoint and ship a snapshot (a phone does this rarely).

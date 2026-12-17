@@ -177,6 +177,11 @@ public actor SyncCore {
     /// The Hub's answer to the request or to a status poll.
     public func pairingAccept(response: String) throws -> JSON { try callText(response) { crescent_pairing_accept($0, $1, $2) } }
 
+    /// The first enrolment in a vault on Crescent Cloud. `HubClient.joinHosted` checks the service's signed bootstrap before this is called.
+    func acceptHostedMembership(_ enrollment: JSON) throws -> JSON {
+        try callText(enrollment.text) { crescent_core_accept_hosted_membership($0, $1, $2) }
+    }
+
     public func restoreWithKit(kit: String, backup: String) throws -> JSON {
         let (kit, backup) = (try checked(kit), try checked(backup))
         return try call { core, out in kit.withCString { k in backup.withCString { b in crescent_core_restore_with_kit(core, k, b, out) } } }

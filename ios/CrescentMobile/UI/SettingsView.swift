@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }
                     behaviour
                     SettingsGroup {
-                        SettingsNavigationRow("Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
+                        SettingsNavigationRow(environment.syncsThroughCrescentCloud ? "Sync" : "Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
                         SettingsDivider()
                         ExtensionsRow(environment: environment)
                     }
@@ -420,11 +420,26 @@ struct SyncView: View {
     /// What is in the Device name field (not trimmed while it is typed: a space between two words must stay); the stored name is the trimmed one.
     @State private var deviceNameDraft = ""
 
+    /// Under the status. That changes are sent later is only said of a phone that will send them.
+    private var statusFooter: String {
+        let engine = environment.sync
+        let keepsWorking = "Your iPhone keeps working either way."
+        if engine.isHosted, engine.state == .paired, !engine.isSuspended, engine.moved == nil, engine.cloudProblem == nil || engine.cloudProblem == .offline {
+            return "What you change while offline waits here and is sent when Crescent Cloud can be reached. " + keepsWorking
+        }
+        if environment.syncsThroughCrescentCloud || engine.isHeld { return keepsWorking }
+        return "Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
+            + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver)
+    }
+
     var body: some View {
         let engine = environment.sync
         let defaultDeviceName = DeviceName.currentDefault()
         let _ = environment.store.revision          // the count of Share pins still waiting is part of the tab model: redraw when it changes
+        // (the name goes to the computer a phone pairs with; a library on Crescent Cloud is joined by a code, and takes none)
+        let onCloud = environment.syncsThroughCrescentCloud
         Form {
+            if !onCloud {
             Section {
                 HStack(spacing: 12) {
                     Text("Device name")
@@ -444,6 +459,7 @@ struct SyncView: View {
             } footer: {
                 Text("Your computer shows the new name the next time this phone connects to it. Leave it empty for “\(defaultDeviceName)”.")
             }
+            }
             Section {
                 SyncStatusView(environment: environment, signIn: { signingIn = true }).padding(.vertical, 4)
                 LabeledContent("Waiting to send", value: "\(engine.queued + environment.store.syncCheckpoint.shareIDs.count)")
@@ -454,7 +470,7 @@ struct SyncView: View {
                 }
                 if let message = engine.lastError, !engine.cleanupFailed { Text(message).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("syncError") }
                 if let message = engine.bridgeProblem { Text(message).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("tabSyncError") }
-                if engine.state == .paired, !engine.isSuspended {
+                if engine.state == .paired, !engine.isSuspended, engine.moved == nil {
                     Button {
                         Task { await environment.deliver(reason: .userAsked) }
                     } label: {
@@ -464,8 +480,7 @@ struct SyncView: View {
                     .accessibilityIdentifier("syncNow")
                 }
             } footer: {
-                Text("Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
-                     + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver))
+                Text(statusFooter).accessibilityIdentifier("syncFooter")
             }
             if engine.state == .paired {
                 Section {
@@ -493,7 +508,7 @@ struct SyncView: View {
                 }
             }
         }
-        .navigationTitle("Sync with Computer")
+        .navigationTitle(onCloud ? "Sync" : "Sync with Computer")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $signingIn) { AccountView(environment: environment) }
         .fileExporter(isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } }), document: backup ?? BackupDocument(data: Data()),
