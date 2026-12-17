@@ -193,6 +193,19 @@ class CloudAccount : public base::SupportsUserData::Data {
   void CheckSetupNow() { ContinueSetup(); }
   // A move of the Hub is under way on this computer (Local State crescent.hub_move is not empty): no answer of the account service is judged by the rules that host, join or forget a Hub.
   static bool HubMoveUnderWay();
+  // ---- The move of the Hub to and from Crescent Cloud (hosted_move.h) ----
+  // One request of the move to the accounts service (the hosted-hub routes and the hub-setup lookup), on a slot of its own. `done` runs with the HTTP status (0: no answer) and the
+  // body; with 0 and "" when this Profile is not signed in.
+  void HostedMoveCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
+  // The library is on this computer now: this Profile no longer asks for Crescent Cloud.
+  void ForgetHostedChoice();
+  // A move is kept on this computer and its own part is not finished (Local State crescent.hosted_move): the other ways this computer changes what it is stand aside.
+  static bool HostedMoveUnderWay();
+  // This computer is setting its Hub aside, or has, for Crescent Cloud: nothing starts it.
+  static bool HostedMoveSetsHubAside();
+  // The local identifier of an account's pairing with Crescent Cloud, and the accounts service this browser talks to.
+  static std::string HostedRelationshipOf(const std::string& account);
+  static GURL ServiceOrigin();
   // The installation's hash as the account service sees it (SHA-256 of Local State crescent.hub_installation, hex), "" before one was made.
   static std::string InstallationHash();
   // From the first window of this Profile: looks for phones of the same
@@ -295,6 +308,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void RequestDesktopLink(std::string session, SetupReply done);
   std::unique_ptr<network::SimpleURLLoader> setup_loader_;
   std::unique_ptr<network::SimpleURLLoader> move_loader_;  // HubMoveCall
+  std::unique_ptr<network::SimpleURLLoader> hosted_move_loader_;  // HostedMoveCall
   std::string setup_request_;
   std::string host_relationship_;
   std::string releasable_relationship_;

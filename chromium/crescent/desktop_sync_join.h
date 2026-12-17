@@ -157,6 +157,16 @@ class DesktopSyncJoin {
         std::move(reply));
     return true;
   }
+  // ---- For the move to and from Crescent Cloud (hosted_move.h) ----
+  // Runs `task` on the replica's own sequence, after whatever is running there, with the open service when it is the one of `folder` and with null otherwise; then `reply` on the UI
+  // sequence with its result.
+  template <typename R>
+  void RunBeside(const base::FilePath& folder, base::OnceCallback<R(SyncReplicaService*)> task, base::OnceCallback<void(R)> reply) {
+    SyncReplicaService* open = worker_ && !shut_down_ && !forgetting_ && !folder.empty() && ClientDirectory() == folder ? worker_.get() : nullptr;
+    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(std::move(task), base::Unretained(open)), std::move(reply));
+  }
+  // `before` is run on the replica's sequence before anything here opens, moves or deletes a replica folder, so that a replica someone else holds open on it is closed first.
+  void SetBeforeFolderUse(base::RepeatingCallback<void(const base::FilePath&)> before) { before_folder_use_ = std::move(before); }
   // MacSync's pull of a hosted replica reached the service or did not: the same "answering / silent" a Hub's pulls give the view.
   void RecordHostedPull(bool caught_up);
   // The sync origin of the open hosted replica, empty for a Personal Hub's.
@@ -218,6 +228,7 @@ class DesktopSyncJoin {
 #if BUILDFLAG(IS_MAC)
   // Stops whatever is open and forgets this run's state (nothing on disk changes). The next UseAccountRelationship opens a pairing again.
   void CloseActive();
+  void WarnBeforeFolderUse(const base::FilePath& folder);
   // The second half of RetireRevokedAccountReplica, once the old pairing's links have been read (`links_answer`: the replica's answer, "" when they could not be).
   void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy, std::string links_answer);
   // QA only (--crescent-join-hub-qa-pair=<file>): pairs with the code in the file, checks for the approval and finishes the first pull, so that a test can join a Hub with no one at Settings.
@@ -238,6 +249,7 @@ class DesktopSyncJoin {
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
   std::shared_ptr<std::atomic<bool>> cancelled_;
+  base::RepeatingCallback<void(const base::FilePath&)> before_folder_use_;
   base::CallbackListSubscription on_terminating_;
   std::string account_relationship_;
   std::string account_owner_;

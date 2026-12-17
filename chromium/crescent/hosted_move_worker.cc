@@ -195,13 +195,24 @@ struct Worker::Impl : sync::HostingMoveHost {
     Drive("none", crypto->table());
   }
 
+  // A move that is over and was never dismissed makes way for the next.
+  void ClearOverMove() {
+    if (Over(Str(driver->Status(), "state"))) driver->Clear();
+  }
+
   void Command(StepOutput* out) {
     sync::Json answer;
     switch (input->command) {
       case StepInput::Command::kStatus: answer = driver->Status(); break;
       case StepInput::Command::kStep: answer = driver->Step(); break;
-      case StepInput::Command::kStartUpload: answer = driver->Start("upload", 0); break;
-      case StepInput::Command::kStartHome: answer = driver->Start("home", input->choice_version); break;
+      case StepInput::Command::kStartUpload:
+        ClearOverMove();
+        answer = driver->Start("upload", 0);
+        break;
+      case StepInput::Command::kStartHome:
+        ClearOverMove();
+        answer = driver->Start("home", input->choice_version);
+        break;
       case StepInput::Command::kCancel: answer = driver->Cancel(); break;
       case StepInput::Command::kRetry: answer = driver->Retry(); break;
       case StepInput::Command::kKitSaved: answer = driver->KitSaved(); break;
@@ -284,21 +295,26 @@ struct Worker::Impl : sync::HostingMoveHost {
     Command(out);
   }
 
+  // The replica of `input->client_folder`: the shared one when the host holds it, else this Worker's own, opened when first lent.
+  SyncReplicaService* ReplicaOf(SyncReplicaService* shared) {
+    if (shared) {
+      DropOwnReplica(shared->directory());
+      return shared;
+    }
+    if (input->client_folder.empty()) return nullptr;
+    if (!own_replica || own_replica->directory() != input->client_folder) {
+      driver.reset();
+      own_replica = std::make_unique<SyncReplicaService>(input->client_folder, input->encryptor, config.cancelled, input->network);
+    }
+    return own_replica.get();
+  }
+
   void RunHome(SyncReplicaService* shared, StepOutput* out) {
     if (retired) {  // the Hub an earlier move set aside: a move home may copy its files
       driver.reset();
       retired.reset();
     }
-    SyncReplicaService* held = shared;
-    if (shared) {
-      DropOwnReplica(shared->directory());
-    } else if (!input->client_folder.empty()) {
-      if (!own_replica || own_replica->directory() != input->client_folder) {
-        driver.reset();
-        own_replica = std::make_unique<SyncReplicaService>(input->client_folder, input->encryptor, config.cancelled, input->network);
-      }
-      held = own_replica.get();
-    }
+    SyncReplicaService* held = ReplicaOf(shared);
     if (held) {
       const bool used = held->Lend(kReplicaBudget, [&](const LentReplica& parts) {
         replica = &parts;
@@ -540,6 +556,21 @@ StepOutput Worker::Run(const StepInput& input, SyncReplicaService* shared_replic
   if (out.ok) m.DropCopies(out.answer);
   m.input = nullptr;
   return out;
+}
+
+ReplicaFacts Worker::ReadReplica(const StepInput& input, SyncReplicaService* shared_replica) {
+  ReplicaFacts facts;
+  Impl& m = *impl_;
+  m.input = &input;
+  if (SyncReplicaService* held = m.ReplicaOf(shared_replica)) {
+    held->Lend(kReplicaBudget, [&](const LentReplica&) {
+      facts.links_json = held->Links();
+      facts.device = Str(ObjectOf(held->Status()), "device");
+      facts.ok = True(ObjectOf(facts.links_json), "ok") && !facts.device.empty();
+    });
+  }
+  m.input = nullptr;
+  return facts;
 }
 
 void Worker::Close() { impl_->Close(); }

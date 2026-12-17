@@ -23,6 +23,7 @@
 #include "base/values.h"
 #include "base/uuid.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/cloud_account.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
@@ -188,6 +189,10 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
   return true;
 }
 
+void DesktopSyncJoin::WarnBeforeFolderUse(const base::FilePath& folder) {
+  if (before_folder_use_) runner_->PostTask(FROM_HERE, base::BindOnce(before_folder_use_, folder));
+}
+
 void DesktopSyncJoin::CloseActive() {
   // Whatever is running for this pairing ends, and nothing it still reports reaches the page. Nothing on disk changes.
   if (cancelled_) *cancelled_ = true;
@@ -295,7 +300,7 @@ void DesktopSyncJoin::ForgetAccountReplica(const std::string& account_id, base::
   // Only this account's own pairing (its slot, or the legacy one recorded as its own) is ever forgotten here; another account's is never judged by this account's answer.
   const cloud::SlotRef ref = cloud::AccountSlot(prefs, account_id, "");
   // The isolated manual QA enrollment is its own surface; an account answer never resets it.
-  if (QaEnabled() || forgetting_ || shut_down_ || user_data.empty() ||
+  if (QaEnabled() || forgetting_ || shut_down_ || user_data.empty() || cloud::CloudAccount::HostedMoveUnderWay() ||
       (ref.kind != cloud::SlotKind::kOwn && ref.kind != cloud::SlotKind::kLegacyOwn)) {
     std::move(done).Run(false);
     return;
@@ -309,6 +314,7 @@ void DesktopSyncJoin::ForgetAccountReplica(const std::string& account_id, base::
     // This pairing is the one open: whatever is running for it ends before its folder goes (CloseActive's store release runs on the same sequence as the deletion below).
     CloseActive();
   }
+  WarnBeforeFolderUse(user_data.AppendASCII(folder));
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce([](base::FilePath client) { return base::DeletePathRecursively(client); },
@@ -338,7 +344,7 @@ void DesktopSyncJoin::RetireRevokedAccountReplica(const std::string& account_id,
   const bool qa = QaEnabled();
   const cloud::SlotRef ref = qa ? cloud::SlotRef() : cloud::AccountSlot(prefs, account_id, "");
   const bool mine = qa ? (launched_ && view_.phase == "revoked") : (IsRevokedFor(account_id) && (ref.kind == cloud::SlotKind::kOwn || ref.kind == cloud::SlotKind::kLegacyOwn));
-  if (forgetting_ || shut_down_ || user_data.empty() || view_.busy || !mine) {
+  if (forgetting_ || shut_down_ || user_data.empty() || view_.busy || !mine || cloud::CloudAccount::HostedMoveUnderWay()) {
     std::move(done).Run(false);
     return;
   }
@@ -391,6 +397,7 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
     if (!pairs.empty()) relink_text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
   }
   CloseActive();  // the store is released on the replica's own sequence, before the move below runs on it
+  WarnBeforeFolderUse(UserDataDirectory().AppendASCII(folder));
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
@@ -457,6 +464,7 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
   const std::string folder = cloud::IsMine(ref.kind) ? ref.slot.folder : cloud::ReplicaSlotFolder(key);
   forgetting_ = true;  // (the loop that follows this pairing rests while its folder moves; PostToReplica refuses once it is set)
   if (launched_ && (slot_key_ == key || folder_ == folder)) CloseActive();  // the store is released on the replica's own sequence, before the move below runs on it
+  WarnBeforeFolderUse(user_data.AppendASCII(folder));
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce([](base::FilePath root, std::string folder, std::string stamp) {
@@ -696,6 +704,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
   const auto dir = root.AppendASCII(folder_);
   if (!worker_) {
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
+    WarnBeforeFolderUse(dir);
     worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_));
   }
   const Action action = request.action;

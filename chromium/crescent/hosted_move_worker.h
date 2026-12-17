@@ -65,6 +65,13 @@ struct StepOutput {
   std::string kit_code, kit_file;
 };
 
+// What the records of a new Hub need from the replica of a move home (hub_move_files.h: HubRecords).
+struct ReplicaFacts {
+  bool ok = false;
+  std::string links_json;  // SyncReplicaService::Links
+  std::string device;      // this computer's device id
+};
+
 class Worker {
  public:
   struct Config {
@@ -81,6 +88,8 @@ class Worker {
 
   // One command, or one bounded piece of the move. `shared_replica` is DesktopSyncJoin's open replica of `input.client_folder`, or null.
   StepOutput Run(const StepInput& input, SyncReplicaService* shared_replica);
+  // Read from the replica of `input.client_folder`, the shared one or this Worker's own.
+  ReplicaFacts ReadReplica(const StepInput& input, SyncReplicaService* shared_replica);
   // Closes the driver and everything opened here: before the host moves a folder, and once the move is over. The next Run opens what it needs.
   void Close();
   // The replica this Worker opened on `folder`, closed: someone else is about to use the folder.
