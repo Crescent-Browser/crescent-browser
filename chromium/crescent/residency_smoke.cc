@@ -40,6 +40,12 @@ void Residency() {
       CHECK(!crescent::UnloadBlockLabel(c.block).empty());
     }
   }
+  // A Peek goes with the page under it: nothing unloads that page on its own, and the person's own Unload still may.
+  ResidencyFacts peeked;
+  peeked.owns_peek = true;
+  CHECK(!crescent::ManualUnloadBlock(peeked));
+  CHECK(crescent::AutomaticUnloadBlock(peeked) == UnloadBlock::kOwnsPeek);
+  CHECK(!crescent::UnloadBlockLabel(UnloadBlock::kOwnsPeek).empty());
   // Nothing to unload.
   ResidencyFacts gone;
   gone.loaded = false;

@@ -30,6 +30,10 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept);
 // Why the user's Unload can't run on this tab, if it can't.
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);
 
+// Whether the browser may unload this page on its own (short of memory, or idle for hours: DiscardEligibilityPolicy, patch 0008). Chromium's own checks miss a visible
+// split view, a page that asks before leaving and a page with a Peek over it. True for a page that is no tab, which Chromium's checks answer for.
+bool MayUnloadOnItsOwn(content::WebContents* contents);
+
 // Releases the page and keeps the tab. Returns false if it is protected.
 bool UnloadTab(tabs::TabInterface* tab);
 

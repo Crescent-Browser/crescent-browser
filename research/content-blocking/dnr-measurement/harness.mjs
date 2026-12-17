@@ -256,7 +256,16 @@ export async function connect(endpoint) {
 // A tab (or background target) attached with its own flat session.
 export async function openTab(browser, url = 'about:blank', {network = false, newWindow = false} = {}) {
   const {cdp} = browser;
-  const {targetId} = await cdp.send('Target.createTarget', {url: 'about:blank', newWindow});
+  // DevTools answers before the browser's first window is there, and Chromium refuses a tab until it is.
+  let targetId;
+  for (const end = Date.now() + 30000; !targetId;) {
+    try {
+      ({targetId} = await cdp.send('Target.createTarget', {url: 'about:blank', newWindow}));
+    } catch (e) {
+      if (!e.message.includes('no browser is open') || Date.now() > end) throw e;
+      await sleep(100);
+    }
+  }
   const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten: true});
   const requests = new Map();
   const consoleLines = [];

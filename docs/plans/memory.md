@@ -2,7 +2,7 @@
 
 Status: plan, 2026-11-26; measurement updated 2026-11-27; **staged plan agreed 2026-12-15** after a scan of `main` (52ec405d)
 and an independent code review (Codex gpt-6.3-astra) that checked each claim below against the Chromium 160 source. Owner
-decisions are marked **Decision**. Nothing in the stages below is built yet.
+decisions are marked **Decision**. Stages 1a-1d, 2a and 2c are built (2026-12-17); 2b, 2d and 2e are not.
 
 ## Where we are
 
@@ -38,6 +38,25 @@ network and storage 21 MiB, page processes about 234 MiB. The development build'
   worker process, which was awake. In both builds it was gone in the reading taken about 90 s after the last page load.
 - **Limits:** the machine was busy (3 of 6 runs invalid: memory pressure warning or swap growth), the two builds come from
   different source revisions, and settles were 20 s, not this plan's 300 s. Read the direction, not the decimals.
+
+**Stages 1a-1d, 2a and 2c against main, 2026-12-17:** development builds of main (3fe4a50d) and of the same commit with the
+four changes, a profile used once before, three runs each, alternating; medians. The Mac was at the memory pressure warning
+level in most readings, so read the direction, not the decimals.
+
+| State | main | With the changes |
+|---|---|---|
+| 10 pins and 6 Today tabs, pages loading | 1,214 MiB | 1,180 MiB |
+| The same, left alone | 1,142 MiB | 1,145 MiB |
+| The same, after critical memory pressure | 920 MiB (5 of 16 unloaded) | 386 MiB (15 of 16 unloaded) |
+| `benchmark_browser.py`: first window | 204 MiB | 208 MiB |
+| 10 tabs | 533 MiB | 543 MiB |
+| After discarding 5 of the 10 | 440 MiB | 450 MiB |
+| Then critical memory pressure | 439 MiB | 428 MiB |
+
+- **The gain is under pressure.** main never unloads a pin. While pages load, the content-blocking worker's process (35 MiB) is gone.
+- **The cost is about 5 MiB in the browser process,** probably for the content-blocking extension's larger store, and up to about
+  0.3 MiB in each page. The first version cost each page about 0.8 MiB more: every page read all the exceptions.
+- **Start-up did not change:** first paint 3.4 s on both.
 
 **Why this was picked up again:** a development build used as a daily browser was listed at 1.70 GB in macOS's "out of
 application memory" dialog, while a Chromium build was also running and swap was nearly full. That number cannot be split
@@ -79,13 +98,15 @@ The stages are ordered by what can be done without a decision, not by size: the 
 
 ### Stage 1: small changes, no owner decision
 
+Written on branch `memory/stage1-pressure` (1a–1c), built and tried in a test copy 2026-12-17; as written, 1a keeps each closed preview 45 s on its own timer and cuts to one hidden page only when a page is requested (details in `docs/import-rework-plan.md`). Space pictures go only under critical pressure: a Mac near its limit stays at the moderate level for hours and the signal repeats every 5 s, so a swipe would never have its neighbour's picture. The Space-picture release never waits: it empties the picture map and destroys each window's idle, hidden neighbour view, leaving visible or running ones for a later signal. Two accepted limits: a swipe running during a release may find no preview picture for a direction until the gesture ends (the content still slides), and a picture that finishes after a release refills the map until the next signal. Only the backdrop hook asks to be retried (5 times, 2 s apart, while a blend or fade runs).
+
 One pull request:
 - **1a. Site previews** keep 1 hidden page, evicted by a timer 30–60 s after the bubble closes (not on the next hover), and
   all hidden previews are dropped on memory pressure. The preview on screen is never dropped.
 - **1b. One memory-pressure responder** in the browser process, not one hook per feature. Chromium 160 deprecates
   `base::MemoryPressureListener` in favour of `base::MemoryConsumer` (`base/memory_coordinator/memory_consumer.h`); use it
-  where it is driven by macOS pressure on this revision. On moderate pressure it drops hidden previews, unused Space pictures
-  and hidden windows' backdrop caches. On critical pressure it does the same, plus whatever stage 2 makes releasable. Tab
+  where it is driven by macOS pressure on this revision. On moderate pressure it drops hidden previews and
+  hidden windows' backdrop caches. On critical pressure it also drops unused Space pictures, plus whatever stage 2 makes releasable. Tab
   pictures of discarded tabs stay: dropping them blanks hover cards and the tab switcher.
 - **1c. Release the spare renderer on memory pressure** (`kKillSpareRenderOnMemoryPressure`, declared in
   `content/browser/renderer_host/spare_render_process_host_manager_impl.h`, off by default).
@@ -94,8 +115,15 @@ A second pull request, beside it:
 - **1d. Let the content-blocking worker sleep.** Pages get their cookie-banner selectors without waking the worker, and the
   worker does no per-page work. Blocking behaviour, the list of sites with blocking off, and the rule check once per browser
   session stay exactly as they are.
+  Branch `memory/blocking-worker-sleep` (pages read a keyed index from `chrome.storage.local`; see
+  `docs/plans/content-blocking-desktop.md`, "How a page gets its selectors"): built and tried in a test copy 2026-12-17.
 
 ### Stage 2: the tab lifecycle, the main saving
+
+2a and 2c are on branch `memory/unload-idle-tabs`. The shared protections are one check, `crescent::MayUnloadOnItsOwn`
+(`chromium/crescent/residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008); the defaults are in
+`chromium/crescent/memory_defaults.h`. The savings chip and the hover card's "inactive tab" footer never show, and the
+favicon ring is off by default (patches 0004 and 0008).
 
 Every change here keeps these protections, whoever asks: on screen, a visible split pane, playing sound, picture in
 picture, capturing, unsaved input, a page that can ask before leaving, and Keep Loaded. Chromium's eligibility lacks the
@@ -201,8 +229,9 @@ test build is the more faithful control (Decision 7).
 
 1. **The budget rows,** and the absolute number after the first valid run.
 2. **The reference machine** (the startup plan recommends this Mac mini).
-3. **2a on by default.** Recommended: yes.
-4. **2c's Memory Saver mode for Today tabs.** Recommended: Aggressive (2 h); Today tabs are archived after 12 h anyway.
+3. **2a on by default.** Decided: yes, never for the page that is open.
+4. **2c's Memory Saver mode for Today tabs.** Decided: longer than 2 h. Built with Conservative (6 h), the longest of
+   Chromium's three modes; Settings > Performance changes it.
 5. **2d, timed unloading of pins and Favorites.** Recommended: decide after the stage 0b reading shows how many pins are live.
 6. **The daily build type (0a).** Recommended: a release-type build.
 7. **A "no patches" option in the CI test build** for the control.
