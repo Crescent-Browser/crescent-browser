@@ -81,6 +81,7 @@ class HostingMove {
     std::function<int64_t()> now;              // milliseconds
     std::function<int64_t()> free_bytes;       // free space on the volume of the browser profile; -1 when unknown
     HostingMoveHost* host = nullptr;
+    size_t booking_limit = 1 << 20;            // the largest request the accounts service takes
   };
 
   static constexpr char kSpace[] = "hosting.move";
@@ -103,7 +104,7 @@ class HostingMove {
   // CODE: "offline" nothing answered; "unconfirmed" an answer that proves nothing; "disk"; "planEnded"; "deviceLimit"; "storageFull"; "account" the move's account is not the one
   // signed in (below); "realm"; "updateRequired" the record is from a newer version; "store" a store of this computer failed; "files" a file is damaged; "membership" membership
   // work of this computer is waiting; "otherMove" another move of this vault is under way; "notMember" this computer cannot prove it is a member, or was removed from the vault (the
-  // move stops by itself); "notTarget" the accounts service no longer wants this
+  // move stops by itself); "notFounder" the accounts service cannot tell that this account founded the vault this Hub would upload; "notTarget" the accounts service no longer wants this
   // computer to move; "unavailable" the service refused to book it; "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
   // accounts service named another service key than this computer knows; "conflict" the two services disagree (support); "replica" this computer's replica cannot be used.
   //

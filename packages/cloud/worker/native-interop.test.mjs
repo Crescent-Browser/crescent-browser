@@ -12,6 +12,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
+import { unb64 } from '../../protocol/src/b64.mjs';
+import { encodeBytes } from '../../protocol/src/cjson.mjs';
+import { verify } from '../../protocol/src/crypto.mjs';
 
 const binary = process.env.CRESCENT_HOSTED_REPLICA;
 const origin = 'https://sync.crescentbrowser.com';
@@ -226,6 +229,17 @@ function accountsService(cloud) {
   const sequence = () => published.length + unbooked;
   const lookup = () => ({ status: 200, body: { role: 'host', hosting: 'local', relationship, ready: true, initialized: true, canRelease: false,
     moveSeq: sequence(), move: null } });
+  // That the account founded a vault it has not hosted: the founder's claim. For a Hub that took over from another computer the Worker's own check of its chain and moves.
+  const founded = async ({ vault, sourcePublicKey, record, membership, moves, proof }) => {
+    if (record?.type !== 'vault.create' || record.vault !== vault || typeof proof !== 'string') return null;
+    if (moves) {
+      const claim = await cloud.rpc('/verifyPlacementClaim', { accountId, vault, installation, sourcePublicKey, record, membership, moves, proof,
+        lastMoveId: moves.at(-1)?.moveId });
+      return claim.ok ? claim.founder : null;
+    }
+    const claim = Buffer.concat([Buffer.from('crescent/v2/hosted-claim\0'), encodeBytes({ account: accountId, installation, vault })]);
+    return record.publicKey === sourcePublicKey && verify(unb64(sourcePublicKey), claim, unb64(proof)) ? record.device : null;
+  };
   const names = request => typeof request.relationship === 'string' && Number.isSafeInteger(request.sequence) && request.sequence >= 0;
   // The Worker's own check that a member of the vault asks to take it.
   const member = async ({ vault, moveId, sourcePublicKey, destinationPublicKey, device, memberProof }) =>
@@ -240,7 +254,11 @@ function accountsService(cloud) {
       if (!names(request)) return answer(400, { error: 'invalid_move' });
       const kept = moves.get(moveId) ?? { relationship, sequence: sequence() };
       if (kept.relationship !== request.relationship || kept.sequence !== request.sequence) return answer(409, { error: 'move_conflict' });
-      if (!founders.has(vault)) founders.set(vault, device);
+      if (!home && !founders.has(vault)) {
+        const founder = await founded(request);
+        if (!founder) return answer(403, { error: 'founder_proof_required' });
+        founders.set(vault, founder);
+      }
       if (home && !await member(request)) return answer(403, { error: 'member_proof_required' });
       const booked = await cloud.rpc('/prepareTransfer', { accountId, vault, founder: founders.get(vault), moveId, sourcePublicKey, direction,
         ...(home ? { destinationPublicKey, member: device } : { entitlement: paid() }) });
@@ -434,6 +452,45 @@ test('a computer uploads its Hub with a lost activate answer, and takes it home 
   c.holds(await c.hub('mac', 'tree'), 'pinhub', 'pincloud');
   const files = (await c.run({ client: 'mac', do: 'files' })).files.map(file => file.text);
   assert.ok(files.includes('a saved page'), JSON.stringify(files));
+});
+
+test('a Hub that took over from another computer is uploaded on the chain and moves that lead to it', { skip }, async t => {
+  const c = await computers(t);
+  await c.hub('first', 'confirmKit');
+  await c.hub('first', 'command', { command: { id: 'command-space', actor: { type: 'user' }, ops: [
+    { op: 'node.create', id: 'profile1', type: 'profile', parent: 'root', pos: 'a', meta: { name: 'Default' } },
+    { op: 'node.create', id: 'sa', type: 'space', parent: 'profile1', pos: 'a', meta: { name: 'Home' } }] } });
+  await c.hub('first', 'command', c.pin('pinhub', 'sa'));
+  c.ok(await c.run({ client: 'first', do: 'hubFile', text: 'a saved page' }), 'a saved page');
+  // `mac` joins that Hub and takes over from it, with the calls the two browsers make.
+  const code = await c.hub('first', 'pairingCode', { routes: [{ k: 'ip', host: '127.0.0.1', port: 4242 }] });
+  c.ok(await c.run({ client: 'mac', do: 'join', peer: 'first' }), 'join');
+  assert.equal((await c.run({ client: 'mac', do: 'pairStart', code: code.url })).state, 'pending');
+  const { prompt } = await c.run({ client: 'first', do: 'prompt' });
+  await c.hub('first', 'approve', { pairingId: prompt.pairingId });
+  assert.equal((await c.run({ client: 'mac', do: 'pairPoll' })).state, 'approved');
+  for (let i = 0; i < 4; i++) await c.sync('mac');
+  const moveId = randomUUID();
+  const ask = async (method, path, body) => {
+    const reply = await c.run({ client: 'mac', do: 'hubCall', method, path, ...(body ? { body } : {}) });
+    assert.equal(reply.status, 200, `${path}: ${JSON.stringify(reply)}`);
+    return reply.body;
+  };
+  await ask('POST', '/v2/hub/move/begin', { v: 2, moveId, installation: 'a'.repeat(64), name: 'Second Mac', routes: [] });
+  await ask('POST', '/v2/hub/move/freeze', { moveId });
+  await c.hub('first', 'moveFreeze');
+  await c.hub('first', 'moveOffered', { moveId, host: { devices: {}, deletedProfiles: [] } });
+  const { moves } = await ask('GET', `/v2/hub/move/status?id=${moveId}`);
+  await c.sync('mac');
+  const bootstrap = await ask('GET', '/v2/bootstrap');
+  c.ok(await c.run({ client: 'mac', do: 'takeOver', peer: 'first', moves, bootstrap }), 'take over');
+
+  c.ok(await c.move('mac', 'start', { direction: 'upload' }), 'start');
+  const { answer } = await c.steps('mac');
+  assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  c.ok(await c.run({ client: 'mac', do: 'reopen' }), 'the replica opens');
+  for (let i = 0; i < 4; i++) await c.sync('mac');
+  c.holds(await c.call('mac', 'tree'), 'pinhub');
 });
 
 test('a move home cancelled before the switch leaves Crescent Cloud serving', { skip }, async t => {

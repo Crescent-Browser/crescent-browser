@@ -72,6 +72,9 @@ void HostedHolds() {
   Check(!hm::HoldHubRounds(At("upload", "done", true), false, true), "demoted: nothing to hold");
   Check(!hm::HoldHubRounds(At("upload", "cancelled"), false, false) && !hm::HoldHubRounds(At("upload", "failed"), true, false), "a move that is over holds nothing");
   Check(!hm::HoldHubRounds(At("home", "switching"), true, false), "the Hub rule is for an upload");
+  const Answer strangers = At("upload", "failed", false, "notFounder");
+  Check(hm::MoveSettled(strangers, false) && !hm::HoldHubRounds(strangers, false, false) && hm::ShownState(strangers, false) == "failed",
+        "an upload the service does not take for the account's is over, told as it is, and holds nothing");
 
   // A move home: from the switch until this computer is the Hub.
   for (const char* state : {"starting", "preparing", "copying", "kit", "cancelling"}) {

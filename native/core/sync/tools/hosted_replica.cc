@@ -75,6 +75,7 @@ struct Client {
   MemoryStore device, journal, record, home_device, home_journal;
   MemoryBlobStore files, home_files;
   Bytes scalar, kept;
+  Json prompt;  // the pairing request the Hub shows
   bool fresh = false;
   std::unique_ptr<DesktopHub> hub;
   std::unique_ptr<DesktopReplica> replica;
@@ -179,6 +180,7 @@ int main() {
       config.hub_store = journal;
       config.blobs = blobs;
       config.now = Now;
+      config.events = DesktopHub::TextEvents([c](const std::string& kind, const std::string& json) { if (kind == "pairing") c->prompt = ParseJson(json); }, nullptr);
       c->hub = std::make_unique<DesktopHub>(std::move(config));
       return c->hub->Open(scalar);
     };
@@ -216,6 +218,22 @@ int main() {
         open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
       }
       result = c->hub->Call(Field(command, "action"), *command.Get("args"));
+    } else if (action == "prompt") {
+      result.Set("ok", true);
+      result.Set("prompt", c->prompt);
+    } else if (action == "takeOver") {
+      // This computer, joined to `peer`'s Hub, becomes the Hub: the stores it staged open as one, with the peer's files.
+      const std::string peer = Field(command, "peer");
+      const Json moves = *command.Get("moves"), bootstrap = *command.Get("bootstrap");
+      const Json staged = DesktopHub::StageFromReplica(provider.table(), c->disk.table(), c->device.table(), c->journal.table(), bootstrap, moves.items(), Now());
+      if (const Json* ok = staged.Get("ok"); !ok || !ok->is_bool() || !ok->as_bool()) {
+        result = staged;
+      } else {
+        for (const auto& [hash, bytes] : clients[peer]->files.List()) c->files.Put(hash, *clients[peer]->files.Get(hash));
+        c->replica.reset();
+        c->scalar = DecodeBase64(Field(staged, "scalar"), 32, 32);
+        result = open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
+      }
     } else if (action == "hubFile") {
       result.Set("ok", true);
       result.Set("hash", put(&c->files, Field(command, "text")));
@@ -275,6 +293,15 @@ int main() {
         result = open();
       } else if (action == "join") {
         result = join(Field(command, "peer"));
+      } else if (action == "pairStart") {
+        result = replica.PairStart(Field(command, "code"), "Second Mac");
+      } else if (action == "pairPoll") {
+        result = replica.PairPoll();
+      } else if (action == "hubCall") {
+        // A request of this joined computer to its Hub, as it signs it.
+        const Json* body = command.Get("body");
+        result = replica.HubCall(Field(command, "method"), Field(command, "path"), body ? CanonicalJson(*body) : std::string());
+        result.Set("ok", true);
       } else if (action == "putFile") {
         // A saved page's file, as the publisher would send it.
         const std::string text = Field(command, "text"), hash = put(nullptr, text);

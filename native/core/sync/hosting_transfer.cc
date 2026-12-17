@@ -110,6 +110,17 @@ void CheckCommits(const Json& committed, const Json& descriptor, const char* mes
 
 }  // namespace
 
+Bytes HostedClaimBytes(const std::string& account, const std::string& installation, const std::string& vault) {
+  Json claim = Json::MakeObject();
+  claim.Set("account", account);
+  claim.Set("installation", installation);
+  claim.Set("vault", vault);
+  std::string message = "crescent/v2/hosted-claim";
+  message.push_back('\0');
+  message += CanonicalJson(claim);
+  return ToBytes(message);
+}
+
 std::string HostingTransferHash(const Crypto& crypto, const Json& value) { return Hex(crypto.Sha256(ToBytes(CanonicalJson(value)))); }
 
 Json DescribeHostingInventory(const Crypto& crypto, const Json& files) {

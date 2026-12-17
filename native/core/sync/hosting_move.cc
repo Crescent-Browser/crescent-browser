@@ -52,6 +52,12 @@ const char* Shown(const std::string& why) {
 // The steps in which what happened is known and only has to be applied and told: nothing stops them.
 bool Settled(const std::string& step) { return step == "complete" || step == "abort" || step == "open" || step == "discard" || step == "stage" || step == "ack" || step == "tell" || Over(step); }
 
+Json ArrayOf(const std::vector<Json>& items) {
+  Json r = Json::MakeArray();
+  for (const Json& item : items) r.Push(item);
+  return r;
+}
+
 bool IsUuid(const std::string& text) {
   if (text.size() != 36) return false;
   for (size_t i = 0; i < text.size(); ++i) {
@@ -447,7 +453,7 @@ struct HostingMove::Impl {
       Go(n, "resolve");
       return Moved();
     }
-    if (step == "book") return BookUpload(n);
+    if (step == "book") return BookUpload(n, source);
     const Bytes pin = DecodeBase64(Str(n, "destination"), 65, 65);
     const Json destination = Object({{"destination", Json(Str(n, "destination"))}});
 
@@ -577,11 +583,24 @@ struct HostingMove::Impl {
     Wait("store");
   }
 
-  void BookUpload(Json& n) {
+  // A vault the accounts service never hosted has to show that this account founded it: the founding record, and a claim signed with the key this Hub serves under. A Hub that
+  // took over from another computer also shows how the founder's key led to its own, by the chain and the moves between computers. The service checks whichever applies.
+  void BookUpload(Json& n, const Source& source) {
     if (!Placed(n)) return;
-    const Json answer = Ask(n, "prepare", {{"direction", Json("to-cloud")}, {"vault", At(n, "vault")}, {"device", At(n, "device")}, {"sourcePublicKey", At(n, "source")},
-                                           {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
-    if (!Booked(n, answer, "destination")) return;
+    Json request = Object({{"action", Json("prepare")}, {"moveId", At(n, "moveId")}, {"direction", Json("to-cloud")}, {"vault", At(n, "vault")}, {"device", At(n, "device")},
+                           {"sourcePublicKey", At(n, "source")}, {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
+    const Hub& held = source.hub->hub()->hub();
+    if (held.records().empty()) return Wait("store");
+    request.Set("record", held.records().front());
+    request.Set("proof", Base64(crypto->Sign(source.key.handle, HostedClaimBytes(config.account, config.installation, Str(n, "vault")))));
+    if (!held.moves().empty()) {
+      // A history too long to be sent can never be shown: the booking goes without it, and a service that needs it says so.
+      Json handed = request;
+      handed.Set("membership", ArrayOf(held.records()));
+      handed.Set("moves", ArrayOf(held.moves()));
+      if (CanonicalJson(handed).size() <= config.booking_limit) request = handed;
+    }
+    if (!Booked(n, config.host->Accounts(request), "destination")) return;
     Go(n, "intent");
     Moved();
   }
@@ -613,6 +632,7 @@ struct HostingMove::Impl {
     else if (code == "move_unavailable") Finish(n, "failed", "unavailable");
     else if (code == "not_target" || code == "plan_end_changed") Finish(n, "failed", "notTarget");
     else if (code == "member_proof_required" || code == "not_owner") Finish(n, "failed", "notMember");
+    else if (code == "founder_proof_required") Finish(n, "failed", "notFounder");
     else if (code == "subscription_required") Finish(n, "failed", "planEnded");
     else if (code == "move_conflict") Finish(n, "failed", "otherMove");
     else if (code == "retirement_conflict") Wait("conflict");

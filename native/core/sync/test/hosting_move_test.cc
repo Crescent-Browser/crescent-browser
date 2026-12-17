@@ -24,6 +24,7 @@
 #include "native/core/sync/hosting_move.h"
 #include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/hub_client.h"
+#include "native/core/sync/hub_move.h"
 #include "native/core/sync/membership.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/store.h"
@@ -552,6 +553,7 @@ struct Accounts {
   int64_t unbooked = 0;             // moves cancelled before they were booked: each advances the placement
   std::vector<Json> requests;       // every request that reached it
   bool stopping = false;
+  bool strangers = false;  // no claim to have founded a vault is taken
   const char* refuses = nullptr;  // every booking is refused with this, and what it had booked is closed
   explicit Accounts(Service* s) : service(s) {}
   static Json Reply(int status, Json body) { return Object({{"status", Json(status)}, {"body", std::move(body)}}); }
@@ -571,6 +573,32 @@ struct Accounts {
   // Another move of the account is under way.
   bool Busy(const std::string& move_id) const {
     return std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return row.first != move_id && !closed.count(row.first) && !service->outcomes.count(row.first); });
+  }
+  // That the account founded the vault it uploads: the vault's founding record, and a claim signed with the key that signs the move. That key is the founder's own, or the one the
+  // vault's moves between computers lead to from it, shown by the chain and the moves.
+  bool Founder(const Json& request) {
+    const Json* record = request.Get("record");
+    const Json* membership = request.Get("membership");
+    const Json* moves = request.Get("moves");
+    if (!record || S(*record, "type") != "vault.create" || S(*record, "vault") != S(request, "vault") || S(request, "proof").empty()) return false;
+    const Bytes source = DecodeBase64(S(request, "sourcePublicKey"), 65, 65), founder = DecodeBase64(S(*record, "publicKey"), 65, 65);
+    std::string claim = "crescent/v2/hosted-claim";
+    claim.push_back('\0');
+    claim += CanonicalJson(Object({{"account", Json("account-1")}, {"installation", Json("installation-1")}, {"vault", At(request, "vault")}}));
+    if (!service->crypto.Verify(source, ToBytes(claim), DecodeBase64(S(request, "proof"), 64, 64))) return false;
+    if (!membership && !moves) return source == founder;
+    if (!membership || !moves || !membership->is_array() || !moves->is_array() || membership->items().empty()) return false;
+    const std::vector<Json>& handed = moves->items();
+    if (handed.empty() || handed.size() > kMaxHubMoves || S(handed.front(), "prev") != kZeroHash || S(handed.front(), "from") != S(*record, "device") ||
+        CanonicalJson(membership->items().front()) != CanonicalJson(*record))
+      return false;
+    for (size_t i = 0; i < handed.size(); ++i)
+      if (IntOf(handed[i], "index") != static_cast<int64_t>(i + 1)) return false;
+    try {
+      return VerifyHubMoves(service->crypto, membership->items(), founder, 0, kZeroHash, handed).hub_key == source;
+    } catch (const ProtocolError&) {
+      return false;
+    }
   }
   // The proof of a move home: an active member of the vault signed all the move says.
   bool Member(const Json& request) {
@@ -607,6 +635,8 @@ struct Accounts {
       if (ended != service->outcomes.end()) return ended->second.result == "committed" ? Booking("committed") : Error(409, "move_cancelled");
       if (closed.count(move_id)) return Error(409, "move_cancelled");
       const std::string direction = S(request, "direction");
+      // A vault that was never here has to be shown to be the account's own.
+      if (direction == "to-cloud" && service->vault.empty() && service->published.empty() && (strangers || !Founder(request))) return Error(403, "founder_proof_required");
       if (direction == "to-personal") {
         if (S(request, "sourcePublicKey") != service->Key()) return Error(409, "move_unavailable");
         if (!Member(request)) return Error(403, "member_proof_required");
@@ -765,6 +795,7 @@ struct Computer : HostingMoveHost {
   std::unique_ptr<DesktopReplica> replica;
   std::unique_ptr<HostingMove> mover;
   int64_t free_bytes = int64_t{1} << 40;
+  size_t booking_limit = 1 << 20;
   bool used_fresh = false;
   bool hub_attempt = false;
   std::vector<std::string> acked;                      // the edits this computer was told were made
@@ -809,6 +840,7 @@ struct Computer : HostingMoveHost {
     config.now = [] { return Now(); };
     config.free_bytes = [this] { return free_bytes; };
     config.host = this;
+    config.booking_limit = booking_limit;
     mover = std::make_unique<HostingMove>(std::move(config));
   }
 
@@ -838,8 +870,13 @@ struct Computer : HostingMoveHost {
     return HostingPlacement(net->Lookup());
   }
   DesktopHub* Hub() override { return hub.get(); }
-  HostingHubStores HubStores() override { return {&device.table, &journal.table, &files}; }
-  Bytes HubKeyScalar() override { return scalar; }
+  bool at_home = false;  // the Hub is the one a move home made
+  HostingHubStores HubStores() override {
+    if (!at_home) return {&device.table, &journal.table, &files};
+    if (used_fresh) return {&home_device.table, &home_journal.table, &home_files};
+    return {&home_device.table, &journal.table, &files};
+  }
+  Bytes HubKeyScalar() override { return at_home ? *kept_key : scalar; }
   const crescent_store* EmptyReplicaStore(const std::string&) override { return replica_rows.Clear() ? &replica_rows.table : nullptr; }
   std::vector<std::pair<std::string, std::string>> Links() override { return {{"Default", "pa"}}; }
   DesktopReplica* Replica() override { return replica.get(); }
@@ -957,7 +994,8 @@ End Drive(Computer& c, bool upload, const std::function<void(const Json&, int)>&
     }
     // The screens have a text for each of the codes hosting_move.h lists, and for no other.
     static const std::set<std::string> listed = {"offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
-                                                 "membership", "otherMove", "notMember", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict", "replica"};
+                                                 "membership", "otherMove", "notMember", "notFounder", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict",
+                                                 "replica"};
     Check(S(answer, "problem").empty() || listed.count(S(answer, "problem")), "a problem no screen knows: " + S(answer, "problem"));
     const std::string state = S(answer, "state");
     if (end.states.empty() || end.states.back() != state) end.states.push_back(state);
@@ -1736,6 +1774,13 @@ void FollowerOfTheService() {
 bool Called(const Network& net, const std::string& call) {
   return std::any_of(net.log.begin(), net.log.end(), [&](const std::string& name) { return name.rfind(call, 0) == 0; });
 }
+std::vector<Json> Requests(const Network& net, const std::string& action) {
+  std::vector<Json> found;
+  for (const Json& request : net.accounts.requests)
+    if (S(request, "action") == action) found.push_back(request);
+  return found;
+}
+
 std::string CopyPhase(Computer& c) {
   PersistentHub held(&c.crypto, &c.journal.table, &c.files);
   return S(At(held.hub().HostingStatus(), "state"), "phase");
@@ -1979,6 +2024,116 @@ void RemovedAfterALostBooking() {
   CheckRemoved(c, "cancelled");
 }
 
+// ---- showing that the account founded the vault ----
+// `c` becomes a computer whose Hub took over from another computer's, by the calls the two make.
+void HandedOver(Computer& c) {
+  Network& net = *c.net;
+  Computer old(&net);
+  net.power = &c.power;
+  OwnHub(old);
+  Follower taking(&net);
+  taking.Join(old);
+  const Json move_id("00000000-0000-4000-8000-000000000001");
+  const auto ask = [&](const char* method, const std::string& path, const Json& body) {
+    const Json answer = taking.replica->HubCall(method, path, body.is_null() ? std::string() : CanonicalJson(body));
+    Check(IntOf(answer, "status") == 200, "the take-over call " + path + ": " + CanonicalJson(answer));
+    return At(answer, "body");
+  };
+  ask("POST", "/v2/hub/move/begin",
+      Object({{"v", Json(2)}, {"moveId", move_id}, {"installation", Json(std::string(64, 'a'))}, {"name", Json("Second Mac")}, {"routes", Json::MakeArray()}}));
+  ask("POST", "/v2/hub/move/freeze", Object({{"moveId", move_id}}));
+  const Json record = At(Must(old.hub->Call("moveFreeze", Json::MakeObject()), "the record"), "record");
+  Must(old.hub->Call("moveOffered", Object({{"moveId", move_id}, {"host", Object({{"devices", Json::MakeObject()}, {"deletedProfiles", Json::MakeArray()}})}})), "offered");
+  const Json moves = At(ask("GET", "/v2/hub/move/status?id=00000000-0000-4000-8000-000000000001", Json()), "moves");
+  taking.Settle();
+  const Json bootstrap = ask("GET", "/v2/bootstrap", Json());
+  const Json staged = Must(DesktopHub::StageFromReplica(taking.provider.table(), taking.rows.table(), &c.device.table, &c.journal.table, bootstrap, moves.items(), Now()),
+                           "the new Hub's stores");
+  c.scalar = DecodeBase64(S(staged, "scalar"), 32, 32);
+  for (const auto& [hash, sealed] : old.pages) c.files.Put(hash, sealed);
+  c.pages = old.pages;
+  c.acked = old.acked;
+  taking.replica.reset();
+  Must(c.OpenHub(), "the Hub it took over opens");
+}
+
+// The first upload of a Hub shows who founded the vault; a Hub that took over from another computer shows how the founder's key led to its own.
+void FirstUpload(bool handed_over) {
+  g_scenario = handed_over ? "the first upload of a Hub taken over from another computer" : "the first upload of the founder's Hub";
+  Network net;
+  Computer c(&net);
+  if (handed_over) HandedOver(c);
+  else OwnHub(c);
+  Begin(c, "upload");
+  const End end = Drive(c, true);
+  Check(S(end.answer, "state") == "done", "done: " + CanonicalJson(end.answer));
+  const std::vector<Json> prepares = Requests(net, "prepare");
+  Check(!prepares.empty(), "booked");
+  if (!prepares.empty()) {
+    const Json& request = prepares.front();
+    Check(S(At(request, "record"), "type") == "vault.create" && !S(request, "proof").empty(), "the founding record and a claim");
+    Check(request.Has("moves") == handed_over && request.Has("membership") == handed_over, "the chain and moves only of a Hub that was handed over");
+    if (handed_over && request.Has("moves")) Check(At(request, "moves").items().size() == 1, "one move between computers");
+  }
+  CheckUpload(c, "done");
+}
+
+// The service cannot tell that the account founded the vault: the move ends and says so, and the Hub goes on as before.
+void NotTheFounders(bool too_long) {
+  g_scenario = too_long ? "a taken-over Hub whose history is too long to send" : "a vault the service does not take for the account's";
+  Network net;
+  Computer c(&net);
+  if (too_long) {
+    HandedOver(c);
+    c.booking_limit = 100;
+  } else {
+    OwnHub(c);
+    net.accounts.strangers = true;
+  }
+  Begin(c, "upload");
+  const End end = Drive(c, true, {}, 40);
+  Check(S(end.answer, "state") == "failed" && S(end.answer, "problem") == "notFounder", "not the founder's: " + CanonicalJson(end.answer));
+  const std::vector<Json> prepares = Requests(net, "prepare");
+  Check(prepares.size() == 1 && (!too_long || (!prepares.front().Has("moves") && !prepares.front().Has("membership"))), "asked once");
+  Check(!net.service.OpenBooking(S(end.answer, "moveId")) && !Called(net, "/v2/hosting/"), "nothing began");
+  Must(c.mover->Clear(), "cleared");
+  CheckUpload(c, "failed");
+}
+
+// A vault that has been at Crescent Cloud is known there: an upload after a move home shows nothing about its founding.
+void UploadAgain(bool handed_over) {
+  g_scenario = handed_over ? "a taken-over Hub uploaded again after a move home" : "uploaded again after a move home";
+  Network net;
+  Computer c(&net);
+  if (handed_over) HandedOver(c);
+  else OwnHub(c);
+  Begin(c, "upload");
+  Check(S(Drive(c, true).answer, "state") == "done", "uploaded");
+  Must(c.mover->Clear(), "cleared");
+  c.mover.reset();
+  c.hub.reset();
+  c.OpenReplica();
+  Settle(c);
+  c.NewMover();
+  Must(c.mover->Start("home"), "home");
+  Check(S(Drive(c, false).answer, "state") == "done", "home");
+  Must(c.mover->Clear(), "cleared");
+  c.mover.reset();
+  c.replica.reset();
+  Check(c.kept_key.has_value(), "the new key");
+  if (!c.kept_key) return;
+  c.at_home = true;
+  const HostingHubStores home = c.HubStores();
+  c.hub = std::make_unique<DesktopHub>(c.HubConfig(home.device_store, home.hub_store, home.blobs));
+  Must(c.hub->Open(c.HubKeyScalar()), "the Hub opens at home");
+  net.accounts.strangers = true;  // and no claim would be taken now: none is asked for
+  c.NewMover();
+  Must(c.mover->Start("upload"), "uploaded again");
+  const End end = Drive(c, true);
+  Check(S(end.answer, "state") == "done", "done: " + CanonicalJson(end.answer));
+  Check(net.service.published.size() == 3, "the third receipt of the vault");
+}
+
 // ---- what is left of a move that did not happen ----
 // A computer that uploaded its Hub, whose vault took another file since.
 void Uploaded(Computer& c) {
@@ -2062,13 +2217,6 @@ void FileGoneAfterListing() {
   const End end = Drive(c, false);
   Check(gone && S(end.answer, "state") == "done", "the list is asked for again: " + CanonicalJson(end.answer));
   CheckHome(c, "done");
-}
-
-std::vector<Json> Requests(const Network& net, const std::string& action) {
-  std::vector<Json> found;
-  for (const Json& request : net.accounts.requests)
-    if (S(request, "action") == action) found.push_back(request);
-  return found;
 }
 
 // ---- cancelling what the accounts service may never have booked ----
@@ -2354,6 +2502,12 @@ int main() {
   }
   RemovedAfterAnUnheardBooking(false);
   RemovedAfterAnUnheardBooking(true);
+  for (const bool handed_over : {false, true}) {
+    FirstUpload(handed_over);
+    UploadAgain(handed_over);
+  }
+  NotTheFounders(false);
+  NotTheFounders(true);
   PauseRunsOut();
   NoRoom();
   RunsOutOfSpace();

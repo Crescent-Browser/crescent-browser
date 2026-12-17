@@ -874,16 +874,10 @@ Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
       if (!core_ || !True(state_, "founder")) return Fail("NOT_READY");
       const auto record = core_->FoundingRecord();
       if (!record) return Fail("NOT_READY");
-      Json claim = Json::MakeObject();
-      claim.Set("account", Str(arguments, "account"));
-      claim.Set("installation", Str(arguments, "installation"));
-      claim.Set("vault", core_->vault());
-      std::string message = "crescent/v2/hosted-claim";
-      message.push_back('\0');
-      message += CanonicalJson(claim);
+      const Bytes claim = HostedClaimBytes(Str(arguments, "account"), Str(arguments, "installation"), core_->vault());
       Json result = Ok();
       result.Set("record", *record);
-      result.Set("proof", Base64(crypto_->Sign(core_->key_handle(), ToBytes(message))));
+      result.Set("proof", Base64(crypto_->Sign(core_->key_handle(), claim)));
       return result;
     }
     if (action == "bind") return HostedBind(arguments);

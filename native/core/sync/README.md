@@ -110,6 +110,10 @@ so a Hub is not left frozen, or a copy half received, for a move that was closed
 
 Every booking and every cancel of a move name that placement (`relationship` and `sequence`). The driver asks for it once, before it books, keeps it with the move and repeats it; a new move asks again.
 
+An upload also shows that the account founded the vault, which the accounts service needs for a vault it never hosted: the founding record and a claim signed by the key the Hub serves under
+(`HostedClaimBytes`), and, for a Hub that took over from another computer, the chain and the moves between computers that lead from the founder's key to that one. A service that cannot tell so ends the move as
+`failed` with `notFounder`. A Hub keeps at most 64 of those moves; once the first of them is gone this cannot be shown.
+
 A cancel names all that a booking would, because the booking may have been lost on its way and the accounts service still has to close the move. For a move home that includes the member's proof; a computer that
 was removed from the vault can sign none, and a proof that is refused means there is no booking to close. A cancel refused as `move_conflict` waits, and asks for the placement again.
 
