@@ -1011,7 +1011,7 @@ struct HostingMove::Impl {
   }
 
   void Discard(Json& n, PersistentHub* hub) {
-    const Json& proof = At(n, "proof");
+    const Json proof = At(n, "proof");  // a copy: the record is written to below
     Json membership;
     int64_t head = 0;
     if (!Held(&membership, &head)) return Wait("replica");
