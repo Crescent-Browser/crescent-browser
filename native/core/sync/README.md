@@ -110,8 +110,12 @@ Moved: go on at 5. Staging that did not finish is thrown away and done again.
 1. `HostingFollow`, as often as needed, when the vault has moved between other Hubs since this one held it (at most 64 new receipts a call).
 2. `HostingReceive`, with the chain and position the replica holds (`DesktopReplica::Hosted("held")`), `hub_move_attempt` set while this computer takes
    over from another one. While this Hub is `receiving` or `ready`, the host starts no such take-over. `HostingStage` the files; Crescent Cloud serves on.
-3. `Hosted("homeIntent", {moveId, previous, files})` → `{intent, membership, checkpoint}`: the replica pulls to the head, stores a checkpoint there and
-   signs. Pause Crescent Cloud with the intent. A vault that moved on first is refused there: ask again.
+3. Book the move at the accounts service (its prepare). Only then `Hosted("homeIntent", {moveId, previous, files})` → `{intent, membership, checkpoint}`:
+   the replica pulls to the head, stores a checkpoint there and signs. While the plan has lapsed, Crescent Cloud takes that checkpoint only from the member of
+   a booked move. Pause Crescent Cloud with the intent. A vault that moved on first is refused there: ask again.
+
+   `previous` is where the vault's receipt chain stands: the index and `HostingTransferHash` of the receipt it last moved by, as Crescent Cloud's hosting
+   status gives it. A vault made at Crescent Cloud that never moved has none: `{index: 0, hash: <64 zeros>}`. The same goes to `HostingReceive`.
 4. `HostingStage` what is new, then `HostingReady` → `ready`: the copy is installed, and nothing can be written to it.
 5. Switch at Crescent Cloud, then `HostingOpen` with the receipt.
 6. `DesktopHub::StageFromHosted` into a new device store, then `DesktopHub::Open` on it and the Hub store.
