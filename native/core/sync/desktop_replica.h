@@ -73,7 +73,16 @@ class DesktopReplica {
   // and signs this member's consent to the move from the service to this computer. `previous` is where the vault's receipt chain stands: the receipt it last
   // moved by (its index and HostingTransferHash), or {index:0, hash: 64 zeros} for a vault made at the service that never moved. The host keeps the answer: a
   // second call signs over another checkpoint. NOT_READY when this computer is not a member that is level with the vault, or membership work waits.
+  //   `repairKit` -> {ok, needed, kit?:{code,file}}: a move home needs an active Recovery Kit, and a vault without one (the plan may have ended) gets it here, from
+  //   the member the accounts service booked: the checkpoint first, then the Kit's record. Safe to repeat: the same Kit is shown until `confirmRepairKit`.
+  //   `confirmRepairKit` -> {ok}: the person saved the Kit.
   Json Hosted(const std::string& action, const Json& arguments);
+  // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
+  // and this device's id; the handle is good only while the call lasts. NOT_READY unless this is a member of a hosted vault.
+  Json WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
+  // The vault's files at the hosted service: {"ok":true,"blobs":[{hash,bytes}..]} (every one, sorted by hash), and one of them, checked against its hash.
+  Json HostedFiles();
+  Json HostedFile(const std::string& hash, Bytes* sealed);
   // Abandons only a local, not-yet-enrolled attempt. It cannot revoke or
   // dismiss a request the previous Hub already received.
   Json CancelPairing(bool expired_only = false);
@@ -178,6 +187,7 @@ class DesktopReplica {
   Json HostedSetup(const Json& profile);
   Json HostedHeld() const;
   Json HostedHomeIntent(const Json& arguments);
+  Json HostedRepairKit();
   Json HostedApprove(const Json& request);
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status

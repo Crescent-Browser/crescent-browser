@@ -717,11 +717,91 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
   return result;
 }
 
+// Every transfer needs an active Recovery Kit (hosting_transfer.h). The vault of a plan that ended may have none, and only the member booked to take it home may add
+// one then, after it stored the checkpoint of the head.
+Json DesktopReplica::HostedRepairKit() {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  auto has_kit = [this] {
+    for (const Json& member : ActiveMembers(core_->chain_records()).items())
+      if (Str(member, "role") == "recovery") return true;
+    return false;
+  };
+  Json result = SyncPull();
+  if (!True(result, "ok") || !True(result, "complete")) return Fail(SyncRefusal(result));
+  Json pending = core_->PendingMembership();
+  const Json* kit = pending.Get("kit");
+  const bool shown = kit && !kit->is_null();
+  if (!shown && has_kit()) {
+    result = Ok();
+    result.Set("needed", false);
+    return result;
+  }
+  if (!shown) {
+    if (True(core_->Status(), "memberInFlight")) return Fail("NOT_READY");
+    const Json made = core_->Snapshot();
+    if (!True(made, "ok")) return Fail(Str(made, "error"));
+    const Json stored = client_->Call("PUT", "/v2/snapshot", made.Get("snapshot"));
+    if (Int(stored, "status") != 200) return Fail(RefusalCode(stored));
+    const Json created = core_->CreateRecoveryKit();
+    if (!True(created, "ok")) return created;
+    pending = core_->PendingMembership();
+    kit = pending.Get("kit");
+    if (!kit || kit->is_null()) return Fail("NOT_READY");
+  }
+  const Json code = *kit;
+  const Json* record = pending.Get("record");
+  if (record && !record->is_null()) {
+    const Json answer = client_->Call("POST", "/v2/members", record);
+    if (Int(answer, "status") != 200) return MembershipRefused(answer);
+    result = SyncPull();
+    if (!True(result, "ok") || !True(result, "complete") || !core_->PendingMembership().Get("record")->is_null())
+      return Fail(SyncRefusal(result));
+  }
+  result = Ok();
+  result.Set("needed", true);
+  result.Set("kit", code);
+  return result;
+}
+
+Json DesktopReplica::WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
+  if (!opened_ || !core_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  try {
+    return use(KeyPair{core_->key_handle(), core_->public_key()}, core_->device_id());
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::HostedFiles() {
+  if (!opened_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  try {
+    return client_->ListFiles();
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::HostedFile(const std::string& hash, Bytes* sealed) {
+  if (!opened_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  try {
+    return client_->GetFile(hash, sealed);
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
 Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
   if (!opened_ || !config_.hosted_transport) return Fail("NOT_READY");
   try {
     if (action == "held") return HostedHeld();
     if (action == "homeIntent") return HostedHomeIntent(arguments);
+    if (action == "repairKit") return HostedRepairKit();
+    if (action == "confirmRepairKit") {
+      // Only once the journal holds the Kit's record: until then the code is not a way back in.
+      if (!core_ || !core_->PendingMembership().Get("record")->is_null()) return Fail("NOT_READY");
+      return core_->ConfirmKitSaved();
+    }
     if (action == "prepare") return HostedPrepare(True(arguments, "founder"));
     if (action == "proof") {
       if (!core_ || !True(state_, "founder")) return Fail("NOT_READY");
