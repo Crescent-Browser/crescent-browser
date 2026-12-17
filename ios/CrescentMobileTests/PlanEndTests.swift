@@ -308,6 +308,17 @@ final class PlanEndTests: XCTestCase {
         XCTAssertTrue(service.sent("sign-out").isEmpty)
     }
 
+    func testNothingOfThePlanIsSaidOverAnotherAccountsLibrary() async throws {
+        let service = ScriptedAccounts()
+        service.on("get-session", AccountResponse(status: 200, body: session(#"{"phase":"ended"}"#)))
+        let (env, sync) = environment(signedIn(service))
+        sync.forceForUITest(cloud: bo, state: .paired)
+        await env.checkPlan()
+        XCTAssertNil(env.planNotice)
+        sync.forceForUITest(cloud: ana, state: .paired)
+        XCTAssertEqual(env.planNotice?.id, "planEnded")
+    }
+
     func testOnlyALibraryOnCrescentCloudIsRemovedThatWay() async throws {
         let service = ScriptedAccounts()
         let (env, sync) = environment(signedIn(service))
