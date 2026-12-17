@@ -5450,7 +5450,7 @@ index 4cfd377a18..f7de2e69b1 100644
      if (!should_show_child) {
        layouts.child_layouts.emplace_back(child, false, gfx::Rect());
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
-index b026f1a..c5f7755 100644
+index b026f1a..59e9880 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 @@ -4,18 +4,31 @@
@@ -5518,7 +5518,7 @@ index b026f1a..c5f7755 100644
    const float min_rows = std::min(
        (collapse_state != tabs::VerticalTabStripCollapseState::kExpanded ? 1.5f
                                                                          : 1.0f),
-@@ -42,27 +68,80 @@ gfx::Size PinnedTabContainerViewVerticalLayout::GetMinimumSize(
+@@ -42,27 +68,100 @@ gfx::Size PinnedTabContainerViewVerticalLayout::GetMinimumSize(
                        min_rows) +
        (num_children > 1 ? PinnedTabContainerView::kTabPadding : 0);
    return gfx::Size(GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth),
@@ -5529,14 +5529,34 @@ index b026f1a..c5f7755 100644
  views::ProposedLayout
  PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      const views::SizeBounds& size_bounds) const {
-+  return memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds), [&] {
++  return memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds, crescent::SidebarRowGap()), [&] {
 +    return CalculateProposedLayoutUncached(size_bounds);
 +  });
 +}
 +
 +void PinnedTabContainerViewVerticalLayout::OnLayoutChanged() {
-+  views::LayoutManagerBase::OnLayoutChanged();
++  PinnedTabContainerView::LayoutManager::OnLayoutChanged();
 +  memo_.Clear();
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewAdded(views::View* host, views::View* view) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewAdded(host, view);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewRemoved(views::View* host, views::View* view) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewRemoved(host, view);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewVisibilitySet(views::View* host, views::View* view, bool visible) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewVisibilitySet(host, view, visible);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnChildViewIncludedInLayoutSet(child_view, included);
 +}
 +
 +views::ProposedLayout
@@ -5603,7 +5623,7 @@ index b026f1a..c5f7755 100644
      return layouts;
    }
  
-@@ -80,26 +159,10 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -80,26 +179,10 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // Since all children are allocated the same width this will be the same for
    // every row.
    if (size_bounds.width().is_bounded() && size_bounds.width().value() > 0) {
@@ -5632,7 +5652,7 @@ index b026f1a..c5f7755 100644
      // Allocate extra space to the tabs.
      available_width -=
          (children_on_row * child_width) +
-@@ -107,44 +170,163 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -107,44 +190,163 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -5687,7 +5707,7 @@ index b026f1a..c5f7755 100644
 +      y += kTabPadding * 2;
 +      row_index = 0;
 +      x = 0;
-     }
++    }
 +    if (!favorites_pass && folders) {
 +      // Favorites (including their empty drop row) precede the Space's title
 +      // row and its pinned rows.
@@ -5695,7 +5715,7 @@ index b026f1a..c5f7755 100644
 +          gfx::Rect(0, y, folders_width, folders_height));
 +      y += folders_height;
 +      total_height = std::max(total_height, y);
-+    }
+     }
 +    const int pass_columns = favorites_pass ? columns : children_on_row;
 +    const int pass_width = favorites_pass ? tile_width : child_width;
 +    // Crescent: Favorites' tiles keep their own padding; the rows below them are
@@ -5825,7 +5845,7 @@ index b026f1a..c5f7755 100644
    }
  
    // Make sure we snap to bounded width if defined. This is necessary as the
-@@ -152,7 +334,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -152,7 +354,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // off-by-one width calculations when the number of children on a row changes.
    // Changes in host width can be interpreted as a resize and animations may
    // otherwise snap to target.
@@ -5843,7 +5863,7 @@ index b026f1a..c5f7755 100644
    return layouts;
  }
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
-index 10b51f8..3f1f0e2 100644
+index 10b51f8..6a3cf28 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
 @@ -6,6 +6,8 @@
@@ -5855,12 +5875,18 @@ index 10b51f8..3f1f0e2 100644
  
  namespace views {
  class SizeBounds;
-@@ -29,6 +31,14 @@ class PinnedTabContainerViewVerticalLayout
+@@ -29,6 +31,20 @@ class PinnedTabContainerViewVerticalLayout
    // views::LayoutManagerBase:
    views::ProposedLayout CalculateProposedLayout(
        const views::SizeBounds& size_bounds) const override;
-+  // views::LayoutManagerBase: the proposals kept are dropped with the caches (crescent/proposal_memo.h).
++  // views::LayoutManagerBase: what was proposed is dropped when the layout manager drops its caches, and on every change of the children (a view
++  // that is gone must not be in a proposal handed out later; crescent/proposal_memo.h). The default hooks call OnLayoutChanged; they are said here so
++  // that it does not rest on that.
 +  void OnLayoutChanged() override;
++  bool OnViewAdded(views::View* host, views::View* view) override;
++  bool OnViewRemoved(views::View* host, views::View* view) override;
++  bool OnViewVisibilitySet(views::View* host, views::View* view, bool visible) override;
++  bool OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) override;
 +
 + private:
 +  views::ProposedLayout CalculateProposedLayoutUncached(
@@ -7743,26 +7769,27 @@ index 5321afc..3111a6e 100644
    } else {
      // Request a final scroll to ensure the tracked views are moved beyond the
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-index 5843f08..614ac92 100644
+index 5843f08..ea66fab 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-@@ -18,6 +18,8 @@
+@@ -18,6 +18,9 @@
  #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
  #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
  #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
 +#include "crescent/pinned_divider_policy.h"
++#include "crescent/tab_appearance.h"
 +#include "crescent/tab_strip_buttons.h"
  #include "ui/views/controls/scroll_view.h"
  #include "ui/views/controls/separator.h"
  #include "ui/views/view_utils.h"
-@@ -64,7 +66,16 @@ views::ProposedLayout TabStripViewLayout::CalculateProposedLayout(
+@@ -64,7 +67,36 @@ views::ProposedLayout TabStripViewLayout::CalculateProposedLayout(
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return CalculateHorizontalLayout(tab_strip_view, size_bounds);
    }
 -  return CalculateVerticalLayout(tab_strip_view, size_bounds);
 +  // The flex layout above asks for this size fifteen to forty times in one pass; Chromium keeps the answer for none of them but the unbounded one
 +  // (crescent/proposal_memo.h).
-+  return vertical_memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds), [&] {
++  return vertical_memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds, crescent::SidebarRowGap()), [&] {
 +    return CalculateVerticalLayout(tab_strip_view, size_bounds);
 +  });
 +}
@@ -7770,10 +7797,30 @@ index 5843f08..614ac92 100644
 +void TabStripViewLayout::OnLayoutChanged() {
 +  views::LayoutManagerBase::OnLayoutChanged();
 +  vertical_memo_.Clear();
++}
++
++bool TabStripViewLayout::OnViewAdded(views::View* host, views::View* view) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewAdded(host, view);
++}
++
++bool TabStripViewLayout::OnViewRemoved(views::View* host, views::View* view) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewRemoved(host, view);
++}
++
++bool TabStripViewLayout::OnViewVisibilitySet(views::View* host, views::View* view, bool visible) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewVisibilitySet(host, view, visible);
++}
++
++bool TabStripViewLayout::OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnChildViewIncludedInLayoutSet(child_view, included);
  }
  
  views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
-@@ -251,7 +262,6 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -251,7 +283,6 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    views::ScrollView* unpinned_tabs_scroll_view =
        tab_strip_view->unpinned_tabs_scroll_view();
    views::Separator* tabs_separator = tab_strip_view->GetTabsSeparator();
@@ -7781,7 +7828,7 @@ index 5843f08..614ac92 100644
  
    if (!size_bounds.width().is_bounded()) {
      return layouts;
-@@ -275,22 +285,23 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -275,22 +306,23 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    const int unpinned_preferred_height =
        unpinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
  
@@ -7815,7 +7862,7 @@ index 5843f08..614ac92 100644
      // Clamp the remaining height to 0 if we have less space.
      remaining_height = std::max(remaining_height, 0);
    }
-@@ -316,13 +327,11 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -316,13 +348,11 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
                                       pinned_tabs_scroll_view->GetVisible(),
                                       pinned_container_bounds);
  
@@ -7834,7 +7881,7 @@ index 5843f08..614ac92 100644
  
    // Place the tabs separator if visible.
    gfx::Rect separator_bounds;
-@@ -330,9 +339,24 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -330,9 +360,24 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
      int separator_width =
          size_bounds.width().value() - 2 * region_horizontal_padding;
      int separator_x = region_horizontal_padding;
@@ -7863,7 +7910,7 @@ index 5843f08..614ac92 100644
    layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
                                       separator_bounds);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
-index c2e402b..cef0aa1 100644
+index c2e402b..c269f36 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
 @@ -8,7 +8,9 @@
@@ -7876,18 +7923,24 @@ index c2e402b..cef0aa1 100644
  
  namespace views {
  class SizeBounds;
-@@ -30,6 +32,10 @@ class TabStripViewLayout : public views::LayoutManagerBase {
+@@ -30,6 +32,16 @@ class TabStripViewLayout : public views::LayoutManagerBase {
    views::ProposedLayout CalculateProposedLayout(
        const views::SizeBounds& size_bounds) const override;
  
 + protected:
-+  // views::LayoutManagerBase: the proposals kept for the vertical layout are dropped with the caches (crescent/proposal_memo.h).
++  // views::LayoutManagerBase: what was proposed is dropped when the layout manager drops its caches, and on every change of the children (a view
++  // that is gone must not be in a proposal handed out later; crescent/proposal_memo.h). The default hooks call OnLayoutChanged; they are said here so
++  // that it does not rest on that.
 +  void OnLayoutChanged() override;
++  bool OnViewAdded(views::View* host, views::View* view) override;
++  bool OnViewRemoved(views::View* host, views::View* view) override;
++  bool OnViewVisibilitySet(views::View* host, views::View* view, bool visible) override;
++  bool OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) override;
 +
   private:
    views::ProposedLayout CalculateHorizontalLayout(
        const TabStripView* tab_strip_view,
-@@ -42,6 +48,7 @@ class TabStripViewLayout : public views::LayoutManagerBase {
+@@ -42,6 +54,7 @@ class TabStripViewLayout : public views::LayoutManagerBase {
        const TabStripView* tab_strip_view) const;
  
    const TabStripOrientation orientation_;

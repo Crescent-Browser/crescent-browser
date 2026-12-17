@@ -1029,7 +1029,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   // The press shows the row as the page in front at once, inside the press, not after the click's work (opening the page, laying the
   // window out): what the release does follows. A press that is no click (a drag, the pointer let go elsewhere) takes it back.
   void MarkPress(const ui::MouseEvent& event) {
-    if (in_split_row_ || press_marked_ || mark_ == 2 || !tab_ || !event.IsOnlyLeftMouseButton() || event.IsShiftDown() ||
+    // (a row that takes no changes in place, a Snoozed section's, could not take the mark back either)
+    if (in_split_row_ || !registered_ || press_marked_ || mark_ == 2 || !tab_ || !event.IsOnlyLeftMouseButton() || event.IsShiftDown() ||
         IsSelectionModifierDown(event))
       return;
     press_marked_ = true;
@@ -1270,8 +1271,10 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       SetState(STATE_NORMAL);
       return;
     }
+    // (the click's work can remove this row)
+    const auto self = weak_.GetWeakPtr();
     views::LabelButton::OnMouseReleased(event);
-    UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
+    if (self) UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
   }
   void OnMouseCaptureLost() override {
     drag_.Cancel();
@@ -1306,6 +1309,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   bool press_marked_ = false;  // pressed and shown as the page in front before the click did anything (MarkPress)
   std::u16string description_;
   std::u16string spoken_;  // what a snooze indicator adds to the name ("due", "snoozed, 2h left")
+  base::WeakPtrFactory<FolderPinButton> weak_{this};
 };
 BEGIN_METADATA(FolderPinButton)
 END_METADATA

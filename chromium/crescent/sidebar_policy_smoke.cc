@@ -6259,7 +6259,8 @@ void SidebarRefreshPolicy() {
     ask(narrow);
     ask(tall);
     CHECK_EQ(calculated, 3);  // three different sizes, each calculated once
-    CHECK(ProposalKeyOf(narrow) == (ProposalKey{280, kUnboundedProposal}));
+    CHECK(ProposalKeyOf(narrow) == (ProposalKey{280, kUnboundedProposal, 0}));
+    CHECK(!(ProposalKeyOf(narrow, 2) == ProposalKeyOf(narrow, 8)));  // the row gap is part of the question
     CHECK(!(ProposalKeyOf(narrow) == ProposalKeyOf(tall)));
     CHECK(!(ProposalKeyOf(unbounded) == ProposalKeyOf(narrow)));
     memo.Clear();
@@ -6277,7 +6278,7 @@ void SidebarRefreshPolicy() {
     // A layout that is invalidated while it calculates keeps nothing of that calculation.
     ProposalMemo<int> reentrant;
     int runs = 0;
-    auto invalidated = [&] { return reentrant.GetOrCalculate({3, 4}, [&] { ++runs; reentrant.Clear(); return 7; }); };
+    auto invalidated = [&] { return reentrant.GetOrCalculate({3, 4, 0}, [&] { ++runs; reentrant.Clear(); return 7; }); };
     CHECK_EQ(invalidated(), 7);
     CHECK_EQ(invalidated(), 7);
     CHECK_EQ(runs, 2);
