@@ -97,6 +97,8 @@ struct Waiter : base::RefCountedThreadSafe<Waiter> {
   ~Waiter() = default;
 };
 
+}  // namespace
+
 // Free space for something the person wants kept, from what macOS says about the volume. -1: the volume does not say.
 int64_t VolumeFreeBytes(const base::FilePath& path) {
   const std::string& text = path.value();
@@ -112,8 +114,6 @@ int64_t VolumeFreeBytes(const base::FilePath& path) {
   };
   return FreeBytes(figure(kCFURLVolumeAvailableCapacityForImportantUsageKey), figure(kCFURLVolumeAvailableCapacityKey));
 }
-
-}  // namespace
 
 struct Worker::Impl : sync::HostingMoveHost {
   // A sealed store of this Worker's own, open.

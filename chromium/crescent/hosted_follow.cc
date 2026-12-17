@@ -233,6 +233,18 @@ void HostedFollow::OnEnd(hf::End end, const std::string& computer) {
 }
 
 // ---- Facts ----
+std::vector<cloud::CloudAccount*> HostedFollow::SignedInTo(const std::string& account) const {
+  std::vector<cloud::CloudAccount*> found;
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (!manager || account.empty()) return found;
+  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
+    Profile* profile = manager->GetProfileByPath(path);
+    cloud::CloudAccount* one = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
+    if (one && one->AccountId() == account) found.push_back(one);
+  }
+  return found;
+}
+
 cloud::CloudAccount* HostedFollow::Acting(const std::string& account, Profile** profile) const {
   ProfileManager* manager = g_browser_process->profile_manager();
   if (!manager || account.empty()) return nullptr;
@@ -496,12 +508,13 @@ void HostedFollow::WriteSlot(const std::string& relationship) {
   cloud::SaveSlot(g_browser_process->local_state(), *slot);
 }
 
+// Every Profile signed in to the account: they share the one pairing, and each holds its own word of where the library is.
 void HostedFollow::ForgetCloudChoice() {
-  if (cloud::CloudAccount* acting = Acting(account_)) acting->ForgetHostedChoice();
+  for (cloud::CloudAccount* one : SignedInTo(account_)) one->ForgetHostedChoice();
 }
 
 void HostedFollow::ForgetSessionRelationship() {
-  if (cloud::CloudAccount* acting = Acting(account_)) acting->FollowedLibrary();
+  for (cloud::CloudAccount* one : SignedInTo(account_)) one->FollowedLibrary();
 }
 
 void HostedFollow::Flush(std::function<void(bool)> done) {

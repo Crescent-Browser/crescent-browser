@@ -31,6 +31,10 @@
 
 namespace crescent::hosted_move {
 
+// Free space for something the person wants kept on the volume of `path`, from what macOS says about it; -1 when the volume does not say. Blocks. The move asks it, and so does the check
+// made before a move home is asked for (plan_end.h).
+int64_t VolumeFreeBytes(const base::FilePath& path);
+
 // The folder of the driver's own record, under the user data directory: nothing else is in it, and no step of a move touches it.
 inline constexpr char kRecordFolder[] = "Crescent Hosted Move";
 

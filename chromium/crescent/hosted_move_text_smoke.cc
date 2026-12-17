@@ -32,7 +32,7 @@ std::vector<std::string> Directions() {
 std::vector<std::string> Problems() {
   return {"", "offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "realm", "updateRequired", "store", "files",
                                             "membership", "otherMove", "notMember", "notFounder", "notTarget", "unavailable", "refused", "timedOut", "pinMismatch", "conflict",
-                                            "replica"};
+                                            "replica", "removing"};
 }
 
 std::string Lower(std::string text) {
@@ -103,11 +103,24 @@ void TextEveryCard() {
   // What the person can do about each wait.
   for (const std::string& problem : Problems()) {
     const bool helps = !(problem.empty() || problem == "realm" || problem == "updateRequired" || problem == "notMember" || problem == "notFounder" || problem == "notTarget" ||
-                         problem == "refused");
+                         problem == "refused" || problem == "removing");
     Check(mt::TryAgainHelps("copying", problem) == helps, "try again for " + problem);
   }
   for (const char* state : {"checking", "cancelling"}) {
     Check(!mt::TryAgainHelps(state, "deviceLimit") && !mt::TryAgainHelps(state, "storageFull"), std::string("no room is not tried again while ") + state);
+  }
+  // A move that stands still does not say that the library is being copied; one that only lost its connection does.
+  for (const char* state : {"starting", "preparing", "copying"}) {
+    for (const std::string& problem : Problems()) {
+      mt::MoveFacts f;
+      f.state = state;
+      f.direction = "upload";
+      f.problem = problem;
+      const bool goes_on = problem.empty() || problem == "offline" || problem == "unconfirmed" || problem == "unavailable" || problem == "refused" || problem == "timedOut" || problem == "store";
+      Check((mt::CardFor(f)->status == "The move is waiting.") == !goes_on, std::string(state) + " with " + problem + ": waiting or going on");
+      f.state = "switching";
+      Check(mt::CardFor(f)->status != "The move is waiting.", "the last step is never only waiting");
+    }
   }
   // The driver stops a move home itself when this Mac fills up: the card says so, keeps the figures and asks nothing of the person.
   mt::MoveFacts full;
@@ -291,6 +304,6 @@ int main() {
   TextRefusals();
   TextNeedsAndStands();
   TextQaLines();
-  printf("hosted move text smoke: %d checks, %d failures\n", g_checks, g_failures);
+  printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

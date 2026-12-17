@@ -31,9 +31,21 @@ Settings > Account has the screens for a move a person chooses: **Move to Cresce
 
 The lines themselves move, store and ask for nothing, and the Kit shown, copied or saved is a made-up one. On a drawn card, Try Again, Cancel Move, Dismiss and I’ve Saved It have no move to act on (`show off` closes it). The button of a drawn offer and its confirmation are the real ones: confirming starts a move if one can start, and otherwise shows why not, so use a test profile that is signed out.
 
-**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`.
 
-**Not checked:** the app has **not been built or run** with this, so no screen has been seen, VoiceOver and keyboard focus are untried, and the QA lines above have not been used. No real accounts service, plan or move was involved.
+**Checked 2026-12-18 in a development build** against the development accounts and sync services, with a test account and a library of one Profile: a move to this Mac and one back to Crescent Cloud, started and confirmed in Settings; a pin made in between came along; a move cancelled while it waited; a move that went on after the browser was quit while it waited, and after it was killed during the switch. The cards for the states `kit`, `copying`, `switching`, `checking`, `done` and `failed` were drawn with the QA lines and looked at.
+
+**Not checked:** a library with files in it or with several Profiles, another Mac or phone that follows the move, VoiceOver, and the sign-out question.
+
+## Idle tabs give their memory back (2026-12-17, branch `memory/unload-idle-tabs`)
+
+Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for six hours is unloaded: it stays in the sidebar and loads again when it is opened. When the Mac is critically short of memory, an idle pin or Favorite may be unloaded too, one page at a time, the longest unused first.
+
+- **Never unloaded on its own:** the page that is open, a visible split view, sound, picture in picture, capture, unsaved input, a page that asks before leaving, Keep Loaded, and a page with a Peek over it. The checks Chromium lacks are `crescent::MayUnloadOnItsOwn` (`residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008).
+- **Pins are not unloaded by the timer,** only under critical pressure. Auto-archive is unchanged: it goes by when a tab was last used, which unloading keeps.
+- **The six hours** are Chromium's Memory Saver at its longest setting, as a default (`memory_defaults.h`): Settings > Performance or a policy still wins.
+- **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
+- **Checked 2026-12-17 in a test copy** with `tools/chromium-idle-unload-qa.mjs <app>`: under urgent unloads the idle pins and the idle Today tab went and kept their place, title and last-used time; the open page, pages with typed text, one that asks before leaving and one with a Peek stayed; an unloaded pin opened again loaded once. The six-hour timer itself was not waited for.
 
 ## Downloads are no longer held for their file type (2026-12-17, branch `desktop/no-unverified-download-hold`)
 

@@ -391,5 +391,69 @@ int main() {
   CHECK(PreviewStillShowsApp(outlook, landed, GURL("https://outlook.cloud.microsoft/mail/inbox")));
   CHECK(PreviewStillShowsApp(outlook, landed, outlook));
   CHECK(!PreviewStillShowsApp(outlook, landed, GURL("https://evil.example/")));
+  // How many previews stay loaded, and for how long: each hidden one for its own lifetime from when it closed, one hidden
+  // page once a page is requested, and the one on screen always.
+  using crescent::NextPreviewExpiry;
+  using crescent::PreviewSlot;
+  using crescent::PreviewsToKeep;
+  using crescent::PreviewTrim;
+  using Slots = std::vector<PreviewSlot>;
+  using Keep = std::vector<bool>;
+  CHECK_EQ(crescent::kMaxHiddenPreviews, 1u);
+  CHECK(crescent::kHiddenPreviewLifetime >= base::Seconds(30) && crescent::kHiddenPreviewLifetime <= base::Seconds(60));
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(1000);
+  const auto at = [&](int seconds) { return t0 + base::Seconds(seconds); };
+  const PreviewSlot on_screen{true, base::TimeTicks()};
+  const auto hidden = [&](int since) { return PreviewSlot{false, at(since)}; };
+  CHECK(PreviewsToKeep({}, t0, PreviewTrim::kCapped).empty());
+  CHECK(!NextPreviewExpiry({}));
+  CHECK(!NextPreviewExpiry({on_screen}));
+
+  // A shown then closed (hidden at 0), then B shown at 10: A expires on time though B is on screen all along.
+  const Slots a_hidden_b_shown = {on_screen, hidden(0)};  // B, A
+  CHECK((PreviewsToKeep(a_hidden_b_shown, at(44), PreviewTrim::kExpired) == Keep{true, true}));
+  CHECK((PreviewsToKeep(a_hidden_b_shown, at(45), PreviewTrim::kExpired) == Keep{true, false}));
+  CHECK((PreviewsToKeep(a_hidden_b_shown, at(500), PreviewTrim::kExpired) == Keep{true, false}));  // B stays on screen.
+  CHECK(NextPreviewExpiry(a_hidden_b_shown) == at(45));  // B being shown does not move A's expiry.
+
+  // B closed at 20, then A requested at 30 (within 45 s of A closing): A is promoted before the cut, so both stay; A would
+  // have been the one cut had it not been promoted.
+  const Slots b_closed_a_requested = {PreviewSlot{true, at(0)}, hidden(20)};  // A (requested), B
+  CHECK((PreviewsToKeep(b_closed_a_requested, at(30), PreviewTrim::kCapped) == Keep{true, true}));
+  const Slots unpromoted = {hidden(0), hidden(20)};  // A, B
+  CHECK((PreviewsToKeep(unpromoted, at(30), PreviewTrim::kCapped) == Keep{false, true}));
+  // Each keeps its own clock: A's expiry comes first, and B's after it.
+  CHECK(NextPreviewExpiry(unpromoted) == at(45));
+  CHECK((PreviewsToKeep(unpromoted, at(45), PreviewTrim::kExpired) == Keep{false, true}));
+  CHECK((PreviewsToKeep(unpromoted, at(65), PreviewTrim::kExpired) == Keep{false, false}));
+  CHECK(NextPreviewExpiry({on_screen, hidden(20)}) == at(65));
+
+  // Once a page is requested, only the newest hidden one stays, whatever order they are listed in.
+  CHECK((PreviewsToKeep({on_screen, hidden(0), hidden(5), hidden(9)}, at(10), PreviewTrim::kCapped) ==
+         Keep{true, false, false, true}));
+  CHECK((PreviewsToKeep({hidden(9), on_screen, hidden(0)}, at(10), PreviewTrim::kCapped) == Keep{true, true, false}));
+  // The timer alone does not cut to one: two within their lifetime both stay.
+  CHECK((PreviewsToKeep({hidden(0), hidden(5)}, at(10), PreviewTrim::kExpired) == Keep{true, true}));
+  // An expired one is gone even when it would be the newest.
+  CHECK((PreviewsToKeep({hidden(0)}, at(50), PreviewTrim::kCapped) == Keep{false}));
+
+  // Memory pressure drops every hidden one at once and never the one on screen, in every mode, however late.
+  CHECK((PreviewsToKeep({on_screen, hidden(0), hidden(40)}, at(41), PreviewTrim::kAllHidden) == Keep{true, false, false}));
+  for (const PreviewTrim trim : {PreviewTrim::kExpired, PreviewTrim::kCapped, PreviewTrim::kAllHidden}) {
+    CHECK((PreviewsToKeep({on_screen}, at(100000), trim) == Keep{true}));
+    CHECK((PreviewsToKeep({hidden(0), on_screen}, at(100000), trim) == Keep{false, true}));
+  }
+  // A closing preview goes at once while memory is short, and otherwise stays for its lifetime.
+  CHECK(crescent::PreviewTrimOnClose(true) == PreviewTrim::kAllHidden);
+  CHECK(crescent::PreviewTrimOnClose(false) == PreviewTrim::kExpired);
+  CHECK((PreviewsToKeep({hidden(0)}, at(1), crescent::PreviewTrimOnClose(false)) == Keep{true}));
+  CHECK((PreviewsToKeep({hidden(0)}, at(1), crescent::PreviewTrimOnClose(true)) == Keep{false}));
+  // The timer may run late, so a hidden one about to be reused is checked on its own: gone at its lifetime, not before.
+  CHECK(!crescent::HiddenPreviewExpired(at(0), at(44)));
+  CHECK(crescent::HiddenPreviewExpired(at(0), at(45)));
+  CHECK(crescent::HiddenPreviewExpired(at(0), at(300)));
+  CHECK(crescent::HiddenPreviewExpired(base::TimeTicks(), at(1)));
+  // A hidden one with no time recorded counts as expired, and is due at once.
+  CHECK((PreviewsToKeep({PreviewSlot{}}, at(1), PreviewTrim::kExpired) == Keep{false}));
   std::cout << "SITE_PREVIEW_POLICY_PASS\n";
 }

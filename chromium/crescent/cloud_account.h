@@ -197,7 +197,11 @@ class CloudAccount : public base::SupportsUserData::Data {
   // One request of the move to the accounts service (the hosted-hub routes and the hub-setup lookup), on a slot of its own. `done` runs with the HTTP status (0: no answer) and the
   // body; with 0 and "" when this Profile is not signed in.
   void HostedMoveCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
-  // The library is on this computer now: this Profile no longer asks for Crescent Cloud.
+  // ---- A Crescent Cloud plan that ends (plan_end.h) ----
+  // One request about this computer and the plan (/api/computers/this and /api/plan-end) to the accounts service, on a slot of its own. `done` runs with the HTTP status (0: no answer, one
+  // is already on its way, or this Profile is not signed in) and the body.
+  void PlanEndCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
+  // The library is on this computer now: this Profile no longer asks for Crescent Cloud, and no longer counts as one of its computers.
   void ForgetHostedChoice();
   // The library moved and this account's pairing went after it (hosted_follow.h): what this session held about the old place is let go.
   void FollowedLibrary();
@@ -246,6 +250,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   void FinishSocialAuth(std::string result);
   void SetSignedIn(StoredSession session);
   void OnSessionRemoved(bool removed);
+  void RevokeSession(bool removed);  // the sign-out request itself
+  void FarewellDone();               // this computer's leaving the account's list was answered, or waited for long enough
   void OnSignedOut(bool removed, int status, std::string body);
   void Store();
   void Forget();
@@ -311,6 +317,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::unique_ptr<network::SimpleURLLoader> setup_loader_;
   std::unique_ptr<network::SimpleURLLoader> move_loader_;  // HubMoveCall
   std::unique_ptr<network::SimpleURLLoader> hosted_move_loader_;  // HostedMoveCall
+  std::unique_ptr<network::SimpleURLLoader> plan_end_loader_;     // PlanEndCall
+  std::unique_ptr<network::SimpleURLLoader> farewell_loader_;     // DELETE /api/computers/this at sign-out
+  base::OnceClosure after_farewell_;
+  base::OneShotTimer farewell_timer_;
   std::string setup_request_;
   std::string host_relationship_;
   std::string releasable_relationship_;

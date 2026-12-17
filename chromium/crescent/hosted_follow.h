@@ -92,6 +92,7 @@ class HostedFollow : public hosted_follow::Host {
   hosted_follow::Facts FactsOf(const std::string& account) const;
   // The signed-in account of this id and a Profile it is signed in from; null when there is none.
   cloud::CloudAccount* Acting(const std::string& account, Profile** profile = nullptr) const;
+  std::vector<cloud::CloudAccount*> SignedInTo(const std::string& account) const;  // all of them
   // The answer of an earlier look (dropped since) is not taken.
   bool Current(uint64_t run) const { return run == run_ && !!flow_; }
   void NextReceipts(uint64_t run, std::function<void(hosted_follow::Receipts)> done);

@@ -12,6 +12,10 @@
 class BrowserWindowInterface;
 class GURL;
 
+namespace tabs {
+class TabInterface;
+}
+
 namespace views {
 class View;
 }
@@ -55,5 +59,8 @@ void MaybeAddPeekThrottle(content::NavigationThrottleRegistry& registry);
 // through the same hooks (crescent/quick_window.h).
 bool PeekReservesCommand(BrowserWindowInterface* browser, int command_id);
 bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id);
+
+// Whether a Peek is open over this tab's page, shown or not. It closes when the page is replaced, as unloading the tab does.
+bool TabOwnsPeek(tabs::TabInterface* tab);
 
 }  // namespace crescent

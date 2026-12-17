@@ -11,6 +11,7 @@
 
 #include "native/core/sync/crypto.h"
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_disk.h"
 #include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/store.h"
 #include "native/core/sync/transport.h"
@@ -23,7 +24,6 @@ constexpr char kRecordKey[] = "move";    // the record
 constexpr char kAnswerKey[] = "intent";  // beside it, written with it: the whole answer of homeIntent (the service takes no new checkpoint once it paused)
 constexpr int64_t kFirstWaitMs = 1000, kLongestWaitMs = 5 * 60 * 1000;
 constexpr int64_t kHeartbeatMs = 30 * 60 * 1000;  // the accounts service stops a move nobody has named for a day
-constexpr int64_t kDiskMargin = 1073741824;       // on top of the vault and a tenth of it
 constexpr int64_t kInstallMs = 60 * 1000;         // with less than this before the pause ends, the copy is not installed
 constexpr int kFilesPerStep = 8;
 constexpr int64_t kBytesPerStep = 16 * 1024 * 1024;
@@ -656,7 +656,8 @@ struct HostingMove::Impl {
     else if (code == "subscription_required") Finish(n, "failed", "planEnded");
     else if (code == "move_conflict") Finish(n, "failed", "otherMove");
     else if (code == "retirement_conflict") Wait("conflict");
-    else Wait(status == 0 ? "offline" : "unavailable");  // hosted_unavailable, move_retry, retirement_pending, billing_busy and anything else: the same move ID again
+    else if (code == "retirement_pending") Wait("removing");  // the same move ID again, as below
+    else Wait(status == 0 ? "offline" : "unavailable");  // hosted_unavailable, move_retry, billing_busy and anything else: the same move ID again
     return false;
   }
 
@@ -813,7 +814,7 @@ struct HostingMove::Impl {
   // Room for `remaining` bytes still to come, the tenth the store and its journal take on top of the whole vault, and a margin that keeps the disk usable.
   bool Room(int64_t whole, int64_t remaining) {
     free_disk = config.free_bytes ? config.free_bytes() : -1;
-    need_bytes = remaining + whole / 10 + kDiskMargin;
+    need_bytes = HostingDiskNeed(whole, remaining);
     return free_disk < 0 || free_disk >= need_bytes;
   }
 
@@ -1072,7 +1073,7 @@ struct HostingMove::Impl {
         if (error == "STORAGE_FULL") {  // out of space: the move is stopped, and what was fetched goes once the service says so
           n.Set("cancel", "disk");
           Write(n);
-          need_bytes = total_bytes + total_bytes / 10 + kDiskMargin;
+          need_bytes = HostingDiskNeed(total_bytes, total_bytes);
           free_disk = config.free_bytes ? config.free_bytes() : -1;
           Wait("disk");
           return false;
