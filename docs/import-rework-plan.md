@@ -637,7 +637,7 @@ merge must run `sidebar_header_smoke`, `favicon_import_smoke` and
   it is dropped and the page loads fresh.
   While the Mac is short of memory (moderate or critical pressure) every hidden
   preview goes when the signal arrives, and a preview that closes goes at once.
-  (2026-12-15, `memory/stage1-pressure`, not yet built.) A click
+  (2026-12-15, `memory/stage1-pressure`.) A click
   that goes to a page opens it in the Favorite's own tab, which comes to the
   front (2026-11-28, as in Arc); ⌘-click opens a new tab. Forms and what the
   page does by itself stay in the preview; a form sent to a new window, and a
