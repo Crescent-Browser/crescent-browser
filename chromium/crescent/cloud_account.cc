@@ -937,6 +937,59 @@ bool CloudAccount::HubMoveUnderWay() {
   return local && !local->GetDict(kHubMovePref).empty();
 }
 
+bool CloudAccount::HostedMoveUnderWay() {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return false;
+  const base::DictValue& move = local->GetDict(kHostedMovePref);
+  return !move.empty() && !move.FindBool("settled").value_or(false);
+}
+
+bool CloudAccount::HostedMoveSetsHubAside() {
+  if (!HostedMoveUnderWay()) return false;
+  const base::DictValue& move = g_browser_process->local_state()->GetDict(kHostedMovePref);
+  const std::string* direction = move.FindString("direction");
+  const std::string* role = move.FindString("role");
+  return direction && *direction == "upload" && role && !role->empty();
+}
+
+std::string CloudAccount::HostedRelationshipOf(const std::string& account) {
+#if BUILDFLAG(IS_MAC)
+  return HostedRelationship(account);
+#else
+  return std::string();
+#endif
+}
+
+GURL CloudAccount::ServiceOrigin() { return ConfiguredOrigin(); }
+
+void CloudAccount::ForgetHostedChoice() {
+  profile_->GetPrefs()->ClearPref(kCloudHostedPref);
+#if BUILDFLAG(IS_MAC)
+  // The pairing with Crescent Cloud was closed by the move. Without this, Settings and Welcome show Crescent Cloud until the next start.
+  hosted_loader_.reset();
+  hosted_sync_ = hosted_flow_ = setup_client_ = false;
+  hosted_problem_.clear();
+  hosted_enrollment_.clear();
+  hosted_request_code_.clear();
+  hosted_requests_.clear();
+  confirmed_setup_relationship_.clear();
+#endif
+  Notify();
+}
+
+void CloudAccount::HostedMoveCall(const std::string& method, const std::string& path, const std::string& body,
+                                  base::OnceCallback<void(int, std::string)> done) {
+  const GURL url = origin_.Resolve(path);
+  // The move's own routes only, one request at a time: the caller asks again.
+  if (!session_ || phase_ != Phase::kSignedIn || hosted_move_loader_ || (method != "GET" && method != "POST") ||
+      !url.is_valid() || url.DeprecatedGetOriginAsURL() != origin_.DeprecatedGetOriginAsURL() ||
+      !(url.path().starts_with("/api/hosted-hub/") || url.path() == "/api/hub-setup")) {
+    std::move(done).Run(0, std::string());
+    return;
+  }
+  SendTo(url, method == "GET" ? "GET" : "POST", method == "GET" ? std::nullopt : std::make_optional(body), true, &hosted_move_loader_, std::move(done));
+}
+
 std::string CloudAccount::InstallationHash() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   const std::string key = local ? local->GetString(kHubInstallationPref) : std::string();
@@ -1222,7 +1275,7 @@ bool CloudAccount::HostedChosen() const {
 bool CloudAccount::MayChooseHostedSync() const {
   return HostedAvailable() && phase_ == Phase::kSignedIn && !AccountId().empty() && setup_unclaimed_ &&
          !old_hub_on_disk_ && !HostsHubHere() && !OtherPairingHere() && SignedInProfilesShareOneAccount() &&
-         (SavedRelationship().empty() || HostedSlot()) && !HubMoveUnderWay();
+         (SavedRelationship().empty() || HostedSlot()) && !HubMoveUnderWay() && !HostedMoveUnderWay();
 }
 
 bool CloudAccount::IsHostedFounder() const {
@@ -2072,6 +2125,11 @@ void CloudAccount::SendSetup(std::string token, std::string action, SetupReply d
     std::move(done).Run("moving");
     return;
   }
+  // The same for a move to or from Crescent Cloud: it only looks.
+  if (HostedMoveUnderWay() && action != "lookup" && action != "resumeHost") {
+    std::move(done).Run("moving");
+    return;
+  }
   leftover_client_data_ = blocked;
   if (blocked || !session_ || phase_ != Phase::kSignedIn || session_->token != token ||
       (action == "claim" && SignedInCount() != 1)) {
@@ -2102,6 +2160,13 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
     std::move(done).Run("moving");
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  // A move to or from Crescent Cloud: only this computer's own pairing with Crescent Cloud goes on as it did.
+  if (HostedMoveUnderWay() && !HostedSlot()) {
+    std::move(done).Run("moving");
+    return;
+  }
+#endif
   confirmed_setup_relationship_.clear();
   auto row = ParseObject(body);
   const auto* role = row ? row->FindString("role") : nullptr;
@@ -2154,6 +2219,16 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     std::move(done).Run("unavailable");
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (HostedMoveUnderWay()) {
+    // A Cloud computer of this account stays one while the service says the library is there. Every other answer is about a placement the move is changing.
+    const auto* hosting = row->FindString("hosting");
+    if (!(hosting && *hosting == "cloud" && *role != "none" && HostedSlot())) {
+      std::move(done).Run("moving");
+      return;
+    }
+  }
+#endif
 #if BUILDFLAG(IS_MAC)
   if (const auto* hosting = row->FindString("hosting"); hosting && *hosting == "cloud" && *role != "none") {
     personal_hub_ = false;

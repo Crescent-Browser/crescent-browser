@@ -3552,6 +3552,23 @@ index 38b56eb4de..f025204684 100644
  }
  
  bool IsWebUIOmniboxDynamicAnimationEnabled() {
+diff --git a/chrome/browser/ui/performance_controls/memory_saver_chip_tab_helper.cc b/chrome/browser/ui/performance_controls/memory_saver_chip_tab_helper.cc
+index 8e38bd9102..5981f2f2a5 100644
+--- a/chrome/browser/ui/performance_controls/memory_saver_chip_tab_helper.cc
++++ b/chrome/browser/ui/performance_controls/memory_saver_chip_tab_helper.cc
+@@ -123,7 +123,11 @@ void MemorySaverChipTabHelper::ComputeChipState(
+   bool const is_site_supported =
+       memory_saver::IsURLSupported(navigation_handle->GetURL());
+ 
+-  if (!(is_memory_saver_mode_enabled_ && was_discarded &&
++  // Crescent unloads idle Today tabs without a word, as it does a pin: no
++  // "memory saved" chip beside the address when one is opened again.
++  constexpr bool kShowChip = false;
++
++  if (!(kShowChip && is_memory_saver_mode_enabled_ && was_discarded &&
+         (discard_reason == mojom::LifecycleUnitDiscardReason::PROACTIVE ||
+          discard_reason == mojom::LifecycleUnitDiscardReason::SUGGESTED) &&
+         is_site_supported)) {
 diff --git a/chrome/browser/ui/profiles/profile_picker.cc b/chrome/browser/ui/profiles/profile_picker.cc
 index 9a073cd1c1..c6033e1728 100644
 --- a/chrome/browser/ui/profiles/profile_picker.cc
@@ -3978,7 +3995,7 @@ index 78978614b1..3a0187ae87 100644
  
    // True if this tab was launched from an untrusted external custom protocol
 diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
-index c3554a48d6..ff61bc5d6a 100644
+index c3554a48d6..328ade8017 100644
 --- a/chrome/browser/ui/tab_ui_helper.cc
 +++ b/chrome/browser/ui/tab_ui_helper.cc
 @@ -2,12 +2,24 @@
@@ -4124,7 +4141,7 @@ index c3554a48d6..ff61bc5d6a 100644
    if (pending_navigation_state_.has_value()) {
      return pending_navigation_state_->favicon;
    }
-@@ -362,13 +447,23 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+@@ -362,13 +447,25 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
  
  void TabUIHelper::WasDiscarded() {
    // Notify observers that the tab should update its UI to show discard status.
@@ -4132,7 +4149,9 @@ index c3554a48d6..ff61bc5d6a 100644
 +  if (crescent::IsStashed(web_contents())) {
 +    web_contents()->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TITLE);
 +    tab_ui_change_callbacks_.Notify();
-+  } else if (ShouldShowDiscardStatus()) {
++  } else {
++    // Crescent: whatever the reason, so a pin unloaded when memory ran short
++    // is drawn as unloaded where the person chose to dim such rows.
      tab_ui_change_callbacks_.Notify();
    }
  }
@@ -8123,6 +8142,25 @@ index e359e9cc62..fb8f107dd1 100644
    if (previous_state == State::kRunningBeforeUnloadForShutdown ||
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
+diff --git a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc b/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
+index d36e0b20cb..0d12e99303 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
+@@ -159,10 +159,11 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
+           ? tab_data.discarded_memory_savings.value()
+           : base::ByteSize(0);
+ 
+-  card_data.alert_data = {alert_state, tab_data.should_show_discard_status,
+-                          memory_savings};
++  // Crescent: an unloaded tab's card is the same as any other's, with no
++  // "inactive tab" footer.
++  card_data.alert_data = {alert_state, false, memory_savings};
+   card_data.tab_resource_usage = tab_data.tab_resource_usage;
+-  card_data.show_discard_status = tab_data.should_show_discard_status;
++  card_data.show_discard_status = false;
+   card_data.is_tab_discarded = tab_data.is_tab_discarded;
+   card_data.is_crashed = tab_data.is_crashed;
+ }
 diff --git a/chrome/browser/ui/window_metadata/window_metadata_controller.cc b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
 index 3a41b2269f..6f86e45cc6 100644
 --- a/chrome/browser/ui/window_metadata/window_metadata_controller.cc

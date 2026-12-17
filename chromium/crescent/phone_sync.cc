@@ -320,6 +320,8 @@ void PhoneSync::Begin(bool turned_on_by_person) {
   if (shut_down_ || stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
     return;
   }
+  // A Hub that is being set aside for Crescent Cloud is not started again, at a launch or by anyone.
+  if (cloud::CloudAccount::HostedMoveSetsHubAside()) return;
   // From the first start on, the Hub is stopped as the browser quits (a no-op while it is off).
   if (!on_terminating_) {
     on_terminating_ = browser_shutdown::AddAppTerminatingCallback(base::BindOnce(&PhoneSync::Shutdown, weak_factory_.GetWeakPtr()));
@@ -3215,7 +3217,7 @@ void PhoneSync::TurnOff() {
 }
 
 void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<void(bool)> done) {
-  if (!base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_ || stopping_ ||
+  if (!base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_ || stopping_ || cloud::CloudAccount::HostedMoveUnderWay() ||
       confirming_kit_ || view_.kind == View::Kind::kStarting || view_.recovery_kit_saved ||
       !view_.phones.empty() || (view_.kind == View::Kind::kOn && view_.kit.empty())) {
     std::move(done).Run(false);
@@ -3237,7 +3239,7 @@ void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<
 }
 
 void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done) {
-  if (shut_down_ || stopping_ || confirming_kit_ || view_.kind == View::Kind::kStarting) {
+  if (shut_down_ || stopping_ || confirming_kit_ || view_.kind == View::Kind::kStarting || cloud::CloudAccount::HostedMoveUnderWay()) {
     std::move(done).Run(false);
     return;
   }
@@ -3333,6 +3335,15 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             if (done) std::move(done).Run(result.complete);
           },
           weak_factory_.GetWeakPtr(), retire, std::move(done)));
+}
+
+void PhoneSync::LendHub(base::OnceCallback<void(scoped_refptr<HubLoan>)> reply) {
+  if (!holder_) {
+    std::move(reply).Run(nullptr);
+    return;
+  }
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](Holder* holder) { return holder->service ? holder->service->Loan() : nullptr; }, holder_.get()),
+                                      std::move(reply));
 }
 
 void PhoneSync::SetMoveHold(bool hold) {

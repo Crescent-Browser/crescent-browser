@@ -43,6 +43,7 @@ class Encryptor;
 }
 
 namespace crescent {
+class HubLoan;
 class OtherComputersFeed;
 }
 
@@ -213,6 +214,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Hub is stopped for good for this run and its folder is left as it is (the files are the next step's): the old Hub of a move, once the account says another computer is the Hub.
   // `done(true)` once the Hub's files are closed (or it was not running).
   void StopForMove(base::OnceCallback<void(bool)> done);
+  // For the move to Crescent Cloud (hosted_move.h): the running Hub's loan (SyncHubService::Loan), null when no Hub runs.
+  void LendHub(base::OnceCallback<void(scoped_refptr<HubLoan>)> reply);
 
   // At exit (the browser calls it as the app terminates, once phone sync has started): stops the Hub, with the browser's
   // shutdown waiting for it, so the vault is closed as a Turn Off closes it rather than left to the OS. Nothing starts again.

@@ -2,7 +2,7 @@
 // The native hosted desktop replica (native/core/sync) against this Worker under local workerd. Not part of `npm test`: it needs the driver built by CMake.
 //   cmake -S native/core/sync -B build/sync && cmake --build build/sync --target crescent_hosted_replica
 //   CRESCENT_HOSTED_REPLICA=$PWD/build/sync/crescent_hosted_replica node --test packages/cloud/worker/native-interop.test.mjs
-// The accounts service is played by this file: it provisions the vault, carries an approval, and books, stops and publishes the moves of the whole Hub through the
+// The accounts service is played by this file and accounts-stand-in.mjs: it provisions the vault, carries an approval, and books, stops and publishes the moves of the whole Hub through the
 // Worker's service binding. No hosted resource is used.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -64,8 +64,8 @@ async function service() {
 function driver(mf) {
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  // `drop`: the answer to the next request on this path is lost after the service acted on it.
-  const state = { offline: false, requests: [], drop: null, accounts: null };
+  // `drop`: the answer to the next request on this path is lost after the service acted on it. `unheard`: the next accounts request of this action never arrives.
+  const state = { offline: false, requests: [], drop: null, unheard: null, accounts: null };
   const write = value => child.stdin.write(JSON.stringify(value) + '\n');
   async function run(command) {
     write(command);
@@ -75,11 +75,17 @@ function driver(mf) {
       const line = JSON.parse(value);
       if ('result' in line) return line.result;
       if ('accounts' in line) {
-        write(state.offline ? { status: 0 } : await state.accounts.ask(line.accounts));
+        const unheard = state.unheard === line.accounts.action;
+        if (unheard) state.unheard = null;
+        write(state.offline || unheard ? { status: 0 } : await state.accounts.ask(line.accounts));
         continue;
       }
-      if ('receipts' in line) {
-        write({ receipts: state.accounts.published });
+      if ('lookup' in line) {
+        write(state.offline ? { status: 0 } : state.accounts.lookup());
+        continue;
+      }
+      if ('handover' in line) {
+        write(state.offline ? { status: 0 } : state.accounts.handover(line.handover));
         continue;
       }
       const { method, target, headers, body } = line.http;
@@ -382,6 +388,45 @@ test('a computer uploads its Hub with a lost activate answer, and takes it home 
   assert.ok(files.includes('a saved page'), JSON.stringify(files));
 });
 
+test('a Hub that took over from another computer is uploaded on the chain and moves that lead to it', { skip }, async t => {
+  const c = await computers(t);
+  await c.hub('first', 'confirmKit');
+  await c.hub('first', 'command', { command: { id: 'command-space', actor: { type: 'user' }, ops: [
+    { op: 'node.create', id: 'profile1', type: 'profile', parent: 'root', pos: 'a', meta: { name: 'Default' } },
+    { op: 'node.create', id: 'sa', type: 'space', parent: 'profile1', pos: 'a', meta: { name: 'Home' } }] } });
+  await c.hub('first', 'command', c.pin('pinhub', 'sa'));
+  c.ok(await c.run({ client: 'first', do: 'hubFile', text: 'a saved page' }), 'a saved page');
+  // `mac` joins that Hub and takes over from it, with the calls the two browsers make.
+  const code = await c.hub('first', 'pairingCode', { routes: [{ k: 'ip', host: '127.0.0.1', port: 4242 }] });
+  c.ok(await c.run({ client: 'mac', do: 'join', peer: 'first' }), 'join');
+  assert.equal((await c.run({ client: 'mac', do: 'pairStart', code: code.url })).state, 'pending');
+  const { prompt } = await c.run({ client: 'first', do: 'prompt' });
+  await c.hub('first', 'approve', { pairingId: prompt.pairingId });
+  assert.equal((await c.run({ client: 'mac', do: 'pairPoll' })).state, 'approved');
+  for (let i = 0; i < 4; i++) await c.sync('mac');
+  const moveId = randomUUID();
+  const ask = async (method, path, body) => {
+    const reply = await c.run({ client: 'mac', do: 'hubCall', method, path, ...(body ? { body } : {}) });
+    assert.equal(reply.status, 200, `${path}: ${JSON.stringify(reply)}`);
+    return reply.body;
+  };
+  await ask('POST', '/v2/hub/move/begin', { v: 2, moveId, installation: 'a'.repeat(64), name: 'Second Mac', routes: [] });
+  await ask('POST', '/v2/hub/move/freeze', { moveId });
+  await c.hub('first', 'moveFreeze');
+  await c.hub('first', 'moveOffered', { moveId, host: { devices: {}, deletedProfiles: [] } });
+  const { moves } = await ask('GET', `/v2/hub/move/status?id=${moveId}`);
+  await c.sync('mac');
+  const bootstrap = await ask('GET', '/v2/bootstrap');
+  c.ok(await c.run({ client: 'mac', do: 'takeOver', peer: 'first', moves, bootstrap }), 'take over');
+
+  c.ok(await c.move('mac', 'start', { direction: 'upload' }), 'start');
+  const { answer } = await c.steps('mac');
+  assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  c.ok(await c.run({ client: 'mac', do: 'reopen' }), 'the replica opens');
+  for (let i = 0; i < 4; i++) await c.sync('mac');
+  c.holds(await c.call('mac', 'tree'), 'pinhub');
+});
+
 test('a move home cancelled before the switch leaves Crescent Cloud serving', { skip }, async t => {
   const c = await computers(t);
   await c.born();
@@ -396,6 +441,20 @@ test('a move home cancelled before the switch leaves Crescent Cloud serving', { 
   c.ok(await c.call('founder', 'command', c.pin('pinagain', 'fav:profile1')), 'a command');
   await c.synced('founder', 'the service serves');
   assert.equal(c.state.accounts.published.length, 0);
+});
+
+test('a move home whose booking never arrived is cancelled', { skip }, async t => {
+  const c = await computers(t);
+  await c.born();
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  c.state.unheard = 'prepare';
+  await c.steps('founder', () => c.state.unheard === null);
+  c.ok(await c.move('founder', 'cancel'), 'cancel');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'cancelled', JSON.stringify(answer));
+  assert.equal(c.state.accounts.unbooked(), 1, 'Closed as a move never booked, on the member\'s proof');
+  c.ok(await c.call('founder', 'command', c.pin('pinagain', 'fav:profile1')), 'a command');
+  await c.synced('founder', 'the service serves');
 });
 
 test('a lost switch answer is settled by the outcome alone', { skip }, async t => {

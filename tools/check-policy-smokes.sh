@@ -24,7 +24,8 @@ run_block() {
     printf '}\n}  // namespace\nint main() { RunAll(); printf("%%d checks, %%d failures\\n", g_checks, g_failures); return g_failures == 0 ? 0 : 1; }\n'
   } > "$work/$name.cc"
   "$cxx" -std=c++20 -Wall -Wextra -Wshadow -Werror -I "$here/chromium" -I "$here" "$work/$name.cc" -o "$work/$name"
-  echo "$name: $("$work/$name")"
+  # A smoke that fails stops the script (inside `echo "$(...)"` its exit status would be lost).
+  if result=$("$work/$name"); then echo "$name: $result"; else echo "$name: $result"; exit 1; fi
 }
 
 run_block first-pull-smoke "$crescent/mac_sync_smoke.cc" "first_pull_policy.h" \
@@ -34,3 +35,7 @@ if grep -q "BEGIN import-default-smoke" "$crescent/browser_import_smoke.cc"; the
   run_block import-default-smoke "$crescent/browser_import_smoke.cc" "import_default_policy.h" \
     "import_default_smoke::CheckImportDefaultPlanning import_default_smoke::CheckImportDefaultFailureRetryUndo import_default_smoke::CheckUndoKeepsLaterWork import_default_smoke::CheckUndoKeepsLaterReplacements import_default_smoke::CheckWelcomeFolderTarget import_default_smoke::CheckBookmarkUndoRetryAfterFailedFlush" ""
 fi
+run_block hosted-move-smoke "$crescent/hosted_move_smoke.cc" "hosted_move_policy.h" \
+  "HostedWhatNext HostedHolds HostedAccountPick HostedStartRules HostedDemoteCrashes HostedSwapCrashes HostedQaLines" ""
+run_block hub-move-hosted-smoke "$crescent/hub_move_hosted_smoke.cc" "hub_move_policy.h" \
+  "CloudFrozenHub CloudOfferAnswers CloudAccepting CloudHistory CloudFounding" ""

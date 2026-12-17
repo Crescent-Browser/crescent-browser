@@ -70,8 +70,12 @@ function computer(mf, accounts) {
         write(answer);
         continue;
       }
-      if ('receipts' in line) {
-        write({ receipts: accounts.published });
+      if ('lookup' in line) {
+        write(accounts.lookup());
+        continue;
+      }
+      if ('handover' in line) {
+        write(accounts.handover(line.handover));
         continue;
       }
       const { method, target, headers, body } = line.http;

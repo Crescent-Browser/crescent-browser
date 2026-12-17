@@ -28,6 +28,14 @@ struct HostingHubStores {
   BlobStore* blobs = nullptr;
 };
 
+// The account's placement as every booking and every cancel of a move name it, read from the answer of POST /api/hub-setup {"action":"lookup"} ({"status":n,"body":{..}}):
+// {"relationship" (a UUID), "sequence" (the answer's "moveSeq")}, {"status":0} when nothing answered, or {} when the answer holds no placement.
+Json HostingPlacement(const Json& answer);
+
+// The vault's receipts as the accounts service publishes them, oldest first: `page(after)` answers GET /api/hosted-hub/handover?after=<index> ({"status":n,"body":{..}}), whose body
+// is {"moves":[receipt, ...],"more"}, a few receipts at a time. All of them, or an empty array when any page cannot be read (404: there are none).
+Json HostingReceipts(const std::function<Json(int64_t after)>& page);
+
 // What only the host can do: reach the accounts service, and own the stores. All of it is called from Step, on the thread that calls it. While the account of the move is not the one
 // signed in, Accounts and Receipts are never called; the stores are still asked for.
 class HostingMoveHost {
@@ -35,9 +43,11 @@ class HostingMoveHost {
   virtual ~HostingMoveHost() = default;
 
   // The accounts service's POST /api/hosted-hub/move. `request` is {"action":"prepare"|"commit"|"cancel"|"progress", "moveId", ...}: the fields the driver knows (direction, vault,
-  // the pins, the member's proof, choiceVersion, reason). The host adds what only it knows (its session, the placement's sequence) and answers {"status":n,"body":{..}} with the
-  // service's HTTP status and body as they came, or {"status":0} when nothing answered.
+  // the pins, the placement, the member's proof, choiceVersion, reason). The host adds only its session and answers {"status":n,"body":{..}} with the service's HTTP status and body
+  // as they came, or {"status":0} when nothing answered.
   virtual Json Accounts(const Json& request) = 0;
+  // The account's placement, as HostingPlacement() reads it from a fresh lookup. Asked before the first booking of a move and kept with it: a retry repeats it.
+  virtual Json Placement() = 0;
 
   // ---- an upload, this computer's Hub the source ----
   virtual DesktopHub* Hub() = 0;                 // opened and serving
@@ -58,7 +68,7 @@ class HostingMoveHost {
   virtual const crescent_store* EmptyDeviceStore(const std::string& move_id) = 0;
   // Seals the new Hub's key, as the host seals the key of any Hub. True only once it is durable.
   virtual bool KeepHubKey(const std::string& move_id, const Bytes& scalar) = 0;
-  // The vault's receipts the accounts service published, oldest first (a move home after other computers moved the vault). An empty array when it cannot say.
+  // The vault's receipts the accounts service published, as HostingReceipts() reads them (a move home after other computers moved the vault). An empty array when it cannot say.
   virtual Json Receipts() = 0;
   // This computer is in the middle of taking over from another computer (SPEC 8.9): the two kinds of move exclude each other.
   virtual bool HubMoveAttempt() = 0;
@@ -75,6 +85,7 @@ class HostingMove {
     std::function<int64_t()> now;              // milliseconds
     std::function<int64_t()> free_bytes;       // free space on the volume of the browser profile; -1 when unknown
     HostingMoveHost* host = nullptr;
+    size_t booking_limit = 1 << 20;            // the largest request the accounts service takes
   };
 
   static constexpr char kSpace[] = "hosting.move";
@@ -97,8 +108,9 @@ class HostingMove {
   // CODE: "offline" nothing answered; "unconfirmed" an answer that proves nothing; "disk"; "planEnded"; "deviceLimit"; "storageFull"; "account" the move's account is not the one
   // signed in (below); "realm"; "updateRequired" the record is from a newer version; "store" a store of this computer failed; "files" a file is damaged; "membership" membership
   // work of this computer is waiting; "otherMove" another move of this vault is under way; "notMember" this computer cannot prove it is a member, or was removed from the vault (the
-  // move stops by itself); "notTarget" the accounts service no longer wants this
-  // computer to move; "unavailable" the service refused to book it; "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
+  // move stops by itself); "notFounder" the accounts service cannot tell that this account founded the vault this Hub would upload; "notTarget" the accounts service no longer wants this
+  // computer to move; "unavailable" the service refused to book it; "removing" the service is still deleting the copy an earlier move home left there (up to half an hour;
+  // the move then goes on by itself); "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
   // accounts service named another service key than this computer knows; "conflict" the two services disagree (support); "replica" this computer's replica cannot be used.
   //
   // Signed out, or signed in to another account, a move takes no step of its own and nothing is asked of the accounts service. Step still asks the sync service what became of it

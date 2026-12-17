@@ -779,9 +779,14 @@ Json DesktopHub::HostedHistoryOf(const crescent_crypto* crypto_table, const cres
     const Store rows(store);
     const std::optional<Json> relationship = rows.GetJson(DesktopReplica::kSealedSpace, "relationship");
     const Json* hosted = relationship ? relationship->Get("hosted") : nullptr;
+    const Hub hub = Hub::FromStore(&crypto, rows);
+    const Json* of = relationship ? relationship->Get("vault") : nullptr;
     Json r = Success();
     r.Set("hosted", (hosted && hosted->is_bool() && hosted->as_bool()) || rows.GetJson(DesktopReplica::kSealedSpace, DesktopReplica::kHostingKey).has_value() ||
-                        Hub::FromStore(&crypto, rows).HostedHistory());
+                        hub.HostedHistory());
+    r.Set("vault", of && of->is_string() ? of->as_string() : hub.vault_id());
+    r.Set("hubVault", hub.has_vault());
+    r.Set("hosting", hub.hosting().has_value());
     return r;
   } catch (const ProtocolError& e) {
     return Failure(e.code(), e.what());

@@ -650,6 +650,14 @@ void ADeletionNobodyToldTheHostOf() {
   Check(found.size() == 1 && found[0].id == kB && found[0].folder == "Profile 2", "the start finds the Profile in Chromium's list by its folder");
   Check(UnlistedNukedProfiles({"Profile 2"}, known, found).empty(), "one already on the host's list is not found again");
   Check(UnlistedNukedProfiles({"Profile 9"}, known, {}).empty() && UnlistedNukedProfiles({"../Default"}, known, {}).empty() && UnlistedNukedProfiles({}, known, {}).empty(), "a folder the host never read, one that is not a plain name, and an empty list find none");
+  // A joined computer that becomes the Hub with a deletion it has not let go of yet: its own copy went, and no more. The new Hub must not know the folder, by either way of finding one gone.
+  const std::vector<std::pair<std::string, std::string>> links = {{"Default", kA}, {"Profile 2", kB}};
+  const KnownProfiles staged = KnownFromLinks(links, /*gone=*/{"Profile 2"});
+  Check(staged.folders.size() == 1 && staged.folders.at(kA) == "Default" && staged.present == std::set<std::string>({kA}), "the new Hub knows the Profiles that are still here, and no other");
+  Check(UnlistedNukedProfiles({"Profile 2"}, staged.folders, {}).empty(), "so Chromium's list of deleted folders does not make it the Hub's deletion");
+  Check(DeletedByAbsence(RecordProfileIds(h.record), staged.folders, staged.present, {}, [](const std::string& folder) { return folder == "Profile 2"; }).empty(),
+        "nor does its absence, though the record still names it");
+  Check(KnownFromLinks(links, {}).folders == known && KnownFromLinks(links, {}).present == std::set<std::string>({kA, kB}), "every linked Profile that is here is known, and seen present");
   for (const DeletedProfile& p : found) AddDeleted(&h.deleted, p);
   const crescent::sync::ForgetResult forgot = crescent::sync::ForgetDeletedProfile(h.record, kB, h.Snapshot());
   Check(forgot.error.empty() && forgot.changed && forgot.record.find("example.com/pin-b1") == std::string::npos && forgot.record.find("example.com/pin-a1") != std::string::npos, "forgotten: no address of the deleted Profile is left in the record, the other Profile's are");
