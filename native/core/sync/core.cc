@@ -478,7 +478,8 @@ Json DeviceCore::OutboxResult(const std::string& command_id, const Json& receipt
   } else if (error == "EPOCH_STALE") {
     if (IntOf(receipt, "epoch") > KnownEpoch()) action = "pull";
     else { try { Reseal(); action = "reseal"; } catch (const ProtocolError&) { action = "pull"; } }
-  } else if (error == "RATE_LIMITED" || error == "UNAVAILABLE") {
+  } else if (error == "RATE_LIMITED" || error == "UNAVAILABLE" || error == "MOVE_IN_PROGRESS") {
+    // (MOVE_IN_PROGRESS: the Hub takes no write while the vault is moved. The command waits, and goes to whichever place serves after the move.)
     action = "retry";
   }
   try { mutated_ = true; Save(); } catch (...) { Reload(); throw; }
