@@ -23,8 +23,8 @@ protocol AccountTransport: Sendable {
 }
 
 /// The accounts service over `URLSession`, as `docs/device-sign-in.md` asks of native clients: no cookies (an ephemeral session that stores
-/// none and sends none), no `Origin` header, no redirects followed (the token must never follow one elsewhere), no cache, bodies capped at
-/// 64 KiB, and nothing logged.
+/// none and sends none), no `Origin` header, no redirects followed (the token must never follow one elsewhere), no cache, bodies capped
+/// (`AccountRules.responseLimit`: 64 KiB but for a ready enrollment), and nothing logged.
 final class URLSessionAccountTransport: AccountTransport, @unchecked Sendable {
     let origin: URL
     private let session: URLSession
@@ -61,14 +61,15 @@ final class URLSessionAccountTransport: AccountTransport, @unchecked Sendable {
         url.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token = request.token { url.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         for (name, value) in request.headers { url.setValue(value, forHTTPHeaderField: name) }
+        let limit = AccountRules.responseLimit(method: request.method, path: request.path)
         do {
             // The cap is kept while the body arrives, not after it is all in memory: a longer body is cut off at the cap.
             let (bytes, response) = try await session.bytes(for: url)
-            guard let http = response as? HTTPURLResponse, response.expectedContentLength <= Int64(AccountRules.maxResponseBytes) else { bytes.task.cancel(); return .none }
+            guard let http = response as? HTTPURLResponse, response.expectedContentLength <= Int64(limit) else { bytes.task.cancel(); return .none }
             var data = Data()
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > AccountRules.maxResponseBytes { bytes.task.cancel(); return .none }
+                if data.count > limit { bytes.task.cancel(); return .none }
             }
             // A redirect that was refused arrives as the 3xx itself: treat it as no answer.
             if (300..<400).contains(http.statusCode) { return .none }
