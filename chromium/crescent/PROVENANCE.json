@@ -640,6 +640,12 @@
     "hosted_move_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_move_worker.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_worker.h": {
+      "provenance": "crescent"
+    },
     "hosted_watch_socket.h": {
       "provenance": "crescent"
     },

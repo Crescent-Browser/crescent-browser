@@ -1332,6 +1332,14 @@ if (is_mac) {
       "//services/network/public/mojom",
     ]
   }
+  # The half of the move to and from Crescent Cloud that blocks (hosted_move_worker.h): the host of the core's driver.
+  portable_cpp("hosted_move_worker") {
+    kind = "source_set"
+    sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
+    frameworks = [ "CoreFoundation.framework" ]
+    public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
+    deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+  }
 }
 portable_cpp("command_core") {
   kind = "source_set"

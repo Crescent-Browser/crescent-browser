@@ -283,6 +283,22 @@ std::string SyncHubService::InspectExistingStatus() {
   return status;
 }
 
+bool SyncHubService::OpenForMove() {
+  if (!OpenVault(/*existing_only=*/true)) return false;
+  offline_ = true;
+  LendOpened();
+  return true;
+}
+
+void SyncHubService::LendOpened() {
+  state_->loan->Lend(LentHub{.hub = state_->hub.get(),
+                             .crypto = state_->crypto.table(),
+                             .device_store = state_->device_sealed->table(),
+                             .hub_store = state_->hub_file.table(),
+                             .blobs = state_->blobs.get(),
+                             .scalar = state_->scalar});
+}
+
 int SyncHubService::Start() {
   if (!OpenVault(/*existing_only=*/false)) return -1;
   sync::DesktopHub* hub = state_->hub.get();
@@ -328,21 +344,17 @@ int SyncHubService::Start() {
     base::AutoLock lock(link_lock_);  // from here on pairing codes carry the bonjour route
     link_ = base::MakeRefCounted<Link>(host_->task_runner(), hub, state_.get(), port, bonjour_.status());
   }
-  state_->loan->Lend(LentHub{.hub = hub,
-                             .crypto = state_->crypto.table(),
-                             .device_store = state_->device_sealed->table(),
-                             .hub_store = state_->hub_file.table(),
-                             .blobs = state_->blobs.get(),
-                             .scalar = state_->scalar});
+  LendOpened();
   return port;
 }
 
 scoped_refptr<HubLoan> SyncHubService::Loan() const {
-  return host_ && state_ ? state_->loan : nullptr;
+  return state_ && (host_ || offline_) ? state_->loan : nullptr;
 }
 
 void SyncHubService::Stop() {
   serving_port_ = -1;
+  offline_ = false;
   bonjour_.Stop();  // first: the service is off the network before it stops answering
   if (state_) state_->loan->Retire();  // a move that borrowed the Hub gives it back
   scoped_refptr<Link> retiring;

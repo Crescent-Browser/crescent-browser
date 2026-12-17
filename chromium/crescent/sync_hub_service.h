@@ -119,10 +119,13 @@ class SyncHubService {
   // Opens existing vault stores on this sequence, checks their membership and
   // closes them. Used to verify an interrupted setup without binding a socket.
   std::string InspectExistingStatus();
+  // Opens the files of a Hub this computer has stopped being, without a listener, and lends it as a running one is: a move to Crescent Cloud asks it until it is over. Never founds anything.
+  // False and last_error() when the files are not there or cannot be opened. Stop() closes it.
+  bool OpenForMove();
   // Closes the listener and every connection, then the files. Safe to call twice; Start may be called again.
   void Stop();
 
-  // The loan of the Hub that serves now, null when none does. Owner's thread, like Start and Stop.
+  // The loan of the Hub that serves now (or was opened for a move), null when none does. Owner's thread, like Start and Stop.
   scoped_refptr<HubLoan> Loan() const;
 
   bool running() const { return host_ != nullptr; }
@@ -149,6 +152,7 @@ class SyncHubService {
 
   bool Fail(const std::string& code);
   bool OpenVault(bool existing_only);
+  void LendOpened();
   scoped_refptr<Link> GetLink();
   std::string RoutesJson(int port, const SyncBonjour::Status* bonjour) const;
   // The addresses this Hub listens on, "ipv4:port" (what GET /v2/locate signs, SPEC 10.7): the private addresses of this machine's Wi-Fi and Ethernet ports NOW (LocateHosts, within what the listener
@@ -161,6 +165,7 @@ class SyncHubService {
   EventSink events_;
   std::unique_ptr<State> state_;
   std::unique_ptr<SyncHttpHost> host_;
+  bool offline_ = false;  // opened by OpenForMove
   std::atomic<int> serving_port_{-1};  // the port once the listener is up (read by the host thread for ListeningEndpoints)
   SyncBonjour bonjour_;
   base::Lock link_lock_;
