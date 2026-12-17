@@ -67,7 +67,7 @@ class DesktopReplica {
   Json Status() const;
   Json PairStart(const std::string& code, const std::string& name);
   Json PairPoll();
-  // The hosted service's actions. Two are this computer's half of a move home (README, "Move the whole Hub"), which the Hub store cannot do:
+  // The hosted service's actions. Two are this computer's half of a move home (README, "Moving the whole Hub to Crescent Cloud and back"), which the Hub store cannot do:
   // `held` -> {ok, membership, head}: the chain and the journal position this replica holds, for Hub::HostingReceive.
   // `homeIntent {moveId, previous:{index,hash}, files:[{hash,bytes}]}` -> {ok, intent, membership, checkpoint}: pulls to the head, stores a checkpoint there
   // and signs this member's consent to the move from the service to this computer. `previous` is where the vault's receipt chain stands: the receipt it last
@@ -77,16 +77,23 @@ class DesktopReplica {
   //   the member the accounts service booked: the checkpoint first, then the Kit's record. Safe to repeat: the same Kit is shown until `confirmRepairKit`.
   //   `confirmRepairKit` -> {ok}: the person saved the Kit.
   Json Hosted(const std::string& action, const Json& arguments);
-  // For a computer that follows the Hub, after the whole Hub moved (README, "Move the whole Hub"): `receipts` are the vault's, oldest first, and `membership` the chain
-  // under them, both arrays. `realm` names the hosted service, used when the vault went there; `host` and `port` are where the computer that took it was found on the
+  // For a computer that follows the Hub, after the whole Hub moved (README, "Moving the whole Hub to Crescent Cloud and back"): `receipts` are the vault's, oldest first,
+  // and `membership` the chain under them, both arrays; an empty `membership` stands for the chain this computer knows. `realm` names the hosted service, used when the vault went there; `host` and `port` are where the computer that took it was found on the
   // local network, used when it went to one. Only receipts that verify from the pinned key move it, with the relationship, in one transaction
   // (DeviceCore::AcceptHostingMove); the commands waiting stay queued. -> {ok, moved, to?:"cloud"|"computer", hubPublicKey?, index?}. NO_PRIVATE_ROUTE: it went to a
   // computer and no usable address was given; nothing changed. When `moved`, this object is finished: open a new one, configured for the new place.
   Json FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port);
+  // For when that chain is too short (devices were added before the move that this computer never saw): the chain of the place the last receipt names, as its
+  // GET /v2/handover gives it to this member. `send` reaches that place; `hosted` says it is the hosted service, whose paths carry the vault. -> {ok, membership},
+  // which FollowHosting takes only if it extends the known chain and the receipts fit it.
+  Json ChainAt(const Transport& send, bool hosted);
   // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
   // and this device's id; the handle is good only while the call lasts and is not the caller's to release
   // (a DeviceCore given it would release it). NOT_READY unless this is a member of a hosted vault.
   Json WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
+  // The same, also after this computer was removed from the vault, for what only ends a move it began: asking the outcome, acknowledging, dropping or opening the
+  // copy. The service and the Hub check each of those themselves. Nothing new is ever signed with it.
+  Json WithMoveKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
   // The vault's files at the hosted service: {"ok":true,"blobs":[{hash,bytes}..]} (every one, sorted by hash), and one of them, checked against its hash.
   Json HostedFiles();
   Json HostedFile(const std::string& hash, Bytes* sealed);

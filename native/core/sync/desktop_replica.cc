@@ -807,9 +807,32 @@ Json DesktopReplica::FollowHosting(const Json& receipts, const Json& membership,
   }
 }
 
-Json DesktopReplica::WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
-  if (!opened_ || !core_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+Json DesktopReplica::ChainAt(const Transport& send, bool hosted) {
+  if (!opened_ || !core_ || core_->vault().empty() || !send) return Fail("NOT_READY");
   if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  try {
+    HubClient place(crypto_.get(), core_.get(), send, config_.now, hosted ? HostedPrefix() : std::string());
+    const HttpResponse response = send(place.HandoverRequest());
+    if (response.status == 0) return Fail("UNAVAILABLE");
+    // No signature of this answer is looked at: the key pinned here is the old place's. The chain says who signed each of its records, and FollowHosting checks that.
+    const Json body = ParseJson(response.body);
+    const Json* membership = body.Get("membership");
+    if (response.status != 200 || !membership || !membership->is_array()) return Fail(RefusalCode(body));
+    Json result = Ok();
+    result.Set("membership", *membership);
+    return result;
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
+  if (opened_ && core_ && client_ && True(state_, "hosted") && !core_->vault().empty() && !EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  return WithMoveKey(use);
+}
+
+Json DesktopReplica::WithMoveKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
+  if (!opened_ || !core_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
   try {
     return use(KeyPair{core_->key_handle(), core_->public_key()}, core_->device_id());
   } catch (const ProtocolError& error) {

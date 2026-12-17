@@ -657,13 +657,14 @@ Json DeviceCore::AcceptHostingMove(const Json& receipts, const std::vector<Json>
   return FollowHosting(hub_public_, receipts, membership, {});
 }
 
-Json DeviceCore::FollowHosting(const Bytes& pinned, const Json& receipts, const std::vector<Json>& membership,
+Json DeviceCore::FollowHosting(const Bytes& pinned, const Json& receipts, const std::vector<Json>& offered,
                                const std::function<std::vector<CaptureReceipt>(const Json& answer)>& also) {
   try { RequireKey(); } catch (const ProtocolError& e) { return Fail(e.code(), e.what()); }
   if (vault_.empty() || pinned.empty()) return Fail("NOT_READY", "this device has no Hub it follows");
   if (role_ == "revoked") return Fail("DEVICE_REVOKED", "this device was revoked");
   if (role_ != "member") return Fail("NOT_READY", "this device is not a member");
   try {
+    const std::vector<Json> membership = offered.empty() ? records_ : offered;  // none offered: the chain this device knows
     if (membership.size() < records_.size()) return Fail("BAD_MEMBERSHIP", "the chain is shorter than the one this device knows");
     for (size_t i = 0; i < records_.size(); ++i)
       if (RecordHash(crypto_, records_[i]) != RecordHash(crypto_, membership[i])) return Fail("BAD_MEMBERSHIP", "the chain does not extend the one this device knows");

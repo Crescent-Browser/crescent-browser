@@ -69,9 +69,9 @@ class DeviceCore {
   const std::string& hub_move_hash() const { return hub_move_hash_; }
   bool rebase_after_move() const { return rebase_after_move_; }
 
-  // ---- moving the whole Hub (README, "Move the whole Hub") ----
+  // ---- moving the whole Hub (README, "Moving the whole Hub to Crescent Cloud and back") ----
   // A device that follows a Hub, after the vault moved to Crescent Cloud or to a computer: `receipts` are the vault's (an array, oldest first; they may start before the
-  // ones this device saw) and `membership` the chain, which must extend the one this device knows. They are verified from the Hub key this device pinned (hosting_transfer.h:
+  // ones this device saw) and `membership` the chain, which must extend the one this device knows (none: that very chain). They are verified from the Hub key this device pinned (hosting_transfer.h:
   // FollowHostingPin); then, in ONE store transaction, the chain, the pin and the position. The commands waiting stay queued and go to the new Hub.
   // {"ok":true,"moved":false} when there is nothing to change, else {"ok":true,"moved":true,"to":"cloud"|"computer","hubPublicKey":..,"index":n}; an error changes nothing.
   Json AcceptHostingMove(const Json& receipts, const std::vector<Json>& membership);
