@@ -426,3 +426,32 @@ Same harness and mini, *large*, the two builds alternately (before: 279bd92f, si
 In a trace of a loaded Today tab's click after the change, the window layout is 1 ms of a 22 ms click; the rest is Chromium's own (`SetWebContents`, the toolbar). The press mark is not in the harness (its click is a press and a release in one task): it was checked in the code only.
 
 What is left of the folder toggle (the rebuild of the folder's block, 6 to 24 ms with the mini's noise, then a layout of 8 to 12 ms where the folder's rows change the container's height) is what the painted rows are for; the layout part is bounded by the tab views that PR 3 removes.
+
+## 13. PR 3: the spike for item 2, and slice a (build 7e20b301 against 3fe4a50d)
+
+### The spike: which way to take Chromium's tab views out of the vertical sidebar
+
+**What the numbers say first.** After 2b-2a and 2b-2b slice 1 the 600 tab views no longer cost what they did. The same harness on main (3fe4a50d), *main thread busy until* in ms, a window of 19 tabs (no extra tab views: the floor) against *large* (601 tabs):
+
+| | 19 tabs | 601 tabs | §5 after PR 3 |
+|---|---|---|---|
+| Loaded pin click | 17 | 38 (33 on the quieter runs of #29) | ≤ 25 |
+| Loaded Today click | 20 | 32 | ≤ 20 |
+| Unloaded pin click: frame with highlight | 53 | 85 | ≤ 60 |
+| Folder open or shut | 5 | 23 | ≤ 10 |
+| Rename in a far folder | 6 | 28 | |
+| Spaces page rename | 6 | 21 | ≤ 5 |
+
+So taking the tab views out is worth about **10 to 20 ms per interaction** at 600 tabs (the §5 targets of PR 3 are the 19-tab floors), and, not in these numbers, the cost of *making* the views (inserting a tab, 11.8 ms at 450 open in the first measurement), the memory of ~600 `TabView`s (each with its icon, title, alert, close and hover children) and the view count a screen reader walks. Nothing in the interactions is left that is not Chromium's own: in a trace of a loaded pin's click the window layout is 4 ms of 18.
+
+**Option A: not building `TabStripView` for the vertical orientation.** `TabStripView` is the host of the pinned and unpinned scroll views, the line and its "Clear", the collapse state, the dragged-tabs container and `TabDragHandler`; `RootTabCollectionNode` (the `TABSTRIP` node) creates it, and the node tree under it is what `FilterSpaceNode` walks, what `RefreshSpaces`' bookkeeping and the AX tree read. 20 non-test files in `chrome/browser/ui/views` name `TabView`; the common tab code is shared with the horizontal strip ("Tabs on top"), so A needs a second host built beside the shared code and the root node kept or replaced. The vertical region (`vertical_tab_strip_region_view.cc`, 1,470 lines, patched in 0006) would build its own content.
+
+**Option B: built, with no tab node views.** The node tree, `TabStripView`, the containers, the scroll views and the drag handler stay; `TabCollectionNode` creates no `TabView` for a `TAB` node (and no `SplitTabView`/`TabGroupView`) in vertical orientation, and the row layer draws what the containers' children drew. The change is where the views are made (`CreateViewForNode`, `AddNewChild`, `RemoveChild`, `EnsureFocusOrder`) and the places that expect `node->view()` of a tab to exist: of the 376 uses of `view()` in `tabs/common`, the containers' (`PINNED`, `UNPINNED`, `TABSTRIP`) are unchanged and the tab's are the ones to guard.
+
+**Pick: B.** It keeps the node tree, which the Space filter, the drag model and the AX posinset/setsize already use; it keeps `TabStripView` and the animating layouts that 0006 already patches (the vertical strip's layout, the pinned and unpinned containers' layouts, the folder panel inside the pinned container), so the patch grows by the guards and shrinks by the `IsSpaceViewHidden` checks and the hidden-children handling; and it is reversible slice by slice (a tab kind without a view can be switched back to a `TabView` while a feature is still on it). A would have to rebuild the region and the drag host, and keep two code paths for the shared tab code. B depends on the row layer drawing the sidebar's rows first (the folder panel's `FolderPinButton` rows, then Today and Favorites), so the order of the slices is: the row list for pins and folders (2b-2b, still to do), Today and Favorites as row kinds, then the views for tab nodes go.
+
+### Slice a: bulk insertion of tabs
+
+A tab put into the strip invalidates its layouts and each of them calculated its target again, a pass over every tab view there is (§ 11, 12): so putting in N tabs one by one cost N passes, each longer than the last. `AddUnloadedSpaceTabs` (a Space's pins, an import batch, a phone-sync apply) and the import materializer's batches now hold one `TabLayoutBatch` for the loop.
+
+Seeding the *large* profile (601 tabs through `AddUnloadedSpaceTabs`, four Spaces), the harness's `seed_total_ms`, two runs of each build alternately: before 7,037 and 5,184 ms (per Space 536 / 1,557 / 1,862 / 3,041), after 2,110 and 2,894 ms (276 / 462 / 463 / 885). A session restore of the same profile was tried the same way (`RestoreTabsToBrowser`, patch 0004) and **did not change** (main thread busy in the 20 s startup trace 1.8 s before and 2.0 s after): it is not in this slice.

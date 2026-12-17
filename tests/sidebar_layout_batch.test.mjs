@@ -106,3 +106,11 @@ test('a pressed pin row: the mark is taken back only if the row is still there, 
   assert.match(folders, /const auto self = weak_\.GetWeakPtr\(\);\n\s*views::LabelButton::OnMouseReleased\(event\);\n\s*if \(self\) UnmarkPress\(\);/, 'the click can remove the row');
   assert.match(folders, /base::WeakPtrFactory<FolderPinButton> weak_\{this\};/);
 });
+
+test('a bulk insertion of tabs (a Space\'s pins, an import batch) calculates the strip\'s layout target once (PR 3 slice a)', () => {
+  const menu = read('chromium/crescent/space_menu.cc');
+  const add = menu.slice(menu.indexOf('void AddUnloadedSpaceTabs('), menu.indexOf('RefreshSpaces(window, false);', menu.indexOf('void AddUnloadedSpaceTabs(')));
+  assert.match(add, /PauseSpaceRefresh\(true\);[\s\S]*?TabLayoutBatch batch;[\s\S]*?for \(const auto& spec : tabs\)/, 'the batch is open for the whole loop');
+  const materializer = read('chromium/crescent/import_materializer.cc');
+  assert.match(materializer, /PauseSpaceRefresh\(true\);[\s\S]*?TabLayoutBatch layout_batch;[\s\S]*?for \(size_t i = start; i < end; \+\+i\)/);
+});

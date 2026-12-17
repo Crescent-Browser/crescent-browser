@@ -149,6 +149,8 @@ void CreateBatch(Window window, base::FilePath session, std::vector<ImportedPin>
   // and refresh the sidebar once per batch rather than once per pin.
   PauseImportedStoreUpdates(true);
   PauseSpaceRefresh(true);
+  // The tab strip calculates its layouts' target once for the batch, not for each pin put in (TabLayoutBatch).
+  TabLayoutBatch layout_batch;
   // A batch is queued with the pins read when the run began. Between batches the person may have deleted a Space (its pins archived), or
   // deleted it with Move (its pending pins made now and its records moved on), or made some of these pins another way: each pin is checked
   // against the library and the Spaces as they are now, and one that is not wanted any more is not made (it would be made twice, or in a
