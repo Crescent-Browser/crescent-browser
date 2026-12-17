@@ -698,8 +698,17 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
   if (Str(status, "role") != "member" || True(status, "memberInFlight") || True(status, "kitUnconfirmed")) return Fail("NOT_READY");
   const Json made = core_->Snapshot();
   if (!True(made, "ok")) return Fail(Str(made, "error"));
-  const Json answer = client_->Call("PUT", "/v2/snapshot", made.Get("snapshot"));
+  Json checkpoint = *made.Get("snapshot");
+  const Json answer = client_->Call("PUT", "/v2/snapshot", &checkpoint);
   if (Int(answer, "status") != 200) return Fail(RefusalCode(answer));
+  // The service keeps the first checkpoint it took of a head: one of an earlier try whose answer was lost, or another device's. The pause holds the consent to that one.
+  const Json* taken = answer.Get("body");
+  if (taken && taken->Get("stored") && !True(*taken, "stored")) {
+    const Json kept = client_->Call("GET", "/v2/snapshot", nullptr);
+    if (Int(kept, "status") != 200 || !kept.Get("body")) return Fail(RefusalCode(kept));
+    if (Int(*kept.Get("body"), "upTo") != Int(checkpoint, "upTo")) return Fail("NOT_READY");
+    checkpoint = *kept.Get("body");
+  }
   HostingIntentFields fields;
   fields.source = DecodeBase64(Str(state_, "hubKey"), 65, 65);
   fields.destination = core_->public_key();
@@ -709,7 +718,7 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
   fields.previous = {index, hash};
   Json result = HostedHeld();
   fields.membership = *result.Get("membership");
-  fields.checkpoint = *made.Get("snapshot");
+  fields.checkpoint = std::move(checkpoint);
   fields.files = *files;
   result.Set("intent", AuthorizeHostingTransfer(*crypto_, fields));
   result.Set("checkpoint", std::move(fields.checkpoint));
@@ -722,7 +731,8 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
 Json DesktopReplica::HostedRepairKit() {
   if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
   auto has_kit = [this] {
-    for (const Json& member : ActiveMembers(core_->chain_records()).items())
+    const Json members = ActiveMembers(core_->chain_records());
+    for (const Json& member : members.items())
       if (Str(member, "role") == "recovery") return true;
     return false;
   };
