@@ -16,7 +16,9 @@ When one Mac moves the library to Crescent Cloud or home to another computer, ev
 
 **Checked:** `hosted_follow_smoke` (every stop before and after every write, both directions, and again during the repair), `hub_move_hosted_smoke`, `tests/hosted_follow.test.mjs`, the sync core's tests (its move test also runs `hosted_follow_core.cc` against the real core and the played services, with stand-ins in `native/core/sync/test/follow`), `tools/check-policy-smokes.sh`, `npm test`, `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
 
-**Not checked:** the app has **not been built, linked or run** with this, and GN has not generated the new target. No real accounts service, link relay, Bonjour lookup or pair of Macs was involved, and the two new places for the sentence have not been seen.
+**Checked in a running build (2026-12-18, two copies of the app and a test account on the development services):** a Mac that was off for four moves followed them all at its next launch and had what was pinned meanwhile; a Mac whose library went home to a computer that was then shut said so in Settings and the sidebar, kept a pin made while it waited, followed by itself after the computer was back, and sent the pin once.
+
+**Not checked:** a computer found through the link relay or a VPN address instead of Bonjour, and an account with several Profiles.
 
 ## Moving the library to Crescent Cloud and back: the screens (2026-12-17, branch `desktop/hosted-move-screens`)
 
