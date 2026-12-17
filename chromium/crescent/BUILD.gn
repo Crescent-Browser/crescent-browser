@@ -907,7 +907,7 @@ portable_cpp("sync_core") {
     "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
     "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
     "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
-    "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
+    "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   if (is_mac) {
@@ -1461,6 +1461,13 @@ portable_cpp("sync_hosting_move_smoke") {
   sources = [ "native/core/sync/test/hosting_move_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# The hosted vault's sweep, reported (native/core/sync/sweep_report.h): hosted replicas and a phone against a played Crescent Cloud.
+portable_cpp("sync_sweep_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/sweep_report_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1582,6 +1589,7 @@ group("sync_core_smokes") {
     ":sync_hub_move_smoke",
     ":sync_hosting_smoke",
     ":sync_hosting_move_smoke",
+    ":sync_sweep_smoke",
     ":hub_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
