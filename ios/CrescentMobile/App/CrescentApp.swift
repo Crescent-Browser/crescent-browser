@@ -95,7 +95,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         shield?.didEnterBackground()
         // Looks for the computer only while the app is open (another window may still be in front).
-        if UIApplication.shared.applicationState != .active { AppEnvironment.shared.accountLink.stop(); AppEnvironment.shared.sync.stopWatchingForHub() }
+        if UIApplication.shared.applicationState != .active { AppEnvironment.shared.accountLink.stop(); AppEnvironment.shared.sync.stopWatchingForHub(); AppEnvironment.shared.sync.stopWatchingForChanges() }
         AppEnvironment.shared.persistNow()
         BackgroundSync.schedule()
     }

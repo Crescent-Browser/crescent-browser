@@ -172,6 +172,7 @@ crescent_status crescent_pairing_make_request(crescent_core* core, const char* q
   CORE_CALL(core, out, core->impl->PairingMakeRequest(Str(qr_text), Str(device_name), Str(platform)));
 }
 crescent_status crescent_pairing_accept(crescent_core* core, const char* response_json, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingAccept(Parse(response_json))); }
+crescent_status crescent_core_accept_hosted_membership(crescent_core* core, const char* enrollment_json, crescent_buffer* out) { CORE_CALL(core, out, core->impl->AcceptHostedMembership(Parse(enrollment_json))); }
 crescent_status crescent_core_restore_with_kit(crescent_core* core, const char* kit, const char* backup_json, crescent_buffer* out) {
   CORE_CALL(core, out, core->impl->RestoreWithKit(Str(kit), Parse(backup_json)));
 }

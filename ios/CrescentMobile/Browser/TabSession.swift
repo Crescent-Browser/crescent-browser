@@ -161,12 +161,12 @@ final class TabSession: NSObject {
     }
 
     /// The copy cannot be shown: the tab says why instead (over the page area; and in the web view itself, so a pane of a split is never blank either).
-    func failSnapshot(_ problem: SnapshotProblem) {
+    func failSnapshot(_ problem: SnapshotProblem, onCloud: Bool = false) {
         guard isSnapshot else { return }
         let changed = snapshotState != .problem(problem)
         snapshotState = .problem(problem)
         hasContent = true
-        if changed { webView.loadHTMLString(SnapshotViewer.noticeHTML(for: problem), baseURL: nil) }       // text the app wrote, with nothing to load
+        if changed { webView.loadHTMLString(SnapshotViewer.noticeHTML(for: problem, onCloud: onCloud), baseURL: nil) }       // text the app wrote, with nothing to load
         onEvent?(.state)
     }
 
