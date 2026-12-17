@@ -1,0 +1,68 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Source guards for what makes the sidebar's rebuilds cheap at 600 tabs (docs/sidebar-rows-design.md, step 2b-2a). Each is a change that is easy to undo by accident and
+// that a feature check would not notice: the numbers are in the PR; these keep the wiring.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {dirname, resolve} from 'node:path';
+import test from 'node:test';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const read = name => readFileSync(resolve(root, name), 'utf8').replace(/\r\n/g, '\n');
+const patch = read('chromium/patches/0006-sidebar-and-window-views.patch');
+const folders = read('chromium/crescent/folder_views.cc');
+const commands = read('chromium/crescent/workspace_commands.h');
+
+// The patch's added lines of one file, without the leading plus.
+function added(file) {
+  const start = patch.indexOf(`diff --git a/${file} `);
+  assert.ok(start >= 0, `${file} is patched`);
+  const next = patch.indexOf('\ndiff --git ', start + 1);
+  return patch.slice(start, next < 0 ? undefined : next).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1)).join('\n');
+}
+
+test('the tab strip\'s animating layout recalculates its target once for a burst, not for every invalidation', () => {
+  const manager = added('chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc');
+  const header = added('chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h');
+  assert.match(header, /class ScopedRecalculationBatch \{/);
+  // OnLayoutChanged remembers the manager while a batch is open instead of recalculating (the pass walks every tab view).
+  assert.match(manager, /if \(RecalculationBatchDepth\(\) > 0\) \{[\s\S]*?PendingRecalculations\(\)\.push_back\(this\);[\s\S]*?return;/);
+  // The last batch to close does the pass, for each manager that was invalidated, once.
+  // One at a time, off the list first: a manager that another's pass destroys is not used after it.
+  assert.match(manager, /~ScopedRecalculationBatch\(\) \{[\s\S]*?--RecalculationBatchDepth\(\) > 0[\s\S]*?while \(!PendingRecalculations\(\)\.empty\(\)\) \{[\s\S]*?erase\(PendingRecalculations\(\)\.begin\(\)\);\n\s*manager->PropagateRecalculateTarget\(\)/);
+  assert.doesNotMatch(manager, /pending\.swap/);
+  // A layout pass inside a batch recalculates what waits first (it would apply a stale target and clear the view's need of layout).
+  assert.match(manager, /a layout pass that runs inside a batch[\s\S]*?RecalculationBatchDepth\(\) > 0[\s\S]*?std::erase\(PendingRecalculations\(\), top\) > 0[\s\S]*?top->PropagateRecalculateTarget\(\)/);
+  // A manager that goes while it waits is forgotten.
+  assert.match(manager, /std::erase\(PendingRecalculations\(\), this\);/);
+});
+
+test('the folder panel and the Space switch\'s pass over the tab views hold the batch', () => {
+  assert.match(commands, /class TabLayoutBatch \{/);
+  assert.match(folders, /struct TabLayoutBatch::Impl \{\n\s*TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch batch;/);
+  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {\n  TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");'), folders.indexOf('  void BuildIncoming() {'));
+  assert.match(rebuild, /TabLayoutBatch batch;/, 'Rebuild is one batch');
+  // The batch closes first: its calculation reads the row gap, which is this window's only while the metrics are its own.
+  assert.ok(rebuild.indexOf('ScopedSidebarMetrics own_metrics(applied_metrics_);') < rebuild.indexOf('TabLayoutBatch batch;'), 'the batch is declared after the metrics');
+  assert.match(folders, /void RefreshRows\(\) \{\n\s*TabLayoutBatch batch;/, 'a row-state refresh is one batch');
+  assert.match(patch, /TRACE_EVENT0\("views", "Crescent\.FilterSpaceNode"\); TabLayoutBatch batch; FilterSpaceNode\(/, 'the Space switch\'s pass over the tab views is one batch');
+});
+
+test('a Space\'s other tab views cost the layouts nothing: they are not sized, and hiding one does not invalidate twice', () => {
+  const layout = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc');
+  const hidden = layout.indexOf('const bool should_show_child = !crescent::IsSpaceViewHidden(child)');
+  const sized = layout.indexOf('child->GetPreferredSize(views::SizeBounds(pass_width, {}))');
+  assert.ok(hidden > 0 && sized > hidden, 'a row of another Space is skipped before it is asked its size');
+  const filter = added('chrome/browser/ui/views/frame/browser_view.cc');
+  assert.match(filter, /view->SetVisible\(!hidden && !parent_collapsed\);\n\s*if \(!hidden\) view->InvalidateLayout\(\);/, 'hiding already invalidated the parents; only showing invalidates the view');
+});
+
+test('a folder is built apart from the window and put in whole, in its place, after the old Space\'s folders are gone', () => {
+  const append = folders.slice(folders.indexOf('  views::View* AppendFolder('), folders.indexOf('  void AppendList('));
+  assert.match(append, /auto owned_group = std::make_unique<SidebarFolderGroup>/);
+  assert.match(append, /return parent->AddChildView\(std::move\(owned_group\)\)/);
+  assert.doesNotMatch(append, /parent->AddChildView\(std::make_unique<SidebarFolderGroup>/, 'the group is not added to the window before it is whole');
+  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {\n  TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");'), folders.indexOf('  void BuildIncoming() {'));
+  assert.ok(rebuild.indexOf('changed |= RemoveBlocks(live);') < rebuild.indexOf('AddChildViewAt(std::move(fresh)'), 'folders that left go first');
+  assert.match(rebuild, /AddChildViewAt\(std::move\(fresh\), std::min\(\*parent\(\)->GetIndexOf\(this\) \+ block_order_\.size\(\), parent\(\)->children\(\)\.size\(\)\)\)/, 'a new folder is put in where it belongs, not at the front');
+});

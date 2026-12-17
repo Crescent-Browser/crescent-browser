@@ -1187,7 +1187,7 @@ index eaab09bd42..5d578d9437 100644
 +  if (auto* view = node->view(); view && view->GetProperty(kSpaceHidden) != hidden) {
 +    view->SetProperty(kSpaceHidden, hidden);
 +    view->SetVisible(!hidden && !parent_collapsed);
-+    view->InvalidateLayout();
++    if (!hidden) view->InvalidateLayout();  // (hiding already invalidated the parents)
 +    pass.changed = true;
 +  } else if (view && hidden && view->GetVisible()) {
 +    view->SetVisible(false);
@@ -1470,7 +1470,7 @@ index eaab09bd42..5d578d9437 100644
 +      pass.active = ActiveSpace(browser);
 +    }
 +    const auto folder_ids = PresentedFolderIDs(browser);
-+    { TRACE_EVENT0("views", "Crescent.FilterSpaceNode"); FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser), pass); }
++    { TRACE_EVENT0("views", "Crescent.FilterSpaceNode"); TabLayoutBatch batch; FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser), pass); }
 +  } else if (LastTabWindowFor(browser) == LastTabWindow::kNormal) {
 +    // With tabs on top there is no sidebar tree to collect the last-tab blank.
 +    for (auto* tab : *model) {
@@ -5616,7 +5616,7 @@ index b026f1a766..ce6064d00c 100644
      // Allocate extra space to the tabs.
      available_width -=
          (children_on_row * child_width) +
-@@ -107,44 +157,162 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -107,44 +157,163 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -5735,9 +5735,6 @@ index b026f1a766..ce6064d00c 100644
 +        }
 +        continue;
 +      }
-+      gfx::Rect bounds =
-+          gfx::Rect(child->GetPreferredSize(views::SizeBounds(pass_width, {})));
-+      bounds.set_width(pass_width);
  
 -    bounds.set_y(drag_data ? drag_data->offset.y() : y);
 -    bounds.set_x(drag_data ? drag_data->offset.x() : x);
@@ -5750,6 +5747,10 @@ index b026f1a766..ce6064d00c 100644
 +      }
 +      any_favorite |= favorites_pass;
 +      if (!favorites_pass) ++visible_pinned_rows;
++      // (a row of another Space is not asked its size: 450 of 600 tab views are those, at each layout)
++      gfx::Rect bounds =
++          gfx::Rect(child->GetPreferredSize(views::SizeBounds(pass_width, {})));
++      bounds.set_width(pass_width);
  
 -    if (row_index != 0) {
 -      bounds.set_x(bounds.x() + PinnedTabContainerView::kTabPadding);
@@ -5808,7 +5809,7 @@ index b026f1a766..ce6064d00c 100644
    }
  
    // Make sure we snap to bounded width if defined. This is necessary as the
-@@ -152,7 +320,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -152,7 +321,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // off-by-one width calculations when the number of children on a row changes.
    // Changes in host width can be interpreted as a resize and animations may
    // otherwise snap to target.
@@ -7034,6 +7035,113 @@ index 6d3d6c6ded..bb0bbf12df 100644
    const raw_ref<RootTabCollectionNode> root_node_;
    const raw_ref<TabStripRegionView> tab_strip_region_view_;
    const base::RepeatingCallback<gfx::Rect()> get_draggable_bounds_callback_;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
+index c7d985b..46cd55d 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
+@@ -11,6 +11,7 @@
+ #include "base/check_deref.h"
+ #include "base/containers/flat_map.h"
+ #include "base/containers/flat_set.h"
++#include "base/no_destructor.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
+ #include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+ #include "ui/base/class_property.h"
+@@ -129,8 +130,37 @@ void SortChildLayoutsByMidpointX(
+       });
+ }
+ 
++// Crescent: see ScopedRecalculationBatch.
++int& RecalculationBatchDepth() {
++  static int depth = 0;
++  return depth;
++}
++
++std::vector<TabCollectionAnimatingLayoutManager*>& PendingRecalculations() {
++  static base::NoDestructor<std::vector<TabCollectionAnimatingLayoutManager*>> pending;
++  return *pending;
++}
++
+ }  // namespace
+ 
++TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch::
++    ScopedRecalculationBatch() {
++  ++RecalculationBatchDepth();
++}
++
++TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch::
++    ~ScopedRecalculationBatch() {
++  if (--RecalculationBatchDepth() > 0) {
++    return;
++  }
++  // One at a time, off the list first: a pass can invalidate again, and can end an animation whose delegate destroys another manager that waits.
++  while (!PendingRecalculations().empty()) {
++    auto* manager = PendingRecalculations().front();
++    PendingRecalculations().erase(PendingRecalculations().begin());
++    manager->PropagateRecalculateTarget();
++  }
++}
++
+ bool TabCollectionAnimatingLayoutManager::Delegate::IsDragging() const {
+   return false;
+ }
+@@ -317,6 +347,7 @@ TabCollectionAnimatingLayoutManager::TabCollectionAnimatingLayoutManager(
+ }
+ 
+ TabCollectionAnimatingLayoutManager::~TabCollectionAnimatingLayoutManager() {
++  std::erase(PendingRecalculations(), this);
+   animation_coordinator_->UnregisterManager(this);
+ }
+ 
+@@ -433,6 +464,12 @@ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
+     // `PropagateRecalculateTarget()` pass once ancestor caches are cleared.
+     return;
+   }
++  if (RecalculationBatchDepth() > 0) {
++    if (!std::ranges::contains(PendingRecalculations(), this)) {
++      PendingRecalculations().push_back(this);
++    }
++    return;
++  }
+   // If a new layout target was computed ensure we recalculate and update the
+   // current layout to ensure layout metadata is available for preferred size
+   // calculations. Running this once to compute metadata is more efficient than
+@@ -484,6 +521,13 @@ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
+ }
+ 
+ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
++  // Crescent: a layout pass that runs inside a batch must not apply a target that is waiting to be recalculated.
++  if (RecalculationBatchDepth() > 0) {
++    auto* top = GetTopLevelAnimatingLayoutManager(this);
++    if (std::erase(PendingRecalculations(), top) > 0) {
++      top->PropagateRecalculateTarget();
++    }
++  }
+   // Recalculate the target layout if the available size bounds changed (e.g.
+   // when the host or parent container is resized without invalidating layout).
+   if (GetAvailableHostSize() != last_target_size_bounds_) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
+index d10f067..f1bbccd 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
++++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
+@@ -155,6 +155,17 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
+   void AnimateAndReparentView(std::unique_ptr<views::View> view_to_reparent,
+                               const gfx::Rect& previous_bounds_in_screen);
+ 
++  // Crescent: while one of these is alive, an invalidation that reaches a top-level manager does not recalculate its target layout (a pass over every
++  // child, 0.7-1.4 ms at 600 tabs, for each view added, shown or changed); the managers that were invalidated recalculate once when the last one goes.
++  // For a burst of changes to the views of the sidebar (a folder's rows, a Space switch's tab views).
++  class ScopedRecalculationBatch {
++   public:
++    ScopedRecalculationBatch();
++    ScopedRecalculationBatch(const ScopedRecalculationBatch&) = delete;
++    ScopedRecalculationBatch& operator=(const ScopedRecalculationBatch&) = delete;
++    ~ScopedRecalculationBatch();
++  };
++
+   const views::ProposedLayout& target_layout() const { return target_layout_; }
+ 
+   // Returns the target preferred size that `host_view()` will occupy once
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc
 index acf5639d0b..9ad9584628 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc

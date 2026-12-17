@@ -64,6 +64,8 @@ struct SnapshotNoticeView: View {
     let state: SnapshotState
     /// When this phone last heard its computer, for "Last connected to your computer …".
     var lastReached: Date? = nil
+    /// The library is on Crescent Cloud: the words name it, not a computer.
+    var onCloud = false
     var now: Date = Date()
     let onAction: (SnapshotAction) -> Void
     let onOpenLive: () -> Void
@@ -85,17 +87,17 @@ struct SnapshotNoticeView: View {
         return "\(got) of \(formatter.string(fromByteCount: total))"
     }
 
-    static func lastConnectedText(_ date: Date, now: Date) -> String {
+    static func lastConnectedText(_ date: Date, now: Date, onCloud: Bool = false) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return "Last connected to your computer \(formatter.localizedString(for: date, relativeTo: now))"
+        return "Last connected to \(onCloud ? "Crescent Cloud" : "your computer") \(formatter.localizedString(for: date, relativeTo: now))"
     }
 
     private var symbol: String { problem?.symbol ?? "arrow.down.circle" }
     private var title: String {
         switch state {
-        case .loading: "Loading from your computer…"
-        case .problem(let problem): problem.title
+        case .loading: onCloud ? "Loading from Crescent Cloud…" : "Loading from your computer…"
+        case .problem(let problem): problem.title(onCloud: onCloud)
         case .shown: ""
         }
     }
@@ -115,7 +117,7 @@ struct SnapshotNoticeView: View {
                 .accessibilityIdentifier("snapshotNoticeTitle")
             detail
             if let lastReached, problem.map({ $0.retriesItself || $0 == .failed || $0 == .fileGone }) ?? false {
-                Text(Self.lastConnectedText(lastReached, now: now))
+                Text(Self.lastConnectedText(lastReached, now: now, onCloud: onCloud))
                     .font(.footnote)
                     .foregroundStyle(Prism.ink2)
                     .multilineTextAlignment(.center)
@@ -124,7 +126,7 @@ struct SnapshotNoticeView: View {
             VStack(spacing: 10) {
                 if case .loading = state { button(SnapshotAction.cancel.label, id: "snapshotNoticeAction", primary: false) { onAction(.cancel) } }
                 if let action = problem?.action {
-                    button(action.label, id: "snapshotNoticeAction", primary: true) { onAction(action) }
+                    button(action.label(onCloud: onCloud), id: "snapshotNoticeAction", primary: true) { onAction(action) }
                     button("Open Live Page", id: "snapshotNoticeOpenLive", primary: false, action: onOpenLive)
                 } else {
                     button("Open Live Page", id: "snapshotNoticeOpenLive", primary: true, action: onOpenLive)
@@ -155,7 +157,7 @@ struct SnapshotNoticeView: View {
                     .accessibilityIdentifier("snapshotNoticeProgressText")
             }
         case .problem(let problem):
-            Text(problem.detail)
+            Text(problem.detail(onCloud: onCloud))
                 .font(.subheadline)
                 .foregroundStyle(Prism.ink2)
                 .multilineTextAlignment(.center)

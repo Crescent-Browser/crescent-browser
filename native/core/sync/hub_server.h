@@ -81,6 +81,16 @@ class HubServer {
   // MoveFreeze: the Hub is frozen already (a device called /v2/hub/move/freeze): brings this desktop level with its journal, stores its checkpoint at the head and signs
   // the record that hands the Hub to the device of the move. The state stays "frozen" until MoveOffered. {"ok":true,"record":{...}}.
   Json MoveFreeze(int64_t now_ms);
+  // Moving the whole Hub to Crescent Cloud, this computer the source. `destination` is the transport key of Crescent Cloud's hosting generation; the
+  // network calls between these steps are the host's. All of them are safe to repeat.
+  // Before the preflight: brings this desktop level, stores its checkpoint at the head and makes this computer's intent for the move
+  // -> {"ok":true,"intent","membership","checkpoint","files"}. Refused, with nothing to send, while another move has the Hub.
+  Json HostingUploadIntent(const std::string& move_id, const Bytes& destination, int64_t now_ms);
+  // After the preflight answered ready: fences every write and signs the offer -> {"ok":true,"offer"}. NOT_READY or BAD_HOSTING_TRANSFER when the journal has
+  // moved on since the intent: make the intent again.
+  Json HostingFreeze(const Json& intent, const Bytes& destination, int64_t now_ms);
+  Json HostingComplete(const Json& receipt, const Bytes& destination);  // the vault is Crescent Cloud's: this Hub stays fenced
+  Json HostingAbort(const Json& refusal, const Bytes& destination);     // the signed refusal: the Hub serves again
 
  private:
   struct Route;
@@ -93,6 +103,8 @@ class HubServer {
                           const std::string& request_signature, int64_t now_ms);
   Json MoveCannotFollow(const std::string& caller) const;
   void MoveEnded();
+  bool DropPreparedMove();  // false: the store could not keep it
+  Json NotWholeForUpload();  // null, or the refusal
   HttpResponse HandleLocate(const std::string& nonce, const std::string& peer, int64_t now);
   HttpResponse Respond(int status, const Json& body, const std::string& request_signature, bool sign) const;
   HttpResponse Error(const std::string& code, const std::string& message, const std::string& request_signature, bool sign, const Json* extra = nullptr) const;
