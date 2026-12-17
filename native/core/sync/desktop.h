@@ -158,8 +158,10 @@ class DesktopHub {
   // Returns {"ok":true,"scalar":"<base64>","device","head"}; errors: NOT_READY, NOT_LEVEL, BAD_SNAPSHOT, STORES_NOT_EMPTY. Like a Hub made by a move, the new one
   // is `keepFiles`. A failure leaves `device_store` for the host to throw away; `hub_store` is never written.
   static Json StageFromHosted(const crescent_crypto* crypto, const crescent_store* replica_store, const crescent_store* device_store, const crescent_store* hub_store);
-  // Whether a store (a Hub's, or a replica's unsealed through its wrapper) shows that its vault has been on Crescent Cloud -> {"ok":true,"hosted":bool}. A computer
-  // about to take over from another one asks this of each store it has of the vault, before it copies, before it accepts and when it resumes (SPEC 8.9).
+  // Whether a store (a Hub's, or a replica's unsealed through its wrapper) shows that its vault has been on Crescent Cloud -> {"ok":true,"hosted":bool,"vault":id or "",
+  // "hubVault":bool,"hosting":bool}. "vault" is the vault the store is of; "hubVault": a Hub store that holds one; "hosting": a Hub store that holds the state of a move to or
+  // from Crescent Cloud. A computer about to take over from another one asks this of each store it has of the vault, before it copies, before it accepts and when it resumes
+  // (SPEC 8.9). A Hub store with no vault but with hosting state or history cannot found a new Hub (Open: STORES_INCONSISTENT): its host sets it aside.
   static Json HostedHistoryOf(const crescent_crypto* crypto, const crescent_store* store);
 
   // For tests and tools that look inside.
