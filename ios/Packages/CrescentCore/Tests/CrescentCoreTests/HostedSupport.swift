@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import CrescentCore
 
-// Stand-ins for Crescent Cloud, used by the tests of this package and by the app's (ios/project.yml lists this file and TestSupport.swift).
+// Stand-ins for Crescent Cloud, used by the tests of this package and by the app's (ios/project.yml lists this file for the app's).
 
 /// A phone with a key and no vault, the vault it was approved for (made by a computer's core), and the service that holds it.
 final class HostedClock: @unchecked Sendable {
