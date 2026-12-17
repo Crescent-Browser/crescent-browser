@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/values.h"
@@ -381,6 +382,10 @@ KnownProfiles ParseKnownProfiles(std::string_view text);
 std::string SerializeKnownProfiles(const KnownProfiles& known);
 // Adds to `present` the ids of `folders` whose folder `is_present_now` says is a Profile of the browser's that exists; true when it changed.
 bool NoteProfilesPresent(std::set<std::string>* present, const std::map<std::string, std::string>& folders, const std::function<bool(const std::string& folder)>& is_present_now);
+// What a Hub made from a joined computer reads at first: the Profiles the pairing links ({folder, id}), each taken as seen present. Not the folders in `gone`, which are no Profile of this browser
+// any more (deleted here, the link not let go of yet): deleting a Profile on a joined computer removes only its own copy, and a Hub that knew the folder would read its absence as the person
+// deleting the Profile for every device.
+KnownProfiles KnownFromLinks(const std::vector<std::pair<std::string, std::string>>& links, const std::set<std::string>& gone);
 
 // ---- The send before the delete (step 0 of the core's note) ----
 

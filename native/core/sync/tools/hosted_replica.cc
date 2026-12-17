@@ -2,7 +2,7 @@
 // Computers driven over stdin and stdout, for the interop tests against the real sync Worker (packages/cloud/worker/native-interop.test.mjs): hosted desktop replicas, a
 // computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON value per line. A command is {"client","do",...}. While one runs,
 // each request a computer makes to the service is written as {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts
-// service can do is written as {"accounts":{..}}, answered {status,body}, and {"receipts":true}, answered {"receipts":[..]}. The command ends with {"result":...}. State
+// service can do is written as {"accounts":{..}}, {"lookup":true} and {"handover":after} (a page of receipts), each answered {status,body}. The command ends with {"result":...}. State
 // lives in memory; the files a test makes are text. {"do":"advance","ms":n} moves the one clock of all of them on (the test moves the service's by as much). A client may be
 // a phone instead (the "phone..." commands): a plain core, which sends what a joined Mac may not, such as a saved page set or taken off.
 #include <cctype>
@@ -80,6 +80,7 @@ struct Client {
   MemoryBlobStore files, home_files;
   MemoryBlobStore held;  // the sealed files a hosted replica keeps (DesktopReplica::Config::files)
   Bytes scalar, kept;
+  Json prompt;  // the pairing request the Hub shows
   bool fresh = false;
   std::unique_ptr<DesktopHub> hub;
   std::unique_ptr<DesktopReplica> replica;
@@ -98,6 +99,11 @@ struct Host : HostingMoveHost {
     Json answer;
     if (Read(&answer)) return answer;
     return One("status", Json(0));
+  }
+  Json Placement() override {
+    Write(One("lookup", Json(true)));
+    Json answer;
+    return HostingPlacement(Read(&answer) ? answer : One("status", Json(0)));
   }
   DesktopHub* Hub() override { return c->hub.get(); }
   HostingHubStores HubStores() override { return {c->device.table(), c->journal.table(), &c->files}; }
@@ -124,10 +130,11 @@ struct Host : HostingMoveHost {
     return true;
   }
   Json Receipts() override {
-    Write(One("receipts", Json(true)));
-    Json answer;
-    const Json* list = Read(&answer) ? answer.Get("receipts") : nullptr;
-    return list ? *list : Json::MakeArray();
+    return HostingReceipts([](int64_t after) {
+      Write(One("handover", Json(after)));
+      Json answer;
+      return Read(&answer) ? answer : One("status", Json(0));
+    });
   }
   bool HubMoveAttempt() override { return false; }
 };
@@ -181,6 +188,7 @@ int main() {
       config.hub_store = journal;
       config.blobs = blobs;
       config.now = Now;
+      config.events = DesktopHub::TextEvents([c](const std::string& kind, const std::string& json) { if (kind == "pairing") c->prompt = ParseJson(json); }, nullptr);
       c->hub = std::make_unique<DesktopHub>(std::move(config));
       return c->hub->Open(scalar);
     };
@@ -221,6 +229,22 @@ int main() {
         open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
       }
       result = c->hub->Call(Field(command, "action"), *command.Get("args"));
+    } else if (action == "prompt") {
+      result.Set("ok", true);
+      result.Set("prompt", c->prompt);
+    } else if (action == "takeOver") {
+      // This computer, joined to `peer`'s Hub, becomes the Hub: the stores it staged open as one, with the peer's files.
+      const std::string peer = Field(command, "peer");
+      const Json moves = *command.Get("moves"), bootstrap = *command.Get("bootstrap");
+      const Json staged = DesktopHub::StageFromReplica(provider.table(), c->disk.table(), c->device.table(), c->journal.table(), bootstrap, moves.items(), Now());
+      if (const Json* ok = staged.Get("ok"); !ok || !ok->is_bool() || !ok->as_bool()) {
+        result = staged;
+      } else {
+        for (const auto& [hash, bytes] : clients[peer]->files.List()) c->files.Put(hash, *clients[peer]->files.Get(hash));
+        c->replica.reset();
+        c->scalar = DecodeBase64(Field(staged, "scalar"), 32, 32);
+        result = open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
+      }
     } else if (action == "hubFile") {
       result.Set("ok", true);
       result.Set("hash", put(&c->files, Field(command, "text")));
@@ -312,6 +336,15 @@ int main() {
         result = open();
       } else if (action == "join") {
         result = join(Field(command, "peer"));
+      } else if (action == "pairStart") {
+        result = replica.PairStart(Field(command, "code"), "Second Mac");
+      } else if (action == "pairPoll") {
+        result = replica.PairPoll();
+      } else if (action == "hubCall") {
+        // A request of this joined computer to its Hub, as it signs it.
+        const Json* body = command.Get("body");
+        result = replica.HubCall(Field(command, "method"), Field(command, "path"), body ? CanonicalJson(*body) : std::string());
+        result.Set("ok", true);
       } else if (action == "putFile") {
         // A saved page's file, as the publisher would send it.
         const std::string text = Field(command, "text"), hash = put(nullptr, text);

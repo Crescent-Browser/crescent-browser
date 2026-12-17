@@ -1664,6 +1664,11 @@ void StagingBothWays() {
   auto history = [&](MemoryStore* store) { return True(Must(DesktopHub::HostedHistoryOf(r.provider.table(), store->table()), "history"), "hosted"); };
   MemoryStore nothing;
   Check(history(replica.get()) && history(r.a.journal.get()) && !history(&nothing) && !history(&unmoved), "both stores show the history");
+  auto about = [&](MemoryStore* store) { return Must(DesktopHub::HostedHistoryOf(r.provider.table(), store->table()), "about the store"); };
+  Check(S(about(r.a.journal.get()), "vault") == S(about(replica.get()), "vault") && !S(about(replica.get()), "vault").empty(), "both stores name the same vault");
+  Check(True(about(r.a.journal.get()), "hubVault") && True(about(r.a.journal.get()), "hosting") && !True(about(replica.get()), "hubVault") && !True(about(replica.get()), "hosting"),
+        "only a Hub store holds a vault as a Hub, with the state of its move");
+  Check(S(about(&nothing), "vault").empty() && !True(about(&nothing), "hubVault") && !True(about(&nothing), "hosting"), "an empty store holds nothing");
 
   auto config = [&](MemoryStore* store) {
     return DesktopReplica::Config{.crypto = r.provider.table(), .store = store->table(), .transport = {}, .now = Now, .allow_loopback = false,

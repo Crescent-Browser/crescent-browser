@@ -57,6 +57,12 @@ inline constexpr char kHubVpnDeclinedPref[] = "crescent.hub_vpn_declined";
 // Ids, names, routes and public records only: never a key, a scalar or a token. Empty when none. While it is not empty the account code stands aside: no answer of the account service is judged
 // by the rules that host, join or forget a Hub (cloud_account.cc), because they would act on a computer that is half way between the two.
 inline constexpr char kHubMovePref[] = "crescent.hub_move";
+// Local State: the move of the Hub to or from Crescent Cloud that is kept on this computer (crescent/hosted_move.h), as {"direction":"upload"|"home","account","stamp","moveId","relationship",
+// "role", "state", ...}. Written before the move starts and removed once nothing of it is left to do here. While it is not empty the other ways this computer changes what it is stand aside.
+// Ids and states only: never a key, a token or a Recovery Kit.
+inline constexpr char kHostedMovePref[] = "crescent.hosted_move";
+// Local State: the Hub this computer was before it moved its library to Crescent Cloud, {"folder","account"}: a move back home starts from it. The folder is never deleted.
+inline constexpr char kHostedKeptHubPref[] = "crescent.hosted_kept_hub";
 // Local State: the account (the service's id, never the email) whose Hub Mac removed this Mac and signed it out (mac_sync_policy.h: StepForRemovedMac). While it names the account that signs in
 // again, that sign-in joins the Hub again as a new Mac; it is cleared when that join has begun, or when another account signs in. Empty otherwise.
 inline constexpr char kRemovedByHubPref[] = "crescent.removed_by_hub";
@@ -105,6 +111,8 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kHubVpnPref);
   registry->RegisterStringPref(kHubVpnDeclinedPref, "");
   registry->RegisterDictionaryPref(kHubMovePref);
+  registry->RegisterDictionaryPref(kHostedMovePref);
+  registry->RegisterDictionaryPref(kHostedKeptHubPref);
 }
 inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPendingHubReleasePref, "");

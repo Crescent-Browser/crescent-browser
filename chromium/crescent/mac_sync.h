@@ -137,6 +137,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // Moving the Hub to this Mac (issue #274; crescent/hub_move.h): while paused no new round starts (the one under way finishes), so that the replica holds still while it is turned into a Hub's
   // stores. Not saved: a restart is not paused, and HubMove pauses again when it resumes a move.
   void PauseForMove(bool pause);
+  // Whether `folder` is no Profile of this browser any more: deleted, or marked for deletion.
+  bool ProfileDeleted(const std::string& folder) const;
   bool move_paused() const { return move_paused_; }
   bool RoundUnderWay() const { return round_ != nullptr; }
   // QA enrollment only: its own Stop (no account stands behind it). A signed-in Mac has no Stop (2026-12-06): signing out of the account is the only way out, and it closes the pairing (PairingRetired).
@@ -222,7 +224,6 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void QueueHostedTick();
   bool ReleaseGone(uint64_t round);
   void OnReleased(uint64_t round, std::string folder, std::string remote, bool hub_deleted, std::string name, bool ok);
-  bool ProfileDeleted(const std::string& folder) const;
   bool ProfileReadable(Profile* profile);
   void RollBackLinkId();
   // The round holding an unfinished link is going (EndRound, PairingClosed): the Profile's own id goes back unless the link was made (mac_sync_policy.h: LinkCutShort).

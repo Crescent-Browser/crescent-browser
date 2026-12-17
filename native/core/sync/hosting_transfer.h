@@ -33,6 +33,8 @@ struct HostingExpected {
 };
 struct HostingAccepted { int64_t index = 0; std::string hash; Bytes source, destination; };
 
+// What a key that serves a vault signs to show the accounts service which account, on which installation, holds it: "crescent/v2/hosted-claim\0" and the CJSON of the three.
+Bytes HostedClaimBytes(const std::string& account, const std::string& installation, const std::string& vault);
 // Hex SHA-256 of the value's CJSON: what a receipt chain links by and what names a checkpoint.
 std::string HostingTransferHash(const Crypto& crypto, const Json& value);
 // `files`: [{hash, bytes}], strictly ascending by hash. Returns {hash, items, bytes}.

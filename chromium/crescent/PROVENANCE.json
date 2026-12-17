@@ -634,6 +634,24 @@
     "hooks_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_move.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move.h": {
+      "provenance": "crescent"
+    },
+    "hosted_move_policy.h": {
+      "provenance": "crescent"
+    },
+    "hosted_move_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_worker.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_worker.h": {
+      "provenance": "crescent"
+    },
     "hosted_watch_socket.h": {
       "provenance": "crescent"
     },
@@ -653,6 +671,15 @@
       "provenance": "crescent"
     },
     "hub_move.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_files.cc": {
+      "provenance": "crescent"
+    },
+    "hub_move_files.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_hosted_smoke.cc": {
       "provenance": "crescent"
     },
     "hub_move_policy.h": {
@@ -1751,6 +1778,12 @@
       "provenance": "crescent"
     },
     "subtle_scroll_policy.h": {
+      "provenance": "crescent"
+    },
+    "sync_blob_store.cc": {
+      "provenance": "crescent"
+    },
+    "sync_blob_store.h": {
       "provenance": "crescent"
     },
     "sync_bonjour.cc": {

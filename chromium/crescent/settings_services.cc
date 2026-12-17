@@ -32,6 +32,7 @@
 #include "chrome/browser/browser_process.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "crescent/hosted_move.h"
 #include "crescent/hub_move.h"
 #include "crescent/import_in_place_gate.h"
 #endif
@@ -443,6 +444,8 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   if (!move_resumed) {
     move_resumed = true;
     crescent::hub_move::HubMove::Get()->Resume();
+    // So is a move to or from Crescent Cloud: what it holds still is held before phone sync and the joined computer's rounds start.
+    crescent::hosted_move::HostedMove::Get()->Resume();
   }
 #endif
   // Phone sync starts with the browser when the person turned it on (a no-op otherwise, and after the first call).

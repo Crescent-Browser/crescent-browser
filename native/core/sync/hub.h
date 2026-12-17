@@ -214,6 +214,7 @@ class Hub {
   struct MemberView { Bytes public_key; std::string role; bool active = false; };
   std::optional<MemberView> MemberOf(const std::string& device) const;
   bool has_vault() const { return chain_.has_value(); }
+  std::string vault_id() const { return chain_ ? chain_->vault : std::string(); }  // "" without a vault
   // The membership records journaled so far, in order. The desktop that hosts this Hub reads them when its replica cannot get that far in the journal.
   const std::vector<Json>& records() const { return records_; }
   // How far a device has said it applied the journal (the "ack" call, SPEC 7.4), and when it last made a call that counted (ms): 0 for never.

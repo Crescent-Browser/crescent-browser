@@ -25,7 +25,7 @@ void Check(bool ok, const std::string& what) {
 using namespace crescent::hub_move;
 
 const FromState kFromStates[] = {FromState::kPrepared, FromState::kFrozen, FromState::kOffered, FromState::kMoved, FromState::kCancelling};
-const ToState kToStates[] = {ToState::kPreparing, ToState::kCopying, ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepted, ToState::kSwapped, ToState::kAbandoned};
+const ToState kToStates[] = {ToState::kPreparing, ToState::kCopying, ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepting, ToState::kAccepted, ToState::kSwapped, ToState::kAbandoned};
 
 std::vector<Account> Accounts() {
   std::vector<Account> all;
@@ -51,13 +51,13 @@ void States() {
 void AOldHub() {
   for (FromState state : kFromStates) {
     for (const Account& account : Accounts()) {
-      for (int bits = 0; bits < 8; ++bits) {
+      for (int bits = 0; bits < 16; ++bits) {
         FromFacts f;
-        f.state = state; f.account = account; f.seq_recorded = bits & 1; f.deadline_passed = bits & 2; f.at_start = bits & 4;
+        f.state = state; f.account = account; f.seq_recorded = bits & 1; f.deadline_passed = bits & 2; f.at_start = bits & 4; f.record_cached = bits & 8;
         const FromAction without_cancel = NextFrom(f, false);
-        const std::string what = std::string(FromName(state)) + (account.answered ? " answered" : " silent") + (account.host ? " host" : "") + (account.client ? " client" : "") + (f.seq_recorded ? " seq" : "") + (f.deadline_passed ? " late" : "");
+        const std::string what = std::string(FromName(state)) + (account.answered ? " answered" : " silent") + (account.host ? " host" : "") + (account.client ? " client" : "") + (f.seq_recorded ? " seq" : "") + (f.record_cached ? " record" : "") + (f.deadline_passed ? " late" : "");
         if (without_cancel == FromAction::kUnfreeze) {
-          Check(state == FromState::kFrozen && !f.seq_recorded, "A unfreezes without a confirmed cancel only when no offer was ever sent: " + what);
+          Check(state == FromState::kFrozen && !f.seq_recorded && !f.record_cached, "A unfreezes without a confirmed cancel only when no offer was ever sent: " + what);
         }
         if (state == FromState::kOffered && !account.answered) Check(without_cancel == FromAction::kNeedsInternet, "an offered Hub with no answer waits and stays frozen: " + what);
         if (state == FromState::kOffered && account.client) Check(without_cancel == FromAction::kDemote, "B accepted: A demotes: " + what);
@@ -276,7 +276,7 @@ void Words() {
   Check(ProgressText(ToState::kPreparing) == "Getting ready…", "getting ready");
   Check(ProgressText(ToState::kCopying, 12, 40) == "Copying saved pages · 12 of 40", "copying");
   Check(ProgressText(ToState::kCopying, 0, 0) == "Getting ready…", "no saved pages: nothing to count");
-  for (ToState s : {ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepted, ToState::kSwapped}) Check(ProgressText(s) == "Moving your Hub…", "moving");
+  for (ToState s : {ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepting, ToState::kAccepted, ToState::kSwapped}) Check(ProgressText(s) == "Moving your Hub…", "moving");
   Check(MayCancel(ToState::kPreparing) && MayCancel(ToState::kCopying) && !MayCancel(ToState::kWaiting) && !MayCancel(ToState::kStaged), "Cancel stays until the freeze starts");
   Check(FailureText("HUB_STOPPED", "Mac mini") == "Mac mini stopped answering. Your Hub did not move.", "A stopped");
   Check(FailureText("MOVE_IN_PROGRESS", "") == "Another computer is becoming your Hub. Try again in a few minutes.", "another move");

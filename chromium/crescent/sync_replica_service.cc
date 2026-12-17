@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/hub_move_policy.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
@@ -44,13 +45,6 @@ constexpr auto kSweepLimit = std::chrono::seconds(60);  // a sweep's report of a
 constexpr size_t kProfileLimit = 64;
 constexpr size_t kPreviewLimit = 256;
 constexpr size_t kLabelLimit = 192;
-
-std::vector<std::string> SealedSpaces() {
-  std::vector<std::string> spaces(std::begin(sync::kSecretSpaces),
-                                  std::end(sync::kSecretSpaces));
-  spaces.push_back(sync::DesktopReplica::kSealedSpace);
-  return spaces;
-}
 
 constexpr char kOpened[] = R"({"ok":true})";
 constexpr char kNotReady[] = R"({"ok":false,"error":"NOT_READY"})";
@@ -183,6 +177,11 @@ class HostedStream final : public network::SimpleURLLoaderStreamConsumer {
   std::string body_;
 };
 
+// A file of a move goes to the move's own path (/v2/hosting/<moveId>/blob/<hash>): it is as large as a file sent anywhere else.
+bool IsFileTarget(std::string_view target) {
+  return target.find("/blob/") != std::string_view::npos;
+}
+
 void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
                        std::shared_ptr<std::atomic<bool>> cancelled,
                        Clock::time_point deadline,
@@ -215,7 +214,7 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
   auto loader = network::SimpleURLLoader::Create(std::move(request), kHostedTraffic);
   if (!call.body.empty()) {
     loader->AttachStringForUpload(std::move(call.body),
-        call.method == "PUT" && call.target.find("/v2/blob/") != std::string::npos
+        call.method == "PUT" && IsFileTarget(call.target)
             ? "application/octet-stream" : "application/json");
   }
   loader->SetAllowHttpErrorResults(true);
@@ -228,19 +227,20 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
 sync::HttpResponse SendHostedRequest(
     scoped_refptr<HostedNetwork> network,
     std::shared_ptr<std::atomic<bool>> cancelled, Clock::time_point deadline,
-    const sync::HttpRequest& request) {
+    const sync::HttpRequest& request, const std::function<bool()>& gave_up = {}) {
   constexpr size_t kInnerStart = kVaultPrefix.size() + kVaultIdLength;
   if (!request.target.starts_with(kVaultPrefix) ||
       request.target.size() < kInnerStart + 4 ||
       request.target.compare(kInnerStart, 4, "/v2/") != 0 ||
       *cancelled) return {.status = 0};
   const auto inner = request.target.substr(kInnerStart);
-  if (request.body.size() > sync::RequestBodyLimit(inner)) return {.status = 0};
+  const std::string limited = IsFileTarget(inner) ? std::string("/v2/blob/") : inner;
+  if (request.body.size() > sync::RequestBodyLimit(limited)) return {.status = 0};
   const auto reply = base::MakeRefCounted<HostedReply>();
   const scoped_refptr<base::SequencedTaskRunner> runner = network->owning_task_runner();
   if (!runner->PostTask(FROM_HERE, base::BindOnce(&LoadHostedRequest, std::move(network),
-      cancelled, deadline, request, sync::ResponseBodyLimit(inner), reply))) return {.status = 0};
-  while (!*cancelled && Clock::now() < deadline) {
+      cancelled, deadline, request, sync::ResponseBodyLimit(limited), reply))) return {.status = 0};
+  while (!*cancelled && !(gave_up && gave_up()) && Clock::now() < deadline) {
     if (reply->completed.TimedWait(base::Milliseconds(100))) return std::move(reply->response);
   }
   return {.status = 0};
@@ -248,8 +248,25 @@ sync::HttpResponse SendHostedRequest(
 
 }  // namespace
 
+std::vector<std::string> ReplicaSealedSpaces() {
+  std::vector<std::string> spaces(std::begin(sync::kSecretSpaces),
+                                  std::end(sync::kSecretSpaces));
+  spaces.push_back(sync::DesktopReplica::kSealedSpace);
+  return spaces;
+}
+
+sync::HttpResponse SendMoveRequest(scoped_refptr<HostedNetwork> network,
+                                   std::shared_ptr<std::atomic<bool>> cancelled,
+                                   base::TimeDelta budget,
+                                   const std::function<bool()>& gave_up,
+                                   const sync::HttpRequest& request) {
+  return SendHostedRequest(std::move(network), std::move(cancelled),
+                           Clock::now() + std::chrono::milliseconds(budget.InMilliseconds()), request, gave_up);
+}
+
 struct SyncReplicaService::State {
   Clock::time_point deadline;
+  uint64_t serial = 0;
   SyncSqliteStore file;
   sync::providers::OpenSslCrypto crypto;
   std::unique_ptr<SyncSealedStore> protected_store;
@@ -285,7 +302,7 @@ std::string SyncReplicaService::Open() {
     auto state = std::make_unique<State>();
     if (!state->file.Open(database)) return kStoreUnavailable;
     state->protected_store = std::make_unique<SyncSealedStore>(
-        state->file.table(), state->crypto.table(), encryptor_, SealedSpaces());
+        state->file.table(), state->crypto.table(), encryptor_, ReplicaSealedSpaces());
     sync::DesktopReplica::Config config{
           .crypto = state->crypto.table(),
           .store = state->protected_store->table(),
@@ -304,11 +321,28 @@ std::string SyncReplicaService::Open() {
     state->replica = std::make_unique<sync::DesktopReplica>(std::move(config));
     const sync::Json result = state->replica->Open();
     const sync::Json* ok = result.Get("ok");
+    static std::atomic<uint64_t> opened{0};
+    state->serial = ++opened;
     if (ok && ok->is_bool() && ok->as_bool()) state_ = std::move(state);
     return sync::CanonicalJson(result);
   } catch (...) {
     return kInternal;
   }
+}
+
+bool SyncReplicaService::Lend(base::TimeDelta budget, base::FunctionRef<void(const LentReplica&)> use) {
+  if (*cancelled_) return false;
+  if (!state_) {
+    if (!base::PathExists(directory_.AppendASCII("replica.sqlite"))) return false;
+    Open();
+    if (!state_) return false;
+  }
+  state_->deadline = Clock::now() + std::chrono::milliseconds(budget.InMilliseconds());
+  use(LentReplica{.replica = state_->replica.get(),
+                  .crypto = state_->crypto.table(),
+                  .store = state_->protected_store->table(),
+                  .serial = state_->serial});
+  return true;
 }
 
 std::string SyncReplicaService::Pair(const std::string& code, const std::string& name) {
@@ -561,6 +595,38 @@ std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std
   }
 }
 
+std::string SyncReplicaService::HostedHistory(const std::vector<base::FilePath>& hub_folders) const {
+  if (!state_ || *cancelled_) return kNotReady;
+  try {
+    const sync::Json own = sync::DesktopHub::HostedHistoryOf(state_->crypto.table(), state_->protected_store->table());
+    const sync::Json* ok = own.Get("ok");
+    if (!ok || !ok->is_bool() || !ok->as_bool()) return sync::CanonicalJson(own);
+    const std::string vault = Field(own, "vault");
+    const auto forbids = [&vault](const sync::Json& store) {
+      const sync::Json* hosted = store.Get("hosted");
+      return hub_move::StoreForbidsHandover(hosted && hosted->is_bool() && hosted->as_bool(), Field(store, "vault"), vault);
+    };
+    bool hosted = forbids(own);
+    for (const base::FilePath& folder : hub_folders) {
+      const base::FilePath database = folder.AppendASCII("hub.sqlite");
+      if (hosted || !base::PathExists(database)) continue;
+      SyncSqliteStore file;
+      sync::providers::OpenSslCrypto crypto;
+      if (!file.Open(database)) return kStoreUnavailable;
+      const sync::Json other = sync::DesktopHub::HostedHistoryOf(crypto.table(), file.table());
+      const sync::Json* read = other.Get("ok");
+      if (!read || !read->is_bool() || !read->as_bool()) return sync::CanonicalJson(other);
+      hosted = forbids(other);
+    }
+    sync::Json answer = sync::Json::MakeObject();
+    answer.Set("ok", true);
+    answer.Set("hosted", hosted);
+    return sync::CanonicalJson(answer);
+  } catch (...) {
+    return kInternal;
+  }
+}
+
 std::string SyncReplicaService::HubMac() const {
   if (!state_ || *cancelled_) return kNotReady;
   try {
@@ -639,7 +705,7 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
     const sync::Json move = sync::ParseJson(move_json);
     if (!base::CreateDirectory(client_dir) || !base::SetPosixFilePermissions(client_dir, base::FILE_PERMISSION_USER_MASK)) return kStoreUnavailable;
     if (!replica_file.Open(client_dir.AppendASCII("replica.sqlite"))) return kStoreUnavailable;
-    SyncSealedStore replica_sealed(replica_file.table(), crypto.table(), encryptor, SealedSpaces());
+    SyncSealedStore replica_sealed(replica_file.table(), crypto.table(), encryptor, ReplicaSealedSpaces());
     const sync::Json result = sync::DesktopReplica::StageFromHub(crypto.table(), device_sealed.table(), replica_sealed.table(), scalar, move, *route, links,
                                                                  base::Time::Now().InMillisecondsSinceUnixEpoch());
     return sync::CanonicalJson(result);

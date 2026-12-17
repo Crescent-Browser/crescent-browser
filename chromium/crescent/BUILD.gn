@@ -1005,6 +1005,17 @@ executable("hub_move_smoke") {
   sources = [ "hub_move_smoke.cc", "hub_move_policy.h", "mac_sync_policy.h", "held_folders.h", "hub_link_policy.h", "profile_node_name.h" ]
   deps = [ ":sync_core", "//base" ]  # (hub_link_policy.h reads the record: crescent::sync::Published)
 }
+# The handover and a vault that has been on Crescent Cloud (hub_move_policy.h), pure.
+executable("hub_move_hosted_smoke") {
+  testonly = true
+  sources = [ "hub_move_hosted_smoke.cc", "hub_move_policy.h" ]
+}
+# The move of the whole Hub to Crescent Cloud and back, the Mac's rules: what stands still, who the driver is made for, and the demote and the swap with a crash after every step
+# (hosted_move_policy.h), pure.
+executable("hosted_move_smoke") {
+  testonly = true
+  sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -1306,10 +1317,16 @@ source_set("sync_sealed_store") {
   deps = [ "//components/os_crypt/async/common" ]
 }
 # The Hub host's service: the core's DesktopHub on SQLite files with the keys sealed by OSCrypt, served by the listener.
+# The Hub's files in a folder (sync_blob_store.h). The core's blob interface reports a failed read by throwing, hence portable_cpp.
+portable_cpp("sync_blob_store") {
+  kind = "source_set"
+  sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+}
 source_set("sync_hub_service") {
-  sources = [ "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
+  sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
-  deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
 }
 if (is_mac) {
   portable_cpp("sync_replica_service") {
@@ -1317,6 +1334,7 @@ if (is_mac) {
     sources = [
       "hosted_watch_socket.h",
       "hosted_watch_socket.mm",
+      "hub_move_policy.h",
       "sync_hub_keys.h",
       "sync_replica_service.cc",
       "sync_replica_service.h",
@@ -1333,6 +1351,14 @@ if (is_mac) {
       "//services/network/public/cpp",
       "//services/network/public/mojom",
     ]
+  }
+  # The half of the move to and from Crescent Cloud that blocks (hosted_move_worker.h): the host of the core's driver.
+  portable_cpp("hosted_move_worker") {
+    kind = "source_set"
+    sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
+    frameworks = [ "CoreFoundation.framework" ]
+    public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
+    deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }
 }
 portable_cpp("command_core") {
@@ -1542,6 +1568,7 @@ if (is_posix) {
     testonly = true
     sources = [ "sync_hub_service_smoke.cc" ]
     deps = [
+      ":sync_blob_store",
       ":sync_crypto",
       ":sync_hub_service",
       ":sync_http",
@@ -1605,6 +1632,8 @@ group("sync_core_smokes") {
     ":sync_hosting_move_smoke",
     ":sync_sweep_smoke",
     ":hub_move_smoke",
+    ":hub_move_hosted_smoke",
+    ":hosted_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",
