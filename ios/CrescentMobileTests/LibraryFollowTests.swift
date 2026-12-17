@@ -389,6 +389,7 @@ final class LibraryFollowTests: XCTestCase {
             phone.cloud.gone = true
             phone.receipts = [phone.vectors.up, phone.vectors.home]
             _ = await sync.sync(reason: .userAsked)
+            try await phone.write(sync)          // (something that only a computer it reaches can take)
         }
         phone.defaults.removeObject(forKey: "syncSeekingComputer")          // (the core had followed, and the app had not written this yet)
         let again = phone.engine()
@@ -396,8 +397,8 @@ final class LibraryFollowTests: XCTestCase {
         XCTAssertFalse(again.seekingComputer)
         phone.linked = [atHome]
         _ = await again.sync(reason: .userAsked)
-        XCTAssertEqual(phone.sought.last, phone.vectors.key("desktop"), "the account is asked where the computer is")
-        XCTAssertTrue(again.syncsWithComputer)
+        XCTAssertEqual(again.queued, 0, "the account was asked where the computer is, and it was reached")
+        XCTAssertEqual(phone.computer.sent.count, 1)
     }
 
     func testAStopBeforeTheAppNotedThatItFollowedTakesBackWhatWasSaidOfTheOldPlace() async throws {
