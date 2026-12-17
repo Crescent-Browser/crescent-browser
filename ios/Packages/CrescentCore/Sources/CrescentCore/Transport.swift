@@ -319,6 +319,9 @@ public struct PairingCodeInfo: Sendable, Equatable {
     public var hubDevice: String
     public var hasBonjourRoute: Bool
     public var hasIPRoute: Bool
+    public var hubKey: Data
+    /// The code's `ip` routes that are addresses a Hub is reached on.
+    public var addresses: [HubEndpoint]
 
     public init?(code: String) {
         guard let range = code.range(of: "d=") else { return nil }
@@ -331,6 +334,12 @@ public struct PairingCodeInfo: Sendable, Equatable {
         let routes = json["routes"]?.array ?? []
         hasBonjourRoute = routes.contains { $0["k"]?.string == "bonjour" }
         hasIPRoute = routes.contains { $0["k"]?.string == "ip" }
+        hubKey = key
+        addresses = routes.compactMap { route in
+            guard route["k"]?.string == "ip", let host = route["host"]?.string, let port = route["port"]?.int else { return nil }
+            let endpoint = HubEndpoint(host: host, port: Int(clamping: port))
+            return endpoint.baseURL != nil && endpoint.isLocalAddress ? endpoint : nil
+        }
     }
 }
 

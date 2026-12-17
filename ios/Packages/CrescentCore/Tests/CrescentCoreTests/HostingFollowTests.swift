@@ -150,19 +150,9 @@ private final class Asked: @unchecked Sendable {
 }
 
 /// The vectors' vault with this phone in it, on the place whose key it pins.
-private struct Vectors {
-    let json: JSON
-    var vault: String { json["vault"]!.string! }
-    var chain: [JSON] { json["chains"]!["base"]!.array! }
-    var up: JSON { json["records"]!["up"]! }
-    var home: JSON { json["records"]!["home"]! }
-    func key(_ name: String) -> Data { Data(base64Encoded: Data(TestSupport.hex(json["secretKeys"]![name]!["publicKey"]!.string!)).base64EncodedString())! }
-    func privateKey(_ name: String) -> P256.Signing.PrivateKey {
-        try! P256.Signing.PrivateKey(rawRepresentation: TestSupport.hex(json["secretKeys"]![name]!["privateKey"]!.string!))
-    }
-
+private enum Vectors {
     struct Joined {
-        let vectors: Vectors
+        let vectors: HostingVectors
         let core: SyncCore
         let crypto: CryptoProvider
         let handle: UInt64
@@ -179,15 +169,14 @@ private struct Vectors {
 
     /// Enrols the phone as an approved device of a vault whose Hub key is `to` (the service's, unless a computer's is named), and bootstraps it.
     static func joined(to: String = "cloud", realm: HostedRealm? = .production) async throws -> Joined {
-        let vectors = Vectors(json: try TestSupport.vector("hosting-transfer.json"))
+        let vectors = try HostingVectors.load()
         let crypto = CryptoProvider()
-        let key = try crypto.importScalar(TestSupport.hex(vectors.json["secretKeys"]!["phone1"]!["privateKey"]!.string!))
+        let key = try crypto.importScalar(vectors.scalar("phone1"))
         let core = try await SyncCore.open(crypto: crypto, store: SQLiteStore(inMemory: MemorySealer()))
         let set = try await core.setDeviceKey(handle: key.handle, publicKey: key.publicKey)
         let device = try XCTUnwrap(set["device"]?.string)
-        let record = try XCTUnwrap(vectors.chain.first { $0["device"]?.string == device })
         let accepted = try await core.acceptHostedMembership([
-            "vault": .string(vectors.vault), "hubPublicKey": .string(vectors.key(to).base64EncodedString()), "record": record,
+            "vault": .string(vectors.vault), "hubPublicKey": .string(vectors.key(to).base64EncodedString()), "record": vectors.phoneRecord,
             "membership": .array(vectors.chain),
         ])
         XCTAssertTrue(accepted.isOK, accepted.text)
@@ -210,54 +199,5 @@ private struct Vectors {
             XCTAssertTrue(report.ok, "\(report)")
         }
         return joined
-    }
-}
-
-/// A Hub as far as these tests need one: an empty journal that takes what is sent, every answer signed with its key.
-private final class ScriptedPlace: HubHTTP, @unchecked Sendable {
-    private let signer: P256.Signing.PrivateKey
-    private let prefix: String
-    private let lock = NSLock()
-    private var stored: [HTTPRequest] = []
-    private var accepted: [HTTPRequest] = []
-    private var flags = (gone: false, moved: false)
-    private var records: [JSON] = []
-
-    init(signer: P256.Signing.PrivateKey, prefix: String) { self.signer = signer; self.prefix = prefix }
-
-    private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
-    var requests: [HTTPRequest] { locked { stored } }
-    /// The commands it took.
-    var sent: [HTTPRequest] { locked { accepted } }
-    /// Retired: it answers, and signs nothing.
-    var gone: Bool { get { locked { flags.gone } } set { locked { flags.gone = newValue } } }
-    /// Handed on: every answer is a signed HUB_MOVED.
-    var moved: Bool { get { locked { flags.moved } } set { locked { flags.moved = newValue } } }
-    var chain: [JSON] { get { locked { records } } set { locked { records = newValue } } }
-
-    private func signed(_ status: Int, _ body: JSON, for request: HTTPRequest) -> HTTPResponse {
-        let data = Data(body.text.utf8)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let text = ["crescent/v2/response", request.headers["Crescent-Signature"] ?? "", String(status), digest].joined(separator: "\n")
-        let signature = try! signer.signature(for: Data(text.utf8)).rawRepresentation.base64EncodedString()
-        return HTTPResponse(status: status, headers: ["crescent-hub-signature": signature], body: data)
-    }
-
-    func send(_ request: HTTPRequest) async -> HTTPResponse {
-        locked { stored.append(request) }
-        if gone { return HTTPResponse(status: 404, headers: [:], body: Data(#"{"ok":false,"error":"NOT_FOUND"}"#.utf8)) }
-        if moved { return signed(410, ["ok": false, "error": "HUB_MOVED"], for: request) }
-        guard request.path.hasPrefix(prefix) else { return .unreachable }
-        let call = String(request.path.dropFirst(prefix.count))
-        switch (request.method, call.split(separator: "?").first.map(String.init) ?? call) {
-        case ("GET", "/v2/bootstrap"): return signed(200, ["ok": true, "membership": .array(chain), "head": 0, "after": 0, "snapshot": .null], for: request)
-        case ("GET", "/v2/handover"): return signed(200, ["ok": true, "v": 2, "moves": [], "membership": .array(chain)], for: request)
-        case ("GET", "/v2/ops"): return signed(200, ["ok": true, "entries": [], "head": 0], for: request)
-        case ("POST", "/v2/ack"): return signed(200, ["ok": true], for: request)
-        case ("POST", "/v2/ops"):
-            locked { accepted.append(request) }
-            return signed(200, ["seq": .int(Int64(sent.count)), "duplicate": false], for: request)
-        default: return signed(404, ["ok": false, "error": "NOT_FOUND"], for: request)
-        }
     }
 }

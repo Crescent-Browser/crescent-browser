@@ -18,6 +18,8 @@ enum AccountRules {
     /// Where the account's library is, and joining it when it is on Crescent Cloud.
     static let hostedPath = "/api/hosted-hub"
     static let enrollmentPath = "/api/hosted-hub/enroll"
+    /// The signed receipts of the library's moves, for a phone that follows it.
+    static let handoverPath = "/api/hosted-hub/handover"
     /// A ready enrollment carries the vault's whole membership chain, so it may be as long as any other answer of SPEC 10.
     static let maxEnrollmentBytes = 1 << 20
 
@@ -34,6 +36,11 @@ enum AccountRules {
     static func isEnrollmentID(_ id: String) -> Bool {
         guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else { return false }
         return uuid.uuid.6 >> 4 == 4 && uuid.uuid.8 >> 6 == 2
+    }
+
+    /// A link request's id: it goes into a URL path.
+    static func isLinkID(_ id: String) -> Bool {
+        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") } && (16...64).contains(id.count)
     }
 
     /// The account's id at the service: printable ASCII, as the service writes it.

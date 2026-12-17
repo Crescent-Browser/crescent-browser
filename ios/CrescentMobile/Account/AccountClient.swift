@@ -49,8 +49,14 @@ final class URLSessionAccountTransport: AccountTransport, @unchecked Sendable {
     }
 
     func send(_ request: AccountRequest) async -> AccountResponse {
-        let target = request.path.hasPrefix("/") ? origin.appendingPathComponent(String(request.path.dropFirst()))
-                                                 : AccountRules.endpoint(origin, request.path)
+        // (a query is not part of the path: appended as a path component its `?` would be escaped)
+        let parts = request.path.split(separator: "?", maxSplits: 1).map(String.init)
+        let path = parts.first ?? ""
+        var target = path.hasPrefix("/") ? origin.appendingPathComponent(String(path.dropFirst())) : AccountRules.endpoint(origin, path)
+        if parts.count == 2, var components = URLComponents(url: target, resolvingAgainstBaseURL: false) {
+            components.percentEncodedQuery = parts[1]
+            target = components.url ?? target
+        }
         var url = URLRequest(url: target)
         url.httpMethod = request.method
         url.httpShouldHandleCookies = false

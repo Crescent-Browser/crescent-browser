@@ -111,6 +111,28 @@ final class SyncEngine {
     enum CloudProblem: Equatable { case offline, planEnded, storageFull, deviceLimit, moving, mismatch }
     private(set) var cloudProblem: CloudProblem?
 
+    // MARK: A library that moved
+
+    /// The published receipts of the signed-in account's library, oldest first: `[]` when there are none, `nil` when they could not be read (set by the app).
+    @ObservationIgnored var publishedReceipts: () async -> [JSON]? = { nil }
+    /// Addresses of the computer with this Hub key that the account link knows (set by the app).
+    @ObservationIgnored var linkedAddresses: (_ hubKey: Data) async -> [HubEndpoint] = { _ in [] }
+    /// The computers of this vault on the network, for a computer's Hub key (Bonjour; a stand-in in tests).
+    @ObservationIgnored var nearbyAddresses: (_ vault: String, _ hubDevice: String) async -> [HubEndpoint] = { await BonjourRoutes.find(vault: $0, hubDevice: $1) }
+    /// The library moved to a computer that has not answered this phone yet: it is being looked for.
+    private(set) var seekingComputer: Bool { didSet { defaults.set(seekingComputer, forKey: key(Self.seekingKey)) } }
+    private static let seekingKey = "syncSeekingComputer"
+    /// What `moved` was said of: once the pinned key is another, it is over.
+    private var movedFrom: String? { didSet { save(movedFrom, as: "syncMovedFrom") } }
+    /// The last pass got an answer the pinned key did not sign, or none: the library may not be where this phone looks.
+    private var unreached = false
+    /// The last answer was not signed by the pinned key: the place is not listened to until one is.
+    private var unproven = false
+    private var pinned: String?
+    private var following: Task<Bool, Never>?
+    private var followFailures = 0
+    private var followNotBefore = Date.distantPast
+
     /// A pairing with a computer that waits for the account that is signed in: the account's library is on Crescent Cloud, or it has not said yet where
     /// it is. The pairing and what it has not sent stay as they are.
     struct Hold: Codable, Equatable { var account: String; var onCloud: Bool }
@@ -137,11 +159,16 @@ final class SyncEngine {
     /// Whether files may be asked of the Hub, and what it answers used.
     var mayReachHub: Bool { state == .paired && !isSuspended && moved == nil }
 
-    /// Only a phone paired without an account (an older version's code) and not signed in may disconnect: every other phone leaves its Hub by signing out.
+    /// A computer's pairing may be given up by a phone paired without an account (an older version's code) and not signed in, and by a signed-in phone whose pairing
+    /// cannot go on: it is held for a library elsewhere, or its computer has handed the library on. Every other phone leaves its Hub by signing out.
     var mayDisconnect: Bool {
-        guard !isHosted, hubAccount == nil, signedInAccount == nil else { return false }
-        return state == .paired || state == .revoked || state == .needsUpdate
+        guard !isHosted, state == .paired || state == .revoked || state == .needsUpdate else { return false }
+        if signedInAccount == nil { return hubAccount == nil }
+        return isHeld || moved != nil || seekingComputer
     }
+
+    /// A library on Crescent Cloud can be taken off this iPhone, for one that is to hold another account's.
+    var mayRemoveLibrary: Bool { isHosted && (state == .paired || state == .revoked || state == .needsUpdate) }
 
     /// The Hub this phone was removed from is shown as removed by the computer (signed out, notice) rather than as an offer to reconnect.
     var removedByComputer: Bool { state == .revoked && (isHosted || hubAccount != nil) }
@@ -198,12 +225,12 @@ final class SyncEngine {
 
     func releaseHold() { hold = nil }
 
-    /// The one place this phone learns that its library on Crescent Cloud is not where it was: the service said so with its signature (`HUB_MOVED`,
-    /// `NOT_FOUND`, `VAULT_RETIRED`), or the account names no vault or another one. Syncing stops and everything stays, unsent changes included.
-    /// Following a library to where it went is not built yet; it starts here.
+    /// The one place this phone learns that its library is not where it was: the place it syncs with said so with its signature (`HUB_MOVED`, or from
+    /// Crescent Cloud `NOT_FOUND` and `VAULT_RETIRED`), or the account names no vault or another one. Syncing with that place stops and everything
+    /// stays, unsent changes included, until `followIfDue` finds where the library went.
     func libraryMoved(saidBy source: MovedBy) {
-        guard isHosted else { return }
-        if moved != .service { moved = source }
+        guard state != .unpaired else { return }
+        if moved != .service { moved = source; movedFrom = pinned }
         cloudProblem = nil
         lastError = nil
         stopWatchingForChanges()
@@ -258,6 +285,7 @@ final class SyncEngine {
     }
 
     func forceForUITest(hold forced: Hold) { hold = forced }
+    func forceForUITest(seeking: Bool) { seekingComputer = seeking }
     #endif
 
     private struct Session {
@@ -318,6 +346,8 @@ final class SyncEngine {
         self.hubAccount = defaults.string(forKey: Self.hubAccountKey + suffix)
         self.hostedOwner = Self.saved(HostedOwner.self, "syncHostedOwner" + suffix, in: defaults)
         self.moved = Self.saved(MovedBy.self, "syncHostedMoved" + suffix, in: defaults)
+        self.movedFrom = Self.saved(String.self, "syncMovedFrom" + suffix, in: defaults)
+        self.seekingComputer = defaults.bool(forKey: Self.seekingKey + suffix)
         self.hold = Self.saved(Hold.self, "syncHubHold" + suffix, in: defaults)
     }
 
@@ -405,6 +435,10 @@ final class SyncEngine {
         queued = Int(status["outbox"]?.int ?? 0)
         vaultID = status["vault"]?.string
         isHosted = status["hostedHub"]?.bool == true
+        pinned = status["hubPublicKey"]?.string
+        // (a stop between the core following a move and the app noting it: what was said of the old place is over)
+        if moved != nil, let movedFrom, let pinned, movedFrom != pinned { moved = nil }
+        if isHosted { hold = nil; seekingComputer = false }
         let role = status["role"]?.string
         if case .pairing = state, role != "member", role != "revoked" { return }
         let before = state
@@ -416,7 +450,7 @@ final class SyncEngine {
         default:
             if await session.client.pairingInProgress { if case .pairing = state {} else { state = .pairing(checkNumber: "") } }
             else {          // (no Hub: nothing is the account's)
-                state = .unpaired; hubAccount = nil; hold = nil; moved = nil; cloudProblem = nil
+                state = .unpaired; hubAccount = nil; hold = nil; moved = nil; cloudProblem = nil; seekingComputer = false
                 if !joining { hostedOwner = nil }
             }
         }
@@ -576,7 +610,7 @@ final class SyncEngine {
 
     // MARK: The change socket
 
-    private var mayWatch: Bool { isHosted && mayReachHub && isForeground() }
+    private var mayWatch: Bool { isHosted && mayReachHub && !unproven && isForeground() }
 
     /// While the app is on screen, listens for the service saying the library changed, and syncs when it does. One connection; a lost one is opened
     /// again after a back-off.
@@ -631,6 +665,14 @@ final class SyncEngine {
     /// a manual retry) wait out a back-off while a foreground or a network change tries at once.
     @discardableResult
     func sync(reason: FlushReason) async -> SyncReport? {
+        let report = await pass(reason: reason)
+        // what the pass met may mean the library moved: look where it went, and sync there
+        if await followIfDue(userAsked: reason == .userAsked) { return await pass(reason: .manual) }
+        return report
+    }
+
+    private func pass(reason: FlushReason) async -> SyncReport? {
+        if let following { _ = await following.value }          // (a pass never runs while the phone is changing places)
         if session == nil { await start() }          // a cold launch: the database may still be opening
         guard state == .paired, let session else { return nil }
         guard !isSuspended else { return nil }          // signed out of the account whose Hub this is: the pairing waits, nothing is sent or read
@@ -734,6 +776,7 @@ final class SyncEngine {
         guard generation == startedIn, report.error != "CANCELLED", !isSuspended else { return nil }          // (for an account that is not signed in any more)
         lastPass = (report.verified || report.error != "UNAVAILABLE", nil)
         if report.verified { connectedOver = .cloud; lastReached = now() }
+        noteVerified(report.verified, unsigned: report.unproven, gone: report.gone != nil)
         apply(report)
         return report
     }
@@ -752,11 +795,16 @@ final class SyncEngine {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self else { return [] }
                 self.lastDiscovery = self.now()
-                return await BonjourRoutes.find(vault: vault, hubDevice: hubDevice)
+                return await self.nearbyAddresses(vault, hubDevice)
             }
         }
         defer { bonjour?.cancel() }
         var reach = await client.reach(known)
+        // (the computer the library moved to has no address here yet: the account link may know one, on this network or the person's own tailnet)
+        if seekingComputer, !Self.answeredAsTheHub(reach), signedInOwner() != nil, hubAccount == signedInAccount, let key = await client.hubKey {
+            let linked = await linkedAddresses(key).filter { !known.contains($0) }
+            if !linked.isEmpty, !Task.isCancelled, generation == startedIn { reach = await client.reach(linked) }
+        }
         // (an answer the Hub could not sign may be another computer's Hub on an address this one used to have: Bonjour may know where it is now)
         if !Self.answeredAsTheHub(reach), let bonjour, !Task.isCancelled, generation == startedIn {
             let found = await bonjour.value.filter { !known.contains($0) }
@@ -782,7 +830,9 @@ final class SyncEngine {
             failed.ok = false; failed.error = "UNAVAILABLE"
             // The network changed while the addresses were asked: that says nothing about the new one (the next pass is already asked for), and is no failure to back off from.
             if why == .cancelled { failed.message = "the network changed"; return failed }
-            fail(known.isEmpty && bonjour == nil ? "No route to your desktop is known." : Self.friendly("UNAVAILABLE", ""))
+            noteVerified(false, unsigned: false, gone: false)
+            // (a computer the library has just moved to is being looked for, and the status says so: that is no failure to show)
+            fail(seekingComputer ? nil : known.isEmpty && bonjour == nil ? "No route to your desktop is known." : Self.friendly("UNAVAILABLE", ""))
             failed.message = lastError
             return failed
         }
@@ -798,7 +848,10 @@ final class SyncEngine {
         lastPass = (true, nil)
         if synced.verified { await client.rememberEndpoint(); connectedOver = RouteKind.of(host: endpoint.host); lastReached = now() }
         NetDiag.note("pass: synced over \(endpoint.diagText): ok=\(synced.ok) verified=\(synced.verified) error=\(synced.error ?? "-")")
-        if synced.error != "CANCELLED" { apply(synced) }
+        if synced.error != "CANCELLED" {
+            noteVerified(synced.verified, unsigned: synced.unproven, gone: synced.gone != nil)
+            apply(synced)
+        }
         return synced
     }
 
@@ -816,10 +869,8 @@ final class SyncEngine {
 
     /// What one pass's report changes.
     private func apply(_ report: SyncReport) {
-        if isHosted {
-            if report.gone != nil { libraryMoved(saidBy: .service); return }
-            cloudProblem = Self.cloudProblem(report)
-        }
+        if report.gone != nil { libraryMoved(saidBy: .service); return }
+        if isHosted { cloudProblem = Self.cloudProblem(report) }
         if report.revoked {
             let before = state
             state = .revoked
@@ -848,6 +899,8 @@ final class SyncEngine {
             let code = report.error ?? "UNAVAILABLE"
             fail(isHosted ? Self.friendlyCloud(code) : Self.friendly(code, report.message ?? ""))
         }
+        // (a place that signs nothing may be a vault that is gone: the poll waits as long as everything else, so as not to keep it awake)
+        if report.unproven { pollNotBefore = retryNotBefore }
     }
 
     static func friendlyCloud(_ code: String) -> String {
@@ -871,6 +924,96 @@ final class SyncEngine {
         retryNotBefore = now().addingTimeInterval(Self.backoff(afterFailures: failures))
         pollNotBefore = now().addingTimeInterval(min(Self.pollBackoffLimit, Self.backoff(afterFailures: failures)))
         lastError = message
+    }
+
+    // MARK: Following a library that moved
+
+    /// What a pass says about where the library is.
+    private func noteVerified(_ verified: Bool, unsigned: Bool, gone: Bool) {
+        unreached = !verified
+        unproven = unsigned
+        if unsigned { stopWatchingForChanges() }          // (a vault that is not there any more is not to be kept awake)
+        guard verified, !gone else { return }
+        followFailures = 0; followNotBefore = .distantPast
+        seekingComputer = false
+    }
+
+    /// Whose receipts may be asked for: the account this phone's library belongs to, while it is signed in. Nothing is asked for anyone else.
+    private var followingOwner: HostedOwner? {
+        guard state == .paired, let owner = signedInOwner() else { return nil }
+        if isHosted { return owner == hostedOwner ? owner : nil }
+        return hubAccount == nil || hubAccount == signedInAccount ? owner : nil
+    }
+
+    /// Something says the library may not be where this phone syncs: the place said so or could not be verified, the account says so, or a
+    /// computer's pairing waits for a library on Crescent Cloud.
+    private var mayHaveMoved: Bool { moved != nil || unreached || (isHeld && hold?.onCloud == true) }
+
+    /// How long after a look that found nothing the next one waits: 1, 2, 4 … minutes, at most half an hour.
+    static func followBackoff(afterFailures count: Int) -> TimeInterval { min(1800, 30 * pow(2, Double(min(count, 9)))) }
+
+    /// Looks for where the library went, when there is reason to and it is time, and goes there. `true` when the phone now syncs somewhere else.
+    @discardableResult
+    func followIfDue(userAsked: Bool = false) async -> Bool {
+        if let following { return await following.value }
+        guard mayHaveMoved, let owner = followingOwner, userAsked || now() >= followNotBefore else { return false }
+        let task = Task { await self.follow(for: owner) }
+        following = task
+        let followed = await task.value
+        following = nil
+        return followed
+    }
+
+    private func follow(for owner: HostedOwner) async -> Bool {
+        let startedIn = generation
+        if let active { _ = await active.value }          // (a pass under way ends where it began)
+        guard generation == startedIn, followingOwner == owner, let session, let vault = vaultID else { return false }
+        followFailures += 1
+        followNotBefore = now().addingTimeInterval(Self.followBackoff(afterFailures: followFailures))
+        guard let receipts = await publishedReceipts(), !receipts.isEmpty, generation == startedIn, followingOwner == owner else { return false }
+        // The library is this account's wherever it goes: noted before the core's pin moves, so that there is never a library without its account.
+        if isHosted { hubAccount = signedInAccount } else { hostedOwner = owner }
+        let result: HostingFollow
+        do {
+            result = try await session.client.follow(receipts) { [weak self] key in await self?.addresses(of: key, vault: vault) ?? [] }
+        } catch {
+            lastError = "Sync could not follow your library: \(error)"
+            return false
+        }
+        guard generation == startedIn else { return false }
+        switch result {
+        case .toCloud:
+            seekingComputer = false
+            stopWatchingForHub()
+        case .toComputer:
+            seekingComputer = true
+            connectedOver = nil
+            lastDiscovery = .distantPast
+            stopWatchingForChanges()
+        case .unchanged:
+            // the receipts end where this phone already looks: what a signature said of that place is taken back, and it is asked again
+            if moved == .service { moved = nil }
+        case .refused("DEVICE_REVOKED"):
+            await refresh()
+        case .noChain, .refused:
+            break
+        }
+        switch result {
+        case .toCloud, .toComputer:
+            moved = nil; movedFrom = nil; cloudProblem = nil; hold = nil; lastError = nil; lastPass = nil
+            unreached = false; unproven = false
+            followFailures = 0; followNotBefore = .distantPast; failures = 0; retryNotBefore = .distantPast; pollNotBefore = .distantPast
+            await refresh()
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Where the computer with this Hub key may be: Bonjour on this network, then what the account link says.
+    private func addresses(of hubKey: Data, vault: String) async -> [HubEndpoint] {
+        let nearby = isForeground() ? await nearbyAddresses(vault, DeviceID.of(publicKey: hubKey)) : []
+        return nearby.isEmpty ? await linkedAddresses(hubKey) : nearby
     }
 
     // MARK: Files
@@ -991,7 +1134,8 @@ final class SyncEngine {
         endPass()
         state = .unpaired
         hubAccount = nil
-        isHosted = false; hostedOwner = nil; moved = nil; cloudProblem = nil; hold = nil; joining = false
+        isHosted = false; hostedOwner = nil; moved = nil; movedFrom = nil; cloudProblem = nil; hold = nil; joining = false
+        seekingComputer = false; unreached = false; unproven = false; following = nil; followFailures = 0; followNotBefore = .distantPast
         queued = 0; lastSynced = nil; lastError = nil; pairingError = nil; vaultID = nil; bridgeProblem = nil; connectedOver = nil
         if status != errSecSuccess && status != errSecItemNotFound { leftBehind.append("the key that seals the sync database") }
         cleanupFailed = !leftBehind.isEmpty
