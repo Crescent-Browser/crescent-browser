@@ -10,7 +10,7 @@
 // deletes it afterwards (unless --keep).
 //
 //   node tools/sidebar-latency-harness.mjs --app /path/CrescentQA.app --scale large [--host macmini] [--port 9361]
-//        [--out ./sidebar-latency] [--restore] [--keep] [--iterations 10]
+//        [--out ./sidebar-latency] [--restore] [--keep] [--iterations 10] [--flags "--some-switch=1 --other"]
 //   node tools/sidebar-latency-harness.mjs --analyze bench.json trace.json
 //
 // --scale small | large | a bench spec such as spaces=4,pins=500,folders=80,today=100,favorites=8,collapsed=50
@@ -55,7 +55,7 @@ function launch(o, dir, extra) {
   const flags = [`--user-data-dir=${dir}/profile`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain',
     '--disable-background-networking', '--disable-features=MacAppCodeSignClone',
     `--remote-debugging-port=${o.port}`, '--remote-debugging-address=127.0.0.1',
-    `--crescent-sidebar-bench-out=${dir}/bench.json`, ...extra];
+    `--crescent-sidebar-bench-out=${dir}/bench.json`, ...(o.flags ? String(o.flags).split(' ').filter(Boolean) : []), ...extra];
   // env -i: a test app must not inherit the agent's session (it would be killed with it).
   shell(o.host, `mkdir -p ${q(dir)} && env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL=/bin/zsh ` +
     `PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$TMPDIR" LANG=en_US.UTF-8 /usr/bin/open -g -n ${q(o.app)} --args ` +
