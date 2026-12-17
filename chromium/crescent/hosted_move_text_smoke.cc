@@ -291,6 +291,6 @@ int main() {
   TextRefusals();
   TextNeedsAndStands();
   TextQaLines();
-  printf("hosted move text smoke: %d checks, %d failures\n", g_checks, g_failures);
+  printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }
