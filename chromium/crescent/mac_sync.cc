@@ -630,6 +630,11 @@ std::string WatchTask(SyncReplicaService* service, base::FilePath) {
   return service->Watch(3);
 }
 
+// One look at Crescent Cloud's sweep of unused saved pages, and this Mac's report when one is due (sweep_report.h): the answer's text.
+std::string SweepTask(SyncReplicaService* service, base::FilePath) {
+  return service->Hosted("sweep", "{}");
+}
+
 // Lets go of a linked Profile (the person deleted it here, or the Hub no longer has it): what waits in the outbox goes first (a Profile cannot be let go of with commands waiting, and they are
 // the person's own edits), then the record forgets it, then the link goes, in this order, so that a crash repeats the release and never half-makes it. Nothing is sent for the Profile
 // itself: its Trash is never made (a joined Mac may not).
@@ -779,6 +784,7 @@ void MacSync::Start() {
   if (started_) return;
   started_ = true;
   timer_.Start(FROM_HERE, base::Milliseconds(kLookEveryMs), base::BindRepeating(&MacSync::Tick, base::Unretained(this)));
+  sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
   phone_sync::ShareStore::Get()->EnsureLoaded();
   // Wake sources besides the interval and the Hub's long poll: the network changed (Wi-Fi to a tailnet, a cable), and the Mac woke from sleep.
@@ -1254,6 +1260,7 @@ void MacSync::Tick() {
     StartRound(reason);
     return;
   }
+  MaybeSweep(hosted);
   WatchFacts watch;
   watch.busy = round_ != nullptr || move_paused_;  // (a long poll holds the replica's sequence; none starts while it must hold still)
   watch.watching = watching_;
@@ -1265,6 +1272,29 @@ void MacSync::Tick() {
   if (MayWatch(watch)) {
     watch_started_ms_ = now;
     StartWatch();
+  }
+}
+
+void MacSync::MaybeSweep(bool hosted) {
+  SweepFacts facts;
+  facts.busy = sweeping_ || move_paused_;
+  facts.hosted = hosted && !DesktopSyncJoin::Get()->hosted_origin().is_empty();
+  facts.up_to_date = view_.phase == View::Phase::kUpToDate && failures_ == 0;
+  facts.now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  facts.due_ms = sweep_due_ms_;
+  if (!MaySweep(facts)) return;
+  sweeping_ = DesktopSyncJoin::Get()->PostToReplica<std::string>(base::BindOnce(&SweepTask), base::BindOnce(&MacSync::OnSwept, weak_.GetWeakPtr()));
+}
+
+// Nothing of it is shown, and nothing about sync changes with what was answered.
+void MacSync::OnSwept(std::string answer) {
+  sweeping_ = false;
+  const auto parsed = ParseDict(answer);
+  const bool answered = AnswerOk(parsed);
+  sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + SweepNextMs(answered, answered ? parsed->FindInt("againInMs").value_or(0) : 0);
+  if (QaOn() && answered) {
+    const std::string* reason = parsed->FindString("reason");
+    Qa(base::DictValue().Set("event", "sweep").Set("reported", parsed->FindBool("reported").value_or(false)).Set("reason", reason ? *reason : std::string()));
   }
 }
 

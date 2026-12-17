@@ -227,6 +227,11 @@ bool ByPos(const Node* a, const Node* b) {
 
 }  // namespace
 
+std::string NamedFile(const Node& node) {
+  const Json* hash = node.capture ? node.capture->Get("hash") : nullptr;
+  return hash && hash->is_string() ? hash->as_string() : std::string();
+}
+
 std::vector<const Node*> Children(const State& state, const std::string& parent) {
   std::vector<const Node*> out;
   for (const auto& kv : state.nodes) if (kv.second.parent == parent) out.push_back(&kv.second);

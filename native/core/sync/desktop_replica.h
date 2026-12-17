@@ -13,6 +13,7 @@
 
 #include "native/core/sync/hub_client.h"
 #include "native/core/sync/publisher.h"
+#include "native/core/sync/sweep_report.h"
 
 namespace crescent::sync {
 
@@ -54,6 +55,8 @@ class DesktopReplica {
     // Which service a hosted replica belongs to ("production", "development"): kept in the sealed state, and state made for one
     // never opens for the other.
     std::string hosted_realm{};
+    // Sealed files this computer holds, if it holds any (not owned; it outlives the replica): the sweep's round puts back one the service has lost (SPEC 8.8).
+    BlobStore* files = nullptr;
   };
 
   explicit DesktopReplica(Config config);
@@ -202,6 +205,7 @@ class DesktopReplica {
   Json HostedHeld() const;
   Json HostedHomeIntent(const Json& arguments);
   Json HostedRepairKit();
+  Json HostedSweep();
   Json HostedApprove(const Json& request);
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status
@@ -230,6 +234,7 @@ class DesktopReplica {
   Config config_;
   std::unique_ptr<Crypto> crypto_;
   std::unique_ptr<Store> store_;
+  SweepRecord sweep_record_;  // told by core_ of what each entry names (hosted only), so it is destroyed after it
   std::unique_ptr<DeviceCore> core_;
   std::unique_ptr<HubClient> client_;
   Json state_;
