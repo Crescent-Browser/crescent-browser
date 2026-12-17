@@ -991,6 +991,12 @@ executable("hub_move_smoke") {
   sources = [ "hub_move_smoke.cc", "hub_move_policy.h", "mac_sync_policy.h", "held_folders.h", "hub_link_policy.h", "profile_node_name.h" ]
   deps = [ ":sync_core", "//base" ]  # (hub_link_policy.h reads the record: crescent::sync::Published)
 }
+# The move of the whole Hub to Crescent Cloud and back, the Mac's rules: what stands still, who the driver is made for, and the demote and the swap with a crash after every step
+# (hosted_move_policy.h), pure.
+executable("hosted_move_smoke") {
+  testonly = true
+  sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -1589,6 +1595,7 @@ group("sync_core_smokes") {
     ":sync_hosting_smoke",
     ":sync_hosting_move_smoke",
     ":hub_move_smoke",
+    ":hosted_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",

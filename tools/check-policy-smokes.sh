@@ -34,3 +34,5 @@ if grep -q "BEGIN import-default-smoke" "$crescent/browser_import_smoke.cc"; the
   run_block import-default-smoke "$crescent/browser_import_smoke.cc" "import_default_policy.h" \
     "import_default_smoke::CheckImportDefaultPlanning import_default_smoke::CheckImportDefaultFailureRetryUndo import_default_smoke::CheckUndoKeepsLaterWork import_default_smoke::CheckUndoKeepsLaterReplacements import_default_smoke::CheckWelcomeFolderTarget import_default_smoke::CheckBookmarkUndoRetryAfterFailedFlush" ""
 fi
+run_block hosted-move-smoke "$crescent/hosted_move_smoke.cc" "hosted_move_policy.h" \
+  "HostedWhatNext HostedHolds HostedAccountPick HostedStartRules HostedDemoteCrashes HostedSwapCrashes HostedQaLines" ""
