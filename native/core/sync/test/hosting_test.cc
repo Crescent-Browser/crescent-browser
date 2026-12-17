@@ -269,7 +269,7 @@ struct Cloud {
       };
       const bool founding = route == "/v2/vault" && request.method == "POST";
       if (!founding && !vault().MemberOf(device)) return HttpResponse{.status = 401, .headers = {}, .body = "{}"};
-      const bool exporting = lapsed && route == "/v2/snapshot" && device == booked && IntOf(ParseJson(request.body), "upTo") == vault().head();
+      const bool exporting = lapsed && route == "/v2/snapshot" && request.method == "PUT" && device == booked && IntOf(ParseJson(request.body), "upTo") == vault().head();
       Json body;
       if (route.starts_with("/v2/ops?after=")) body = hub->Call("pull", List({Json(device), Json(static_cast<int64_t>(std::stoll(route.substr(14)))), Json(100)}), Now());
       else if (route.starts_with("/v2/blobs?after=")) {
@@ -279,6 +279,9 @@ struct Cloud {
         const std::optional<Bytes> file = files->Get(route.substr(9));
         if (file) return signed_answer(200, ToString(*file));
         body = Object({{"ok", Json(false)}, {"error", Json("NOT_FOUND")}});
+      } else if (route == "/v2/snapshot" && request.method == "GET") {  // the stored checkpoint of the head, as it is
+        body = vault().snapshot().value_or(Object({{"error", Json("NOT_FOUND")}}));
+        body.Set("ok", vault().snapshot().has_value());
       } else if (paused && request.method != "GET") body = Object({{"ok", Json(false)}, {"error", Json("MOVE_IN_PROGRESS")}});
       else if (lapsed && request.method != "GET" && !exporting) body = Object({{"ok", Json(false)}, {"error", Json("ENTITLEMENT_INACTIVE")}});
       else if (founding) body = hub->Call("createVault", List({ParseJson(request.body)}), Now());
