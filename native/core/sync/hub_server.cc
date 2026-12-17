@@ -15,6 +15,7 @@ namespace {
 constexpr size_t kBodyLimit = 1024 * 1024;
 constexpr size_t kSnapshotBodyLimit = 48 * 1024 * 1024;
 constexpr size_t kBlobBodyLimit = 12 * 1024 * 1024;  // a sealed file, as raw bytes (SPEC 8.8)
+constexpr size_t kSweepBodyLimit = 4 * 1024 * 1024;  // a report to the hosted vault's sweep (SPEC 8.8); no desktop Hub serves it
 const char kBlobPrefix[] = "/v2/blob/";
 
 std::string Header(const HttpRequest& r, const char* name) {
@@ -93,6 +94,7 @@ HttpResponse HubServer::Error(const std::string& code, const std::string& messag
 size_t RequestBodyLimit(const std::string& target) {
   const std::string path = ParseTarget(target).path;
   if (path.rfind(kBlobPrefix, 0) == 0) return kBlobBodyLimit;
+  if (path == "/v2/sweep") return kSweepBodyLimit;
   return path == "/v2/snapshot" || path == "/v2/bootstrap" ? kSnapshotBodyLimit : kBodyLimit;
 }
 
