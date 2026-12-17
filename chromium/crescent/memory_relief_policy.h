@@ -39,12 +39,15 @@ struct ReliefPlan {
 
 constexpr bool Releases(const ReliefPlan& plan, ReliefKind kind) { return plan.release[static_cast<size_t>(kind)]; }
 
-// Moderate and critical pressure release the same things for now; critical pressure also reaches the stage 2 hook.
+// Moderate pressure releases what nobody can see going. A Mac that runs near its memory limit stays at that level for hours
+// and the signal repeats every few seconds, so the Space pictures, without which a swipe shows no neighbour, go only under
+// critical pressure, which also reaches the stage 2 hook.
 constexpr ReliefPlan PlanRelief(PressureLevel level) {
   ReliefPlan plan;
   if (level == PressureLevel::kNone) return plan;
-  plan.release = {true, true, true};
-  plan.critical_hook = level == PressureLevel::kCritical;
+  const bool critical = level == PressureLevel::kCritical;
+  plan.release = {true, critical, true};
+  plan.critical_hook = critical;
   return plan;
 }
 

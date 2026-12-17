@@ -26,16 +26,16 @@ void Plans() {
   const crescent::ReliefPlan moderate = crescent::PlanRelief(PressureLevel::kModerate);
   const crescent::ReliefPlan critical = crescent::PlanRelief(PressureLevel::kCritical);
   for (const ReliefKind kind : {ReliefKind::kSitePreviews, ReliefKind::kSpacePictures, ReliefKind::kBackdropCaches}) {
-    // Nothing is given back when there is no pressure; the same three things under both levels.
+    // Nothing is given back when there is no pressure, everything when it is critical, and all but the Space pictures (a
+    // swipe needs them) when it is moderate.
     CHECK(!crescent::Releases(none, kind));
-    CHECK(crescent::Releases(moderate, kind));
+    CHECK(crescent::Releases(moderate, kind) == (kind != ReliefKind::kSpacePictures));
     CHECK(crescent::Releases(critical, kind));
   }
-  // Only critical pressure reaches the place stage 2 hooks into, and nothing else differs yet.
+  // Only critical pressure reaches the place stage 2 hooks into.
   CHECK(!none.critical_hook);
   CHECK(!moderate.critical_hook);
   CHECK(critical.critical_hook);
-  CHECK(moderate.release == critical.release);
 }
 
 void Retries() {

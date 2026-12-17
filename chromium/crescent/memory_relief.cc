@@ -45,7 +45,7 @@ constexpr base::MemoryConsumerTraits kReliefTraits(
     base::MemoryConsumerTraits::IsStateful::kNo);
 
 // Stage 2 of docs/plans/memory.md hooks in here: what only critical pressure gives back (loaded pages of tabs nobody is
-// using, once stage 2 says which). Empty on purpose: stage 1 gives back the same under both levels.
+// using, once stage 2 says which). Empty on purpose: Chromium itself unloads idle tabs then.
 void ReleaseForStage2OnCriticalPressure() {}
 
 class MemoryRelief : public base::MemoryConsumer {
