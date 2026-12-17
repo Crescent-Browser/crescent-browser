@@ -424,6 +424,8 @@ struct SyncView: View {
     /// Under the status. That changes are sent later is only said of a phone that will send them.
     private var statusFooter: String? {
         let engine = environment.sync
+        // (a plan that stopped sync: nothing waits for Crescent Cloud to be reached, and the status says what happens instead)
+        if engine.isHosted, environment.planNotice?.blocking == true { return nil }
         if engine.isHosted, engine.state == .paired, !engine.isSuspended, engine.moved == nil, engine.cloudProblem == nil || engine.cloudProblem == .offline {
             return "What you change while offline waits here and is sent when Crescent Cloud can be reached. Your iPhone keeps working either way."
         }
@@ -526,7 +528,9 @@ struct SyncView: View {
                       contentType: .json, defaultFilename: SyncBackup.filename) { result in
             if case .failure = result { backupError = "The backup file could not be saved." } else { backupError = nil }
         }
-        .confirmationDialog("Disconnect from this computer?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+        // (alerts, not popovers: what stays and what is lost has to be readable with large text)
+        .alert("Disconnect from this computer?", isPresented: $confirmingDisconnect) {
+            Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) {
                 // (signed in, the phone is not left without a Hub: it sets sync up again for the account it is signed in to)
                 Task { if environment.account.isSignedIn { await environment.reconnectAsNewPhone() } else { await environment.disconnectFromComputer() } }
@@ -535,7 +539,8 @@ struct SyncView: View {
         } message: {
             Text(SyncRemoval.disconnect(signedIn: environment.account.isSignedIn))
         }
-        .confirmationDialog("Remove this library from this iPhone?", isPresented: $confirmingRemove, titleVisibility: .visible) {
+        .alert("Remove this library from this iPhone?", isPresented: $confirmingRemove) {
+            Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await environment.removeLibrary() } }
                 .accessibilityIdentifier("removeLibraryConfirm")
         } message: {

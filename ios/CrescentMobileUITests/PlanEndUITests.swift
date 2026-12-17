@@ -93,6 +93,7 @@ final class PlanEndUITests: XCTestCase {
             openSync()
             if let banner = state.banner { XCTAssertTrue(element(banner).waitForExistence(timeout: 15), "\(state.scenario): \(banner)") }
             XCTAssertTrue(element(state.status).waitForExistence(timeout: 30), "\(state.scenario) shows \(state.status)")
+            if state.blocks { XCTAssertFalse(element("syncFooter").exists, "\(state.scenario): nothing waits for Crescent Cloud") }
             bothAppearances("sync-" + state.scenario)
         }
     }

@@ -4,16 +4,20 @@ import SwiftUI
 /// to buy and nothing to choose: the person acts on a computer.
 struct PlanBanner: View {
     let notice: PlanNotice
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        // (with the largest text the icon goes above the words: beside them it takes a quarter of the width)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+        layout {
             Image(systemName: notice.blocking ? "exclamationmark.icloud" : "icloud").foregroundStyle(notice.blocking ? Color.orange : .secondary)
             VStack(alignment: .leading, spacing: 4) {
                 if let title = notice.title { Text(title).font(.subheadline.weight(.semibold)) }
                 Text(notice.text).font(.footnote).foregroundStyle(notice.title == nil ? .primary : .secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(notice.id)
