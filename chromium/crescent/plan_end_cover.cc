@@ -428,15 +428,22 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     Hide(view_->tab_overlay_view(), hid_tab_overlay_);
   }
   void ShowUnder() {
-    if (hid_frame_ && widget_->non_client_view()) widget_->non_client_view()->SetVisible(true);
+    if (hid_frame_) Unhide(widget_->non_client_view());
     if (!view_) return;
-    if (hid_overlay_ && view_->overlay_view()) view_->overlay_view()->SetVisible(true);
-    if (hid_tab_overlay_ && view_->tab_overlay_view()) view_->tab_overlay_view()->SetVisible(true);
+    if (hid_overlay_) Unhide(view_->overlay_view());
+    if (hid_tab_overlay_) Unhide(view_->tab_overlay_view());
   }
+  // Hidden views leave the accessibility tree by themselves, but the page among them is no view and would stay, with its links and fields. So the hidden part has nothing under it meanwhile.
   static void Hide(views::View* view, bool& hid) {
     if (!view || !view->GetVisible()) return;
     view->SetVisible(false);
+    view->GetViewAccessibility().SetIsLeaf(true);
     hid = true;
+  }
+  static void Unhide(views::View* view) {
+    if (!view) return;
+    view->GetViewAccessibility().SetIsLeaf(false);
+    view->SetVisible(true);
   }
   bool IsFramesOwn(const views::Widget* widget) const { return view_ && (widget == view_->overlay_widget() || widget == view_->tab_overlay_widget()); }
   void Watch(views::Widget* owned) {
