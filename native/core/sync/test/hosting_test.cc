@@ -546,9 +546,6 @@ void UploadFencesAndRefusals() {
   Must(EveryCrash(r.a.journal.get(), [&] { return abort(refusal); }, "abort"), "aborted");
   Check(Phase(Reread(r, r.a.journal.get())) == "active", "serving again");
   Must(abort(refusal), "the same abort again");
-  Phone later(&r.provider);
-  later.target = &r.a;
-  Check(!Ok(later.client->PairStart(S(code, "url"), "Later", "ios")), "the code that was showing at the freeze stays gone");
   Refused(abort(r.cloud.Refusal(r.vault(), u.move_id, "to-cloud")), "MOVE_CANCELLED", "another refusal of an ended move");
   Refused(Freeze(r.a, r.cloud, &u), "MOVE_CANCELLED", "a late freeze of an ended move");
   Refused(Intend(r.a, r.cloud, &u), "MOVE_CANCELLED", "an intent for an ended move");
@@ -574,6 +571,24 @@ void RefusalBeforeFreeze() {
   Must(Freeze(r.a, r.cloud, &next), "goes on");
   Must(abort(), "the same refusal is still answered");
   Check(Phase(r.a.Call("hostingStatus")) == "frozen", "and the other upload stays frozen");
+}
+
+// A pairing code that is showing ends with the freeze: it does not come back when the Hub serves again.
+void CodeEndsAtTheFreeze() {
+  for (const bool frozen : {false, true}) {
+    g_scenario = frozen ? "a code at a freeze" : "a code without a freeze";
+    Rig r;
+    Upload u;
+    Must(Intend(r.a, r.cloud, &u), "the intent");
+    const Json code = Must(r.a.Call("pairingCode", Object({{"routes", List({Object({{"k", Json("ip")}, {"host", Json("127.0.0.1")}, {"port", Json(1)}})})}})), "a code");
+    if (frozen) {
+      Must(Freeze(r.a, r.cloud, &u), "freeze");
+      Must(r.a.Call("hostingAbort", Destination(r.cloud, {{"refusal", r.cloud.Refusal(r.vault(), u.move_id, "to-cloud")}})), "resumed");
+    }
+    Phone later(&r.provider);
+    later.target = &r.a;
+    Check(Ok(later.client->PairStart(S(code, "url"), "Later", "ios")) != frozen, "the code is good only where nothing froze");
+  }
 }
 
 void UploadCompletes() {
@@ -1038,11 +1053,16 @@ void FencedWhateverWaits() {
       DeviceCore core(r.provider.table(), r.a.device->table());
       const KeyPair key = r.crypto.ImportScalar(r.a.scalar);
       Must(core.SetDeviceKey(key.handle, key.public_key), "key");
+      Must(core.Command(PinCommand("own", "sa")), "an edit of this computer");
       Must(core.RevokeDevice(r.other.id()), "signed, and the computer stops before the Hub has it");
     }
     SetRow(r.a.journal.get(), "state", std::string(kInjectedFrozen));
+    const int64_t head = Hub::FromStore(&r.crypto, Store(r.a.journal->table())).head();
     r.a.Restart();
     Check(True(r.a.hub->core()->Status(), "memberInFlight"), "a fenced Hub opens and keeps the record");
+    r.a.Call("sync");
+    Check(r.a.state().head() == head && IntOf(r.a.hub->core()->Status(), "outbox") == 1,
+          "this computer's own outbox is not written to a fenced Hub, and keeps the edit: " + CanonicalJson(r.a.hub->core()->Status()));
     Upload u;
     Refused(Intend(r.a, r.cloud, &u), "MOVE_IN_PROGRESS", "the fence is said before anything else");
   }
@@ -1416,6 +1436,37 @@ void StagingBothWays() {
     return copy;
   };
   MemoryStore unused;
+  // At the same head with the same chain, a tree that is not the checkpoint's is not level either.
+  {
+    auto copy = std::make_unique<MemoryStore>();
+    copy->Load(replica->Dump());
+    Store store(copy->table());
+    int altered_rows = 0;
+    for (const auto& [key, value] : store.Scan("core.state")) {
+      std::string changed = value;
+      const size_t at = changed.find("\"title\":\"athome\"");
+      if (at == std::string::npos) continue;
+      changed.replace(at, 16, "\"title\":\"atHome\"");
+      store.Begin();
+      store.Put("core.state", key, changed);
+      store.Commit();
+      ++altered_rows;
+    }
+    Check(altered_rows == 1, "one row of the tree is altered");
+    Refused(down(copy.get(), &unused), "NOT_LEVEL", "a replica whose tree is another");
+  }
+  // The same tree is not enough: a replica that has not taken the whole journal is behind, even when what it lacks changes no node.
+  {
+    auto copy = std::make_unique<MemoryStore>();
+    copy->Load(replica->Dump());
+    Store store(copy->table());
+    Json meta = *store.GetJson("core.meta", "state");
+    meta.Set("cursor", IntOf(meta, "cursor") - 1);
+    store.Begin();
+    store.PutJson("core.meta", "state", meta);
+    store.Commit();
+    Refused(down(copy.get(), &unused), "NOT_LEVEL", "a replica one entry behind with the same tree");
+  }
   Cloud elsewhere(&r.provider);
   Refused(down(altered("hubKey", Json(elsewhere.Key())).get(), &unused), "NOT_READY", "a replica of another service");
   Refused(down(altered("scalar", Json(Base64(Bytes(32, 8)))).get(), &unused), "NOT_READY", "another computer's replica");
@@ -1461,6 +1512,7 @@ void StagingBothWays() {
 int main() {
   UploadFencesAndRefusals();
   RefusalBeforeFreeze();
+  CodeEndsAtTheFreeze();
   UploadCompletes();
   MoveHome();
   DiscardTheCopy();

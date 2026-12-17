@@ -913,7 +913,7 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       // What the host's half of the rules between the two kinds of move needs (SPEC 8.9). A record that is signed and kept may already have been offered, whatever
       // the host's own notes say: only the account service ends such a move.
       const Json* record = move ? move->Get("record") : nullptr;
-      r.Set("offerMayHaveBeenSent", (record && record->is_object()) || (move && (StrOf(*move, "state") == "offered" || StrOf(*move, "state") == "moved")));
+      r.Set("offerMayHaveBeenSent", record && record->is_object());  // (an offered or moved row always keeps its record)
       r.Set("hostedHistory", hub_->hub().HostedHistory());
       r.Set("hosting", hub_->hub().HostingFence());
       return r;
