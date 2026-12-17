@@ -164,6 +164,9 @@ crescent_status crescent_pairing_status(crescent_core* core, const char* pairing
 crescent_status crescent_pairing_decide(crescent_core* core, const char* pairing_id, int approve, int64_t now_ms, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingDecide(Str(pairing_id), approve != 0, now_ms)); }
 crescent_status crescent_pairing_publish(crescent_core* core, const char* pairing_id, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingPublish(Str(pairing_id))); }
 crescent_status crescent_pairing_publish_journaled(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingPublishJournaled()); }
+crescent_status crescent_core_accept_hosting_move(crescent_core* core, const char* receipts_json, const char* membership_json, crescent_buffer* out) {
+  CORE_CALL(core, out, core->impl->AcceptHostingMove(Parse(receipts_json), Parse(membership_json).items()));
+}
 crescent_status crescent_core_pending_membership(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PendingMembership()); }
 crescent_status crescent_core_confirm_kit_saved(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->ConfirmKitSaved()); }
 crescent_status crescent_core_cancel_membership(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->CancelMembership()); }

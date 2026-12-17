@@ -78,7 +78,7 @@ Version 4 adds each device's open tabs (SPEC 6.10, `docs/device-open-tabs.md`), 
 ## Moving the whole Hub to Crescent Cloud and back
 
 The records are those of `packages/protocol/src/hosting-transfer.mjs` (vectors `hosting-transfer.json`); the Hub's state machine follows
-`packages/hub/sql-hosting.mjs`. The network calls to Crescent Cloud and the accounts service are the host's and are not in this library.
+`packages/hub/sql-hosting.mjs`. `HostingMove` (`hosting_move.h`, below) makes the whole move over the network through what the host gives it; the calls under it, described first, are what it does.
 
 A Hub keeps one authority state in its store (`hub.hosting`), changed in one transaction per step, so a crash leaves it before or after a step:
 
@@ -93,6 +93,27 @@ A Hub keeps one authority state in its store (`hub.hosting`), changed in one tra
 The fence holds against every writer, the Hub's own device included; reads go on. A move id ends once, committed or refused, and repeats answer the
 same. The `history` flag is written in the same transaction as a stored receipt and is never cleared: such a vault never moves directly between two
 computers again (SPEC 8.9). `DesktopHub::HostedHistoryOf` answers it for any store a computer has of a vault, a replica's included.
+
+### What the host calls
+
+`HostingMove` is one driver for both directions, with no thread, clock or network of its own. The host gives it (`HostingMove::Config`, `HostingMoveHost`): the transport to the sync service (the one of the
+hosted replica), the accounts service's `POST /api/hosted-hub/move`, a store that holds nothing but the driver's record, the Hub or the replica and their stores, the Hub key, the published receipts, the clock,
+random numbers and the free disk space. Then, one call at a time and off the UI thread:
+
+1. `Status()` at every start of the browser. Anything but `idle` is a move to take up again, with the same stores as before, whether or not anybody is signed in.
+2. `Start("upload")`, or `Start("home", choiceVersion)`.
+3. `Step()`, again after `nextDelayMs`, until the state is `done`, `cancelled` or `failed`. Then `Clear()`.
+
+**Signed out, or another account.** The host still opens the driver (empty `account` and `installation` when nobody is signed in), gives it the Hub or the replica and calls `Step()`, and makes a new driver
+when the account changes. Only `Start` needs an account. Such a driver asks the accounts service nothing and takes the move no further, but asks the sync service what became of it and applies what is proven,
+so a Hub is not left frozen, or a copy half received, for a move that was closed meanwhile. Telling the accounts service waits (problem `account`).
+
+`Cancel()` while `canCancel`, `Retry()` when the person tries again, `KitSaved()` once they saved the Recovery Kit that the `kit` state shows. `hosting_move.h` lists the states and the problem codes. While a
+move is not over, its problem is what it waits for, and it goes on by itself once that is gone (space freed, the right account signed in, the browser updated).
+
+When `applied` turns true the vault is at the other place and this computer's stores for it are complete: after an upload open the replica on the store given for `EmptyReplicaStore`; after a move home open
+`DesktopHub` on the stores given for `EmptyDeviceStore` and `HomeStores`, with the key given to `KeepHubKey`. Keep the old Hub opened (upload) or the old replica opened (move home) for the driver until the
+state is `done`, after a restart too: the two services are still to be told, with its key.
 
 **Upload** (this computer's Hub is the source; `DesktopHub::Call`, with `destination` = the transport key of Crescent Cloud's hosting generation):
 
@@ -131,6 +152,15 @@ that goes on from the move's position with another move and ends at another Hub.
 `begin`, `freeze` and `abort` of `/v2/hub/move/*` answer `NOT_READY` with `reason: "hosted"` once the vault has hosted history, and `begin` and
 `freeze` answer `MOVE_IN_PROGRESS` while a hosted move keeps the Hub. `moveStatus` tells the host what its own half needs: `offerMayHaveBeenSent` (only the account service ends such a move),
 `hostedHistory` (nothing is signed or offered) and `hosting` (the fence).
+
+**Following a library that moved.** Another computer, or a phone, finds where the vault went only from its published receipts, verified from the Hub key it pinned (`FollowHostingPin`, `hosting_transfer.h`):
+each is signed by both ends and by the member who moved it, under a membership chain that extends the one the device knows, up to a journal head no lower than it has read. `DesktopReplica::FollowHosting`
+(receipts, membership, realm, and the address of the new computer when it went to one) points a Mac at the new place; `crescent_core_accept_hosting_move` does the same for a phone. Queued edits stay queued
+and are sent once. A write refused because the Hub is fenced for a move (`MOVE_IN_PROGRESS`) waits and is tried again; a `HUB_MOVED` answer stops the replica with that reason until the host follows.
+
+The host gets the two inputs, and finds the new computer. The **receipts** come from the accounts service. The **chain** is first the one the device knows: pass an empty array. A device added before the move
+that this one never heard of makes that chain too short (`BAD_HOSTING_TRANSFER`); then ask the place the last receipt names for its chain, `GET /v2/handover` (`DesktopReplica::ChainAt` on a Mac), and follow
+with that. The chain proves itself, record by record; the answer's signature cannot be checked against the old pin, and is not.
 
 ## Build and test
 

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "native/core/sync/bytes.h"
@@ -77,6 +78,23 @@ struct HostingFollowParams {
 };
 struct HostingFollowed { int64_t index = 0; std::string hash; Bytes hub_key; int64_t head = 0; };
 HostingFollowed FollowHostingReceipts(const Crypto& crypto, const HostingFollowParams& params);
+
+// For a device that follows the vault (a joined computer, a phone) after the whole Hub moved: where it is to look now, from the receipts alone.
+constexpr size_t kMaxHostingHistory = 1024;  // the most receipts of a vault one call reads
+struct HostingPinParams {
+  Json receipts, membership;  // the vault's receipts, oldest first (they may start before the ones this device saw), and the chain they were made under
+  Bytes pinned;               // the Hub key this device trusts now
+  std::optional<HostingPosition> position;  // the last receipt it followed; none before the first
+  Json known_membership = Json::MakeArray();
+  int64_t minimum_head = 0;   // how far this device has read the journal
+};
+struct HostingPin {
+  bool moved = false;      // false: the vault is where this device looks already, or the receipts add nothing
+  bool to_cloud = false;   // the last move went to the hosted service, else to a computer
+  HostingFollowed followed;
+};
+// Every receipt is verified link by link from the pinned key (from the stored position once there is one), so nothing but the Hub being left can say where the vault went.
+HostingPin FollowHostingPin(const Crypto& crypto, const HostingPinParams& params);
 
 // The offer's payload commits to this checkpoint. Returns the checkpoint's description.
 Json VerifyHostingCheckpoint(const Crypto& crypto, const Json& offer, const Json& membership, const Json& snapshot);
