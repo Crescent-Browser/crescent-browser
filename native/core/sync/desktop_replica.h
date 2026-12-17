@@ -41,6 +41,8 @@ using CommitGuard = std::function<bool(const std::function<void()>& commit)>;
 class DesktopReplica {
  public:
   static constexpr char kSealedSpace[] = "desktop.client";
+  // In kSealedSpace, for a replica made from a Hub that was moved to Crescent Cloud: {"history":true,"receipt":{..}}. The vault has been on Crescent Cloud.
+  static constexpr char kHostingKey[] = "hosting";
 
   struct Config {
     const crescent_crypto* crypto = nullptr;
@@ -65,6 +67,12 @@ class DesktopReplica {
   Json Status() const;
   Json PairStart(const std::string& code, const std::string& name);
   Json PairPoll();
+  // The hosted service's actions. Two are this computer's half of a move home (README, "Move the whole Hub"), which the Hub store cannot do:
+  // `held` -> {ok, membership, head}: the chain and the journal position this replica holds, for Hub::HostingReceive.
+  // `homeIntent {moveId, previous:{index,hash}, files:[{hash,bytes}]}` -> {ok, intent, membership, checkpoint}: pulls to the head, stores a checkpoint there
+  // and signs this member's consent to the move from the service to this computer. `previous` is where the vault's receipt chain stands: the receipt it last
+  // moved by (its index and HostingTransferHash), or {index:0, hash: 64 zeros} for a vault made at the service that never moved. The host keeps the answer: a
+  // second call signs over another checkpoint. NOT_READY when this computer is not a member that is level with the vault, or membership work waits.
   Json Hosted(const std::string& action, const Json& arguments);
   // Abandons only a local, not-yet-enrolled attempt. It cannot revoke or
   // dismiss a request the previous Hub already received.
@@ -134,6 +142,13 @@ class DesktopReplica {
   // throw away.
   static Json StageFromHub(const crescent_crypto* crypto, const crescent_store* device_store, const crescent_store* replica_store, const Bytes& scalar, const Json& move_record,
                            const DesktopHubRoute& route, const std::vector<std::pair<std::string, std::string>>& links, int64_t now);
+  // After an upload: Crescent Cloud has the vault, and this computer, which was its Hub, stays its member. Stages THIS computer's stores as a hosted
+  // replica's: `device_store` and `hub_store` are the Hub's (only read), `replica_store` is empty and becomes the DesktopReplica store. Needs the Hub's receipt of the
+  // completed upload (NOT_READY otherwise), no membership work (PENDING_MEMBERSHIP), and `scalar`, this device's key (KEY_MISMATCH). Edits of this computer that the
+  // Hub never took go along in its outbox. The relationship it writes: the hosted service `realm` and its key from the receipt, `founder`, one link per Profile.
+  // Returns {"ok":true}. A failure leaves `replica_store` for the host to throw away. The host keeps `hub_store`: a move home follows from the receipt in it.
+  static Json StageFromUpload(const crescent_crypto* crypto, const crescent_store* device_store, const crescent_store* hub_store, const crescent_store* replica_store,
+                              const Bytes& scalar, const std::string& realm, const std::vector<std::pair<std::string, std::string>>& links);
 
   // The same facade DesktopHub::CallText gives the publisher, with this device's own answers: `status`, `tree` (the view: confirmed state with this device's waiting commands),
   // `themeRecords` (the view's theme records alone, theme_sync.h ThemeRecordsAnswer; NOT_READY until the first bootstrap is done and while blocked), `iconRecords` (the same for site
@@ -161,6 +176,8 @@ class DesktopReplica {
   Json HostedPrepare(bool founder);
   Json HostedBind(const Json& grant);
   Json HostedSetup(const Json& profile);
+  Json HostedHeld() const;
+  Json HostedHomeIntent(const Json& arguments);
   Json HostedApprove(const Json& request);
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status

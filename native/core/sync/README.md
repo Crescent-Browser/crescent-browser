@@ -13,6 +13,7 @@ BoringSSL and SQLite in Chromium, CryptoKit and SQLite on iOS, OpenSSL and a map
 | `crescent_sync.h` / `.cc` | The C interface other code builds against (Swift, Objective-C++, Chromium). No exception crosses it. ABI version 1. |
 | `core.h` | `DeviceCore`: one device's key, vault chain and keys, state, outbox, pairing (both sides), revocation, Recovery Kit, restore. One store transaction per call. |
 | `hub.h` | `Hub` (the journal rules of SPEC 8) and `PersistentHub` (the same, persisted call by call and rebuilt from its store), and `BlobStore`, where the host keeps the Hub's sealed files (SPEC 8.8: snapshots' files, never in a store transaction; `MemoryBlobStore` for tests). |
+| `hosting_transfer.h` | The signed records of a move of the whole Hub between a computer and Crescent Cloud: intent, offer, ready, receipt and refusal, and following receipts. The Hub's side of the move is in `hub.h` (`hub_hosting.cc`); see below. |
 | `hub_server.h` | Transport v2 as a pure request handler: signed requests, replay window, signed answers, pairing endpoints, the desktop's own actions, `Resume()` after a crash. |
 | `hub_client.h` | The device side of transport v2: signed calls, a pinned Hub key, pairing, the sync loop (bounded work: `complete:false` means call again), and the file calls (raw bytes, checked against their hash). |
 | `model.h`, `replica.h`, `envelope.h`, `membership.h`, `pairing.h`, `kit.h`, `transport.h`, `pos.h`, `json.h`, `bytes.h`, `crypto.h`, `store.h`, `client.h` | The protocol, layer by layer. |
@@ -73,6 +74,63 @@ Version 4 adds each device's open tabs (SPEC 6.10, `docs/device-open-tabs.md`), 
   written like any pin).
 
 `packages/protocol/vectors/open-tabs.json` is run by `crescent_sync_vectors` in full (scenarios, rebase, older reader, snapshots, states), with extra checks of the op rules, sealing and a random run (`test/vectors_test.cc`).
+
+## Moving the whole Hub to Crescent Cloud and back
+
+The records are those of `packages/protocol/src/hosting-transfer.mjs` (vectors `hosting-transfer.json`); the Hub's state machine follows
+`packages/hub/sql-hosting.mjs`. The network calls to Crescent Cloud and the accounts service are the host's and are not in this library.
+
+A Hub keeps one authority state in its store (`hub.hosting`), changed in one transaction per step, so a crash leaves it before or after a step:
+
+| `phase` | | writes |
+| --- | --- | --- |
+| none, `active` | the Hub serves | taken |
+| `frozen` | it offered an upload | `MOVE_IN_PROGRESS` |
+| `moved` | Crescent Cloud is the Hub | `HUB_MOVED` |
+| `receiving` | a move home: files are arriving | `MOVE_IN_PROGRESS` |
+| `ready` | the copy is installed and closed | `MOVE_IN_PROGRESS` |
+
+The fence holds against every writer, the Hub's own device included; reads go on. A move id ends once, committed or refused, and repeats answer the
+same. The `history` flag is written in the same transaction as a stored receipt and is never cleared: such a vault never moves directly between two
+computers again (SPEC 8.9). `DesktopHub::HostedHistoryOf` answers it for any store a computer has of a vault, a replica's included.
+
+**Upload** (this computer's Hub is the source; `DesktopHub::Call`, with `destination` = the transport key of Crescent Cloud's hosting generation):
+
+1. `hostingUploadIntent {moveId, destination}` → `{intent, membership, checkpoint, files}`. It stores the checkpoint at the head first; nothing is fenced. Send it to the preflight.
+2. When the preflight answers ready: `hostingFreeze {intent, destination}` → `{offer}`. `NOT_READY` or `BAD_HOSTING_TRANSFER`: something waits (`reason: "membership"`, an unsent edit) or the journal moved on; start at 1 once it is done.
+3. Give Crescent Cloud the offer, the files (read from the host's `BlobStore`) and the checkpoint, and ask it to activate.
+4. `hostingComplete {receipt, destination}` with its receipt, or `hostingAbort {refusal, destination}` with its signed refusal. After a lost answer, ask the outcome of the move id and use what it proves: nothing else unfreezes the Hub.
+5. `DesktopReplica::StageFromUpload` into new replica stores, then open the replica. Keep the Hub store: a move home follows from the receipt in it.
+
+After a crash, `hostingStatus` says where the Hub is. Frozen: `hostingUploadCopy` returns the offer with everything it commits to, so go on at 3.
+Moved: go on at 5. Staging that did not finish is thrown away and done again.
+
+**Move home** (the destination; `PersistentHub::Hosting` on the kept Hub store, or an empty one on a new computer, then `Hub`'s calls):
+
+1. `HostingFollow`, as often as needed, when the vault has moved between other Hubs since this one held it (at most 64 new receipts a call).
+2. `HostingReceive`, with the chain and position the replica holds (`DesktopReplica::Hosted("held")`), `hub_move_attempt` set while this computer takes
+   over from another one. While this Hub is `receiving` or `ready`, the host starts no such take-over. `HostingStage` the files; Crescent Cloud serves on.
+3. Book the move at the accounts service (its prepare). Only then `Hosted("homeIntent", {moveId, previous, files})` → `{intent, membership, checkpoint}`:
+   the replica pulls to the head, stores a checkpoint there and signs. While the plan has lapsed, Crescent Cloud takes that checkpoint only from the member of
+   a booked move. Pause Crescent Cloud with the intent. A vault that moved on first is refused there: ask again.
+
+   `previous` is where the vault's receipt chain stands: the index and `HostingTransferHash` of the receipt it last moved by, as Crescent Cloud's hosting
+   status gives it. A vault made at Crescent Cloud that never moved has none: `{index: 0, hash: <64 zeros>}`. The same goes to `HostingReceive`.
+4. `HostingStage` what is new, then `HostingReady` → `ready`: the copy is installed, and nothing can be written to it.
+5. Switch at Crescent Cloud, then `HostingOpen` with the receipt.
+6. `DesktopHub::StageFromHosted` into a new device store, then `DesktopHub::Open` on it and the Hub store.
+
+After a crash, `HostingStatus` says where the Hub is. `receiving`: stage the files again (those that are there are kept) and go on; until `ready` the Hub
+keeps no intent, so the host saves the whole answer of `homeIntent` before it pauses Crescent Cloud, which stores no new checkpoint while paused. `ready`:
+the state has the `intent` and the `ready` to switch with. `active`: go on at 6.
+
+`HostingDiscard` drops what was received. An installed copy goes only on Crescent Cloud's signed refusal of the move, or on a verified receipt chain
+that goes on from the move's position with another move and ends at another Hub.
+
+**The two kinds of move.** An upload is refused while a move to another computer may have been offered; a preparation gives way at the freeze. The
+`begin`, `freeze` and `abort` of `/v2/hub/move/*` answer `NOT_READY` with `reason: "hosted"` once the vault has hosted history, and `begin` and
+`freeze` answer `MOVE_IN_PROGRESS` while a hosted move keeps the Hub. `moveStatus` tells the host what its own half needs: `offerMayHaveBeenSent` (only the account service ends such a move),
+`hostedHistory` (nothing is signed or offered) and `hosting` (the fence).
 
 ## Build and test
 
