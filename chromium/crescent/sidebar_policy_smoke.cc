@@ -63,6 +63,7 @@
 #include "crescent/space_pager_policy.h"
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
+#include "crescent/proposal_memo.h"
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
@@ -6230,6 +6231,59 @@ void SidebarRefreshPolicy() {
   CHECK(!SpaceCardOwnsKey("title:Default/s", "Default/s1"));
   CHECK(!SpaceCardOwnsKey("nocolon", "Default/s1"));
   std::cout << "SIDEBAR_REFRESH_POLICY_PASS\n";
+
+  // A layout's proposals are kept for the sizes asked, until the layout is invalidated.
+  struct FakeBound {
+    bool bounded;
+    int number;
+    bool is_bounded() const { return bounded; }
+    int value() const { return number; }
+  };
+  struct FakeBounds {
+    FakeBound w, h;
+    const FakeBound& width() const { return w; }
+    const FakeBound& height() const { return h; }
+  };
+  {
+    ProposalMemo<std::string> memo;
+    int calculated = 0;
+    auto ask = [&](FakeBounds b) {
+      return memo.GetOrCalculate(ProposalKeyOf(b), [&] { ++calculated; return std::to_string(b.w.number) + "x" + std::to_string(b.h.number); });
+    };
+    const FakeBounds narrow{{true, 280}, {false, 0}}, tall{{true, 280}, {true, 900}}, unbounded{{false, 0}, {false, 0}};
+    CHECK_EQ(ask(narrow), "280x0");
+    CHECK_EQ(ask(narrow), "280x0");  // the second answer is kept
+    CHECK_EQ(calculated, 1);
+    ask(tall);
+    ask(unbounded);
+    ask(narrow);
+    ask(tall);
+    CHECK_EQ(calculated, 3);  // three different sizes, each calculated once
+    CHECK(ProposalKeyOf(narrow) == (ProposalKey{280, kUnboundedProposal}));
+    CHECK(!(ProposalKeyOf(narrow) == ProposalKeyOf(tall)));
+    CHECK(!(ProposalKeyOf(unbounded) == ProposalKeyOf(narrow)));
+    memo.Clear();
+    CHECK_EQ(memo.size(), 0u);
+    ask(narrow);
+    CHECK_EQ(calculated, 4);  // invalidated: asked again
+    // Only the last eight are kept.
+    for (int width = 1; width <= 12; ++width) ask({{true, width}, {false, 0}});
+    CHECK_EQ(memo.size(), ProposalMemo<std::string>::kCapacity);
+    calculated = 0;
+    ask({{true, 12}, {false, 0}});
+    CHECK_EQ(calculated, 0);
+    ask({{true, 1}, {false, 0}});
+    CHECK_EQ(calculated, 1);
+    // A layout that is invalidated while it calculates keeps nothing of that calculation.
+    ProposalMemo<int> reentrant;
+    int runs = 0;
+    auto invalidated = [&] { return reentrant.GetOrCalculate({3, 4}, [&] { ++runs; reentrant.Clear(); return 7; }); };
+    CHECK_EQ(invalidated(), 7);
+    CHECK_EQ(invalidated(), 7);
+    CHECK_EQ(runs, 2);
+    CHECK_EQ(reentrant.size(), 0u);
+    std::cout << "PROPOSAL_MEMO_PASS\n";
+  }
 }
 
 int main() {

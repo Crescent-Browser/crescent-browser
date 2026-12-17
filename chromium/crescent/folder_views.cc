@@ -1000,9 +1000,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     const int mark = MarkOf(tab);
     if (mark != mark_) {
       mark_ = mark;
-      if (mark == 0) SetBackground(nullptr);
-      else SetBackground(views::CreateRoundedRectBackground(
-          mark == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
+      press_marked_ = false;  // the page is in front now: the mark is no guess any more
+      ApplyMark();
     }
     GetViewAccessibility().SetIsSelected(tab->IsSelected());
     const bool unloaded_row = PinRowButtonOf(tab) == PinRowButton::kRemove;
@@ -1019,6 +1018,27 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   static gfx::Size FaviconSizeOf(content::WebContents* contents) {
     auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents);
     return driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty() ? driver->GetFavicon().Size() : gfx::Size();
+  }
+  // The row's background for what it is (`mark_`).
+  void ApplyMark() {
+    if (mark_ == 0) SetBackground(nullptr);
+    else SetBackground(views::CreateRoundedRectBackground(
+        mark_ == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
+    SchedulePaint();
+  }
+  // The press shows the row as the page in front at once, inside the press, not after the click's work (opening the page, laying the
+  // window out): what the release does follows. A press that is no click (a drag, the pointer let go elsewhere) takes it back.
+  void MarkPress(const ui::MouseEvent& event) {
+    if (in_split_row_ || press_marked_ || mark_ == 2 || !tab_ || !event.IsOnlyLeftMouseButton() || event.IsShiftDown() ||
+        IsSelectionModifierDown(event))
+      return;
+    press_marked_ = true;
+    SetBackground(views::CreateRoundedRectBackground(kColorTabBackgroundActiveFrameActive, kRowRadius));
+    SchedulePaint();
+  }
+  void UnmarkPress() {
+    if (!std::exchange(press_marked_, false)) return;
+    ApplyMark();
   }
   // 0 none, 1 selected, 2 in front (a split view's row is drawn as one shape behind its pages: no mark of their own).
   static int MarkOf(tabs::TabInterface* tab) { return tab->IsActivated() ? 2 : tab->IsSelected() ? 1 : 0; }
@@ -1228,10 +1248,14 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     // A middle click on a split view's row closes it, as on the tab strip's rows.
     if (ClosesRow(event)) return true;
     drag_.Pressed(event);
+    MarkPress(event);
     return views::LabelButton::OnMousePressed(event);
   }
   bool OnMouseDragged(const ui::MouseEvent& event) override {
-    if (!in_snoozed_ && tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) return true;
+    if (!in_snoozed_ && tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) {
+      UnmarkPress();
+      return true;
+    }
     return views::LabelButton::OnMouseDragged(event);
   }
   void OnMouseReleased(const ui::MouseEvent& event) override {
@@ -1242,14 +1266,17 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       return;
     }
     if (drag_.Released()) {
+      UnmarkPress();
       SetState(STATE_NORMAL);
       return;
     }
     views::LabelButton::OnMouseReleased(event);
+    UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
   }
   void OnMouseCaptureLost() override {
     drag_.Cancel();
     views::LabelButton::OnMouseCaptureLost();
+    UnmarkPress();
   }
  private:
   bool ClosesRow(const ui::MouseEvent& event) const {
@@ -1276,6 +1303,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   GURL icon_url_;
   gfx::Size icon_size_;
   int mark_ = 0;
+  bool press_marked_ = false;  // pressed and shown as the page in front before the click did anything (MarkPress)
   std::u16string description_;
   std::u16string spoken_;  // what a snooze indicator adds to the name ("due", "snoozed, 2h left")
 };

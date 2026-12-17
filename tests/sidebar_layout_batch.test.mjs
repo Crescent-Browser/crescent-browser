@@ -66,3 +66,21 @@ test('a folder is built apart from the window and put in whole, in its place, af
   assert.ok(rebuild.indexOf('changed |= RemoveBlocks(live);') < rebuild.indexOf('AddChildViewAt(std::move(fresh)'), 'folders that left go first');
   assert.match(rebuild, /AddChildViewAt\(std::move\(fresh\), std::min\(\*parent\(\)->GetIndexOf\(this\) \+ block_order_\.size\(\), parent\(\)->children\(\)\.size\(\)\)\)/, 'a new folder is put in where it belongs, not at the front');
 });
+
+test('the strip\'s and the pinned area\'s layouts keep their proposals until they are invalidated (step 2b-2b)', () => {
+  const memo = read('chromium/crescent/proposal_memo.h');
+  assert.match(memo, /template <typename Calculate>\n\s*Value GetOrCalculate\(/);
+  assert.deepEqual([...memo.matchAll(/#include "([^"]+)"/g)], [], 'the memo is portable: standard headers only');
+  const strip = added('chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc');
+  assert.match(strip, /vertical_memo_\.GetOrCalculate\(crescent::ProposalKeyOf\(size_bounds\), \[&\] \{\n\s*return CalculateVerticalLayout\(tab_strip_view, size_bounds\);/);
+  assert.match(strip, /void TabStripViewLayout::OnLayoutChanged\(\) \{\n\s*views::LayoutManagerBase::OnLayoutChanged\(\);\n\s*vertical_memo_\.Clear\(\);/);
+  const pinned = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc');
+  assert.match(pinned, /memo_\.GetOrCalculate\(crescent::ProposalKeyOf\(size_bounds\), \[&\] \{\n\s*return CalculateProposedLayoutUncached\(size_bounds\);/);
+  assert.match(pinned, /void PinnedTabContainerViewVerticalLayout::OnLayoutChanged\(\) \{\n\s*views::LayoutManagerBase::OnLayoutChanged\(\);\n\s*memo_\.Clear\(\);/);
+  assert.match(added('chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h'), /mutable crescent::ProposalMemo<views::ProposedLayout> vertical_memo_;/);
+  assert.match(added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h'), /mutable crescent::ProposalMemo<views::ProposedLayout> memo_;/);
+  // The smoke and the build know the header.
+  assert.ok(read('chromium/crescent/BUILD.gn').includes('"proposal_memo.h"'));
+  assert.match(read('chromium/crescent/sidebar_policy_smoke.cc'), /PROPOSAL_MEMO_PASS/);
+  assert.equal(JSON.parse(read('chromium/crescent/PROVENANCE.json')).files['proposal_memo.h']?.provenance, 'crescent');
+});
