@@ -564,6 +564,22 @@ struct Accounts {
     return Reply(200, Object({{"role", Json("host")}, {"hosting", Json("local")}, {"relationship", Json(kPlacement)}, {"ready", Json(true)}, {"initialized", Json(true)},
                               {"canRelease", Json(false)}, {"moveSeq", Json(Sequence())}, {"move", Json()}}));
   }
+  // GET /api/hosted-hub/handover?after=<index>: eight receipts to a page.
+  Json Handover(int64_t after) const {
+    if (service->published.empty()) return Error(404, "not_found");
+    std::vector<Json> page;
+    bool more = false;
+    for (const Json& receipt : service->published) {
+      if (IntOf(At(receipt, "payload"), "index") <= after) continue;
+      if (page.size() == 8) {
+        more = true;
+        break;
+      }
+      page.push_back(receipt);
+    }
+    return Reply(200, Object({{"hosting", Json("cloud")}, {"relationship", Json(kPlacement)}, {"vault", Json(service->booked_vault)}, {"hubPublicKey", Json(service->Key())},
+                              {"moves", ArrayOf(page)}, {"more", Json(more)}}));
+  }
   static bool Names(const Json& request) {
     const Json* sequence = request.Get("sequence");
     return S(request, "relationship").size() == 36 && sequence && sequence->is_int() && sequence->as_int() >= 0;
@@ -762,6 +778,9 @@ struct Network {
   Json Lookup() {
     return Accounted("accounts lookup", [&] { return accounts.Lookup(); });
   }
+  Json Handover(int64_t after) {
+    return Accounted("accounts handover", [&] { return accounts.Handover(after); });
+  }
   Json Accounted(const std::string& name, const std::function<Json()>& handle) {
     const std::optional<Fault> now = Next(name);
     const Json lost = Object({{"status", Json(0)}});
@@ -896,7 +915,7 @@ struct Computer : HostingMoveHost {
   }
   Json Receipts() override {
     Check(Signed(), "the accounts service is asked for receipts for an account that is not signed in");
-    return ArrayOf(net->service.published);
+    return HostingReceipts([this](int64_t after) { return net->Handover(after); });
   }
   bool HubMoveAttempt() override { return hub_attempt; }
 
@@ -2297,6 +2316,36 @@ void CancelBehindAnotherMove(bool upload) {
   else CheckHome(c, "cancelled");
 }
 
+// ---- the published receipts ----
+// They are read from the listing page by page, the receipts themselves under "moves", and taken whole or not at all.
+void ReceiptPages() {
+  g_scenario = "the pages of receipts";
+  std::vector<int64_t> asked;
+  const auto read = [&](int total, const std::function<void(Json&)>& spoil = {}) {
+    asked.clear();
+    return HostingReceipts([&](int64_t after) {
+      asked.push_back(after);
+      std::vector<Json> page;
+      for (int64_t index = after + 1; index <= total && page.size() < 8; ++index) page.push_back(Object({{"payload", Object({{"index", Json(index)}})}}));
+      Json answer = Object({{"status", Json(200)}, {"body", Object({{"moves", ArrayOf(page)}, {"more", Json(after + 8 < total)}})}});
+      if (spoil) spoil(answer);
+      return answer;
+    });
+  };
+  const Json all = read(20);
+  Check(all.items().size() == 20 && IntOf(At(all.items().back(), "payload"), "index") == 20, "every page: " + CanonicalJson(all));
+  Check(asked == std::vector<int64_t>{0, 8, 16}, "each asked after the last receipt of the one before");
+  Check(read(8).items().size() == 8 && asked.size() == 1, "one page that says it is the last");
+  Check(read(20, [&](Json& answer) { if (asked.size() == 2) answer = Object({{"status", Json(0)}}); }).items().empty(), "a page that does not come: none of them");
+  Check(read(20, [](Json& answer) { answer = Accounts::Error(404, "not_found"); }).items().empty() && asked.size() == 1, "there are none");
+  Check(read(3, [](Json& answer) { answer.Set("body", Object({{"receipts", At(At(answer, "body"), "moves")}})); }).items().empty(), "the receipts are under moves");
+  Check(read(20, [](Json& answer) {
+          answer.Set("body", Object({{"moves", ArrayOf({Object({{"payload", Object({{"index", Json(2)}})}}), Object({{"payload", Object({{"index", Json(1)}})}})})},
+                                     {"more", Json(false)}}));
+        }).items().empty(),
+        "not oldest first: none of them");
+}
+
 // ---- the placement a move names ----
 // Every booking of a move repeats the placement its first one named, even when the account's has moved on since.
 void PlacementIsKept(bool upload) {
@@ -2508,6 +2557,7 @@ int main() {
   }
   NotTheFounders(false);
   NotTheFounders(true);
+  ReceiptPages();
   PauseRunsOut();
   NoRoom();
   RunsOutOfSpace();

@@ -2,7 +2,7 @@
 // Computers driven over stdin and stdout, for the interop tests against the real sync Worker (packages/cloud/worker/native-interop.test.mjs): hosted desktop replicas, a
 // computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON value per line. A command is {"client","do",...}. While one runs,
 // each request a computer makes to the service is written as {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts
-// service can do is written as {"accounts":{..}} and {"lookup":true}, answered {status,body}, and {"receipts":true}, answered {"receipts":[..]}. The command ends with {"result":...}. State
+// service can do is written as {"accounts":{..}}, {"lookup":true} and {"handover":after} (a page of receipts), each answered {status,body}. The command ends with {"result":...}. State
 // lives in memory; the files a test makes are text.
 #include <cctype>
 #include <chrono>
@@ -123,10 +123,11 @@ struct Host : HostingMoveHost {
     return true;
   }
   Json Receipts() override {
-    Write(One("receipts", Json(true)));
-    Json answer;
-    const Json* list = Read(&answer) ? answer.Get("receipts") : nullptr;
-    return list ? *list : Json::MakeArray();
+    return HostingReceipts([](int64_t after) {
+      Write(One("handover", Json(after)));
+      Json answer;
+      return Read(&answer) ? answer : One("status", Json(0));
+    });
   }
   bool HubMoveAttempt() override { return false; }
 };

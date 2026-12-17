@@ -70,8 +70,8 @@ function driver(mf) {
         write(state.offline ? { status: 0 } : state.accounts.lookup());
         continue;
       }
-      if ('receipts' in line) {
-        write({ receipts: state.accounts.published });
+      if ('handover' in line) {
+        write(state.offline ? { status: 0 } : state.accounts.handover(line.handover));
         continue;
       }
       const { method, target, headers, body } = line.http;
@@ -240,6 +240,12 @@ function accountsService(cloud) {
     const claim = Buffer.concat([Buffer.from('crescent/v2/hosted-claim\0'), encodeBytes({ account: accountId, installation, vault })]);
     return record.publicKey === sourcePublicKey && verify(unb64(sourcePublicKey), claim, unb64(proof)) ? record.device : null;
   };
+  // GET /api/hosted-hub/handover?after=<index>: the published receipts, eight to a page.
+  const handover = after => {
+    if (!published.length) return answer(404, { error: 'not_found' });
+    const later = published.filter(receipt => receipt.payload.index > after);
+    return answer(200, { hosting: 'cloud', relationship, moves: later.slice(0, 8), more: later.length > 8 });
+  };
   const names = request => typeof request.relationship === 'string' && Number.isSafeInteger(request.sequence) && request.sequence >= 0;
   // The Worker's own check that a member of the vault asks to take it.
   const member = async ({ vault, moveId, sourcePublicKey, destinationPublicKey, device, memberProof }) =>
@@ -294,7 +300,7 @@ function accountsService(cloud) {
     }
     return answer(200, { phase: 'committed' });
   }
-  return { ask, lookup, published, founders, unbooked: () => unbooked };
+  return { ask, lookup, handover, published, founders, unbooked: () => unbooked };
 }
 
 async function computers(t) {

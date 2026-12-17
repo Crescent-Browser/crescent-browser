@@ -27,6 +27,7 @@ constexpr int64_t kDiskMargin = 1073741824;       // on top of the vault and a t
 constexpr int64_t kInstallMs = 60 * 1000;         // with less than this before the pause ends, the copy is not installed
 constexpr int kFilesPerStep = 8;
 constexpr int64_t kBytesPerStep = 16 * 1024 * 1024;
+constexpr int kReceiptPages = 256;                // far beyond the moves a vault can have made
 
 const Json& At(const Json& o, const char* key) { static const Json missing; const Json* v = o.Get(key); return v ? *v : missing; }
 std::string Str(const Json& o, const char* key) { const Json& v = At(o, key); return v.is_string() ? v.as_string() : std::string(); }
@@ -95,6 +96,25 @@ Json HostingPlacement(const Json& answer) {
   const Json& sequence = At(body, "moveSeq");
   if (Int(answer, "status") != 200 || !IsUuid(Str(body, "relationship")) || !sequence.is_int() || sequence.as_int() < 0) return Json::MakeObject();
   return Object({{"relationship", At(body, "relationship")}, {"sequence", sequence}});
+}
+
+Json HostingReceipts(const std::function<Json(int64_t after)>& page) {
+  Json all = Json::MakeArray();
+  int64_t after = 0;
+  for (int count = 0; count < kReceiptPages; ++count) {
+    const Json answer = page(after);
+    const Json& body = At(answer, "body");
+    const Json& moves = At(body, "moves");
+    if (Int(answer, "status") != 200 || !moves.is_array()) break;
+    for (const Json& receipt : moves.items()) {
+      const int64_t index = Int(At(receipt, "payload"), "index");
+      if (index <= after) return Json::MakeArray();  // not oldest first: nothing of it is used
+      after = index;
+      all.Push(receipt);
+    }
+    if (!True(body, "more")) return all;
+  }
+  return Json::MakeArray();  // cut short: the driver takes the whole list or none
 }
 
 struct HostingMove::Impl {

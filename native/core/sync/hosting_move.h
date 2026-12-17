@@ -32,6 +32,10 @@ struct HostingHubStores {
 // {"relationship" (a UUID), "sequence" (the answer's "moveSeq")}, {"status":0} when nothing answered, or {} when the answer holds no placement.
 Json HostingPlacement(const Json& answer);
 
+// The vault's receipts as the accounts service publishes them, oldest first: `page(after)` answers GET /api/hosted-hub/handover?after=<index> ({"status":n,"body":{..}}), whose body
+// is {"moves":[receipt, ...],"more"}, a few receipts at a time. All of them, or an empty array when any page cannot be read (404: there are none).
+Json HostingReceipts(const std::function<Json(int64_t after)>& page);
+
 // What only the host can do: reach the accounts service, and own the stores. All of it is called from Step, on the thread that calls it. While the account of the move is not the one
 // signed in, Accounts and Receipts are never called; the stores are still asked for.
 class HostingMoveHost {
@@ -64,7 +68,7 @@ class HostingMoveHost {
   virtual const crescent_store* EmptyDeviceStore(const std::string& move_id) = 0;
   // Seals the new Hub's key, as the host seals the key of any Hub. True only once it is durable.
   virtual bool KeepHubKey(const std::string& move_id, const Bytes& scalar) = 0;
-  // The vault's receipts the accounts service published, oldest first (a move home after other computers moved the vault). An empty array when it cannot say.
+  // The vault's receipts the accounts service published, as HostingReceipts() reads them (a move home after other computers moved the vault). An empty array when it cannot say.
   virtual Json Receipts() = 0;
   // This computer is in the middle of taking over from another computer (SPEC 8.9): the two kinds of move exclude each other.
   virtual bool HubMoveAttempt() = 0;

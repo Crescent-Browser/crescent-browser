@@ -37,7 +37,6 @@ constexpr char kStoreMark[] = "move-store";  // says what the staged Hub folder 
 constexpr base::TimeDelta kAccountsWait = base::Seconds(60);
 constexpr base::TimeDelta kRequestBudget = base::Minutes(2);  // one signed request, a file of 12 MiB at most
 constexpr base::TimeDelta kReplicaBudget = base::Minutes(5);  // the replica's own requests in one step
-constexpr int kReceiptPages = 256;                            // 8 receipts each
 
 const sync::Json& At(const sync::Json& object, const char* key) {
   static const sync::Json missing;
@@ -413,24 +412,7 @@ struct Worker::Impl : sync::HostingMoveHost {
   sync::Json Placement() override { return sync::HostingPlacement(Answered(Ask("POST", kSetupPath, "{\"action\":\"lookup\"}"))); }
 
   sync::Json Receipts() override {
-    sync::Json all = sync::Json::MakeArray();
-    int64_t after = 0;
-    for (int page = 0; page < kReceiptPages; ++page) {
-      const Reply reply = Ask("GET", kReceiptsPath + base::NumberToString(after), "");
-      if (reply.status != 200) break;
-      const sync::Json body = ObjectOf(reply.body);
-      const sync::Json& list = At(body, "receipts");
-      if (!list.is_array()) break;
-      for (const sync::Json& item : list.items()) {
-        const sync::Json& receipt = item.Has("receipt") ? At(item, "receipt") : item;
-        const int64_t index = Int(At(receipt, "payload"), "index");
-        if (index <= after) return sync::Json::MakeArray();  // not oldest first: nothing of it is used
-        after = index;
-        all.Push(receipt);
-      }
-      if (!True(body, "more")) return all;
-    }
-    return sync::Json::MakeArray();  // cut short: the driver takes the whole list or none
+    return sync::HostingReceipts([this](int64_t after) { return Answered(Ask("GET", kReceiptsPath + base::NumberToString(after), "")); });
   }
 
   sync::DesktopHub* Hub() override { return hub ? hub->hub.get() : nullptr; }
