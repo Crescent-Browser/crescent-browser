@@ -1,5 +1,22 @@
 # Implementation status — 2026-11-13
 
+## Moving the library to Crescent Cloud and back: the screens (2026-12-17, branch `desktop/hosted-move-screens`)
+
+Settings > Account has the screens for a move a person chooses: **Move to Crescent Cloud** on the Hub Mac and **Move to this Mac** on a Mac that syncs through Crescent Cloud, each after a confirmation. When something the person can fix stands in the way, the offer says what. While a move is kept, one card stands in place of the other sync cards: what is happening, progress in files and size, what it waits for and what to do, Try Again and Cancel Move where they are accepted, the new Recovery Kit when the move makes one, and how it ended. When a move waits for the person (the new Recovery Kit, free disk space, signing in), the sidebar's sync status says so and opens Settings. Signing out during a move asks first in Settings, and Welcome leaves it to Settings. A move of the Hub between computers says why it can't go when Crescent Cloud is involved.
+
+**Where:** `chromium/crescent/hosted_move_text.h` (every sentence and choice of button), `settings_view.cc` (layout, offer, confirmations), `sync_status_policy.h` and `prism_views.cc` (sidebar), `hub_move_policy.h` and `hub_move.cc`, `cloud_account.cc` and `onboarding/welcome.js` (signing out from Welcome). `HostedMove::View` gained `can_dismiss` and `qa_offer`.
+
+**Seeing each screen (not in an official build):** start with `--use-mock-keychain --crescent-hosted-move-qa=<file>`, open Settings > Account in an ordinary window, and write a line to `<file>` (it is read and removed within about a second):
+
+- `show <state> <upload|home|-> [problem]` draws the card of a move that does not exist; `show off` goes back to the real one. States: `starting`, `preparing`, `copying`, `kit`, `switching`, `checking`, `finishing`, `cancelling`, `done`, `cancelled`, `failed`. Problem codes are those of `WaitingText` and `EndedText`.
+- `offer <upload|home|accounts|hubdown|kitunsaved|pending|noplan|checkfailed>` draws the offer to start; `offer off` goes back. It shows only while no card stands alone.
+
+The lines themselves move, store and ask for nothing, and the Kit shown, copied or saved is a made-up one. On a drawn card, Try Again, Cancel Move, Dismiss and I’ve Saved It have no move to act on (`show off` closes it). The button of a drawn offer and its confirmation are the real ones: confirming starts a move if one can start, and otherwise shows why not, so use a test profile that is signed out.
+
+**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+
+**Not checked:** the app has **not been built or run** with this, so no screen has been seen, VoiceOver and keyboard focus are untried, and the QA lines above have not been used. No real accounts service, plan or move was involved.
+
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
 The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pays on the accounts site in the default browser, and the Mac makes an end-to-end encrypted vault, saves a Recovery Kit and syncs; another Mac of the account joins by being approved on a syncing one (Settings > Account). The client was brought over from the parked `cloud/desktop-hosted-sync` work and checked against today's server.
