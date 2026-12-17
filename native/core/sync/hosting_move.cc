@@ -307,7 +307,7 @@ struct HostingMove::Impl {
   // Every booking and every cancel name the placement the account had when the move began. It is asked for before the first booking and kept by the write that says the accounts
   // service may have heard of the move, so a retry of the same move ID repeats it. False: none came, nothing was asked of the move, and it waits.
   bool Placed(Json& n) {
-    if (n.Has("relationship")) return true;
+    if (!Str(n, "relationship").empty()) return true;
     const Json placed = config.host->Placement();
     if (Str(placed, "relationship").empty() || !At(placed, "sequence").is_int()) {
       Wait(placed.Has("status") ? "offline" : "unavailable");
@@ -328,20 +328,59 @@ struct HostingMove::Impl {
   static std::string Code(const Json& answer) { return Str(At(answer, "body"), "error"); }
   static int64_t Status(const Json& answer) { return Int(answer, "status"); }
 
-  // Asks the accounts service to stop the move. Only its "cancelled", or "there was nothing to stop", counts; a switch that won is found by the outcome.
-  // Returns true once the service said the move is closed or finished.
-  bool Stop(Json& n) {
+  // What proves to the accounts service that a member of the vault asks to take it: {"ok":true,"proof":..}, or why this computer cannot sign it.
+  Json MemberProof(const Json& n) {
+    DesktopReplica* replica = config.host->Replica();
+    if (!replica) return Refused("NOT_READY");
+    std::string proof;
+    const Json made = replica->WithDeviceKey([&](const KeyPair& key, const std::string&) {
+      std::string message = "crescent/v2/hosted-move";
+      message.push_back('\0');
+      message += CanonicalJson(Object({{"account", Json(config.account)}, {"destination", At(n, "destination")}, {"device", At(n, "device")},
+                                       {"installation", Json(config.installation)}, {"moveId", At(n, "moveId")}, {"source", At(n, "source")}, {"vault", At(n, "vault")}}));
+      proof = Base64(crypto->Sign(key.handle, ToBytes(message)));
+      return Object({{"ok", Json(true)}});
+    });
+    return Ok(made) ? Object({{"ok", Json(true)}, {"proof", Json(proof)}}) : made;
+  }
+
+  // Asks the accounts service to stop the move. It may never have booked it (the booking was lost on the way), so the cancel names all that a booking would; a booked move
+  // needs none of it. True once the service holds nothing of the move that could go on: it closed it, had closed it, finished it, or (a move home) refused the proof, so it has
+  // no booking of it and would refuse a late one too. A computer removed from the vault can sign none, and ends that way.
+  bool SendCancel(Json& n) {
     if (!Placed(n)) return false;
-    const std::string why = Str(n, "cancel");
-    const Json answer = Ask(n, "cancel", {{"reason", Json(why == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")},
-                                          {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
-    if (Status(answer) == 200 || Code(answer) == "move_cancelled" || Code(answer) == "move_finished") {
-      n.Set("stopAnswered", Code(answer) == "move_finished" ? "finished" : "cancelled");
+    const bool home = Str(n, "direction") == "to-personal";
+    Json request = Object({{"action", Json("cancel")}, {"moveId", At(n, "moveId")}, {"reason", Json(Str(n, "cancel") == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")},
+                           {"direction", At(n, "direction")}, {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
+    if (home) {
+      request.Set("device", At(n, "device"));
+      request.Set("sourcePublicKey", At(n, "source"));
+      request.Set("destinationPublicKey", At(n, "destination"));
+      const Json proved = MemberProof(n);
+      if (Ok(proved)) request.Set("memberProof", At(proved, "proof"));
+      else if (Str(proved, "error") != "DEVICE_REVOKED") {
+        Wait("replica");
+        return false;
+      }
+    }
+    const Json answer = config.host->Accounts(request);
+    const std::string code = Code(answer);
+    if (Status(answer) == 200 || code == "move_cancelled" || code == "move_finished" || (home && code == "member_proof_required")) return true;
+    if (code == "move_conflict") {
+      // Another move of the account is open, or the account has left the placement named here. No booking of this move follows a cancel, so the next one asks where it is now.
+      n.Set("relationship", Json());
       Write(n);
-      return true;
     }
     Wait(Status(answer) == 0 ? "offline" : "unconfirmed");
     return false;
+  }
+
+  // Stops the move at the accounts service. Only its "cancelled", or "there was nothing to stop", counts; a switch that won is found by the outcome.
+  bool Stop(Json& n) {
+    if (!SendCancel(n)) return false;
+    n.Set("stopAnswered", "cancelled");
+    Write(n);
+    return true;
   }
 
   // At least this often while it copies, or the accounts service takes the computer for gone. It also says when the service wants the move stopped.
@@ -639,14 +678,14 @@ struct HostingMove::Impl {
       Go(n, "tell");
       return Moved();
     }
-    if (!committed && !Placed(n)) return;
-    const Json answer = committed ? Ask(n, "commit", {{"vault", At(n, "vault")}})
-                                  : Ask(n, "cancel", {{"reason", Json(Str(n, "cancel") == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")},
-                                                      {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
-    const int64_t status = Status(answer);
     // (A signed receipt or refusal is what happened, whatever the accounts service's notes still say.)
-    if (status != 200 && Code(answer) != (committed ? "move_cancelled" : "move_finished") && !(!committed && Code(answer) == "move_cancelled"))
-      return Wait(status == 0 ? "offline" : "unconfirmed");
+    if (committed) {
+      const Json answer = Ask(n, "commit", {{"vault", At(n, "vault")}});
+      const int64_t status = Status(answer);
+      if (status != 200 && Code(answer) != "move_cancelled") return Wait(status == 0 ? "offline" : "unconfirmed");
+    } else if (!SendCancel(n)) {
+      return;
+    }
     const std::string why = committed ? std::string() : !Str(n, "problem").empty() ? Str(n, "problem") : Str(n, "cancel") == "disk" ? "disk" : Str(n, "cancel") == "mover" ? "" : "refused";
     Finish(n, committed ? "done" : "cancelled", why);
     if (Over(Str(n, "step"))) Moved();
@@ -875,28 +914,19 @@ struct HostingMove::Impl {
         if (!Room(bytes, bytes)) return Wait("disk");
       }
     }
-    std::string proof;
-    DesktopReplica* replica = config.host->Replica();
-    const Json signed_proof = replica->WithDeviceKey([&](const KeyPair& key, const std::string&) {
-      std::string message = "crescent/v2/hosted-move";
-      message.push_back('\0');
-      message += CanonicalJson(Object({{"account", Json(config.account)}, {"destination", At(n, "destination")}, {"device", At(n, "device")},
-                                       {"installation", Json(config.installation)}, {"moveId", At(n, "moveId")}, {"source", At(n, "source")}, {"vault", At(n, "vault")}}));
-      proof = Base64(crypto->Sign(key.handle, ToBytes(message)));
-      return Object({{"ok", Json(true)}});
-    });
+    const Json proved = MemberProof(n);
     // A computer removed from the vault signs no booking: there is no move for it. One it may have asked for before is stopped, or it would keep the other computers waiting.
-    if (Str(signed_proof, "error") == "DEVICE_REVOKED") {
+    if (Str(proved, "error") == "DEVICE_REVOKED") {
       if (!asked_before) return Finish(n, "failed", "notMember");
       n.Set("cancel", "limit");
       n.Set("problem", "notMember");
       Write(n);
       return Moved();
     }
-    if (!Ok(signed_proof)) return Wait("replica");
+    if (!Ok(proved)) return Wait("replica");
     if (!Placed(n)) return;
     Json request = Object({{"action", Json("prepare")}, {"moveId", At(n, "moveId")}, {"direction", Json("to-personal")}, {"vault", At(n, "vault")}, {"device", At(n, "device")},
-                           {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", Json(proof)},
+                           {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", At(proved, "proof")},
                            {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
     if (Int(n, "choiceVersion") > 0) request.Set("choiceVersion", Int(n, "choiceVersion"));
     if (!Booked(n, config.host->Accounts(request), "source")) return;

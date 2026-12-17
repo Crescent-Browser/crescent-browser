@@ -47,8 +47,8 @@ async function service() {
 function driver(mf) {
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  // `drop`: the answer to the next request on this path is lost after the service acted on it.
-  const state = { offline: false, requests: [], drop: null, accounts: null };
+  // `drop`: the answer to the next request on this path is lost after the service acted on it. `unheard`: the next accounts request of this action never arrives.
+  const state = { offline: false, requests: [], drop: null, unheard: null, accounts: null };
   const write = value => child.stdin.write(JSON.stringify(value) + '\n');
   async function run(command) {
     write(command);
@@ -58,7 +58,9 @@ function driver(mf) {
       const line = JSON.parse(value);
       if ('result' in line) return line.result;
       if ('accounts' in line) {
-        write(state.offline ? { status: 0 } : await state.accounts.ask(line.accounts));
+        const unheard = state.unheard === line.accounts.action;
+        if (unheard) state.unheard = null;
+        write(state.offline || unheard ? { status: 0 } : await state.accounts.ask(line.accounts));
         continue;
       }
       if ('lookup' in line) {
@@ -225,6 +227,9 @@ function accountsService(cloud) {
   const lookup = () => ({ status: 200, body: { role: 'host', hosting: 'local', relationship, ready: true, initialized: true, canRelease: false,
     moveSeq: sequence(), move: null } });
   const names = request => typeof request.relationship === 'string' && Number.isSafeInteger(request.sequence) && request.sequence >= 0;
+  // The Worker's own check that a member of the vault asks to take it.
+  const member = async ({ vault, moveId, sourcePublicKey, destinationPublicKey, device, memberProof }) =>
+    (await cloud.rpc('/verifyMoveMember', { accountId, vault, moveId, installation, sourcePublicKey, destinationPublicKey, device, proof: memberProof })).ok;
   const answer = (status, body) => ({ status, body });
   const outcomeOf = async (move, moveId) => (await cloud.rpc('/outcome', { accountId, vault: move.vault, moveId })).outcome;
   async function ask(request) {
@@ -236,11 +241,7 @@ function accountsService(cloud) {
       const kept = moves.get(moveId) ?? { relationship, sequence: sequence() };
       if (kept.relationship !== request.relationship || kept.sequence !== request.sequence) return answer(409, { error: 'move_conflict' });
       if (!founders.has(vault)) founders.set(vault, device);
-      if (home) {
-        const member = await cloud.rpc('/verifyMoveMember', { accountId, vault, moveId, installation, sourcePublicKey,
-          destinationPublicKey, device, proof: request.memberProof });
-        if (!member.ok) return answer(403, { error: 'member_proof_required' });
-      }
+      if (home && !await member(request)) return answer(403, { error: 'member_proof_required' });
       const booked = await cloud.rpc('/prepareTransfer', { accountId, vault, founder: founders.get(vault), moveId, sourcePublicKey, direction,
         ...(home ? { destinationPublicKey, member: device } : { entitlement: paid() }) });
       if (!booked.ok) return answer(409, { error: booked.error === 'MOVE_CANCELLED' ? 'move_cancelled' : 'move_retry', sync: booked.error });
@@ -252,6 +253,11 @@ function accountsService(cloud) {
       if (!move) {
         const { direction } = request;
         if (!direction || !names(request) || request.relationship !== relationship || request.sequence !== sequence()) return answer(409, { error: 'move_conflict' });
+        if (direction === 'to-personal') {
+          if (!['vault', 'device', 'sourcePublicKey', 'destinationPublicKey'].every(field => typeof request[field] === 'string'))
+            return answer(409, { error: 'move_conflict' });
+          if (!await member(request)) return answer(403, { error: 'member_proof_required' });
+        }
         move = { vault: request.vault, direction, relationship, sequence: request.sequence };
         moves.set(moveId, move);
         unbooked++;
@@ -270,7 +276,7 @@ function accountsService(cloud) {
     }
     return answer(200, { phase: 'committed' });
   }
-  return { ask, lookup, published, founders };
+  return { ask, lookup, published, founders, unbooked: () => unbooked };
 }
 
 async function computers(t) {
@@ -444,6 +450,20 @@ test('a move home cancelled before the switch leaves Crescent Cloud serving', { 
   c.ok(await c.call('founder', 'command', c.pin('pinagain', 'fav:profile1')), 'a command');
   await c.synced('founder', 'the service serves');
   assert.equal(c.state.accounts.published.length, 0);
+});
+
+test('a move home whose booking never arrived is cancelled', { skip }, async t => {
+  const c = await computers(t);
+  await c.born();
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  c.state.unheard = 'prepare';
+  await c.steps('founder', () => c.state.unheard === null);
+  c.ok(await c.move('founder', 'cancel'), 'cancel');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'cancelled', JSON.stringify(answer));
+  assert.equal(c.state.accounts.unbooked(), 1, 'Closed as a move never booked, on the member\'s proof');
+  c.ok(await c.call('founder', 'command', c.pin('pinagain', 'fav:profile1')), 'a command');
+  await c.synced('founder', 'the service serves');
 });
 
 test('a lost switch answer is settled by the outcome alone', { skip }, async t => {

@@ -110,6 +110,9 @@ so a Hub is not left frozen, or a copy half received, for a move that was closed
 
 Every booking and every cancel of a move name that placement (`relationship` and `sequence`). The driver asks for it once, before it books, keeps it with the move and repeats it; a new move asks again.
 
+A cancel names all that a booking would, because the booking may have been lost on its way and the accounts service still has to close the move. For a move home that includes the member's proof; a computer that
+was removed from the vault can sign none, and a proof that is refused means there is no booking to close. A cancel refused as `move_conflict` waits, and asks for the placement again.
+
 `Cancel()` while `canCancel`, `Retry()` when the person tries again, `KitSaved()` once they saved the Recovery Kit that the `kit` state shows. `hosting_move.h` lists the states and the problem codes. While a
 move is not over, its problem is what it waits for, and it goes on by itself once that is gone (space freed, the right account signed in, the browser updated).
 

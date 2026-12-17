@@ -568,6 +568,21 @@ struct Accounts {
   }
   static Row Named(const Json& request) { return Row{S(request, "direction"), S(request, "relationship"), IntOf(request, "sequence")}; }
   bool Current(const Json& request) const { return S(request, "relationship") == kPlacement && IntOf(request, "sequence") == Sequence(); }
+  // Another move of the account is under way.
+  bool Busy(const std::string& move_id) const {
+    return std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return row.first != move_id && !closed.count(row.first) && !service->outcomes.count(row.first); });
+  }
+  // The proof of a move home: an active member of the vault signed all the move says.
+  bool Member(const Json& request) {
+    const auto member = service->state().MemberOf(S(request, "device"));
+    if (!member || !member->active || S(request, "memberProof").empty()) return false;
+    std::string message = "crescent/v2/hosted-move";
+    message.push_back('\0');
+    message += CanonicalJson(Object({{"account", Json("account-1")}, {"destination", At(request, "destinationPublicKey")}, {"device", At(request, "device")},
+                                     {"installation", Json("installation-1")}, {"moveId", At(request, "moveId")}, {"source", At(request, "sourcePublicKey")},
+                                     {"vault", At(request, "vault")}}));
+    return service->crypto.Verify(member->public_key, ToBytes(message), DecodeBase64(S(request, "memberProof"), 64, 64));
+  }
   Json Booking(const std::string& phase) {
     Json body = Object({{"phase", Json(phase)}, {"hubPublicKey", Json(service->Key())}});
     if (stopping) body.Set("stopping", true);
@@ -582,10 +597,8 @@ struct Accounts {
       const auto row = rows.find(move_id);
       if (row != rows.end()) {
         if (row->second.relationship != S(request, "relationship") || row->second.sequence != IntOf(request, "sequence")) return Error(409, "move_conflict");
-      } else if (!Current(request)) {
+      } else if (!Current(request) || Busy(move_id)) {
         return Error(409, "move_conflict");
-      } else if (std::any_of(rows.begin(), rows.end(), [&](const auto& other) { return !closed.count(other.first) && !service->outcomes.count(other.first); })) {
-        return Error(409, "move_conflict");  // another move of the account is open
       }
       if (refuses) {
         if (service->OpenBooking(move_id)) service->Close();
@@ -596,14 +609,7 @@ struct Accounts {
       const std::string direction = S(request, "direction");
       if (direction == "to-personal") {
         if (S(request, "sourcePublicKey") != service->Key()) return Error(409, "move_unavailable");
-        const auto member = service->state().MemberOf(S(request, "device"));
-        std::string message = "crescent/v2/hosted-move";
-        message.push_back('\0');
-        message += CanonicalJson(Object({{"account", Json("account-1")}, {"destination", At(request, "destinationPublicKey")}, {"device", At(request, "device")},
-                                         {"installation", Json("installation-1")}, {"moveId", At(request, "moveId")}, {"source", At(request, "sourcePublicKey")},
-                                         {"vault", At(request, "vault")}}));
-        if (!member || !member->active || !service->crypto.Verify(member->public_key, ToBytes(message), DecodeBase64(S(request, "memberProof"), 64, 64)))
-          return Error(403, "member_proof_required");
+        if (!Member(request)) return Error(403, "member_proof_required");
       }
       service->booked_vault = S(request, "vault");
       const Json answer = service->Book(move_id, direction, S(request, "sourcePublicKey"),
@@ -617,7 +623,12 @@ struct Accounts {
       if (!rows.count(move_id)) {
         // Never booked: the cancel names all a booking would, and takes the placement's next place.
         const std::string direction = S(request, "direction");
-        if ((direction != "to-cloud" && direction != "to-personal") || !Names(request) || !Current(request)) return Error(409, "move_conflict");
+        if ((direction != "to-cloud" && direction != "to-personal") || !Names(request) || !Current(request) || Busy(move_id)) return Error(409, "move_conflict");
+        if (direction == "to-personal") {
+          for (const char* field : {"vault", "device", "sourcePublicKey", "destinationPublicKey"})
+            if (S(request, field).empty()) return Error(409, "move_conflict");
+          if (!Member(request)) return Error(403, "member_proof_required");
+        }
         rows[move_id] = Named(request);
         ++unbooked;
       }
@@ -1915,7 +1926,8 @@ void CheckRemoved(Computer& c, const std::string&) {
   c.net->saw = nullptr;
   c.mover.reset();
   Check(CopyPhase(c).empty() && c.files.files.List().empty(), "the copy is dropped");
-  Check(!c.net->service.retired && c.net->service.phase == "active", "the service serves: " + c.net->service.phase);
+  const std::string& phase = c.net->service.phase;  // empty when no booking ever reached the service
+  Check(!c.net->service.retired && (phase.empty() || phase == "active"), "the service serves: " + phase);
 }
 
 void RemovedWhileFetching(bool person_cancels) {
@@ -2052,7 +2064,6 @@ void FileGoneAfterListing() {
   CheckHome(c, "done");
 }
 
-// ---- the placement a move names ----
 std::vector<Json> Requests(const Network& net, const std::string& action) {
   std::vector<Json> found;
   for (const Json& request : net.accounts.requests)
@@ -2060,6 +2071,85 @@ std::vector<Json> Requests(const Network& net, const std::string& action) {
   return found;
 }
 
+// ---- cancelling what the accounts service may never have booked ----
+// The booking is lost, on its way there or on its way back, and the person cancels.
+void CancelAfterALostBooking(bool upload, Fault lost) {
+  g_scenario = std::string(upload ? "upload" : "home") + " cancelled, the booking " + FaultName(lost);
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  Begin(c, upload ? "upload" : "home");
+  net.saw = [&net, lost](const std::string& name) {
+    net.fault = lost;
+    net.fault_at = name == "accounts prepare" ? net.calls + 1 : -1;
+  };
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  net.saw = nullptr;
+  net.fault_at = -1;
+  const std::string move_id = S(c.mover->Status(), "moveId");
+  Must(c.mover->Cancel(), "cancel");
+  const End end = Drive(c, upload, {}, 40);
+  Check(S(end.answer, "state") == "cancelled", "cancelled: " + CanonicalJson(end.answer));
+  Check(net.accounts.closed.count(move_id) && !net.service.OpenBooking(move_id), "the accounts service holds nothing of it open");
+  Check(net.accounts.unbooked == (lost == Fault::kLostBefore ? 1 : 0), "the placement moves on for a move cancelled before it was booked");
+  if (upload) CheckUpload(c, "cancelled");
+  else CheckHome(c, "cancelled");
+}
+
+// The computer is removed from the vault after its booking was lost on the way: it can prove nothing now, and there is nothing to cancel.
+void RemovedAfterAnUnheardBooking(bool person_cancels) {
+  g_scenario = std::string("removed after a booking that never arrived") + (person_cancels ? ", cancelled" : "");
+  Network net;
+  Computer c(&net);
+  RemovedByAnother(c);
+  Begin(c, "home");
+  net.saw = [&net](const std::string& name) {
+    net.fault = Fault::kLostBefore;
+    net.fault_at = name == "accounts prepare" ? net.calls + 1 : -1;
+  };
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  net.saw = nullptr;
+  net.fault_at = -1;
+  TakeRemoval(net);
+  c.replica->Sync();
+  if (person_cancels) Must(c.mover->Cancel(), "cancel");
+  const End end = Drive(c, false, {}, 40);
+  Check(S(end.answer, "state") == "cancelled" && (person_cancels || S(end.answer, "problem") == "notMember"), "it ends: " + CanonicalJson(end.answer));
+  Check(net.accounts.rows.empty(), "nothing was ever booked");
+  const std::vector<Json> cancels = Requests(net, "cancel");
+  Check(!cancels.empty() && !cancels.back().Has("memberProof"), "a removed computer signs none");
+  CheckRemoved(c, "cancelled");
+}
+
+// Another move of the account is open when this one, never booked, is cancelled: the cancel waits, and goes through once the other is over and has taken the placement's place.
+void CancelBehindAnotherMove(bool upload) {
+  g_scenario = std::string(upload ? "upload" : "home") + " cancelled behind another move";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  Begin(c, upload ? "upload" : "home");
+  net.saw = [&net](const std::string& name) {
+    net.fault = Fault::kLostBefore;
+    net.fault_at = name == "accounts prepare" ? net.calls + 1 : -1;
+  };
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  net.saw = nullptr;
+  net.fault_at = -1;
+  net.accounts.rows["another"] = Accounts::Row{"to-personal", kPlacement, net.accounts.Sequence()};
+  Must(c.mover->Cancel(), "cancel");
+  Json answer = Steps(c, 4);
+  Check(S(answer, "state") == "cancelling" && S(answer, "problem") == "unconfirmed", "it waits: " + CanonicalJson(answer));
+  net.accounts.closed.insert("another");
+  ++net.accounts.unbooked;  // as the other move's end does to the placement
+  const End end = Drive(c, upload, {}, 40);
+  Check(S(end.answer, "state") == "cancelled", "cancelled: " + CanonicalJson(end.answer));
+  if (upload) CheckUpload(c, "cancelled");
+  else CheckHome(c, "cancelled");
+}
+
+// ---- the placement a move names ----
 // Every booking of a move repeats the placement its first one named, even when the account's has moved on since.
 void PlacementIsKept(bool upload) {
   g_scenario = std::string(upload ? "upload" : "home") + ", the placement is kept with the move";
@@ -2258,7 +2348,12 @@ int main() {
   for (const bool upload : {true, false}) {
     PlacementIsKept(upload);
     NoPlacement(upload);
+    CancelAfterALostBooking(upload, Fault::kLostBefore);
+    CancelAfterALostBooking(upload, Fault::kLostAfter);
+    CancelBehindAnotherMove(upload);
   }
+  RemovedAfterAnUnheardBooking(false);
+  RemovedAfterAnUnheardBooking(true);
   PauseRunsOut();
   NoRoom();
   RunsOutOfSpace();
