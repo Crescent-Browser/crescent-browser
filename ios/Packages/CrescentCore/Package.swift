@@ -18,6 +18,7 @@ let coreSources = [
     "native/core/sync/envelope.cc",
     "native/core/sync/hosting_transfer.cc",
     "native/core/sync/hub.cc",
+    "native/core/sync/hub_hosting.cc",
     "native/core/sync/hub_client.cc",
     "native/core/sync/hub_move.cc",
     "native/core/sync/hub_server.cc",
