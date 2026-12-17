@@ -1,6 +1,6 @@
 # Sidebar rows: one fast row layer for the sidebar and the Spaces page
 
-Status: **design, 2026-12-16.** Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is `tools/sidebar-latency-harness.mjs` and the bench driver `chromium/crescent/sidebar_bench.{h,cc}` (built into every build, run only with its switch; PR 1 of the sequence below).
+Status: **the speed work stopped on 2026-12-18 (section 14): PRs 1, 2a, 2b-1, 2b-2a, 2b-2b slice 1 and PR 3 slice a landed; the rest of PR 2b-2b and PR 3 (slices b, c, d) are parked.** Design of 2026-12-16 below. Based on PR #5's head (cd675a1c, the Spaces page cards with sidebar-like rows). Nothing here is built yet. The measurement tooling is `tools/sidebar-latency-harness.mjs` and the bench driver `chromium/crescent/sidebar_bench.{h,cc}` (built into every build, run only with its switch; PR 1 of the sequence below).
 
 Owner report (2026-12-16): pins, folders and Today tabs are "a bit slow to respond to clicks". Asked: rebuild the left panel with a better structure if needed, share that layer with the Library's Spaces page, and fix latency now so it does not grow as features are added.
 
@@ -455,3 +455,39 @@ So taking the tab views out is worth about **10 to 20 ms per interaction** at 60
 A tab put into the strip invalidates its layouts and each of them calculated its target again, a pass over every tab view there is (§ 11, 12): so putting in N tabs one by one cost N passes, each longer than the last. `AddUnloadedSpaceTabs` (a Space's pins, an import batch, a phone-sync apply) and the import materializer's batches now hold one `TabLayoutBatch` for the loop.
 
 Seeding the *large* profile (601 tabs through `AddUnloadedSpaceTabs`, four Spaces), the harness's `seed_total_ms`, two runs of each build alternately: before 7,037 and 5,184 ms (per Space 536 / 1,557 / 1,862 / 3,041), after 2,110 and 2,894 ms (276 / 462 / 463 / 885). A session restore of the same profile was tried the same way (`RestoreTabsToBrowser`, patch 0004) and **did not change** (main thread busy in the 20 s startup trace 1.8 s before and 2.0 s after): it is not in this slice.
+
+## 14. Where the speed work stopped (2026-12-18)
+
+**Decision (owner, 2026-12-18):** the speed work ends with what has landed. The full row layer for the sidebar's own pins and folders (slice b), Today and Favorites as row kinds (slice c) and no `TabView` for a tab node in vertical mode (slice d) are **parked**, not cancelled.
+
+### What landed
+| PR | What | Measured on the mini, large (601 tabs), medians |
+|---|---|---|
+| #17 (PR 1) | refreshes coalesced, rows updated in place, fewer layouts | loaded pin click 187 → 76 ms, hover 40 → 4 ms over the floor (section 8) |
+| #19 (2a) | outline model and recycled row list; the Spaces page cards on them | Spaces page open 173 → 111 ms handled (section 9) |
+| #20 (2b-1) | per-card input stamps, virtual AX children | Spaces page rename 31 → 17 ms (section 10) |
+| #27 (2b-2a) | the folder rebuild and the Space switch's pass over the tab views recalculate the strip's layout once | Space switch 408 → 75 ms, loaded pin click 64 → 43 ms (section 11) |
+| #29 (2b-2b slice 1) | the strip's and pinned area's layouts keep their proposals; a pressed pin shows as in front | loaded Today click 44 → 34 ms, loaded pin click 49 → 33 ms (section 12) |
+| #31 (PR 3 slice a) | bulk tab insertion calculates the strip's layout once | seeding 601 tabs 6.1 → 2.5 s (section 13) |
+
+### Where it is against the floor
+The same harness on main after #31 (main thread busy until, ms; medians of three runs; the "19 tabs" column is a window with nothing but its own tab views, which is the most that taking the tab views out can buy):
+
+| | 19 tabs | 601 tabs | §5 target after PR 2 | §5 target after PR 3 |
+|---|---|---|---|---|
+| Loaded pin click | 17 | 38 | ≤ 50 — met | ≤ 25 |
+| Loaded Today click | 20 | 32 | ≤ 35 — met | ≤ 20 |
+| Unloaded pin click (frame with highlight) | 53 | 85 | ≤ 90 — met | ≤ 60 |
+| Folder open or shut | 5 | 23 | ≤ 10 — **missed** | ≤ 10 |
+| Space switch | | 52–61 | ≤ 120 — met | ≤ 60 |
+| Rename: far folder / Spaces page | 6 / 6 | 28 / 21 | ≤ 3 / ≤ 5 — **missed** | |
+
+So what is left is **10 to 20 ms an interaction at 600 tabs**, and for the folder toggle (23 ms, of which the panel's rebuild is 7 ms and one window layout 7 ms) the 10 ms target.
+
+### Why slices b, c and d are parked
+- **Size and coupling.** Slice b replaces about 3,000 of `folder_views.cc`'s 5,400 lines: `FolderPinButton` (455), `FolderPreviewTitle` and its preview popup (~400), the folder panel (~1,040), the view-walking drop zones (`AppendFolderDropZones`, `AppendRowDropZones`) and `SidebarRowDrag` (~635), the Snoozed and imported sections. They are coupled through 47 `AsViewClass`/`IsViewClass` lookups and the pinned container's patched layout, where folder blocks are interleaved with the loose pins' `TabView`s (`PlaceFolderBlocks`), so the loose pins must become rows in the same step. Slice d (option B of section 13) then guards a tab node's missing view across `tabs/common` (20 non-test files name `TabView`, 376 `view()` uses) and re-homes the context menu, alerts, hover card, close and middle-click, reorder and drops, tear-off, drop onto another window's sidebar and AX position and set size. None of it can be checked without hands on drags, tear-off, VoiceOver and right-to-left.
+- **What is left to gain is small.** 10 to 20 ms an interaction, against targets that the largest costs have already been taken off (400 ms Space switch, 190 ms pin click). Slice d also buys startup, memory and the screen reader's view count, which are not measured here.
+- **The cheap steps toward them were measured and not landed.** A trace of a folder toggle (panel rebuild 6.8 ms): the 600-tab walk for the Space's pins 1.9 ms, the folder's rows built (about five rows, 0.4 ms each with their children) 1.9 ms, the rows' state update 0.5 ms, the Snoozed section 0.3 ms, the rest (the folders' index and block keys, removing the old block) about 2 ms. A cache of the panel's inputs would save at most the walk (and needs an epoch bumped by every setter of a tab's Space, folder, favorite, sleep and stash state, in patch 0004's stash code: a missed one shows a stale sidebar); painted `FolderPinButton` rows would save about 1 ms a toggle and change how the text, icon, focus ring and ink are drawn on every pin row. Together 2 to 3 ms of a 17 to 23 ms interaction, under the harness's run to run noise (±5 ms) and not worth those two risks.
+
+### If the work is picked up again
+Order: (b) the pins and folders on the row list, with the drop zones, keyboard order, selection, context menus, previews, the press mark and virtual AX children as on the Spaces page; (c) Today and Favorites as row kinds; (d) no tab views. The harness (`tools/sidebar-latency-harness.mjs`, the bench in `chromium/crescent/sidebar_bench.cc`), the 19-tab and 601-tab floors above and the trace method of sections 11 to 13 (a `sample` of the running app, then scopes where it points) are the way to see what a slice buys. The checklist of section 3.5 is the list of what must keep working.
