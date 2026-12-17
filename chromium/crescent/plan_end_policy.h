@@ -363,16 +363,17 @@ inline View ViewOf(const Status* status, const Here& here, bool from_disk) {
   v.ends_at = status->ends_at;
   v.delete_at = status->delete_at;
   v.target = status->target;
-  v.moving = status->moving;
+  // A booking nothing has taken up yet is no move to tell of, unless the two services disagree about it and it waits for help.
+  if (status->moving && (!status->moving->pending || !status->moving->conflict.empty())) v.moving = status->moving;
   v.moved_to = status->moved_to;
   v.hub = status->hub;
   v.size = status->size;
   v.problem = status->problem;
   for (const Computer& c : status->computers) {
     if (c.eligible) v.choices.push_back(c);
-    if (status->moving && !status->moving->computer.empty() && c.id == status->moving->computer) v.moving_name = c.name;
+    if (v.moving && !v.moving->computer.empty() && c.id == v.moving->computer) v.moving_name = c.name;
   }
-  v.moving_here = MovingHere(*status);
+  v.moving_here = v.moving && MovingHere(*status);
   v.target_here = status->target && !status->this_computer.empty() && status->target->id == status->this_computer;
   v.suggested = status->suggested;
   v.this_computer = status->this_computer;

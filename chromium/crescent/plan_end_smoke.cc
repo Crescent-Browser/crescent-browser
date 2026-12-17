@@ -110,6 +110,12 @@ void PlanEndRules() {
   pe::View view = pe::ViewOf(&status, mine, true);
   Check(view.known && view.from_disk && view.block && !view.resolved && view.moving_here && view.moving_name == "Desk", "a block from disk blocks");
   Check(view.choices.size() == 1 && view.choices[0].id == "me", "only the computers that may be chosen");
+  pe::Status booked = status;
+  booked.moving->pending = true;
+  view = pe::ViewOf(&booked, mine, false);
+  Check(!view.moving && !view.moving_here && view.moving_name.empty(), "a move that is only booked is not under way");
+  booked.moving->conflict = "generation";
+  Check(pe::ViewOf(&booked, mine, false).moving.has_value(), "one that waits for help is told");
   mine.cloud_computer = false;
   mine.hosts_hub = true;
   view = pe::ViewOf(&status, mine, true);
@@ -534,6 +540,7 @@ struct Machine : pe::Host {
   bool cancel_asked = false;  // HostedMove keeps a cancel in memory until the driver has it
   int64_t wake_at = -1;
   int writes_until_crash = -1;
+  bool dies_on_cancel = false;  // the driver writes a cancel down and the browser stops before anything else does
   // What the checks look at.
   int durable_writes = 0;
   int started_home = 0, started_upload = 0;
@@ -572,7 +579,13 @@ struct Machine : pe::Host {
   void StartHome(int64_t choice_version, std::function<void(std::string)> done) override { Start("home", choice_version, std::move(done)); }
   void StartUpload(std::function<void(std::string)> done) override { Start("upload", 0, std::move(done)); }
   void CancelMove() override {
-    if (!crashed && move.present && !move.settled) cancel_asked = true;
+    if (crashed || !move.present || move.settled) return;
+    cancel_asked = true;
+    if (dies_on_cancel) {
+      dies_on_cancel = false;
+      crashed = true;  // nothing the engine does from here on is kept
+      Drive();         // what the move's own record says after the restart
+    }
   }
   void RetryMove() override {
     if (!crashed && move.problem == "disk" && !move.settled && move.state == "starting") move.problem.clear();
@@ -1352,6 +1365,146 @@ void PlanEndAccounts() {
   }
 }
 
+// What must not happen around a restart, a late answer or a change under way.
+void PlanEndGuards() {
+  {  // The answer kept on disk is shown, never acted on: an upload asked for before a restart waits for a fresh read.
+    World w;
+    Settle(w);
+    w.service.Web("a");
+    w.a().engine->Read();
+    w.Go(kMinute);
+    w.service.Resubscribe();
+    w.a().hub_running = false;
+    w.a().engine->Read();
+    w.Go(kMinute);
+    w.a().online = false;
+    w.a().hub_running = true;
+    w.a().Launch();
+    w.Go(kHour);
+    Check(w.a().engine->view().action == "upload" && w.a().engine->view().from_disk && w.a().started_upload == 0, "nothing is started on the answer kept on disk");
+    w.a().online = true;
+    w.Go(kHour);
+    Check(w.a().started_upload == 1, "and it is once the status is read");
+  }
+  {  // What changed while the disk check was being reported is looked at again before the move starts.
+    World w;
+    Settle(w);
+    w.a().answer_instead = [&w](const std::string& what) -> std::optional<std::pair<int, std::string>> {
+      if (what == "POST /api/plan-end/space") w.a().hub_move = true;
+      return std::nullopt;
+    };
+    w.service.Lapse();
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(kMinute);
+    Check(w.a().Sent("POST /api/plan-end/space") == 1 && w.a().started_home == 0, "a move of the Hub that began meanwhile is not run over");
+  }
+  {  // A read on its way when another account takes over is for nobody.
+    World w;
+    Settle(w);
+    w.a().free_disk = kGiB;
+    w.service.Lapse();
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(20);
+    int replies = 0;
+    w.a().answer_instead = [&replies](const std::string& what) -> std::optional<std::pair<int, std::string>> {
+      if (what != "GET /api/plan-end" || replies++ == 0) return std::nullopt;
+      return std::pair<int, std::string>{0, ""};
+    };
+    w.a().account_id = "account2";
+    w.a().cloud = false;
+    w.a().engine->Touched();
+    w.Go(kMinute);
+    Check(replies >= 2 && !w.a().engine->view().known && !w.a().engine->view().block, "the answer to the account before is not this one's");
+  }
+  {  // The browser stops as the service's stop closes the move: it was not the person's cancel, so it starts again while it is asked for.
+    World w;
+    Settle(w);
+    w.a().copy_steps = 60;
+    w.service.Lapse();
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(1500);
+    Check(w.a().move.present && !w.a().move.settled && w.service.booking, "moving");
+    w.a().dies_on_cancel = true;
+    w.service.booking->stopping = true;
+    w.a().engine->Read();
+    w.Go(kHour);
+    Check(w.a().epoch == 2 && w.a().engine->view().held.empty() && w.a().started_home == 2 && w.a().hub, "started again after the restart");
+    Sound(w, "a stop and a crash");
+  }
+  {  // The browser stops as the person's cancel closes the move: found at the next launch, and held.
+    World w;
+    Settle(w);
+    w.a().copy_steps = 60;
+    w.service.Lapse();
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(1500);
+    PersonCancels(w, w.a());
+    w.a().crashed = true;
+    w.a().Drive();
+    w.a().Launch();
+    w.Go(kHour);
+    Check(w.a().started_home == 1 && w.a().engine->view().held == "cancelled", "a cancel that ended as the browser stopped is still the person's");
+  }
+  {  // Later, with a move already waiting for room: it is closed, Crescent Cloud goes on, and the end of the plan moves it, also across a crash.
+    for (const bool crash : {false, true}) {
+      World w;
+      w.a().free_disk = kGiB;
+      w.a().move = {true, false, "home", "starting", "disk", 1, 0, 0, pe::SpaceNeed(4 * kGiB, 0), kGiB};
+      Settle(w);
+      w.service.Web("a");
+      w.a().engine->Read();
+      w.Go(kMinute);
+      w.a().dies_on_cancel = crash;
+      w.a().engine->SpaceCheck(/*later=*/true, nullptr);
+      w.Go(kMinute);
+      Check(w.a().move.state == "cancelled" && w.a().engine->view().held.empty() && !w.a().engine->view().block, crash ? "Later closes the move (with a crash)" : "Later closes the move");
+      w.a().free_disk = 100 * kGiB;
+      w.service.Lapse();
+      w.Go(kHour);
+      Check(w.a().started_home == 1 && w.a().hub, crash ? "and the end of the plan moves it (with a crash)" : "and the end of the plan moves it");
+    }
+  }
+  {  // A held upload is let go when the status stops asking, so that the library goes up the next time a plan runs again.
+    World w;
+    Settle(w);
+    w.service.Web("a");
+    w.a().engine->Read();
+    w.Go(kMinute);
+    w.a().copy_steps = 60;
+    w.service.Resubscribe();
+    w.a().engine->Read();
+    w.Go(1500);
+    PersonCancels(w, w.a());
+    w.Go(kMinute);
+    Check(w.a().started_upload == 1 && w.a().engine->view().held == "cancelled", "the upload is held");
+    w.service.Web("");  // cancelled again: nothing to upload
+    w.a().engine->Read();
+    w.Go(kMinute);
+    w.service.Resubscribe();
+    w.a().engine->Read();
+    w.Go(5 * kMinute);
+    Check(w.a().started_upload == 2 && w.a().cloud, "and goes up the next time");
+  }
+  {  // Chosen again while short of room: looked at at the next read, not a quarter of an hour later.
+    World w;
+    Settle(w);
+    w.a().free_disk = kGiB;
+    w.service.Lapse();
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(kMinute);
+    w.a().free_disk = 100 * kGiB;
+    w.service.Choose("a");
+    w.a().engine->Read();
+    w.Go(kMinute);
+    Check(w.a().started_home == 1, "a new choice is looked at at once");
+  }
+}
+
 // The run cut at any durable write: the move still happens, once.
 void PlanEndRestarts() {
   for (int scenario = 0; scenario < 3; ++scenario) {
@@ -1470,6 +1623,7 @@ int main() {
   PlanEndChoices();
   PlanEndKeeping();
   PlanEndAccounts();
+  PlanEndGuards();
   PlanEndRestarts();
   PlanEndSimulation();
   printf("%d checks, %d failures\n", g_checks, g_failures);

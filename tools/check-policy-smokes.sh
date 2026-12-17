@@ -52,5 +52,5 @@ run_block hosted-move-smoke "$crescent/hosted_move_smoke.cc" "hosted_move_policy
 run_block hub-move-hosted-smoke "$crescent/hub_move_hosted_smoke.cc" "hub_move_policy.h" \
   "CloudFrozenHub CloudOfferAnswers CloudAccepting CloudHistory CloudFounding" ""
 run_block plan-end-smoke "$crescent/plan_end_smoke.cc" "plan_end_engine.h plan_end_policy.h native/core/sync/json.h" \
-  "PlanEndRules PlanEndTable PlanEndMoves PlanEndCancel PlanEndChoices PlanEndKeeping PlanEndAccounts PlanEndRestarts PlanEndSimulation" "" \
+  "PlanEndRules PlanEndTable PlanEndMoves PlanEndCancel PlanEndChoices PlanEndKeeping PlanEndAccounts PlanEndGuards PlanEndRestarts PlanEndSimulation" "" \
   "chromium/crescent/plan_end_engine.cc native/core/sync/json.cc"

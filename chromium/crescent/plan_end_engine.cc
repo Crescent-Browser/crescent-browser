@@ -505,6 +505,8 @@ void Engine::Apply(const Status& status, const std::string& raw) {
   }
   if (status_ && status_->action == "move" && status.action != "move") home_.Reset();
   if (status_ && status_->action == "upload" && status.action != "upload") upload_.Reset();
+  // A computer chosen again looks at once, whatever was being waited out for the choice before.
+  if (status_ && status.target && (!status_->target || status_->target->chosen_at != status.target->chosen_at)) home_.Reset();
   status_ = status;
   from_disk_ = false;
   memory_.status = raw;
