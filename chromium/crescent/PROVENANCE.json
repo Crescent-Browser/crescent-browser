@@ -1278,6 +1278,9 @@
     "profile_restoring.h": {
       "provenance": "crescent"
     },
+    "proposal_memo.h": {
+      "provenance": "crescent"
+    },
     "quarantine_lifecycle_smoke.cc": {
       "provenance": "crescent"
     },
