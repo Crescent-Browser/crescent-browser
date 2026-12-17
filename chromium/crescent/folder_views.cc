@@ -2162,10 +2162,11 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   void Rebuild() {
   TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");
     queued_ = false;
-    // The tab strip's layouts calculate their target once, at the end, not for each view put in or changed (TabLayoutBatch).
-    TabLayoutBatch batch;
     // The rows are sized with this window's own metrics, also while another Profile's window is in front.
     ScopedSidebarMetrics own_metrics(applied_metrics_);
+    // The tab strip's layouts calculate their target once, at the end, not for each view put in or changed (TabLayoutBatch). Declared after the metrics so that
+    // it closes first: that calculation reads the row gap, and it is this window's.
+    TabLayoutBatch batch;
     // The menu runner is owned by a row. Keep that row alive until the menu
     // finishes; unrelated title/loading notifications may arrive meanwhile.
     for (auto* title : Titles()) title->ValidatePreview();
@@ -2238,7 +2239,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
           fresh->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
               gfx::Insets::VH(0, 8)));
           // The folders before this one are already right after the panel, in order.
-          view = parent()->AddChildViewAt(std::move(fresh), *parent()->GetIndexOf(this) + block_order_.size());
+          view = parent()->AddChildViewAt(std::move(fresh), std::min(*parent()->GetIndexOf(this) + block_order_.size(), parent()->children().size()));
           block.view.SetView(view);
           block_observations_.AddObservation(view);
           block.built = false;

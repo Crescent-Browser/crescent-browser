@@ -28,7 +28,11 @@ test('the tab strip\'s animating layout recalculates its target once for a burst
   // OnLayoutChanged remembers the manager while a batch is open instead of recalculating (the pass walks every tab view).
   assert.match(manager, /if \(RecalculationBatchDepth\(\) > 0\) \{[\s\S]*?PendingRecalculations\(\)\.push_back\(this\);[\s\S]*?return;/);
   // The last batch to close does the pass, for each manager that was invalidated, once.
-  assert.match(manager, /~ScopedRecalculationBatch\(\) \{[\s\S]*?--RecalculationBatchDepth\(\) > 0[\s\S]*?pending\.swap\(PendingRecalculations\(\)\)[\s\S]*?manager->PropagateRecalculateTarget\(\)/);
+  // One at a time, off the list first: a manager that another's pass destroys is not used after it.
+  assert.match(manager, /~ScopedRecalculationBatch\(\) \{[\s\S]*?--RecalculationBatchDepth\(\) > 0[\s\S]*?while \(!PendingRecalculations\(\)\.empty\(\)\) \{[\s\S]*?erase\(PendingRecalculations\(\)\.begin\(\)\);\n\s*manager->PropagateRecalculateTarget\(\)/);
+  assert.doesNotMatch(manager, /pending\.swap/);
+  // A layout pass inside a batch recalculates what waits first (it would apply a stale target and clear the view's need of layout).
+  assert.match(manager, /a layout pass that runs inside a batch[\s\S]*?RecalculationBatchDepth\(\) > 0[\s\S]*?std::erase\(PendingRecalculations\(\), top\) > 0[\s\S]*?top->PropagateRecalculateTarget\(\)/);
   // A manager that goes while it waits is forgotten.
   assert.match(manager, /std::erase\(PendingRecalculations\(\), this\);/);
 });
@@ -36,8 +40,10 @@ test('the tab strip\'s animating layout recalculates its target once for a burst
 test('the folder panel and the Space switch\'s pass over the tab views hold the batch', () => {
   assert.match(commands, /class TabLayoutBatch \{/);
   assert.match(folders, /struct TabLayoutBatch::Impl \{\n\s*TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch batch;/);
-  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {'), folders.indexOf('  void BuildIncoming() {'));
-  assert.match(rebuild, /queued_ = false;\n[^\n]*\n\s*TabLayoutBatch batch;/, 'Rebuild is one batch');
+  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {\n  TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");'), folders.indexOf('  void BuildIncoming() {'));
+  assert.match(rebuild, /TabLayoutBatch batch;/, 'Rebuild is one batch');
+  // The batch closes first: its calculation reads the row gap, which is this window's only while the metrics are its own.
+  assert.ok(rebuild.indexOf('ScopedSidebarMetrics own_metrics(applied_metrics_);') < rebuild.indexOf('TabLayoutBatch batch;'), 'the batch is declared after the metrics');
   assert.match(folders, /void RefreshRows\(\) \{\n\s*TabLayoutBatch batch;/, 'a row-state refresh is one batch');
   assert.match(patch, /TRACE_EVENT0\("views", "Crescent\.FilterSpaceNode"\); TabLayoutBatch batch; FilterSpaceNode\(/, 'the Space switch\'s pass over the tab views is one batch');
 });
@@ -56,7 +62,7 @@ test('a folder is built apart from the window and put in whole, in its place, af
   assert.match(append, /auto owned_group = std::make_unique<SidebarFolderGroup>/);
   assert.match(append, /return parent->AddChildView\(std::move\(owned_group\)\)/);
   assert.doesNotMatch(append, /parent->AddChildView\(std::make_unique<SidebarFolderGroup>/, 'the group is not added to the window before it is whole');
-  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {'), folders.indexOf('  void BuildIncoming() {'));
+  const rebuild = folders.slice(folders.indexOf('  void Rebuild() {\n  TRACE_EVENT0("views", "Crescent.FolderPanel.Rebuild");'), folders.indexOf('  void BuildIncoming() {'));
   assert.ok(rebuild.indexOf('changed |= RemoveBlocks(live);') < rebuild.indexOf('AddChildViewAt(std::move(fresh)'), 'folders that left go first');
-  assert.match(rebuild, /AddChildViewAt\(std::move\(fresh\), \*parent\(\)->GetIndexOf\(this\) \+ block_order_\.size\(\)\)/, 'a new folder is put in where it belongs, not at the front');
+  assert.match(rebuild, /AddChildViewAt\(std::move\(fresh\), std::min\(\*parent\(\)->GetIndexOf\(this\) \+ block_order_\.size\(\), parent\(\)->children\(\)\.size\(\)\)\)/, 'a new folder is put in where it belongs, not at the front');
 });

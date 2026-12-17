@@ -7036,7 +7036,7 @@ index 6d3d6c6ded..bb0bbf12df 100644
    const raw_ref<TabStripRegionView> tab_strip_region_view_;
    const base::RepeatingCallback<gfx::Rect()> get_draggable_bounds_callback_;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-index c7d985b..ecbc32e 100644
+index c7d985b..46cd55d 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 @@ -11,6 +11,7 @@
@@ -7074,10 +7074,10 @@ index c7d985b..ecbc32e 100644
 +  if (--RecalculationBatchDepth() > 0) {
 +    return;
 +  }
-+  // (a pass can invalidate again: take the list first)
-+  std::vector<TabCollectionAnimatingLayoutManager*> pending;
-+  pending.swap(PendingRecalculations());
-+  for (auto* manager : pending) {
++  // One at a time, off the list first: a pass can invalidate again, and can end an animation whose delegate destroys another manager that waits.
++  while (!PendingRecalculations().empty()) {
++    auto* manager = PendingRecalculations().front();
++    PendingRecalculations().erase(PendingRecalculations().begin());
 +    manager->PropagateRecalculateTarget();
 +  }
 +}
@@ -7106,6 +7106,20 @@ index c7d985b..ecbc32e 100644
    // If a new layout target was computed ensure we recalculate and update the
    // current layout to ensure layout metadata is available for preferred size
    // calculations. Running this once to compute metadata is more efficient than
+@@ -484,6 +521,13 @@ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
+ }
+ 
+ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
++  // Crescent: a layout pass that runs inside a batch must not apply a target that is waiting to be recalculated.
++  if (RecalculationBatchDepth() > 0) {
++    auto* top = GetTopLevelAnimatingLayoutManager(this);
++    if (std::erase(PendingRecalculations(), top) > 0) {
++      top->PropagateRecalculateTarget();
++    }
++  }
+   // Recalculate the target layout if the available size bounds changed (e.g.
+   // when the host or parent container is resized without invalidating layout).
+   if (GetAvailableHostSize() != last_target_size_bounds_) {
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
 index d10f067..f1bbccd 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
