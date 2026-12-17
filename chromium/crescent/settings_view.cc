@@ -593,7 +593,7 @@ class HostedMoveCard : public SettingsGroup {
     head_->title()->SetText(title);
     GetViewAccessibility().SetName(title);
     SetLine(status_, base::UTF8ToUTF16(card.status));
-    head_->GetViewAccessibility().SetName(base::UTF8ToUTF16(card.status));
+    head_->GetViewAccessibility().SetName(base::UTF8ToUTF16(card.advice.empty() ? card.status : card.status + " " + card.advice));
     SetLine(advice_, base::UTF8ToUTF16(card.advice));
     bar_row_->SetVisible(card.progress);
     bar_->SetValue(card.fraction);

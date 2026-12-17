@@ -103,6 +103,13 @@ inline bool TryAgainHelps(std::string_view state, std::string_view problem) {
   return false;
 }
 
+// The move stands still until this is put right, by the person or by something else that has to finish first: the card does not say that the library is being copied meanwhile. The other
+// problems (nothing answers, an answer that proves nothing) come and go while the driver keeps asking.
+inline bool StandsStill(std::string_view state, std::string_view problem) {
+  if (state != "starting" && state != "preparing" && state != "copying") return false;
+  return !problem.empty() && problem != "offline" && problem != "unconfirmed" && problem != "unavailable" && problem != "refused" && problem != "timedOut" && problem != "store";
+}
+
 // How much the move needs and how much there is, or "" when that was not measured.
 inline std::string DiskText(const MoveFacts& facts) {
   if (facts.need_bytes <= 0) return "";
@@ -148,6 +155,8 @@ inline std::string WaitingText(const MoveFacts& facts) {
   if (p == "notFounder") return "Crescent Cloud can’t confirm that this library belongs to your account. Sign in to the account it was set up with.";
   if (p == "notTarget") return "Crescent Cloud no longer expects this Mac to take your library. Check your account.";
   if (p == "unavailable") return "Crescent Cloud can’t take this step just now. Crescent Browser keeps asking, and you can try again now.";
+  if (p == "removing")
+    return "Crescent Cloud is still removing the copy of your library it had before. That can take about half an hour, then the move goes on by itself.";
   if (p == "refused") return "Crescent Cloud closed this move, so it is being put away.";
   if (p == "timedOut") return "The last step took too long. Crescent Browser is waiting for Crescent Cloud to close it.";
   if (p == "pinMismatch") return "This Mac couldn’t confirm that it is talking to Crescent Cloud. Update Crescent Browser, then try again.";
@@ -183,6 +192,7 @@ inline std::string EndedText(const MoveFacts& facts) {
   if (p == "membership") return "A change to your devices wasn’t finished. Once it is, start the move again.";
   if (p == "pinMismatch") return "This Mac couldn’t confirm that it was talking to Crescent Cloud. Update Crescent Browser, then start the move again.";
   if (p == "conflict") return "Crescent Cloud’s records of the move didn’t agree. Start it again later.";
+  if (p == "removing") return "Crescent Cloud was still removing the copy of your library it had before. Start the move again later.";
   if (p == "replica") return "This Mac’s copy of your library couldn’t be used. Quit and reopen Crescent Browser, then start the move again.";
   return "This version of Crescent Browser doesn’t know why the move ended. Update it, then start the move again.";
 }
@@ -231,6 +241,7 @@ inline std::optional<Card> CardFor(const MoveFacts& facts) {
   } else {  // "finishing": the outcome is known, whichever it is
     card.status = "Finishing up the move…";
   }
+  if (StandsStill(facts.state, facts.problem)) card.status = "The move is waiting.";
   card.advice = WaitingText(facts);
   if (card.advice.empty()) {
     if (facts.state == "preparing" || facts.state == "copying") card.advice = "You can keep using Crescent Browser while this happens.";
