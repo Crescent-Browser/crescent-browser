@@ -2,7 +2,7 @@
 
 Status: plan, 2026-11-26; measurement updated 2026-11-27; **staged plan agreed 2026-12-15** after a scan of `main` (52ec405d)
 and an independent code review (Codex gpt-6.3-astra) that checked each claim below against the Chromium 160 source. Owner
-decisions are marked **Decision**. Nothing in the stages below is built yet.
+decisions are marked **Decision**. Stages 1a-1d, 2a and 2c are built (2026-12-17); 2b, 2d and 2e are not.
 
 ## Where we are
 
@@ -98,6 +98,11 @@ A second pull request, beside it:
   session stay exactly as they are.
 
 ### Stage 2: the tab lifecycle, the main saving
+
+2a and 2c are on branch `memory/unload-idle-tabs`. The shared protections are one check, `crescent::MayUnloadOnItsOwn`
+(`chromium/crescent/residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008); the defaults are in
+`chromium/crescent/memory_defaults.h`. The savings chip and the hover card's "inactive tab" footer never show, and the
+favicon ring is off by default (patches 0004 and 0008).
 
 Every change here keeps these protections, whoever asks: on screen, a visible split pane, playing sound, picture in
 picture, capturing, unsaved input, a page that can ask before leaving, and Keep Loaded. Chromium's eligibility lacks the
@@ -203,8 +208,9 @@ test build is the more faithful control (Decision 7).
 
 1. **The budget rows,** and the absolute number after the first valid run.
 2. **The reference machine** (the startup plan recommends this Mac mini).
-3. **2a on by default.** Recommended: yes.
-4. **2c's Memory Saver mode for Today tabs.** Recommended: Aggressive (2 h); Today tabs are archived after 12 h anyway.
+3. **2a on by default.** Decided: yes, never for the page that is open.
+4. **2c's Memory Saver mode for Today tabs.** Decided: longer than 2 h. Built with Conservative (6 h), the longest of
+   Chromium's three modes; Settings > Performance changes it.
 5. **2d, timed unloading of pins and Favorites.** Recommended: decide after the stage 0b reading shows how many pins are live.
 6. **The daily build type (0a).** Recommended: a release-type build.
 7. **A "no patches" option in the CI test build** for the control.

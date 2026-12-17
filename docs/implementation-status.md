@@ -1,5 +1,15 @@
 # Implementation status — 2026-11-13
 
+## Idle tabs give their memory back (2026-12-17, branch `memory/unload-idle-tabs`)
+
+Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for six hours is unloaded: it stays in the sidebar and loads again when it is opened. When the Mac is critically short of memory, an idle pin or Favorite may be unloaded too, one page at a time, the longest unused first.
+
+- **Never unloaded on its own:** the page that is open, a visible split view, sound, picture in picture, capture, unsaved input, a page that asks before leaving, Keep Loaded, and a page with a Peek over it. The checks Chromium lacks are `crescent::MayUnloadOnItsOwn` (`residency.h`), asked by `DiscardEligibilityPolicy` (patch 0008).
+- **Pins are not unloaded by the timer,** only under critical pressure. Auto-archive is unchanged: it goes by when a tab was last used, which unloading keeps.
+- **The six hours** are Chromium's Memory Saver at its longest setting, as a default (`memory_defaults.h`): Settings > Performance or a policy still wins.
+- **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
+- **Checked 2026-12-17 in a test copy** with `tools/chromium-idle-unload-qa.mjs <app>`: under urgent unloads the idle pins and the idle Today tab went and kept their place, title and last-used time; the open page, pages with typed text, one that asks before leaving and one with a Peek stayed; an unloaded pin opened again loaded once. The six-hour timer itself was not waited for.
+
 ## Downloads are no longer held for their file type (2026-12-17, branch `desktop/no-unverified-download-hold`)
 
 A disk image, installer or script from a site first visited the same day was held as "Unverified download blocked: This file can't be verified because Safe Browsing is off", with a "Turn on Safe Browsing" link that turns nothing on (the builds carry no key for it). Chromium uses that warning when Safe Browsing cannot check a file; a browser with a key asks Google about the file and shows nothing when the answer is fine.
