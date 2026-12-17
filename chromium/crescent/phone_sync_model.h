@@ -92,6 +92,9 @@ struct DeviceLabel {
 using DeviceLabels = std::map<std::string, DeviceLabel>;
 // The number the next device to join gets: one more than any kept (numbers never repeat while a device with one is on the list).
 int NextJoinedNumber(const DeviceLabels& labels);
+// `kept` (a Hub's devices.json) with the labels the vault holds under `devices` over it (`tree`: the answer of the "tree" action): what a device that shares its open tabs last called itself,
+// which is newer than a list kept while the vault was somewhere else. A device the list had keeps its number; one it had not is numbered after them. Text that is no tree changes nothing.
+DeviceLabels WithTreeLabels(DeviceLabels kept, std::string_view tree);
 std::string SerializeDeviceLabels(const DeviceLabels& labels);
 DeviceLabels ParseDeviceLabels(std::string_view text);  // text that is not a record gives none
 // Which device an approval made: the one id of `now` that is not in `before` and not labelled yet. "" when there is none yet, or more than one (nothing is labelled by guessing).

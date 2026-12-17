@@ -70,6 +70,7 @@ struct ReplicaFacts {
   bool ok = false;
   std::string links_json;  // SyncReplicaService::Links
   std::string device;      // this computer's device id
+  std::string tree;        // the vault as it shows it: the device names in it are newer than a kept Hub's
 };
 
 class Worker {

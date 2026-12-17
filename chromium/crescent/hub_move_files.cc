@@ -2,7 +2,9 @@
 #include "crescent/hub_move_files.h"
 
 #include <set>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
@@ -18,6 +20,7 @@
 #include "crescent/profile_delete_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
+#include <native/core/sync/publisher.h>
 
 namespace crescent::hub_move {
 namespace {
@@ -110,37 +113,49 @@ std::optional<std::string> LinksOfHub(const base::FilePath& user_data) {
 
 bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
   bool ok = true;
+  // The pairing's links, {folder, Hub Profile id}.
+  std::vector<std::pair<std::string, std::string>> links;
+  {
+    const auto answer = ReadDict(in.links_json);
+    if (answer && answer->FindBool("ok").value_or(false)) {
+      if (const base::ListValue* list = answer->FindList("links")) {
+        for (const base::Value& value : *list) {
+          const base::DictValue* one = value.GetIfDict();
+          if (!one) continue;
+          const std::string local = StrOf(*one, "local"), remote = StrOf(*one, "remote");
+          if (local.empty() || remote.empty() || !IsPlainFolderName(local)) continue;
+          links.emplace_back(local, remote);
+        }
+      }
+    } else {
+      ok = false;
+    }
+  }
   // What this computer's own joined-computer record says it told the Hub becomes the record of what this Hub told its browser (the same format: SPEC-wise the same `Published`), and the ids
   // of what other devices made: both carried so that the new Hub's first publish sends nothing it should not.
   for (const char* name : {"published.json", "ids.json"}) {
     const base::FilePath from = in.client_dir.AppendASCII(name);
     if (!base::PathExists(from)) continue;
     std::string text;
-    if (!base::ReadFileToString(from, &text) || text.empty() || !WriteWhole(staged.AppendASCII(name), text)) ok = false;
+    if (!base::ReadFileToString(from, &text) || text.empty()) {
+      ok = false;
+      continue;
+    }
+    if (std::string_view(name) == "published.json") {
+      for (const auto& [local, remote] : links) {
+        if (!in.gone_folders.count(local)) continue;
+        const sync::ReleaseResult released = sync::ReleaseProfile(text, remote);
+        if (released.error.empty()) text = released.record;
+      }
+    }
+    if (!WriteWhole(staged.AppendASCII(name), text)) ok = false;
   }
   // The Profiles this Hub reads: the ones linked to a Hub Profile, by the Hub's id.
-  {
-    const auto links = ReadDict(in.links_json);
-    KnownProfiles known;
-    if (links && links->FindBool("ok").value_or(false)) {
-      if (const base::ListValue* list = links->FindList("links")) {
-        for (const base::Value& value : *list) {
-          const base::DictValue* one = value.GetIfDict();
-          if (!one) continue;
-          const std::string local = StrOf(*one, "local"), remote = StrOf(*one, "remote");
-          if (local.empty() || remote.empty() || !IsPlainFolderName(local)) continue;
-          known.folders[remote] = local;
-          known.present.insert(remote);
-        }
-      }
-    } else {
-      ok = false;
-    }
-    if (!WriteWhole(staged.AppendASCII("profiles.json"), SerializeKnownProfiles(known))) ok = false;
-  }
+  if (!WriteWhole(staged.AppendASCII("profiles.json"), SerializeKnownProfiles(KnownFromLinks(links, in.gone_folders)))) ok = false;
   // What each device called itself: the earlier Hub's list, with that Hub in it and this computer out of it (it is the Hub: the list holds the others).
   {
     phone_sync::DeviceLabels labels = in.devices.empty() ? phone_sync::DeviceLabels() : phone_sync::ParseDeviceLabels(in.devices);
+    labels = phone_sync::WithTreeLabels(std::move(labels), in.vault_tree);
     labels.erase(in.own_device);
     // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" (never an id or "Phone").
     if (!in.previous_hub.empty()) {

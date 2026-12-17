@@ -4,6 +4,7 @@
 #include "crescent/hosted_move.h"
 
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -143,11 +145,14 @@ std::pair<hub_move::SwapDisk, bool> ReadSwap(const base::FilePath& root, const s
 }
 
 // The small records the new Hub keeps beside its stores: the Profile links of this computer as a joined one, and what the Hub it was before had written down.
-bool WriteStagedRecords(const base::FilePath& staged, const base::FilePath& client, const base::FilePath& kept, const std::string& links, const std::string& own_device) {
+bool WriteStagedRecords(const base::FilePath& staged, const base::FilePath& client, const base::FilePath& kept, const std::string& links, const std::string& own_device,
+                        const std::set<std::string>& gone, const std::string& tree) {
   hub_move::HubRecords records;
   records.client_dir = client;
   records.links_json = links;
   records.own_device = own_device;
+  records.gone_folders = gone;
+  records.vault_tree = tree;
   if (!kept.empty()) {
     base::ReadFileToString(kept.AppendASCII("devices.json"), &records.devices);
     base::ReadFileToString(kept.AppendASCII("deleted-profiles.json"), &records.deleted);
@@ -696,10 +701,20 @@ void HostedMove::OnReplicaFacts(std::unique_ptr<ReplicaFacts> facts) {
   const base::DictValue& kept = g_browser_process->local_state()->GetDict(kHostedKeptHubPref);
   base::FilePath kept_hub;
   if (const std::string folder = StrOf(kept, "folder"); !folder.empty() && StrOf(kept, "account") == Str("account")) kept_hub = root.AppendASCII(folder);
+  // A Profile deleted here and not let go of yet (the joined computer's rounds have been held since the move began to switch) is not one of the new Hub's.
+  std::set<std::string> gone;
+  if (const auto links = base::JSONReader::ReadDict(facts->links_json, base::JSON_PARSE_RFC)) {
+    if (const base::ListValue* list = links->FindList("links")) {
+      for (const base::Value& one : *list) {
+        const std::string local = one.is_dict() ? StrOf(one.GetDict(), "local") : std::string();
+        if (mac_sync::MacSync::Get()->ProfileDeleted(local)) gone.insert(local);
+      }
+    }
+  }
   files_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&WriteStagedRecords, root.AppendASCII(hub_move::StagedHubFolder(answer_.move_id)), root.AppendASCII(Str("folder")), kept_hub,
-                     facts->links_json, facts->device),
+                     facts->links_json, facts->device, gone, facts->tree),
       base::BindOnce(&HostedMove::AfterSwapStep, weak_.GetWeakPtr()));
 }
 

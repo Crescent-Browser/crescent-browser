@@ -531,6 +531,7 @@ ReplicaFacts Worker::ReadReplica(const StepInput& input, SyncReplicaService* sha
     held->Lend(kReplicaBudget, [&](const LentReplica&) {
       facts.links_json = held->Links();
       facts.device = Str(ObjectOf(held->Status()), "device");
+      facts.tree = held->CallText("tree", "{}");
       facts.ok = True(ObjectOf(facts.links_json), "ok") && !facts.device.empty();
     });
   }

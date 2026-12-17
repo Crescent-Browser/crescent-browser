@@ -6,6 +6,7 @@
 #define CRESCENT_HUB_MOVE_FILES_H_
 
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,10 @@ std::optional<std::string> LinksOfHub(const base::FilePath& user_data);
 struct HubRecords {
   base::FilePath client_dir;   // this computer's joined folder: published.json and ids.json are carried from it
   std::string links_json;      // the pairing's links, as the replica answers them: {"ok":true,"links":[{"local","remote"}]}
+  // Linked folders that are no Profile of this browser any more (deleted here, not let go of yet): left out, and out of the record, as letting go of them would have done.
+  std::set<std::string> gone_folders;
+  // The vault as the replica shows it (its "tree" answer), "" to keep `devices` as it is: the names under `devices` there are newer than an earlier Hub's list.
+  std::string vault_tree;
   std::string devices;         // the earlier Hub's devices.json text, "" when there is none
   std::string deleted;         // its deleted-profiles.json text, "" when there is none
   std::string own_device;      // this computer's device id: left out of the labels, since it is the Hub
