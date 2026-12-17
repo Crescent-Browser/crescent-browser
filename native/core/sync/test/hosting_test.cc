@@ -415,6 +415,9 @@ struct Writes {
     for (const char* action : {"pairingCode", "approve", "revoke", "recoveryKit", "command", "purge", "compact", "sweepFiles"}) {
       Refused(r.a.Call(action, Object({{"routes", Json::MakeArray()}, {"command", PinCommand("late", "sa")}})), code, action);
     }
+    // A phone that syncs meanwhile is refused and keeps its edit, to send again.
+    r.phone.client->Sync();
+    Check(IntOf(r.phone.core->Status(), "pending") == 1, "the phone's edit still waits: " + CanonicalJson(r.phone.core->Status()));
     Check(r.a.state().head() == head && r.a.files.List().size() == files, "nothing was written");
     Check(IntOf(r.a.hub->core()->Status(), "outbox") == 0, "nothing waits in this computer's outbox");
     Must(hub->Call("pull", List({Json(r.phone.id()), Json(r.a.state().compacted_through()), Json(10)}), Now()), "a pull");
