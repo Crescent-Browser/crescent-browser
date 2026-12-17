@@ -828,7 +828,8 @@ struct HostingMove::Impl {
   }
 
   void BookHome(Json& n) {
-    if (!True(n, "asked")) {
+    const bool asked_before = True(n, "asked");
+    if (!asked_before) {
       // Disk space before anything is booked. When the size cannot be read, running out stops the move safely anyway.
       const int64_t bytes = VaultBytes(n);
       if (bytes >= 0) {
@@ -848,8 +849,14 @@ struct HostingMove::Impl {
       proof = Base64(crypto->Sign(key.handle, ToBytes(message)));
       return Object({{"ok", Json(true)}});
     });
-    // A computer removed from the vault signs no booking: there is no move for it.
-    if (Str(signed_proof, "error") == "DEVICE_REVOKED") return Finish(n, "failed", "notMember");
+    // A computer removed from the vault signs no booking: there is no move for it. One it may have asked for before is stopped, or it would keep the other computers waiting.
+    if (Str(signed_proof, "error") == "DEVICE_REVOKED") {
+      if (!asked_before) return Finish(n, "failed", "notMember");
+      n.Set("cancel", "limit");
+      n.Set("problem", "notMember");
+      Write(n);
+      return Moved();
+    }
     if (!Ok(signed_proof)) return Wait("replica");
     Json request = Object({{"action", Json("prepare")}, {"moveId", At(n, "moveId")}, {"direction", Json("to-personal")}, {"vault", At(n, "vault")}, {"device", At(n, "device")},
                            {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", Json(proof)}});
@@ -871,7 +878,8 @@ struct HostingMove::Impl {
       position.hash = HostingTransferHash(*crypto, latest);
     }
     const Json pulled = replica->SyncPull();
-    if (!Ok(pulled) || !True(pulled, "complete")) return Wait(Str(pulled, "error") == "DEVICE_REVOKED" ? "notMember" : "offline");
+    if (Str(pulled, "error") == "DEVICE_REVOKED") return Resolve(n, "receive", "DEVICE_REVOKED");
+    if (!Ok(pulled) || !True(pulled, "complete")) return Wait("offline");
     Json membership;
     int64_t head = 0;
     if (!Held(&membership, &head)) return Wait("replica");
@@ -1068,6 +1076,12 @@ struct HostingMove::Impl {
         if (!Stop(n)) return;
       }
       return Wait("unconfirmed");
+    }
+    if (why == "DEVICE_REVOKED") {  // a removed computer can never take the vault: the move is stopped, and the refusal that follows ends it
+      n.Set("cancel", "limit");
+      n.Set("problem", "notMember");
+      Write(n);
+      return Wait("notMember");
     }
     if (why == "timedOut") {  // the service closes the pause at its deadline: ask again then
       next_delay = std::max<int64_t>(kFirstWaitMs, std::min(kLongestWaitMs, Int(n, "deadline") - config.now() + kFirstWaitMs));

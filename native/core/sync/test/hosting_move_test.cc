@@ -684,6 +684,10 @@ struct Network {
     if (*now == Fault::kRefusedByService) return Accounts::Error(409, "move_retry");
     const Json answer = accounts.Handle(request);
     if (*now == Fault::kLostAfter) return lost;
+    if (lose_once == "accounts " + S(request, "action")) {
+      lose_once.clear();
+      return lost;
+    }
     if (*now == Fault::kUnsigned || *now == Fault::kForged) return Object({{"status", Json(200)}, {"body", Json("not a booking")}});
     return answer;
   }
@@ -1864,8 +1868,8 @@ void CheckRemoved(Computer& c, const std::string&) {
   Check(!c.net->service.retired && c.net->service.phase == "active", "the service serves: " + c.net->service.phase);
 }
 
-void RemovedWhileFetching() {
-  g_scenario = "removed from the vault while fetching";
+void RemovedWhileFetching(bool person_cancels) {
+  g_scenario = person_cancels ? "removed from the vault while fetching, cancelled" : "removed from the vault while fetching";
   Network net;
   Computer c(&net);
   RemovedByAnother(c);
@@ -1875,9 +1879,9 @@ void RemovedWhileFetching() {
   Check(S(c.mover->Status(), "problem") == "notMember", "it says so: " + CanonicalJson(c.mover->Status()));
   c.replica->Sync();  // and learns it on a pull
   Check(S(c.replica->Sync(), "error") == "DEVICE_REVOKED", "it knows it was removed");
-  Must(c.mover->Cancel(), "cancel");
+  if (person_cancels) Must(c.mover->Cancel(), "cancel");
   const End end = Drive(c, false);
-  Check(S(end.answer, "state") == "cancelled", "cancelled: " + CanonicalJson(end.answer));
+  Check(S(end.answer, "state") == "cancelled" && (person_cancels || S(end.answer, "problem") == "notMember"), "it ends: " + CanonicalJson(end.answer));
   CheckRemoved(c, "cancelled");
 }
 
@@ -1892,6 +1896,25 @@ void RemovedBeforeBooking() {
   const End end = Drive(c, false);
   Check(S(end.answer, "state") == "failed" && S(end.answer, "problem") == "notMember", "not a member: " + CanonicalJson(end.answer));
   Check(!Called(net, "accounts"), "nothing is booked, and nothing is signed for it");
+}
+
+// The answer to the booking was lost and the computer was removed before it asked again: the booking does not stay, to keep the next computer waiting.
+void RemovedAfterALostBooking() {
+  g_scenario = "removed from the vault after a lost booking";
+  Network net;
+  Computer c(&net);
+  RemovedByAnother(c);
+  Begin(c, "home");
+  net.lose_once = "accounts prepare";
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  const std::string move_id = S(c.mover->Status(), "moveId");
+  Check(net.service.OpenBooking(move_id), "it is booked, unknown to the computer");
+  TakeRemoval(net);
+  c.replica->Sync();
+  const End end = Drive(c, false);
+  Check(S(end.answer, "state") == "cancelled" && S(end.answer, "problem") == "notMember", "stopped: " + CanonicalJson(end.answer));
+  Check(!net.service.OpenBooking(move_id), "the booking is gone");
+  CheckRemoved(c, "cancelled");
 }
 
 // ---- what is left of a move that did not happen ----
@@ -2125,8 +2148,10 @@ int main() {
     SignedOutThenBack(upload);
   }
   NothingStartsSignedOut();
-  RemovedWhileFetching();
+  RemovedWhileFetching(false);
+  RemovedWhileFetching(true);
   RemovedBeforeBooking();
+  RemovedAfterALostBooking();
   BookingRefusedAfterTheCopyStarted();
   ShortListing();
   FileGoneAfterListing();
