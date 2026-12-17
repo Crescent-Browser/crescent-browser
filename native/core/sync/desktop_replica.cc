@@ -9,6 +9,7 @@
 
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/icon_sync.h"
@@ -670,9 +671,53 @@ Json DesktopReplica::HostedApprove(const Json& request) {
   return result;
 }
 
+Json DesktopReplica::HostedHeld() const {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  Json membership = Json::MakeArray();
+  for (const Json& entry : core_->chain_records()) membership.Push(entry);
+  Json result = Ok();
+  result.Set("membership", std::move(membership));
+  result.Set("head", core_->cursor());
+  return result;
+}
+
+Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  const Json* previous = arguments.Get("previous");
+  const Json* files = arguments.Get("files");
+  if (!previous || !previous->is_object() || Int(*previous, "index") < 1 || Str(*previous, "hash").empty() || !files || !files->is_array())
+    return Fail("BAD_REQUEST");
+  // The move home stages from this replica, so it must hold everything the checkpoint covers.
+  const Json observed = client_->Sync(false);
+  if (!True(observed, "ok") || !True(observed, "complete")) return Fail(SyncRefusal(observed));
+  const Json status = core_->Status();
+  if (Str(status, "role") != "member" || True(status, "memberInFlight") || True(status, "kitUnconfirmed")) return Fail("NOT_READY");
+  const Json made = core_->Snapshot();
+  if (!True(made, "ok")) return Fail(Str(made, "error"));
+  const Json answer = client_->Call("PUT", "/v2/snapshot", made.Get("snapshot"));
+  if (Int(answer, "status") != 200) return Fail(RefusalCode(answer));
+  HostingIntentFields fields;
+  fields.source = DecodeBase64(Str(state_, "hubKey"), 65, 65);
+  fields.destination = core_->public_key();
+  fields.member = core_->device_id();
+  fields.move_id = Str(arguments, "moveId");
+  fields.member_key = core_->key_;
+  fields.previous = {Int(*previous, "index"), Str(*previous, "hash")};
+  Json result = HostedHeld();
+  fields.membership = *result.Get("membership");
+  fields.checkpoint = *made.Get("snapshot");
+  fields.files = *files;
+  result.Set("intent", AuthorizeHostingTransfer(*crypto_, fields));
+  result.Set("checkpoint", std::move(fields.checkpoint));
+  result.Erase("head");
+  return result;
+}
+
 Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
   if (!opened_ || !config_.hosted_transport) return Fail("NOT_READY");
   try {
+    if (action == "held") return HostedHeld();
+    if (action == "homeIntent") return HostedHomeIntent(arguments);
     if (action == "prepare") return HostedPrepare(True(arguments, "founder"));
     if (action == "proof") {
       if (!core_ || !True(state_, "founder")) return Fail("NOT_READY");

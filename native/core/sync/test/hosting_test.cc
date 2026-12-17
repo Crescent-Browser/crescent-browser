@@ -260,6 +260,7 @@ struct Cloud {
       else if (route == "/v2/ops") body = hub->Call("append", List({ParseJson(request.body)}), Now());
       else if (route == "/v2/ack") body = hub->Call("ack", List({Json(device), *ParseJson(request.body).Get("seq")}), Now());
       else if (route == "/v2/bootstrap") body = hub->Call("bootstrap", List({Json(device)}), Now());
+      else if (route == "/v2/snapshot" && request.method == "PUT") body = hub->Call("putSnapshot", List({ParseJson(request.body)}), Now());
       else body = Object({{"ok", Json(false)}, {"error", Json("NOT_FOUND")}});
       int status = 200;
       if (!Ok(body)) { const ErrorInfo* error = LookupError(S(body, "error")); status = error ? error->status : 400; }
@@ -1336,6 +1337,81 @@ void ExpiredPreparation() {
 }
 
 // ---- staging, both ways, with the computer as Crescent Cloud's member in between ----
+// A move home with the computer's replica doing its own half: it says what it holds, and consents over a checkpoint it stores at the head.
+void MoveHomeByTheReplica() {
+  g_scenario = "move home by the replica";
+  Rig r;
+  const Upload u = Uploaded(r.a, r.cloud);
+  r.a.hub.reset();
+  auto replica = std::make_unique<MemoryStore>();
+  Must(DesktopReplica::StageFromUpload(r.provider.table(), r.a.device->table(), r.a.journal->table(), replica->table(), r.a.scalar, "production", {{"Default", "pa"}}), "staged");
+  auto config = [&](MemoryStore* store) {
+    return DesktopReplica::Config{.crypto = r.provider.table(), .store = store->table(), .transport = {}, .now = Now, .allow_loopback = false,
+                                  .hosted_transport = r.cloud.Service(), .hosted_realm = "production"};
+  };
+  auto member = std::make_unique<DesktopReplica>(config(replica.get()));
+  Refused(member->Hosted("held", Json::MakeObject()), "NOT_READY", "before it opens");
+  Must(member->Open(), "open");
+  Must(member->Sync(), "sync");
+  // The vault goes on at Crescent Cloud, past what a second copy of this replica has pulled.
+  auto behind = std::make_unique<MemoryStore>();
+  behind->Load(replica->Dump());
+  Must(ParseJson(member->CallText("command", CanonicalJson(Object({{"command", PinCommand("later", "sa")}})))), "an edit");
+  Must(member->Sync(), "sent");
+  member = std::make_unique<DesktopReplica>(config(behind.get()));
+  Must(member->Open(), "open the one behind");
+
+  auto kept = std::make_unique<PersistentHub>(&r.crypto, r.a.journal->table(), &r.a.files);
+  Home h = NewHome(r.a.provider, r.a.scalar);
+  const Json held = Must(member->Hosted("held", Json::MakeObject()), "held");
+  Check(At(held, "membership") == r.cloud.Records() && IntOf(held, "head") == r.cloud.vault().head() - 1, "the chain and the position it holds: " + CanonicalJson(held).substr(0, 200));
+  HostingReceiveArgs args = Receiving(r.cloud, h);
+  args.known_membership = At(held, "membership");
+  args.head = IntOf(held, "head");
+  Must(Receive(kept.get(), args), "receive");
+  Must(StageFiles(kept.get(), r.cloud, h), "stage while Crescent Cloud serves");
+
+  const Json previous = Object({{"index", Json(r.cloud.Position().index)}, {"hash", Json(r.cloud.Position().hash)}});
+  const Json consent = Object({{"moveId", Json(h.move_id)}, {"previous", previous}, {"files", FilesOf(r.cloud.files.get())}});
+  Refused(member->Hosted("homeIntent", Object({{"moveId", Json(h.move_id)}, {"files", Json::MakeArray()}})), "BAD_REQUEST", "no previous receipt");
+  Refused(member->Hosted("homeIntent", Object({{"moveId", Json(h.move_id)}, {"previous", previous}})), "BAD_REQUEST", "no file list");
+  r.cloud.paused = true;
+  Refused(member->Hosted("homeIntent", consent), "MOVE_IN_PROGRESS", "the checkpoint cannot be stored at a paused service");
+  r.cloud.paused = false;
+  const Json made = Must(member->Hosted("homeIntent", consent), "consent");
+  Check(At(made, "checkpoint") == *r.cloud.vault().snapshot() && IntOf(At(made, "checkpoint"), "upTo") == r.cloud.vault().head() && At(made, "membership") == r.cloud.Records(),
+        "over a checkpoint at the head, stored at Crescent Cloud");
+  r.cloud.paused = true;
+  h.intent = At(made, "intent");
+  Must(ReadyStep(kept.get(), r.cloud, &h), "ready");
+  SwitchAndOpen(r.cloud, kept.get(), &h);
+  kept.reset();
+  member.reset();
+  auto device = std::make_unique<MemoryStore>();
+  Must(DesktopHub::StageFromHosted(r.provider.table(), behind->table(), device->table(), r.a.journal->table()), "staged: the replica is level after its consent");
+  r.a.device = std::move(device);
+  Check(Ok(r.a.Open()) && CanonicalJson(r.a.Call("tree")).find("\"later\"") != std::string::npos, "the computer is the Hub again");
+
+  // Membership work that waits: this computer consents to nothing until it is done.
+  Rig w;
+  const Upload moved = Uploaded(w.a, w.cloud);
+  w.a.hub.reset();
+  auto waiting = std::make_unique<MemoryStore>();
+  Must(DesktopReplica::StageFromUpload(w.provider.table(), w.a.device->table(), w.a.journal->table(), waiting->table(), w.a.scalar, "production", {{"Default", "pa"}}), "staged");
+  {
+    DeviceCore core(w.provider.table(), waiting->table());
+    const KeyPair key = w.crypto.ImportScalar(w.a.scalar);
+    Must(core.SetDeviceKey(key.handle, key.public_key), "key");
+    Must(core.RevokeDevice(w.other.id()), "signed, and not sent yet");
+  }
+  DesktopReplica waits(DesktopReplica::Config{.crypto = w.provider.table(), .store = waiting->table(), .transport = {}, .now = Now, .allow_loopback = false,
+                                              .hosted_transport = w.cloud.Service(), .hosted_realm = "production"});
+  Must(waits.Open(), "open");
+  Refused(waits.Hosted("homeIntent", Object({{"moveId", Json(Uuid())}, {"previous", Object({{"index", Json(w.cloud.Position().index)}, {"hash", Json(w.cloud.Position().hash)}})},
+                                            {"files", FilesOf(w.cloud.files.get())}})),
+          "NOT_READY", "membership work is waiting");
+}
+
 void StagingBothWays() {
   g_scenario = "staging";
   Rig r;
@@ -1515,6 +1591,7 @@ int main() {
   CodeEndsAtTheFreeze();
   UploadCompletes();
   MoveHome();
+  MoveHomeByTheReplica();
   DiscardTheCopy();
   FollowReceipts();
   FollowOverAnotherChain();

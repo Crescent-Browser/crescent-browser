@@ -108,10 +108,11 @@ Moved: go on at 5. Staging that did not finish is thrown away and done again.
 **Move home** (the destination; `PersistentHub::Hosting` on the kept Hub store, or an empty one on a new computer, then `Hub`'s calls):
 
 1. `HostingFollow`, as often as needed, when the vault has moved between other Hubs since this one held it (at most 64 new receipts a call).
-2. `HostingReceive`, with the replica's chain and cursor, `hub_move_attempt` set while this computer takes over from another one. While this Hub is
-   `receiving` or `ready`, the host starts no such take-over.
-3. Pause Crescent Cloud, and make this member's intent over a checkpoint at its head (`AuthorizeHostingTransfer`).
-4. `HostingStage` each file, then `HostingReady` → `ready`: the copy is installed, and nothing can be written to it.
+2. `HostingReceive`, with the chain and position the replica holds (`DesktopReplica::Hosted("held")`), `hub_move_attempt` set while this computer takes
+   over from another one. While this Hub is `receiving` or `ready`, the host starts no such take-over. `HostingStage` the files; Crescent Cloud serves on.
+3. `Hosted("homeIntent", {moveId, previous, files})` → `{intent, membership, checkpoint}`: the replica pulls to the head, stores a checkpoint there and
+   signs. Pause Crescent Cloud with the intent. A vault that moved on first is refused there: ask again.
+4. `HostingStage` what is new, then `HostingReady` → `ready`: the copy is installed, and nothing can be written to it.
 5. Switch at Crescent Cloud, then `HostingOpen` with the receipt.
 6. `DesktopHub::StageFromHosted` into a new device store, then `DesktopHub::Open` on it and the Hub store.
 
@@ -120,8 +121,6 @@ keeps no intent, so the host keeps its own. `ready`: the state has the `intent` 
 
 `HostingDiscard` drops what was received. An installed copy goes only on Crescent Cloud's signed refusal of the move, or on a verified receipt chain
 that goes on from the move's position with another move and ends at another Hub.
-
-`DesktopReplica` has no actions yet for what steps 2 and 3 need from it (its chain and cursor, storing the checkpoint, signing the intent).
 
 **The two kinds of move.** An upload is refused while a move to another computer may have been offered; a preparation gives way at the freeze. The
 `begin`, `freeze` and `abort` of `/v2/hub/move/*` answer `NOT_READY` with `reason: "hosted"` once the vault has hosted history, and `begin` and

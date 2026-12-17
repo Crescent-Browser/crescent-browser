@@ -67,6 +67,12 @@ class DesktopReplica {
   Json Status() const;
   Json PairStart(const std::string& code, const std::string& name);
   Json PairPoll();
+  // The hosted service's actions. Two are this computer's half of a move home (README, "Move the whole Hub"), which the Hub store cannot do:
+  // `held` -> {ok, membership, head}: the chain and the journal position this replica holds, for Hub::HostingReceive.
+  // `homeIntent {moveId, previous:{index,hash}, files:[{hash,bytes}]}` -> {ok, intent, membership, checkpoint}: pulls to the head, stores a checkpoint there
+  // and signs this member's consent to the move from the service to this computer. `previous` is the receipt the vault was uploaded or last moved by. The host
+  // keeps the answer: a second call signs over another checkpoint. NOT_READY when this computer is not a member that is level with the vault, or membership
+  // work waits.
   Json Hosted(const std::string& action, const Json& arguments);
   // Abandons only a local, not-yet-enrolled attempt. It cannot revoke or
   // dismiss a request the previous Hub already received.
@@ -170,6 +176,8 @@ class DesktopReplica {
   Json HostedPrepare(bool founder);
   Json HostedBind(const Json& grant);
   Json HostedSetup(const Json& profile);
+  Json HostedHeld() const;
+  Json HostedHomeIntent(const Json& arguments);
   Json HostedApprove(const Json& request);
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status
