@@ -93,6 +93,16 @@ std::string Everything(MemoryStore* store) {
   return out;
 }
 
+// A row of the Hub's store written or taken out by hand: states that no crash leaves, for the rules that hold even then.
+void SetRow(MemoryStore* rows, const std::string& key, const std::optional<std::string>& value) {
+  Store store(rows->table());
+  store.Begin();
+  if (value) store.Put("hub.hosting", key, *value);
+  else store.Del("hub.hosting", key);
+  store.Commit();
+}
+const char kInjectedFrozen[] = "{\"offer\":null,\"phase\":\"frozen\",\"receipt\":null}";
+
 // ---- the computer ----
 struct World {
   OpenSslCrypto* provider;
@@ -194,6 +204,14 @@ struct Cloud {
   }
   Hub& vault() { return hub->hub(); }
   Json Records() { return ArrayOf(vault().records()); }
+  // The vault as Crescent Cloud holds it: a Hub seeded with the records and the checkpoint, and the files.
+  void Install(const Json& membership, const Json& checkpoint, BlobStore* from) {
+    store = std::make_unique<MemoryStore>();
+    files = std::make_unique<MemoryBlobStore>();
+    hub = std::make_unique<PersistentHub>(&crypto, store->table(), files.get());
+    Must(hub->Call("seed", List({Object({{"membership", membership}, {"snapshot", checkpoint}})}), Now()), "Crescent Cloud installs the copy");
+    for (const auto& [hash, bytes] : from->List()) files->Put(hash, *from->Get(hash));
+  }
   // An upload: the offer and the copy are verified, the copy becomes the vault, and Crescent Cloud signs last.
   Json Take(const Json& offer, const Json& membership, const Json& checkpoint, BlobStore* from, const Bytes& computer) {
     HostingExpected expected;
@@ -202,11 +220,7 @@ struct Cloud {
     expected.previous = Position();
     VerifyHostingOffer(crypto, offer, membership, expected);
     VerifyHostingCopy(crypto, offer, membership, checkpoint, FilesOf(from));
-    store = std::make_unique<MemoryStore>();
-    files = std::make_unique<MemoryBlobStore>();
-    hub = std::make_unique<PersistentHub>(&crypto, store->table(), files.get());
-    Must(hub->Call("seed", List({Object({{"membership", membership}, {"snapshot", checkpoint}})}), Now()), "Crescent Cloud installs the copy");
-    for (const auto& [hash, bytes] : from->List()) files->Put(hash, *from->Get(hash));
+    Install(membership, checkpoint, from);
     const Json receipt = AcceptHostingTransfer(crypto, offer, key, membership, expected);
     receipts.push_back(receipt);
     return receipt;
@@ -486,6 +500,16 @@ void UploadFencesAndRefusals() {
   Check(!Ok(late.client->PairStart(S(code, "url"), "Late", "ios")), "the code is gone");
   writes.snapshot = At(Must(r.a.store()->Call("bootstrap", List({Json(r.phone.id())}), Now()), "boot"), "snapshot");
   writes.Fenced(r, "MOVE_IN_PROGRESS");
+  Check(S(r.a.Call("moveStatus"), "hosting") == "MOVE_IN_PROGRESS", "the host is told of the fence");
+  Refused(r.a.state().HostingUploadIntent(Uuid(), r.a.id(), r.crypto.ImportScalar(r.a.scalar), r.cloud.key.public_key, Now()), "MOVE_IN_PROGRESS",
+          "the Hub itself makes no intent while fenced");
+  // A step that fails after it has changed something changes nothing, in memory as in the store.
+  const std::string frozen_rows = r.a.Dump();
+  Refused(r.a.store()->Hosting([&](Hub& x) -> Json {
+            Must(x.HostingAbort(r.cloud.Refusal(r.vault(), u.move_id, "to-cloud"), r.a.id(), r.cloud.key.public_key), "the change");
+            throw ProtocolError("BAD_HOSTING_TRANSFER", "after the change");
+          }), "BAD_HOSTING_TRANSFER", "a step that fails late");
+  Check(Phase(r.a.Call("hostingStatus")) == "frozen" && r.a.Dump() == frozen_rows, "is forgotten whole");
 
   // The same call is answered the same, another intent is refused, after a restart too.
   const Json offer = u.offer;
@@ -522,6 +546,9 @@ void UploadFencesAndRefusals() {
   Must(EveryCrash(r.a.journal.get(), [&] { return abort(refusal); }, "abort"), "aborted");
   Check(Phase(Reread(r, r.a.journal.get())) == "active", "serving again");
   Must(abort(refusal), "the same abort again");
+  Phone later(&r.provider);
+  later.target = &r.a;
+  Check(!Ok(later.client->PairStart(S(code, "url"), "Later", "ios")), "the code that was showing at the freeze stays gone");
   Refused(abort(r.cloud.Refusal(r.vault(), u.move_id, "to-cloud")), "MOVE_CANCELLED", "another refusal of an ended move");
   Refused(Freeze(r.a, r.cloud, &u), "MOVE_CANCELLED", "a late freeze of an ended move");
   Refused(Intend(r.a, r.cloud, &u), "MOVE_CANCELLED", "an intent for an ended move");
@@ -556,7 +583,9 @@ void UploadCompletes() {
   Upload u;
   Must(Intend(r.a, r.cloud, &u), "the intent");
   Must(Freeze(r.a, r.cloud, &u), "freeze");
-  const Json receipt = r.cloud.Take(u.offer, u.membership, u.checkpoint, &r.a.files, r.a.hub->core()->public_key());
+  r.a.Restart();  // (a driver that kept nothing but its move id goes on with what the Hub gives it)
+  const Json copy = Must(r.a.Call("hostingUploadCopy"), "the frozen copy");
+  const Json receipt = r.cloud.Take(At(copy, "offer"), At(copy, "membership"), At(copy, "checkpoint"), &r.a.files, r.a.hub->core()->public_key());
   auto complete = [&](const Json& value) { return r.a.Call("hostingComplete", Destination(r.cloud, {{"receipt", value}})); };
 
   Json bad = receipt;
@@ -580,6 +609,9 @@ void UploadCompletes() {
   const Json kept = Reread(r, r.a.journal.get());
   Check(Phase(kept) == "moved" && At(At(kept, "state"), "receipt") == receipt && True(kept, "hostedHistory") && Flag(r.a.journal.get()), "the receipt, the flag and the authority together");
   writes.Fenced(r, "HUB_MOVED");
+  Check(S(r.a.Call("moveStatus"), "hosting") == "HUB_MOVED", "the host is told the vault left");
+  Refused(r.a.state().HostingUploadIntent(Uuid(), r.a.id(), r.crypto.ImportScalar(r.a.scalar), r.cloud.key.public_key, Now()), "HUB_MOVED", "no intent from it");
+  Refused(r.a.Call("hostingUploadCopy"), "NOT_FOUND", "and no frozen copy");
   Must(complete(receipt), "the same receipt again");
   Refused(complete(bad), "MOVE_IN_PROGRESS", "another receipt for a completed move");
   Refused(r.a.Call("hostingAbort", Destination(r.cloud, {{"refusal", r.cloud.Refusal(r.vault(), u.move_id, "to-cloud")}})), "MOVE_IN_PROGRESS", "an abort after the commit");
@@ -666,6 +698,16 @@ void MoveHome() {
   };
   const Json records = r.cloud.Records(), checkpoint = *r.cloud.vault().snapshot();
   Refused(ready_with(h.intent, records, checkpoint, Json::MakeArray(), 0, r.phone.id()), "UNAUTHORIZED", "another member's ready");
+  Json theirs = h.intent;
+  Json their_payload = At(h.intent, "payload");
+  their_payload.Set("member", Json(r.phone.id()));
+  theirs.Set("payload", their_payload);
+  Refused(ready_with(theirs, records, checkpoint, Json::MakeArray(), 0, h.device), "UNAUTHORIZED", "another member's intent");
+  Refused(ready_with(theirs, records, checkpoint, Json::MakeArray(), 0, r.phone.id()), "UNAUTHORIZED", "a move another member is receiving");
+  // A file the Hub still has that the vault no longer does (deleted while it was hosted).
+  const Bytes let_go = ToBytes("a page the vault let go of");
+  const std::string let_go_hash = Hex(r.crypto.Sha256(let_go));
+  r.a.files.Put(let_go_hash, let_go);
   Json longer = records;
   longer.Push(records.items().back());
   Refused(ready_with(h.intent, records, checkpoint, longer, 0, h.device), "BAD_HOSTING_TRANSFER", "a chain behind what this computer's replica holds");
@@ -687,11 +729,13 @@ void MoveHome() {
   const Json stale = r.cloud.Intent(h.move_id, h.computer);
   history.swap(r.cloud.receipts);
   Refused(ready_with(stale, records, checkpoint, Json::MakeArray(), 0, h.device), "BAD_HOSTING_TRANSFER", "an intent that forks the receipt chain");
-  Check(Phase(r.a.Call("hostingStatus")) == "receiving" && !r.a.state().records().empty() && r.a.files.Has(added_hash), "a refused ready installs nothing and drops nothing");
+  Check(Phase(r.a.Call("hostingStatus")) == "receiving" && !r.a.state().records().empty() && r.a.files.Has(added_hash) && r.a.files.Has(let_go_hash),
+        "a refused ready installs nothing and drops nothing");
 
   Must(EveryCrash(r.a.journal.get(), [&] { return ReadyStep(hub, r.cloud, &h); }, "ready"), "ready");
   const Json installed = Reread(r, r.a.journal.get());
   Check(Phase(installed) == "ready" && IntOf(installed, "head") == IntOf(checkpoint, "upTo") && True(installed, "hostedHistory"), "installed, closed");
+  Check(r.a.files.Has(added_hash) && r.a.files.Has(r.file_hash) && !r.a.files.Has(let_go_hash), "with the files of the move and no others");
   const Json signed_ready = h.ready;
   Must(ReadyStep(hub, r.cloud, &h), "ready again");
   Check(h.ready == signed_ready, "the same ready");
@@ -854,13 +898,22 @@ void FollowReceipts() {
   Json longer = records;
   longer.Push(records.items().back());
   Refused(follow(slice(1, 3), records, longer, 0), "BAD_HOSTING_TRANSFER", "a chain without what the replica holds");
+  Json another = records;
+  another.items().back().Set("ts", Json(1));
+  Refused(follow(slice(1, 3), records, another, 0), "BAD_HOSTING_TRANSFER", "a replica whose chain is another one");
   Json short_chain = records;
   short_chain.items().pop_back();
   Refused(follow(slice(1, 3), short_chain, none, 0), "BAD_HOSTING_TRANSFER", "membership without the held tip");
   Check(IntOf(At(At(r.a.Call("hostingStatus"), "state"), "receipt"), "index") == 0 || IntOf(At(At(At(r.a.Call("hostingStatus"), "state"), "receipt"), "payload"), "index") == 1,
         "no refusal moved the position");
 
+  // (The history is written with every receipt a Hub stores, should the row ever be gone.)
+  SetRow(r.a.journal.get(), "history", std::nullopt);
+  r.a.Restart();
+  hub = r.a.store();
+  Check(True(r.a.Call("hostingStatus"), "hostedHistory"), "the receipt it holds shows the history without the flag");
   const Json first = Must(EveryCrash(r.a.journal.get(), [&] { return follow(slice(0, 3), records, none, 0); }, "follow"), "followed");
+  Check(Flag(r.a.journal.get()), "a follow writes the history with its receipt");
   Check(IntOf(first, "index") == 3 && S(first, "hub") == Base64(keys[2].public_key) && S(first, "hash") == HostingTransferHash(r.crypto, chain[2]), "to the third");
   r.a.Restart();
   hub = r.a.store();
@@ -880,7 +933,11 @@ void FollowReceipts() {
   };
   Refused(Receive(hub, args(keys[10])), "UNAUTHORIZED", "another Hub than the last receipt names");
   Check(IntOf(At(At(At(r.a.Call("hostingStatus"), "state"), "receipt"), "payload"), "index") == 67, "a refused receive keeps nothing");
+  SetRow(r.a.journal.get(), "history", std::nullopt);
+  r.a.Restart();
+  hub = r.a.store();
   Must(Receive(hub, args(keys[69])), "from the last Hub named");
+  Check(Flag(r.a.journal.get()), "and so does a receive that follows");
   Must(Discard(hub, h, Json(), ""), "dropped");
   Check(IntOf(At(At(At(r.a.Call("hostingStatus"), "state"), "receipt"), "payload"), "index") == 70, "the position outlives the copy");
 
@@ -889,6 +946,130 @@ void FollowReceipts() {
   MemoryStore empty;
   PersistentHub blank(&r.crypto, empty.table());
   Refused(blank.Hosting([&](Hub& x) { return x.HostingFollow(slice(0, 3), records, none, 0, Now()); }), "BAD_REQUEST", "a Hub with no receipt to follow from");
+}
+
+void TakeOverRow(Rig& r, const std::string& id, bool sign, bool offered);
+
+// The tip of the receipt a Hub holds must be in the chain the next receipts are made over, also where the Hub's own records end before it.
+void FollowOverAnotherChain() {
+  g_scenario = "follow over another chain";
+  Rig r;
+  const Upload u = Uploaded(r.a, r.cloud);
+  const KeyPair member = r.crypto.ImportScalar(r.a.scalar);
+  auto longer = [&] {  // the vault's records and one more, a different one each time
+    Json out = r.cloud.Records();
+    out.Push(At(Must(r.phone.core->RevokeDevice(r.other.id()), "a record"), "record"));
+    Must(r.phone.core->CancelMembership(), "not sent");
+    return out;
+  };
+  // A receipt as two other authorities and the member would sign it over `records`; all but the move and the chain is the receipt before it.
+  auto over = [&](const Json& previous, const KeyPair& from, const KeyPair& to, const Json& records) {
+    const Chain chain = VerifyChain(r.crypto, records.items());
+    Json payload = At(previous, "payload");
+    payload.Set("index", IntOf(payload, "index") + 1);
+    payload.Set("prev", HostingTransferHash(r.crypto, previous));
+    payload.Set("moveId", Json(Uuid()));
+    payload.Set("source", Json(Base64(from.public_key)));
+    payload.Set("destination", Json(Base64(to.public_key)));
+    payload.Set("membershipIndex", chain.index);
+    payload.Set("membershipHead", chain.head);
+    payload.Set("epoch", chain.epoch);
+    auto sign = [&](const char* role, const KeyPair& key) {
+      Bytes bytes = ToBytes(std::string("crescent/v2/hosting-transfer/") + role);
+      bytes.push_back(0);
+      Append(&bytes, CanonicalJson(payload));
+      return Json(Base64(r.crypto.Sign(key.handle, bytes)));
+    };
+    return Object({{"payload", payload}, {"memberSignature", sign("member", member)}, {"sourceSignature", sign("source", from)},
+                   {"destinationSignature", sign("destination", to)}});
+  };
+  auto follow = [&](const Json& receipt, const Json& records) {
+    return r.a.store()->Hosting([&](Hub& x) { return x.HostingFollow(List({receipt}), records, Json::MakeArray(), 0, Now()); });
+  };
+  const KeyPair second = r.crypto.Generate(), third = r.crypto.Generate();
+  const Json chain = longer(), fork = longer();
+  const Json held = over(u.receipt, r.cloud.key, second, chain);
+  Must(follow(held, chain), "a receipt over a longer chain");
+  Refused(follow(over(held, second, third, fork), fork), "BAD_HOSTING_TRANSFER", "the next over a chain without its tip");
+  Must(follow(over(held, second, third, chain), chain), "the next over the chain it was made on");
+}
+
+// A vault that began at Crescent Cloud: its first transfer is the move home, and only the open has a receipt to write the history with.
+void FoundedThere() {
+  g_scenario = "founded at Crescent Cloud";
+  Rig r;  // (only to have a vault with this computer as its member: no transfer of it ever happens here)
+  Upload u;
+  Must(Intend(r.a, r.cloud, &u), "the vault's records and checkpoint");
+  r.cloud.Install(u.membership, u.checkpoint, &r.a.files);
+  auto store = std::make_unique<MemoryStore>();
+  MemoryBlobStore files;
+  PersistentHub hub(&r.crypto, store->table(), &files);
+  Home h = Installed(r.a, r.cloud, &hub);
+  Check(IntOf(At(h.intent, "payload"), "index") == 1 && !Flag(store.get()), "its first transfer");
+  SwitchAndOpen(r.cloud, &hub, &h);
+  Check(Flag(store.get()) && hub.hub().HostedHistory(), "the open writes the history with the receipt");
+}
+
+// What holds a fenced Hub even in states no crash leaves (a record that waits, no Recovery Kit, a frozen move beside the fence).
+void FencedWhateverWaits() {
+  {
+    g_scenario = "membership work waiting";
+    Rig r;
+    Upload u;
+    Must(Intend(r.a, r.cloud, &u), "the intent");
+    std::string kit;
+    const Json members = At(r.a.Call("status"), "members");
+    for (const Json& m : members.items()) if (S(m, "role") == "recovery") kit = S(m, "device");
+    Must(r.a.Call("revoke", Object({{"device", Json(kit)}})), "the Kit is removed");
+    Must(r.a.Call("recoveryKit"), "a new one, not saved yet");
+    Upload again;
+    const Json intent = Intend(r.a, r.cloud, &again);
+    Refused(intent, "NOT_READY", "no intent");
+    Check(S(intent, "reason") == "membership", "and why");
+    const Json freeze = Freeze(r.a, r.cloud, &u);
+    Refused(freeze, "NOT_READY", "no freeze");
+    Check(S(freeze, "reason") == "membership" && Phase(r.a.Call("hostingStatus")).empty(), "and why, before anything about the journal");
+  }
+  {
+    g_scenario = "a record that waits at a fenced Hub";
+    Rig r;
+    r.a.hub.reset();
+    {
+      DeviceCore core(r.provider.table(), r.a.device->table());
+      const KeyPair key = r.crypto.ImportScalar(r.a.scalar);
+      Must(core.SetDeviceKey(key.handle, key.public_key), "key");
+      Must(core.RevokeDevice(r.other.id()), "signed, and the computer stops before the Hub has it");
+    }
+    SetRow(r.a.journal.get(), "state", std::string(kInjectedFrozen));
+    r.a.Restart();
+    Check(True(r.a.hub->core()->Status(), "memberInFlight"), "a fenced Hub opens and keeps the record");
+    Upload u;
+    Refused(Intend(r.a, r.cloud, &u), "MOVE_IN_PROGRESS", "the fence is said before anything else");
+  }
+  {
+    g_scenario = "a fenced Hub without a Kit";
+    Rig r;
+    std::string kit;
+    const Json members = At(r.a.Call("status"), "members");
+    for (const Json& m : members.items()) if (S(m, "role") == "recovery") kit = S(m, "device");
+    Must(r.a.Call("revoke", Object({{"device", Json(kit)}})), "the Kit is removed");
+    r.a.hub.reset();
+    SetRow(r.a.journal.get(), "state", std::string(kInjectedFrozen));
+    const Json opened = r.a.Open();
+    Check(Ok(opened) && !opened.Has("kit"), "it opens and makes none: " + CanonicalJson(opened));
+  }
+  {
+    g_scenario = "a frozen move beside the fence";
+    Rig r;
+    const std::string id = Uuid();
+    TakeOverRow(r, id, true, false);
+    r.a.hub.reset();
+    SetRow(r.a.journal.get(), "state", std::string(kInjectedFrozen));
+    r.a.Restart();
+    const std::optional<Json> row = r.a.state().move();
+    Refused(r.a.Call("moveFreeze"), "MOVE_IN_PROGRESS", "nothing is signed while the vault moves");
+    Check(r.a.state().move() == row, "the record is the one there was");
+  }
 }
 
 // A computer that never held the vault's Hub receives it.
@@ -915,6 +1096,7 @@ void NewComputer() {
   // The store is rebuilt without a vault.
   hub = std::make_unique<PersistentHub>(&r.crypto, store->table(), &files);
   Check(Phase(hub->hub().HostingStatus()) == "receiving" && !hub->hub().has_vault(), "a restart keeps the move");
+  Check(hub->hub().HostedHistory() && !Flag(store.get()), "a position beyond the start is hosted history before any receipt is stored here");
   h.intent = r.cloud.Intent(h.move_id, h.computer);
   Must(StageFiles(hub.get(), r.cloud, h), "stage");
   Must(ReadyStep(hub.get(), r.cloud, &h), "ready");
@@ -1051,6 +1233,8 @@ void VectorFour() {
     const std::string before = r.a.Dump();
     Upload u;
     Refused(Intend(r.a, r.cloud, &u), "MOVE_IN_PROGRESS", "no upload, before any preflight");
+    Refused(r.a.state().HostingUploadIntent(Uuid(), r.a.id(), r.crypto.ImportScalar(r.a.scalar), r.cloud.key.public_key, Now()), "MOVE_IN_PROGRESS",
+            "nor does the Hub itself make an intent");
     Check(r.a.Dump() == before, "and nothing written");
     r.a.Restart();
     Check(True(r.a.Call("moveStatus"), "offerMayHaveBeenSent") && True(r.a.Call("moveStatus"), "frozen"), "an offer may have been sent, whatever the host noted");
@@ -1121,6 +1305,11 @@ void ExpiredPreparation() {
 
   Check(Status(r.phone.Move("begin", id)) == 200, "begin");
   g_now += kPreparedKeepMs + 1000;
+  Must(r.a.Call("sweepFiles"), "an expired preparation does not stop the sweep of files");
+  Check(NoRow(r.a), "which drops it");
+
+  Check(Status(r.phone.Move("begin", id)) == 200, "begin");
+  g_now += kPreparedKeepMs + 1000;
   Must(Intend(r.a, r.cloud, &u), "the intent");
   Must(Freeze(r.a, r.cloud, &u), "the freeze drops it too");
   Check(NoRow(r.a), "gone");
@@ -1160,6 +1349,8 @@ void StagingBothWays() {
   Check(replica->Count("core.meta") == 0 && replica->Count("core.state") == 0 && replica->Count("desktop.client") == 0, "leaves it empty");
   Must(up(replica.get(), r.a.scalar, r.a.journal.get()), "staged as a hosted replica");
   Refused(up(replica.get(), r.a.scalar, r.a.journal.get()), "STORES_NOT_EMPTY", "not twice");
+  const std::optional<Json> noted = Store(replica->table()).GetJson("desktop.client", "hosting");
+  Check(noted && True(*noted, "history") && At(*noted, "receipt") == u.receipt, "the replica keeps the receipt it was made by");
   auto history = [&](MemoryStore* store) { return True(Must(DesktopHub::HostedHistoryOf(r.provider.table(), store->table()), "history"), "hosted"); };
   MemoryStore nothing;
   Check(history(replica.get()) && history(r.a.journal.get()) && !history(&nothing) && !history(&unmoved), "both stores show the history");
@@ -1210,12 +1401,33 @@ void StagingBothWays() {
   SwitchAndOpen(r.cloud, kept.get(), &h);
   kept.reset();
   member.reset();
+  MemoryStore late_replica;
+  Refused(up(&late_replica, r.a.scalar, r.a.journal.get()), "NOT_READY", "a Hub that has the vault back");
+  // Only the replica the move was made for: its key and the service it follows.
+  auto altered = [&](const char* field, const Json& value) {
+    auto copy = std::make_unique<MemoryStore>();
+    copy->Load(replica->Dump());
+    Store store(copy->table());
+    Json relationship = *store.GetJson("desktop.client", "relationship");
+    relationship.Set(field, value);
+    store.Begin();
+    store.PutJson("desktop.client", "relationship", relationship);
+    store.Commit();
+    return copy;
+  };
+  MemoryStore unused;
+  Cloud elsewhere(&r.provider);
+  Refused(down(altered("hubKey", Json(elsewhere.Key())).get(), &unused), "NOT_READY", "a replica of another service");
+  Refused(down(altered("scalar", Json(Base64(Bytes(32, 8)))).get(), &unused), "NOT_READY", "another computer's replica");
+  Check(unused.Count("core.meta") == 0, "nothing staged");
   device->FailAfter(2);
   Check(!Ok(down(replica.get(), device.get())), "a failing store");
   device->FailAfter(-1);
   Check(device->Count("core.meta") == 0 && device->Count("core.state") == 0, "leaves it empty");
   const Json staged = Must(down(replica.get(), device.get()), "staged as the Hub's device");
   Check(S(staged, "scalar") == Base64(r.a.scalar) && S(staged, "device") == S(opened, "device"), "the same device");
+  const std::optional<Json> keep = Store(device->table()).GetJson("desktop.history", "keepFiles");
+  Check(keep && keep->is_bool() && keep->as_bool(), "the new Hub keeps the files it cannot account for");
 
   r.a.device = std::move(device);
   const Json reopened = r.a.Open();
@@ -1235,6 +1447,7 @@ void StagingBothWays() {
     store.PutJson("desktop.client", "hosting", Object({{"history", Json(true)}}));
     store.Commit();
   }
+  Check(history(&joined), "a joined computer that was told of the history");
   for (MemoryStore* source : {&joined, replica.get()}) {
     MemoryStore new_device, new_journal;
     const Json refused = DesktopHub::StageFromReplica(r.provider.table(), source->table(), new_device.table(), new_journal.table(), Json::MakeObject(), {}, Now());
@@ -1252,6 +1465,9 @@ int main() {
   MoveHome();
   DiscardTheCopy();
   FollowReceipts();
+  FollowOverAnotherChain();
+  FoundedThere();
+  FencedWhateverWaits();
   NewComputer();
   VectorsOneAndTwo();
   VectorThree();
