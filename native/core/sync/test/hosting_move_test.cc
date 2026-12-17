@@ -2665,6 +2665,7 @@ int main() {
   Matrix({.name = "matrix: home, booking refused after the copy started", .upload = false, .setup = Uploaded, .ends = "failed", .hook = RefusedOnceFetching});
   Matrix({.name = "matrix: home cancelled after the computer was removed", .upload = false, .setup = RemovedByAnother, .cancel_after = "/v2/blob/",
           .hook = RemovedOnceFetching, .removed = true});
-  std::printf("%d checks, %d failures, %d matrix runs\n", g_checks, g_failures, g_runs);
+  std::printf("matrix: %d runs\n", g_runs);
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }
