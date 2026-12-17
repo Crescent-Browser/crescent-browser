@@ -1,5 +1,23 @@
 # Implementation status — 2026-11-13
 
+## A Crescent Cloud plan that ends: the screens (2026-12-18, branch `desktop/plan-end-screens`)
+
+While the accounts service says the browser is blocked and this Mac syncs the Cloud library, or is remembered to have, one opaque panel covers every window of the browser: normal, private and Guest, pop-up and app windows. It says where the library is going (moving to this Mac with its progress, not enough space, another computer moving it, waiting for the chosen computer, none chosen, a move that stopped, signing in again, offline) and has the buttons for that case, with a list of the other computers to choose from. Nothing else can be used: menu commands and shortcuts are off apart from leaving and window commands, the close button is disabled, History and Bookmarks don’t take a hidden page elsewhere, and links from other apps wait in tabs behind the panel. Tabs stay loaded and what was hidden comes back when the block ends. Settings > Account says the plan’s state on a Mac that is not blocked (the end date and where the library goes, Make This Mac My Hub, Syncing through the Hub, Move Back to Crescent Cloud, Cancel Crescent Cloud… behind a confirmation), and the sidebar’s sync status says when the person has something to choose.
+
+- **Who is not blocked:** a Mac that never synced the Cloud library (it gets the Settings text), and any Mac once Crescent Cloud has deleted the library. Starting a new Hub from that Mac’s copy does not exist yet, so the browser stays usable and Settings says the copy is kept.
+- **Cancelling** is offered only where the account state shows a plan that renews: the library is on Crescent Cloud with no end set, or is on its way back from this Hub.
+
+**Where:** `chromium/crescent/plan_end_text.h` (every sentence and choice of button), `plan_end_cover.{h,cc}` and `plan_end_cover_mac.mm` (the panel), `plan_end_gate.h` (what patches 0004, 0006 and 0007 ask), `settings_view.cc`, `sync_status_policy.h` and `prism_views.cc` (sidebar), `quick_window.cc` (links), `settings_services.cc` (starting from a window of any kind). `View` gained `unreachable`, `hosted`, `hosts_hub`, `cloud_computer` and `of_library`; `PlanEnd` gained `Read`, `SignOut` and `shown`.
+
+**Seeing each screen (not in an official build):** start with `--use-mock-keychain --crescent-plan-end-qa=<file>` and write a line to `<file>`: `show <case>` draws a case that does not exist, with made-up computers and dates, and `show off` goes back to the real one. No service or account is needed, and nothing a drawn screen offers asks anything of one. A case that blocks covers the windows that are open; the others are on Settings > Account.
+
+- Panel: `moving`, `moving-starting`, `moving-waiting`, `moving-kit`, `space`, `space-ended`, `space-copy`, `moving-other`, `waiting`, `waiting-space`, `nobody`, `nobody-no-date`, `choose`, `choose-none`, `held`, `sign-in`, `offline`.
+- Settings: `deleted`, `planned-target`, `planned-here`, `planned-none`, `planned-space`, `moved-hub`, `moved`, `returning-hub`, `returning-retry`, `returning`, `cancel`, `cancel-failed`, `move-first`, `resume-ended`.
+
+**Checked:** `plan_end_text_smoke` (every case and code; a button only where its call can be accepted; “try again” only with the button) and `plan_end_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`; the changed browser files type-check against the Chromium 160 headers.
+
+**Not checked:** not checked in a running build, so no screen has been seen; covering and uncovering, focus, keyboard use, VoiceOver, full screen, dragging a covered window and the hooks in the patches are untried. No real accounts service, plan or move was involved.
+
 ## Moving the library to Crescent Cloud and back: the screens (2026-12-17, branch `desktop/hosted-move-screens`)
 
 Settings > Account has the screens for a move a person chooses: **Move to Crescent Cloud** on the Hub Mac and **Move to this Mac** on a Mac that syncs through Crescent Cloud, each after a confirmation. When something the person can fix stands in the way, the offer says what. While a move is kept, one card stands in place of the other sync cards: what is happening, progress in files and size, what it waits for and what to do, Try Again and Cancel Move where they are accepted, the new Recovery Kit when the move makes one, and how it ended. When a move waits for the person (the new Recovery Kit, free disk space, signing in), the sidebar's sync status says so and opens Settings. Signing out during a move asks first in Settings, and Welcome leaves it to Settings. A move of the Hub between computers says why it can't go when Crescent Cloud is involved.

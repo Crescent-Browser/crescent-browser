@@ -124,6 +124,35 @@ void PlanEndRules() {
   mine.move.direction = "home";
   Check(pe::ViewOf(&status, mine, false).block, "not before the move is done with");
   Check(!pe::ViewOf(nullptr, mine, false).known && !pe::ViewOf(nullptr, mine, false).block, "no status, nothing");
+
+  // Whom the block is for: a computer that syncs the library, is remembered to have, or is bringing it here.
+  pe::Here other;
+  view = pe::ViewOf(&status, other, false);
+  Check(view.known && !view.block && !view.of_library && !view.resolved, "a computer that never synced the library is not blocked");
+  view = pe::ViewOf(&status, other, false, kVault);
+  Check(view.block && view.of_library && !view.cloud_computer, "one that is remembered to have is");
+  other.cloud_computer = true;
+  view = pe::ViewOf(&status, other, false);
+  Check(view.block && view.of_library && view.cloud_computer, "and one that does now");
+  pe::Status deleted = status;
+  deleted.phase = "deleted";
+  deleted.action = "start-hub";
+  view = pe::ViewOf(&deleted, other, false, kVault);
+  Check(view.known && !view.block && view.of_library && view.action == "start-hub", "a deleted library blocks nobody: there is no way past the panel for it yet");
+  other.cloud_computer = false;
+  other.move.kept = true;
+  other.move.direction = "upload";
+  Check(!pe::ViewOf(&status, other, false).block, "an upload kept here is no reason");
+  other.move.direction = "home";
+  Check(pe::ViewOf(&status, other, false).block, "a move home is");
+  pe::Status hosted = status;
+  hosted.hosted = true;
+  other.hosts_hub = true;
+  view = pe::ViewOf(&hosted, other, false);
+  Check(view.hosted && view.hosts_hub && !view.unreachable, "what the screens are told of this computer");
+
+  const auto shows = pe::ParseQa("show moving\r\n show off \nshow \nshow\n");
+  Check(shows.size() == 2 && shows[0].kind == pe::QaCommand::Kind::kShow && shows[0].shown == "moving" && shows[1].shown == "off", "the QA file draws a case");
 }
 
 // ---- action x block x the move kept here x what this computer is ----
@@ -1180,10 +1209,32 @@ void PlanEndKeeping() {
     w.a().Launch();
     w.Go(kHour);
     Check(w.a().engine->view().block && w.a().engine->view().from_disk && w.a().started_home == 0, "blocked from disk, not acted on");
+    Check(w.a().engine->view().unreachable, "and said to be unreachable");
     w.a().online = true;
     w.Go(kHour);
-    Check(!w.a().engine->view().from_disk && w.a().hub, "then read and done");
+    Check(!w.a().engine->view().from_disk && !w.a().engine->view().unreachable && w.a().hub, "then read and done");
     Sound(w, "offline at launch");
+  }
+  {  // A computer that never synced the library is not blocked; one that did still is at a launch that cannot open its store or reach the service.
+    World w(2);
+    w.b().cloud = false;
+    Settle(w);
+    w.a().free_disk = kGiB;
+    w.service.Lapse();
+    w.a().engine->Read();
+    w.b().engine->Read();
+    w.Go(kMinute);
+    Check(w.a().engine->view().block && w.a().engine->view().of_library, "the computer that syncs it is blocked");
+    Check(w.b().engine->view().known && !w.b().engine->view().block && !w.b().engine->view().of_library, "the one that never did is not");
+    w.a().cloud = false;
+    w.a().online = false;
+    w.a().Launch();
+    w.Go(kMinute);
+    Check(w.a().engine->view().block && w.a().engine->view().of_library && !w.a().engine->view().cloud_computer, "remembered to have synced it");
+    w.b().online = false;
+    w.b().Launch();
+    w.Go(kMinute);
+    Check(w.b().engine->view().from_disk && !w.b().engine->view().block, "and nothing is remembered for the other");
   }
   {  // The move is done and the service cannot be asked: the old answer does not keep this computer blocked.
     World w;

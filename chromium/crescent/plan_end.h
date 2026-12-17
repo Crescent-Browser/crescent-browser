@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // What this Mac does when a Crescent Cloud plan ends: one object for the whole browser that reports this computer to the account service, reads its status, keeps it, moves the library when
 // asked (hosted_move.h) and tells the screens. The rules are plan_end_policy.h's and the order things are done in plan_end_engine.h's; this is the browser's side of them: the account's
-// session, the move, the disk, Local State and the clock. No screen and no text: the screens read view() and call the choices below. UI thread only.
+// session, the move, the disk, Local State and the clock. No screen and no text: the screens read view() and call the choices below (plan_end_cover.h). UI thread only.
 //
 // It speaks for the one account signed in among the loaded Profiles. With none loaded it shows what was last read for the account Local State knows a closed Profile to be signed in to, and
 // asks nothing; with several different accounts signed in it does nothing, as a move does not start then either.
@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "base/callback_list.h"
@@ -21,6 +22,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "crescent/plan_end_engine.h"
+#include "crescent/plan_end_text.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -41,8 +43,10 @@ class PlanEnd : private Host, private BrowserCollectionObserver {
   // read, so that this computer can speak as that account.
   void WindowOpened(Profile* profile);
 
-  const View& view() const { return engine_.view(); }
+  const View& view() const { return shown_ ? shown_->facts.view : engine_.view(); }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }
+  // QA only: the case the screens draw in place of the real one, with made-up computers (plan_end_text.h: QaShown). While it is set, no choice below reaches the service or the account.
+  const std::optional<Shown>& shown() const { return shown_; }
 
   // The person's choices (plan_end_engine.h). `done` runs once with "" or a code; a second choice while one is on its way is "busy".
   using Done = base::OnceCallback<void(std::string)>;
@@ -51,6 +55,8 @@ class PlanEnd : private Host, private BrowserCollectionObserver {
   void SpaceCheck(bool later, Done done);  // Try again (later false) and Later
   void CancelPlan(Done done);              // "moving": the library is coming here first
   void ResumePlan(Done done);
+  void Read();     // reads the status now
+  void SignOut();  // signs out the Profile that speaks, so that signing in again can give it a computer's session
 
  private:
   friend class base::NoDestructor<PlanEnd>;
@@ -87,11 +93,14 @@ class PlanEnd : private Host, private BrowserCollectionObserver {
   void QaPoll();
   void OnQa(std::string text);
   Done QaDone(const char* command);
+  // True when a case is being shown: the choice is answered as if it had gone through, and nothing is asked of anyone.
+  bool Pretend(Done& done);
 
   Engine engine_{this};
   bool started_ = false;
   base::FilePath speaker_;  // the Profile whose session speaks
   std::string name_;        // what this Mac is called, "" until it is known
+  std::optional<Shown> shown_;
   base::OneShotTimer wake_;
   base::RepeatingTimer qa_timer_;
   scoped_refptr<base::SequencedTaskRunner> files_;  // the QA files, in order

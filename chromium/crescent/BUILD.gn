@@ -1022,6 +1022,12 @@ executable("hosted_move_text_smoke") {
   testonly = true
   sources = [ "hosted_move_text_smoke.cc", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
 }
+# What the screens say when a Crescent Cloud plan ends: the panel that covers the browser, the Settings card and the sidebar (plan_end_text.h), pure.
+executable("plan_end_text_smoke") {
+  testonly = true
+  sources = [ "plan_end_text_smoke.cc", "plan_end_text.h", "plan_end_policy.h", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
+  deps = [ ":sync_core" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -1641,6 +1647,7 @@ group("sync_core_smokes") {
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
     ":plan_end_smoke",
+    ":plan_end_text_smoke",
     ":hosted_move_text_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",

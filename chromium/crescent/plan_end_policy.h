@@ -324,6 +324,11 @@ struct View {
   bool signed_in = false;
   bool known = false;          // there is a status to show
   bool from_disk = false;      // it is the one kept on disk, and nothing is started on it
+  bool unreachable = false;    // ... and asking the service for a newer one has failed
+  bool hosted = false;         // the account's library is on Crescent Cloud
+  bool hosts_hub = false;      // this computer hosts the account's Hub
+  bool cloud_computer = false; // this computer syncs the library through Crescent Cloud
+  bool of_library = false;     // ... or is remembered to have, or is bringing it here: a computer that never did is not blocked
   std::string phase, reason;
   int64_t ends_at = 0, delete_at = 0;
   std::optional<Target> target;
@@ -337,7 +342,7 @@ struct View {
   std::vector<Computer> choices;  // the computers that may be chosen
   std::string suggested, this_computer, retirement_conflict;
   std::string action = "none";
-  bool block = false;          // block the browser: the service's answer, unless this computer is done with its reason
+  bool block = false;          // block the browser: the service's answer, to the computers it is for (ViewOf)
   bool resolved = false;       // ... and it is
   bool can_claim = false;
   bool sign_in_again = false;  // the session is not a computer's: sign out and in
@@ -352,12 +357,19 @@ struct View {
 // A block is over on this computer once the library it waits for is here: an old answer, or a service that has not heard of it yet, must not hold the browser.
 inline bool Resolved(const Status& status, const Here& here) { return status.block && here.hosts_hub && !(here.move.kept && here.move.direction == "home"); }
 
-// The part of the view that is the status and this computer's facts; the rest is the engine's own.
-inline View ViewOf(const Status* status, const Here& here, bool from_disk) {
+// The part of the view that is the status and this computer's facts; the rest is the engine's own. `kept_vault` is the library last seen here (Memory::vault).
+//
+// The service says `block` to every computer of the account. Two are left alone here: one that never synced the library, which has nothing waiting for it and could not take it; and any
+// computer once the library was deleted (`start-hub`), for a new Hub cannot be started from the copy kept here yet, and a panel without a way past it would end the browser's use for good.
+inline View ViewOf(const Status* status, const Here& here, bool from_disk, std::string_view kept_vault = {}) {
   View v;
   if (!status) return v;
   v.known = true;
   v.from_disk = from_disk;
+  v.hosted = status->hosted;
+  v.hosts_hub = here.hosts_hub;
+  v.cloud_computer = here.cloud_computer;
+  v.of_library = here.cloud_computer || !kept_vault.empty() || (here.move.kept && here.move.direction == "home");
   v.phase = status->phase;
   v.reason = status->reason;
   v.ends_at = status->ends_at;
@@ -380,16 +392,17 @@ inline View ViewOf(const Status* status, const Here& here, bool from_disk) {
   v.retirement_conflict = status->retirement_conflict;
   v.action = status->action;
   v.resolved = Resolved(*status, here);
-  v.block = status->block && !v.resolved;
+  v.block = status->block && !v.resolved && v.of_library && status->action != "start-hub";
   v.can_claim = status->can_claim;
   return v;
 }
 
 // ---- The QA file (plan_end.cc; never in a released build) ----
 struct QaCommand {
-  enum class Kind { kClaim, kRetarget, kLater, kRetry, kCancelPlan, kResume, kRead };
+  enum class Kind { kClaim, kRetarget, kLater, kRetry, kCancelPlan, kResume, kRead, kShow };
   Kind kind = Kind::kRead;
   std::string computer;  // of kRetarget
+  std::string shown{};   // of kShow: the case to draw (plan_end_text.h: QaShown), or "off"
   bool operator==(const QaCommand&) const = default;
 };
 inline std::vector<QaCommand> ParseQa(std::string_view text) {
@@ -407,6 +420,7 @@ inline std::vector<QaCommand> ParseQa(std::string_view text) {
     else if (line == "cancelplan") commands.push_back({QaCommand::Kind::kCancelPlan, {}});
     else if (line == "resume") commands.push_back({QaCommand::Kind::kResume, {}});
     else if (line == "read") commands.push_back({QaCommand::Kind::kRead, {}});
+    else if (line.starts_with("show ")) commands.push_back({QaCommand::Kind::kShow, {}, std::string(line.substr(5))});
   }
   return commands;
 }

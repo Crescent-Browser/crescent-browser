@@ -65,6 +65,9 @@ std::set<std::string> PresentedImportedIDs(BrowserWindowInterface* browser);
 bool CanCreateDocument(BrowserWindowInterface* browser);
 void CreateDocument(BrowserWindowInterface* browser);
 void EnsureSettingsServices(BrowserWindowInterface* browser);
+// macOS: takes up, once for the browser, what is under way for the library on this Mac: a move of the Hub, a move to or from Crescent Cloud, and what a plan that ends asks of this computer,
+// with the panel that covers the browser for it (plan_end_cover.h). From EnsureSettingsServices, and from a Quick Window, which may be the only window of a start.
+void ResumeLibraryMoves(Profile* profile);
 void EnsureSharedQuotes(BrowserWindowInterface* browser);
 bool CanCopyQuote(BrowserWindowInterface* browser);
 void CopyQuote(BrowserWindowInterface* browser);
