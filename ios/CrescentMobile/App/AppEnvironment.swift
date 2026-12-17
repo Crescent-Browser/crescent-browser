@@ -55,6 +55,8 @@ final class AppEnvironment {
     var downloads: DownloadCenter { engine.downloads }
     /// A window is showing the first-launch onboarding (only one does).
     var onboardingShowing = false
+    /// The blocking plan notices already shown in this run of the app: each takes the screen once.
+    @ObservationIgnored var shownPlanBlocks: Set<String> = []
     let network = NetworkMonitor()
     /// Puts back the Hub's files that it lost and this phone still has.
     private(set) var snapshotRepair: SnapshotRepair?
@@ -276,6 +278,13 @@ final class AppEnvironment {
         sync.hostedRealm = account.hostedRealm
         sync.signedInOwner = { [weak account] in account?.hostedOwner }
         sync.onRemovedWhileSignedIn = { [weak self] in Task { await self?.accountRemovedByComputer() } }
+        // What a phone whose library moved asks the account for (`SyncEngine.followIfDue`): the receipts, and where its new computer is.
+        sync.publishedReceipts = { [weak account] in
+            guard let account else { return nil }
+            return await HostingReceipts.all { await account.sendSignedIn(method: "GET", path: $0) }
+        }
+        let lookup = ComputerLookup(account: account, deviceModel: { DeviceName.currentModel() })
+        sync.linkedAddresses = { await lookup.addresses(of: $0) }
         account.onSignedIn = { [weak self] in
             // (in the same turn as the sign-in, before anything can sync: a computer's pairing waits until this account says where its library is)
             if let self, let email = self.account.account?.email { self.sync.holdUntilLibraryIsKnown(for: email) }
@@ -751,6 +760,34 @@ final class AppEnvironment {
         return await disconnectFromComputer()
     }
 
+    /// "Remove this library from this iPhone", for a library on Crescent Cloud, so that the iPhone can sync another account's. Tabs, Spaces and pins stay on the
+    /// iPhone; nothing is deleted on Crescent Cloud. A phone signed in to the library's own account is signed out, or it would ask to join the same one again.
+    func removeLibrary() async {
+        guard sync.mayRemoveLibrary else { return }
+        if account.isSignedIn, !sync.isForAnotherAccount { await account.signOut() }
+        accountLink.pause()
+        cloudJoin.reset()
+        guard await sync.disconnect() else { return }
+        if account.isSignedIn { accountLink.resume() }
+    }
+
+    /// What to say about the account's Crescent Cloud plan, from the last answer of the accounts service. Nothing of it for a phone that holds another
+    /// account's library.
+    var planNotice: PlanNotice? {
+        guard !sync.isForAnotherAccount else { return nil }
+        return PlanNotice.make(account.account?.planEnd, syncsWithComputer: sync.syncsWithComputer)
+    }
+
+    /// Reads the account again, where the plan's end is said, and shows what it says. What was known before is shown first, network or none.
+    func checkPlan() async {
+        showPlanNotice()
+        guard account.isSignedIn, account.hostedRealm != nil else { return }
+        await account.refresh()
+        showPlanNotice()
+    }
+
+    private func showPlanNotice() { windows.compactMap(\.controller).forEach { $0.showPlanBlockIfNeeded() } }
+
     /// A phone the computer removed, or one signed in to another account than its pairing's, joins again as a new one: forget the old identity, then look for the
     /// computer (signed out: once signed in).
     @discardableResult
@@ -795,7 +832,7 @@ final class AppEnvironment {
 
     /// Asks the account where its library is, for a phone that already has a Hub: one that left this phone's vault on Crescent Cloud stops the sync, and a
     /// computer's pairing waits while the account's library is on Crescent Cloud.
-    func followLibrary(immediately: Bool) async {
+    func followLibrary(immediately: Bool, userAsked: Bool = false) async {
         guard account.isSignedIn, sync.state != .unpaired else { return }
         guard account.hostedRealm != nil else {          // (no Crescent Cloud goes with this accounts service: nothing to wait for)
             if sync.isHeld, let email = account.account?.email { sync.releaseHold(); await carryOn(as: email) }
@@ -807,19 +844,21 @@ final class AppEnvironment {
         guard let found = await cloudJoin.locate(), let email = account.account?.email else { return }
         if sync.isHosted {
             await sync.accountPlaced(found.place, for: found.owner)
-            return
+        } else {
+            switch found.place {
+            case .cloud: sync.holdPairing()
+            case .elsewhere:
+                guard sync.isHeld, let hold = sync.hold else { break }
+                // A pairing held for another account because that account's library was on Crescent Cloud stays held: the library going elsewhere later is no
+                // reason to forget the pairing, and what it has not sent, without being asked.
+                guard !hold.onCloud || sync.hubAccount == nil || sync.hubAccount == hold.account else { break }
+                sync.releaseHold()
+                await carryOn(as: email)
+            case .unknown: break
+            }
         }
-        switch found.place {
-        case .cloud: sync.holdPairing()
-        case .elsewhere:
-            guard sync.isHeld, let hold = sync.hold else { return }
-            // A pairing held for another account because that account's library was on Crescent Cloud stays held: the library going elsewhere later is no
-            // reason to forget the pairing, and what it has not sent, without being asked.
-            guard !hold.onCloud || sync.hubAccount == nil || sync.hubAccount == hold.account else { return }
-            sync.releaseHold()
-            await carryOn(as: email)
-        case .unknown: break
-        }
+        // the account says the library is somewhere else: go there, if the move can be checked
+        if await sync.followIfDue(userAsked: userAsked) { await deliver(reason: .manual) }
     }
 
     /// This phone's sync is with Crescent Cloud: it holds a library there, or is asking to join one. The screens then do not speak of a computer's Hub.
@@ -829,7 +868,7 @@ final class AppEnvironment {
     func lookAgain() {
         cloudJoin.tryAgain()
         accountLink.tryAgain()
-        Task { await followLibrary(immediately: true) }
+        Task { await followLibrary(immediately: true, userAsked: true) }
     }
 
     /// The computer removed this phone while it was signed in: it is signed out of the account (what is on the phone stays), and the Sync and account screens say so
@@ -853,6 +892,7 @@ final class AppEnvironment {
         guard !modelWaitsForUnlock else { return nil }
         if reason == .foreground { engine.nudgeSnapshots(.foreground); Task { await snapshotUploader?.nudge() } }      // (the person may have come back from Settings, or from joining the computer's Wi-Fi)
         if reason == .foreground { accountLink.start() }     // signed in and not paired yet: look for the computer on this account
+        if reason == .foreground { Task { await checkPlan() } }
         if reason == .foreground || reason == .networkChanged || reason == .userAsked || reason == .poll {
             // (beside the sync, not before it: a computer on this network must not wait for the internet)
             Task { await followLibrary(immediately: reason != .poll) }

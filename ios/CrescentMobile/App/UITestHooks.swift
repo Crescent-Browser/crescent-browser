@@ -139,10 +139,30 @@ enum UITestHooks {
 
     /// `-uitest-sync-scenario <name>`: a signed-in phone on its account's Hub (`hub`), the same one signed out (`hub-signed-out`), one its computer removed while signed in
     /// (`removed`: it is signed out, as the app does), or one paired without an account (`legacy`). `cloud-<state>` is a phone whose account keeps its library
-    /// on Crescent Cloud, in that state. No network is touched: the account is a stand-in.
+    /// on Crescent Cloud, in that state (`cloud-end-<phase>`: with its plan ending). `hub-end-<phase>`, `hub-seeking` and `hub-moved` are a phone whose library
+    /// is, or was, on a computer. No network is touched: the account is a stand-in.
     static var syncScenario: String? {
         guard let index = arguments.firstIndex(of: "-uitest-sync-scenario"), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
+    }
+
+    /// The `user.planEnd` of a scenario with a plan that ends, as the accounts service sends it.
+    static func planEndJSON(_ scenario: String) -> String? {
+        let studio = #"{"id":"1","name":"Studio Mac"}"#
+        // (15 January 2027)
+        let ends = "1800000000000"
+        switch scenario {
+        case "cloud-end-planned": return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio)}"#
+        case "cloud-end-no-target": return #"{"phase":"planned","endsAt":\#(ends),"target":null}"#
+        case "cloud-end-moving": return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio),"moving":true}"#
+        case "cloud-end-short":
+            return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio),"problem":{"reason":"insufficient_space","computer":"Studio Mac"}}"#
+        case "cloud-end-ended": return #"{"phase":"ended","endsAt":\#(ends),"target":\#(studio)}"#
+        case "cloud-end-deleted": return #"{"phase":"deleted"}"#
+        case "hub-end-moved", "hub-seeking": return #"{"phase":"moved","movedTo":\#(studio)}"#
+        case "hub-end-returning": return #"{"phase":"returning","movedTo":\#(studio)}"#
+        default: return nil
+        }
     }
 
     /// UI and unit tests start in the browser, not in onboarding; `-uitest-onboarding` is the test that wants it.
@@ -338,10 +358,12 @@ enum UITestHooks {
         guard let scenario = syncScenario else { return }
         // (after the fresh-install clean-up, which would have taken the session out of the Keychain)
         let store = AccountStore(origin: environment.account.origin)
+        let planEnd = planEndJSON(scenario).flatMap { PlanEnd(try? JSONSerialization.jsonObject(with: Data($0.utf8))) }
         if scenario.hasPrefix("cloud-") {
-            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com", plan: .cloud, id: "uitest-ana")))
-        } else if ["hub", "removed"].contains(scenario) {
-            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com")))
+            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com", plan: .cloud, id: "uitest-ana",
+                                                                          planEnd: planEnd)))
+        } else if ["hub", "removed", "hub-end-moved", "hub-end-returning", "hub-seeking", "hub-moved"].contains(scenario) {
+            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com", planEnd: planEnd)))
         } else { store.delete() }
         environment.account.load()
         let ana = HostedOwner(account: "uitest-ana", realm: .production)
@@ -368,6 +390,15 @@ enum UITestHooks {
         case "cloud-held":
             environment.sync.forceForUITest(state: .paired, hubAccount: nil)
             environment.sync.forceForUITest(hold: .init(account: "ana@example.com", onCloud: true))
+        case "cloud-end-planned", "cloud-end-no-target", "cloud-end-moving", "cloud-end-short", "cloud-end-deleted": onCloud()
+        case "cloud-end-ended": onCloud(problem: .planEnded)
+        case "hub-end-moved", "hub-end-returning": environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+        case "hub-seeking":
+            environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+            environment.sync.forceForUITest(seeking: true)
+        case "hub-moved":
+            environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+            environment.sync.forceForUITest(cloud: nil, state: .paired, moved: .service)
         default: break          // (cloud-waiting, -expired, -closed, -busy, -unreachable: the stand-in service says so)
         }
     }
@@ -545,7 +576,8 @@ struct ScenarioAccountTransport: AccountTransport {
         func answer(_ status: Int, _ body: String) -> AccountResponse { AccountResponse(status: status, body: Data(body.utf8)) }
         switch request.path {
         case "get-session":
-            return answer(200, #"{"session":{"token":"uitest-session"},"user":{"id":"uitest-ana","name":"Ana Silva","email":"ana@example.com","plan":"cloud"}}"#)
+            let planEnd = UITestHooks.planEndJSON(scenario).map { #","planEnd":\#($0)"# } ?? ""
+            return answer(200, #"{"session":{"token":"uitest-session"},"user":{"id":"uitest-ana","name":"Ana Silva","email":"ana@example.com","plan":"cloud"\#(planEnd)}}"#)
         case AccountRules.hostedPath:
             return scenario == "cloud-unreachable" ? AccountResponse.none
                 : answer(200, #"{"vault":"AAAAAAAAAAAAAAAAAAAAAA","hubPublicKey":"\#(Self.hubKey)"}"#)
@@ -563,7 +595,8 @@ struct ScenarioAccountTransport: AccountTransport {
         if scenario.hasPrefix("cloud-"), let answer = onCrescentCloud(request) { return answer }
         switch request.path {
         case "get-session":
-            let body = #"{"session":{"token":"uitest-session"},"user":{"name":"Ana Silva","email":"ana@example.com"}}"#
+            let planEnd = UITestHooks.planEndJSON(scenario).map { #","planEnd":\#($0)"# } ?? ""
+            let body = #"{"session":{"token":"uitest-session"},"user":{"name":"Ana Silva","email":"ana@example.com"\#(planEnd)}}"#
             return AccountResponse(status: 200, body: Data(body.utf8))
         case "sign-out": return AccountResponse(status: 200, body: Data(#"{"success":true}"#.utf8))
         default: return AccountResponse(status: 404, body: Data("{}".utf8))

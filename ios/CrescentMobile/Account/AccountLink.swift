@@ -251,8 +251,7 @@ final class AccountLink {
     private func ask() async -> String? {
         let body = requestBody()
         guard let answer = await account.sendSignedIn(method: "POST", path: "/api/link", body: body), answer.status == 201,
-              let id = AccountRules.object(answer.body)?["id"] as? String, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
-              (16...64).contains(id.count) else { return nil }
+              let id = AccountRules.object(answer.body)?["id"] as? String, AccountRules.isLinkID(id) else { return nil }
         return id
     }
 

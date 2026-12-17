@@ -70,12 +70,15 @@ final class CloudSyncUITests: XCTestCase {
             launch(scenario)
             open("row-sync")
             XCTAssertTrue(element(shown).waitForExistence(timeout: 30), "\(scenario) shows \(shown)")
-            XCTAssertFalse(element("disconnect").exists, "\(scenario): a phone on Crescent Cloud leaves by signing out")
+            // (a pairing with a computer that is held has a way out: `PlanEndUITests`)
+            if scenario != "cloud-held" { XCTAssertFalse(element("disconnect").exists, "\(scenario): a phone on Crescent Cloud leaves by signing out") }
+            // only a phone that will send what waits says that it is sent later; the others say nothing under the status
             let footer = element("syncFooter")
-            XCTAssertTrue(footer.exists, scenario)
-            XCTAssertFalse(footer.label.contains("computer"), "\(scenario): \(footer.label)")
-            // only a phone that will send what waits says that it is sent later
-            XCTAssertEqual(footer.label.contains("is sent when"), scenario == "cloud-synced" || scenario == "cloud-offline", "\(scenario): \(footer.label)")
+            XCTAssertEqual(footer.exists, scenario == "cloud-synced" || scenario == "cloud-offline", scenario)
+            if footer.exists {
+                XCTAssertFalse(footer.label.contains("computer"), "\(scenario): \(footer.label)")
+                XCTAssertTrue(footer.label.contains("is sent when"), "\(scenario): \(footer.label)")
+            }
             bothAppearances(scenario)
         }
     }
