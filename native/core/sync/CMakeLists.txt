@@ -157,6 +157,12 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_compile_options(crescent_sync_hosting_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_sync_hosting COMMAND crescent_sync_hosting_test)
 
+    # The driver of that move (hosting_move.h) against a played sync service and accounts service: every call failed every way, a crash around every durable write.
+    add_executable(crescent_sync_hosting_move_test test/hosting_move_test.cc)
+    target_link_libraries(crescent_sync_hosting_move_test PRIVATE crescent_sync_test_crypto)
+    target_compile_options(crescent_sync_hosting_move_test PRIVATE ${CRESCENT_STRICT})
+    add_test(NAME crescent_sync_hosting_move COMMAND crescent_sync_hosting_move_test)
+
     # A phone for testing the desktop without one (see tools/fake_phone.cc): pairs with a code, syncs, can pin a page and check what arrived.
     add_executable(crescent_fake_phone tools/fake_phone.cc)
     target_link_libraries(crescent_fake_phone PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)

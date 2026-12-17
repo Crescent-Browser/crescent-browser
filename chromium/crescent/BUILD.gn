@@ -1454,6 +1454,13 @@ portable_cpp("sync_hosting_smoke") {
   sources = [ "native/core/sync/test/hosting_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# The driver of that move (native/core/sync/hosting_move.h): every network call failed every way and a crash around every durable write.
+portable_cpp("sync_hosting_move_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_move_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1574,6 +1581,7 @@ group("sync_core_smokes") {
     ":site_icon_store_smoke",
     ":sync_hub_move_smoke",
     ":sync_hosting_smoke",
+    ":sync_hosting_move_smoke",
     ":hub_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",

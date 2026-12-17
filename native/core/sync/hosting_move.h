@@ -78,14 +78,17 @@ class HostingMove {
 
   static constexpr char kSpace[] = "hosting.move";
 
+  // Not thread-safe and not re-entrant: every call from one sequence, none from inside a callback of the driver.
   explicit HostingMove(Config config);
   ~HostingMove();
   HostingMove(const HostingMove&) = delete;
   HostingMove& operator=(const HostingMove&) = delete;
 
   // Every answer is the state of the move:
-  //   {"ok":true,"state":S,"direction":"upload"|"home"|null,"moveId":..|null,"problem":CODE|null,"nextDelayMs":n,"canCancel":bool,
+  //   {"ok":true,"state":S,"direction":"upload"|"home"|null,"moveId":..|null,"problem":CODE|null,"nextDelayMs":n,"canCancel":bool,"applied":bool,
   //    "progress":{"files":{"done","total"},"bytes":{"done","total"}}, "needBytes"?,"freeBytes"? (problem "disk"), "kit"?:{"code","file"} (state "kit")}
+  // "applied": the vault is at the other place and this computer's stores for it are complete, so the host takes up its new role at once; it keeps the driver and what it was
+  // given until "done", which may wait for the two services to hear of it.
   // S: "idle" no move; "starting" booking it; "preparing" the intent, preflight and freeze (upload) or receiving and the intent (home); "copying" the files; "kit" the person must
   // save a new Recovery Kit (KitSaved); "switching" the last step (activate, or pause, install and switch); "checking" the answer to the switch is unknown: nothing changes until the
   // service proves what happened; "finishing" applying it; "cancelling"; "done" the vault is at the other place; "cancelled" it stayed where it was; "failed" it ended and nothing
