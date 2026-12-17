@@ -14,6 +14,13 @@
 
 #include "crescent/plan_end_policy.h"
 
+// Chromium's checks ask for raw_ptr in a member, which this portable code cannot use: the mark base's RAW_PTR_EXCLUSION puts.
+#if defined(__clang__)
+#define CRESCENT_PLAN_END_PLAIN_PTR __attribute__((annotate("raw_ptr_exclusion")))
+#else
+#define CRESCENT_PLAN_END_PLAIN_PTR
+#endif
+
 namespace crescent::plan_end {
 
 // A status as the service sends it; nullopt for one that cannot be read.
@@ -54,7 +61,8 @@ class Engine {
   // Runs once with "" or a code the screens can explain (CodeFor, and "busy", "signedOut", "disk", "moving").
   using Done = std::function<void(std::string)>;
 
-  explicit Engine(Host* host) : host_(host) {}
+  explicit Engine(Host* host);  // `host` outlives it
+  ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
 
@@ -137,7 +145,7 @@ class Engine {
   bool TargetHere() const;
   int64_t StatusNeed() const { return status_ && status_->size ? status_->size->need_bytes : -1; }
 
-  Host* const host_;
+  CRESCENT_PLAN_END_PLAIN_PTR Host* const host_;
   View view_;
   Account account_;
   uint64_t generation_ = 0;  // bumped when what is under way is no longer wanted

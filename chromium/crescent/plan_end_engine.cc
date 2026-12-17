@@ -168,6 +168,8 @@ constexpr int64_t kReportAgainMs = 5 * 60 * 1000;  // a computer the service dro
 std::optional<Status> ParseStatus(const std::string& text) { return StatusOf(ObjectOf(text)); }
 
 // ---- What happens to the engine ----
+Engine::Engine(Host* host) : host_(host) {}
+Engine::~Engine() = default;
 void Engine::Start() {
   started_ = true;
   read_due_ = true;

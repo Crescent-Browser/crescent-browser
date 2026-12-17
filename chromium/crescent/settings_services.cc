@@ -33,6 +33,7 @@
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/hosted_move.h"
+#include "crescent/plan_end.h"
 #include "crescent/hub_move.h"
 #include "crescent/import_in_place_gate.h"
 #endif
@@ -446,7 +447,10 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
     crescent::hub_move::HubMove::Get()->Resume();
     // So is a move to or from Crescent Cloud: what it holds still is held before phone sync and the joined computer's rounds start.
     crescent::hosted_move::HostedMove::Get()->Resume();
+    // Then what a Crescent Cloud plan that ends asks of this computer (crescent/plan_end.h): the move it finds kept is looked at before any is started.
+    crescent::plan_end::PlanEnd::Get()->Start();
   }
+  crescent::plan_end::PlanEnd::Get()->WindowOpened(browser->GetProfile());
 #endif
   // Phone sync starts with the browser when the person turned it on (a no-op otherwise, and after the first call).
   phone_sync::PhoneSync::Get()->StartIfEnabled();

@@ -61,6 +61,9 @@ inline constexpr char kHubMovePref[] = "crescent.hub_move";
 // "role", "state", ...}. Written before the move starts and removed once nothing of it is left to do here. While it is not empty the other ways this computer changes what it is stand aside.
 // Ids and states only: never a key, a token or a Recovery Kit.
 inline constexpr char kHostedMovePref[] = "crescent.hosted_move";
+// Local State: what is kept about a Crescent Cloud plan that ends, for each account signed in here (crescent/plan_end_engine.h): the account service's last answer as it came, the library's id on
+// Crescent Cloud, and what the move by itself waits for. Computer names and ids, codes and numbers; never a key or a token.
+inline constexpr char kPlanEndPref[] = "crescent.plan_end";
 // Local State: the Hub this computer was before it moved its library to Crescent Cloud, {"folder","account"}: a move back home starts from it. The folder is never deleted.
 inline constexpr char kHostedKeptHubPref[] = "crescent.hosted_kept_hub";
 // Local State: the account (the service's id, never the email) whose Hub Mac removed this Mac and signed it out (mac_sync_policy.h: StepForRemovedMac). While it names the account that signs in
@@ -99,6 +102,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
+  registry->RegisterStringPref(kPlanEndPref, "");
   registry->RegisterStringPref(kAccountReplicaPref, "");
   registry->RegisterStringPref(kAccountReplicaOwnerPref, "");
   registry->RegisterStringPref(kAccountReplicaJoinedPref, "");

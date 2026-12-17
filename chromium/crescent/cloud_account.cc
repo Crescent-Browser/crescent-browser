@@ -121,6 +121,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
       })");
 
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
+// The longest sign-out waits for this computer to be taken off the account's list before it ends the session.
+constexpr base::TimeDelta kFarewellWait = base::Seconds(2);
 // Opening the Account page checks the session at most this often.
 constexpr base::TimeDelta kCheckInterval = base::Minutes(1);
 
@@ -764,6 +766,7 @@ void CloudAccount::SignOut() {
   phase_ = Phase::kSigningOut;
   sign_out_failed_ = false;
   message_.clear();
+  plan_end_loader_.reset();  // a report of this computer still on its way must not list it again
   // The saved session goes first, so that the sign-out holds if the browser quits
   // while the server is asked, or if it can't be reached.
   file_runner_->PostTaskAndReplyWithResult(
@@ -773,6 +776,27 @@ void CloudAccount::SignOut() {
 }
 
 void CloudAccount::OnSessionRemoved(bool removed) {
+  if (phase_ != Phase::kSigningOut) return;
+  // This computer leaves the account's list of computers while the session can still say so, unless another Profile here stays signed in to the account.
+  auto* local = g_browser_process->local_state();
+  if (AnotherProfileUsesThisAccount() || !local || local->GetString(kHubInstallationPref).empty()) {
+    RevokeSession(removed);
+    return;
+  }
+  after_farewell_ = base::BindOnce(&CloudAccount::RevokeSession, weak_.GetWeakPtr(), removed);
+  farewell_timer_.Start(FROM_HERE, kFarewellWait, base::BindOnce(&CloudAccount::FarewellDone, weak_.GetWeakPtr()));
+  SendTo(origin_.Resolve("/api/computers/this"), "DELETE", std::nullopt, /*with_token=*/true, &farewell_loader_,
+         base::BindOnce([](base::WeakPtr<CloudAccount> self, int, std::string) {
+           if (self) self->FarewellDone();
+         }, weak_.GetWeakPtr()));
+}
+
+void CloudAccount::FarewellDone() {
+  farewell_timer_.Stop();
+  if (after_farewell_) std::move(after_farewell_).Run();
+}
+
+void CloudAccount::RevokeSession(bool removed) {
   if (phase_ != Phase::kSigningOut) return;
   Send("POST", "sign-out", std::string("{}"), /*with_token=*/true,
        base::BindOnce(&CloudAccount::OnSignedOut, weak_.GetWeakPtr(), removed));
@@ -838,6 +862,7 @@ void CloudAccount::Store() {
 void CloudAccount::Forget() {
   profile_->GetPrefs()->ClearPref(kJoinPausedPref);
   join_subscription_ = {};
+  plan_end_loader_.reset();
 #if BUILDFLAG(IS_MAC)
   // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
   hosted_loader_.reset();
@@ -898,7 +923,7 @@ void CloudAccount::SendTo(const GURL& url,
   }
   request->headers.SetHeader(net::HttpRequestHeaders::kAccept, "application/json");
   if (with_token && session_ && (url.path() == "/api/hub-setup" || url.path().starts_with("/api/link") ||
-                                 url.path().starts_with("/api/hosted-hub"))) {
+                                 url.path().starts_with("/api/hosted-hub") || url.path() == "/api/computers/this" || url.path().starts_with("/api/plan-end"))) {
     auto* prefs = g_browser_process->local_state();
     std::string key = prefs->GetString(kHubInstallationPref);
     if (!key.empty()) request->headers.SetHeader("Crescent-Installation", key);
@@ -975,6 +1000,21 @@ void CloudAccount::HostedMoveCall(const std::string& method, const std::string& 
     return;
   }
   SendTo(url, method == "GET" ? "GET" : "POST", method == "GET" ? std::nullopt : std::make_optional(body), true, &hosted_move_loader_, std::move(done));
+}
+
+void CloudAccount::PlanEndCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int, std::string)> done) {
+  const GURL url = origin_.Resolve(path);
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  // The plan's own routes only, one request at a time: the caller asks again.
+  if (!local || !session_ || phase_ != Phase::kSignedIn || plan_end_loader_ || (method != "GET" && method != "PUT" && method != "POST") || !url.is_valid() ||
+      url.DeprecatedGetOriginAsURL() != origin_.DeprecatedGetOriginAsURL() ||
+      !(url.path() == "/api/computers/this" || url.path() == "/api/plan-end" || url.path().starts_with("/api/plan-end/"))) {
+    std::move(done).Run(0, std::string());
+    return;
+  }
+  // The service knows a computer by this.
+  if (local->GetString(kHubInstallationPref).empty()) local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  SendTo(url, method.c_str(), method == "GET" ? std::nullopt : std::make_optional(body), true, &plan_end_loader_, std::move(done));
 }
 
 std::string CloudAccount::InstallationHash() {
