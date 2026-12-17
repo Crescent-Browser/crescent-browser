@@ -685,7 +685,11 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
   if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
   const Json* previous = arguments.Get("previous");
   const Json* files = arguments.Get("files");
-  if (!previous || !previous->is_object() || Int(*previous, "index") < 1 || Str(*previous, "hash").empty() || !files || !files->is_array())
+  if (!previous || !previous->is_object() || !files || !files->is_array()) return Fail("BAD_REQUEST");
+  // Where the receipt chain stands: the receipt the vault last moved by, or none, for a vault that was made at the service and never moved (index 0, the zero hash).
+  const int64_t index = Int(*previous, "index");
+  const std::string hash = Str(*previous, "hash");
+  if (index < 0 || hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos || (index == 0) != (hash == kZeroHash))
     return Fail("BAD_REQUEST");
   // The move home stages from this replica, so it must hold everything the checkpoint covers.
   const Json observed = client_->Sync(false);
@@ -702,7 +706,7 @@ Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
   fields.member = core_->device_id();
   fields.move_id = Str(arguments, "moveId");
   fields.member_key = core_->key_;
-  fields.previous = {Int(*previous, "index"), Str(*previous, "hash")};
+  fields.previous = {index, hash};
   Json result = HostedHeld();
   fields.membership = *result.Get("membership");
   fields.checkpoint = *made.Get("snapshot");

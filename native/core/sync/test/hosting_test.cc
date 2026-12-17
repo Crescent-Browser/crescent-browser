@@ -195,6 +195,9 @@ struct Cloud {
   std::unique_ptr<PersistentHub> hub;
   std::vector<Json> receipts;
   bool paused = false;
+  // A plan that ended (packages/cloud/cloud.mjs): reads go on, and of the writes only the checkpoint at the head from `booked`, the member of a booked move home.
+  bool lapsed = false;
+  std::string booked;
   explicit Cloud(OpenSslCrypto* p) : provider(p), crypto(p->table()), key(crypto.Generate()) {}
   std::string Key() const { return Base64(key.public_key); }
   HostingPosition Position() const {
@@ -203,6 +206,12 @@ struct Cloud {
     return p;
   }
   Hub& vault() { return hub->hub(); }
+  // Nothing there yet: the founding computer sends its vault.
+  void Create() {
+    store = std::make_unique<MemoryStore>();
+    files = std::make_unique<MemoryBlobStore>();
+    hub = std::make_unique<PersistentHub>(&crypto, store->table(), files.get());
+  }
   Json Records() { return ArrayOf(vault().records()); }
   // The vault as Crescent Cloud holds it: a Hub seeded with the records and the checkpoint, and the files.
   void Install(const Json& membership, const Json& checkpoint, BlobStore* from) {
@@ -251,12 +260,29 @@ struct Cloud {
   // The hosted service, for a replica that follows it: signed answers from its copy of the vault.
   Transport Service() {
     return [this](const HttpRequest& request) {
-      const std::string prefix = "/v2/vaults/" + S(vault().records().front(), "vault");
-      const std::string route = request.target.substr(prefix.size());
+      const std::string route = request.target.substr(request.target.find("/v2/", 1));
       const std::string device = request.headers.at("Crescent-Device");
+      auto signed_answer = [this, &request](int status, const std::string& payload) {
+        return HttpResponse{.status = status,
+                            .headers = {{"Crescent-Hub-Signature", SignResponse(crypto, key.handle, {request.headers.at("Crescent-Signature"), status, ToBytes(payload)})}},
+                            .body = payload};
+      };
+      const bool founding = route == "/v2/vault" && request.method == "POST";
+      if (!founding && !vault().MemberOf(device)) return HttpResponse{.status = 401, .headers = {}, .body = "{}"};
+      const bool exporting = lapsed && route == "/v2/snapshot" && device == booked && IntOf(ParseJson(request.body), "upTo") == vault().head();
       Json body;
       if (route.starts_with("/v2/ops?after=")) body = hub->Call("pull", List({Json(device), Json(static_cast<int64_t>(std::stoll(route.substr(14)))), Json(100)}), Now());
-      else if (paused && request.method != "GET") body = Object({{"ok", Json(false)}, {"error", Json("MOVE_IN_PROGRESS")}});
+      else if (route.starts_with("/v2/blobs?after=")) {
+        const size_t limit = route.find("&limit=");
+        body = hub->Call("listBlobs", List({Json(device), Json(route.substr(16, limit - 16)), Json(static_cast<int64_t>(std::stoll(route.substr(limit + 7))))}), Now());
+      } else if (route.starts_with("/v2/blob/") && request.method == "GET") {
+        const std::optional<Bytes> file = files->Get(route.substr(9));
+        if (file) return signed_answer(200, ToString(*file));
+        body = Object({{"ok", Json(false)}, {"error", Json("NOT_FOUND")}});
+      } else if (paused && request.method != "GET") body = Object({{"ok", Json(false)}, {"error", Json("MOVE_IN_PROGRESS")}});
+      else if (lapsed && request.method != "GET" && !exporting) body = Object({{"ok", Json(false)}, {"error", Json("ENTITLEMENT_INACTIVE")}});
+      else if (founding) body = hub->Call("createVault", List({ParseJson(request.body)}), Now());
+      else if (route == "/v2/members") body = hub->Call("appendMember", List({ParseJson(request.body)}), Now());
       else if (route == "/v2/ops") body = hub->Call("append", List({ParseJson(request.body)}), Now());
       else if (route == "/v2/ack") body = hub->Call("ack", List({Json(device), *ParseJson(request.body).Get("seq")}), Now());
       else if (route == "/v2/bootstrap") body = hub->Call("bootstrap", List({Json(device)}), Now());
@@ -265,10 +291,7 @@ struct Cloud {
       int status = 200;
       if (!Ok(body)) { const ErrorInfo* error = LookupError(S(body, "error")); status = error ? error->status : 400; }
       body.Erase("ok");
-      const std::string payload = CanonicalJson(body);
-      return HttpResponse{.status = status,
-                          .headers = {{"Crescent-Hub-Signature", SignResponse(crypto, key.handle, {request.headers.at("Crescent-Signature"), status, ToBytes(payload)})}},
-                          .body = payload};
+      return signed_answer(status, CanonicalJson(body));
     };
   }
 };
@@ -1378,6 +1401,20 @@ void MoveHomeByTheReplica() {
   const Json consent = Object({{"moveId", Json(h.move_id)}, {"previous", previous}, {"files", FilesOf(r.cloud.files.get())}});
   Refused(member->Hosted("homeIntent", Object({{"moveId", Json(h.move_id)}, {"files", Json::MakeArray()}})), "BAD_REQUEST", "no previous receipt");
   Refused(member->Hosted("homeIntent", Object({{"moveId", Json(h.move_id)}, {"previous", previous}})), "BAD_REQUEST", "no file list");
+  const std::string zero(64, '0'), hash = r.cloud.Position().hash;
+  std::string upper = hash;
+  for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  auto at = [](const Json& index, const std::string& h) { return Object({{"index", index}, {"hash", Json(h)}}); };
+  const std::pair<const char*, Json> none[] = {
+      {"a receipt's index with the zero hash", at(Json(1), zero)}, {"index 0 with a hash", at(Json(0), hash)}, {"a negative index", at(Json(-1), hash)},
+      {"an index that is text", at(Json("1"), hash)}, {"no index", Object({{"hash", Json(hash)}})}, {"no hash", Object({{"index", Json(1)}})},
+      {"a short hash", at(Json(1), hash.substr(1))}, {"an upper-case hash", at(Json(1), upper)}, {"a hash that is not hex", at(Json(1), "x" + hash.substr(1))},
+      {"a position that is no object", Json("none")}};
+  for (const auto& [what, position] : none) {
+    Json asked = consent;
+    asked.Set("previous", position);
+    Refused(member->Hosted("homeIntent", asked), "BAD_REQUEST", what);
+  }
   r.cloud.paused = true;
   Refused(member->Hosted("homeIntent", consent), "MOVE_IN_PROGRESS", "the checkpoint cannot be stored at a paused service");
   r.cloud.paused = false;
@@ -1413,6 +1450,177 @@ void MoveHomeByTheReplica() {
   Refused(waits.Hosted("homeIntent", Object({{"moveId", Json(Uuid())}, {"previous", Object({{"index", Json(w.cloud.Position().index)}, {"hash", Json(w.cloud.Position().hash)}})},
                                             {"files", FilesOf(w.cloud.files.get())}})),
           "NOT_READY", "membership work is waiting");
+}
+
+// ---- vaults made at Crescent Cloud, which no computer ever hosted ----
+std::unique_ptr<DesktopReplica> HostedComputer(OpenSslCrypto* provider, Cloud& cloud, MemoryStore* store) {
+  auto computer = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider->table(), .store = store->table(), .transport = {}, .now = Now,
+                                                                          .allow_loopback = false, .hosted_transport = cloud.Service(), .hosted_realm = "production"});
+  Must(computer->Open(), "the computer opens");
+  return computer;
+}
+Json Run(DesktopReplica& computer, const Json& command) { return ParseJson(computer.CallText("command", CanonicalJson(Object({{"command", command}})))); }
+size_t Times(const std::string& text, const std::string& part) {
+  size_t n = 0;
+  for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+  return n;
+}
+
+// Founded by one computer the way a host does it, with a Space, a pin and a saved page's file; a second computer can join by the founder's approval.
+struct Born {
+  OpenSslCrypto provider;
+  Crypto crypto;
+  Cloud cloud;
+  MemoryStore founder_store, second_store;
+  std::unique_ptr<DesktopReplica> founder, second;
+  std::string file_hash;
+  Json grant;
+  Born() : crypto(provider.table()), cloud(&provider) {
+    cloud.Create();
+    founder = HostedComputer(&provider, cloud, &founder_store);
+    const Json identity = Must(founder->Hosted("prepare", Object({{"founder", Json(true)}})), "prepare");
+    Must(founder->Hosted("proof", Object({{"account", Json("account")}, {"installation", Json("installation")}})), "proof");
+    grant = Object({{"vault", At(identity, "vault")}, {"hubPublicKey", Json(cloud.Key())}});
+    Must(founder->Hosted("bind", grant), "bind");
+    const Json profile = Object({{"local", Json("Default")}, {"profile", Json("pa")}, {"name", Json("Default")}});
+    Check(Must(founder->Hosted("setup", profile), "setup").Has("kit"), "a Recovery Kit to save");
+    Must(founder->Hosted("confirmKit", profile), "it is saved");
+    const Json space = Object({{"op", Json("node.create")}, {"id", Json("sa")}, {"type", Json("space")}, {"parent", Json("pa")}, {"pos", Json("a")},
+                               {"meta", Object({{"name", Json("Home")}})}});
+    Must(Run(*founder, Object({{"id", Json("cmd-space")}, {"actor", Object({{"type", Json("user")}})}, {"ops", List({space})}})), "a Space");
+    Must(Run(*founder, PinCommand("pin1", "sa")), "a pin");
+    Must(founder->Sync(), "sent");
+    const Bytes page = ToBytes("a sealed saved page");
+    file_hash = Hex(crypto.Sha256(page));
+    Must(cloud.hub->PutBlob(S(identity, "device"), file_hash, page, Now()), "a saved page's file");
+    Check(cloud.receipts.empty() && cloud.vault().records().size() == 2, "made at Crescent Cloud, and never moved");
+  }
+  void Join() {
+    second = HostedComputer(&provider, cloud, &second_store);
+    const Json identity = Must(second->Hosted("prepare", Json::MakeObject()), "the second computer");
+    Must(second->Hosted("bind", grant), "bind");
+    Must(second->Hosted("accept", Must(founder->Hosted("approve", identity), "approved")), "it joins");
+    Must(second->LinkProfile("Default", "pa"), "its Profile");
+  }
+};
+
+// The plan ends with edits of this computer unsent: the service takes none of them.
+void Lapse(Cloud& cloud, DesktopReplica& computer, const std::string& first, const std::string& then) {
+  cloud.lapsed = true;
+  Must(Run(computer, PinCommand(first, "sa")), "an edit after the plan ended");
+  Must(Run(computer, PinCommand(then, "sa")), "and another");
+  computer.Sync();
+  const Json status = computer.Status();
+  Check(IntOf(status, "pending") == 2 && S(status, "stopped") == "ENTITLEMENT_INACTIVE", "both wait: " + CanonicalJson(status));
+}
+
+// The whole move home as a host makes it, from the replica's own actions, into `home`'s Hub store: what it holds, the files it downloads, its consent once the move
+// is booked, and then the computer's new Hub from its replica's store. Returns the journal head the move was made at.
+int64_t BringHome(OpenSslCrypto* provider, Cloud& cloud, std::unique_ptr<DesktopReplica>& mover, MemoryStore* replica_store, World* home) {
+  Crypto crypto(provider->table());
+  const Bytes scalar = DecodeBase64(S(*Store(replica_store->table()).GetJson("desktop.client", "relationship"), "scalar"), 32, 32);
+  const HostingPosition position = cloud.Position();
+  const Json held = Must(mover->Hosted("held", Json::MakeObject()), "what it holds");
+  auto kept = std::make_unique<PersistentHub>(&crypto, home->journal->table(), &home->files);
+  Home h = NewHome(provider, scalar);
+  HostingReceiveArgs args = Receiving(cloud, h);
+  args.previous = position;
+  args.known_membership = At(held, "membership");
+  args.head = IntOf(held, "head");
+  Must(Receive(kept.get(), args), "receive");
+
+  MemoryBlobStore downloaded;
+  Check(True(Must(mover->CopyHubFiles(&downloaded, 100), "download"), "complete"), "every file is downloaded");
+  for (const auto& entry : downloaded.List())
+    Must(kept->Hosting([&](Hub& x) { return x.HostingStage(h.move_id, h.device, entry.first, *downloaded.Get(entry.first)); }), "stage");
+  const Json consent = Object({{"moveId", Json(h.move_id)}, {"previous", Object({{"index", Json(position.index)}, {"hash", Json(position.hash)}})},
+                               {"files", FilesOf(&downloaded)}});
+  if (cloud.lapsed) Refused(mover->Hosted("homeIntent", consent), "ENTITLEMENT_INACTIVE", "a lapsed plan stores no checkpoint before the move is booked");
+  cloud.booked = h.device;
+  const Json made = Must(mover->Hosted("homeIntent", consent), "consent");
+  Check(IntOf(At(At(made, "intent"), "payload"), "index") == position.index + 1 && S(At(At(made, "intent"), "payload"), "prev") == position.hash,
+        "the next of the chain");
+  cloud.paused = true;
+  h.intent = At(made, "intent");
+  const Json ready = Must(kept->Hosting([&](Hub& x) {
+                            return x.HostingReady(h.intent, h.device, h.computer, At(made, "membership"), At(made, "checkpoint"), At(held, "membership"),
+                                                  IntOf(held, "head"), Now());
+                          }),
+                          "ready");
+  if (ready.Has("ready")) h.ready = At(ready, "ready");
+  SwitchAndOpen(cloud, kept.get(), &h);
+  kept.reset();
+  mover.reset();
+  auto device = std::make_unique<MemoryStore>();
+  const Json staged = Must(DesktopHub::StageFromHosted(provider->table(), replica_store->table(), device->table(), home->journal->table()), "staged");
+  Check(S(staged, "scalar") == Base64(scalar) && S(staged, "device") == h.device, "the same device, now the Hub's");
+  home->device = std::move(device);
+  home->scalar = scalar;
+  return IntOf(At(cloud.receipts.back(), "payload"), "head");
+}
+
+// The computer serves: what waited is in the journal once, the file is there, and it takes writes and a phone.
+void Serves(OpenSslCrypto* provider, Born& born, World* home, int64_t moved_at, const std::vector<std::string>& waited) {
+  const Json opened = home->Open();
+  Check(Ok(opened) && S(opened, "state") == "opened" && !opened.Has("kit"), "it is the Hub: " + CanonicalJson(opened));
+  const int64_t head = moved_at + static_cast<int64_t>(waited.size());
+  Check(home->state().head() == head, "each edit that waited is one entry: head " + std::to_string(home->state().head()) + " of " + std::to_string(head));
+  Must(home->Call("sync"), "sync");
+  home->Restart();
+  Check(home->state().head() == head && IntOf(home->hub->core()->Status(), "outbox") == 0, "and is never sent again");
+  const std::string tree = CanonicalJson(home->Call("tree"));
+  for (const std::string& pin : waited) Check(Times(tree, "\"id\":\"" + pin + "\"") == 1, "the tree has " + pin + " once");
+  Check(home->files.Has(born.file_hash), "the saved page's file came along");
+  Check(True(Must(home->Call("moveStatus"), "status"), "hostedHistory"), "it knows the vault has been on Crescent Cloud");
+  Must(home->Call("command", Object({{"command", PinCommand("athome" + std::to_string(head), "sa")}})), "it takes a write");
+  Phone phone(provider);
+  phone.Pair(home);
+  Must(phone.client->Sync(), "a phone syncs with it");
+  Check(phone.Hash() == S(home->hub->core()->StateHash(false), "hash"), "and agrees");
+}
+
+// The founding computer takes its own vault home, at the end of a plan; later it uploads the vault again and brings it home again.
+void FounderComesHome() {
+  g_scenario = "the founder comes home";
+  Born born;
+  Lapse(born.cloud, *born.founder, "late1", "late2");
+  World home(&born.provider, 0);
+  const int64_t moved_at = BringHome(&born.provider, born.cloud, born.founder, &born.founder_store, &home);
+  Check(IntOf(At(born.cloud.receipts.back(), "payload"), "index") == 1, "the first receipt of the vault");
+  Serves(&born.provider, born, &home, moved_at, {"late1", "late2"});
+
+  g_scenario = "up and home again";
+  born.cloud.paused = false;
+  born.cloud.lapsed = false;
+  born.cloud.booked.clear();
+  Upload u;
+  Must(Intend(home, born.cloud, &u), "the intent of an upload");
+  Must(Freeze(home, born.cloud, &u), "freeze");
+  Must(Complete(home, born.cloud, &u), "uploaded again");
+  Check(IntOf(At(u.receipt, "payload"), "index") == 2, "receipt 2");
+  MemoryStore again;
+  Must(DesktopReplica::StageFromUpload(born.provider.table(), home.device->table(), home.journal->table(), again.table(), home.scalar, "production", {{"Default", "pa"}}),
+       "a member of the hosted vault again");
+  home.hub.reset();
+  auto member = HostedComputer(&born.provider, born.cloud, &again);
+  Must(member->Sync(), "sync");
+  Lapse(born.cloud, *member, "later1", "later2");
+  const int64_t second_move = BringHome(&born.provider, born.cloud, member, &again, &home);
+  Check(IntOf(At(born.cloud.receipts.back(), "payload"), "index") == 3, "receipt 3");
+  Serves(&born.provider, born, &home, second_move, {"later1", "later2"});
+}
+
+// A computer that joined by approval takes the vault home to itself: it becomes the Hub, though it never founded anything. None of its edits was ever taken.
+void SecondComputerTakesItHome() {
+  g_scenario = "a second computer takes it home";
+  Born born;
+  born.Join();
+  Lapse(born.cloud, *born.second, "mine1", "mine2");
+  World home(&born.provider, 0);
+  const int64_t moved_at = BringHome(&born.provider, born.cloud, born.second, &born.second_store, &home);
+  Serves(&born.provider, born, &home, moved_at, {"mine1", "mine2"});
+  Check(Ok(born.founder->Hosted("held", Json::MakeObject())) && home.state().MemberOf(Must(born.founder->Status(), "the founder").Get("device")->as_string()).has_value(),
+        "the founder is still a member of the Hub's vault");
 }
 
 void StagingBothWays() {
@@ -1595,6 +1803,8 @@ int main() {
   UploadCompletes();
   MoveHome();
   MoveHomeByTheReplica();
+  FounderComesHome();
+  SecondComputerTakesItHome();
   DiscardTheCopy();
   FollowReceipts();
   FollowOverAnotherChain();
