@@ -10,6 +10,9 @@ import Observation
 /// been given the code by hand (SPEC 9), over the same Wi-Fi or the person's own tailnet, and the computer approves it without asking and lists the phone.
 /// Sync stays end-to-end encrypted on the wire; what the account adds is that whoever controls it (or the accounts service) can add a device.
 ///
+/// An account whose library is on Crescent Cloud needs no computer to link it: each look asks `CloudJoin` first, and while the library is (or may be)
+/// there, the computer is not asked.
+///
 /// A phone signed in before there is any computer simply waits: when Crescent Browser is signed in on a computer later, the phone links the
 /// next time it is open. Nothing here runs in the background or for a signed-out phone. A pairing this link did not start (one from a code, left
 /// waiting by an older version of the app) is never cancelled or counted as this link's.
@@ -48,6 +51,7 @@ final class AccountLink {
 
     private(set) var status: Status = .idle
     private let account: AccountModel
+    private let cloud: CloudJoin?
     private let hooks: Hooks
     private let sleep: @Sendable (TimeInterval) async -> Void
     private let now: () -> Date
@@ -78,9 +82,10 @@ final class AccountLink {
     var slowInterval: TimeInterval = 30
     var quickPeriod: TimeInterval = 120
 
-    init(account: AccountModel, hooks: Hooks, now: @escaping () -> Date = Date.init, sleep: (@Sendable (TimeInterval) async -> Void)? = nil,
-         defaults: UserDefaults = .standard) {
+    init(account: AccountModel, hooks: Hooks, cloud: CloudJoin? = nil, now: @escaping () -> Date = Date.init,
+         sleep: (@Sendable (TimeInterval) async -> Void)? = nil, defaults: UserDefaults = .standard) {
         self.account = account
+        self.cloud = cloud
         self.defaults = defaults
         self.hooks = hooks
         self.now = now
@@ -113,6 +118,7 @@ final class AccountLink {
     /// request. The service drops a deleted account's requests itself.
     func signedOut() async {
         stop()
+        cloud?.reset()
         if ourPairing, case .pairing = hooks.syncState() { await hooks.cancelPairing() }
         ourPairing = false
         requestID = nil
@@ -164,10 +170,17 @@ final class AccountLink {
                 break                                  // a pairing (from a code, or ours) is under way: wait for it
             case .unpaired:
                 if ourPairing { await pairingFailed() }   // ours ended while the app was away
-                await step()
+                if await cloud?.step() == true {
+                    // The library is on Crescent Cloud: a request to a computer made before is withdrawn.
+                    await forgetRequest()
+                    status = .idle
+                } else if shouldRun {
+                    await step()
+                }
             }
             guard shouldRun else { break }
-            await sleep(now().timeIntervalSince(began) < quickPeriod ? quickInterval : slowInterval)
+            // (a person waiting for a computer to approve this phone is looking at both screens: look often for as long as the request lasts)
+            await sleep(cloud?.isWaiting == true || now().timeIntervalSince(began) < quickPeriod ? quickInterval : slowInterval)
         }
         if !account.isSignedIn { status = .idle }
     }
