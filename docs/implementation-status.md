@@ -8,6 +8,7 @@ Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for
 - **Pins are not unloaded by the timer,** only under critical pressure. Auto-archive is unchanged: it goes by when a tab was last used, which unloading keeps.
 - **The six hours** are Chromium's Memory Saver at its longest setting, as a default (`memory_defaults.h`): Settings > Performance or a policy still wins.
 - **No Chromium notices:** no "memory saved" chip by the address, no "inactive tab" footer on the hover card, and the dotted ring round the icon is off by default.
+- **Checked 2026-12-17 in a test copy** with `tools/chromium-idle-unload-qa.mjs <app>`: under urgent unloads the idle pins and the idle Today tab went and kept their place, title and last-used time; the open page, pages with typed text, one that asks before leaving and one with a Peek stayed; an unloaded pin opened again loaded once. The six-hour timer itself was not waited for.
 
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
