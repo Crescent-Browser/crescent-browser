@@ -442,6 +442,7 @@ void TransportVectors(const Crypto& crypto) {
   Eq(static_cast<int64_t>(RequestBodyLimit("/v2/snapshot")), Int(limits, "snapshotPut"), "body limit of the snapshot route");
   Eq(static_cast<int64_t>(RequestBodyLimit("/v2/bootstrap")), Int(limits, "bootstrap"), "body limit of the bootstrap route");
   Eq(static_cast<int64_t>(RequestBodyLimit("/v2/blob/" + std::string(64, 'a'))), Int(limits, "blobPut"), "body limit of the file route");
+  Eq(static_cast<int64_t>(RequestBodyLimit("/v2/sweep")), Int(limits, "sweepPost"), "body limit of the sweep report");
 }
 
 void RecoveryVectors(const Crypto& crypto) {

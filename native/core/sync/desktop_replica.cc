@@ -225,6 +225,8 @@ bool DesktopReplica::LoadIdentity() {
     return false;
   }
   core_ = std::make_unique<DeviceCore>(config_.crypto, config_.store);
+  // A library on Crescent Cloud keeps the record its sweep is reported from (sweep_report.h).
+  if (hosted) core_->set_record(&sweep_record_);
   const KeyPair key = crypto_->ImportScalar(scalar);
   if (key.public_key == hub_key || DeviceIdOf(*crypto_, key.public_key) != Str(state_, "device")) {
     crypto_->Release(key.handle);
@@ -858,9 +860,17 @@ Json DesktopReplica::HostedFile(const std::string& hash, Bytes* sealed) {
   }
 }
 
+// Tells the vault which of its saved-page files nothing names (SPEC 8.8). Only a member that is enrolled and level reports; whatever the vault answers, sync goes on as it was.
+Json DesktopReplica::HostedSweep() {
+  if (!client_ || !core_ || core_->vault().empty() || !True(state_, "hosted") || !True(state_, "enrolled")) return Fail("NOT_READY");
+  if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  return SweepRound({.client = client_.get(), .core = core_.get(), .store = store_.get(), .now_ms = config_.now(), .files = config_.files});
+}
+
 Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
   if (!opened_ || !config_.hosted_transport) return Fail("NOT_READY");
   try {
+    if (action == "sweep") return HostedSweep();
     if (action == "held") return HostedHeld();
     if (action == "homeIntent") return HostedHomeIntent(arguments);
     if (action == "repairKit") return HostedRepairKit();

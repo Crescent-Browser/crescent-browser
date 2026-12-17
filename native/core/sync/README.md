@@ -162,6 +162,14 @@ The host gets the two inputs, and finds the new computer. The **receipts** come 
 that this one never heard of makes that chain too short (`BAD_HOSTING_TRANSFER`); then ask the place the last receipt names for its chain, `GET /v2/handover` (`DesktopReplica::ChainAt` on a Mac), and follow
 with that. The chain proves itself, record by record; the answer's signature cannot be checked against the old pin, and is not.
 
+## Reporting the hosted vault's sweep
+
+Crescent Cloud cannot read what names its files, so a member tells it which stored files nothing names (SPEC 8.8; `sweep_report.h`). A hosted `DesktopReplica` keeps the record this needs: the core hands it the
+nodes each journal entry creates or changes (`EntryRecord` in `core.h`) and has it saved in the transaction that saves the cursor, and `Hosted("sweep")` does one round and says when to run the next. The record is
+complete from the cursor it started at, and starts again whenever the cursor moved over entries it was not told of (a bootstrap, a restore, another journal, a version that kept none): the round then watches the
+sweep stay due for 18 hours before it reports `touchedAll`. A host that keeps sealed files sets `Config::files`, and a named file the service lost is put back; the browser keeps none. Phones keep no record and
+report nothing.
+
 ## Build and test
 
 ```

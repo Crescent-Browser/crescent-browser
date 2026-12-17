@@ -1,11 +1,13 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/site_preview.h"
 
+#include <algorithm>
 #include <list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
@@ -35,6 +37,7 @@
 #include "content/public/common/referrer.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "crescent/hover_intent_policy.h"
+#include "crescent/memory_relief.h"
 #include "crescent/site_preview_policy.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom-forward.h"
@@ -58,9 +61,7 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kPollInterval = base::Milliseconds(50);
-constexpr base::TimeDelta kKeepWarm = base::Minutes(5);
 constexpr gfx::Size kPreviewSize(360, 460);
-constexpr size_t kMaxWarm = 3;
 
 // Apps lay out their compact (phone) view in a 360 pt wide preview.
 std::string MobileUserAgent() {
@@ -261,14 +262,14 @@ class FirstLanding : public content::WebContentsObserver {
   GURL url_;
 };
 
-// Recently shown previews stay loaded for a few minutes, so hovering again
-// shows them at once (as in Arc). Dropped before their Profile goes away.
+// A preview stays loaded for a short while after it closes (kHiddenPreviewLifetime from when it closed, each on its own
+// clock; site_preview_policy.h), so hovering again shows it at once (as in Arc). Dropped before their Profile goes away.
 struct WarmPreview {
   raw_ptr<Profile> profile;
   GURL url;
   std::unique_ptr<PreviewDelegate> delegate;
   std::unique_ptr<content::WebContents> contents;
-  base::TimeTicks last_used;
+  base::TimeTicks hidden_since;  // When it last closed; null while it is on screen or not yet shown.
   std::unique_ptr<FirstLanding> landing;
   std::unique_ptr<PreviewMoves> moves;
 };
@@ -355,6 +356,9 @@ class PreviewController : public ProfileObserver {
     Hover(tile, tab, /*entered=*/true, /*synthesized=*/false);
   }
 
+  // Memory is short: every preview that is not on screen goes (the one on screen stays).
+  void DropHidden() { Trim(PreviewTrim::kAllHidden, nullptr); }
+
   void OnProfileWillBeDestroyed(Profile* profile) override {
     if (widget_ && shown_profile_ == profile) Close();
     warm_.remove_if([&](const WarmPreview& warm) { return warm.profile == profile; });
@@ -363,18 +367,25 @@ class PreviewController : public ProfileObserver {
 
  private:
   friend class base::NoDestructor<PreviewController>;
-  PreviewController() = default;
+  PreviewController() {
+    // Under memory pressure the hidden previews go; the one on screen stays.
+    RegisterMemoryRelief(ReliefKind::kSitePreviews, base::BindRepeating([] {
+                           ReleaseHiddenSitePreviews();
+                           return true;
+                         }));
+  }
 
   void Show() {
     views::View* tile = pending_anchor_.view();
     if (!tile || !tile->GetWidget() || !tile->IsMouseHovered() || !pending_site_ || !pending_window_) return;
     Close();
     Profile* profile = pending_window_->GetProfile();
-    content::WebContents* contents = Warm(profile, pending_site_->preview);
+    content::WebContents* contents = Warm(profile, pending_site_->preview);  // Promotes it, then trims the others.
     warm_.front().delegate->set_target(
         pending_window_, pending_tab_, base::BindRepeating(&PreviewController::Close, weak_.GetWeakPtr()),
         base::BindRepeating(&PreviewController::Drop, weak_.GetWeakPtr()));
     shown_delegate_ = warm_.front().delegate.get();
+    warm_.front().hidden_since = base::TimeTicks();
     auto view = std::make_unique<PreviewView>(
         contents, *pending_site_,
         base::BindRepeating(&PreviewController::Create, weak_.GetWeakPtr(), pending_window_,
@@ -390,6 +401,8 @@ class PreviewController : public ProfileObserver {
     shown_profile_ = profile;
     leave_ = HoverLeaveTracker();
     poll_.Start(FROM_HERE, kPollInterval, base::BindRepeating(&PreviewController::Poll, base::Unretained(this)));
+    // Another page's own expiry keeps running; only this page's has ended.
+    ScheduleExpiry();
   }
 
   // The preview stays while the pointer is over the tile or the preview (web
@@ -413,13 +426,23 @@ class PreviewController : public ProfileObserver {
   }
 
   void Close() {
-    if (widget_) last_closed_ = base::TimeTicks::Now();
+    const bool was_open = widget_ != nullptr;
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (was_open) last_closed_ = now;
     poll_.Stop();
     anchor_.SetView(nullptr);
     shown_profile_ = nullptr;
+    for (WarmPreview& warm : warm_) {
+      if (shown_delegate_ && warm.delegate.get() == shown_delegate_) warm.hidden_since = now;
+    }
     shown_delegate_ = nullptr;
     widget_.reset();
     bubble_.reset();
+    if (!was_open) return;
+    // While the Mac is short of memory the page just closed goes at once; otherwise it stays for its lifetime, dropped
+    // by the timer, not on the next hover (nothing else would ever drop the last one). Nothing is cut down to the newest
+    // hidden page here: the next request may be for a hidden one (Warm()).
+    Trim(PreviewTrimOnClose(MemoryIsShort()), nullptr);
   }
 
   // A preview a page was opened from: it has moved on, so the next hover loads the app again.
@@ -438,20 +461,24 @@ class PreviewController : public ProfileObserver {
 
   // A loaded preview for `url` in `profile`, most recent first.
   content::WebContents* Warm(Profile* profile, const GURL& url) {
-    const auto now = base::TimeTicks::Now();
-    warm_.remove_if([&](const WarmPreview& warm) { return now - warm.last_used > kKeepWarm; });
     for (auto it = warm_.begin(); it != warm_.end(); ++it) {
       if (it->profile != profile || it->url != url) continue;
+      // The timer may run late: a hidden preview past its lifetime is not promoted (promotion would exempt it from the
+      // cut), it is dropped and the app loads fresh. One never hidden (null) is not a hidden preview.
+      if (!it->hidden_since.is_null() && HiddenPreviewExpired(it->hidden_since, base::TimeTicks::Now())) {
+        warm_.erase(it);
+        break;
+      }
       if (!PreviewStillShowsApp(url, it->landing->url(), it->contents->GetLastCommittedURL())) {
         warm_.erase(it);  // It moved on to another site: load the app again.
         break;
       }
-      it->last_used = now;
       warm_.splice(warm_.begin(), warm_, it);
+      Trim(PreviewTrim::kCapped, warm_.front().delegate.get());  // Promoted first: it stays whatever else goes.
       return warm_.front().contents.get();
     }
     WarmPreview warm{profile, url, std::make_unique<PreviewDelegate>(),
-                     content::WebContents::Create(content::WebContents::CreateParams(profile)), now};
+                     content::WebContents::Create(content::WebContents::CreateParams(profile))};
     warm.contents->SetDelegate(warm.delegate.get());
     warm.landing = std::make_unique<FirstLanding>(warm.contents.get());
     warm.moves = std::make_unique<PreviewMoves>(warm.contents.get(), warm.delegate.get());
@@ -463,8 +490,41 @@ class PreviewController : public ProfileObserver {
     warm.contents->GetController().LoadURLWithParams(load);
     if (!observations_.IsObservingSource(profile)) observations_.AddObservation(profile);
     warm_.push_front(std::move(warm));
-    while (warm_.size() > kMaxWarm) warm_.pop_back();
+    Trim(PreviewTrim::kCapped, warm_.front().delegate.get());
     return warm_.front().contents.get();
+  }
+
+  // Drops the loaded previews site_preview_policy.h does not keep at this moment. `requested` is the page about to be
+  // shown: it counts as on screen, so it is promoted before anything is cut. The one on screen is never dropped.
+  void Trim(PreviewTrim trim, const PreviewDelegate* requested) {
+    std::vector<PreviewSlot> slots;
+    for (const WarmPreview& warm : warm_) {
+      const PreviewDelegate* delegate = warm.delegate.get();
+      slots.push_back({(shown_delegate_ && shown_delegate_.get() == delegate) || delegate == requested, warm.hidden_since});
+    }
+    const std::vector<bool> keep = PreviewsToKeep(slots, base::TimeTicks::Now(), trim);
+    size_t index = 0;
+    warm_.remove_if([&](const WarmPreview&) { return !keep[index++]; });
+    ScheduleExpiry();
+  }
+
+  // The timer fired: hidden previews past their lifetime go.
+  void Expire() { Trim(PreviewTrim::kExpired, nullptr); }
+
+  // The timer waits for the earliest expiry among the hidden previews, whatever is on screen.
+  void ScheduleExpiry() {
+    std::vector<PreviewSlot> slots;
+    for (const WarmPreview& warm : warm_)
+      // One never hidden yet is about to be shown (Warm() to Show()): it has no expiry.
+      slots.push_back({(shown_delegate_ && shown_delegate_ == warm.delegate.get()) || warm.hidden_since.is_null(),
+                       warm.hidden_since});
+    const std::optional<base::TimeTicks> next = NextPreviewExpiry(slots);
+    if (!next) {
+      expire_.Stop();
+      return;
+    }
+    expire_.Start(FROM_HERE, std::max(*next - base::TimeTicks::Now(), base::TimeDelta()),
+                  base::BindOnce(&PreviewController::Expire, base::Unretained(this)));
   }
 
   views::ViewTracker pending_anchor_, anchor_, ignored_;
@@ -477,6 +537,7 @@ class PreviewController : public ProfileObserver {
   std::unique_ptr<views::Widget> widget_;
   std::list<WarmPreview> warm_;
   base::OneShotTimer show_timer_;
+  base::OneShotTimer expire_;  // Due at the earliest expiry of the hidden previews (ScheduleExpiry()).
   base::RepeatingTimer poll_;
   HoverLeaveTracker leave_;
   std::optional<base::TimeTicks> last_closed_;
@@ -493,6 +554,8 @@ void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool ent
 void SitePreviewMoved(views::View* tile, const tabs::TabInterface* tab, bool synthesized) {
   PreviewController::Get().Moved(tile, tab, synthesized);
 }
+
+void ReleaseHiddenSitePreviews() { PreviewController::Get().DropHidden(); }
 
 bool MaybeAddPreviewThrottle(content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& handle = registry.GetNavigationHandle();

@@ -132,7 +132,7 @@ void Learn(History* history, const State& state, const ApplyObserver::Change& ch
   const auto at = state.nodes.find(id);
   if (at == state.nodes.end()) return;
   const Node& node = at->second;
-  const std::string hash = node.capture ? StrOf(*node.capture, "hash") : std::string();
+  const std::string hash = NamedFile(node);
   // Only a change that can make a node name a file teaches the files: its making, a new capture, or becoming (or ceasing to be) an open tab. A rename, a move, a new title or a new
   // layout leaves them as they were: after a compaction the history kept nothing of, a node it has no files for would otherwise start naming a capture it had before the compaction
   // (and shared with a tab closed since, whose file the history no longer knows), and a purge of it delete that file.
@@ -238,13 +238,13 @@ Json SweepStateJson(int64_t head, const std::set<std::string>& touched, bool all
 // The hash of every capture's file any node of the tree names right now (a node in the Trash included: it names its file until it is purged).
 void NoteNamedFiles(const State& state, std::set<std::string>* out) {
   for (const auto& [id, node] : state.nodes) {
-    if (node.capture && !StrOf(*node.capture, "hash").empty()) out->insert(StrOf(*node.capture, "hash"));
+    if (const std::string hash = NamedFile(node); !hash.empty()) out->insert(hash);
   }
 }
 // What a tree has of open tabs' files right now.
 void NoteHeldFiles(const State& state, std::set<std::string>* out) {
   for (const auto& [id, node] : state.nodes) {
-    if (node.held && node.capture && !StrOf(*node.capture, "hash").empty()) out->insert(StrOf(*node.capture, "hash"));
+    if (node.held && !NamedFile(node).empty()) out->insert(NamedFile(node));
   }
 }
 
@@ -323,7 +323,7 @@ std::string ReadHistory(const DeviceCore& core, PersistentHub* hub, const Store&
   }
   // What a node names now counts too.
   for (const auto& [id, node] : out->state.nodes) {
-    if (node.capture && !StrOf(*node.capture, "hash").empty()) out->files[id].insert(StrOf(*node.capture, "hash"));
+    if (const std::string hash = NamedFile(node); !hash.empty()) out->files[id].insert(hash);
   }
   NoteHeldFiles(out->state, &out->held_files);
   // The set is kept before anything is done with what this read found, and grows only.

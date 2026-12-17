@@ -17,9 +17,25 @@ const binary = process.env.CRESCENT_HOSTED_REPLICA;
 const origin = 'https://sync.crescentbrowser.com';
 const accountId = 'account-interop';
 const later = () => Date.now() + 3600000;
+const HOUR = 3600000, DAY = 24 * HOUR;
+
+// The Worker with a clock that can be moved on, for what takes it days (the sweep): `/__advance?ms=`. The test moves the computers' clocks by as much (the driver's "advance").
+const movableClock = `
+import worker from './index.mjs';
+export * from './index.mjs';
+const real = Date.now.bind(Date);
+let ahead = 0;
+Date.now = () => real() + ahead;
+export default { ...worker, fetch(request, env, context) {
+  const url = new URL(request.url);
+  if (url.pathname !== '/__advance') return worker.fetch(request, env, context);
+  ahead += Number(url.searchParams.get('ms'));
+  return new Response('ok');
+} };
+`;
 
 async function service() {
-  const script = await build({ entryPoints: [fileURLToPath(new URL('index.mjs', import.meta.url))], bundle: true, format: 'esm',
+  const script = await build({ stdin: { contents: movableClock, resolveDir: fileURLToPath(new URL('.', import.meta.url)) }, bundle: true, format: 'esm',
     platform: 'neutral', external: ['cloudflare:*', 'node:*'], write: false });
   const mf = new Miniflare({
     cf: false,
@@ -456,4 +472,77 @@ test('a lapsed vault without a Recovery Kit gets one, and then comes home', { sk
   const { answer } = await c.steps('founder');
   assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
   await c.cameHome('founder', 'pinfounder');
+});
+
+test('the sweep: a file unnamed for 30 of the vault\'s days is deleted, one that comes back is kept, and the Mac puts back one the service lost', { skip }, async t => {
+  const c = await computers(t);
+  // A vault made at Crescent Cloud on a Mac, on a plan that outlasts the days that pass here, and a phone that saves pages in it.
+  const identity = await c.hosted('mac', 'prepare', { founder: true });
+  await c.hosted('mac', 'proof', { account: accountId, installation: 'installation-hash' });
+  const grant = await c.cloud.rpc('/provision', { accountId, vault: identity.vault, founder: identity.device, entitlement: { ...paid(), paidThrough: Date.now() + 400 * DAY } });
+  assert.equal(grant.ok, true, JSON.stringify(grant));
+  const bound = { vault: grant.vault, hubPublicKey: grant.hubPublicKey };
+  await c.hosted('mac', 'bind', bound);
+  const profile = { local: 'Default', profile: 'profile1', name: 'Default' };
+  await c.hosted('mac', 'setup', profile);
+  await c.hosted('mac', 'confirmKit', profile);
+  const phone = async (action, more = {}) => c.ok(await c.run({ client: 'phone', do: action, ...more }), action);
+  const approval = await c.hosted('mac', 'approve', await phone('phone'));
+  await phone('phoneJoin', { args: { ...bound, record: approval.record, membership: approval.membership } });
+
+  const put = async text => (await phone('phonePutFile', { text })).hash;
+  const stored = async () => (await phone('phoneFiles')).blobs.map(file => file.hash);
+  const edit = op => phone('phoneEdit', { ops: [op] });
+  const capture = (hash, text) => ({ hash, bytes: text.length, key: Buffer.alloc(32, 7).toString('base64'), capturedAt: 1000, mode: 'page' });
+  const save = (id, hash, text) => edit({ op: 'node.create', id, type: 'pin', parent: 'fav:profile1', pos: 'n', content: { url: 'https://example.com/' + id, title: id },
+    capture: capture(hash, text) });
+  const goes = await put('goes'), returns = await put('returns'), lost = await put('lost');
+  await save('pingoes', goes, 'goes');
+  await save('pinreturns', returns, 'returns');
+  await save('pinlost', lost, 'lost');
+  c.ok(await c.run({ client: 'mac', do: 'keepFile', text: 'lost' }), 'the Mac keeps a copy');
+  await edit({ op: 'node.setCapture', id: 'pingoes', capture: null });
+  await edit({ op: 'node.setCapture', id: 'pinreturns', capture: null });
+
+  // Twelve of the vault's hours on (the most one sweep counts), level, and one round of the Mac's.
+  const round = async () => {
+    assert.equal((await c.cloud.mf.dispatchFetch(origin + '/__advance?ms=' + 12 * HOUR)).status, 200);
+    c.ok(await c.run({ client: 'mac', do: 'advance', ms: 12 * HOUR }), 'the clocks move together');  // (the driver has one clock for all its computers)
+    await c.synced('mac', 'level');
+    const answer = await c.hosted('mac', 'sweep');
+    assert.equal(answer.reported, true, JSON.stringify(answer));
+    assert.equal(answer.touchedAll, false, 'The record is complete: ' + JSON.stringify(answer));
+    return answer;
+  };
+  await c.synced('mac', 'level');
+  const first = await c.hosted('mac', 'sweep');  // (what was named since the start is named)
+  assert.equal(first.reported, true, JSON.stringify(first));
+  assert.equal(first.named, 3, JSON.stringify(first));
+  const before = c.state.requests.length;
+  const early = await c.hosted('mac', 'sweep');
+  assert.equal(early.reason, 'notDue', JSON.stringify(early));
+  assert.deepEqual(c.state.requests.slice(before).map(request => `${request.method} ${request.path}`), ['GET /v2/sweep'], 'One question while nothing is due');
+
+  // `goes` and `returns` are first found unnamed at the second round, so their 30 days end at the 62nd.
+  for (let n = 2; n <= 61; n++) {
+    await round();
+    if (n === 40) {
+      await phone('phoneSync');
+      assert.equal(await put('returns'), returns);  // (a client puts a file again before it names it, SPEC 6.9)
+      await edit({ op: 'node.setCapture', id: 'pinreturns', capture: capture(returns, 'returns') });
+    }
+  }
+  assert.ok((await stored()).includes(goes), 'Not before 30 days');
+  assert.equal((await round()).deleted, 1);
+  for (let n = 63; n <= 70; n++) await round();
+  const kept = await stored();
+  assert.ok(!kept.includes(goes), 'Unnamed for 30 days: deleted');
+  assert.ok(kept.includes(returns), 'Named again in time: kept');
+  assert.ok(kept.includes(lost), 'Named all along: kept');
+
+  // The service loses a file that a page names, and this Mac still has it.
+  await phone('phoneDeleteFile', { hash: lost });
+  assert.ok(!(await stored()).includes(lost));
+  assert.equal((await round()).putBack, 1);
+  assert.ok((await stored()).includes(lost), 'Put back');
 });

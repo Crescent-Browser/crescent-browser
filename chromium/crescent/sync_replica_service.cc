@@ -40,6 +40,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr auto kPassLimit = std::chrono::seconds(10);
+constexpr auto kSweepLimit = std::chrono::seconds(60);  // a sweep's report of a large library lists every file first
 constexpr size_t kProfileLimit = 64;
 constexpr size_t kPreviewLimit = 256;
 constexpr size_t kLabelLimit = 192;
@@ -324,7 +325,7 @@ std::string SyncReplicaService::Hosted(const std::string& action,
                                        const std::string& arguments) {
   if (!state_ || *cancelled_) return kNotReady;
   try {
-    state_->deadline = Clock::now() + kPassLimit;
+    state_->deadline = Clock::now() + (action == "sweep" ? kSweepLimit : kPassLimit);
     return sync::CanonicalJson(state_->replica->Hosted(action, sync::ParseJson(arguments)));
   } catch (...) {
     return kInternal;
