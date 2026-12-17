@@ -79,13 +79,15 @@ The stages are ordered by what can be done without a decision, not by size: the 
 
 ### Stage 1: small changes, no owner decision
 
+Written on branch `memory/stage1-pressure` (1a–1c), built and tried in a test copy 2026-12-17; as written, 1a keeps each closed preview 45 s on its own timer and cuts to one hidden page only when a page is requested (details in `docs/import-rework-plan.md`). Space pictures go only under critical pressure: a Mac near its limit stays at the moderate level for hours and the signal repeats every 5 s, so a swipe would never have its neighbour's picture. The Space-picture release never waits: it empties the picture map and destroys each window's idle, hidden neighbour view, leaving visible or running ones for a later signal. Two accepted limits: a swipe running during a release may find no preview picture for a direction until the gesture ends (the content still slides), and a picture that finishes after a release refills the map until the next signal. Only the backdrop hook asks to be retried (5 times, 2 s apart, while a blend or fade runs).
+
 One pull request:
 - **1a. Site previews** keep 1 hidden page, evicted by a timer 30–60 s after the bubble closes (not on the next hover), and
   all hidden previews are dropped on memory pressure. The preview on screen is never dropped.
 - **1b. One memory-pressure responder** in the browser process, not one hook per feature. Chromium 160 deprecates
   `base::MemoryPressureListener` in favour of `base::MemoryConsumer` (`base/memory_coordinator/memory_consumer.h`); use it
-  where it is driven by macOS pressure on this revision. On moderate pressure it drops hidden previews, unused Space pictures
-  and hidden windows' backdrop caches. On critical pressure it does the same, plus whatever stage 2 makes releasable. Tab
+  where it is driven by macOS pressure on this revision. On moderate pressure it drops hidden previews and
+  hidden windows' backdrop caches. On critical pressure it also drops unused Space pictures, plus whatever stage 2 makes releasable. Tab
   pictures of discarded tabs stay: dropping them blanks hover cards and the tab switcher.
 - **1c. Release the spare renderer on memory pressure** (`kKillSpareRenderOnMemoryPressure`, declared in
   `content/browser/renderer_host/spare_render_process_host_manager_impl.h`, off by default).
