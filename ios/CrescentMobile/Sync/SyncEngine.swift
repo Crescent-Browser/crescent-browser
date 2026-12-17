@@ -10,7 +10,7 @@ import UIKit
 /// (quiet: it waits out a back-off, though never more than `SyncEngine.pollBackoffLimit`, and never asks a sync under way for one more pass).
 enum FlushReason: Sendable { case foreground, networkChanged, backgroundRefresh, manual, poll, userAsked }
 
-/// The phone's sync (#65, #67, #68): pairing with the desktop or joining the account's vault on Crescent Cloud, and keeping the shared tree and the
+/// The phone's sync: pairing with the desktop or joining the account's vault on Crescent Cloud, and keeping the shared tree and the
 /// outbox in step with that Hub.
 ///
 /// Everything slow or blocking (the Secure Enclave key, the Keychain, the database, the network) happens off the main actor in

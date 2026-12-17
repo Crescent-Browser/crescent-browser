@@ -919,6 +919,15 @@ final class CloudEnvironmentTests: XCTestCase {
         }
     }
 
+    func testAPairingWaitsInTheSameTurnAsTheSignIn() async throws {
+        let (env, sync, _) = paired("bo@example.com", onCrescentCloud)
+        XCTAssertFalse(sync.isHeld)
+        env.account.onSignedIn?()
+        XCTAssertTrue(sync.isHeld, "before anything else has had a turn to sync")
+        XCTAssertTrue(sync.isSuspended)
+        try await waitUntil("where the library is") { sync.hold?.onCloud == true }
+    }
+
     func testAPairingOfTheSameAccountIsHeldOnceItsLibraryIsOnCrescentCloud() async throws {
         let (env, sync, _) = paired("ana@example.com", onCrescentCloud)
         XCTAssertFalse(sync.isSuspended)

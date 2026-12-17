@@ -37,7 +37,7 @@ final class AppEnvironment {
     let siteBlocking: SiteBlocking
     /// Commands from the Share extension waiting to be taken into the model.
     let outbox: Outbox
-    /// Pairing and sync with the desktop's Hub (#65, #67, #68), and sync through Crescent Cloud.
+    /// Pairing and sync with the desktop's Hub, and sync through Crescent Cloud.
     let sync: SyncEngine
     /// Keeps the tabs and Spaces in step with what the desktop shares.
     let bridge: SyncBridge
