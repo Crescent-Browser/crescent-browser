@@ -234,7 +234,7 @@ void HubMoveVectors(const Crypto& crypto) {
   HubVectors(crypto, "hub-move.json", 1);
 }
 
-// ---- hosting transfer (SPEC 10) ----
+// ---- hosting transfer ----
 Json HostingPinsJson(const Bytes& source, const Bytes& destination) {
   Json out = Json::MakeObject();
   out.Set("source", Base64(source)); out.Set("destination", Base64(destination));

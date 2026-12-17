@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The signed records of a move of the whole Hub between a Personal Hub and Crescent Cloud (SPEC 10; packages/protocol/src/hosting-transfer.mjs is the
+// The signed records of a move of the whole Hub between a Personal Hub and Crescent Cloud (packages/protocol/src/hosting-transfer.mjs is the
 // reference). A member device consents (`intent`), then the Hub being left and the Hub taking over sign with their transport keys. All three signatures
 // over one payload make the `receipt`, and receipts chain. A `refusal` is Crescent Cloud's final word that it never commits one move.
 // Everything here throws BAD_HOSTING_TRANSFER, or the membership chain's and the snapshot's own codes.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright 2026 Crescent Authors. MIT License.
-// Writes packages/protocol/vectors/hosting-transfer.json (SPEC 10) and its manifest entry. It leaves every other vector file as it is
+// Writes packages/protocol/vectors/hosting-transfer.json and its manifest entry. It leaves every other vector file as it is
 // (generate-vectors.mjs rewrites all of them, and ECDSA signatures are random per signing):
 //   node packages/protocol/scripts/generate-hosting-transfer-vectors.mjs
 import { readFileSync, writeFileSync } from 'node:fs';

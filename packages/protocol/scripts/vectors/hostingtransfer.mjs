@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Vectors for SPEC 10 (moving a Hub to Crescent Cloud and back): the records of src/hosting-transfer.mjs, valid ones in both directions, a chain of
+// Vectors for moving a Hub to Crescent Cloud and back: the records of src/hosting-transfer.mjs, valid ones in both directions, a chain of
 // receipts, and changed copies with the verdict each one gets. A changed copy is signed again where that leaves only the change for a verifier to refuse.
 import { b64 } from '../../src/b64.mjs';
 import { encodeBytes } from '../../src/cjson.mjs';
@@ -284,7 +284,7 @@ export function hostingTransfer() {
   );
 
   const vectors = {
-    description: 'Hosting transfer vectors (SPEC 10): host.transfer and host.refusal records. `records` is one chain of three receipts (up, home, again) with the records '
+    description: 'Hosting transfer vectors: host.transfer and host.refusal records. `records` is one chain of three receipts (up, home, again) with the records '
       + 'each came from. `make` gives what each leg\'s intent is made from and the payload it must have; signatures are random, so a maker checks its own by verifying '
       + 'them. `cases` run one check each: `kind` intent, offer, ready, receipt and authorities verify `record` with the chain `chain` and the pins, position, known chain '
       + '(a name in `chains`) and head of `expected`; refusal checks the names in `expected`; follow follows `receipts`; inventory and checkpoint describe; copy checks '

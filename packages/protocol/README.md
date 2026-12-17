@@ -16,7 +16,7 @@ The contract between the desktop Hub, the shared C++ sync core (`native/core/syn
 - Theme records (SPEC 6.11) are `src/themes.mjs`, `scripts/vectors/themes.mjs` and `vectors/theme-records.json`; only the desktops read and write them. That file has no signatures, so it is the same
   every time it is generated, and `test/themes.test.mjs` checks that.
 - Site icon records (SPEC 6.12) are `src/icons.mjs`, `scripts/vectors/icons.mjs`, `schema/icon-records.json` and `vectors/icon-records.json` (`scripts/generate-icon-vectors.mjs` writes that file and the manifest alone); `test/icons.test.mjs` checks them.
-- Hosting transfer records (SPEC 10: a move of the Hub to Crescent Cloud and back) are `src/hosting-transfer.mjs`, `scripts/vectors/hostingtransfer.mjs` and `vectors/hosting-transfer.json`
+- Hosting transfer records (a move of the Hub to Crescent Cloud and back) are `src/hosting-transfer.mjs`, `scripts/vectors/hostingtransfer.mjs` and `vectors/hosting-transfer.json`
   (`scripts/generate-hosting-transfer-vectors.mjs` writes that file and the manifest alone); `test/hosting-transfer.test.mjs` and the C++ core check them.
 
 ```
