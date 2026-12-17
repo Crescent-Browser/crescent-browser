@@ -8,11 +8,17 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted_delete_on_sequence.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/time/time.h"
 #include "url/gurl.h"
+#include <native/core/sync/crescent_sync.h>
+#include <native/core/sync/hub_server.h>
 
 namespace base {
 class SequencedTaskRunner;
@@ -29,8 +35,20 @@ class Encryptor;
 
 namespace crescent {
 namespace sync {
+class DesktopReplica;
 struct HostedWatchRequest;
 }
+
+// The spaces of a replica's store that are sealed: the core's that hold secrets and the desktop client's own.
+std::vector<std::string> ReplicaSealedSpaces();
+
+// The open replica's own parts, lent to the move to Crescent Cloud (hosted_move.h).
+struct LentReplica {
+  raw_ptr<sync::DesktopReplica> replica;
+  raw_ptr<const crescent_crypto> crypto;  // the provider that holds the replica's key handles
+  raw_ptr<const crescent_store> store;    // what it was opened on
+  uint64_t serial = 0;                    // a replica opened again is another one, with other handles
+};
 
 // Where a hosted replica (Crescent Cloud) sends its requests. Made on the UI sequence, which owns the loader factory: the replica's worker only posts
 // there, and the factory is released there too.
@@ -55,6 +73,10 @@ class HostedNetwork : public base::RefCountedDeleteOnSequence<HostedNetwork> {
   const GURL origin_;
   const std::string realm_;
 };
+
+// One signed request of a move to the vault routes of Crescent Cloud, over the transport a hosted replica uses, blocking (a worker). `gave_up` is asked every 100 ms. Status 0: nothing answered.
+sync::HttpResponse SendMoveRequest(scoped_refptr<HostedNetwork> network, std::shared_ptr<std::atomic<bool>> cancelled, base::TimeDelta budget,
+                                   const std::function<bool()>& gave_up, const sync::HttpRequest& request);
 
 // Joining-side storage and transport for a single Chrome worker sequence.
 // The owner sets cancelled from the UI sequence before disconnect or quit.
@@ -112,6 +134,11 @@ class SyncReplicaService {
   // (GET /v2/bootstrap, fetched here), with the device key sealed as a Hub's own key is (sync_hub_keys.h). `moves_json` is the array of hub.move records the old Hub offered.
   // {"ok":true,"device","head","index"} or {"ok":false,"error"} (NOT_LEVEL, BAD_SNAPSHOT, BAD_HUB_MOVE, UNSENT_CHANGES, ...). Nothing in the answer is secret. On a refusal the caller deletes `staged`.
   std::string StageHub(const base::FilePath& staged, const std::string& moves_json);
+
+  // ---- Moving the Hub to or from Crescent Cloud (hosted_move.h) ----
+  // Opens the replica if it is not open (never making a new one: replica.sqlite must be there) and runs `use` with its parts, on this sequence, with `budget` for its network requests.
+  // False, without running `use`, when there is none to open.
+  bool Lend(base::TimeDelta budget, base::FunctionRef<void(const LentReplica&)> use);
 
  private:
   struct State;

@@ -20,6 +20,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_network.h"
 #include "crescent/sync_sealed_store.h"
@@ -68,6 +69,39 @@ bool HoldsVaultState(const crescent_store* store) {
 
 }  // namespace
 
+HubLoan::HubLoan() = default;
+HubLoan::~HubLoan() = default;
+
+bool HubLoan::Use(base::FunctionRef<void(const LentHub&)> use) {
+  if (stopping()) return false;
+  base::AutoLock lent(lent_);
+  if (stopping() || !parts_) return false;
+  base::AutoLock core(core_);
+  use(*parts_);
+  return true;
+}
+
+void HubLoan::Without(base::FunctionRef<void()> wait) NO_THREAD_SAFETY_ANALYSIS {
+  core_.Release();
+  wait();
+  core_.Acquire();
+}
+
+void HubLoan::Lend(LentHub parts) {
+  base::AutoLock lent(lent_);
+  parts_ = std::move(parts);
+}
+
+void HubLoan::Retire() {
+  stopping_ = true;
+}
+
+void HubLoan::Close() {
+  stopping_ = true;
+  base::AutoLock lent(lent_);
+  parts_.reset();
+}
+
 // What a Call needs, shared with it: it keeps the task runner alive after the thread stops (a post to a stopped thread is refused, not a crash), and the core pointer is
 // only used by a task that runs on that thread, so before the thread is joined.
 class SyncHubService::Link : public base::RefCountedThreadSafe<Link> {
@@ -104,7 +138,10 @@ struct SyncHubService::State {
   SyncSqliteStore hub_file;
   std::unique_ptr<SyncSealedStore> device_sealed;
   sync::providers::OpenSslCrypto crypto;
+  std::unique_ptr<SyncBlobStore> blobs;  // only for a Hub that has a files folder (one that came back from Crescent Cloud)
   std::unique_ptr<sync::DesktopHub> hub;
+  sync::Bytes scalar;
+  const scoped_refptr<HubLoan> loan = base::MakeRefCounted<HubLoan>();
 };
 
 SyncHubService::SyncHubService(SyncHubServiceOptions options, EventSink events) : options_(std::move(options)), events_(std::move(events)) {}
@@ -205,6 +242,11 @@ bool SyncHubService::OpenVault(bool existing_only) {
   config.crypto = state_->crypto.table();
   config.device_store = sealed;
   config.hub_store = state_->hub_file.table();
+  const base::FilePath files = options_.directory.AppendASCII(SyncBlobStore::kFolder);
+  if (base::DirectoryExists(files)) {
+    state_->blobs = std::make_unique<SyncBlobStore>(files);
+    config.blobs = state_->blobs.get();
+  }
   config.software = options_.software;
   config.now = options_.now;
   EventSink sink = events_;
@@ -222,6 +264,7 @@ bool SyncHubService::OpenVault(bool existing_only) {
       options_.device_label);
   config.events.listening_endpoints = [this]() { return ListeningEndpoints(); };
   state_->hub = std::make_unique<sync::DesktopHub>(std::move(config));
+  state_->scalar = scalar;
   open_result_ = state_->hub->OpenText(scalar);
   std::string error;
   if (!ReadOk(open_result_, &error)) {
@@ -247,8 +290,13 @@ int SyncHubService::Start() {
   if (options_.local_peers_only && !limits.peer_filter) {
     limits.peer_filter = &IsLocalNetworkAddress;
   }
-  host_ = std::make_unique<SyncHttpHost>([hub](const sync::HttpRequest& request, bool continuation) { return hub->Handle(request, continuation); },
-                                         [](const std::string&, const std::string& target) { return sync::RequestBodyLimit(target); }, limits);
+  HubLoan* loan = state_->loan.get();  // outlives the listener, which is joined before the state goes
+  host_ = std::make_unique<SyncHttpHost>(
+      [hub, loan](const sync::HttpRequest& request, bool continuation) {
+        base::AutoLock core(loan->core());
+        return hub->Handle(request, continuation);
+      },
+      [](const std::string&, const std::string& target) { return sync::RequestBodyLimit(target); }, limits);
   const int port = host_->Start(options_.bind_address, options_.port);
   if (port < 0) {
     open_result_.clear();
@@ -280,12 +328,23 @@ int SyncHubService::Start() {
     base::AutoLock lock(link_lock_);  // from here on pairing codes carry the bonjour route
     link_ = base::MakeRefCounted<Link>(host_->task_runner(), hub, state_.get(), port, bonjour_.status());
   }
+  state_->loan->Lend(LentHub{.hub = hub,
+                             .crypto = state_->crypto.table(),
+                             .device_store = state_->device_sealed->table(),
+                             .hub_store = state_->hub_file.table(),
+                             .blobs = state_->blobs.get(),
+                             .scalar = state_->scalar});
   return port;
+}
+
+scoped_refptr<HubLoan> SyncHubService::Loan() const {
+  return host_ && state_ ? state_->loan : nullptr;
 }
 
 void SyncHubService::Stop() {
   serving_port_ = -1;
   bonjour_.Stop();  // first: the service is off the network before it stops answering
+  if (state_) state_->loan->Retire();  // a move that borrowed the Hub gives it back
   scoped_refptr<Link> retiring;
   {
     base::AutoLock lock(link_lock_);
@@ -295,6 +354,7 @@ void SyncHubService::Stop() {
   if (retiring) {
     retiring->ClearHub();  // copies of the Link that Calls still hold no longer point at the core
   }
+  if (state_) state_->loan->Close();
   state_.reset();  // the core, then the sealed store, then the files
 }
 
@@ -381,14 +441,16 @@ std::string SyncHubService::CallResolved(scoped_refptr<Link> link, const std::st
   base::ScopedClosureRunner signal(base::BindOnce([](Waiter* w) { w->done.Signal(); }, raw));
   link->runner()->PostTask(FROM_HERE, base::BindOnce(
                                           [](scoped_refptr<Link> link, std::string action, std::string args, Waiter* w, base::ScopedClosureRunner signal) {
+                                            State* state = link->state();
+                                            sync::DesktopHub* hub = link->hub();
+                                            if (!state || !hub) return;
+                                            base::AutoLock core(state->loan->core());
                                             if (action == "truncateLogs") {
                                               // Not the core's: the files' own, on the thread that uses them (after a purge: docs/plans/profile-delete-and-snooze-integration.md, step 5).
-                                              if (State* state = link->state()) {
-                                                const bool device = state->device_file.TruncateLog();
-                                                const bool hub = state->hub_file.TruncateLog();
-                                                w->answer = device && hub ? "{\"ok\":true}" : "{\"error\":\"TRUNCATE_FAILED\",\"ok\":false}";
-                                              }
-                                            } else if (sync::DesktopHub* hub = link->hub()) {
+                                              const bool device_log = state->device_file.TruncateLog();
+                                              const bool hub_log = state->hub_file.TruncateLog();
+                                              w->answer = device_log && hub_log ? "{\"ok\":true}" : "{\"error\":\"TRUNCATE_FAILED\",\"ok\":false}";
+                                            } else {
                                               w->answer = hub->CallText(action, args);
                                             }
                                           },

@@ -14,22 +14,71 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "crescent/sync_bonjour.h"
 #include "crescent/sync_http_host.h"
 #include "crescent/sync_network.h"
+#include <native/core/sync/crescent_sync.h>
 
 namespace os_crypt_async {
 class Encryptor;
 }
 
 namespace crescent {
+namespace sync {
+class BlobStore;
+class DesktopHub;
+}  // namespace sync
+
+// The running Hub's own parts, lent to the move to Crescent Cloud (hosted_move.h), which reads and freezes the very Hub the devices are talking to.
+struct LentHub {
+  raw_ptr<sync::DesktopHub> hub;
+  raw_ptr<const crescent_crypto> crypto;       // the provider that holds the Hub's key handles
+  raw_ptr<const crescent_store> device_store;  // sealed
+  raw_ptr<const crescent_store> hub_store;
+  raw_ptr<sync::BlobStore> blobs;              // null when the Hub keeps no files
+  std::vector<uint8_t> scalar;                 // the key the Hub was opened with
+};
+
+// The loan of one running Hub. The listener's requests and Call() hold `core()` around every use of the Hub, and so does Use(), so the two never run at once; Stop() ends the loan and waits
+// for a Use under way before it closes anything. A new start of the service makes a new loan.
+class HubLoan : public base::RefCountedThreadSafe<HubLoan> {
+ public:
+  HubLoan();
+
+  // Runs `use` while nothing else touches the Hub. False, without running it, once the service is stopping or has stopped. Not re-entrant, and `use` must not call the service (the call
+  // would wait for itself).
+  bool Use(base::FunctionRef<void(const LentHub&)> use);
+  // Only from inside `use`, around a wait on the network or on another sequence: the Hub answers its devices meanwhile.
+  void Without(base::FunctionRef<void()> wait);
+  // The service is going: a wait of `use` gives up.
+  bool stopping() const { return stopping_.load(); }
+
+  // ---- For the service ----
+  base::Lock& core() { return core_; }
+  void Lend(LentHub parts);  // once the Hub serves
+  void Retire();             // no further Use starts, and the waits of one under way give up
+  void Close();              // waits for the Use under way, then forgets the parts
+
+ private:
+  friend class base::RefCountedThreadSafe<HubLoan>;
+  ~HubLoan();
+
+  base::Lock lent_;  // held for the whole of a Use
+  base::Lock core_;  // held while the Hub is being used
+  std::optional<LentHub> parts_ GUARDED_BY(lent_);
+  std::atomic<bool> stopping_{false};
+};
 
 struct SyncHubServiceOptions {
   base::FilePath directory;                                  // created owner-only; holds device.sqlite and hub.sqlite
@@ -72,6 +121,9 @@ class SyncHubService {
   std::string InspectExistingStatus();
   // Closes the listener and every connection, then the files. Safe to call twice; Start may be called again.
   void Stop();
+
+  // The loan of the Hub that serves now, null when none does. Owner's thread, like Start and Stop.
+  scoped_refptr<HubLoan> Loan() const;
 
   bool running() const { return host_ != nullptr; }
   int port() const { return host_ ? host_->port() : -1; }

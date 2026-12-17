@@ -1292,10 +1292,16 @@ source_set("sync_sealed_store") {
   deps = [ "//components/os_crypt/async/common" ]
 }
 # The Hub host's service: the core's DesktopHub on SQLite files with the keys sealed by OSCrypt, served by the listener.
+# The Hub's files in a folder (sync_blob_store.h). The core's blob interface reports a failed read by throwing, hence portable_cpp.
+portable_cpp("sync_blob_store") {
+  kind = "source_set"
+  sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+}
 source_set("sync_hub_service") {
   sources = [ "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
-  deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
 }
 if (is_mac) {
   portable_cpp("sync_replica_service") {

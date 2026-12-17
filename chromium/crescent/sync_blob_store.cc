@@ -1,0 +1,69 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/sync_blob_store.h"
+
+#include <algorithm>
+
+#include "base/containers/span.h"
+#include "base/files/file_enumerator.h"
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
+#include <native/core/sync/json.h>
+
+namespace crescent {
+namespace {
+
+// Only the names the Hub gives a file (64 lower-case hex digits), so that nothing else ever becomes a path.
+bool IsHash(const std::string& hash) {
+  return hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+}  // namespace
+
+SyncBlobStore::SyncBlobStore(base::FilePath directory) : directory_(std::move(directory)) {}
+SyncBlobStore::~SyncBlobStore() = default;
+
+base::FilePath SyncBlobStore::PathOf(const std::string& hash) const {
+  return IsHash(hash) ? directory_.AppendASCII(hash) : base::FilePath();
+}
+
+// A file of its own: a link under a hash's name is not one (it would serve whatever it points to).
+bool SyncBlobStore::Has(const std::string& hash) {
+  const base::FilePath path = PathOf(hash);
+  return !path.empty() && !base::IsLink(path) && base::PathExists(path) && !base::DirectoryExists(path);
+}
+
+bool SyncBlobStore::Put(const std::string& hash, const sync::Bytes& sealed) {
+  const base::FilePath path = PathOf(hash);
+  if (path.empty()) return false;
+  if (!base::CreateDirectory(directory_)) return false;
+  base::SetPosixFilePermissions(directory_, base::FILE_PERMISSION_USER_MASK);
+  // A link left under the name is replaced, not followed: the rename of the temporary file takes its place.
+  return base::ImportantFileWriter::WriteFileAtomically(path, std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), "CrescentSyncBlob");
+}
+
+std::optional<sync::Bytes> SyncBlobStore::Get(const std::string& hash) {
+  if (!Has(hash)) return std::nullopt;
+  std::optional<std::vector<uint8_t>> bytes = base::ReadFileToBytes(PathOf(hash));
+  if (!bytes) throw sync::ProtocolError("STORAGE", "cannot read the file");  // a file that is there and cannot be read is never an absent one
+  return sync::Bytes(bytes->begin(), bytes->end());
+}
+
+bool SyncBlobStore::Delete(const std::string& hash) {
+  if (!Has(hash)) return false;
+  if (!base::DeleteFile(PathOf(hash))) throw sync::ProtocolError("STORAGE", "cannot delete the file");
+  return true;
+}
+
+std::vector<std::pair<std::string, int64_t>> SyncBlobStore::List() {
+  std::vector<std::pair<std::string, int64_t>> out;
+  base::FileEnumerator files(directory_, /*recursive=*/false, base::FileEnumerator::FILES);
+  for (base::FilePath path = files.Next(); !path.empty(); path = files.Next()) {
+    const std::string name = path.BaseName().AsUTF8Unsafe();
+    if (!IsHash(name) || base::IsLink(path)) continue;  // a temporary file left by a crash, or a link, is not one
+    out.emplace_back(name, files.GetInfo().GetSize());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+}  // namespace crescent

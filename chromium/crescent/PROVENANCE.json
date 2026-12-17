@@ -1744,6 +1744,12 @@
     "subtle_scroll_policy.h": {
       "provenance": "crescent"
     },
+    "sync_blob_store.cc": {
+      "provenance": "crescent"
+    },
+    "sync_blob_store.h": {
+      "provenance": "crescent"
+    },
     "sync_bonjour.cc": {
       "provenance": "crescent"
     },
