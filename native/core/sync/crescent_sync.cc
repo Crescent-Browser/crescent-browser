@@ -164,6 +164,9 @@ crescent_status crescent_pairing_status(crescent_core* core, const char* pairing
 crescent_status crescent_pairing_decide(crescent_core* core, const char* pairing_id, int approve, int64_t now_ms, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingDecide(Str(pairing_id), approve != 0, now_ms)); }
 crescent_status crescent_pairing_publish(crescent_core* core, const char* pairing_id, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingPublish(Str(pairing_id))); }
 crescent_status crescent_pairing_publish_journaled(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingPublishJournaled()); }
+crescent_status crescent_core_accept_hosting_move(crescent_core* core, const char* receipts_json, const char* membership_json, crescent_buffer* out) {
+  CORE_CALL(core, out, core->impl->AcceptHostingMove(Parse(receipts_json), Parse(membership_json).items()));
+}
 crescent_status crescent_core_pending_membership(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PendingMembership()); }
 crescent_status crescent_core_confirm_kit_saved(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->ConfirmKitSaved()); }
 crescent_status crescent_core_cancel_membership(crescent_core* core, crescent_buffer* out) { CORE_CALL(core, out, core->impl->CancelMembership()); }
@@ -172,6 +175,7 @@ crescent_status crescent_pairing_make_request(crescent_core* core, const char* q
   CORE_CALL(core, out, core->impl->PairingMakeRequest(Str(qr_text), Str(device_name), Str(platform)));
 }
 crescent_status crescent_pairing_accept(crescent_core* core, const char* response_json, crescent_buffer* out) { CORE_CALL(core, out, core->impl->PairingAccept(Parse(response_json))); }
+crescent_status crescent_core_accept_hosted_membership(crescent_core* core, const char* enrollment_json, crescent_buffer* out) { CORE_CALL(core, out, core->impl->AcceptHostedMembership(Parse(enrollment_json))); }
 crescent_status crescent_core_restore_with_kit(crescent_core* core, const char* kit, const char* backup_json, crescent_buffer* out) {
   CORE_CALL(core, out, core->impl->RestoreWithKit(Str(kit), Parse(backup_json)));
 }

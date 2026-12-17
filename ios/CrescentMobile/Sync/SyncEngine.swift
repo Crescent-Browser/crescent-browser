@@ -10,7 +10,8 @@ import UIKit
 /// (quiet: it waits out a back-off, though never more than `SyncEngine.pollBackoffLimit`, and never asks a sync under way for one more pass).
 enum FlushReason: Sendable { case foreground, networkChanged, backgroundRefresh, manual, poll, userAsked }
 
-/// The phone's sync (#65, #67, #68): pairing with the desktop, and keeping the shared tree and the outbox in step with its Hub.
+/// The phone's sync: pairing with the desktop or joining the account's vault on Crescent Cloud, and keeping the shared tree and the
+/// outbox in step with that Hub.
 ///
 /// Everything slow or blocking (the Secure Enclave key, the Keychain, the database, the network) happens off the main actor in
 /// `SyncCore` and `HubClient`; this class holds only what the screens show. It starts nothing by itself: no key is made and no
@@ -34,12 +35,21 @@ final class SyncEngine {
         var keyService: String
         var sealService: String
         var allowSecureEnclave: Bool
+        /// Sets what is kept in the app's settings apart, as the folder and the Keychain services set apart the rest.
+        var defaultsSuffix = ""
+        /// How a vault on Crescent Cloud is reached (stand-ins in tests).
+        var makeHosted: @Sendable (HostedHub) -> (any HubHTTP)? = { URLSessionHubHTTP(base: $0.origin) }
+        var makeSocket: @Sendable (URLRequest) -> any HubSocket = { URLSessionHubSocket(request: $0) }
 
-        static var standard: Configuration {
+        static var standard: Configuration { standard(for: nil) }
+
+        /// The development service has a database, a device key and a seal of its own: nothing made for one service is opened for the other.
+        static func standard(for realm: HostedRealm?) -> Configuration {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            return Configuration(directory: support.appendingPathComponent("Sync", isDirectory: true),
-                                 keyService: "com.crescentbrowser.ios.device-key", sealService: "com.crescentbrowser.ios.core-seal",
-                                 allowSecureEnclave: SecureEnclave.isAvailable)
+            let suffix = realm == .development ? ".development" : ""
+            return Configuration(directory: support.appendingPathComponent(realm == .development ? "Sync-development" : "Sync", isDirectory: true),
+                                 keyService: "com.crescentbrowser.ios.device-key" + suffix, sealService: "com.crescentbrowser.ios.core-seal" + suffix,
+                                 allowSecureEnclave: SecureEnclave.isAvailable, defaultsSuffix: suffix)
         }
     }
 
@@ -69,37 +79,89 @@ final class SyncEngine {
     /// The account whose Hub this phone is on (its email, lower case), kept across launches. Set when the phone is paired while signed in, or signs in while paired.
     /// Signing out keeps it (and the pairing); a phone with none was paired without an account (an older version's code) and may still disconnect.
     private(set) var hubAccount: String? {
-        didSet { if let hubAccount { defaults.set(hubAccount, forKey: Self.hubAccountKey) } else { defaults.removeObject(forKey: Self.hubAccountKey) } }
+        didSet { if let hubAccount { defaults.set(hubAccount, forKey: key(Self.hubAccountKey)) } else { defaults.removeObject(forKey: key(Self.hubAccountKey)) } }
     }
     private let defaults: UserDefaults
     private static let hubAccountKey = "syncHubAccount"
+    private func key(_ name: String) -> String { name + configuration.defaultsSuffix }
+    private func save<Value: Encodable>(_ value: Value?, as name: String) {
+        if let value, let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key(name)) } else { defaults.removeObject(forKey: key(name)) }
+    }
+    private static func saved<Value: Decodable>(_ type: Value.Type, _ name: String, in defaults: UserDefaults) -> Value? {
+        defaults.data(forKey: name).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    // MARK: A library on Crescent Cloud
+
+    /// The Crescent Cloud of the accounts service in use (set by the app; `nil` where there is none).
+    @ObservationIgnored var hostedRealm: HostedRealm?
+    /// Who is signed in, as a vault on Crescent Cloud records it (set by the app; `nil` signed out, or before the service has said the account's id).
+    @ObservationIgnored var signedInOwner: () -> HostedOwner? = { nil }
+    /// Whether the app is on screen: the change socket is open only then.
+    @ObservationIgnored var isForeground: () -> Bool = { UIApplication.shared.applicationState == .active }
+
+    /// This phone's vault is on Crescent Cloud (the core says so).
+    private(set) var isHosted = false
+    /// Whose it is. Kept across launches, and written before the vault is, so that there is never a vault without its account.
+    private(set) var hostedOwner: HostedOwner? { didSet { save(hostedOwner, as: "syncHostedOwner") } }
+    /// Who said the library is not where this phone syncs any more (`libraryMoved`).
+    enum MovedBy: String, Codable { case service, account }
+    private(set) var moved: MovedBy? { didSet { save(moved, as: "syncHostedMoved") } }
+    /// Why the last pass with Crescent Cloud could not send or read.
+    enum CloudProblem: Equatable { case offline, planEnded, storageFull, deviceLimit, moving, mismatch }
+    private(set) var cloudProblem: CloudProblem?
+
+    /// A pairing with a computer that waits for the account that is signed in: the account's library is on Crescent Cloud, or it has not said yet where
+    /// it is. The pairing and what it has not sent stay as they are.
+    struct Hold: Codable, Equatable { var account: String; var onCloud: Bool }
+    private(set) var hold: Hold? { didSet { save(hold, as: "syncHubHold") } }
 
     static func normalized(_ email: String) -> String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     /// The account this phone is signed in to, as `hubAccount` writes it.
     private var signedInAccount: String? { accountEmail().map(Self.normalized) }
 
-    /// The phone is on its account's Hub and signed out: it keeps its pairing and its tabs, and does not sync until it signs in again.
-    var isSuspended: Bool { state == .paired && hubAccount != nil && signedInAccount == nil }
+    /// Nothing is sent or read: the phone is on its account's Hub and signed out (a vault on Crescent Cloud: signed in to anyone else), or its pairing is
+    /// held for the account signed in. It keeps what it has.
+    var isSuspended: Bool {
+        guard state == .paired else { return false }
+        if isHosted { return hostedOwner == nil || signedInOwner() != hostedOwner }
+        if isHeld { return true }
+        return hubAccount != nil && signedInAccount == nil
+    }
+
+    var isHeld: Bool { !isHosted && hold != nil && hold?.account == signedInAccount }
+
+    /// The library on this phone is on Crescent Cloud and another account is signed in: the two are never mixed.
+    var isForAnotherAccount: Bool { isHosted && signedInOwner() != nil && signedInOwner() != hostedOwner }
+
+    /// Whether files may be asked of the Hub, and what it answers used.
+    var mayReachHub: Bool { state == .paired && !isSuspended && moved == nil }
 
     /// Only a phone paired without an account (an older version's code) and not signed in may disconnect: every other phone leaves its Hub by signing out.
     var mayDisconnect: Bool {
-        guard hubAccount == nil, signedInAccount == nil else { return false }
+        guard !isHosted, hubAccount == nil, signedInAccount == nil else { return false }
         return state == .paired || state == .revoked || state == .needsUpdate
     }
 
     /// The Hub this phone was removed from is shown as removed by the computer (signed out, notice) rather than as an offer to reconnect.
-    var removedByComputer: Bool { state == .revoked && hubAccount != nil }
+    var removedByComputer: Bool { state == .revoked && (isHosted || hubAccount != nil) }
 
     enum SignInOutcome: Equatable {
         /// Keep the pairing: it is this account's Hub (or the phone has none yet).
         case sameHub
         /// The pairing is another account's, or the computer removed this phone: forget it and join this account's Hub as a new phone.
         case startOver
+        /// The phone holds the library another account has on Crescent Cloud: it keeps it, sends none of it, and does not join this account's.
+        case otherLibrary
     }
 
     /// The phone signed in as `email`: whether it carries on with its pairing or starts over.
     func signedIn(as email: String) -> SignInOutcome {
         let account = Self.normalized(email)
+        if isHosted {
+            guard let owner = signedInOwner(), owner == hostedOwner else { return .otherLibrary }
+            return state == .revoked ? .startOver : .sameHub
+        }
         switch state {
         case .revoked: return .startOver
         case .paired, .needsUpdate:
@@ -112,12 +174,67 @@ final class SyncEngine {
 
     /// A phone that is paired while signed in is on that account's Hub.
     private func adoptSignedInAccount() {
-        guard hubAccount == nil, state == .paired || state == .needsUpdate, let account = signedInAccount else { return }
+        guard !isHosted, hold == nil, hubAccount == nil, state == .paired || state == .needsUpdate, let account = signedInAccount else { return }
         hubAccount = account
+    }
+
+    /// A sign-in by an account that a computer's pairing is not already known to belong to. Until the account says where its library is, nothing is sent
+    /// or read, and the pairing is neither taken as the account's nor forgotten. Called in the same turn as the sign-in. `false` when there is nothing
+    /// to hold.
+    @discardableResult
+    func holdUntilLibraryIsKnown(for email: String) -> Bool {
+        let account = Self.normalized(email)
+        let paired = state == .paired || state == .needsUpdate
+        guard !isHosted, hubAccount != account, paired || (state == .revoked && hubAccount != nil) else { return false }
+        if hold?.account != account { hold = Hold(account: account, onCloud: false) }
+        return true
+    }
+
+    /// The signed-in account's library is on Crescent Cloud and this phone is paired with a computer: the pairing waits, untouched.
+    func holdPairing() {
+        guard !isHosted, state == .paired || state == .needsUpdate || state == .revoked, let account = signedInAccount else { return }
+        hold = Hold(account: account, onCloud: true)
+    }
+
+    func releaseHold() { hold = nil }
+
+    /// The one place this phone learns that its library on Crescent Cloud is not where it was: the service said so with its signature (`HUB_MOVED`,
+    /// `NOT_FOUND`, `VAULT_RETIRED`), or the account names no vault or another one. Syncing stops and everything stays, unsent changes included.
+    /// Following a library to where it went is not built yet; it starts here.
+    func libraryMoved(saidBy source: MovedBy) {
+        guard isHosted else { return }
+        if moved != .service { moved = source }
+        cloudProblem = nil
+        lastError = nil
+        stopWatchingForChanges()
+    }
+
+    /// What the account says about where its library is, for the account whose library this phone holds.
+    func accountPlaced(_ place: CloudJoin.Place, for owner: HostedOwner) async {
+        guard isHosted, owner == hostedOwner, let session else { return }
+        switch place {
+        case .elsewhere: libraryMoved(saidBy: .account)
+        case .cloud(let hub):
+            guard let pinned = await session.client.hosted else { return }
+            if hub != pinned { libraryMoved(saidBy: .account) }
+            else if moved == .account { moved = nil }          // (what the service itself signed is not taken back by this)
+        case .unknown: break
+        }
+    }
+
+    /// The account signed in changed, or signed out: what was open for the last one closes, and nothing it still has on the way is used.
+    func accountChanged() async {
+        stopWatchingForChanges()
+        cloudProblem = nil
+        if isSuspended { await session?.client.interrupt() }
     }
 
     private func enteredRevoked(from before: State) {
         guard before != .revoked, signedInAccount != nil else { return }
+        if isHosted {
+            if signedInOwner() == hostedOwner { onRemovedWhileSignedIn?() }
+            return
+        }
         hubAccount = hubAccount ?? signedInAccount
         onRemovedWhileSignedIn?()
     }
@@ -130,6 +247,17 @@ final class SyncEngine {
         hubAccount = account
         if forced == .revoked { enteredRevoked(from: before) }
     }
+
+    /// As above for a library on Crescent Cloud, and for a pairing that is held (screens only).
+    func forceForUITest(cloud owner: HostedOwner?, state forced: State, moved: MovedBy? = nil, problem: CloudProblem? = nil) {
+        isHosted = owner != nil
+        hostedOwner = owner
+        state = forced
+        self.moved = moved
+        cloudProblem = problem
+    }
+
+    func forceForUITest(hold forced: Hold) { hold = forced }
     #endif
 
     private struct Session {
@@ -137,6 +265,7 @@ final class SyncEngine {
         let client: HubClient
         let deviceID: String
         let keyStorage: DeviceKey.Storage
+        let publicKey: Data
     }
 
     private let configuration: Configuration
@@ -165,6 +294,14 @@ final class SyncEngine {
     private var lastDiscovery = Date.distantPast
     /// Bumped by `disconnect()`: work that started before it must not touch the state after it.
     private var generation = 0
+    /// The change socket of a vault on Crescent Cloud, while the app is on screen.
+    private var changes: Task<Void, Never>?
+    /// The change socket is open and the pinned key signed its upgrade: the service says when the library changed. `isWatchingForChanges` is not this,
+    /// as it holds too while a lost connection waits to be opened again.
+    @ObservationIgnored private(set) var isHearingChanges = false
+    /// When a pass last ended with nothing left to do; `nil` after one that did not.
+    @ObservationIgnored private var workedAt: Date?
+    private var joining = false
     private let now: () -> Date
     /// Called after a run that reached the paired Hub (what it pulled may have changed the synced tree).
     var onSynced: (() -> Void)?
@@ -177,7 +314,11 @@ final class SyncEngine {
         self.configuration = configuration
         self.now = now
         self.defaults = defaults
-        self.hubAccount = defaults.string(forKey: Self.hubAccountKey)
+        let suffix = configuration.defaultsSuffix
+        self.hubAccount = defaults.string(forKey: Self.hubAccountKey + suffix)
+        self.hostedOwner = Self.saved(HostedOwner.self, "syncHostedOwner" + suffix, in: defaults)
+        self.moved = Self.saved(MovedBy.self, "syncHostedMoved" + suffix, in: defaults)
+        self.hold = Self.saved(Hold.self, "syncHubHold" + suffix, in: defaults)
     }
 
     private var databaseURL: URL { configuration.directory.appendingPathComponent("core.sqlite") }
@@ -209,6 +350,7 @@ final class SyncEngine {
         if let session { return session }
         if let opening { return await opening.value }
         let configuration = self.configuration
+        let realm = hostedRealm
         let startedIn = generation
         let task = Task { () -> Session? in
             do {
@@ -223,9 +365,10 @@ final class SyncEngine {
                 let core = try await SyncCore.open(crypto: crypto, store: store)
                 let set = try await core.setDeviceKey(handle: handle, publicKey: key.publicKeyX963)
                 guard set.isOK, let device = set["device"]?.string else { throw CoreError.badAnswer }
-                let client = HubClient(core: core, crypto: crypto, keyHandle: handle, deviceID: device)
+                let client = HubClient(core: core, crypto: crypto, keyHandle: handle, deviceID: device, realm: realm,
+                                       makeHosted: configuration.makeHosted, makeSocket: configuration.makeSocket)
                 try await client.restore()
-                return Session(core: core, client: client, deviceID: device, keyStorage: key.storage)
+                return Session(core: core, client: client, deviceID: device, keyStorage: key.storage, publicKey: key.publicKeyX963)
             } catch {
                 self.lastError = "Sync could not start: \(error)"
                 return nil
@@ -261,6 +404,7 @@ final class SyncEngine {
         guard let session, let status = try? await session.core.status() else { return }
         queued = Int(status["outbox"]?.int ?? 0)
         vaultID = status["vault"]?.string
+        isHosted = status["hostedHub"]?.bool == true
         let role = status["role"]?.string
         if case .pairing = state, role != "member", role != "revoked" { return }
         let before = state
@@ -271,7 +415,10 @@ final class SyncEngine {
             adoptSignedInAccount()
         default:
             if await session.client.pairingInProgress { if case .pairing = state {} else { state = .pairing(checkNumber: "") } }
-            else { state = .unpaired; hubAccount = nil }          // (no Hub: nothing is the account's)
+            else {          // (no Hub: nothing is the account's)
+                state = .unpaired; hubAccount = nil; hold = nil; moved = nil; cloudProblem = nil
+                if !joining { hostedOwner = nil }
+            }
         }
     }
 
@@ -394,6 +541,89 @@ final class SyncEngine {
         }
     }
 
+    // MARK: Joining a vault on Crescent Cloud
+
+    /// This phone's id and public key, for asking to join: made now if the phone has none.
+    func hostedIdentity() async -> (device: String, publicKey: String)? {
+        guard !cleanupFailed, let session = await openSession() else { return nil }
+        return (session.deviceID, session.publicKey.base64EncodedString())
+    }
+
+    /// Installs an approval, for the account that asked for it and is still signed in (`HubClient.joinHosted` checks the rest), and fetches the library.
+    func joinHosted(_ hub: HostedHub, record: JSON, membership: [JSON], expiresAt: Int64, owner: HostedOwner) async -> HostedJoin {
+        guard state == .unpaired, !cleanupFailed, !joining, signedInOwner() == owner, hub.realm == owner.realm,
+              let session = await openSession(), state == .unpaired else { return .unreachable }
+        let startedIn = generation
+        joining = true
+        hostedOwner = owner
+        var outcome = HostedJoin.unreachable
+        do {
+            outcome = try await session.client.joinHosted(hub, record: record, membership: membership, expiresAt: expiresAt) { [weak self] in
+                await self?.stillAsking(owner, since: startedIn) ?? false
+            }
+        }
+        catch { lastError = "Sync could not start: \(error)" }
+        joining = false
+        guard generation == startedIn else { return .unreachable }
+        await refresh()
+        if !isHosted { hostedOwner = nil }
+        if outcome == .joined { moved = nil; cloudProblem = nil; lastError = nil; await sync(reason: .manual) }
+        return outcome
+    }
+
+    /// The account that asked to join is still the one signed in, and the phone was not disconnected meanwhile.
+    private func stillAsking(_ owner: HostedOwner, since startedIn: Int) -> Bool { generation == startedIn && signedInOwner() == owner }
+
+    // MARK: The change socket
+
+    private var mayWatch: Bool { isHosted && mayReachHub && isForeground() }
+
+    /// While the app is on screen, listens for the service saying the library changed, and syncs when it does. One connection; a lost one is opened
+    /// again after a back-off.
+    func watchForChanges() {
+        guard changes == nil, mayWatch, let session else { return }
+        let startedIn = generation
+        changes = Task { [weak self] in
+            var lost = 0
+            while !Task.isCancelled, let self, self.generation == startedIn, self.mayWatch {
+                if let hints = await session.client.watch() {
+                    // (the first hint is the signed upgrade itself; the stream ends with the connection)
+                    for await _ in hints {
+                        lost = 0
+                        guard !Task.isCancelled, self.mayWatch else { break }
+                        self.isHearingChanges = true
+                        let pass = Task { await self.sync(reason: .manual) }          // (closing the socket does not cut a sync off)
+                        _ = await pass.value
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                self.isHearingChanges = false
+                lost += 1
+                try? await Task.sleep(for: .seconds(min(Self.pollBackoffLimit, Self.backoff(afterFailures: lost))))
+            }
+            if !Task.isCancelled { self?.changes = nil }
+        }
+    }
+
+    var isWatchingForChanges: Bool { changes != nil }
+
+    /// The app left the screen, or there is nothing to listen to any more.
+    func stopWatchingForChanges() {
+        changes?.cancel()
+        changes = nil
+        isHearingChanges = false
+    }
+
+    /// How long the change socket stands in for the app's own poll before Crescent Cloud is asked anyway.
+    static let livePollInterval: TimeInterval = 300
+
+    /// Asking now would only wake the vault: the socket says when there is something new, there is nothing to send, and the last pass worked, not long
+    /// ago. (A computer's Hub has no change socket, and is polled.)
+    private var pollHasNothingToAsk: Bool {
+        guard isHearingChanges, queued == 0, let workedAt else { return false }
+        return now().timeIntervalSince(workedAt) < Self.livePollInterval
+    }
+
     // MARK: Syncing (#68)
 
     /// Pulls what the desktop changed, then sends what this phone queued. Safe to call often: calls overlap into one, and a call made
@@ -404,7 +634,9 @@ final class SyncEngine {
         if session == nil { await start() }          // a cold launch: the database may still be opening
         guard state == .paired, let session else { return nil }
         guard !isSuspended else { return nil }          // signed out of the account whose Hub this is: the pairing waits, nothing is sent or read
+        guard moved == nil else { return nil }          // (the library is not there any more: nothing is sent to where it was)
         adoptSignedInAccount()
+        if reason == .poll, pollHasNothingToAsk { return nil }
         let impatient = reason == .foreground || reason == .networkChanged || reason == .userAsked
         if let active {
             // A poll asks what the pass under way is already asking: one more pass for it would make a sync that cannot reach the Hub run for ever.
@@ -432,12 +664,13 @@ final class SyncEngine {
             rerunRequested = false
             lastPass = nil
             last = await syncOnce(session, discovery: discovery)
+            workedAt = if let last, last.finishedCleanly, last.complete { now() } else { nil }
             await returnToVerified(session, reached: last?.verified == true || lastPass?.reached == true, startedIn: startedIn)
             endPass()          // (after the client is back where it will be asked: a tab told "connected" asks the address the pass left it on)
             await refresh()
             // What was pulled (or the first bootstrap) may have changed the synced tree: the tab model follows it.
             if last?.ok == true, generation == startedIn { onSynced?() }
-            if generation == startedIn { watchForHub(discovery && lastPass?.reached == false, session) }
+            if generation == startedIn { watchForHub(!isHosted && discovery && lastPass?.reached == false, session) }
             // The work was cut off by its budget, not by a failure: carry on at once, a few times.
             if let last, last.ok, last.more, !last.complete, continuations < 8, !Task.isCancelled { continuations += 1; rerunRequested = true }
         } while rerunRequested && !Task.isCancelled && generation == startedIn
@@ -445,6 +678,7 @@ final class SyncEngine {
         isSyncing = false
         active = nil
         endPass()          // (a tab that came between the last pass and here waits for no pass: it has that one's outcome)
+        if generation == startedIn { watchForChanges() }
         return last
     }
 
@@ -487,7 +721,25 @@ final class SyncEngine {
         if await session.client.endpoint != target { await session.client.setEndpoint(target) }
     }
 
+    /// A pass with Crescent Cloud: one address, no computer to find.
+    private func syncHosted(_ session: Session) async -> SyncReport? {
+        let startedIn = generation
+        let report: SyncReport
+        do { report = try await session.client.sync() } catch {
+            lastPass = (true, nil)
+            fail("Sync failed: \(error)")
+            var failed = SyncReport(); failed.ok = false; failed.error = "UNAVAILABLE"; failed.message = lastError
+            return failed
+        }
+        guard generation == startedIn, report.error != "CANCELLED", !isSuspended else { return nil }          // (for an account that is not signed in any more)
+        lastPass = (report.verified || report.error != "UNAVAILABLE", nil)
+        if report.verified { connectedOver = .cloud; lastReached = now() }
+        apply(report)
+        return report
+    }
+
     private func syncOnce(_ session: Session, discovery: Bool) async -> SyncReport? {
+        if isHosted { return await syncHosted(session) }
         let startedIn = generation
         let client = session.client
         let started = now()
@@ -546,30 +798,66 @@ final class SyncEngine {
         lastPass = (true, nil)
         if synced.verified { await client.rememberEndpoint(); connectedOver = RouteKind.of(host: endpoint.host); lastReached = now() }
         NetDiag.note("pass: synced over \(endpoint.diagText): ok=\(synced.ok) verified=\(synced.verified) error=\(synced.error ?? "-")")
-        let report = synced
+        if synced.error != "CANCELLED" { apply(synced) }
+        return synced
+    }
+
+    static func cloudProblem(_ report: SyncReport) -> CloudProblem? {
+        switch report.stopped?["error"]?.string ?? report.error {
+        case "ENTITLEMENT_INACTIVE": .planEnded
+        case "STORAGE_FULL": .storageFull
+        case "DEVICE_LIMIT": .deviceLimit
+        case "MOVE_IN_PROGRESS": .moving          // (paused for a move home: it takes no writes until the move ends)
+        case "HUB_MISMATCH": .mismatch
+        case "UNAVAILABLE": report.verified ? nil : .offline
+        default: nil
+        }
+    }
+
+    /// What one pass's report changes.
+    private func apply(_ report: SyncReport) {
+        if isHosted {
+            if report.gone != nil { libraryMoved(saidBy: .service); return }
+            cloudProblem = Self.cloudProblem(report)
+        }
         if report.revoked {
             let before = state
             state = .revoked
-            lastError = "Your computer removed this phone."
+            lastError = isHosted ? "A computer removed this iPhone." : "Your computer removed this phone."
+            stopWatchingForChanges()
             enteredRevoked(from: before)
         } else if let blocked = report.blocked {
             if blocked["code"]?.string == "UPDATE_REQUIRED" {
                 state = .needsUpdate
-                lastError = "Your desktop uses a newer version of sync. Update Crescent to keep syncing."
+                lastError = isHosted ? "Your library uses a newer version of sync. Update Crescent to keep syncing."
+                    : "Your desktop uses a newer version of sync. Update Crescent to keep syncing."
             } else {
                 lastError = "Sync stopped at an entry this phone could not verify (\(blocked["code"]?.string ?? "unknown"))."
             }
+        } else if isHosted, cloudProblem != nil {
+            fail(nil)          // (the status says which; what was not sent is tried again after the back-off)
         } else if let stopped = report.stopped {
-            lastError = Self.friendly(stopped["error"]?.string ?? "UNAVAILABLE", "Your desktop refused this phone's changes.")
+            let code = stopped["error"]?.string ?? "UNAVAILABLE"
+            lastError = isHosted ? Self.friendlyCloud(code) : Self.friendly(code, "Your desktop refused this phone's changes.")
         } else if report.ok, report.retry {
-            fail("Your desktop is busy. Sync will try again shortly.")
+            fail(isHosted ? "Crescent Cloud is busy. Sync will try again shortly." : "Your desktop is busy. Sync will try again shortly.")
         } else if report.ok {
             failures = 0; retryNotBefore = .distantPast; pollNotBefore = .distantPast
             if report.complete { lastSynced = now(); lastError = nil }
         } else {
-            fail(Self.friendly(report.error ?? "UNAVAILABLE", report.message ?? ""))
+            let code = report.error ?? "UNAVAILABLE"
+            fail(isHosted ? Self.friendlyCloud(code) : Self.friendly(code, report.message ?? ""))
         }
-        return report
+    }
+
+    static func friendlyCloud(_ code: String) -> String {
+        switch code {
+        case "UNAVAILABLE", "RATE_LIMITED": "Couldn’t reach Crescent Cloud. Sync will try again shortly."
+        case "UNAUTHORIZED": "Crescent Cloud didn’t accept this iPhone’s request. Check that the date and time are set automatically."
+        case "DEVICE_SEQ_GAP", "COMMAND_REUSED": "Crescent Cloud and this iPhone disagree about what was sent. Remove this iPhone in Crescent Browser on your computer, then sign in here again."
+        case "VERSION_UNSUPPORTED": "Update Crescent on this iPhone to keep syncing."
+        default: "Sync did not work (\(code))."
+        }
     }
 
     /// Back-off after repeated failure: 2, 4, 8 … seconds, at most five minutes.
@@ -578,7 +866,7 @@ final class SyncEngine {
     /// the app expects it to notice the computer coming back without leaving it and coming back (five minutes of back-off did that).
     static let pollBackoffLimit: TimeInterval = 30
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String?) {
         failures += 1
         retryNotBefore = now().addingTimeInterval(Self.backoff(afterFailures: failures))
         pollNotBefore = now().addingTimeInterval(min(Self.pollBackoffLimit, Self.backoff(afterFailures: failures)))
@@ -591,12 +879,12 @@ final class SyncEngine {
     /// Bonjour), and when none did, says why instead of handing over a connection to an address that is not there. `.unavailable` when this phone has no
     /// computer to ask.
     func fileRoute(refresh: Bool) async -> HubRoute {
-        guard state == .paired, !isSuspended else { return .unavailable }
+        guard mayReachHub else { return .unavailable }
         if session == nil { await start() }
         var pass: (reached: Bool, failure: HTTPFailure?)?
         var looked = false
         if refresh, state == .paired, let session { pass = await passForFiles(session); looked = true }
-        guard state == .paired, let session, let vault = vaultID else { return .unavailable }
+        guard mayReachHub, let session, let vault = vaultID else { return .unavailable }
         if let pass, !pass.reached { return .unreachable(pass.failure) }
         if looked, pass == nil { return .unreachable(.cancelled) }          // the pass was cut short (cancelled, or the phone was disconnected): look again
         return .connected(HubFileConnection(client: session.client, vault: vault, engine: self))
@@ -677,6 +965,7 @@ final class SyncEngine {
     func disconnect() async -> Bool {
         generation += 1                    // work already running must not touch the state any more
         pairing?.cancel(); pairing = nil
+        stopWatchingForChanges()
         let running = active
         running?.cancel()
         if let running { _ = await running.value }
@@ -702,6 +991,7 @@ final class SyncEngine {
         endPass()
         state = .unpaired
         hubAccount = nil
+        isHosted = false; hostedOwner = nil; moved = nil; cloudProblem = nil; hold = nil; joining = false
         queued = 0; lastSynced = nil; lastError = nil; pairingError = nil; vaultID = nil; bridgeProblem = nil; connectedOver = nil
         if status != errSecSuccess && status != errSecItemNotFound { leftBehind.append("the key that seals the sync database") }
         cleanupFailed = !leftBehind.isEmpty
@@ -722,8 +1012,13 @@ final class HubFileConnection: SnapshotHubConnection {
 
     init(client: HubClient, vault: String, engine: SyncEngine) { self.client = client; self.vault = vault; self.engine = engine }
 
+    /// An answer for a phone that has since signed out, changed account or learned that its library moved is not used.
+    private var mayUse: Bool { engine?.mayReachHub ?? false }
+
     func fetch(hash: String, progress: @escaping @Sendable (Int64, Int64?) -> Void) async -> FileFetch {
+        guard mayUse else { return .failed(.unreachable(.cancelled)) }
         let result = await client.getFile(hash: hash, progress: progress)
+        guard mayUse else { return .failed(.unreachable(.cancelled)) }
         // a signed answer, even "not found", says the computer is there
         if case .failed(let failure) = result, case .unreachable = failure { return result }
         if case .failed(.rejected) = result { return result }
@@ -731,8 +1026,17 @@ final class HubFileConnection: SnapshotHubConnection {
         return result
     }
 
-    func listFiles() async -> Result<[FileEntry], FileFailureError> { await client.listFiles() }
-    func putFile(hash: String, sealed: Data) async -> FilePut { await client.putFile(hash: hash, sealed: sealed) }
+    func listFiles() async -> Result<[FileEntry], FileFailureError> {
+        guard mayUse else { return .failure(FileFailureError(.unreachable(.cancelled))) }
+        let result = await client.listFiles()
+        return mayUse ? result : .failure(FileFailureError(.unreachable(.cancelled)))
+    }
+
+    func putFile(hash: String, sealed: Data) async -> FilePut {
+        guard mayUse else { return .failed(.unreachable(.cancelled)) }
+        let result = await client.putFile(hash: hash, sealed: sealed)
+        return mayUse ? result : .failed(.unreachable(.cancelled))
+    }
 }
 
 /// What a Snapshot tab learns from the phone as it is: the sync engine, the network monitor and the Local Network switch.
@@ -744,13 +1048,17 @@ final class LiveSnapshotWorld: SnapshotWorld {
     init(sync: SyncEngine, network: NetworkMonitor) { self.sync = sync; self.monitor = network }
 
     /// (a phone signed out of its account's Hub does not reach it: snapshots on it say "not connected", as for a phone with no computer)
-    var syncState: SyncEngine.State { sync.isSuspended ? .unpaired : sync.state }
+    var syncState: SyncEngine.State { sync.isSuspended || sync.moved != nil ? .unpaired : sync.state }
+    var onCrescentCloud: Bool { sync.isHosted }
     var lastReached: Date? { sync.lastReached }
     var network: NetworkKind { monitor.kind }
     var networkEpoch: Int { monitor.epoch }
     func hashesNamedByTree() async -> Set<String>? { await sync.snapshotHashesNamedByTree() }
     var vaultID: String? { sync.vaultID }
-    func localNetworkAccess() async -> LocalNetworkAccess { await LocalNetworkAccess.check(near: await sync.localNetworkAddresses()) }
+    /// (Crescent Cloud is on the internet: the Local Network switch has nothing to do with it)
+    func localNetworkAccess() async -> LocalNetworkAccess {
+        sync.isHosted ? .granted : await LocalNetworkAccess.check(near: await sync.localNetworkAddresses())
+    }
     func connect(refresh: Bool) async -> SnapshotHubConnection? { await sync.fileConnection(refresh: refresh) }
     func reach(refresh: Bool) async -> HubRoute { await sync.fileRoute(refresh: refresh) }
 }

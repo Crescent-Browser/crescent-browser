@@ -9,6 +9,7 @@
 
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/icon_sync.h"
@@ -670,9 +671,204 @@ Json DesktopReplica::HostedApprove(const Json& request) {
   return result;
 }
 
+Json DesktopReplica::HostedHeld() const {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  Json membership = Json::MakeArray();
+  for (const Json& entry : core_->chain_records()) membership.Push(entry);
+  Json result = Ok();
+  result.Set("membership", std::move(membership));
+  result.Set("head", core_->cursor());
+  return result;
+}
+
+Json DesktopReplica::HostedHomeIntent(const Json& arguments) {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  const Json* previous = arguments.Get("previous");
+  const Json* files = arguments.Get("files");
+  if (!previous || !previous->is_object() || !files || !files->is_array()) return Fail("BAD_REQUEST");
+  // Where the receipt chain stands: the receipt the vault last moved by, or none, for a vault that was made at the service and never moved (index 0, the zero hash).
+  const int64_t index = Int(*previous, "index");
+  const std::string hash = Str(*previous, "hash");
+  if (index < 0 || hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos || (index == 0) != (hash == kZeroHash))
+    return Fail("BAD_REQUEST");
+  // The move home stages from this replica, so it must hold everything the checkpoint covers.
+  const Json observed = client_->Sync(false);
+  if (!True(observed, "ok") || !True(observed, "complete")) return Fail(SyncRefusal(observed));
+  const Json status = core_->Status();
+  if (Str(status, "role") != "member" || True(status, "memberInFlight") || True(status, "kitUnconfirmed")) return Fail("NOT_READY");
+  const Json made = core_->Snapshot();
+  if (!True(made, "ok")) return Fail(Str(made, "error"));
+  Json checkpoint = *made.Get("snapshot");
+  const Json answer = client_->Call("PUT", "/v2/snapshot", &checkpoint);
+  if (Int(answer, "status") != 200) return Fail(RefusalCode(answer));
+  // The service keeps the first checkpoint it took of a head: one of an earlier try whose answer was lost, or another device's. The pause holds the consent to that one.
+  const Json* taken = answer.Get("body");
+  if (taken && taken->Get("stored") && !True(*taken, "stored")) {
+    const Json kept = client_->Call("GET", "/v2/snapshot", nullptr);
+    if (Int(kept, "status") != 200 || !kept.Get("body")) return Fail(RefusalCode(kept));
+    if (Int(*kept.Get("body"), "upTo") != Int(checkpoint, "upTo")) return Fail("NOT_READY");
+    checkpoint = *kept.Get("body");
+  }
+  HostingIntentFields fields;
+  fields.source = DecodeBase64(Str(state_, "hubKey"), 65, 65);
+  fields.destination = core_->public_key();
+  fields.member = core_->device_id();
+  fields.move_id = Str(arguments, "moveId");
+  fields.member_key = core_->key_;
+  fields.previous = {index, hash};
+  Json result = HostedHeld();
+  fields.membership = *result.Get("membership");
+  fields.checkpoint = std::move(checkpoint);
+  fields.files = *files;
+  result.Set("intent", AuthorizeHostingTransfer(*crypto_, fields));
+  result.Set("checkpoint", std::move(fields.checkpoint));
+  result.Erase("head");
+  return result;
+}
+
+// Every transfer needs an active Recovery Kit (hosting_transfer.h). The vault of a plan that ended may have none, and only the member booked to take it home may add
+// one then, after it stored the checkpoint of the head.
+Json DesktopReplica::HostedRepairKit() {
+  if (!core_ || !client_ || core_->vault().empty()) return Fail("NOT_READY");
+  auto has_kit = [this] {
+    const Json members = ActiveMembers(core_->chain_records());
+    for (const Json& member : members.items())
+      if (Str(member, "role") == "recovery") return true;
+    return false;
+  };
+  Json result = SyncPull();
+  if (!True(result, "ok") || !True(result, "complete")) return Fail(SyncRefusal(result));
+  Json pending = core_->PendingMembership();
+  const Json* kit = pending.Get("kit");
+  const bool shown = kit && !kit->is_null();
+  if (!shown && has_kit()) {
+    result = Ok();
+    result.Set("needed", false);
+    return result;
+  }
+  if (!shown) {
+    if (True(core_->Status(), "memberInFlight")) return Fail("NOT_READY");
+    const Json made = core_->Snapshot();
+    if (!True(made, "ok")) return Fail(Str(made, "error"));
+    const Json stored = client_->Call("PUT", "/v2/snapshot", made.Get("snapshot"));
+    if (Int(stored, "status") != 200) return Fail(RefusalCode(stored));
+    const Json created = core_->CreateRecoveryKit();
+    if (!True(created, "ok")) return created;
+    pending = core_->PendingMembership();
+    kit = pending.Get("kit");
+    if (!kit || kit->is_null()) return Fail("NOT_READY");
+  }
+  const Json code = *kit;
+  const Json* record = pending.Get("record");
+  if (record && !record->is_null()) {
+    const Json answer = client_->Call("POST", "/v2/members", record);
+    if (Int(answer, "status") != 200) return MembershipRefused(answer);
+    result = SyncPull();
+    if (!True(result, "ok") || !True(result, "complete") || !core_->PendingMembership().Get("record")->is_null())
+      return Fail(SyncRefusal(result));
+  }
+  result = Ok();
+  result.Set("needed", true);
+  result.Set("kit", code);
+  return result;
+}
+
+Json DesktopReplica::FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port) {
+  if (!opened_ || !core_ || core_->vault().empty() || !True(state_, "enrolled") || !membership.is_array()) return Fail("NOT_READY");
+  try {
+    // (The relationship's pin, not the core's: the founder of a vault made at the service holds none in the core.)
+    const Json answer = core_->FollowHosting(DecodeBase64(Str(state_, "hubKey"), 65, 65), receipts, membership.items(), [&](const Json& moved) {
+      Json state = state_;
+      state.Set("hubKey", Str(moved, "hubPublicKey"));
+      state.Set("founder", false);
+      for (const char* key : {"host", "port", "vpnHost", "vpnPort", "vpnVerified", "invitationExpires", "hosted", "realm"}) state.Erase(key);
+      if (Str(moved, "to") == "cloud") {
+        if (realm.empty()) throw ProtocolError("BAD_REQUEST", "no service realm");
+        state.Set("hosted", true);
+        state.Set("realm", realm);
+      } else {
+        const auto route = DesktopHubRoute::Parse(host, port, config_.allow_loopback);
+        if (!route) throw ProtocolError("NO_PRIVATE_ROUTE", "no address of the computer that has the vault");
+        state.Set("host", route->Host());
+        state.Set("port", static_cast<int64_t>(route->port));
+        state.Set("routeVerified", false);  // until something the new Hub signed comes from there
+      }
+      Json history = Json::MakeObject();  // the vault has been on the hosted service: it never moves between computers directly again (SPEC 8.9)
+      history.Set("history", true);
+      history.Set("receipt", receipts.items().back());
+      return std::vector<DeviceCore::CaptureReceipt>{{kSealedSpace, kRelationshipKey, std::move(state)}, {kSealedSpace, kHostingKey, std::move(history)}};
+    });
+    if (True(answer, "moved")) opened_ = false;
+    return answer;
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  } catch (const std::exception&) {
+    return Fail("INTERNAL");
+  }
+}
+
+Json DesktopReplica::ChainAt(const Transport& send, bool hosted) {
+  if (!opened_ || !core_ || core_->vault().empty() || !send) return Fail("NOT_READY");
+  if (!EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  try {
+    HubClient place(crypto_.get(), core_.get(), send, config_.now, hosted ? HostedPrefix() : std::string());
+    const HttpResponse response = send(place.HandoverRequest());
+    if (response.status == 0) return Fail("UNAVAILABLE");
+    // No signature of this answer is looked at: the key pinned here is the old place's. The chain says who signed each of its records, and FollowHosting checks that.
+    const Json body = ParseJson(response.body);
+    const Json* membership = body.Get("membership");
+    if (response.status != 200 || !membership || !membership->is_array()) return Fail(RefusalCode(body));
+    Json result = Ok();
+    result.Set("membership", *membership);
+    return result;
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
+  if (opened_ && core_ && client_ && True(state_, "hosted") && !core_->vault().empty() && !EditableRole(core_.get())) return Fail("DEVICE_REVOKED");
+  return WithMoveKey(use);
+}
+
+Json DesktopReplica::WithMoveKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use) {
+  if (!opened_ || !core_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  try {
+    return use(KeyPair{core_->key_handle(), core_->public_key()}, core_->device_id());
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::HostedFiles() {
+  if (!opened_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  try {
+    return client_->ListFiles();
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+Json DesktopReplica::HostedFile(const std::string& hash, Bytes* sealed) {
+  if (!opened_ || !client_ || core_->vault().empty() || !True(state_, "hosted")) return Fail("NOT_READY");
+  try {
+    return client_->GetFile(hash, sealed);
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
 Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
   if (!opened_ || !config_.hosted_transport) return Fail("NOT_READY");
   try {
+    if (action == "held") return HostedHeld();
+    if (action == "homeIntent") return HostedHomeIntent(arguments);
+    if (action == "repairKit") return HostedRepairKit();
+    if (action == "confirmRepairKit") {
+      // Only once the journal holds the Kit's record: until then the code is not a way back in.
+      if (!core_ || !core_->PendingMembership().Get("record")->is_null()) return Fail("NOT_READY");
+      return core_->ConfirmKitSaved();
+    }
     if (action == "prepare") return HostedPrepare(True(arguments, "founder"));
     if (action == "proof") {
       if (!core_ || !True(state_, "founder")) return Fail("NOT_READY");
@@ -1166,6 +1362,8 @@ std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
   if (!ops || !ops->is_array()) return "UNSAFE_QUEUED_CAPTURE";
   // Only the founder setup method can queue this reserved command.
   if (True(state_, "founder") && id == kHostedProfileCommand) return {};
+  // Queued while this computer was itself the Hub, before it uploaded the vault: no link rule applied to them then. Held to one now they would wait for ever.
+  if (state_.Has("carriedSeq") && seq->second <= Int(state_, "carriedSeq", 0)) return {};
   if (True(state_, "hosted") && id.starts_with(kHostedAdditionalProfile) &&
       ops->items().size() == 1) {
     const Json& create = ops->items().front();
@@ -1764,6 +1962,86 @@ Json DesktopReplica::StageFromHub(const crescent_crypto* crypto_table, const cre
       next.Set("phonePairing", Json());
       replica.PutJson("core.meta", "state", next);
       replica.PutJson(kSealedSpace, kRelationshipKey, state);
+      replica.Commit();
+    } catch (...) {
+      replica.Rollback();
+      throw;
+    }
+    return Ok();
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  } catch (const std::exception& e) {
+    return Fail("INTERNAL");
+  } catch (...) {
+    return Fail("INTERNAL");
+  }
+}
+
+Json DesktopReplica::StageFromUpload(const crescent_crypto* crypto_table, const crescent_store* device_store, const crescent_store* hub_store,
+                                     const crescent_store* replica_store, const Bytes& scalar, const std::string& realm,
+                                     const std::vector<std::pair<std::string, std::string>>& links) {
+  try {
+    if (!crypto_table || !device_store || !hub_store || !replica_store || realm.empty()) return Fail("BAD_CONFIG");
+    const Crypto crypto(crypto_table);
+    const Store device(device_store), hub_rows(hub_store), replica(replica_store);
+    for (const char* space : {"core.meta", "core.state", "core.keys", "core.chain", "core.pending", "core.ids", "core.pairings", "core.snapshot", kSealedSpace}) {
+      if (!replica.Scan(space).empty()) return Fail("STORES_NOT_EMPTY");
+    }
+    if (!DesktopHub::ValidScalar(scalar)) return Fail("KEY_MISMATCH");
+    // The Hub's receipt is the only evidence that the vault moved: nothing less repoints this computer.
+    const Hub hub = Hub::FromStore(&crypto, hub_rows);
+    const Json* receipt = hub.hosting() && Str(*hub.hosting(), "phase") == "moved" ? hub.hosting()->Get("receipt") : nullptr;
+    const Json* payload = receipt ? receipt->Get("payload") : nullptr;
+    if (!payload) return Fail("NOT_READY");
+    DeviceCore core(crypto_table, device_store);
+    if (core.vault().empty() || !core.hub_public_key().empty() || Str(*payload, "vault") != core.vault() || Str(*payload, "member") != core.device_id())
+      return Fail("NOT_READY");
+    KeyPair key = crypto.ImportScalar(scalar);
+    const bool same = DeviceIdOf(crypto, key.public_key) == core.device_id();
+    crypto.Release(key.handle);
+    if (!same) return Fail("KEY_MISMATCH");
+    if (Str(core.Status(), "role") != "member") return Fail("NOT_READY");
+    const Json waiting = core.PendingMembership();
+    if ((waiting.Get("record") && !waiting.Get("record")->is_null()) || (waiting.Get("kit") && !waiting.Get("kit")->is_null())) return Fail("PENDING_MEMBERSHIP");
+    const std::optional<Json> meta = device.GetJson("core.meta", "state");
+    if (!meta) return Fail("NOT_READY");
+
+    Json state = Json::MakeObject();
+    state.Set("version", 2);
+    state.Set("device", core.device_id());
+    state.Set("scalar", Base64(scalar));
+    state.Set("vault", core.vault());
+    state.Set("hubKey", Str(*payload, "destination"));
+    state.Set("appliedCursor", -1);
+    state.Set("hosted", true);
+    state.Set("realm", realm);
+    state.Set("founder", true);  // the computer that approves devices and keeps the vault for its owner
+    state.Set("enrollmentNonce", Hex(crypto.Random(16)));
+    state.Set("enrolled", true);
+    state.Set("recoverySaved", true);
+    const int64_t queued = std::max<int64_t>(0, Int(*meta, "nextDeviceSeq") - 1);
+    state.Set("guardFloor", queued);
+    state.Set("carriedSeq", queued);  // what still waits goes to Crescent Cloud as the Hub would have taken it
+    Json list = Json::MakeArray();
+    for (const auto& link : links) {
+      Json one = Json::MakeObject();
+      one.Set("local", link.first); one.Set("remote", link.second);
+      list.Push(std::move(one));
+    }
+    state.Set("links", std::move(list));
+    Json history = Json::MakeObject();
+    history.Set("history", true);
+    history.Set("receipt", *receipt);
+    replica.Begin();
+    try {
+      for (const char* space : {"core.state", "core.chain", "core.keys", "core.ids", "core.pending"}) {
+        for (const auto& kv : device.Scan(space)) replica.Put(space, kv.first, kv.second);
+      }
+      Json next = *meta;
+      next.Set("phonePairing", Json());
+      replica.PutJson("core.meta", "state", next);
+      replica.PutJson(kSealedSpace, kRelationshipKey, state);
+      replica.PutJson(kSealedSpace, kHostingKey, history);
       replica.Commit();
     } catch (...) {
       replica.Rollback();

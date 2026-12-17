@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/sync/desktop.h"
+#include "native/core/sync/desktop_replica.h"
 
 #include "native/core/sync/membership.h"
 #include "native/core/sync/model.h"
@@ -445,7 +446,7 @@ Json DesktopHub::Open(const Bytes& scalar) {
     // Only stores that are both new may found a vault: founding writes the first vault key, the founding record and the state over whatever is there. If part of a device
     // store survived (the metadata is gone, the keys are not) or the Hub already has a vault, the stores disagree about what exists: refuse before anything is written
     // (not even the device's own key).
-    if (core->vault().empty() && (DeviceStoreHoldsRows() || hub->hub().has_vault())) {
+    if (core->vault().empty() && (DeviceStoreHoldsRows() || hub->hub().has_vault() || hub->hub().hosting() || hub->hub().HostedHistory())) {
       return Failure("STORES_INCONSISTENT", "one of the stores holds a vault's data and the other does not: nothing was changed");
     }
     KeyPair key;
@@ -527,7 +528,8 @@ Json DesktopHub::Open(const Bytes& scalar) {
         // A new Kit is signed on top of the whole journal: while the replica is stopped at an entry it cannot read, the Hub opens without one, and the first start that
         // can read it makes it.
         const Json* blocked = synced.Get("blocked");
-        if (!has_recovery && !(blocked && !blocked->is_null())) {
+        // (Not on a Hub whose vault is moving to Crescent Cloud, or has moved: it takes no record.)
+        if (!has_recovery && !(blocked && !blocked->is_null()) && hub_->hub().HostingFence().empty()) {
           const Json kit = server_->CreateRecoveryKit(Now());
           if (!IsOk(kit)) return Unopen(Failure("KIT_FAILED", CanonicalJson(kit)));
           result.Set("kit", StrOf(kit, "code"));
@@ -563,8 +565,10 @@ Json SweepFiles(DeviceCore& core, HubServer& server, PersistentHub& hub, BlobSto
       for (const char* key : {"stored", "named", "unnamed", "deleted", "stuck"}) none.Set(key, static_cast<int64_t>(0));
       return none;
     }
-    // Not while any move of the Hub is under way, frozen or not: the new Hub is made from this one's state and files.
-    if (hub.hub().move()) return Failure("MOVING", "the Hub is being moved to another computer");
+    // Not while any move of the Hub is under way, frozen or not: the new Hub is made from this one's state and files. A preparation that expired is none (the
+    // sweep drops it). Nor while the vault moves to Crescent Cloud, or has moved: the move commits to the files as they are.
+    if (hub.hub().LiveMove(now)) return Failure("MOVING", "the Hub is being moved to another computer");
+    if (const std::string fence = hub.hub().HostingFence(); !fence.empty()) return Failure(fence, "the vault is moving to or from Crescent Cloud");
     const Json synced = server.Sync(now);
     const Json* complete = synced.Get("complete");
     if (!IsOk(synced) || !complete || !complete->is_bool() || !complete->as_bool()) return Failure("NOT_SYNCED");
@@ -604,10 +608,17 @@ Json DesktopHub::StageFromReplica(const crescent_crypto* crypto_table, const cre
     const Crypto crypto(crypto_table);
     const Store replica(replica_store), device(device_store), hub_rows(hub_store);
     if (!SpacesEmpty(device, {"core.meta", "core.state", "core.keys", "core.chain", "core.pending", "core.ids", "core.pairings", "core.snapshot", kHistorySpace}) ||
-        !SpacesEmpty(hub_rows, {"hub.meta", "hub.records", "hub.journal", "hub.snapshot", "hub.nonces", "hub.move", "hub.moves", "hub.blobs"}))
+        !SpacesEmpty(hub_rows, {"hub.meta", "hub.records", "hub.journal", "hub.snapshot", "hub.nonces", "hub.move", "hub.moves", "hub.blobs", "hub.hosting"}))
       return Failure("STORES_NOT_EMPTY", "the stores of the new Hub are not empty");
     const std::optional<Json> relationship = replica.GetJson("desktop.client", "relationship");
     if (!relationship || StrOf(*relationship, "scalar").empty() || !relationship->Has("enrolled")) return Failure("NOT_READY", "this computer is not joined to a Hub");
+    // A vault that has been on Crescent Cloud never moves between computers directly again (SPEC 8.9).
+    const Json* hosted = relationship->Get("hosted");
+    if ((hosted && hosted->is_bool() && hosted->as_bool()) || replica.GetJson(DesktopReplica::kSealedSpace, DesktopReplica::kHostingKey)) {
+      Json r = Failure("NOT_READY", "this vault has been on Crescent Cloud: it moves between computers only through it");
+      r.Set("reason", "hosted");
+      return r;
+    }
     DeviceCore core(crypto_table, replica_store);
     if (core.vault().empty() || core.hub_public_key().empty()) return Failure("NOT_READY", "this computer has no vault it follows a Hub of");
     const Json status = core.Status();
@@ -674,6 +685,103 @@ Json DesktopHub::StageFromReplica(const crescent_crypto* crypto_table, const cre
     }
     Json r = Success();
     r.Set("scalar", StrOf(*relationship, "scalar")); r.Set("device", core.device_id()); r.Set("head", IntOf(record, "upTo")); r.Set("index", accepted.index);
+    return r;
+  } catch (const ProtocolError& e) {
+    return Failure(e.code(), e.what());
+  } catch (const std::exception& e) {
+    return Failure("INTERNAL", e.what());
+  } catch (...) {
+    return Failure("INTERNAL");
+  }
+}
+
+Json DesktopHub::StageFromHosted(const crescent_crypto* crypto_table, const crescent_store* replica_store, const crescent_store* device_store, const crescent_store* hub_store) {
+  try {
+    if (!crypto_table || !replica_store || !device_store || !hub_store) return Failure("BAD_CONFIG");
+    const Crypto crypto(crypto_table);
+    const Store replica(replica_store), device(device_store), hub_rows(hub_store);
+    if (!SpacesEmpty(device, {"core.meta", "core.state", "core.keys", "core.chain", "core.pending", "core.ids", "core.pairings", "core.snapshot", kHistorySpace}))
+      return Failure("STORES_NOT_EMPTY", "the device store of the new Hub is not empty");
+    const std::optional<Json> relationship = replica.GetJson(DesktopReplica::kSealedSpace, "relationship");
+    const Json* hosted = relationship ? relationship->Get("hosted") : nullptr;
+    const Json* founder = relationship ? relationship->Get("founder") : nullptr;
+    const Json* enrolled = relationship ? relationship->Get("enrolled") : nullptr;
+    if (!hosted || !hosted->is_bool() || !hosted->as_bool() || !enrolled || !enrolled->is_bool() || !enrolled->as_bool() || StrOf(*relationship, "scalar").empty())
+      return Failure("NOT_READY", "this computer is not joined to a hosted vault");
+
+    // The move home this Hub store installed, or has opened since.
+    Hub hub = Hub::FromStore(&crypto, hub_rows);
+    const std::optional<Json>& state = hub.hosting();
+    const std::string phase = state ? StrOf(*state, "phase") : std::string();
+    const Json* intent = state && (phase == "ready" || phase == "active") ? state->Get("intent") : nullptr;
+    const Json* payload = intent ? intent->Get("payload") : nullptr;
+    if (!payload || !hub.has_vault() || !hub.snapshot()) return Failure("NOT_READY", "no move home is installed here");
+
+    DeviceCore core(crypto_table, replica_store);
+    const Json status = core.Status();
+    const Json* blocked = status.Get("blocked");
+    const Json* bootstrap = status.Get("needsBootstrap");
+    const bool founded = founder && founder->is_bool() && founder->as_bool();
+    if (core.vault().empty() || StrOf(status, "role") != "member" || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool()))
+      return Failure("NOT_READY", "this computer is not level with its vault");
+    if (status.Get("memberInFlight")->as_bool() || status.Get("kitUnconfirmed")->as_bool()) return Failure("NOT_READY", "membership work is waiting");
+    // The move was made for this computer's key, by the service its replica follows.
+    KeyPair key = crypto.ImportScalar(DecodeBase64(StrOf(*relationship, "scalar"), 32, 32));
+    const bool own = Base64(key.public_key) == StrOf(*payload, "destination") && DeviceIdOf(crypto, key.public_key) == core.device_id();
+    crypto.Release(key.handle);
+    const bool follows = founded ? core.hub_public_key().empty() : Base64(core.hub_public_key()) == StrOf(*relationship, "hubKey");
+    if (!own || !follows || StrOf(*payload, "vault") != core.vault() || StrOf(*payload, "member") != core.device_id() || StrOf(*payload, "source") != StrOf(*relationship, "hubKey"))
+      return Failure("NOT_READY", "the installed move is not of this computer's vault");
+
+    const Json& snapshot = *hub.snapshot();
+    const std::vector<Json>& records = core.chain_records();
+    if (core.cursor() != hub.head() || IntOf(snapshot, "upTo") != hub.head() || records.size() != hub.records().size() ||
+        RecordHash(crypto, records.back()) != RecordHash(crypto, hub.records().back()))
+      return Failure("NOT_LEVEL", "this computer has not applied the whole journal");
+    const Json opened = core.OpenCheckpoint(snapshot);
+    if (!IsOk(opened)) return Failure("BAD_SNAPSHOT", StrOf(opened, "error"));
+    if (Hex(crypto.Sha256(ToBytes(CanonicalJson(*opened.Get("state"))))) != StrOf(core.StateHash(false), "hash")) return Failure("NOT_LEVEL", "this computer's tree is not the checkpoint's");
+
+    device.Begin();
+    try {
+      for (const char* space : {"core.state", "core.chain", "core.keys", "core.ids", "core.pending"}) {
+        for (const auto& kv : replica.Scan(space)) device.Put(space, kv.first, kv.second);
+      }
+      std::optional<Json> meta = replica.GetJson("core.meta", "state");
+      if (!meta) throw ProtocolError("STORAGE", "no core.meta");
+      meta->Set("hubKey", "");  // this device is the Hub now
+      meta->Erase("hostedHub");
+      meta->Set("rebaseAfterMove", false);
+      meta->Set("phonePairing", Json());
+      device.PutJson("core.meta", "state", *meta);
+      device.PutJson(kHistorySpace, "keepFiles", Json(true));  // as after any move: this Hub never knew which files earlier open tabs named (SPEC 6.10)
+      device.Commit();
+    } catch (...) {
+      device.Rollback();
+      throw;
+    }
+    Json r = Success();
+    r.Set("scalar", StrOf(*relationship, "scalar")); r.Set("device", core.device_id()); r.Set("head", hub.head());
+    return r;
+  } catch (const ProtocolError& e) {
+    return Failure(e.code(), e.what());
+  } catch (const std::exception& e) {
+    return Failure("INTERNAL", e.what());
+  } catch (...) {
+    return Failure("INTERNAL");
+  }
+}
+
+Json DesktopHub::HostedHistoryOf(const crescent_crypto* crypto_table, const crescent_store* store) {
+  try {
+    if (!crypto_table || !store) return Failure("BAD_CONFIG");
+    const Crypto crypto(crypto_table);
+    const Store rows(store);
+    const std::optional<Json> relationship = rows.GetJson(DesktopReplica::kSealedSpace, "relationship");
+    const Json* hosted = relationship ? relationship->Get("hosted") : nullptr;
+    Json r = Success();
+    r.Set("hosted", (hosted && hosted->is_bool() && hosted->as_bool()) || rows.GetJson(DesktopReplica::kSealedSpace, DesktopReplica::kHostingKey).has_value() ||
+                        Hub::FromStore(&crypto, rows).HostedHistory());
     return r;
   } catch (const ProtocolError& e) {
     return Failure(e.code(), e.what());
@@ -791,16 +899,39 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
     if (action == "sweepFiles") return SweepFiles(*core_, *server_, *hub_, config_.blobs, config_.device_store, Now());  // (it refuses while any move is under way, frozen or not)
     // While a move has frozen the Hub (SPEC 8.9) nothing that adds a device, removes one, makes a Recovery Kit or writes the journal from this computer is done: the new Hub is
     // seeded from the checkpoint made at the freeze and would not have it.
-    if (hub_->hub().frozen() && (action == "pairingCode" || action == "approve" || action == "revoke" || action == "recoveryKit" || action == "command" || action == "purge" || action == "compact"))
-      return Failure("MOVING", "the Hub is being moved to another computer");
+    const bool writes_vault = action == "pairingCode" || action == "approve" || action == "revoke" || action == "recoveryKit" || action == "command" || action == "purge" || action == "compact";
+    if (hub_->hub().frozen() && writes_vault) return Failure("MOVING", "the Hub is being moved to another computer");
+    // The same while the vault moves to Crescent Cloud, and after it has moved: HUB_MOVED or MOVE_IN_PROGRESS.
+    if (const std::string fence = hub_->hub().HostingFence(); !fence.empty() && writes_vault) return Failure(fence, "the vault is moving to or from Crescent Cloud");
     if (action == "moveStatus") {
       Json r = Success();
-      const std::optional<Json>& move = hub_->hub().move();
+      const std::optional<Json> move = hub_->hub().LiveMove(Now());
       r.Set("move", move ? *move : Json());
       r.Set("frozen", hub_->hub().frozen());
       r.Set("head", hub_->hub().head());
       r.Set("compactedThrough", hub_->hub().compacted_through());  // (where the last compaction got to: the host keeps its schedule from it across a restart)
+      // What the host's half of the rules between the two kinds of move needs (SPEC 8.9). A record that is signed and kept may already have been offered, whatever
+      // the host's own notes say: only the account service ends such a move.
+      const Json* record = move ? move->Get("record") : nullptr;
+      r.Set("offerMayHaveBeenSent", record && record->is_object());  // (an offered or moved row always keeps its record)
+      r.Set("hostedHistory", hub_->hub().HostedHistory());
+      r.Set("hosting", hub_->hub().HostingFence());
       return r;
+    }
+    // Moving the whole Hub to Crescent Cloud, this computer the source (hub_server.h).
+    if (action == "hostingStatus") return hub_->hub().HostingStatus();
+    if (action == "hostingUploadCopy") return hub_->hub().HostingCopy();
+    if (action.rfind("hosting", 0) == 0) {
+      const std::string key = StrOf(args, "destination");
+      if (key.empty()) return Failure("BAD_ARGS", "destination is required");
+      const Bytes destination = DecodeBase64(key, 65, 65);
+      const Json* intent = args.Get("intent");
+      const Json* receipt = args.Get("receipt");
+      const Json* refusal = args.Get("refusal");
+      if (action == "hostingUploadIntent") return server_->HostingUploadIntent(StrOf(args, "moveId"), destination, Now());
+      if (action == "hostingFreeze") return intent ? server_->HostingFreeze(*intent, destination, Now()) : Failure("BAD_ARGS", "intent is required");
+      if (action == "hostingComplete") return receipt ? server_->HostingComplete(*receipt, destination) : Failure("BAD_ARGS", "receipt is required");
+      if (action == "hostingAbort") return refusal ? server_->HostingAbort(*refusal, destination) : Failure("BAD_ARGS", "refusal is required");
     }
     if (action == "moveFreeze") return server_->MoveFreeze(Now());
     if (action == "moveOffered" || action == "moveAbort" || action == "moveDone") {

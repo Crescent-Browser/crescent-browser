@@ -1,17 +1,27 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Hosted desktop replicas driven over stdin and stdout, for the interop test against the real sync Worker
-// (packages/cloud/worker/native-interop.test.mjs). One JSON value per line. A command is {"client","do",...}; each request a replica makes is written as
-// {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; the command ends with {"result":...}. State lives in memory.
+// Computers driven over stdin and stdout, for the interop tests against the real sync Worker (packages/cloud/worker/native-interop.test.mjs): hosted desktop replicas, a
+// computer's own Hub, and the driver of a move of the whole Hub between the two (hosting_move.h). One JSON value per line. A command is {"client","do",...}. While one runs,
+// each request a computer makes to the service is written as {"http":{method,target,headers,body}} and answered by one line {status,headers,body}; what only the accounts
+// service can do is written as {"accounts":{..}}, answered {status,body}, and {"receipts":true}, answered {"receipts":[..]}. The command ends with {"result":...}. State
+// lives in memory; the files a test makes are text.
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "native/core/sync/core.h"
+#include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
+#include "native/core/sync/hosting_move.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/store.h"
+#include "native/core/sync/transport.h"
 
 using namespace crescent::sync;
 
@@ -29,8 +39,14 @@ void Write(const Json& value) {
 bool Read(Json* value) {
   std::string line;
   if (!std::getline(std::cin, line)) return false;
-  *value = ParseJson(line);
+  *value = ParseJson(line, ParseOptions{false, 128});
   return true;
+}
+
+Json One(const char* key, Json value) {
+  Json line = Json::MakeObject();
+  line.Set(key, std::move(value));
+  return line;
 }
 
 HttpResponse Ask(const HttpRequest& request) {
@@ -41,9 +57,7 @@ HttpResponse Ask(const HttpRequest& request) {
   call.Set("target", request.target);
   call.Set("headers", std::move(headers));
   call.Set("body", request.body);
-  Json line = Json::MakeObject();
-  line.Set("http", std::move(call));
-  Write(line);
+  Write(One("http", std::move(call)));
   Json answer;
   if (!Read(&answer)) return {.status = 0, .headers = {}, .body = {}};
   HttpResponse response{.status = static_cast<int>(answer.Get("status")->as_int()), .headers = {}, .body = Field(answer, "body")};
@@ -52,11 +66,74 @@ HttpResponse Ask(const HttpRequest& request) {
   return response;
 }
 
+int64_t Now() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 struct Client {
-  MemoryStore disk;
+  MemoryStore disk;  // the replica's
+  MemoryStore device, journal, record, home_device, home_journal;
+  MemoryBlobStore files, home_files;
+  Bytes scalar, kept;
+  bool fresh = false;
+  std::unique_ptr<DesktopHub> hub;
   std::unique_ptr<DesktopReplica> replica;
   std::optional<HostedWatchRequest> watch;
+  std::unique_ptr<HostingMoveHost> host;
+  std::unique_ptr<HostingMove> mover;
 };
+
+struct Host : HostingMoveHost {
+  Client* c;
+  explicit Host(Client* client) : c(client) {}
+  Json Accounts(const Json& request) override {
+    Write(One("accounts", request));
+    Json answer;
+    if (Read(&answer)) return answer;
+    return One("status", Json(0));
+  }
+  DesktopHub* Hub() override { return c->hub.get(); }
+  HostingHubStores HubStores() override { return {c->device.table(), c->journal.table(), &c->files}; }
+  Bytes HubKeyScalar() override { return c->scalar; }
+  const crescent_store* EmptyReplicaStore(const std::string&) override {
+    c->replica.reset();
+    c->disk.Load(Json::MakeObject());
+    return c->disk.table();
+  }
+  std::vector<std::pair<std::string, std::string>> Links() override { return {{"Default", "profile1"}}; }
+  DesktopReplica* Replica() override { return c->replica.get(); }
+  const crescent_store* ReplicaStore() override { return c->disk.table(); }
+  HostingHubStores HomeStores(const std::string&, bool fresh) override {
+    c->fresh = fresh;
+    if (fresh) return {nullptr, c->home_journal.table(), &c->home_files};
+    return {nullptr, c->journal.table(), &c->files};
+  }
+  const crescent_store* EmptyDeviceStore(const std::string&) override {
+    c->home_device.Load(Json::MakeObject());
+    return c->home_device.table();
+  }
+  bool KeepHubKey(const std::string&, const Bytes& scalar) override {
+    c->kept = scalar;
+    return true;
+  }
+  Json Receipts() override {
+    Write(One("receipts", Json(true)));
+    Json answer;
+    const Json* list = Read(&answer) ? answer.Get("receipts") : nullptr;
+    return list ? *list : Json::MakeArray();
+  }
+  bool HubMoveAttempt() override { return false; }
+};
+
+std::map<std::string, std::string> Lower(const std::map<std::string, std::string>& headers) {
+  std::map<std::string, std::string> out;
+  for (const auto& [name, value] : headers) {
+    std::string low = name;
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    out[low] = value;
+  }
+  return out;
+}
 
 }  // namespace
 
@@ -64,56 +141,172 @@ int main() {
   providers::OpenSslCrypto provider;
   const Crypto crypto(provider.table());
   std::map<std::string, std::unique_ptr<Client>> clients;
-  const auto now = [] {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  };
   Json command;
   while (Read(&command)) {
     const std::string name = Field(command, "client"), action = Field(command, "do");
     auto& client = clients[name];
+    if (!client) client = std::make_unique<Client>();
+    Client* c = client.get();
     const auto open = [&] {
-      client->replica = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider.table(), .store = client->disk.table(),
-          .transport = {}, .now = now, .hosted_transport = Ask, .hosted_realm = "production"});
-      return client->replica->Open();
+      c->replica = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider.table(), .store = c->disk.table(),
+          .transport = {}, .now = Now, .hosted_transport = Ask, .hosted_realm = "production"});
+      return c->replica->Open();
+    };
+    // A replica joined to another client's Hub.
+    const auto join = [&](const std::string& peer) {
+      c->replica = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider.table(), .store = c->disk.table(),
+          .transport = [&clients, peer](const DesktopHubRoute&, const HttpRequest& request) {
+            const auto found = clients.find(peer);
+            if (found == clients.end() || !found->second->hub) return HttpResponse{.status = 0, .headers = {}, .body = {}};
+            HttpRequest wire = request;
+            wire.headers = Lower(request.headers);
+            HttpResponse answer = found->second->hub->Handle(wire, false);
+            answer.headers = Lower(answer.headers);
+            return answer;
+          },
+          .now = Now, .allow_loopback = true});
+      return c->replica->Open();
+    };
+    const auto open_hub = [&](const crescent_store* device, const crescent_store* journal, BlobStore* blobs, const Bytes& scalar) {
+      DesktopHub::Config config;
+      config.crypto = provider.table();
+      config.device_store = device;
+      config.hub_store = journal;
+      config.blobs = blobs;
+      config.now = Now;
+      c->hub = std::make_unique<DesktopHub>(std::move(config));
+      return c->hub->Open(scalar);
+    };
+    // A request of this computer's replica to the service, signed with its own key, outside what a replica does itself.
+    const auto signed_call = [&](const std::string& method, const std::string& route, const std::string& body) {
+      const std::string vault = Field(c->replica->Status(), "vault");
+      HttpResponse answer;
+      const Json ran = c->replica->WithDeviceKey([&](const KeyPair& key, const std::string& device) {
+        HttpRequest request;
+        request.method = method;
+        request.target = "/v2/vaults/" + vault + route;
+        request.body = body;
+        RequestParts parts;
+        parts.method = method; parts.path = request.target; parts.body = ToBytes(body); parts.timestamp = Now(); parts.nonce = Base64(crypto.Random(16)); parts.device = device;
+        request.headers = {{"Crescent-Protocol", "2"}, {"Crescent-Device", device}, {"Crescent-Timestamp", std::to_string(parts.timestamp)}, {"Crescent-Nonce", parts.nonce},
+                           {"Crescent-Signature", SignRequest(crypto, key.handle, parts)}};
+        answer = Ask(request);
+        return One("ok", Json(true));
+      });
+      Json sent = Json::MakeObject();
+      sent.Set("ok", answer.status == 200);
+      sent.Set("status", answer.status);
+      return sent;
+    };
+    const auto put = [&](BlobStore* blobs, const std::string& text) {
+      const Bytes sealed = ToBytes(text);
+      const std::string hash = Hex(crypto.Sha256(sealed));
+      if (blobs) blobs->Put(hash, sealed);
+      return hash;
     };
     Json result = Json::MakeObject();
-    if (!client) {
-      client = std::make_unique<Client>();
-      open();
-    }
-    DesktopReplica& replica = *client->replica;
-    if (action == "hosted") {
-      result = replica.Hosted(Field(command, "action"), *command.Get("args"));
-    } else if (action == "sync") {
-      result = replica.Sync();
-    } else if (action == "pull") {
-      result = replica.SyncPull();
-    } else if (action == "call") {
-      result = ParseJson(replica.CallText(Field(command, "action"), Field(command, "args")));
-    } else if (action == "status") {
-      result = replica.Status();
-    } else if (action == "link") {
-      result = replica.LinkProfile(Field(command, "local"), Field(command, "profile"));
-    } else if (action == "reopen") {
-      result = open();
-    } else if (action == "watch") {
-      client->watch = replica.PrepareHostedWatch();
-      result.Set("ok", client->watch.has_value());
-      if (client->watch) {
-        Json headers = Json::MakeObject();
-        for (const auto& [key, value] : client->watch->request.headers) headers.Set(key, value);
-        result.Set("target", client->watch->request.target);
-        result.Set("headers", std::move(headers));
+    if (action == "hub") {
+      if (!c->hub) {
+        c->scalar = Bytes(32, 0x51);
+        open_hub(c->device.table(), c->journal.table(), &c->files, c->scalar);
       }
-    } else if (action == "upgrade") {
-      result.Set("ok", client->watch && client->watch->VerifyUpgrade(crypto, 101, Field(command, "signature")));
+      result = c->hub->Call(Field(command, "action"), *command.Get("args"));
+    } else if (action == "hubFile") {
+      result.Set("ok", true);
+      result.Set("hash", put(&c->files, Field(command, "text")));
+    } else if (action == "openHome") {
+      // The computer's Hub after a move home, on what the move staged.
+      c->mover.reset();
+      result = open_hub(c->home_device.table(), c->fresh ? c->home_journal.table() : c->journal.table(), c->fresh ? &c->home_files : &c->files, c->kept);
+    } else if (action == "files") {
+      BlobStore& blobs = c->fresh ? c->home_files : c->files;
+      Json list = Json::MakeArray();
+      for (const auto& [hash, bytes] : blobs.List()) {
+        const std::optional<Bytes> sealed = blobs.Get(hash);
+        Json one = Json::MakeObject();
+        one.Set("hash", hash);
+        one.Set("text", sealed ? ToString(*sealed) : std::string());
+        list.Push(std::move(one));
+      }
+      result.Set("ok", true);
+      result.Set("files", std::move(list));
+    } else if (action == "move") {
+      const std::string what = Field(command, "action");
+      if (!c->mover) {
+        c->host = std::make_unique<Host>(c);
+        HostingMove::Config config;
+        config.crypto = provider.table();
+        config.store = c->record.table();
+        config.realm = "production";
+        config.account = Field(command, "account");
+        config.installation = Field(command, "installation");
+        config.service = Ask;
+        config.now = Now;
+        config.host = c->host.get();
+        c->mover = std::make_unique<HostingMove>(std::move(config));
+      }
+      result = what == "start" ? c->mover->Start(Field(command, "direction"))
+               : what == "step" ? c->mover->Step()
+               : what == "cancel" ? c->mover->Cancel()
+               : what == "kitSaved" ? c->mover->KitSaved()
+               : what == "clear" ? c->mover->Clear()
+                                 : c->mover->Status();
     } else {
-      result.Set("ok", false);
-      result.Set("error", "UNKNOWN_ACTION");
+      if (!c->replica) open();
+      DesktopReplica& replica = *c->replica;
+      if (action == "hosted") {
+        result = replica.Hosted(Field(command, "action"), *command.Get("args"));
+      } else if (action == "sync") {
+        result = replica.Sync();
+      } else if (action == "pull") {
+        result = replica.SyncPull();
+      } else if (action == "call") {
+        result = ParseJson(replica.CallText(Field(command, "action"), Field(command, "args")));
+      } else if (action == "status") {
+        result = replica.Status();
+      } else if (action == "link") {
+        result = replica.LinkProfile(Field(command, "local"), Field(command, "profile"));
+      } else if (action == "reopen") {
+        result = open();
+      } else if (action == "join") {
+        result = join(Field(command, "peer"));
+      } else if (action == "putFile") {
+        // A saved page's file, as the publisher would send it.
+        const std::string text = Field(command, "text"), hash = put(nullptr, text);
+        result = signed_call("PUT", "/v2/blob/" + hash, text);
+        result.Set("hash", hash);
+      } else if (action == "revoke") {
+        // Another device (a Recovery Kit) removed by this one: the record is made on a copy of its core and sent with its key.
+        MemoryStore copy;
+        copy.Load(c->disk.Dump());
+        DeviceCore core(provider.table(), copy.table());
+        const std::optional<Json> relationship = Store(copy.table()).GetJson(DesktopReplica::kSealedSpace, "relationship");
+        const KeyPair key = crypto.ImportScalar(DecodeBase64(Field(*relationship, "scalar"), 32, 32));  // the core releases it
+        core.SetDeviceKey(key.handle, key.public_key);
+        const Json made = core.RevokeDevice(Field(command, "device"));
+        const Json* record = made.Get("record");
+        result = record ? signed_call("POST", "/v2/members", CanonicalJson(*record)) : made;
+      } else if (action == "chain") {
+        result = replica.ChainAt(Ask, true);
+      } else if (action == "follow") {
+        result = replica.FollowHosting(*command.Get("receipts"), *command.Get("membership"), "production", Field(command, "host"), command.Get("port")->as_int());
+      } else if (action == "watch") {
+        c->watch = replica.PrepareHostedWatch();
+        result.Set("ok", c->watch.has_value());
+        if (c->watch) {
+          Json headers = Json::MakeObject();
+          for (const auto& [key, value] : c->watch->request.headers) headers.Set(key, value);
+          result.Set("target", c->watch->request.target);
+          result.Set("headers", std::move(headers));
+        }
+      } else if (action == "upgrade") {
+        result.Set("ok", c->watch && c->watch->VerifyUpgrade(crypto, 101, Field(command, "signature")));
+      } else {
+        result.Set("ok", false);
+        result.Set("error", "UNKNOWN_ACTION");
+      }
     }
-    Json line = Json::MakeObject();
-    line.Set("result", std::move(result));
-    Write(line);
+    Write(One("result", std::move(result)));
   }
   return 0;
 }

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -13,6 +14,7 @@
 
 #include "native/core/sync/crypto.h"
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/hub_move.h"
 #include "native/core/sync/json.h"
 #include "native/core/sync/membership.h"
@@ -27,9 +29,11 @@ constexpr int64_t kStaleDays = 90;
 constexpr int64_t kUnusedFileGraceMs = 30LL * 24 * 60 * 60 * 1000;
 constexpr int64_t kFileSweepMaxStepMs = 12LL * 60 * 60 * 1000;  // twice the host's sweep period (publisher.h kFileSweepEverySeconds, six hours)
 constexpr size_t kMaxPullBytes = 1024 * 1024 - 1024;  // a pull page holds at most this many bytes of entries (and at least one): the rest of the 1 MiB body is for head, compactedThrough and the braces
+constexpr int64_t kPreparedKeepMs = 30LL * 60 * 1000;  // a move of the Hub that is only "prepared" and not frozen by then counts as no move (SPEC 8.9)
 
 // One change of what a persistent Hub keeps in the host's store: spaces "hub.journal" (seq -> {kind, body}), "hub.records" (index -> record), "hub.meta" (key "state"),
-// "hub.blobs" (hash -> BlobNote, and "_sweep": the time of the last sweep of unused files) and, for a move of the Hub, "hub.move" and "hub.moves". A PersistentHub also keeps "hub.nonces" (UseNonce).
+// "hub.blobs" (hash -> BlobNote, and "_sweep": the time of the last sweep of unused files), for a move of the Hub, "hub.move" and "hub.moves", and for moves to and from
+// Crescent Cloud, "hub.hosting" (see below). A PersistentHub also keeps "hub.nonces" (UseNonce).
 struct HubChange { std::string space, key, value; bool del = false; };
 
 // Where a Hub keeps its sealed files (SPEC 8.8). They are the host's (files on disk in the browser), outside the journal's store: a file of up to 12 MiB
@@ -87,6 +91,18 @@ class MemoryBlobStore : public BlobStore {
   int64_t quota_ = -1;
 };
 
+// What a computer brings to HostingReceive: the move it asked Crescent Cloud to make, and what its own replica holds of the vault.
+struct HostingReceiveArgs {
+  std::string move_id, device;  // `device`: this computer, which consents
+  Bytes authority;              // this computer's transport key, the destination of the move
+  Bytes source;                 // the transport key of Crescent Cloud's hosting generation, the source
+  HostingPosition previous;     // where the receipt chain stands, for a Hub that holds no receipt of its own
+  Json receipts, membership;    // for a former Hub: receipts made after the one it holds, followed first (at most 64), and the vault's current chain
+  Json known_membership = Json::MakeArray();  // the chain the computer's replica holds, and the newest journal head it knows
+  int64_t head = 0;
+  bool hub_move_attempt = false;  // this computer is in the middle of taking over from another computer (SPEC 8.9): the two moves exclude each other
+};
+
 class Hub {
  public:
   explicit Hub(const Crypto* crypto) : crypto_(crypto) {}
@@ -95,6 +111,10 @@ class Hub {
   // What changed since the last call, for the host's store (journal entries put or deleted; "hub.meta" is rewritten whenever anything changed).
   std::vector<HubChange> TakeChanges();
   bool dirty() const { return !changes_.empty() || meta_dirty_ || snapshot_dirty_ || move_dirty_; }
+  // Files a call decided to delete. The caller deletes them only once the call's changes are kept (PersistentHub does).
+  std::vector<std::string> TakeDoomedFiles() { std::vector<std::string> out; out.swap(doomed_); return out; }
+  // Files a call added to the store, to be taken out again if its changes are not kept.
+  std::vector<std::string> TakeNewFiles() { std::vector<std::string> out; out.swap(new_files_); return out; }
 
   // The calls of SPEC 8.3 and 8.8 with the arguments of vectors/hub.json (a file in base64 there); every answer is {"ok":true,...} or {"ok":false,"error":CODE,...}.
   Json Call(const std::string& call, const Json& args, int64_t now_ms);
@@ -133,6 +153,8 @@ class Hub {
   // the Hub's own device). While the state is anything but "prepared" the Hub is FROZEN: every write of another device is UNAVAILABLE (retried by every client), reads go on, and the
   // Hub's own device may still send what its outbox holds and store its checkpoint. Persisted with the next TakeChanges, with whatever else that call changed.
   const std::optional<Json>& move() const { return move_; }
+  // The move as every call counts it: an expired "prepared" row is no row. It stays stored until a call that writes drops it.
+  std::optional<Json> LiveMove(int64_t now_ms) const;
   void SetMove(const Json& move);
   void ClearMove();
   bool frozen() const;
@@ -143,7 +165,51 @@ class Hub {
   bool Follows(const std::string& device) const { return follows_.count(device) > 0; }
   void NoteFollows(const std::string& device);
 
+  // ---- Moving the whole Hub to Crescent Cloud and back (packages/hub/sql-hosting.mjs is the reference) ----
+  // The Hub keeps one authority state (space "hub.hosting", key "state"): none, or {"phase": "frozen" | "moved" | "active" | "receiving" | "ready", ..}. In every phase but
+  // "active" the Hub is FENCED: no journal, member or file write is taken from anyone, its own device included; reads go on. A move id ends once (key "end:<id>"), refused or
+  // committed, and repeats answer the same. Key "history" records, for good, that a receipt of the vault was stored here (such a vault never moves directly
+  // between computers again). Every call answers {"ok":true,..} or {"ok":false,"error":CODE}, and one that refuses changes nothing.
+  const std::optional<Json>& hosting() const { return hosting_; }
+  std::string HostingFence() const;  // "" (writes are taken), "HUB_MOVED" (the vault left) or "MOVE_IN_PROGRESS"
+  // The flag, a stored receipt, or a transfer record with an index above 1.
+  bool HostedHistory() const;
+  // {"ok":true,"state":<the authority state>|null,"head":n,"hostedHistory":bool}. Reads only.
+  Json HostingStatus() const;
+
+  // An upload, this Hub the source. `device` is the Hub's own device and `authority` its key. The intent is the member's consent to move the Hub as it stands: made
+  // here (with the membership, the checkpoint and the files [{hash,bytes}] it commits to), sent to Crescent Cloud's preflight, then given to HostingFreeze. It needs
+  // the checkpoint at the head. Reads only, and is refused when the preflight must not be sent.
+  Json HostingUploadIntent(const std::string& move_id, const std::string& device, const KeyPair& authority, const Bytes& destination, int64_t now_ms) const;
+  // Fences every write and signs the offer -> {"ok":true,"offer"}. Drops a move of the Hub that is only prepared; MOVE_IN_PROGRESS while one is frozen or later.
+  Json HostingFreeze(const Json& intent, const std::string& device, const KeyPair& authority, const Bytes& destination, int64_t now_ms);
+  // What the offer of a frozen upload commits to, for a driver that begins again after a crash: {offer, membership, checkpoint, files}; NOT_FOUND unless frozen.
+  Json HostingCopy() const;
+  // Crescent Cloud signed: the vault has moved ("moved", for good until a move back).
+  Json HostingComplete(const Json& receipt, const std::string& device, const KeyPair& authority, const Bytes& destination);
+  // Crescent Cloud's signed refusal of the booking: the Hub serves again. A Hub that never froze for it keeps the refusal as the move id's end.
+  Json HostingAbort(const Json& refusal, const std::string& device, const Bytes& destination);
+
+  // A move home, this Hub the destination: a Hub without the vault, or one the vault left.
+  // A former Hub catches up with one batch of receipts -> {"ok":true,"index","hash","hub"}.
+  Json HostingFollow(const Json& receipts, const Json& membership, const Json& known_membership, int64_t head, int64_t now_ms);
+  Json HostingReceive(const HostingReceiveArgs& args, int64_t now_ms);
+  // A file of the move while it is received -> {"ok":true,"stored":bool}. Unstage removes one that this move added.
+  Json HostingStage(const std::string& move_id, const std::string& device, const std::string& hash, const Bytes& sealed);
+  Json HostingUnstage(const std::string& move_id, const std::string& device, const std::string& hash);
+  // Verifies the intent, the checkpoint and the staged files, installs them closed to writes, and only then signs -> {"ok":true,"ready"}.
+  Json HostingReady(const Json& intent, const std::string& device, const KeyPair& authority, const Json& membership, const Json& checkpoint,
+                    const Json& known_membership, int64_t head, int64_t now_ms);
+  // The receipt of the switch opens the installed vault.
+  Json HostingOpen(const Json& receipt, const std::string& device, const KeyPair& authority);
+  // Drops what was received. An installed copy ("ready") goes only on proof that the move can never commit: Crescent Cloud's signed refusal of it (`vault` names
+  // the vault while files are still arriving), or `later_receipts` with `membership`, a verified receipt chain that goes on from this move's position with another
+  // move and ends at another Hub. Both null is allowed only while files are still arriving.
+  Json HostingDiscard(const std::string& move_id, const Json& refusal, const std::string& device, const std::string& vault, const Json& later_receipts,
+                      const Json& membership, const KeyPair& authority);
+
   int64_t head() const { return head_; }
+  const std::optional<Json>& snapshot() const { return snapshot_; }  // the stored checkpoint, if any
   // What the transport needs to authenticate a request: the device's key and role, if it is (or was) a member.
   struct MemberView { Bytes public_key; std::string role; bool active = false; };
   std::optional<MemberView> MemberOf(const std::string& device) const;
@@ -176,6 +242,15 @@ class Hub {
   void NotePut(const std::string& hash, int64_t now);
   void WriteNote(const std::string& hash);
   void RefuseWhenFrozen(const std::string& device) const;  // UNAVAILABLE for a write of any device but the Hub's own while a move has frozen the Hub  // the member check, the hash's form, the host's files
+  void RefuseWhenHosting() const;                          // HostingFence's code for any write at all
+  Json SeedUnchecked(const Json& checkpoint, int64_t now);
+  void ResetVault();  // forgets the vault's journal, records, keys' wraps and counters, to install another copy or to drop one
+  Json FollowState(const Json& state, const Json& receipts, const Json& membership, const Json& known_membership, int64_t head) const;
+  std::optional<Json> HostingEnd(const std::string& move_id) const;
+  void SetHosting(std::optional<Json> state);
+  void EndHosting(const std::string& move_id, const Json& end);
+  void MarkHosted();
+  void DropStaged();  // the staging notes, and the files this staging added
 
   const Crypto* crypto_;
   BlobStore* blobs_ = nullptr;
@@ -200,6 +275,12 @@ class Hub {
   std::set<std::string> follows_;
   std::map<std::string, BlobNote> blob_notes_;  // "hub.blobs": hash -> BlobNote, kept with the journal (a compaction leaves it alone)
   int64_t last_sweep_ms_ = 0;                    // "hub.blobs" key "_sweep": the Hub's clock at the last sweep
+  std::optional<Json> hosting_;                  // "hub.hosting" key "state"
+  std::map<std::string, Json> hosting_ends_;     // key "end:<moveId>": {"direction","proof"} (refused) or {"role","receipt"} (committed)
+  std::map<std::string, bool> staged_;           // key "file:<hash>": the files of a move being received; true when this staging added the file
+  bool hosted_history_ = false;                  // key "history"
+  std::vector<std::string> doomed_;              // see TakeDoomedFiles
+  std::vector<std::string> new_files_;           // see TakeNewFiles
 };
 
 // A Hub whose every call is persisted to the host's store in ONE transaction (a call that fails to persist is rolled back and answers STORAGE, and the
@@ -214,6 +295,9 @@ class PersistentHub {
   Json AddMove(const Json& record);
   Json NoteFollows(const std::string& device);
   Hub& hub() { return hub_; }
+  // The moves to and from Crescent Cloud, each written in one transaction with all it changes (a failed write answers UNAVAILABLE and the Hub is rebuilt from the store);
+  // `call` is one of Hub's Hosting* methods. Files a step drops are deleted after its transaction.
+  Json Hosting(const std::function<Json(Hub&)>& call);
   // A file call with the bytes as they travel (no base64): the transport's PUT and GET /v2/blob/<hash>. Answers as Call does; GetBlob fills `out`.
   // A put whose store commit fails takes the file it wrote back out, as the rest of the call is rolled back.
   Json PutBlob(const std::string& device, const std::string& hash, const Bytes& sealed, int64_t now_ms);

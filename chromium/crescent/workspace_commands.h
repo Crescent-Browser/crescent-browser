@@ -448,6 +448,19 @@ void RefreshSpacesAfterSelection(BrowserWindowInterface* browser);
 void PauseSpaceRefresh(bool paused);
 void SetSpaceViewRoot(BrowserView* view, RootTabCollectionNode* root);
 bool IsSpaceViewHidden(const views::View* view);
+// A burst of changes to the sidebar's views (a folder's rows put in, tab views shown and hidden for a Space switch): the tab strip's animating
+// layouts calculate their target again once when the last one of these goes, not for every view that changed (a pass over every tab, about a
+// millisecond each at 600 tabs). They nest. (folder_views.cc)
+class TabLayoutBatch {
+ public:
+  TabLayoutBatch();
+  TabLayoutBatch(const TabLayoutBatch&) = delete;
+  TabLayoutBatch& operator=(const TabLayoutBatch&) = delete;
+  ~TabLayoutBatch();
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 // A tab of `browser` changed (its page, title, loading): refreshes the sidebar when the tab stops or starts
 // being a Space's empty state (crescent/command_bar.h, IsSpaceFiller), which shows no row.
 void OnSpaceTabChanged(BrowserWindowInterface* browser, tabs::TabInterface* tab);

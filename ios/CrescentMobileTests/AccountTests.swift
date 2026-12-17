@@ -116,7 +116,7 @@ final class AccountRulesTests: XCTestCase {
     }
 
     func testSessionAnswers() {
-        XCTAssertEqual(AccountRules.parseSession(status: 200, sessionAnswer.body), .signedIn(AccountInfo(name: "Ana Lim", email: "ana@example.com", plan: .free)))
+        XCTAssertEqual(AccountRules.parseSession(status: 200, sessionAnswer.body), .signedIn(AccountInfo(name: "Ana Lim", email: "ana@example.com", plan: .free, id: "u")))
         XCTAssertEqual(AccountRules.parseSession(status: 200, Data("null".utf8)), .signedOut, "null means the token no longer works")
         XCTAssertEqual(AccountRules.parseSession(status: 500, Data("null".utf8)), .unknown)
         XCTAssertEqual(AccountRules.parseSession(status: 0, Data()), .unknown, "offline keeps what is known")
@@ -228,7 +228,7 @@ final class AccountModelTests: XCTestCase {
         let page = await account.startSignIn()
         XCTAssertEqual(page?.absoluteString, "https://accounts.crescentbrowser.com/device?user_code=EZA8CNQY")
         try await until("signed in") { account.isSignedIn }
-        XCTAssertEqual(account.account, AccountInfo(name: "Ana Lim", email: "ana@example.com"))
+        XCTAssertEqual(account.account, AccountInfo(name: "Ana Lim", email: "ana@example.com", id: "u"))
         XCTAssertEqual(store.load()?.token, "token-one")
         XCTAssertEqual(service.sent("device/token").count, 3)
         // No credential is sent before there is one, and the session is read with the new token only.
