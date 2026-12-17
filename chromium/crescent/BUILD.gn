@@ -553,7 +553,7 @@ executable("sidebar_policy_smoke") {
 # network side (cloud_account.cc) is compiled into
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("cloud_account_policy") {
-  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h" ]
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
 source_set("cloud_session_store") {
@@ -1356,6 +1356,13 @@ if (is_mac) {
     frameworks = [ "CoreFoundation.framework" ]
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
     deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+  }
+  # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
+  portable_cpp("hosted_follow_core") {
+    kind = "source_set"
+    sources = [ "hosted_follow_core.cc", "hosted_follow_core.h", "hosted_follow_policy.h" ]
+    public_deps = [ ":sync_replica_service", "//base" ]
+    deps = [ ":sync_core", ":sync_crypto" ]
   }
 }
 portable_cpp("command_core") {

@@ -25,6 +25,7 @@
 #include "components/prefs/pref_service.h"
 #include "crescent/cloud_account.h"
 #include "crescent/cloud_account_policy.h"
+#include "crescent/hosted_follow_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include "build/build_config.h"
@@ -165,6 +166,8 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
     saved = ref.slot.relationship;
   }
   if (!saved.empty() && saved != relationship) return false;
+  if (const auto slot = cloud::ReadSlot(prefs->GetDict(kAccountReplicasPref), key);
+      slot && !hosted_follow::MayOpen(slot->follow, launched_ && slot_key_ == key && account_relationship_ == relationship)) return false;
   // Switching accounts: whatever another account's pairing was running is closed first (kept on disk), and this account's opens.
   if (launched_ && (slot_key_ != key || folder_ != folder)) CloseActive();
   if ((!account_relationship_.empty() && account_relationship_ != relationship &&
@@ -237,6 +240,10 @@ void DesktopSyncJoin::ReleaseAccount(const std::string& account_id) {
   signing_out_ = true;
   // Signed out: this computer's open tabs are taken off the Hub first, on the replica's own sequence (the pairing is still open for it), and the pairing closes when that has answered or could not be asked.
   mac_sync::MacSync::Get()->ForgetBeforeSignOut(base::BindOnce(&DesktopSyncJoin::CloseForSignOut, weak_.GetWeakPtr(), key));
+}
+
+void DesktopSyncJoin::CloseForFollow(const std::string& account_id) {
+  if (launched_ && !forgetting_ && !signing_out_ && !slot_key_.empty() && cloud::ReplicaSlotKey(account_id) == slot_key_) CloseActive();
 }
 
 void DesktopSyncJoin::CloseForSignOut(const std::string& key) {

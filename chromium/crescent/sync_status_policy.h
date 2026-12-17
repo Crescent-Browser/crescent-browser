@@ -25,6 +25,7 @@ struct SyncStatusFacts {
   int unsent = 0;              // commands waiting to be sent
   bool unplaced = false;       // things from the Hub that this Profile could not put anywhere (MacSync: View::unplaced)
   MoveNeed move = MoveNeed::kNone;
+  std::u16string moved_waiting;  // the sentence while the library is on a computer this Mac cannot reach yet (hosted_follow_policy.h: WaitingText), "" otherwise
 };
 
 enum class SyncStatusKind { kHidden, kNotSyncing, kSynced, kSyncing, kOffline, kPaused, kError, kSetUp, kWaiting, kPartial };
@@ -68,6 +69,8 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
   // The choice that sets this Mac up comes first: until it is made no Profile is linked yet, and "Not syncing" would tell the person the choice they are being asked for is not needed.
   if (facts.phase == SyncStatusPhase::kChoose) return make(SyncStatusKind::kSetUp, u"Set up", u"This Mac needs one choice before it syncs. Open Settings > Account.");
   if (!facts.profile_linked) return make(SyncStatusKind::kNotSyncing, u"Not syncing", u"This Profile stays on this Mac; it is not part of your Hub.");
+  // The library moved to a computer this Mac cannot reach: that is what is said, whatever the old place does or answers. A click opens Settings > Account, where Try Again is.
+  if (!facts.moved_waiting.empty()) return SyncStatus{SyncStatusKind::kOffline, u"Offline", facts.moved_waiting};
   switch (facts.phase) {
     case SyncStatusPhase::kWaiting: return make(SyncStatusKind::kSyncing, u"Syncing", u"Syncing. Waiting for your Hub's first answer.");
     case SyncStatusPhase::kLinking:

@@ -119,6 +119,11 @@ class DesktopSyncJoin {
                     base::OnceCallback<void(std::string)> done);
   // The account is signed out: its pairing is closed (stopped, the store released) and kept on disk, untouched, for when it signs in again. Another account's open pairing stays.
   void ReleaseAccount(const std::string& account_id);
+  // Whose pairing is open here, "" when none is.
+  const std::string& account_owner() const { return account_owner_; }
+  // Following a moved library (hosted_follow.h): this account's pairing is closed and nothing of it is given up (unlike a sign-out, its open tabs stay where they are sent);
+  // the next UseAccountRelationship opens it again.
+  void CloseForFollow(const std::string& account_id);
   // The second half of a sign-out (ReleaseAccount): the pairing of `key` closes once this computer's open tabs were taken off the Hub.
   void CloseForSignOut(const std::string& key);
   // The account service says the Hub `account_id` joined no longer exists (or a different one is registered). Stops this account's join, deletes everything it saved (the replica
