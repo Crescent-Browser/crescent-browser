@@ -37,6 +37,8 @@ final class SyncEngine {
         var allowSecureEnclave: Bool
         /// Sets what is kept in the app's settings apart, as the folder and the Keychain services set apart the rest.
         var defaultsSuffix = ""
+        /// How an address of a computer is reached (stand-ins in tests).
+        var makeHTTP: @Sendable (HubEndpoint) -> (any HubHTTP)? = { URLSessionHubHTTP(endpoint: $0) }
         /// How a vault on Crescent Cloud is reached (stand-ins in tests).
         var makeHosted: @Sendable (HostedHub) -> (any HubHTTP)? = { URLSessionHubHTTP(base: $0.origin) }
         var makeSocket: @Sendable (URLRequest) -> any HubSocket = { URLSessionHubSocket(request: $0) }
@@ -398,8 +400,8 @@ final class SyncEngine {
                 let core = try await SyncCore.open(crypto: crypto, store: store)
                 let set = try await core.setDeviceKey(handle: handle, publicKey: key.publicKeyX963)
                 guard set.isOK, let device = set["device"]?.string else { throw CoreError.badAnswer }
-                let client = HubClient(core: core, crypto: crypto, keyHandle: handle, deviceID: device, realm: realm,
-                                       makeHosted: configuration.makeHosted, makeSocket: configuration.makeSocket)
+                let client = HubClient(core: core, crypto: crypto, keyHandle: handle, deviceID: device, makeHTTP: configuration.makeHTTP,
+                                       realm: realm, makeHosted: configuration.makeHosted, makeSocket: configuration.makeSocket)
                 try await client.restore()
                 return Session(core: core, client: client, deviceID: device, keyStorage: key.storage, publicKey: key.publicKeyX963)
             } catch {
@@ -790,6 +792,9 @@ final class SyncEngine {
         let client = session.client
         let started = now()
         let known = Self.routes(verified: await client.verifiedEndpoint(), current: await client.endpoint, saved: await client.savedEndpoints())
+        // A phone that came from Crescent Cloud and knows no address of its computer is looking for it. Said here as well as when the move is followed: a
+        // stop can fall between the core following and the app writing that down.
+        if known.isEmpty, hostedOwner != nil { seekingComputer = true }
         // Bonjour looks too when the known addresses have not answered within half a second (they may all be old ones: the computer got a new address, or
         // this is another network), at most every half minute and never in the background. It is waited for only when none of them answers.
         var bonjour: Task<[HubEndpoint], Never>?

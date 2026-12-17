@@ -16,6 +16,9 @@ private final class MovingPhone {
     let cloud: ScriptedPlace
     /// Crescent Cloud as it is when the library comes back to it: under another key.
     let cloudAgain: ScriptedPlace
+    /// The computer the library moves to and from, and the addresses the account link has for it.
+    let computer: ScriptedPlace
+    var linked: [HubEndpoint] = []
     var signedIn: HostedOwner? = ana
     var time = Date()
     var foreground = false
@@ -34,8 +37,10 @@ private final class MovingPhone {
         let path = "/v2/vaults/\(vectors.vault)"
         cloud = ScriptedPlace(signer: vectors.privateKey("cloud"), prefix: path)
         cloudAgain = ScriptedPlace(signer: vectors.privateKey("cloud2"), prefix: path)
+        computer = ScriptedPlace(signer: vectors.privateKey("desktop"), prefix: "")
         cloud.chain = vectors.chain
         cloudAgain.chain = vectors.chain
+        computer.chain = vectors.chain
         let status = SecItemAdd([
             kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "device-signing-key", kSecAttrSynchronizable: false,
             kSecValueData: vectors.scalar("phone1"), kSecAttrLabel: "software", kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -49,13 +54,14 @@ private final class MovingPhone {
         let second = vectors.key("cloud2")
         configuration.makeHosted = { [cloud, cloudAgain] in $0.publicKey == second ? cloudAgain : cloud }
         configuration.makeSocket = { _ in FakeSocket(events: []) }
+        configuration.makeHTTP = { [computer] _ in computer }
         let sync = SyncEngine(configuration: configuration, now: { [unowned self] in time }, defaults: defaults)
         sync.hostedRealm = .production
         sync.signedInOwner = { [unowned self] in signedIn }
         sync.accountEmail = { [unowned self] in signedIn.map { "\($0.account)@example.com" } }
         sync.isForeground = { [unowned self] in foreground }
         sync.publishedReceipts = { [unowned self] in asked += 1; return receipts }
-        sync.linkedAddresses = { [unowned self] key in sought.append(key); return [] }
+        sync.linkedAddresses = { [unowned self] key in sought.append(key); return linked }
         sync.nearbyAddresses = { _, _ in [] }
         return sync
     }
@@ -253,6 +259,176 @@ final class LibraryFollowTests: XCTestCase {
         let sync = try await phone.joined()
         _ = await sync.sync(reason: .userAsked)
         XCTAssertEqual(phone.asked, 0, "the place answered, signed")
+    }
+
+    // MARK: On the computer it moved to
+
+    private let atHome = HubEndpoint(host: "192.168.1.20", port: 8790)
+
+    /// A phone that followed its library off Crescent Cloud and has found the computer.
+    private func phoneAtTheComputer() async throws -> (MovingPhone, SyncEngine) {
+        let phone = try phone()
+        let sync = try await phone.joined()
+        try await phone.write(sync)
+        phone.cloud.gone = true
+        phone.receipts = [phone.vectors.up, phone.vectors.home]
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertTrue(sync.seekingComputer)
+        phone.linked = [atHome]
+        _ = await sync.sync(reason: .userAsked)
+        return (phone, sync)
+    }
+
+    func testTheComputerIsSyncedWithOnceTheAccountHasAnAddressOfIt() async throws {
+        let (phone, sync) = try await phoneAtTheComputer()
+        XCTAssertEqual(phone.sought, [phone.vectors.key("desktop"), phone.vectors.key("desktop")], "asked again until one answered")
+        XCTAssertFalse(sync.seekingComputer, "it answered")
+        XCTAssertTrue(sync.syncsWithComputer)
+        XCTAssertNil(sync.lastError)
+        XCTAssertEqual(sync.queued, 0)
+        XCTAssertEqual(phone.computer.sent.count, 1)
+        XCTAssertTrue(phone.cloud.sent.isEmpty)
+    }
+
+    func testAComputerThatHandsTheLibraryOnIsFollowedFrom() async throws {
+        let (phone, sync) = try await phoneAtTheComputer()
+        let vectors = phone.vectors
+        phone.computer.moved = true
+        phone.receipts = nil
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertEqual(sync.moved, .service, "the computer said so, signed")
+        XCTAssertTrue(sync.mayDisconnect)
+
+        phone.receipts = [vectors.up, vectors.home, try vectors.move(after: vectors.home, from: "desktop", to: "cloud2", member: "desktop")]
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertTrue(sync.isHosted)
+        XCTAssertNil(sync.moved)
+    }
+
+    func testAPairingHeldForALibraryOnCrescentCloudFollowsItThere() async throws {
+        let (phone, sync) = try await phoneAtTheComputer()
+        let vectors = phone.vectors
+        let asked = phone.asked
+        sync.holdPairing()          // (the account says its library is on Crescent Cloud; the computer still answers)
+        XCTAssertTrue(sync.isHeld)
+        phone.receipts = [vectors.up, vectors.home, try vectors.move(after: vectors.home, from: "desktop", to: "cloud2", member: "desktop")]
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertEqual(phone.asked, asked + 1)
+        XCTAssertTrue(sync.isHosted)
+        XCTAssertFalse(sync.isHeld)
+    }
+
+    func testAPhoneThatWentToAComputerAsksNothingForAnotherAccount() async throws {
+        let phone = try phone()
+        let sync = try await phone.joined()
+        phone.cloud.gone = true
+        phone.receipts = [phone.vectors.up, phone.vectors.home]
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertFalse(sync.isHosted)
+        let asked = phone.asked
+
+        phone.signedIn = bo
+        await sync.accountChanged()
+        _ = await sync.sync(reason: .userAsked)
+        let followed = await sync.followIfDue(userAsked: true)
+        XCTAssertFalse(followed)
+        XCTAssertEqual(phone.asked, asked)
+
+        phone.signedIn = ana
+        await sync.accountChanged()
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertEqual(phone.asked, asked + 1, "its own account asks again")
+    }
+
+    // MARK: A stop, or a sign-out, part of the way
+
+    func testTheLibrarysAccountIsNotedBeforeTheCoreIsAskedToMoveIt() async throws {
+        let phone = try phone()
+        let sync = try await phone.joined()
+        // (a receipt the chain this phone knows cannot carry: the core asks for a longer one, from the computer, in the middle of following)
+        var later = try XCTUnwrap(phone.vectors.home.object)
+        var payload = try XCTUnwrap(later["payload"]?.object)
+        payload["membershipIndex"] = 4
+        later["payload"] = .object(payload)
+        var noted: String?
+        sync.linkedAddresses = { [unowned sync] _ in noted = sync.hubAccount; return [] }
+        phone.cloud.gone = true
+        phone.receipts = [phone.vectors.up, .object(later)]
+        _ = await sync.sync(reason: .userAsked)
+        XCTAssertEqual(noted, "ana-id@example.com", "so that there is never a library on a computer without its account")
+        XCTAssertTrue(sync.isHosted, "and nothing moved")
+    }
+
+    func testAPhoneThatNeverWasOnCrescentCloudIsNotedAsItsAccountsWhenItFollowsThere() async throws {
+        let phone = try phone()
+        let vectors = phone.vectors
+        do {
+            let sync = try await phone.joined()
+            phone.cloud.gone = true
+            phone.receipts = [vectors.up, vectors.home]
+            _ = await sync.sync(reason: .userAsked)
+            try await phone.write(sync)
+        }
+        phone.defaults.removeObject(forKey: "syncHostedOwner")          // (as on a phone that was paired with its computer to begin with)
+        let again = phone.engine()
+        await again.start()
+        XCTAssertNil(again.hostedOwner)
+        phone.receipts = [vectors.up, vectors.home, try vectors.move(after: vectors.home, from: "desktop", to: "cloud2", member: "desktop")]
+        _ = await again.sync(reason: .userAsked)
+        XCTAssertTrue(again.isHosted)
+        XCTAssertEqual(again.hostedOwner, ana)
+        XCTAssertFalse(again.isSuspended)
+        XCTAssertEqual(again.queued, 0)
+        XCTAssertEqual(phone.cloudAgain.sent.count, 1)
+    }
+
+    func testAStopBeforeTheAppNotedThatItWentToAComputerStillLeavesItLookingForIt() async throws {
+        let phone = try phone()
+        do {
+            let sync = try await phone.joined()
+            phone.cloud.gone = true
+            phone.receipts = [phone.vectors.up, phone.vectors.home]
+            _ = await sync.sync(reason: .userAsked)
+        }
+        phone.defaults.removeObject(forKey: "syncSeekingComputer")          // (the core had followed, and the app had not written this yet)
+        let again = phone.engine()
+        await again.start()
+        XCTAssertFalse(again.seekingComputer)
+        phone.linked = [atHome]
+        _ = await again.sync(reason: .userAsked)
+        XCTAssertEqual(phone.sought.last, phone.vectors.key("desktop"), "the account is asked where the computer is")
+        XCTAssertTrue(again.syncsWithComputer)
+    }
+
+    func testAStopBeforeTheAppNotedThatItFollowedTakesBackWhatWasSaidOfTheOldPlace() async throws {
+        let phone = try phone()
+        let noted = ["syncHostedMoved", "syncMovedFrom"]
+        do {
+            let sync = try await phone.joined()
+            phone.cloud.moved = true
+            phone.receipts = nil
+            _ = await sync.sync(reason: .userAsked)
+            XCTAssertEqual(sync.moved, .service)
+            let before = noted.map { phone.defaults.object(forKey: $0) }
+            phone.receipts = [phone.vectors.up, phone.vectors.home]
+            _ = await sync.sync(reason: .userAsked)
+            XCTAssertNil(sync.moved)
+            for (key, value) in zip(noted, before) { phone.defaults.set(try XCTUnwrap(value), forKey: key) }
+        }
+        let again = phone.engine()
+        await again.start()
+        XCTAssertNil(again.moved)
+    }
+
+    func testAPollLeavesAVaultThatSignsNothingAlone() async throws {
+        let phone = try phone()
+        let sync = try await phone.joined()
+        phone.cloud.gone = true
+        for _ in 0 ..< 6 { _ = await sync.sync(reason: .userAsked) }          // (failures enough for the wait to pass a poll's usual half minute)
+        let requests = phone.cloud.requests.count
+        phone.time += SyncEngine.pollBackoffLimit + 1
+        _ = await sync.sync(reason: .poll)
+        XCTAssertEqual(phone.cloud.requests.count, requests)
     }
 
     // MARK: What the account is asked
