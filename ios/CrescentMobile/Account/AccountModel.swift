@@ -1,3 +1,4 @@
+import CrescentCore
 import Foundation
 import Observation
 
@@ -50,6 +51,8 @@ final class AccountModel {
     var onSignedIn: (() -> Void)?
     /// Called when this phone stops being signed in: signed out, the session ended, or the account was deleted (the account link stops).
     var onSignedOut: (() -> Void)?
+    /// Called when a check finds that the signed-in account is known by another id than before (a session saved without one, mostly).
+    var onIdentityChanged: (() -> Void)?
 
     init(origin: URL = AccountRules.productionOrigin, transport: (any AccountTransport)? = nil, store: AccountStore? = nil,
          now: @escaping () -> Date = Date.init, sleep: (@Sendable (TimeInterval) async -> Void)? = nil) {
@@ -65,6 +68,13 @@ final class AccountModel {
     /// The plan of the signed-in account; free when signed out (free sync never needs an account).
     var plan: AccountPlan { account?.plan ?? .free }
     var isWaiting: Bool { if case .waiting = state { true } else { false } }
+    /// The Crescent Cloud of this app's accounts service; `nil` when there is none.
+    var hostedRealm: HostedRealm? { AccountRules.hostedRealm(for: origin) }
+    /// Who is signed in, as a vault on Crescent Cloud records it. `nil` signed out, or before the service has said the account's id.
+    var hostedOwner: HostedOwner? {
+        guard let id = account?.id, let realm = hostedRealm else { return nil }
+        return HostedOwner(account: id, realm: realm)
+    }
 
     // MARK: Loading and checking
 
@@ -89,8 +99,10 @@ final class AccountModel {
         guard started == generation, self.token == token else { return }
         switch AccountRules.parseSession(status: answer.status, answer.body) {
         case .signedIn(let info):
+            let before = hostedOwner
             state = .signedIn(info)
             store.save(.init(token: token, account: info))
+            if before != hostedOwner { onIdentityChanged?() }
         case .signedOut:
             forget()
             message = "You were signed out. Sign in again to use your Crescent account here."
@@ -228,7 +240,9 @@ final class AccountModel {
     func sendSignedIn(method: String, path: String, body: Data? = nil) async -> AccountResponse? {
         guard let token, isSignedIn else { return nil }
         let answer = await transport.send(AccountRequest(method: method, path: path, body: body, token: token))
-        if answer.status == 401, self.token == token {
+        // A reply that comes after a sign-out, or after another session took this one's place, is for nobody: it may be another account's.
+        guard self.token == token else { return nil }
+        if answer.status == 401 {
             forget()
             message = "You were signed out. Sign in again to use your Crescent account here."
         }

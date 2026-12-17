@@ -205,11 +205,24 @@ CRESCENT_API crescent_status crescent_pairing_make_request(crescent_core* core, 
                                                            const char* platform, crescent_buffer* out);
 /* Phone: the Hub's answer. Verifies it (SPEC 9.3), stores the chain and vault key. -> {"ok":true,"state":"approved"|"pending"|"denied"}. */
 CRESCENT_API crescent_status crescent_pairing_accept(crescent_core* core, const char* response_json, crescent_buffer* out);
+/* Phone: the first enrolment in a vault on Crescent Cloud. The HOST first checks that the pinned service key signed a current bootstrap of this vault;
+ * `enrollment_json` is {"vault":…,"hubPublicKey":<that key, b64>,"record":{this device's member.add},"membership":[the whole chain of that bootstrap]}.
+ * The core verifies the chain and that the record is this device's own, takes the vault key from it, and pins the service key. The next sync
+ * bootstraps. -> {"ok":true}, or {"ok":false,"error":"BAD_MEMBERSHIP"|"NOT_READY"} with nothing stored. */
+CRESCENT_API crescent_status crescent_core_accept_hosted_membership(crescent_core* core, const char* enrollment_json, crescent_buffer* out);
 /* Restore with a Recovery Kit (code or file JSON) and a backup bundle (SPEC 11) on a new device. Checks the Kit against the bundle, installs
  * the state and chain at the snapshot's checkpoint, and makes the record that adds THIS device, signed by the Kit key.
  * -> {"ok":true,"record":{member.add},"seed":{"membership":[…],"snapshot":{…}}} ("seed" is what crescent_hub_call "seed" takes when
  * the Hub must be rebuilt first) or a protocol error (BAD_REQUEST, UNAUTHORIZED, BAD_SIGNATURE, BAD_MEMBERSHIP). */
 CRESCENT_API crescent_status crescent_core_restore_with_kit(crescent_core* core, const char* kit, const char* backup_json, crescent_buffer* out);
+/* ---- moving the whole Hub (native/core/sync/README.md, "Moving the whole Hub to Crescent Cloud and back") -
+ * For a device that follows a Hub, after the vault moved to Crescent Cloud or to a computer (the Hub it asked answers HUB_MOVED, or serves the vault no
+ * more). `receipts_json` is an array of the vault's receipts, oldest first, which may start before the ones this device saw; `membership_json` the whole
+ * chain (an array), extending the one this device knows, or [] for that very chain. Only receipts that verify from the Hub key this device pinned move the pin:
+ * nothing else does. BAD_HOSTING_TRANSFER with [] may mean the chain grew before the move: ask the place the last receipt names (GET /v2/handover).
+ * The commands waiting stay queued for the new Hub. -> {"ok":true,"moved":false} or {"ok":true,"moved":true,"to":"cloud"|"computer",
+ * "hubPublicKey":<base64>,"index":n}; {"ok":false,"error":CODE} changes nothing. After a move the host reaches the new Hub its own way. */
+CRESCENT_API crescent_status crescent_core_accept_hosting_move(crescent_core* core, const char* receipts_json, const char* membership_json, crescent_buffer* out);
 
 /* ---- a snapshot's file (SPEC 6.9, reader version 3) ------------------------------------------------------
  * A pin's or tab's `capture` names a file on the Hub: nonce (12) || AES-256-GCM(key, nonce, aad = "crescent/v2/blob" 0x00 || vault, file), sealed

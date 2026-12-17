@@ -1,3 +1,4 @@
+import CrescentCore
 import Foundation
 import Security
 
@@ -10,8 +11,11 @@ enum FreshInstall {
 
     /// The files an install that has been used has (the tab model, the sync database): their presence says the app is not new on this phone.
     static var standardEvidence: [URL] {
-        [SnapshotFile.standard.url, SyncEngine.Configuration.standard.directory.appendingPathComponent("core.sqlite")]
+        [SnapshotFile.standard.url] + syncConfigurations.map { $0.directory.appendingPathComponent("core.sqlite") }
     }
+
+    /// The sync state of the service in use and of the development one, which is kept apart.
+    static var syncConfigurations: [SyncEngine.Configuration] { [.standard, .standard(for: HostedRealm.development)] }
 
     /// Whether this is the first launch of a new install; asked once (the marker is left in the app's shared defaults, which a deleted app takes with it).
     static func isNewInstall(defaults: UserDefaults = AppGroup.defaults, evidence: [URL] = standardEvidence) -> Bool {
@@ -22,9 +26,11 @@ enum FreshInstall {
     }
 
     /// Removes the Keychain items an earlier install left: every account session, the phone's sync device key (both forms) and the sync database's seal key.
-    static func clearKeychainLeftovers(configuration: SyncEngine.Configuration = .standard, accountService: String = AccountStore.service) {
+    static func clearKeychainLeftovers(configuration: SyncEngine.Configuration? = nil, accountService: String = AccountStore.service) {
         AccountStore.deleteAll(service: accountService)
-        DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).delete()
-        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: configuration.sealService, kSecAttrAccount: "store-seal-key"] as CFDictionary)
+        for configuration in configuration.map({ [$0] }) ?? syncConfigurations {
+            DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).delete()
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: configuration.sealService, kSecAttrAccount: "store-seal-key"] as CFDictionary)
+        }
     }
 }

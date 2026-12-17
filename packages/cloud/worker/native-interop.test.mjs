@@ -2,9 +2,11 @@
 // The native hosted desktop replica (native/core/sync) against this Worker under local workerd. Not part of `npm test`: it needs the driver built by CMake.
 //   cmake -S native/core/sync -B build/sync && cmake --build build/sync --target crescent_hosted_replica
 //   CRESCENT_HOSTED_REPLICA=$PWD/build/sync/crescent_hosted_replica node --test packages/cloud/worker/native-interop.test.mjs
-// The accounts service is played by this file: it provisions the vault and carries an approval, which is all it does between the two. No hosted resource is used.
+// The accounts service is played by this file: it provisions the vault, carries an approval, and books, stops and publishes the moves of the whole Hub through the
+// Worker's service binding. No hosted resource is used.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -30,8 +32,8 @@ async function service() {
       serviceBindings: { SYNC: { name: 'crescent-sync', entrypoint: 'AccountProvisioning' } },
       script: `export default { async fetch(request, env) {
         const input = await request.json();
-        const call = new URL(request.url).pathname === '/provision' ? 'provision' : 'updateEntitlement';
-        return Response.json(await env.SYNC[call](input));
+        const name = new URL(request.url).pathname.slice(1);
+        return Response.json(await env.SYNC[name === 'update' ? 'updateEntitlement' : name](input));
       } };`,
     }],
   });
@@ -45,7 +47,8 @@ async function service() {
 function driver(mf) {
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const state = { offline: false, requests: [] };
+  // `drop`: the answer to the next request on this path is lost after the service acted on it.
+  const state = { offline: false, requests: [], drop: null, accounts: null };
   const write = value => child.stdin.write(JSON.stringify(value) + '\n');
   async function run(command) {
     write(command);
@@ -54,6 +57,14 @@ function driver(mf) {
       assert.ok(!done, 'The native driver stopped');
       const line = JSON.parse(value);
       if ('result' in line) return line.result;
+      if ('accounts' in line) {
+        write(state.offline ? { status: 0 } : await state.accounts.ask(line.accounts));
+        continue;
+      }
+      if ('receipts' in line) {
+        write({ receipts: state.accounts.published });
+        continue;
+      }
       const { method, target, headers, body } = line.http;
       if (state.offline) {
         write({ status: 0, body: '' });
@@ -64,7 +75,13 @@ function driver(mf) {
       if (body) sent['Content-Type'] = 'application/json';
       const response = await mf.dispatchFetch(origin + target, { method, headers: sent, ...(body ? { body } : {}) });
       const text = await response.text();
-      state.requests.push({ client: command.client, method, path: target.replace(/^\/v2\/vaults\/[^/]+/, ''), status: response.status, answer: text.slice(0, 200) });
+      const path = target.replace(/^\/v2\/vaults\/[^/]+/, '');
+      state.requests.push({ client: command.client, method, path, status: response.status, answer: text.slice(0, 200) });
+      if (state.drop === path) {
+        state.drop = null;
+        write({ status: 0, body: '' });
+        continue;
+      }
       write({ status: response.status, body: text, signature: response.headers.get('Crescent-Hub-Signature') ?? '' });
     }
   }
@@ -186,4 +203,257 @@ test('the native hosted replica sets up a vault, takes a second computer and kee
   assert.equal((await status('founder')).pending, 1);
   state.offline = false;
   complete(await run({ client: 'founder', do: 'sync' }), 'sync after offline');
+});
+
+// ---- moves of the whole Hub ----
+const installation = randomUUID();
+const paid = () => ({ revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: later() });
+
+// The accounts service's POST /api/hosted-hub/move, on the Worker's binding: it books a move, stops it, and publishes its receipt.
+function accountsService(cloud) {
+  const moves = new Map();    // move id -> {vault, direction}
+  const founders = new Map(); // vault -> the device that founded it
+  const published = [];
+  const answer = (status, body) => ({ status, body });
+  const outcomeOf = async (move, moveId) => (await cloud.rpc('/outcome', { accountId, vault: move.vault, moveId })).outcome;
+  async function ask(request) {
+    const { action, moveId } = request;
+    if (action === 'prepare') {
+      const { vault, direction, device, sourcePublicKey, destinationPublicKey } = request;
+      const home = direction === 'to-personal';
+      if (!founders.has(vault)) founders.set(vault, device);
+      if (home) {
+        const member = await cloud.rpc('/verifyMoveMember', { accountId, vault, moveId, installation, sourcePublicKey,
+          destinationPublicKey, device, proof: request.memberProof });
+        if (!member.ok) return answer(403, { error: 'member_proof_required' });
+      }
+      const booked = await cloud.rpc('/prepareTransfer', { accountId, vault, founder: founders.get(vault), moveId, sourcePublicKey, direction,
+        ...(home ? { destinationPublicKey, member: device } : { entitlement: paid() }) });
+      if (!booked.ok) return answer(409, { error: booked.error === 'MOVE_CANCELLED' ? 'move_cancelled' : 'move_retry', sync: booked.error });
+      moves.set(moveId, { vault, direction });
+      return answer(200, { phase: 'prepared', hubPublicKey: booked.hubPublicKey });
+    }
+    const move = moves.get(moveId) ?? { vault: request.vault, direction: 'to-cloud' };
+    if (action === 'cancel') {
+      const stopped = await cloud.rpc('/stop', { accountId, vault: move.vault, moveId, direction: move.direction, reason: request.reason });
+      if (!stopped.ok) return answer(409, { error: 'move_retry', sync: stopped.error });
+      return stopped.outcome.result === 'committed' ? answer(409, { error: 'move_finished' }) : answer(200, { phase: 'cancelled' });
+    }
+    const outcome = await outcomeOf(move, moveId);
+    if (action === 'progress') return outcome?.result === 'open' ? answer(200, { phase: 'prepared' }) : answer(409, { error: 'move_conflict' });
+    if (outcome?.result !== 'committed') return answer(409, { error: 'receipt_unconfirmed' });
+    if (outcome.receipt) {
+      published.push(outcome.receipt);
+      assert.equal((await cloud.rpc('/ack', { accountId, vault: move.vault, moveId })).ok, true);
+    }
+    return answer(200, { phase: 'committed' });
+  }
+  return { ask, published, founders };
+}
+
+async function computers(t) {
+  const cloud = await service();
+  const native = driver(cloud.mf);
+  t.after(async () => {
+    native.child.kill();
+    await cloud.mf.dispose();
+  });
+  const { run, state } = native;
+  state.accounts = accountsService(cloud);
+  const tail = () => JSON.stringify(state.requests.slice(-6), null, 1);
+  const ok = (result, label) => {
+    assert.equal(result.ok, true, `${label}: ${JSON.stringify(result)}\n${tail()}`);
+    return result;
+  };
+  const hosted = async (client, action, args = {}) => ok(await run({ client, do: 'hosted', action, args }), `${client} ${action}`);
+  const call = (client, action, args = {}) => run({ client, do: 'call', action, args: JSON.stringify(args) });
+  const status = client => run({ client, do: 'status' });
+  const sync = client => run({ client, do: 'sync' });
+  const synced = async (client, label) => {
+    const result = ok(await sync(client), label);
+    assert.equal(result.complete, true, `${label}: ${JSON.stringify(result)}\n${tail()}`);
+    assert.equal((await status(client)).pending, 0, label);
+  };
+  const move = (client, action, more = {}) => run({ client, do: 'move', action, account: accountId, installation, ...more });
+  const hub = async (client, action, args = {}) => ok(await run({ client, do: 'hub', action, args }), `${client} hub ${action}`);
+  // Steps the driver until the move is over, or until `until` says so.
+  async function steps(client, until = () => false) {
+    const seen = [];
+    let answer;
+    for (let i = 0; i < 200; i++) {
+      answer = ok(await move(client, 'step'), 'step');
+      if (seen.at(-1) !== answer.state) seen.push(answer.state);
+      if (['done', 'cancelled', 'failed'].includes(answer.state) || until(answer)) return { answer, seen };
+      if (answer.state === 'kit' && answer.kit) ok(await move(client, 'kitSaved'), 'kit saved');
+    }
+    assert.fail(`The move did not end: ${JSON.stringify(answer)} ${seen}\n${tail()}`);
+  }
+  const pin = (id, parent) => ({ command: { id: 'command-' + id, actor: { type: 'user' }, ops: [{ op: 'node.create', id, type: 'pin', parent,
+    pos: 'n', content: { url: 'https://example.com/' + id, title: id } }] } });
+  const holds = (view, ...ids) => {
+    const text = JSON.stringify(view);
+    for (const id of ids) assert.ok(text.includes(`"${id}"`), `${id} is lost: ${text.slice(0, 400)}`);
+  };
+
+  // A vault made at Crescent Cloud on `founder`, with a second computer, a pin and a saved page.
+  async function born() {
+    const identity = await hosted('founder', 'prepare', { founder: true });
+    await hosted('founder', 'proof', { account: accountId, installation: 'installation-hash' });
+    const grant = await cloud.rpc('/provision', { accountId, vault: identity.vault, founder: identity.device, entitlement: paid() });
+    assert.equal(grant.ok, true, JSON.stringify(grant));
+    state.accounts.founders.set(grant.vault, identity.device);
+    const bound = { vault: grant.vault, hubPublicKey: grant.hubPublicKey };
+    await hosted('founder', 'bind', bound);
+    const profile = { local: 'Default', profile: 'profile1', name: 'Default' };
+    await hosted('founder', 'setup', profile);
+    await hosted('founder', 'confirmKit', profile);
+    const second = await hosted('second', 'prepare');
+    await hosted('second', 'bind', bound);
+    const approval = await hosted('founder', 'approve', second);
+    await hosted('second', 'accept', { state: 'ready', expiresAt: Date.now() + 600000, record: approval.record, membership: approval.membership });
+    ok(await run({ client: 'second', do: 'link', local: 'Default', profile: 'profile1' }), 'link');
+    ok(await call('founder', 'command', pin('pinfounder', 'fav:profile1')), 'a pin');
+    await synced('founder', 'founder sync');
+    ok(await run({ client: 'founder', do: 'putFile', text: 'a saved page' }), 'a saved page');
+    await synced('second', 'second sync');
+    const lapse = async () => assert.equal((await cloud.rpc('/update', { accountId, vault: grant.vault,
+      entitlement: { ...paid(), revision: 2, state: 'lapsed', paidThrough: Date.now() - 1000 } })).ok, true);
+    return { grant, membership: approval.membership, lapse };
+  }
+  async function cameHome(client, ...ids) {
+    ok(await run({ client, do: 'openHome' }), 'the Hub opens');
+    ok(await run({ client, do: 'hub', action: 'sync', args: {} }), 'what waited goes in');
+    holds(await hub(client, 'tree'), ...ids);
+    ok(await run({ client, do: 'hub', action: 'command', args: pin('pinafter', 'fav:profile1') }), 'it takes a write');
+    const files = ok(await run({ client, do: 'files' }), 'files').files.map(file => file.text);
+    assert.ok(files.includes('a saved page'), JSON.stringify(files));
+  }
+  return { cloud, run, state, ok, hosted, call, status, sync, synced, move, hub, steps, pin, holds, born, cameHome };
+}
+
+const skip = binary ? false : 'CRESCENT_HOSTED_REPLICA is not set';
+
+test('a vault made at Crescent Cloud comes home, and the other computer follows it', { skip }, async t => {
+  const c = await computers(t);
+  const { membership } = await c.born();
+  // What a follower that is behind asks the place the vault is at: its chain, in a signed request.
+  const chain = c.ok(await c.run({ client: 'second', do: 'chain' }), 'chain');
+  assert.deepEqual(chain.membership, membership);
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'done', JSON.stringify(answer));
+  assert.equal(c.state.accounts.published.length, 1);
+
+  // The retired service proves nothing to the follower: it waits, then follows the published receipt.
+  c.ok(await c.call('second', 'command', c.pin('pinqueued', 'fav:profile1')), 'queued');
+  assert.notEqual((await c.sync('second')).complete, true);
+  const waiting = await c.status('second');
+  assert.equal(waiting.pending, 1);
+  assert.equal(waiting.stopped, undefined, JSON.stringify(waiting));
+  await c.cameHome('founder', 'pinfounder');
+  const followed = c.ok(await c.run({ client: 'second', do: 'follow', receipts: c.state.accounts.published, membership,
+    host: '192.168.1.20', port: 4243 }), 'follow');
+  assert.equal(followed.moved, true);
+  assert.equal(followed.to, 'computer');
+  c.ok(await c.run({ client: 'second', do: 'join', peer: 'founder' }), 'join');
+  for (let i = 0; i < 4; i++) await c.sync('second');
+  assert.equal((await c.status('second')).pending, 0, JSON.stringify(await c.status('second')));
+  c.holds(await c.hub('founder', 'tree'), 'pinfounder', 'pinqueued', 'pinafter');
+});
+
+test('a vault comes home after its plan ended, with the edit that waited', { skip }, async t => {
+  const c = await computers(t);
+  const { lapse } = await c.born();
+  await lapse();
+  c.ok(await c.call('founder', 'command', c.pin('pinlapsed', 'fav:profile1')), 'command while lapsed');
+  await c.sync('founder');
+  const held = await c.status('founder');
+  assert.equal(held.pending, 1);
+  assert.equal(held.stopped, 'ENTITLEMENT_INACTIVE');
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  await c.cameHome('founder', 'pinfounder', 'pinlapsed');
+});
+
+test('a computer uploads its Hub with a lost activate answer, and takes it home again', { skip }, async t => {
+  const c = await computers(t);
+  await c.hub('mac', 'confirmKit');
+  await c.hub('mac', 'command', { command: { id: 'command-space', actor: { type: 'user' }, ops: [
+    { op: 'node.create', id: 'profile1', type: 'profile', parent: 'root', pos: 'a', meta: { name: 'Default' } },
+    { op: 'node.create', id: 'sa', type: 'space', parent: 'profile1', pos: 'a', meta: { name: 'Home' } }] } });
+  await c.hub('mac', 'command', c.pin('pinhub', 'sa'));
+  c.ok(await c.run({ client: 'mac', do: 'hubFile', text: 'a saved page' }), 'a saved page');
+
+  c.ok(await c.move('mac', 'start', { direction: 'upload' }), 'start');
+  c.state.drop = '/v2/hosting/activate';
+  const up = await c.steps('mac');
+  assert.equal(up.answer.state, 'done', `${JSON.stringify(up.answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  assert.ok(up.seen.includes('checking'), `The lost answer was settled by the outcome: ${up.seen}`);
+  assert.equal(c.state.drop, null);
+  c.ok(await c.run({ client: 'mac', do: 'reopen' }), 'the replica opens');
+  for (let i = 0; i < 4; i++) await c.sync('mac');
+  c.ok(await c.call('mac', 'command', c.pin('pincloud', 'sa')), 'an edit at the service');
+  await c.synced('mac', 'sync at the service');
+  c.holds(await c.call('mac', 'tree'), 'pinhub', 'pincloud');
+
+  c.ok(await c.move('mac', 'clear'), 'clear');
+  c.ok(await c.move('mac', 'start', { direction: 'home' }), 'start home');
+  const home = await c.steps('mac');
+  assert.equal(home.answer.state, 'done', `${JSON.stringify(home.answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  assert.equal(c.state.accounts.published.length, 2);
+  c.ok(await c.run({ client: 'mac', do: 'openHome' }), 'the Hub opens');
+  c.holds(await c.hub('mac', 'tree'), 'pinhub', 'pincloud');
+  const files = (await c.run({ client: 'mac', do: 'files' })).files.map(file => file.text);
+  assert.ok(files.includes('a saved page'), JSON.stringify(files));
+});
+
+test('a move home cancelled before the switch leaves Crescent Cloud serving', { skip }, async t => {
+  const c = await computers(t);
+  await c.born();
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  const paused = () => c.state.requests.some(request => request.path === '/v2/hosting/pause' && request.status === 200);
+  await c.steps('founder', paused);
+  assert.ok(paused(), 'Paused');
+  c.ok(await c.move('founder', 'cancel'), 'cancel');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'cancelled', JSON.stringify(answer));
+  assert.ok(!c.state.requests.some(request => request.path === '/v2/hosting/switch'));
+  c.ok(await c.call('founder', 'command', c.pin('pinagain', 'fav:profile1')), 'a command');
+  await c.synced('founder', 'the service serves');
+  assert.equal(c.state.accounts.published.length, 0);
+});
+
+test('a lost switch answer is settled by the outcome alone', { skip }, async t => {
+  const c = await computers(t);
+  await c.born();
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  c.state.drop = '/v2/hosting/switch';
+  const lost = await c.steps('founder', answer => answer.state === 'checking');
+  assert.equal(lost.answer.state, 'checking', JSON.stringify(lost.answer));
+  assert.equal((await c.move('founder', 'cancel')).error, 'TOO_LATE');
+  // While the service cannot be reached, nothing opens.
+  c.state.offline = true;
+  for (let i = 0; i < 3; i++) assert.equal((await c.move('founder', 'step')).state, 'checking');
+  c.state.offline = false;
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  await c.cameHome('founder', 'pinfounder');
+});
+
+test('a lapsed vault without a Recovery Kit gets one, and then comes home', { skip }, async t => {
+  const c = await computers(t);
+  const { membership, lapse } = await c.born();
+  const kit = membership.find(record => record.type === 'member.add' && record.role === 'recovery').device;
+  c.ok(await c.run({ client: 'founder', do: 'revoke', device: kit }), 'the Kit is revoked');
+  await c.synced('founder', 'founder sync');
+  await lapse();
+  c.ok(await c.move('founder', 'start', { direction: 'home' }), 'start');
+  const shown = await c.steps('founder', answer => answer.state === 'kit' && answer.kit);
+  assert.match(shown.answer.kit?.code ?? '', /^CRKIT2-/, JSON.stringify(shown.answer));
+  assert.ok(!c.state.requests.some(request => request.path === '/v2/hosting/pause'), 'Nothing is paused before the Kit is saved');
+  c.ok(await c.move('founder', 'kitSaved'), 'saved');
+  const { answer } = await c.steps('founder');
+  assert.equal(answer.state, 'done', `${JSON.stringify(answer)}\n${JSON.stringify(c.state.requests.slice(-6))}`);
+  await c.cameHome('founder', 'pinfounder');
 });

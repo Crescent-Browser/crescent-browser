@@ -6,7 +6,9 @@ core.cc
 crescent_sync.cc
 crypto.cc
 envelope.cc
+hosting_transfer.cc
 hub.cc
+hub_hosting.cc
 hub_client.cc
 hub_move.cc
 hub_server.cc

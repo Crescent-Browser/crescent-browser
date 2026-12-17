@@ -906,7 +906,7 @@ portable_cpp("sync_core") {
   }
   sources += [
     "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
-    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
+    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/envelope.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
     "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
     "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
@@ -1448,6 +1448,20 @@ portable_cpp("sync_hub_move_smoke") {
   sources = [ "native/core/sync/test/hub_move_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# Moving the whole Hub to Crescent Cloud and back (native/core/sync/README.md): the signed records between a computer, Crescent Cloud played by the test, and a phone.
+portable_cpp("sync_hosting_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# The driver of that move (native/core/sync/hosting_move.h): every network call failed every way and a crash around every durable write.
+portable_cpp("sync_hosting_move_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_move_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1567,6 +1581,8 @@ group("sync_core_smokes") {
     ":theme_sync_smoke",
     ":site_icon_store_smoke",
     ":sync_hub_move_smoke",
+    ":sync_hosting_smoke",
+    ":sync_hosting_move_smoke",
     ":hub_move_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
