@@ -97,7 +97,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   using EntitlementReply = base::OnceCallback<void(base::DictValue)>;
   void HostedEntitlement(EntitlementReply done);
   // The accounts page for this plan, to open in the default browser; empty when nothing may be sold here: an account that has a Personal Hub
-  // is never sent to pay (moving it comes in a later update), and neither is one whose answer is not known yet.
+  // is never sent to pay from Welcome (the Hub computer's Settings > Account moves it: hosted_move.h), and neither is one whose answer is not known yet.
   GURL HostedCheckoutPage(std::string_view plan, std::string_view interval) const;
   // Asked before that page is opened: can this sign-in make the vault it would pay for? "" when it can, else "computerSession", "offline" or "failed"
   // (cloud_account_policy.h: ComputerSessionAnswer). Changes nothing on the service.

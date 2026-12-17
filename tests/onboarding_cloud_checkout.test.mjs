@@ -154,7 +154,10 @@ test('an account with a Personal Hub is told so and never sent to pay', () => {
   const check = js.match(/async function checkCloudAccount\(\) \{[\s\S]*?\n  \}/)[0];
   assert.ok(check.indexOf("setCloudPhase('error', 'personalHub')") > 0);
   assert.ok(check.indexOf("setCloudPhase('error', 'personalHub')") < check.indexOf('readEntitlement()'));
-  assert.match(js, /Moving a Personal Hub to Crescent Cloud comes in a later update/);
+  assert.match(js, /To move your Hub to Crescent Cloud, open Settings › Account on the computer that hosts it/);
+  assert.doesNotMatch(js, /comes in a later update/);
+  // While the library moves, native answers `moving` to every step: the page says so and can check again.
+  assert.match(js, /\n    moving: 'Your library is moving/);
 });
 
 test('a Cloud Mac saves its Recovery Kit on the checklist, and a second Mac shows its code', () => {
