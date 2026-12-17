@@ -962,7 +962,20 @@ std::string CloudAccount::HostedRelationshipOf(const std::string& account) {
 
 GURL CloudAccount::ServiceOrigin() { return ConfiguredOrigin(); }
 
-void CloudAccount::ForgetHostedChoice() { profile_->GetPrefs()->ClearPref(kCloudHostedPref); }
+void CloudAccount::ForgetHostedChoice() {
+  profile_->GetPrefs()->ClearPref(kCloudHostedPref);
+#if BUILDFLAG(IS_MAC)
+  // The pairing with Crescent Cloud was closed by the move. Without this, Settings and Welcome show Crescent Cloud until the next start.
+  hosted_loader_.reset();
+  hosted_sync_ = hosted_flow_ = setup_client_ = false;
+  hosted_problem_.clear();
+  hosted_enrollment_.clear();
+  hosted_request_code_.clear();
+  hosted_requests_.clear();
+  confirmed_setup_relationship_.clear();
+#endif
+  Notify();
+}
 
 void CloudAccount::HostedMoveCall(const std::string& method, const std::string& path, const std::string& body,
                                   base::OnceCallback<void(int, std::string)> done) {

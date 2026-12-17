@@ -197,7 +197,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // One request of the move to the accounts service (the hosted-hub routes and the hub-setup lookup), on a slot of its own. `done` runs with the HTTP status (0: no answer) and the
   // body; with 0 and "" when this Profile is not signed in.
   void HostedMoveCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
-  // The library is on this computer now: this Profile no longer asks for Crescent Cloud.
+  // The library is on this computer now: this Profile no longer asks for Crescent Cloud, and no longer counts as one of its computers.
   void ForgetHostedChoice();
   // A move is kept on this computer and its own part is not finished (Local State crescent.hosted_move): the other ways this computer changes what it is stand aside.
   static bool HostedMoveUnderWay();
