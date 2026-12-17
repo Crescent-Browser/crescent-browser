@@ -1002,6 +1002,20 @@ executable("hosted_move_smoke") {
   testonly = true
   sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
 }
+# What this Mac does when a Crescent Cloud plan ends: the rules (plan_end_policy.h) and the service that keeps and acts on the account service's answer (plan_end_engine.h), with no
+# Chromium in them; the browser gives it its host (plan_end.h). The engine reads the answer with the core's JSON reader, which throws, hence portable_cpp.
+portable_cpp("plan_end_engine") {
+  kind = "source_set"
+  sources = [ "plan_end_engine.cc", "plan_end_engine.h", "plan_end_policy.h" ]
+  public_deps = [ ":sync_core" ]
+}
+# The same against a played account service, two computers that ask, a move that can fail and a crash after every write.
+portable_cpp("plan_end_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "plan_end_smoke.cc" ]
+  deps = [ ":plan_end_engine" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -1612,6 +1626,7 @@ group("sync_core_smokes") {
     ":hub_move_smoke",
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
+    ":plan_end_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",
