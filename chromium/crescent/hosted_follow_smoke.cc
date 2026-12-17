@@ -279,8 +279,11 @@ void FollowMay() {
 
 void FollowTiming() {
   const int64_t minute = 60 * 1000;
-  const int64_t waits[] = {0, 1, 2, 4, 8, 16, 30, 30, 30};
-  for (int i = 0; i < 9; ++i) Check(hf::BackoffMs(i) == waits[i] * minute, "about a minute doubling to half an hour, after " + std::to_string(i));
+  int failures = 0;
+  for (const int64_t wait : {0, 1, 2, 4, 8, 16, 30, 30, 30}) {
+    Check(hf::BackoffMs(failures) == wait * minute, "about a minute doubling to half an hour, after " + std::to_string(failures));
+    ++failures;
+  }
   Check(hf::BackoffMs(1000) == 30 * minute, "never past half an hour");
   Timing fresh;
   Check(hf::RunIn(Reason::kMoved, fresh, 5) == std::optional<int64_t>(0) && hf::RunIn(Reason::kPlacement, fresh, 5) == std::optional<int64_t>(0), "a proof or another place looks at once");
