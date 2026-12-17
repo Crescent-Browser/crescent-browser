@@ -296,6 +296,11 @@ final class SyncEngine {
     private var generation = 0
     /// The change socket of a vault on Crescent Cloud, while the app is on screen.
     private var changes: Task<Void, Never>?
+    /// The change socket is open and the pinned key signed its upgrade: the service says when the library changed. `isWatchingForChanges` is not this,
+    /// as it holds too while a lost connection waits to be opened again.
+    @ObservationIgnored private(set) var isHearingChanges = false
+    /// When a pass last ended with nothing left to do; `nil` after one that did not.
+    @ObservationIgnored private var workedAt: Date?
     private var joining = false
     private let now: () -> Date
     /// Called after a run that reached the paired Hub (what it pulled may have changed the synced tree).
@@ -582,14 +587,17 @@ final class SyncEngine {
             var lost = 0
             while !Task.isCancelled, let self, self.generation == startedIn, self.mayWatch {
                 if let hints = await session.client.watch() {
+                    // (the first hint is the signed upgrade itself; the stream ends with the connection)
                     for await _ in hints {
                         lost = 0
                         guard !Task.isCancelled, self.mayWatch else { break }
+                        self.isHearingChanges = true
                         let pass = Task { await self.sync(reason: .manual) }          // (closing the socket does not cut a sync off)
                         _ = await pass.value
                     }
                 }
                 guard !Task.isCancelled else { return }
+                self.isHearingChanges = false
                 lost += 1
                 try? await Task.sleep(for: .seconds(min(Self.pollBackoffLimit, Self.backoff(afterFailures: lost))))
             }
@@ -603,6 +611,17 @@ final class SyncEngine {
     func stopWatchingForChanges() {
         changes?.cancel()
         changes = nil
+        isHearingChanges = false
+    }
+
+    /// How long the change socket stands in for the app's own poll before Crescent Cloud is asked anyway.
+    static let livePollInterval: TimeInterval = 300
+
+    /// Asking now would only wake the vault: the socket says when there is something new, there is nothing to send, and the last pass worked, not long
+    /// ago. (A computer's Hub has no change socket, and is polled.)
+    private var pollHasNothingToAsk: Bool {
+        guard isHearingChanges, queued == 0, let workedAt else { return false }
+        return now().timeIntervalSince(workedAt) < Self.livePollInterval
     }
 
     // MARK: Syncing (#68)
@@ -617,6 +636,7 @@ final class SyncEngine {
         guard !isSuspended else { return nil }          // signed out of the account whose Hub this is: the pairing waits, nothing is sent or read
         guard moved == nil else { return nil }          // (the library is not there any more: nothing is sent to where it was)
         adoptSignedInAccount()
+        if reason == .poll, pollHasNothingToAsk { return nil }
         let impatient = reason == .foreground || reason == .networkChanged || reason == .userAsked
         if let active {
             // A poll asks what the pass under way is already asking: one more pass for it would make a sync that cannot reach the Hub run for ever.
@@ -644,6 +664,7 @@ final class SyncEngine {
             rerunRequested = false
             lastPass = nil
             last = await syncOnce(session, discovery: discovery)
+            workedAt = if let last, last.finishedCleanly, last.complete { now() } else { nil }
             await returnToVerified(session, reached: last?.verified == true || lastPass?.reached == true, startedIn: startedIn)
             endPass()          // (after the client is back where it will be asked: a tab told "connected" asks the address the pass left it on)
             await refresh()

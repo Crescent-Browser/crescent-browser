@@ -476,7 +476,7 @@ final class HostedHubTests: XCTestCase {
 
     func testOnlyOneChangeSocketAtATimeAndForgettingClosesIt() async throws {
         let fixture = try await HostedFixture.make()
-        let sockets = FakeSockets(crypto: fixture.service.crypto, handle: fixture.service.handle) { [.opened(status: 101, signature: $0)] }
+        let sockets = FakeSockets(crypto: fixture.service.crypto, handle: fixture.service.handle, staysOpen: true) { [.opened(status: 101, signature: $0)] }
         let phone = fixture.client(sockets: sockets)
         try await fixture.joined(phone)
         let first = await phone.watch()

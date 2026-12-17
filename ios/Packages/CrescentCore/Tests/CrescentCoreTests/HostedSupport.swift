@@ -232,26 +232,41 @@ final class HostedService: HubHTTP, @unchecked Sendable {
 /// Change sockets that say what a test tells them to, once connected.
 final class FakeSocket: HubSocket, @unchecked Sendable {
     private let events: [HubSocketEvent]
+    private let staysOpen: Bool
     private let lock = NSLock()
     private var closed = false
+    private var open: AsyncStream<HubSocketEvent>.Continuation?
     var isClosed: Bool { lock.lock(); defer { lock.unlock() }; return closed }
 
-    init(events: [HubSocketEvent]) { self.events = events }
+    /// `staysOpen`: the connection lasts after `events`, until it is closed.
+    init(events: [HubSocketEvent], staysOpen: Bool = false) { self.events = events; self.staysOpen = staysOpen }
 
     func connect() -> AsyncStream<HubSocketEvent> {
         AsyncStream { continuation in
             for event in events { continuation.yield(event) }
-            continuation.finish()
+            lock.lock()
+            let kept = staysOpen && !closed
+            if kept { open = continuation }
+            lock.unlock()
+            if !kept { continuation.finish() }
         }
     }
 
-    func close() { lock.lock(); closed = true; lock.unlock() }
+    func close() {
+        lock.lock()
+        closed = true
+        let kept = open
+        open = nil
+        lock.unlock()
+        kept?.finish()
+    }
 }
 
 final class FakeSockets: @unchecked Sendable {
     private let crypto: CryptoProvider
     private let handle: UInt64
     private let script: @Sendable (String) -> [HubSocketEvent]
+    private let staysOpen: Bool
     private let lock = NSLock()
     private var sockets: [FakeSocket] = []
     private var asked: [URLRequest] = []
@@ -259,15 +274,15 @@ final class FakeSockets: @unchecked Sendable {
     var requests: [URLRequest] { lock.lock(); defer { lock.unlock() }; return asked }
 
     /// `script` is given the upgrade's signature (SPEC 10.2: over the request's signature, status 101 and an empty body), made by this key.
-    init(crypto: CryptoProvider, handle: UInt64, script: @escaping @Sendable (String) -> [HubSocketEvent]) {
-        self.crypto = crypto; self.handle = handle; self.script = script
+    init(crypto: CryptoProvider, handle: UInt64, staysOpen: Bool = false, script: @escaping @Sendable (String) -> [HubSocketEvent]) {
+        self.crypto = crypto; self.handle = handle; self.staysOpen = staysOpen; self.script = script
     }
 
     func make(_ request: URLRequest) -> FakeSocket {
         let empty = SHA256.hash(data: Data()).map { String(format: "%02x", $0) }.joined()
         let text = ["crescent/v2/response", request.value(forHTTPHeaderField: "Crescent-Signature") ?? "", "101", empty].joined(separator: "\n")
         let signature = (try? crypto.sign(handle: handle, message: Data(text.utf8)))?.base64EncodedString() ?? ""
-        let socket = FakeSocket(events: script(signature))
+        let socket = FakeSocket(events: script(signature), staysOpen: staysOpen)
         lock.lock(); sockets.append(socket); asked.append(request); lock.unlock()
         return socket
     }

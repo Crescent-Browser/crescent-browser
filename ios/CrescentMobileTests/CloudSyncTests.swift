@@ -764,6 +764,88 @@ final class CloudSyncEngineTests: XCTestCase {
         XCTAssertEqual(sockets.made.count, made)
     }
 
+    /// A counting stand-in: every read of the journal is one more time the vault was woken.
+    private func reads(_ phone: CloudPhone) -> Int {
+        phone.fixture.service.requests.filter { $0.method == "GET" && $0.path.contains("/v2/ops") }.count
+    }
+
+    func testAnOpenSocketTheServiceSignedStandsInForThePoll() async throws {
+        let phone = try await phone()
+        var time = Date()
+        phone.now = { time }
+        final class Line: @unchecked Sendable { var answers = true }
+        let line = Line()
+        let sockets = FakeSockets(crypto: phone.fixture.service.crypto, handle: phone.fixture.service.handle, staysOpen: true) {
+            line.answers ? [.opened(status: 101, signature: $0)] : []
+        }
+        phone.sockets = sockets
+        let sync = await phone.joined()
+        XCTAssertFalse(sync.isHearingChanges)
+        phone.foreground = true
+        _ = await sync.sync(reason: .userAsked)
+        try await waitUntil("the signed upgrade and its pass") { sync.isHearingChanges && !sync.isSyncing }
+        try await Task.sleep(for: .milliseconds(100))
+
+        var before = reads(phone)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertEqual(reads(phone), before, "the socket says when there is something new")
+
+        // something to send is sent on the poll
+        try await phone.write(sync)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(reads(phone), before)
+        XCTAssertEqual(sync.queued, 0)
+
+        // a while without a pass is a reason to ask anyway
+        before = reads(phone)
+        time += SyncEngine.livePollInterval - 1
+        _ = await sync.sync(reason: .poll)
+        XCTAssertEqual(reads(phone), before)
+        time += 2
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(reads(phone), before)
+
+        // so is a pass that failed: the back-off applies, as it does without a socket
+        phone.fixture.service.rule = { _ in .unreachable }
+        _ = await sync.sync(reason: .userAsked)
+        phone.fixture.service.rule = nil
+        before = reads(phone)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertEqual(reads(phone), before, "backing off")
+        time += SyncEngine.pollBackoffLimit + 1
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(reads(phone), before)
+
+        // the connection is lost, and the next one never gets an answer: a watch is under way, and nothing is heard
+        before = reads(phone)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertEqual(reads(phone), before)
+        line.answers = false
+        try XCTUnwrap(sockets.made.last).close()
+        try await waitUntil("the loss") { !sync.isHearingChanges }
+        XCTAssertTrue(sync.isWatchingForChanges)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(reads(phone), before, "the poll is back at once")
+        sync.stopWatchingForChanges()
+    }
+
+    func testASocketTheServiceDidNotSignLeavesThePollAsItWas() async throws {
+        let phone = try await phone()
+        let sockets = FakeSockets(crypto: phone.fixture.service.crypto, handle: phone.fixture.service.handle, staysOpen: true) { _ in
+            [.opened(status: 101, signature: Data(count: 64).base64EncodedString()), .message]
+        }
+        phone.sockets = sockets
+        let sync = await phone.joined()
+        phone.foreground = true
+        _ = await sync.sync(reason: .userAsked)
+        try await waitUntil("the socket to be refused") { sockets.made.first?.isClosed == true && !sync.isSyncing }
+        XCTAssertFalse(sync.isHearingChanges)
+        let before = reads(phone)
+        _ = await sync.sync(reason: .poll)
+        XCTAssertGreaterThan(reads(phone), before)
+        sync.stopWatchingForChanges()
+    }
+
     func testAComputersPairingWaitsUntilTheAccountSaysWhereItsLibraryIs() async throws {
         let defaults = UserDefaults(suiteName: "cloud-hold-\(UUID().uuidString)")!
         var email: String? = "ana@example.com"

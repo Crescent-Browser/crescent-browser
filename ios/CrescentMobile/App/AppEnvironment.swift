@@ -471,7 +471,8 @@ final class AppEnvironment {
         poller.start()
     }
 
-    /// While the app is open the phone asks the desktop for news every 15 seconds (see `ForegroundPoller`).
+    /// While the app is open the phone asks the desktop for news every 15 seconds (see `ForegroundPoller`). Crescent Cloud says when there is something
+    /// new, so the engine lets most of these go while it is listening to it.
     private(set) lazy var poller = ForegroundPoller(
         isActive: { UIApplication.shared.applicationState == .active },
         action: { [weak self] in
