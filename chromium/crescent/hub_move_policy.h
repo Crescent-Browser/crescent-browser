@@ -234,6 +234,7 @@ enum class Blocker {
   kHubNeedsUpdate,    // the Hub does not know the move calls (404)
   kHubNotReady,       // the Hub's Recovery Kit is not saved, membership work waits, or it is not level with its journal
   kNoInternet,
+  kCloudMove,         // this computer is moving the library to or from Crescent Cloud (hosted_move.h)
 };
 struct Facts {
   bool signed_in = false;
@@ -248,8 +249,10 @@ struct Facts {
   bool hub_knows_move = true;
   bool hub_ready = true;
   bool online = true;
+  bool cloud_move = false;           // a move to or from Crescent Cloud is under way here
 };
 inline Blocker FirstBlocker(const Facts& f) {
+  if (f.cloud_move) return Blocker::kCloudMove;  // first: while it lasts, the others may only be its doing
   if (!f.signed_in || !f.joined || !f.steady || f.mass_removal_waiting || f.replica_blocked) return Blocker::kNotJoined;
   if (f.several_profiles_signed_in || f.other_pairing_here || f.hub_is_another_accounts) return Blocker::kOtherAccount;
   if (!f.online) return Blocker::kNoInternet;
@@ -274,6 +277,7 @@ inline std::string BlockerText(Blocker b, const std::string& hub_name) {
     case Blocker::kHubNeedsUpdate: return "Update Crescent Browser on " + Name(hub_name, "your Hub") + ".";
     case Blocker::kHubNotReady: return Name(hub_name, "Your Hub") + " isn’t ready to move yet. Save its Recovery Kit and try again.";
     case Blocker::kNoInternet: return "Moving your Hub needs the internet.";
+    case Blocker::kCloudMove: return "Your library is moving to or from Crescent Cloud. Try again once that has finished.";
   }
   return std::string();
 }
@@ -303,6 +307,12 @@ inline std::string FailureText(const std::string& code, const std::string& hub_n
   if (code == "target_hosts") return "This computer already hosts another account’s Hub.";
   if (code == "NOT_LEVEL") return "This computer wasn’t up to date with " + Name(hub_name, "your Hub") + ". Your Hub did not move. Try again.";
   if (code == "OFFLINE") return "Finishing the move needs the internet. It continues by itself.";
+  // A library that has been on Crescent Cloud is not handed straight from one computer to another: it goes there and comes home again.
+  if (code == "HOSTED")
+    return "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On " + Name(hub_name, "your Hub") +
+           ", choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.";
+  if (code == "UNAVAILABLE")
+    return "This computer couldn’t check your library with " + Name(hub_name, "your Hub") + " just now, so your Hub did not move. Try again in a moment.";
   if (code == "PROFILES_WAITING") return "Your Hub’s Profiles couldn’t all be opened on this computer, so your Hub did not move. Open them from the Profiles menu, then try again.";
   return "Your Hub did not move. Try again later.";
 }

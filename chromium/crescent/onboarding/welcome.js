@@ -1384,6 +1384,9 @@
     rejoinFailed: 'Crescent Browser couldn’t set the old connection aside, so nothing was changed. Check that this Mac’s disk isn’t full or locked, then try again.',
     // The Mac that hosts the account's Hub does not sign out (native: MaySignOut); the same words are in Settings.
     signOutBlocked: 'This computer is your Hub, so it stays signed in: your other devices sync through it. To sign out, first make another computer your Hub in its Settings › Account.',
+    moving: 'Your library is moving to another place. Check again once that has finished, or see how it is going in Settings › Account.',
+    // While the library moves to or from Crescent Cloud, signing out is done in Settings, which says first what it does to the move.
+    signOutMoving: 'Your library is moving. To sign out during the move, open Settings › Account.',
   };
   // Why a Hub could not be claimed. The page is told which: several signed-in Profiles is a rule of the browser,
   // a saved connection to another Hub is something Check again can clear once that Hub is known to be gone.
@@ -2369,7 +2372,7 @@
     // (The conflict's name alone is not enough: another account's saved pairing is refused whatever this account has, so the lookup's own answer must say there is no Hub.)
     const noHubYet = setupState === 'conflict' && accountsWithoutHub.has(result.conflict) && result.accountHasNoHub === true;
     $('setup-continue').hidden = !(['guest', 'local'].includes(setupState) || noHubYet);
-    $('setup-retry').hidden = !['changed', 'conflict', 'unavailable', 'rejoinFailed', 'signOutBlocked'].includes(setupState) || (setupState === 'conflict' && refusalsWithoutRetry.has(result.conflict));
+    $('setup-retry').hidden = !['changed', 'conflict', 'unavailable', 'rejoinFailed', 'signOutBlocked', 'signOutMoving', 'moving'].includes(setupState) || (setupState === 'conflict' && refusalsWithoutRetry.has(result.conflict));
     // Sign out is the way out of every refusal of an account that has a Hub, or could not be checked; the refusals waiting cannot change keep it too (use the other account: its pairing and Hub are untouched).
     // Never where native refuses it: the last Profile signed in to the account that hosts this Mac's Hub (native answers signOutBlocked, which keeps Check again). A second Profile of the same
     // account on the Hub computer may sign out (the other keeps the Hub), so hostsHub alone does not hide the button.
@@ -2757,7 +2760,7 @@
     // An account with a Personal Hub is never sent to pay: the card says why instead of offering it.
     const personal = open && accountPersonalHub;
     if (personal) {
-      $('setup-cloud-line').textContent = 'Moving a Personal Hub to Crescent Cloud comes in a later update';
+      $('setup-cloud-line').textContent = 'To move your Personal Hub here, open Settings › Account on your Hub';
       cta.hidden = true;
     }
     card.setAttribute('aria-disabled', String(personal || (chosen && ctaState !== 'go')));
@@ -3000,7 +3003,7 @@
         openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open your web browser. Try again, or choose another option.'],
         account: ['This account needs attention first.', 'Crescent Browser can’t use Crescent Cloud with this account as it is. Choose another option, or go back to the account step.'],
         computerSession: ['Sign in another way for Crescent Cloud.', 'This sign-in can’t set up Crescent Cloud, so checkout wasn’t opened. Sign out, then sign in with Apple, Google or Microsoft. Email and password can’t set up Cloud yet.'],
-        personalHub: ['You already have a Personal Hub.', 'Moving a Personal Hub to Crescent Cloud comes in a later update, so there is nothing to pay. You can keep using your Personal Hub, free.'],
+        personalHub: ['You already have a Personal Hub.', 'There is nothing to pay here. To move your Hub to Crescent Cloud, open Settings › Account on the computer that hosts it. You can also keep using it, free.'],
       }[cloudFlow.error] || ['Something went wrong.', 'Try again, or choose another option.'],
     }[phase];
     const [title, lede] = copy;

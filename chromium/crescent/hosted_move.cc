@@ -16,6 +16,7 @@
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -548,11 +549,13 @@ void HostedMove::Refresh() {
     view.need_bytes = answer_.need_bytes;
     view.free_bytes = answer_.free_bytes;
     view.can_cancel = answer_.can_cancel && !Flag("settled");
+    view.can_dismiss = Flag("settled") && hosted_move::Over(view.state);
     if (view.state == "kit") {
       view.kit_code = kit_code_;
       view.kit_file = kit_file_;
     }
   }
+  QaShow(&view);
   view_ = std::move(view);
   QaTrace(base::DictValue()
               .Set("event", "state")
@@ -831,6 +834,18 @@ void HostedMove::QaPoll() {
 }
 
 void HostedMove::OnQa(std::string text) {
+  // What only changes the screens: "show ..." and "offer ..." (hosted_move_text.h). Nothing of a move is made, stored or asked by these.
+  for (const std::string_view line : base::SplitStringPiece(text, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    if (const std::optional<MoveFacts> shown = ParseQaShow(line)) {
+      qa_shown_ = shown->state == "idle" ? std::nullopt : shown;
+    } else if (line.starts_with("offer ")) {
+      const std::string_view name = line.substr(6);
+      qa_offer_ = QaOfferFacts(name) ? std::string(name) : std::string();
+    } else {
+      continue;
+    }
+    Refresh();
+  }
   for (const QaCommand command : ParseQa(text)) {
     switch (command) {
       case QaCommand::kUpload: StartUpload(base::DoNothing()); break;
@@ -841,6 +856,25 @@ void HostedMove::OnQa(std::string text) {
       case QaCommand::kDismiss: Dismiss(); break;
     }
   }
+}
+
+// The screens of a move as the QA file describes it, over the real view.
+void HostedMove::QaShow(View* view) const {
+  view->qa_offer = qa_offer_;
+  if (!qa_shown_) return;
+  view->state = qa_shown_->state;
+  view->direction = qa_shown_->direction;
+  view->problem = qa_shown_->problem;
+  view->files_done = qa_shown_->files_done;
+  view->files_total = qa_shown_->files_total;
+  view->bytes_done = qa_shown_->bytes_done;
+  view->bytes_total = qa_shown_->bytes_total;
+  view->need_bytes = qa_shown_->need_bytes;
+  view->free_bytes = qa_shown_->free_bytes;
+  view->can_cancel = qa_shown_->can_cancel;
+  view->can_dismiss = qa_shown_->can_dismiss;
+  view->kit_code = qa_shown_->has_kit ? "SAMPLE-ONLY-NOT-A-RECOVERY-KIT" : "";
+  view->kit_file.clear();
 }
 
 // States, ids and codes only: never a Kit, a key or a token.

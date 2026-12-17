@@ -1016,6 +1016,11 @@ executable("hosted_move_smoke") {
   testonly = true
   sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
 }
+# What the screens say about that move, and which buttons they offer (hosted_move_text.h), pure.
+executable("hosted_move_text_smoke") {
+  testonly = true
+  sources = [ "hosted_move_text_smoke.cc", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -1634,6 +1639,7 @@ group("sync_core_smokes") {
     ":hub_move_smoke",
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
+    ":hosted_move_text_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",

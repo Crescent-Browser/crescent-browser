@@ -1,5 +1,24 @@
 # Implementation status — 2026-11-13
 
+## Moving the library to Crescent Cloud and back: the screens (2026-12-17, branch `desktop/hosted-move-screens`)
+
+Settings > Account has the screens for a move a person chooses: **Move to Crescent Cloud** on the Hub Mac and **Move to this Mac** on a Mac that syncs through Crescent Cloud, each after a confirmation. When something the person can fix stands in the way, the offer says what. While a move is kept, one card stands in place of the other sync cards: what is happening, progress in files and size, what it waits for and what to do, Try Again and Cancel Move where they are accepted, the new Recovery Kit when the move makes one, and how it ended. When a move waits for the person (the new Recovery Kit, free disk space, signing in), the sidebar's sync status says so and opens Settings. Signing out during a move asks first in Settings, and Welcome leaves it to Settings. A move of the Hub between computers says why it can't go when Crescent Cloud is involved.
+
+**Where:** `chromium/crescent/hosted_move_text.h` (every sentence and choice of button), `settings_view.cc` (layout, offer, confirmations), `sync_status_policy.h` and `prism_views.cc` (sidebar), `hub_move_policy.h` and `hub_move.cc`, `cloud_account.cc` and `onboarding/welcome.js` (signing out from Welcome). `HostedMove::View` gained `can_dismiss` and `qa_offer`.
+
+**Seeing each screen (not in an official build):** start with `--use-mock-keychain --crescent-hosted-move-qa=<file>`, open Settings > Account in an ordinary window, and write a line to `<file>` (it is read and removed within about a second):
+
+- `show <state> <upload|home|-> [problem]` draws the card of a move that does not exist; `show off` goes back to the real one. States: `starting`, `preparing`, `copying`, `kit`, `switching`, `checking`, `finishing`, `cancelling`, `done`, `cancelled`, `failed`. Problem codes are those of `WaitingText` and `EndedText`.
+- `offer <upload|home|accounts|hubdown|kitunsaved|pending|noplan|checkfailed>` draws the offer to start; `offer off` goes back. It shows only while no card stands alone.
+
+The lines themselves move, store and ask for nothing, and the Kit shown, copied or saved is a made-up one. On a drawn card, Try Again, Cancel Move, Dismiss and I’ve Saved It have no move to act on (`show off` closes it). The button of a drawn offer and its confirmation are the real ones: confirming starts a move if one can start, and otherwise shows why not, so use a test profile that is signed out.
+
+**Checked:** `hosted_move_text_smoke` (every state, direction and problem: a sentence for each, a button only where its call is accepted), `hosted_move_smoke` and `hub_move_hosted_smoke` through `tools/check-policy-smokes.sh`; `npm test`; `node --test tests/*.test.mjs`.
+
+**Checked 2026-12-18 in a development build** against the development accounts and sync services, with a test account and a library of one Profile: a move to this Mac and one back to Crescent Cloud, started and confirmed in Settings; a pin made in between came along; a move cancelled while it waited; a move that went on after the browser was quit while it waited, and after it was killed during the switch. The cards for the states `kit`, `copying`, `switching`, `checking`, `done` and `failed` were drawn with the QA lines and looked at.
+
+**Not checked:** a library with files in it or with several Profiles, another Mac or phone that follows the move, VoiceOver, and the sign-out question.
+
 ## Idle tabs give their memory back (2026-12-17, branch `memory/unload-idle-tabs`)
 
 Stages 2a and 2c of `docs/plans/memory.md`. A Today tab nobody has looked at for six hours is unloaded: it stays in the sidebar and loads again when it is opened. When the Mac is critically short of memory, an idle pin or Favorite may be unloaded too, one page at a time, the longest unused first.
