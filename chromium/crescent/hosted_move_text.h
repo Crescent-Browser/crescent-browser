@@ -90,9 +90,12 @@ inline constexpr std::string_view kKitText =
     "This is the only way to get your sync back if you lose every device. Copy it somewhere safe, such as a password manager. "
     "Anyone who has it can restore your sync, so keep it private.";
 
-// Trying again can change something: the move waits for this, rather than closing because of it.
+// Crescent Cloud said there is no room. The driver checks what became of the step, and closes an upload that was refused for this.
+inline bool NoRoomThere(std::string_view problem) { return problem == "deviceLimit" || problem == "storageFull"; }
+// Trying again can change something: the move waits for this, and is not being checked on or closed because of it.
 inline bool TryAgainHelps(std::string_view state, std::string_view problem) {
-  if (state == "cancelling" && (problem == "deviceLimit" || problem == "storageFull")) return false;
+  if (NoRoomThere(problem) && (state == "checking" || state == "cancelling")) return false;
+  if (problem == "disk" && state == "cancelling") return false;  // (This Mac filled up while copying: the driver stops the move.)
   for (std::string_view helped : {"offline", "unconfirmed", "disk", "planEnded", "deviceLimit", "storageFull", "account", "store", "files", "membership", "otherMove",
                                   "unavailable", "timedOut", "pinMismatch", "conflict", "replica"}) {
     if (problem == helped) return true;
@@ -100,12 +103,13 @@ inline bool TryAgainHelps(std::string_view state, std::string_view problem) {
   return false;
 }
 
+// How much the move needs and how much there is, or "" when that was not measured.
 inline std::string DiskText(const MoveFacts& facts) {
-  if (facts.need_bytes <= 0) return "This Mac doesn’t have enough free space. Free up some space, then try again.";
+  if (facts.need_bytes <= 0) return "";
   std::string text(ByDirection(facts.direction, "Moving your library needs ", "Moving your library here needs ", "Moving your library needs "));
   text += SizeText(facts.need_bytes, true) + " of free space.";
   if (facts.free_bytes >= 0) text += " This Mac has " + SizeText(facts.free_bytes, false) + " free.";
-  return text + " Free up some space, then try again.";
+  return text;
 }
 
 // What a move under way waits for, and the one thing the person can do about it. "" when nothing is wrong.
@@ -115,14 +119,22 @@ inline std::string WaitingText(const MoveFacts& facts) {
   if (p.empty()) return "";
   if (p == "offline") return "This Mac can’t reach Crescent Cloud. Check your internet connection. The move goes on by itself once it’s back.";
   if (p == "unconfirmed") return "Crescent Cloud hasn’t confirmed the last step. Crescent Browser keeps asking, and you can try again now.";
-  if (p == "disk") return DiskText(facts);
+  if (p == "disk") {
+    const std::string sizes = DiskText(facts);
+    if (cancelling) return "This Mac ran out of free space, so the move is being cancelled." + (sizes.empty() ? "" : " " + sizes);
+    return (sizes.empty() ? std::string("This Mac doesn’t have enough free space.") : sizes) + " Free up some space, then try again.";
+  }
   if (p == "planEnded") return "Your Crescent Cloud plan isn’t active, so the move is waiting. Check your account, then try again.";
-  if (p == "deviceLimit")
-    return cancelling ? "Crescent Cloud has no room for another device on your account, so the move is being cancelled."
-                      : "Crescent Cloud has no room for another device on your account. Remove a device you no longer use, then try again.";
-  if (p == "storageFull")
-    return cancelling ? "Your library is larger than your Crescent Cloud storage, so the move is being cancelled."
-                      : "Your library is larger than your Crescent Cloud storage. Check your account, then try again.";
+  if (p == "deviceLimit") {
+    if (cancelling) return "Crescent Cloud has no room for another device on your account, so the move is being cancelled.";
+    if (facts.state == "checking") return "Crescent Cloud has no room for another device on your account.";
+    return "Crescent Cloud has no room for another device on your account. Remove a device you no longer use, then try again.";
+  }
+  if (p == "storageFull") {
+    if (cancelling) return "Your library is larger than your Crescent Cloud storage, so the move is being cancelled.";
+    if (facts.state == "checking") return "Your library is larger than your Crescent Cloud storage.";
+    return "Your library is larger than your Crescent Cloud storage. Check your account, then try again.";
+  }
   if (p == "account") return "The move is waiting for the account that started it. Sign back in to that account to go on.";
   if (p == "realm") return "Another kind of Crescent Browser started this move. Open that one to go on with it.";
   if (p == "updateRequired") return "A newer version of Crescent Browser started this move. Update Crescent Browser to go on with it.";
@@ -142,7 +154,7 @@ inline std::string WaitingText(const MoveFacts& facts) {
   if (p == "conflict") return "Crescent Cloud’s records of this move don’t agree. It can’t go on until Crescent Cloud puts that right.";
   if (p == "replica") return "This Mac’s copy of your library can’t be used just now. Quit and reopen Crescent Browser, then try again.";
   // (A code this version does not know.)
-  return "Something is holding up the move. Update Crescent Browser, then try again.";
+  return "Something is holding up the move. Updating Crescent Browser may help.";
 }
 
 // Why a move that did not happen ended, and what to do. "" for one the person cancelled.
@@ -225,7 +237,8 @@ inline std::optional<Card> CardFor(const MoveFacts& facts) {
     else if (facts.state == "checking") card.advice = "Nothing changes until Crescent Cloud confirms it.";
   }
   if (card.kit) card.buttons = {Button::kSaveKit, Button::kCopyKit, Button::kKitSaved};
-  if (facts.problem == "planEnded" || (facts.problem == "storageFull" && facts.state != "cancelling")) card.buttons.push_back(Button::kAccountPage);
+  if (facts.problem == "planEnded" || facts.problem == "notTarget" || (facts.problem == "storageFull" && TryAgainHelps(facts.state, facts.problem)))
+    card.buttons.push_back(Button::kAccountPage);
   if (TryAgainHelps(facts.state, facts.problem)) card.buttons.push_back(Button::kRetry);
   if (facts.can_cancel) card.buttons.push_back(Button::kCancel);
   return card;
@@ -363,7 +376,7 @@ inline std::string_view StartRefusedText(std::string_view code) {
 inline MoveNeed NeedFor(std::string_view state, std::string_view problem) {
   if (!UnderWay(state)) return MoveNeed::kNone;
   if (problem == "account") return MoveNeed::kSignIn;
-  if (problem == "disk") return MoveNeed::kDisk;
+  if (problem == "disk") return state == "cancelling" ? MoveNeed::kNone : MoveNeed::kDisk;
   return state == "kit" ? MoveNeed::kKit : MoveNeed::kNone;
 }
 

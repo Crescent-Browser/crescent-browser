@@ -92,6 +92,10 @@ void TextEveryCard() {
             Plain(mt::ButtonText(button), where);
           }
           Check(card->progress == false || state == "copying", where + ": the bar is for copying");
+          // What a sentence tells the person to do, the card lets them do.
+          const std::string advice = Lower(card->advice);
+          if (!over) Check(advice.find("try again") == std::string::npos || Has(card->buttons, mt::Button::kRetry), where + ": says try again with no button for it");
+          Check(advice.find("check your account") == std::string::npos || Has(card->buttons, mt::Button::kAccountPage), where + ": says check your account with no way there");
         }
       }
     }
@@ -102,7 +106,20 @@ void TextEveryCard() {
                          problem == "refused");
     Check(mt::TryAgainHelps("copying", problem) == helps, "try again for " + problem);
   }
-  Check(!mt::TryAgainHelps("cancelling", "deviceLimit") && !mt::TryAgainHelps("cancelling", "storageFull"), "a limit that is closing the move cannot be tried again");
+  for (const char* state : {"checking", "cancelling"}) {
+    Check(!mt::TryAgainHelps(state, "deviceLimit") && !mt::TryAgainHelps(state, "storageFull"), std::string("no room is not tried again while ") + state);
+  }
+  // The driver stops a move home itself when this Mac fills up: the card says so, keeps the figures and asks nothing of the person.
+  mt::MoveFacts full;
+  full.state = "cancelling";
+  full.direction = "home";
+  full.problem = "disk";
+  full.need_bytes = 1900000000;
+  full.free_bytes = 1200000000;
+  const auto stopped = mt::CardFor(full);
+  Check(stopped && stopped->advice == "This Mac ran out of free space, so the move is being cancelled. Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free.",
+        "a full disk that stops the move");
+  Check(stopped && stopped->buttons.empty() && mt::NeedFor("cancelling", "disk") == crescent::MoveNeed::kNone, "a full disk that stops the move needs nothing");
   Check(mt::TryAgainHelps("cancelling", "offline") && mt::TryAgainHelps("cancelling", "account"), "a cancel that waits can be tried again");
 }
 
@@ -129,13 +146,13 @@ void TextProgressAndSizes() {
   f.problem = "disk";
   f.need_bytes = 1900000000;
   f.free_bytes = 1200000000;
-  Check(mt::DiskText(f) == "Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free. Free up some space, then try again.", "needed and free");
+  Check(mt::WaitingText(f) == "Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free. Free up some space, then try again.", "needed and free");
   f.free_bytes = 0;
-  Check(mt::DiskText(f).find("This Mac has 0 MB free.") != std::string::npos, "a full disk");
+  Check(mt::WaitingText(f).find("This Mac has 0 MB free.") != std::string::npos, "a full disk");
   f.free_bytes = -1;
-  Check(mt::DiskText(f).find("This Mac has") == std::string::npos, "free space unknown");
+  Check(mt::WaitingText(f).find("This Mac has") == std::string::npos, "free space unknown");
   f.need_bytes = 0;
-  Check(mt::DiskText(f) == "This Mac doesn’t have enough free space. Free up some space, then try again.", "no figures");
+  Check(mt::WaitingText(f) == "This Mac doesn’t have enough free space. Free up some space, then try again.", "no figures");
 }
 
 void TextOffers() {
@@ -219,7 +236,7 @@ void TextNeedsAndStands() {
       const MoveNeed need = mt::NeedFor(state, problem);
       const MoveNeed wanted = mt::Over(state)        ? MoveNeed::kNone
                               : problem == "account" ? MoveNeed::kSignIn
-                              : problem == "disk"    ? MoveNeed::kDisk
+                              : problem == "disk"    ? (state == "cancelling" ? MoveNeed::kNone : MoveNeed::kDisk)
                               : state == "kit"       ? MoveNeed::kKit
                                                      : MoveNeed::kNone;
       Check(need == wanted, "the sidebar for " + state + "/" + problem);
