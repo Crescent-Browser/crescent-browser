@@ -579,7 +579,7 @@ struct Accounts {
 };
 
 // ---- the network, and what goes wrong on it ----
-enum class Fault { kNone, kLostBefore, kLostAfter, kRefused, kRefusedByService, kUnsigned, kForged };
+enum class Fault { kNone, kLostBefore, kLostAfter, kRefused, kRefusedByService, kNotFound, kUnsigned, kForged };
 const char* FaultName(Fault f) {
   switch (f) {
     case Fault::kNone: return "none";
@@ -587,6 +587,7 @@ const char* FaultName(Fault f) {
     case Fault::kLostAfter: return "lost after";
     case Fault::kRefused: return "refused";
     case Fault::kRefusedByService: return "refused, signed";
+    case Fault::kNotFound: return "not found, unsigned";
     case Fault::kUnsigned: return "unsigned";
     case Fault::kForged: return "wrongly signed";
   }
@@ -599,6 +600,7 @@ struct Network {
   int calls = 0, fault_at = -1;
   Fault fault = Fault::kNone;
   bool offline = false;
+  bool gone = false;  // every question about the outcome is answered by something that knows no such move
   std::vector<std::string> log;                 // the calls of the computer, in order
   std::function<void(const std::string&)> saw;  // told before each is handled
 
@@ -616,6 +618,7 @@ struct Network {
     if (!now || *now == Fault::kLostBefore) return lost;
     const bool move_scoped = route == "/v2/hosting/switch" || route == "/v2/hosting/outcome" || route == "/v2/hosting/acknowledge";
     if (*now == Fault::kRefused) return Service::Unsigned(503, "UNAVAILABLE");
+    if (*now == Fault::kNotFound || (gone && route == "/v2/hosting/outcome")) return Service::Unsigned(404, "NOT_FOUND");
     if (*now == Fault::kRefusedByService) {  // a refusal signed by the service's own key: still no proof of anything
       const std::string payload = "{\"error\":\"MOVE_CANCELLED\"}";
       if (move_scoped) return HttpResponse{.status = 409, .headers = {}, .body = payload};
@@ -653,6 +656,7 @@ struct Network {
     const Json lost = Object({{"status", Json(0)}});
     if (!now || *now == Fault::kLostBefore) return lost;
     if (*now == Fault::kRefused) return Accounts::Error(503, "hosted_unavailable");
+    if (*now == Fault::kNotFound) return Accounts::Error(404, "not_found");
     if (*now == Fault::kRefusedByService) return Accounts::Error(409, "move_retry");
     const Json answer = accounts.Handle(request);
     if (*now == Fault::kLostAfter) return lost;
@@ -1322,6 +1326,43 @@ void SwitchAnswerLost(bool upload) {
   else CheckHome(c, "done");
 }
 
+// A "not found" is not signed, so it says nothing: a captive portal or a wrong server answers it as readily as the service. The note that the request may have left holds everything.
+void UnsignedNotFound(bool upload) {
+  g_scenario = std::string(upload ? "activate" : "switch") + " answer lost, then nothing is found";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  Begin(c, upload ? "upload" : "home");
+  const std::string call = upload ? "/v2/hosting/activate" : "/v2/hosting/switch";
+  bool cut = false;
+  net.saw = [&](const std::string& name) {
+    if (name == call && !cut) {
+      cut = true;
+      net.fault = Fault::kLostBefore;
+      net.fault_at = net.calls + 1;
+    }
+  };
+  for (int i = 0; i < 100 && !cut; ++i) g_now += IntOf(c.mover->Step(), "nextDelayMs");
+  net.gone = true;
+  for (int i = 0; i < 6; ++i) {
+    g_now += 60 * 1000;
+    const Json answer = c.mover->Step();
+    Check(S(answer, "state") == "checking" && !True(answer, "canCancel"), "it keeps checking: " + CanonicalJson(answer));
+    if (i % 3 == 0) c.Reboot(upload);
+  }
+  if (upload) Check(c.hub->hub()->hub().HostingFence() == "MOVE_IN_PROGRESS", "the Hub stays frozen");
+  else {
+    PersistentHub held(&c.crypto, &c.journal.table, &c.files);
+    Check(S(At(held.hub().HostingStatus(), "state"), "phase") == "ready", "the copy stays installed and closed");
+  }
+  net.gone = false;
+  const End end = Drive(c, upload);
+  Check(S(end.answer, "state") == "done", "the service's proof ends it: " + CanonicalJson(end.answer));
+  if (upload) CheckUpload(c, "done");
+  else CheckHome(c, "done");
+}
+
 // ---- time and space ----
 void PauseRunsOut() {
   // The computer sleeps past the deadline with its copy still to install: it asks the service, which closed the pause, and says why.
@@ -1499,6 +1540,15 @@ void FollowerOfAComputer() {
   Must(c.hub->Call("sync", Json::MakeObject()), "sync");
   Check(HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "f4", "pin1", "midway"}) || HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "f4", "pin1"}),
         "every edit is at the computer");
+
+  // One joined after all that trusts the same key the computer had before the first move. That move's receipt alone is old news, which what the newcomer holds shows.
+  Follower late(&net);
+  late.Join(c);
+  const Json chain = ArrayOf(c.hub->hub()->hub().records());
+  const Json replayed = late.replica->FollowHosting(ArrayOf(first), chain, "production", "127.0.0.1", 4243);
+  Check(S(replayed, "error") == "BAD_HOSTING_TRANSFER" && !True(late.Status(), "hosted"), "an old handover is not followed again: " + CanonicalJson(replayed));
+  const Json whole = late.replica->FollowHosting(ArrayOf(net.service.published), chain, "production", "127.0.0.1", 4243);
+  Check(Ok(whole) && !True(whole, "moved"), "the whole history ends where it looks: " + CanonicalJson(whole));
 }
 
 // A follower of the service, when the vault goes to a computer: the receipts are all there is, and the C interface a phone uses reads them the same way.
@@ -1601,7 +1651,7 @@ void Matrix(const Shape& shape) {
   int calls = 0, writes = 0;
   Run(shape, -1, Fault::kNone, -1, false, &calls, &writes);
   for (int at = 1; at <= calls; ++at) {
-    for (const Fault fault : {Fault::kLostBefore, Fault::kLostAfter, Fault::kRefused, Fault::kRefusedByService, Fault::kUnsigned, Fault::kForged}) {
+    for (const Fault fault : {Fault::kLostBefore, Fault::kLostAfter, Fault::kRefused, Fault::kRefusedByService, Fault::kNotFound, Fault::kUnsigned, Fault::kForged}) {
       g_scenario = std::string(shape.name) + ", call " + std::to_string(at) + " " + FaultName(fault);
       Run(shape, at, fault, -1, false, nullptr, nullptr);
     }
@@ -1639,6 +1689,8 @@ int main() {
   CancelAt(false, "/v2/hosting/switch");
   SwitchAnswerLost(true);
   SwitchAnswerLost(false);
+  UnsignedNotFound(true);
+  UnsignedNotFound(false);
   PauseRunsOut();
   NoRoom();
   RunsOutOfSpace();
