@@ -818,6 +818,7 @@ struct Computer : HostingMoveHost {
   size_t booking_limit = 1 << 20;
   bool used_fresh = false;
   bool hub_attempt = false;
+  bool replica_gone = false;  // it cannot be opened
   std::vector<std::string> acked;                      // the edits this computer was told were made
   std::vector<std::pair<std::string, Bytes>> pages;    // the vault's files
 
@@ -899,7 +900,7 @@ struct Computer : HostingMoveHost {
   Bytes HubKeyScalar() override { return at_home ? *kept_key : scalar; }
   const crescent_store* EmptyReplicaStore(const std::string&) override { return replica_rows.Clear() ? &replica_rows.table : nullptr; }
   std::vector<std::pair<std::string, std::string>> Links() override { return {{"Default", "pa"}}; }
-  DesktopReplica* Replica() override { return replica.get(); }
+  DesktopReplica* Replica() override { return replica_gone ? nullptr : replica.get(); }
   const crescent_store* ReplicaStore() override { return &replica_rows.table; }
   HostingHubStores HomeStores(const std::string&, bool fresh) override {
     used_fresh = fresh;
@@ -2341,6 +2342,23 @@ void RemovedAfterAnUnheardBooking(bool person_cancels) {
   CheckRemoved(c, "cancelled");
 }
 
+// A booked move home ended at the sync service, and only the accounts service is still to be told: that needs no replica, so one that cannot be opened does not hold it up.
+void ToldWithoutTheReplica() {
+  g_scenario = "a stopped move home told without the replica";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  Begin(c, "home");
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  Must(c.mover->Cancel(), "cancel");
+  net.saw = [&](const std::string& name) { c.replica_gone = c.replica_gone || name == "/v2/hosting/acknowledge"; };
+  const End end = Drive(c, false, {}, 40);
+  Check(c.replica_gone && S(end.answer, "state") == "cancelled", "it ends: " + CanonicalJson(end.answer));
+  net.saw = nullptr;
+  c.replica_gone = false;
+  CheckHome(c, "cancelled");
+}
+
 // Another move of the account is open when this one, never booked, is cancelled: the cancel waits, and goes through once the other is over and has taken the placement's place.
 void CancelBehindAnotherMove(bool upload) {
   g_scenario = std::string(upload ? "upload" : "home") + " cancelled behind another move";
@@ -2601,6 +2619,7 @@ int main() {
     CancelAfterALostBooking(upload, Fault::kLostAfter);
     CancelBehindAnotherMove(upload);
   }
+  ToldWithoutTheReplica();
   RemovedAfterAnUnheardBooking(false);
   RemovedAfterAnUnheardBooking(true);
   for (const bool handed_over : {false, true}) {

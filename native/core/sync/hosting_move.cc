@@ -384,7 +384,7 @@ struct HostingMove::Impl {
       request.Set("destinationPublicKey", At(n, "destination"));
       const Json proved = MemberProof(n);
       if (Ok(proved)) request.Set("memberProof", At(proved, "proof"));
-      else if (Str(proved, "error") != "DEVICE_REVOKED") {
+      else if (Str(proved, "error") != "DEVICE_REVOKED" && !True(n, "booked")) {  // (a booked move is stopped without one)
         Wait("replica");
         return false;
       }
