@@ -985,7 +985,7 @@ final class SyncEngine {
         do {
             result = try await session.client.follow(receipts) { [weak self] key in await self?.addresses(of: key, vault: vault) ?? [] }
         } catch {
-            lastError = "Sync could not follow your library: \(error)"
+            if generation == startedIn { lastError = "Sync could not follow your library: \(error)" }          // (not said of a phone disconnected meanwhile)
             return false
         }
         guard generation == startedIn else { return false }
