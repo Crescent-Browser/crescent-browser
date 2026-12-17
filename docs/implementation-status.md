@@ -8,6 +8,7 @@ A disk image, installer or script from a site first visited the same day was hel
 - **Still held:** a risky file whose server declares another type (`ContentTypeContradictsFile`: a disk image sent as a PDF), downloads over an unencrypted connection, and policy blocks. The held file's page now describes the file type and no longer offers the Safe Browsing link (`ShouldShowWarningForNoSafeBrowsing`).
 - **What still checks the file:** macOS. Downloads are quarantined, so Gatekeeper looks at them when they are opened.
 - **Tests:** `download_choices_smoke` (`AHeldFileTypeNeverOffersSafeBrowsing`) and `tools/chromium-download-hold-qa.mjs <app>` (a new Profile clicks a link on a site it has just met; nine files; reads the folder and the quarantine mark).
+- **Checked 2026-12-17 in test copies:** `main` held seven of the eight files this change is about (not the .zip); this branch saved all eight, quarantined, and still held the disk image sent as a PDF.
 
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
