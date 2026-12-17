@@ -20,6 +20,10 @@ void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool ent
 // the first real movement starts the hover.
 void SitePreviewMoved(views::View* tile, const tabs::TabInterface* tab, bool synthesized);
 
+// Drops every loaded preview that is not on screen, now (the Mac is short of memory: crescent/memory_relief.h). The one
+// on screen stays. Hovering a Favorite again loads its preview anew.
+void ReleaseHiddenSitePreviews();
+
 // For a navigation of a preview's page, or of a window one opened: adds the
 // throttle that sends a click to the Favorite's tab, and answers true.
 bool MaybeAddPreviewThrottle(content::NavigationThrottleRegistry& registry);

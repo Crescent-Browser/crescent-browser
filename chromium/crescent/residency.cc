@@ -19,6 +19,7 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/keep_loaded.h"
+#include "crescent/peek.h"
 #include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
 
 namespace crescent {
@@ -75,6 +76,7 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
   }
   facts.beforeunload = PageMayAskBeforeLeaving(contents);
   facts.kept_loaded = IsKeptLoaded(contents);
+  facts.owns_peek = TabOwnsPeek(tab);
   return facts;
 }
 
@@ -97,6 +99,11 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
 
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {
   return ManualUnloadBlock(TabResidencyFacts(tab));
+}
+
+bool MayUnloadOnItsOwn(content::WebContents* contents) {
+  tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  return !tab || !AutomaticUnloadBlock(TabResidencyFacts(tab));
 }
 
 bool UnloadTab(tabs::TabInterface* tab) {
