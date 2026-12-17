@@ -28,7 +28,8 @@ struct HostingHubStores {
   BlobStore* blobs = nullptr;
 };
 
-// What only the host can do: reach the accounts service, and own the stores. All of it is called from Step, on the thread that calls it.
+// What only the host can do: reach the accounts service, and own the stores. All of it is called from Step, on the thread that calls it. While the account of the move is not the one
+// signed in, Accounts and Receipts are never called; the stores are still asked for.
 class HostingMoveHost {
  public:
   virtual ~HostingMoveHost() = default;
@@ -69,7 +70,7 @@ class HostingMove {
     const crescent_crypto* crypto = nullptr;   // also where random numbers come from
     const crescent_store* store = nullptr;     // the driver's own durable record, nothing else in it: it must survive whatever stores the move replaces
     std::string realm;                         // "production" or "development": the replica's
-    std::string account, installation;         // the signed-in account and this installation, as the accounts service knows them
+    std::string account, installation;         // the signed-in account and this installation, as the accounts service knows them; empty while nobody is signed in
     Transport service;                         // the sync service of `realm`
     std::function<int64_t()> now;              // milliseconds
     std::function<int64_t()> free_bytes;       // free space on the volume of the browser profile; -1 when unknown
@@ -78,7 +79,7 @@ class HostingMove {
 
   static constexpr char kSpace[] = "hosting.move";
 
-  // Not thread-safe and not re-entrant: every call from one sequence, none from inside a callback of the driver.
+  // Not thread-safe and not re-entrant: every call from one sequence, none from inside a callback of the driver. When the signed-in account changes, make a new driver.
   explicit HostingMove(Config config);
   ~HostingMove();
   HostingMove(const HostingMove&) = delete;
@@ -93,11 +94,16 @@ class HostingMove {
   // save a new Recovery Kit (KitSaved); "switching" the last step (activate, or pause, install and switch); "checking" the answer to the switch is unknown: nothing changes until the
   // service proves what happened; "finishing" applying it; "cancelling"; "done" the vault is at the other place; "cancelled" it stayed where it was; "failed" it ended and nothing
   // changed (`problem`). "done", "cancelled" and "failed" stay until Clear().
-  // CODE: "offline" nothing answered; "unconfirmed" an answer that proves nothing; "disk"; "planEnded"; "deviceLimit"; "storageFull"; "account" another account is signed in;
-  // "realm"; "updateRequired" the record is from a newer version; "store" a store of this computer failed; "files" a file is damaged; "membership" membership work of this computer
-  // is waiting; "otherMove" another move of this vault is under way; "notMember" this computer cannot prove it is a member; "notTarget" the accounts service no longer wants this
+  // CODE: "offline" nothing answered; "unconfirmed" an answer that proves nothing; "disk"; "planEnded"; "deviceLimit"; "storageFull"; "account" the move's account is not the one
+  // signed in (below); "realm"; "updateRequired" the record is from a newer version; "store" a store of this computer failed; "files" a file is damaged; "membership" membership
+  // work of this computer is waiting; "otherMove" another move of this vault is under way; "notMember" this computer cannot prove it is a member, or was removed from the vault (the
+  // person can cancel); "notTarget" the accounts service no longer wants this
   // computer to move; "unavailable" the service refused to book it; "refused" the service closed it; "timedOut" the pause ran out before the copy was ready; "pinMismatch" the
   // accounts service named another service key than this computer knows; "conflict" the two services disagree (support); "replica" this computer's replica cannot be used.
+  //
+  // Signed out, or signed in to another account, a move takes no step of its own and nothing is asked of the accounts service. Step still asks the sync service what became of it
+  // and applies a proof: a frozen Hub serves again or stays moved, a copy is dropped or opened. Telling the accounts service waits for the move's account (problem "account").
+  // Start needs an account; every other call works without one.
 
   // What the last call found, without doing any work.
   Json Status();
@@ -106,7 +112,8 @@ class HostingMove {
   Json Start(const std::string& direction, int64_t choice_version = 0);
   // One bounded piece of work.
   Json Step();
-  // The person stops the move. {"ok":false,"error":"TOO_LATE"} once the switch or the activation may have been sent: then only the service's proof ends it.
+  // The person stops the move. {"ok":false,"error":"TOO_LATE"} once the switch or the activation may have been sent: then only the service's proof ends it. Signed out, the
+  // wish is kept and acted on once the account is back (at once when nothing was asked of it yet).
   Json Cancel();
   // The person tries again (after freeing space, say): the wait and the problem are forgotten.
   Json Retry();

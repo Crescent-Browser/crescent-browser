@@ -184,6 +184,7 @@ struct Service {
   std::map<std::string, Outcome> outcomes;
   std::vector<Json> published;  // every receipt, as the accounts service publishes them
   bool retired = false, lapsed = false;
+  int short_listings = 0;  // listings of a paused service that leave one file out
   static constexpr int64_t kPauseMs = 15 * 60 * 1000;
 
   Service() : crypto(provider.table()), key(crypto.Generate()) { Empty(); }
@@ -304,6 +305,10 @@ struct Service {
     if (vault.empty() && !incoming && !founding) return Unsigned(404, "NOT_FOUND");
     const std::optional<Bytes> public_key = founding ? std::optional<Bytes>(DecodeBase64(S(ParseJson(request.body), "publicKey"), 65, 65)) : KeyFor(device, route, request.body);
     if (!public_key || !Signed(request, *public_key)) return Unsigned(401, "UNAUTHORIZED");
+    if (!vault.empty()) if (const auto member = state().MemberOf(device); member && !member->active) {  // removed: only a move's own key still answers (above)
+      const auto [status, payload] = Wire(Fail("DEVICE_REVOKED"));
+      return Sign(request, status, payload, key);
+    }
     if (route.rfind("/v2/blob/", 0) == 0 && request.method == "GET") {
       const std::optional<Bytes> file = files->Get(route.substr(9));
       if (file) return Sign(request, 200, ToString(*file), key);
@@ -326,8 +331,16 @@ struct Service {
     if (route.rfind("/v2/ops?after=", 0) == 0) return hub->Call("pull", List({Json(device), Json(static_cast<int64_t>(std::stoll(route.substr(14)))), Json(100)}), Now());
     if (route.rfind("/v2/blobs?after=", 0) == 0) {
       const size_t limit = route.find("&limit=");
-      return hub->Call("listBlobs", List({Json(device), Json(route.substr(16, limit - 16)), Json(static_cast<int64_t>(std::stoll(route.substr(limit + 7))))}), Now());
+      Json listed = hub->Call("listBlobs", List({Json(device), Json(route.substr(16, limit - 16)), Json(static_cast<int64_t>(std::stoll(route.substr(limit + 7))))}), Now());
+      if (short_listings && phase == "paused") {
+        --short_listings;
+        std::vector<Json> all = At(listed, "blobs").items();
+        all.pop_back();
+        listed.Set("blobs", ArrayOf(all));
+      }
+      return listed;
     }
+    if (route == "/v2/handover" && request.method == "GET") return hub->Call("handover", List({Json(device)}), Now());
     if (route == "/v2/bootstrap") return hub->Call("bootstrap", List({Json(device)}), Now());
     if (route == "/v2/snapshot" && request.method == "GET") {
       const std::optional<Json> kept = state().snapshot();
@@ -529,6 +542,7 @@ struct Accounts {
   std::set<std::string> closed;
   std::map<std::string, std::string> booked;  // move id -> direction
   bool stopping = false;
+  const char* refuses = nullptr;  // every booking is refused with this, and what it had booked is closed
   explicit Accounts(Service* s) : service(s) {}
   static Json Reply(int status, Json body) { return Object({{"status", Json(status)}, {"body", std::move(body)}}); }
   static Json Error(int status, const char* code) { return Reply(status, Object({{"error", Json(code)}})); }
@@ -541,6 +555,10 @@ struct Accounts {
     const std::string action = S(request, "action"), move_id = S(request, "moveId");
     const auto ended = service->outcomes.find(move_id);
     if (action == "prepare") {
+      if (refuses) {
+        if (service->OpenBooking(move_id)) service->Close();
+        return Error(409, refuses);
+      }
       if (ended != service->outcomes.end()) return ended->second.result == "committed" ? Booking("committed") : Error(409, "move_cancelled");
       if (closed.count(move_id)) return Error(409, "move_cancelled");
       const std::string direction = S(request, "direction");
@@ -601,6 +619,8 @@ struct Network {
   Fault fault = Fault::kNone;
   bool offline = false;
   bool gone = false;  // every question about the outcome is answered by something that knows no such move
+  std::string lose_once;  // the next request of this route is handled, and its answer lost
+  Json removal;           // a record another computer made to remove this one, for when the test has the service take it
   std::vector<std::string> log;                 // the calls of the computer, in order
   std::function<void(const std::string&)> saw;  // told before each is handled
 
@@ -625,6 +645,10 @@ struct Network {
       return service.Sign(request, 409, payload, service.key);
     }
     HttpResponse response = service.Handle(request);
+    if (route == lose_once) {
+      lose_once.clear();
+      if (*now == Fault::kNone) return lost;
+    }
     if (*now == Fault::kLostAfter) return lost;
     if (*now == Fault::kUnsigned) {
       response.headers.clear();
@@ -703,7 +727,10 @@ struct Computer : HostingMoveHost {
   }
   void OpenReplica() {
     replica = std::make_unique<DesktopReplica>(DesktopReplica::Config{.crypto = provider.table(), .store = &replica_rows.table, .transport = {}, .now = Now,
-                                                                      .allow_loopback = false, .hosted_transport = [this](const HttpRequest& r) { return net->Send(r); },
+                                                                      .allow_loopback = false, .hosted_transport = [this](const HttpRequest& r) {
+                                                                        Check(!stepping || Signed(), "a signed-out driver makes the replica send " + r.target);
+                                                                        return net->Send(r);
+                                                                      },
                                                                       .hosted_realm = "production"});
     Must(replica->Open(), "the replica opens");
   }
@@ -712,17 +739,39 @@ struct Computer : HostingMoveHost {
     config.crypto = provider.table();
     config.store = &record.table;
     config.realm = "production";
-    config.account = "account-1";
-    config.installation = "installation-1";
-    config.service = [this](const HttpRequest& r) { return net->Send(r); };
+    config.account = account;
+    config.installation = account.empty() ? "" : "installation-1";
+    config.service = [this](const HttpRequest& r) {
+      Check(Signed() || r.target.ends_with("/v2/hosting/outcome") || r.target.ends_with("/v2/hosting/acknowledge"), "a signed-out driver sends " + r.target);
+      return net->Send(r);
+    };
     config.now = [] { return Now(); };
     config.free_bytes = [this] { return free_bytes; };
     config.host = this;
     mover = std::make_unique<HostingMove>(std::move(config));
   }
 
+  // The move is account-1's. Signed out (""), or with another account, the host makes a new driver.
+  std::string account = "account-1";
+  bool stepping = false;
+  bool Signed() const { return account == "account-1"; }
+  void SignAs(const std::string& who) {
+    account = who;
+    mover.reset();
+    NewMover();
+  }
+  Json Step() {
+    stepping = true;
+    Json answer = mover->Step();
+    stepping = false;
+    return answer;
+  }
+
   // ---- HostingMoveHost ----
-  Json Accounts(const Json& request) override { return net->Ask(request); }
+  Json Accounts(const Json& request) override {
+    Check(Signed(), "the accounts service is asked for an account that is not signed in: " + S(request, "action"));
+    return net->Ask(request);
+  }
   DesktopHub* Hub() override { return hub.get(); }
   HostingHubStores HubStores() override { return {&device.table, &journal.table, &files}; }
   Bytes HubKeyScalar() override { return scalar; }
@@ -743,7 +792,10 @@ struct Computer : HostingMoveHost {
     if (dies) power.dead = true;
     return true;
   }
-  Json Receipts() override { return ArrayOf(net->service.published); }
+  Json Receipts() override {
+    Check(Signed(), "the accounts service is asked for receipts for an account that is not signed in");
+    return ArrayOf(net->service.published);
+  }
   bool HubMoveAttempt() override { return hub_attempt; }
 
   // ---- what the person does ----
@@ -828,7 +880,7 @@ End Drive(Computer& c, bool upload, const std::function<void(const Json&, int)>&
   End end;
   bool edited_midway = false;
   for (int i = 0; i < most; ++i) {
-    Json answer = c.mover->Step();
+    Json answer = c.Step();
     ++end.steps;
     if (c.power.dead) {
       c.Reboot(upload);
@@ -1052,7 +1104,9 @@ void KitWaitsForThePerson() {
   const Json again = c.mover->Step();
   Check(S(At(again, "kit"), "code") == code, "the same code after a restart");
   Check(std::find(net.log.begin(), net.log.end(), "/v2/hosting/pause") == net.log.end(), "nothing is paused");
+  c.SignAs("");  // saving the Kit is this computer's own business
   Must(c.mover->KitSaved(), "saved");
+  c.SignAs("account-1");
   const End end = Drive(c, false);
   Check(S(end.answer, "state") == "done", "done");
   CheckHome(c, "done");
@@ -1613,12 +1667,365 @@ void FollowerOfTheService() {
   Check(HoldsAll(c.hub->Call("tree", Json::MakeObject()), {"f1", "f2", "f3", "pin1"}), "every edit is at the computer");
 }
 
+// ---- nobody signed in, or somebody else ----
+bool Called(const Network& net, const std::string& call) {
+  return std::any_of(net.log.begin(), net.log.end(), [&](const std::string& name) { return name.rfind(call, 0) == 0; });
+}
+std::string CopyPhase(Computer& c) {
+  PersistentHub held(&c.crypto, &c.journal.table, &c.files);
+  return S(At(held.hub().HostingStatus(), "state"), "phase");
+}
+void StepUntil(Computer& c, const std::function<bool()>& there) {
+  for (int i = 0; i < 200; ++i) {
+    g_now += IntOf(c.Step(), "nextDelayMs");
+    if (there()) return;
+  }
+  Check(false, "the move never got there");
+}
+Json Steps(Computer& c, int count) {
+  Json answer;
+  for (int i = 0; i < count; ++i) {
+    answer = c.Step();
+    g_now += IntOf(answer, "nextDelayMs");
+  }
+  return answer;
+}
+bool OnlyAskedWhatBecameOfIt(const Network& net) {
+  return std::all_of(net.log.begin(), net.log.end(), [](const std::string& name) { return name == "/v2/hosting/outcome" || name == "/v2/hosting/acknowledge"; });
+}
+
+// The person signs out, or in to another account, while this computer's Hub is frozen (an upload) or its copy is installed and closed (a move home). Only the outcome is asked, and
+// only proof changes anything: when the service closes the move, that ends it here too, and telling the accounts service waits for the account.
+void SignedOutUntilStopped(bool upload, const std::string& who) {
+  g_scenario = std::string(upload ? "upload" : "home") + (who.empty() ? ", signed out until stopped" : ", another account until stopped");
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  Begin(c, upload ? "upload" : "home");
+  StepUntil(c, [&] { return upload ? Called(net, "/v2/hosting/prepare") : CopyPhase(c) == "ready"; });
+  c.SignAs(who);
+  net.log.clear();
+  const std::string record = CanonicalJson(c.record.rows.Dump());
+  for (const bool gone : {false, true}) {
+    net.gone = gone;  // "still open", then an unsigned "no such move": neither proves anything
+    const Json answer = Steps(c, 3);
+    Check(S(answer, "problem") == "account", "it waits for the account: " + CanonicalJson(answer));
+    c.Reboot(upload);
+  }
+  net.gone = false;
+  Check(!net.log.empty() && OnlyAskedWhatBecameOfIt(net), "the service is asked what became of it");
+  Check(CanonicalJson(c.record.rows.Dump()) == record, "and nothing of the move changes");
+  if (upload) Check(c.hub->hub()->hub().HostingFence() == "MOVE_IN_PROGRESS", "the Hub stays frozen");
+  else Check(CopyPhase(c) == "ready", "the copy stays installed and closed");
+
+  net.service.Close();  // as the service does for a move nobody has named for a day
+  const Json answer = Steps(c, 8);
+  Check(S(answer, "state") == "finishing" && S(answer, "problem") == "account" && !True(answer, "applied"), "applied, not yet told: " + CanonicalJson(answer));
+  Check(OnlyAskedWhatBecameOfIt(net), "nothing else is asked for");
+  if (upload) {
+    Check(c.hub->hub()->hub().HostingFence().empty(), "the Hub serves again");
+    c.Edit("signed-out");
+    Check(!c.acked.empty() && c.acked.back() == "signed-out", "and takes a write");
+  } else {
+    Check(CopyPhase(c).empty() && c.files.files.List().empty(), "the copy is dropped");
+  }
+  c.SignAs("account-1");
+  const End end = Drive(c, upload);
+  Check(S(end.answer, "state") == "cancelled" && S(end.answer, "problem") == "refused", "then told: " + CanonicalJson(end.answer));
+  if (upload) CheckUpload(c, "cancelled");
+  else CheckHome(c, "cancelled");
+}
+
+// The answer to the switch is lost and the person is signed out: the receipt is applied all the same.
+void SignedOutAfterTheSwitch(bool upload) {
+  g_scenario = std::string(upload ? "activate" : "switch") + " answer lost, then signed out";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  const std::string call = upload ? "/v2/hosting/activate" : "/v2/hosting/switch";
+  net.lose_once = call;
+  Begin(c, upload ? "upload" : "home");
+  StepUntil(c, [&] { return Called(net, call); });
+  c.SignAs("");
+  net.log.clear();
+  const Json answer = Steps(c, 8);
+  Check(S(answer, "state") == "finishing" && S(answer, "problem") == "account" && True(answer, "applied"), "applied: " + CanonicalJson(answer));
+  Check(OnlyAskedWhatBecameOfIt(net), "nothing else is asked for");
+  if (upload) Check(c.hub->hub()->hub().HostingFence() == "HUB_MOVED", "the Hub is fenced for good");
+  else Check(c.kept_key.has_value(), "the computer's Hub is staged");
+  c.SignAs("account-1");
+  Check(S(Drive(c, upload).answer, "state") == "done", "then told");
+  if (upload) CheckUpload(c, "done");
+  else CheckHome(c, "done");
+}
+
+// The answer to a step before that is lost: asking what became of the move meanwhile does not forget what was being done, and the right account goes on from there.
+void SignedOutThenBack(bool upload) {
+  g_scenario = std::string(upload ? "prepare" : "pause") + " answer lost, signed out, then back";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  const std::string call = upload ? "/v2/hosting/prepare" : "/v2/hosting/pause";
+  net.lose_once = call;
+  Begin(c, upload ? "upload" : "home");
+  StepUntil(c, [&] { return Called(net, call); });
+  c.SignAs("");
+  const std::string record = CanonicalJson(c.record.rows.Dump());
+  Check(S(Steps(c, 3), "problem") == "account" && CanonicalJson(c.record.rows.Dump()) == record, "nothing of the move changes");
+  c.SignAs("account-1");
+  const End end = Drive(c, upload);
+  Check(S(end.answer, "state") == "done", "done: " + CanonicalJson(end.answer));
+  if (upload) CheckUpload(c, "done");
+  else CheckHome(c, "done");
+}
+
+void NothingStartsSignedOut() {
+  g_scenario = "nobody signed in";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  c.SignAs("");
+  Check(S(c.mover->Start("home"), "error") == "BAD_CONFIG", "a new move is an account's");
+  Check(S(c.mover->Status(), "state") == "idle" && S(c.Step(), "state") == "idle" && Ok(c.mover->Retry()), "there is no move");
+  // A move nothing was asked for yet is this computer's alone to put down.
+  c.SignAs("account-1");
+  Begin(c, "home");
+  c.SignAs("");
+  Must(c.mover->Cancel(), "cancel");
+  const Json dropped = c.Step();
+  Check(S(dropped, "state") == "cancelled" && net.log.empty(), "dropped without a call: " + CanonicalJson(dropped));
+  Check(S(Must(c.mover->Clear(), "forgotten"), "state") == "idle", "idle");
+  // One that was asked for and never answered waits: only the accounts service knows whether it was booked.
+  c.SignAs("account-1");
+  net.saw = [&](const std::string& name) {
+    if (name != "accounts prepare") return;
+    net.fault = Fault::kLostAfter;
+    net.fault_at = net.calls + 1;
+  };
+  Begin(c, "home");
+  c.Step();
+  net.saw = nullptr;
+  c.SignAs("");
+  net.log.clear();
+  Check(S(c.Step(), "problem") == "account", "it waits");
+  Must(c.mover->Cancel(), "cancel is kept");
+  const Json waiting = Steps(c, 3);
+  Check(S(waiting, "state") == "cancelling" && S(waiting, "problem") == "account" && net.log.empty(), "nothing is asked: " + CanonicalJson(waiting));
+  c.SignAs("account-1");
+  Check(S(Drive(c, false).answer, "state") == "cancelled", "the account stops it");
+  CheckHome(c, "cancelled");
+}
+
+// ---- removed from the vault ----
+// The record another computer of the vault makes to remove this one.
+Json Removal(Follower& by, Computer& c) {
+  std::string device;
+  Must(c.replica->WithDeviceKey([&](const KeyPair&, const std::string& id) {
+    device = id;
+    return Object({{"ok", Json(true)}});
+  }), "this computer's ID");
+  MemoryStore copy;  // made on a copy: the other computer's own state is not the test's business
+  copy.Load(by.rows.Dump());
+  Store rows(copy.table());
+  const Crypto crypto(by.provider.table());
+  const KeyPair key = crypto.ImportScalar(DecodeBase64(S(*rows.GetJson("desktop.client", "relationship"), "scalar"), 32, 32));
+  DeviceCore core(by.provider.table(), copy.table());
+  Must(core.SetDeviceKey(key.handle, key.public_key), "the key");
+  return At(Must(core.RevokeDevice(device), "removed"), "record");
+}
+void RemovedByAnother(Computer& c) {
+  CloudBorn(c);
+  Follower other(c.net);
+  other.Enrol(c);
+  Settle(c);
+  c.net->removal = Removal(other, c);
+}
+void TakeRemoval(Network& net) {
+  Must(net.service.hub->Call("appendMember", List({net.removal}), Now()), "the service takes the removal");
+  net.removal = Json();
+}
+// The service takes it while this computer is fetching.
+void RemovedOnceFetching(Computer& c) {
+  Network& net = *c.net;
+  net.saw = [&net](const std::string& name) {
+    if (!net.removal.is_null() && name.rfind("/v2/blob/", 0) == 0) TakeRemoval(net);
+  };
+}
+// A removed computer takes no edit: what matters is that nothing is left of the copy and that the service serves.
+void CheckRemoved(Computer& c, const std::string&) {
+  c.net->power = nullptr;
+  c.net->fault_at = -1;
+  c.net->saw = nullptr;
+  c.mover.reset();
+  Check(CopyPhase(c).empty() && c.files.files.List().empty(), "the copy is dropped");
+  Check(!c.net->service.retired && c.net->service.phase == "active", "the service serves: " + c.net->service.phase);
+}
+
+void RemovedWhileFetching() {
+  g_scenario = "removed from the vault while fetching";
+  Network net;
+  Computer c(&net);
+  RemovedByAnother(c);
+  Begin(c, "home");
+  RemovedOnceFetching(c);
+  StepUntil(c, [&] { return net.removal.is_null(); });
+  Check(S(c.mover->Status(), "problem") == "notMember", "it says so: " + CanonicalJson(c.mover->Status()));
+  c.replica->Sync();  // and learns it on a pull
+  Check(S(c.replica->Sync(), "error") == "DEVICE_REVOKED", "it knows it was removed");
+  Must(c.mover->Cancel(), "cancel");
+  const End end = Drive(c, false);
+  Check(S(end.answer, "state") == "cancelled", "cancelled: " + CanonicalJson(end.answer));
+  CheckRemoved(c, "cancelled");
+}
+
+void RemovedBeforeBooking() {
+  g_scenario = "removed from the vault before booking";
+  Network net;
+  Computer c(&net);
+  RemovedByAnother(c);
+  Begin(c, "home");
+  TakeRemoval(net);
+  c.replica->Sync();
+  const End end = Drive(c, false);
+  Check(S(end.answer, "state") == "failed" && S(end.answer, "problem") == "notMember", "not a member: " + CanonicalJson(end.answer));
+  Check(!Called(net, "accounts"), "nothing is booked, and nothing is signed for it");
+}
+
+// ---- what is left of a move that did not happen ----
+// A computer that uploaded its Hub, whose vault took another file since.
+void Uploaded(Computer& c) {
+  OwnHub(c);
+  Begin(c, "upload");
+  Check(S(Drive(c, true).answer, "state") == "done", "uploaded");
+  const std::string device = c.hub->core()->device_id();
+  c.mover.reset();
+  c.hub.reset();
+  c.OpenReplica();
+  Settle(c);
+  const Bytes sealed = ToBytes("saved page four");
+  const std::string hash = Hex(c.crypto.Sha256(sealed));
+  Must(c.net->service.hub->PutBlob(device, hash, sealed, Now()), "a file the vault took at the service");
+  c.pages.push_back({hash, sealed});
+}
+// Once it is fetching, every file's answer is lost, the question about the outcome is answered "no such move", and the accounts service takes no booking any more.
+void RefusedOnceFetching(Computer& c) {
+  Network& net = *c.net;
+  net.saw = [&net](const std::string& name) {
+    if (net.power->dead || name.rfind("/v2/blob/", 0) != 0) return;  // (a dead computer's request reaches nobody)
+    net.accounts.refuses = "not_target";
+    net.gone = true;
+    net.lose_once = name;
+  };
+}
+void BookingRefusedAfterTheCopyStarted() {
+  g_scenario = "a booking refused after the copy started";
+  Network net;
+  Computer c(&net);
+  Uploaded(c);
+  const Json before = c.journal.rows.Dump();
+  const auto files = c.files.files.List();
+  Begin(c, "home");
+  RefusedOnceFetching(c);
+  const End end = Drive(c, false);
+  Check(S(end.answer, "state") == "failed" && S(end.answer, "problem") == "notTarget", "refused: " + CanonicalJson(end.answer));
+  Check(c.files.files.List() == files, "what was fetched is gone");
+  Check(c.journal.rows.Dump() == before, "the old Hub store is as it was");
+  net.saw = nullptr;
+  net.gone = false;
+  net.accounts.refuses = nullptr;
+  Must(c.mover->Clear(), "over");
+  Begin(c, "home");
+  Check(S(Drive(c, false).answer, "state") == "done", "the next move home goes");
+  Check(!c.used_fresh, "into the same store");
+  CheckHome(c, "done");
+}
+
+// ---- a listing that is out of date ----
+// A listing that is not what the intent commits to is not kept.
+void ShortListing() {
+  g_scenario = "a listing that leaves a file out";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  net.service.short_listings = 1;
+  Begin(c, "home");
+  const End end = Drive(c, false);
+  Check(net.service.short_listings == 0 && S(end.answer, "state") == "done", "the list is asked for again: " + CanonicalJson(end.answer));
+  CheckHome(c, "done");
+}
+// A file the service let go of after it listed it.
+void FileGoneAfterListing() {
+  g_scenario = "a file gone after the listing";
+  Network net;
+  Computer c(&net);
+  CloudBorn(c);
+  Begin(c, "home");
+  bool gone = false;
+  net.saw = [&](const std::string& name) {
+    if (gone || name.rfind("/v2/blob/", 0) != 0) return;
+    for (auto page = c.pages.begin(); page != c.pages.end(); ++page) {
+      if (name.ends_with(page->first)) continue;
+      net.service.files->Delete(page->first);
+      c.pages.erase(page);
+      gone = true;
+      break;
+    }
+  };
+  const End end = Drive(c, false);
+  Check(gone && S(end.answer, "state") == "done", "the list is asked for again: " + CanonicalJson(end.answer));
+  CheckHome(c, "done");
+}
+
+// ---- a follower that is behind ----
+// Somebody joined while this follower was away, so the receipts stand on a longer chain than it knows: it asks the place the vault is at now.
+void FollowerBehind(bool to_cloud) {
+  g_scenario = std::string("a follower behind, the vault gone to ") + (to_cloud ? "the service" : "a computer");
+  Network net;
+  Computer c(&net);
+  if (to_cloud) OwnHub(c);
+  else CloudBorn(c);
+  Follower f(&net), newer(&net);
+  if (to_cloud) {
+    f.Join(c);
+    newer.Join(c);
+  } else {
+    f.Enrol(c);
+    Settle(c);
+    newer.Enrol(c);
+    Settle(c);
+  }
+  Begin(c, to_cloud ? "upload" : "home");
+  Check(S(Drive(c, to_cloud).answer, "state") == "done", "moved");
+  const Json receipts = ArrayOf(net.service.published);
+  const Json short_of = f.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(S(short_of, "error") == "BAD_HOSTING_TRANSFER", "its own chain is too short: " + CanonicalJson(short_of));
+  if (!to_cloud) {
+    OpenHome(c);
+    f.reached = c.hub.get();
+  }
+  const Json chain = f.replica->ChainAt([&](const HttpRequest& r) { return to_cloud ? net.Send(r) : f.ToComputer(r); }, to_cloud);
+  Must(chain, "the chain at the new place");
+  const Json followed = f.replica->FollowHosting(receipts, At(chain, "membership"), "production", "127.0.0.1", 4243);
+  Check(Ok(followed) && True(followed, "moved"), "it follows: " + CanonicalJson(followed));
+  const Json level = newer.replica->FollowHosting(receipts, Json::MakeArray(), "production", "127.0.0.1", 4243);
+  Check(Ok(level) && True(level, "moved"), "no chain offered stands for its own: " + CanonicalJson(level));
+}
+
 // ---- the matrix ----
 struct Shape {
   const char* name;
   bool upload;
   std::function<void(Computer&)> setup;
-  const char* cancel_after = nullptr;  // the person taps cancel once this call was made
+  const char* cancel_after = nullptr;    // the person taps cancel once this call was made
+  const char* sign_out_after = nullptr;  // signs out once this call was made, and in again when the move has waited for it
+  bool stopped = false;                  // signed out, the service closes the move
+  const char* lose = nullptr;            // the answer to this call is lost, besides the one fault
+  const char* ends = nullptr;            // else "cancelled" when cancelled or stopped, else "done"
+  void (*hook)(Computer&) = nullptr;     // what else happens on the network
+  bool removed = false;                  // the computer is removed: it learns it, and may end as "not a member"
 };
 void Run(const Shape& shape, int fault_at, Fault fault, int crash_at, bool after, int* calls, int* writes) {
   ++g_runs;
@@ -1626,27 +2033,39 @@ void Run(const Shape& shape, int fault_at, Fault fault, int crash_at, bool after
   Computer c(&net);
   shape.setup(c);
   Begin(c, shape.upload ? "upload" : "home");
+  if (shape.lose) net.lose_once = shape.lose;
+  if (shape.hook) shape.hook(c);
   net.fault_at = fault_at;
   net.fault = fault;
   c.power.crash_at = crash_at;
   c.power.after = after;
-  bool cancelled = false;
-  const End end = Drive(c, shape.upload, [&](const Json&, int) {
-    const std::string call = shape.cancel_after ? shape.cancel_after : "";
-    if (cancelled || call.empty() || std::none_of(net.log.begin(), net.log.end(), [&](const std::string& name) { return name.rfind(call, 0) == 0; })) return;
-    const Json answer = c.mover->Cancel();
+  bool cancelled = false, left = false;
+  int waited = 0;
+  const End end = Drive(c, shape.upload, [&](const Json& answer, int) {
+    if (shape.sign_out_after && !left && Called(net, shape.sign_out_after)) {
+      left = true;
+      c.SignAs("");
+      if (shape.stopped) net.service.Close();
+      return;
+    }
+    if (!c.Signed() && S(answer, "problem") == "account" && (S(answer, "state") == "finishing" || ++waited >= 3)) c.SignAs("account-1");
+    if (cancelled || !shape.cancel_after || !Called(net, shape.cancel_after)) return;
+    if (shape.removed) c.replica->Sync();
+    const Json tap = c.mover->Cancel();
     if (c.power.dead) c.Reboot(shape.upload);  // died while keeping the tap: it is tapped again
-    else cancelled = Ok(answer);
+    else cancelled = Ok(tap);
   });
   if (calls) *calls = net.calls;
   if (writes) *writes = c.power.writes;
   c.power.crash_at = -1;
-  // One fault, once: the move still gets to the other side, or, when cancelled, all the way back.
-  const std::string state = S(end.answer, "state"), expected = shape.cancel_after ? "cancelled" : "done";
-  Check(state == expected, expected + " expected: " + CanonicalJson(end.answer));
-  if (state != expected && std::getenv("CRESCENT_TRACE"))
+  // One fault, once: the move still gets to the other side, or, when cancelled or stopped, all the way back.
+  const std::string state = S(end.answer, "state"), expected = shape.ends ? shape.ends : shape.cancel_after || shape.stopped ? "cancelled" : "done";
+  const bool right = state == expected || (shape.removed && state == "failed" && S(end.answer, "problem") == "notMember");
+  Check(right, expected + " expected: " + CanonicalJson(end.answer));
+  if (!right && std::getenv("CRESCENT_TRACE"))
     for (const std::string& line : net.log) std::fprintf(stderr, "  %s\n", line.c_str());
-  if (shape.upload) CheckUpload(c, state);
+  if (shape.removed) CheckRemoved(c, state);
+  else if (shape.upload) CheckUpload(c, state);
   else CheckHome(c, state);
 }
 
@@ -1700,6 +2119,19 @@ int main() {
   RunsOutOfSpace();
   NewerRecordStays();
   AnotherAccount();
+  for (const bool upload : {true, false}) {
+    for (const char* who : {"", "account-2"}) SignedOutUntilStopped(upload, who);
+    SignedOutAfterTheSwitch(upload);
+    SignedOutThenBack(upload);
+  }
+  NothingStartsSignedOut();
+  RemovedWhileFetching();
+  RemovedBeforeBooking();
+  BookingRefusedAfterTheCopyStarted();
+  ShortListing();
+  FileGoneAfterListing();
+  FollowerBehind(true);
+  FollowerBehind(false);
   Matrix({"matrix: upload", true, OwnHub});
   Matrix({"matrix: home, born at the service", false, CloudBorn});
   const auto lapsed = [](Computer& c) { CloudBorn(c); Lapse(c); };
@@ -1707,6 +2139,13 @@ int main() {
   Matrix({"matrix: upload cancelled while copying", true, OwnHub, "/v2/hosting/prepare"});
   Matrix({"matrix: home cancelled while fetching", false, CloudBorn, "/v2/blob/"});
   Matrix({"matrix: home cancelled after the pause", false, lapsed, "/v2/hosting/pause"});
+  Matrix({.name = "matrix: upload, signed out while frozen, stopped", .upload = true, .setup = OwnHub, .sign_out_after = "/v2/hosting/prepare", .stopped = true});
+  Matrix({.name = "matrix: home, signed out while paused, stopped", .upload = false, .setup = CloudBorn, .sign_out_after = "/v2/hosting/pause", .stopped = true});
+  Matrix({.name = "matrix: upload, signed out after the activation", .upload = true, .setup = OwnHub, .sign_out_after = "/v2/hosting/activate", .lose = "/v2/hosting/activate"});
+  Matrix({.name = "matrix: home, signed out after the switch", .upload = false, .setup = CloudBorn, .sign_out_after = "/v2/hosting/switch", .lose = "/v2/hosting/switch"});
+  Matrix({.name = "matrix: home, booking refused after the copy started", .upload = false, .setup = Uploaded, .ends = "failed", .hook = RefusedOnceFetching});
+  Matrix({.name = "matrix: home cancelled after the computer was removed", .upload = false, .setup = RemovedByAnother, .cancel_after = "/v2/blob/",
+          .hook = RemovedOnceFetching, .removed = true});
   std::printf("%d checks, %d failures, %d matrix runs\n", g_checks, g_failures, g_runs);
   return g_failures ? 1 : 0;
 }

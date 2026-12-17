@@ -46,6 +46,7 @@ const char* Shown(const std::string& why) {
   if (why == "ENTITLEMENT_INACTIVE") return "planEnded";
   if (why == "DEVICE_LIMIT") return "deviceLimit";
   if (why == "STORAGE_FULL") return "storageFull";
+  if (why == "DEVICE_REVOKED") return "notMember";
   return why == "timedOut" ? "timedOut" : "unconfirmed";
 }
 // The steps in which what happened is known and only has to be applied and told: nothing stops them.
@@ -110,6 +111,7 @@ struct HostingMove::Impl {
     Write(n, answer);
   }
   void Finish(Json& n, const char* step, const std::string& why) {
+    if (std::string(step) != "done" && !DropFetched(n)) return Wait("store");  // not over while its copy is here
     n.Set("step", step);
     n.Set("problem", why.empty() ? Json() : Json(why));
     const Json none;
@@ -246,6 +248,39 @@ struct HostingMove::Impl {
     Go(n, step);
     Moved();
   }
+  // Takes up what an answer to the outcome question proves. False, and nothing changed: it proves nothing.
+  bool Proof(Json& n, const Reply& reply) {
+    const bool upload = Str(n, "direction") == "to-cloud";
+    const Json& outcome = At(reply.body, "outcome");
+    const std::string result = reply.ok() ? Str(outcome, "result") : std::string();
+    if (result == "committed" && IsReceipt(n, At(outcome, "receipt"))) Proven(n, upload ? "complete" : "open", At(outcome, "receipt"));
+    else if (result == "refused" && IsRefusal(n, At(outcome, "refusal"))) Proven(n, upload ? "abort" : "discard", At(outcome, "refusal"));
+    else return false;
+    return true;
+  }
+  static Json Question(const Json& n) { return Object({{"moveId", At(n, "moveId")}}); }
+
+  // Nobody is signed in, or somebody else is. The accounts service is asked nothing and the move takes no step of its own. What the sync service proves became of it is applied
+  // all the same, so that nothing stays frozen, or half received, for a move that has ended.
+  void WithoutAccount(Json& n) {
+    const std::string step = Str(n, "step");
+    const bool upload = Str(n, "direction") == "to-cloud";
+    // Applying a proof, and putting down a move nothing was asked for, are this computer's alone. Only the telling waits for the account.
+    if ((Settled(step) && step != "tell") || (!True(n, "asked") && !Str(n, "cancel").empty())) return upload ? Upload(n) : Home(n);
+    if (step != "tell" && True(n, "booked")) {
+      Reply reply;
+      if (upload) {
+        const Source source = SourceOf(n);
+        if (!source.hub) return Wait("store");
+        reply = MoveCall(Str(n, "vault"), "outcome", Question(n), source.key, source.device);
+      } else {
+        if (!config.host->Replica()) return Wait("replica");
+        reply = HomeMoveCall(n, "outcome", Question(n));
+      }
+      if (Proof(n, reply)) return;
+    }
+    Wait("account");
+  }
 
   // ---- the accounts service ----
   Json Ask(const Json& n, const char* action, std::initializer_list<std::pair<const char*, Json>> more = {}) {
@@ -307,6 +342,12 @@ struct HostingMove::Impl {
     s.device = s.hub->core()->device_id();
     return s;
   }
+  // The Hub the record is about, or none.
+  Source SourceOf(const Json& n) {
+    Source s = SourceHub();
+    if (!s.hub || s.device != Str(n, "device") || s.hub->core()->vault() != Str(n, "vault")) return Source();
+    return s;
+  }
   static Json HubStatus(DesktopHub* hub) { return At(hub->Call("hostingStatus", Json()), "state"); }
   bool FrozenFor(const Json& n, DesktopHub* hub) const {
     const Json state = HubStatus(hub);
@@ -315,8 +356,8 @@ struct HostingMove::Impl {
 
   void Upload(Json& n) {
     const std::string step = Str(n, "step");
-    const Source source = SourceHub();
-    if (!source.hub || source.device != Str(n, "device") || source.hub->core()->vault() != Str(n, "vault")) return Wait("store");
+    const Source source = SourceOf(n);
+    if (!source.hub) return Wait("store");
     DesktopHub* hub = source.hub;
     const std::string vault = Str(n, "vault"), move_id = Str(n, "moveId");
 
@@ -490,6 +531,7 @@ struct HostingMove::Impl {
       if (key.empty() || !crypto->ValidPublicKey(DecodeBase64(key, 65, 65))) { Wait("unconfirmed"); return false; }
       if (!Str(n, pin).empty() && Str(n, pin) != key) { Wait("pinMismatch"); return false; }
       n.Set(pin, key);
+      n.Set("booked", true);  // both services know it from here on
       return true;
     }
     if (code == "move_cancelled") Finish(n, "cancelled", "refused");
@@ -505,11 +547,9 @@ struct HostingMove::Impl {
 
   void ResolveUpload(Json& n, const Source& source) {
     const std::string vault = Str(n, "vault"), from = Str(n, "from"), why = Str(n, "why");
-    const Reply reply = MoveCall(vault, "outcome", Object({{"moveId", At(n, "moveId")}}), source.key, source.device);
-    const Json& outcome = At(reply.body, "outcome");
-    const std::string result = reply.ok() ? Str(outcome, "result") : std::string();
-    if (result == "committed" && IsReceipt(n, At(outcome, "receipt"))) return Proven(n, "complete", At(outcome, "receipt"));
-    if (result == "refused" && IsRefusal(n, At(outcome, "refusal"))) return Proven(n, "abort", At(outcome, "refusal"));
+    const Reply reply = MoveCall(vault, "outcome", Question(n), source.key, source.device);
+    if (Proof(n, reply)) return;
+    const std::string result = reply.ok() ? Str(At(reply.body, "outcome"), "result") : std::string();
     if (reply.status == 404 && !True(n, "sent") && !FrozenFor(n, source.hub)) {
       // The sync service knows of no such move and nothing here holds on to one: a stopped move is over, another is booked again.
       if (!Str(n, "cancel").empty()) return Finish(n, "cancelled", Str(n, "cancel") == "limit" ? Str(n, "problem") : std::string());
@@ -571,7 +611,7 @@ struct HostingMove::Impl {
       return Wait(status == 0 ? "offline" : "unconfirmed");
     const std::string why = committed ? std::string() : !Str(n, "problem").empty() ? Str(n, "problem") : Str(n, "cancel") == "disk" ? "disk" : Str(n, "cancel") == "mover" ? "" : "refused";
     Finish(n, committed ? "done" : "cancelled", why);
-    Moved();
+    if (Over(Str(n, "step"))) Moved();
   }
 
   // ======================================================================== a move home: this computer the destination
@@ -588,6 +628,21 @@ struct HostingMove::Impl {
     return home.get();
   }
   static std::string HubPhase(PersistentHub* hub) { return Str(At(hub->hub().HostingStatus(), "state"), "phase"); }
+  // A copy that was only being fetched goes with its move: until it is installed, that takes no proof. An installed one is never touched here.
+  bool DropFetched(const Json& n) {
+    if (Str(n, "direction") != "to-personal" || !n.Has("fresh")) return true;  // nothing was ever received
+    PersistentHub* hub = HomeHub(n, nullptr);
+    if (!hub) return false;
+    const Json state = At(hub->hub().HostingStatus(), "state");
+    if (Str(state, "phase") != "receiving" || Str(state, "moveId") != Str(n, "moveId")) return true;
+    const Json dropped = hub->Hosting([&](Hub& h) {
+      return h.HostingDiscard(Str(n, "moveId"), Json(), Str(n, "device"), Str(n, "vault"), Json(), Json::MakeArray(), KeyPair());
+    });
+    if (!Ok(dropped)) return false;
+    staged.clear();
+    files.reset();
+    return true;
+  }
 
   // A store can receive the vault when it is empty, or is the Hub store this computer's own moves to the service left. A Hub that was given away to another computer (SPEC 8.9)
   // keeps its old store for good: that one is never touched, and the host gives a new one.
@@ -606,18 +661,20 @@ struct HostingMove::Impl {
 
   Reply HomeCall(const Json& n, const std::string& method, const std::string& target, const std::string& body) {
     Reply reply;
-    reply.error = "replica";
-    DesktopReplica* replica = config.host->Replica();
-    replica->WithDeviceKey([&](const KeyPair& key, const std::string& device) {
+    bool made = false;
+    const Json used = config.host->Replica()->WithDeviceKey([&](const KeyPair& key, const std::string& device) {
       reply = Call(Str(n, "vault"), DecodeBase64(Str(n, "source"), 65, 65), method, target, body, key, device);
+      made = true;
       return Json();
     });
+    if (!made) reply.error = Str(used, "error");  // no request left: a removed device, say
     return reply;
   }
+  // The calls about the move itself. A computer removed from the vault meanwhile still makes them: the service answers the move's own key, and checks the rest.
   Reply HomeMoveCall(const Json& n, const char* operation, const Json& body) {
     Reply reply;
     reply.error = "replica";
-    config.host->Replica()->WithDeviceKey([&](const KeyPair& key, const std::string& device) {
+    config.host->Replica()->WithMoveKey([&](const KeyPair& key, const std::string& device) {
       reply = MoveCall(Str(n, "vault"), operation, body, key, device);
       return Json();
     });
@@ -750,7 +807,7 @@ struct HostingMove::Impl {
       if (step == "install") return Install(n, hub, stores.blobs, *answer);
       if (step == "switch") return Switch(n, hub, *answer);
       if (step == "open") {
-        const Json opened = replica->WithDeviceKey([&](const KeyPair& key, const std::string& me) {
+        const Json opened = replica->WithMoveKey([&](const KeyPair& key, const std::string& me) {
           return hub->Hosting([&](Hub& h) { return h.HostingOpen(At(n, "proof"), me, key); });
         });
         if (!Ok(opened)) return Wait("store");
@@ -791,6 +848,8 @@ struct HostingMove::Impl {
       proof = Base64(crypto->Sign(key.handle, ToBytes(message)));
       return Object({{"ok", Json(true)}});
     });
+    // A computer removed from the vault signs no booking: there is no move for it.
+    if (Str(signed_proof, "error") == "DEVICE_REVOKED") return Finish(n, "failed", "notMember");
     if (!Ok(signed_proof)) return Wait("replica");
     Json request = Object({{"action", Json("prepare")}, {"moveId", At(n, "moveId")}, {"direction", Json("to-personal")}, {"vault", At(n, "vault")}, {"device", At(n, "device")},
                            {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", Json(proof)}});
@@ -812,7 +871,7 @@ struct HostingMove::Impl {
       position.hash = HostingTransferHash(*crypto, latest);
     }
     const Json pulled = replica->SyncPull();
-    if (!Ok(pulled) || !True(pulled, "complete")) return Wait("offline");
+    if (!Ok(pulled) || !True(pulled, "complete")) return Wait(Str(pulled, "error") == "DEVICE_REVOKED" ? "notMember" : "offline");
     Json membership;
     int64_t head = 0;
     if (!Held(&membership, &head)) return Wait("replica");
@@ -881,7 +940,12 @@ struct HostingMove::Impl {
       if (!sealed || Hex(crypto->Sha256(*sealed)) != hash) {
         Bytes got;
         const Json answer = config.host->Replica()->HostedFile(hash, &got);
-        if (!Ok(answer)) { Resolve(n, step, Str(answer, "error")); return false; }
+        if (!Ok(answer)) {
+          const std::string error = Str(answer, "error");
+          files.reset();  // the service may have dropped the file since it listed it: the list is asked for again
+          Resolve(n, step, error);
+          return false;
+        }
         sealed = std::move(got);
         ++fetched;
         fetched_bytes += static_cast<int64_t>(sealed->size());
@@ -920,9 +984,9 @@ struct HostingMove::Impl {
       if (!files) {
         const Json listed = config.host->Replica()->HostedFiles();
         if (!Ok(listed)) return Resolve(n, "install", Str(listed, "error"));
+        // Kept only once it is what the intent commits to: a listing that is not is asked for again.
+        if (DescribeHostingInventory(*crypto, At(listed, "blobs")) != At(At(intent, "payload"), "inventory")) return Resolve(n, "install", "BAD_HOSTING_TRANSFER");
         files = At(listed, "blobs");
-        const Json descriptor = DescribeHostingInventory(*crypto, *files);
-        if (descriptor != At(At(intent, "payload"), "inventory")) return Resolve(n, "install", "BAD_HOSTING_TRANSFER");
       }
       if (!StageFiles(n, hub, blobs, "install")) return;
       std::set<std::string> wanted;
@@ -968,11 +1032,9 @@ struct HostingMove::Impl {
   void ResolveHome(Json& n) {
     const std::string from = Str(n, "from"), why = Str(n, "why"), move_id = Str(n, "moveId");
     if (Str(n, "source").empty()) return Finish(n, "cancelled", std::string());
-    const Reply reply = HomeMoveCall(n, "outcome", Object({{"moveId", Json(move_id)}}));
-    const Json& outcome = At(reply.body, "outcome");
-    const std::string result = reply.ok() ? Str(outcome, "result") : std::string();
-    if (result == "committed" && IsReceipt(n, At(outcome, "receipt"))) return Proven(n, "open", At(outcome, "receipt"));
-    if (result == "refused" && IsRefusal(n, At(outcome, "refusal"))) return Proven(n, "discard", At(outcome, "refusal"));
+    const Reply reply = HomeMoveCall(n, "outcome", Question(n));
+    if (Proof(n, reply)) return;
+    const std::string result = reply.ok() ? Str(At(reply.body, "outcome"), "result") : std::string();
     HostingHubStores stores;
     PersistentHub* hub = n.Has("fresh") ? HomeHub(n, &stores) : nullptr;
     const bool installed = hub && HubPhase(hub) == "ready";
@@ -1026,7 +1088,7 @@ struct HostingMove::Impl {
     const std::string phase = HubPhase(hub);
     if (phase == "receiving" || phase == "ready") {
       const Json later = At(n, "later");
-      const Json dropped = config.host->Replica()->WithDeviceKey([&](const KeyPair& key, const std::string& me) {
+      const Json dropped = config.host->Replica()->WithMoveKey([&](const KeyPair& key, const std::string& me) {
         return hub->Hosting([&](Hub& h) { return h.HostingDiscard(Str(n, "moveId"), proof, me, Str(n, "vault"), later.is_null() ? Json() : later, membership, key); });
       });
       if (!Ok(dropped)) return Wait("unconfirmed");
@@ -1058,7 +1120,7 @@ HostingMove::HostingMove(Config config) : impl_(std::make_unique<Impl>(std::move
 HostingMove::~HostingMove() = default;
 
 namespace {
-bool Usable(const HostingMove::Config& c) { return c.crypto && c.store && c.host && c.service && c.now && !c.account.empty() && !c.installation.empty() && !c.realm.empty(); }
+bool Usable(const HostingMove::Config& c) { return c.crypto && c.store && c.host && c.service && c.now && !c.realm.empty(); }
 }  // namespace
 
 #define HOSTING_MOVE_OPEN()                                                         \
@@ -1081,6 +1143,7 @@ Json HostingMove::Status() {
 Json HostingMove::Start(const std::string& direction, int64_t choice_version) {
   try {
     HOSTING_MOVE_OPEN();
+    if (m.config.account.empty() || m.config.installation.empty()) return Refused("BAD_CONFIG");  // a new move is an account's
     const std::optional<Json> kept = m.Load();
     if (kept && (Int(*kept, "v") != kRecordVersion || !Over(Str(*kept, "step")))) return Refused("MOVE_IN_PROGRESS");
     Json n = Object({{"v", Json(kRecordVersion)}, {"step", Json("book")}, {"moveId", Json(NewMoveId(*m.crypto))}, {"account", Json(m.config.account)},
@@ -1135,15 +1198,17 @@ Json HostingMove::Step() {
     m.problem.clear();
     if (!n || Int(*n, "v") != kRecordVersion) return m.StateOf(n);  // a record of a newer version is left exactly as it is
     if (Over(Str(*n, "step"))) return m.StateOf(n);
-    // A move belongs to the account and the service it was started with: another account signing in changes nothing about it.
-    if (Str(*n, "account") != m.config.account || Str(*n, "realm") != m.config.realm) {
-      m.problem = Str(*n, "account") != m.config.account ? "account" : "realm";
+    // A move belongs to the service and the account it was started with. Nothing of it goes to another service; for another account, or none, only its outcome is asked.
+    if (Str(*n, "realm") != m.config.realm) {
+      m.problem = "realm";
       m.next_delay = kLongestWaitMs;
       return m.StateOf(n);
     }
+    const bool signed_in = !m.config.installation.empty() && Str(*n, "account") == m.config.account;
     try {
       Json record = *n;
-      if (Str(record, "direction") == "to-cloud") m.Upload(record);
+      if (!signed_in) m.WithoutAccount(record);
+      else if (Str(record, "direction") == "to-cloud") m.Upload(record);
       else m.Home(record);
     } catch (const ProtocolError& e) {
       m.Wait(e.code() == "STORAGE" ? "store" : "unconfirmed");
