@@ -28,6 +28,10 @@ struct HostingHubStores {
   BlobStore* blobs = nullptr;
 };
 
+// The account's placement as every booking and every cancel of a move name it, read from the answer of POST /api/hub-setup {"action":"lookup"} ({"status":n,"body":{..}}):
+// {"relationship" (a UUID), "sequence" (the answer's "moveSeq")}, {"status":0} when nothing answered, or {} when the answer holds no placement.
+Json HostingPlacement(const Json& answer);
+
 // What only the host can do: reach the accounts service, and own the stores. All of it is called from Step, on the thread that calls it. While the account of the move is not the one
 // signed in, Accounts and Receipts are never called; the stores are still asked for.
 class HostingMoveHost {
@@ -35,9 +39,11 @@ class HostingMoveHost {
   virtual ~HostingMoveHost() = default;
 
   // The accounts service's POST /api/hosted-hub/move. `request` is {"action":"prepare"|"commit"|"cancel"|"progress", "moveId", ...}: the fields the driver knows (direction, vault,
-  // the pins, the member's proof, choiceVersion, reason). The host adds what only it knows (its session, the placement's sequence) and answers {"status":n,"body":{..}} with the
-  // service's HTTP status and body as they came, or {"status":0} when nothing answered.
+  // the pins, the placement, the member's proof, choiceVersion, reason). The host adds only its session and answers {"status":n,"body":{..}} with the service's HTTP status and body
+  // as they came, or {"status":0} when nothing answered.
   virtual Json Accounts(const Json& request) = 0;
+  // The account's placement, as HostingPlacement() reads it from a fresh lookup. Asked before the first booking of a move and kept with it: a retry repeats it.
+  virtual Json Placement() = 0;
 
   // ---- an upload, this computer's Hub the source ----
   virtual DesktopHub* Hub() = 0;                 // opened and serving

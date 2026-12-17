@@ -52,6 +52,19 @@ const char* Shown(const std::string& why) {
 // The steps in which what happened is known and only has to be applied and told: nothing stops them.
 bool Settled(const std::string& step) { return step == "complete" || step == "abort" || step == "open" || step == "discard" || step == "stage" || step == "ack" || step == "tell" || Over(step); }
 
+bool IsUuid(const std::string& text) {
+  if (text.size() != 36) return false;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char ch = text[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (ch != '-') return false;
+    } else if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::string NewMoveId(const Crypto& crypto) {
   Bytes b = crypto.Random(16);
   b[6] = static_cast<uint8_t>((b[6] & 0x0f) | 0x40);
@@ -69,6 +82,14 @@ struct Reply {
 };
 
 }  // namespace
+
+Json HostingPlacement(const Json& answer) {
+  if (Int(answer, "status") == 0) return Object({{"status", Json(0)}});
+  const Json& body = At(answer, "body");
+  const Json& sequence = At(body, "moveSeq");
+  if (Int(answer, "status") != 200 || !IsUuid(Str(body, "relationship")) || !sequence.is_int() || sequence.as_int() < 0) return Json::MakeObject();
+  return Object({{"relationship", At(body, "relationship")}, {"sequence", sequence}});
+}
 
 struct HostingMove::Impl {
   Config config;
@@ -283,6 +304,21 @@ struct HostingMove::Impl {
   }
 
   // ---- the accounts service ----
+  // Every booking and every cancel name the placement the account had when the move began. It is asked for before the first booking and kept by the write that says the accounts
+  // service may have heard of the move, so a retry of the same move ID repeats it. False: none came, nothing was asked of the move, and it waits.
+  bool Placed(Json& n) {
+    if (n.Has("relationship")) return true;
+    const Json placed = config.host->Placement();
+    if (Str(placed, "relationship").empty() || !At(placed, "sequence").is_int()) {
+      Wait(placed.Has("status") ? "offline" : "unavailable");
+      return false;
+    }
+    n.Set("relationship", At(placed, "relationship"));
+    n.Set("sequence", At(placed, "sequence"));
+    n.Set("asked", true);
+    Write(n);
+    return true;
+  }
   Json Ask(const Json& n, const char* action, std::initializer_list<std::pair<const char*, Json>> more = {}) {
     Json request = Object({{"action", Json(action)}, {"moveId", At(n, "moveId")}});
     for (const auto& field : more) request.Set(field.first, field.second);
@@ -295,8 +331,10 @@ struct HostingMove::Impl {
   // Asks the accounts service to stop the move. Only its "cancelled", or "there was nothing to stop", counts; a switch that won is found by the outcome.
   // Returns true once the service said the move is closed or finished.
   bool Stop(Json& n) {
+    if (!Placed(n)) return false;
     const std::string why = Str(n, "cancel");
-    const Json answer = Ask(n, "cancel", {{"reason", Json(why == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")}});
+    const Json answer = Ask(n, "cancel", {{"reason", Json(why == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")},
+                                          {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
     if (Status(answer) == 200 || Code(answer) == "move_cancelled" || Code(answer) == "move_finished") {
       n.Set("stopAnswered", Code(answer) == "move_finished" ? "finished" : "cancelled");
       Write(n);
@@ -501,11 +539,9 @@ struct HostingMove::Impl {
   }
 
   void BookUpload(Json& n) {
-    if (!True(n, "asked")) {
-      n.Set("asked", true);
-      Write(n);
-    }
-    const Json answer = Ask(n, "prepare", {{"direction", Json("to-cloud")}, {"vault", At(n, "vault")}, {"device", At(n, "device")}, {"sourcePublicKey", At(n, "source")}});
+    if (!Placed(n)) return;
+    const Json answer = Ask(n, "prepare", {{"direction", Json("to-cloud")}, {"vault", At(n, "vault")}, {"device", At(n, "device")}, {"sourcePublicKey", At(n, "source")},
+                                           {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
     if (!Booked(n, answer, "destination")) return;
     Go(n, "intent");
     Moved();
@@ -603,8 +639,10 @@ struct HostingMove::Impl {
       Go(n, "tell");
       return Moved();
     }
+    if (!committed && !Placed(n)) return;
     const Json answer = committed ? Ask(n, "commit", {{"vault", At(n, "vault")}})
-                                  : Ask(n, "cancel", {{"reason", Json(Str(n, "cancel") == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")}});
+                                  : Ask(n, "cancel", {{"reason", Json(Str(n, "cancel") == "disk" ? "disk" : "mover")}, {"vault", At(n, "vault")},
+                                                      {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
     const int64_t status = Status(answer);
     // (A signed receipt or refusal is what happened, whatever the accounts service's notes still say.)
     if (status != 200 && Code(answer) != (committed ? "move_cancelled" : "move_finished") && !(!committed && Code(answer) == "move_cancelled"))
@@ -836,8 +874,6 @@ struct HostingMove::Impl {
         n.Set("vaultBytes", bytes);
         if (!Room(bytes, bytes)) return Wait("disk");
       }
-      n.Set("asked", true);
-      Write(n);
     }
     std::string proof;
     DesktopReplica* replica = config.host->Replica();
@@ -858,8 +894,10 @@ struct HostingMove::Impl {
       return Moved();
     }
     if (!Ok(signed_proof)) return Wait("replica");
+    if (!Placed(n)) return;
     Json request = Object({{"action", Json("prepare")}, {"moveId", At(n, "moveId")}, {"direction", Json("to-personal")}, {"vault", At(n, "vault")}, {"device", At(n, "device")},
-                           {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", Json(proof)}});
+                           {"sourcePublicKey", At(n, "source")}, {"destinationPublicKey", At(n, "destination")}, {"memberProof", Json(proof)},
+                           {"relationship", At(n, "relationship")}, {"sequence", At(n, "sequence")}});
     if (Int(n, "choiceVersion") > 0) request.Set("choiceVersion", Int(n, "choiceVersion"));
     if (!Booked(n, config.host->Accounts(request), "source")) return;
     Go(n, "receive");

@@ -97,7 +97,7 @@ computers again (SPEC 8.9). `DesktopHub::HostedHistoryOf` answers it for any sto
 ### What the host calls
 
 `HostingMove` is one driver for both directions, with no thread, clock or network of its own. The host gives it (`HostingMove::Config`, `HostingMoveHost`): the transport to the sync service (the one of the
-hosted replica), the accounts service's `POST /api/hosted-hub/move`, a store that holds nothing but the driver's record, the Hub or the replica and their stores, the Hub key, the published receipts, the clock,
+hosted replica), the accounts service's `POST /api/hosted-hub/move` and the placement its `lookup` names (`HostingPlacement`), a store that holds nothing but the driver's record, the Hub or the replica and their stores, the Hub key, the published receipts, the clock,
 random numbers and the free disk space. Then, one call at a time and off the UI thread:
 
 1. `Status()` at every start of the browser. Anything but `idle` is a move to take up again, with the same stores as before, whether or not anybody is signed in.
@@ -107,6 +107,8 @@ random numbers and the free disk space. Then, one call at a time and off the UI 
 **Signed out, or another account.** The host still opens the driver (empty `account` and `installation` when nobody is signed in), gives it the Hub or the replica and calls `Step()`, and makes a new driver
 when the account changes. Only `Start` needs an account. Such a driver asks the accounts service nothing and takes the move no further, but asks the sync service what became of it and applies what is proven,
 so a Hub is not left frozen, or a copy half received, for a move that was closed meanwhile. Telling the accounts service waits (problem `account`).
+
+Every booking and every cancel of a move name that placement (`relationship` and `sequence`). The driver asks for it once, before it books, keeps it with the move and repeats it; a new move asks again.
 
 `Cancel()` while `canCancel`, `Retry()` when the person tries again, `KitSaved()` once they saved the Recovery Kit that the `kit` state shows. `hosting_move.h` lists the states and the problem codes. While a
 move is not over, its problem is what it waits for, and it goes on by itself once that is gone (space freed, the right account signed in, the browser updated).

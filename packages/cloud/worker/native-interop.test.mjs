@@ -61,6 +61,10 @@ function driver(mf) {
         write(state.offline ? { status: 0 } : await state.accounts.ask(line.accounts));
         continue;
       }
+      if ('lookup' in line) {
+        write(state.offline ? { status: 0 } : state.accounts.lookup());
+        continue;
+      }
       if ('receipts' in line) {
         write({ receipts: state.accounts.published });
         continue;
@@ -209,11 +213,18 @@ test('the native hosted replica sets up a vault, takes a second computer and kee
 const installation = randomUUID();
 const paid = () => ({ revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: later() });
 
-// The accounts service's POST /api/hosted-hub/move, on the Worker's binding: it books a move, stops it, and publishes its receipt.
+// The accounts service's POST /api/hosted-hub/move, on the Worker's binding: it books a move, stops it, and publishes its receipt. `lookup` is the part of
+// POST /api/hub-setup that says where the account is placed, which every booking and every cancel has to name.
 function accountsService(cloud) {
-  const moves = new Map();    // move id -> {vault, direction}
+  const moves = new Map();    // move id -> {vault, direction, relationship, sequence}
   const founders = new Map(); // vault -> the device that founded it
   const published = [];
+  const relationship = randomUUID();
+  let unbooked = 0;           // moves cancelled before they were booked: each advances the placement
+  const sequence = () => published.length + unbooked;
+  const lookup = () => ({ status: 200, body: { role: 'host', hosting: 'local', relationship, ready: true, initialized: true, canRelease: false,
+    moveSeq: sequence(), move: null } });
+  const names = request => typeof request.relationship === 'string' && Number.isSafeInteger(request.sequence) && request.sequence >= 0;
   const answer = (status, body) => ({ status, body });
   const outcomeOf = async (move, moveId) => (await cloud.rpc('/outcome', { accountId, vault: move.vault, moveId })).outcome;
   async function ask(request) {
@@ -221,6 +232,9 @@ function accountsService(cloud) {
     if (action === 'prepare') {
       const { vault, direction, device, sourcePublicKey, destinationPublicKey } = request;
       const home = direction === 'to-personal';
+      if (!names(request)) return answer(400, { error: 'invalid_move' });
+      const kept = moves.get(moveId) ?? { relationship, sequence: sequence() };
+      if (kept.relationship !== request.relationship || kept.sequence !== request.sequence) return answer(409, { error: 'move_conflict' });
       if (!founders.has(vault)) founders.set(vault, device);
       if (home) {
         const member = await cloud.rpc('/verifyMoveMember', { accountId, vault, moveId, installation, sourcePublicKey,
@@ -230,15 +244,23 @@ function accountsService(cloud) {
       const booked = await cloud.rpc('/prepareTransfer', { accountId, vault, founder: founders.get(vault), moveId, sourcePublicKey, direction,
         ...(home ? { destinationPublicKey, member: device } : { entitlement: paid() }) });
       if (!booked.ok) return answer(409, { error: booked.error === 'MOVE_CANCELLED' ? 'move_cancelled' : 'move_retry', sync: booked.error });
-      moves.set(moveId, { vault, direction });
+      moves.set(moveId, { vault, direction, relationship: request.relationship, sequence: request.sequence });
       return answer(200, { phase: 'prepared', hubPublicKey: booked.hubPublicKey });
     }
-    const move = moves.get(moveId) ?? { vault: request.vault, direction: 'to-cloud' };
+    let move = moves.get(moveId);
     if (action === 'cancel') {
+      if (!move) {
+        const { direction } = request;
+        if (!direction || !names(request) || request.relationship !== relationship || request.sequence !== sequence()) return answer(409, { error: 'move_conflict' });
+        move = { vault: request.vault, direction, relationship, sequence: request.sequence };
+        moves.set(moveId, move);
+        unbooked++;
+      }
       const stopped = await cloud.rpc('/stop', { accountId, vault: move.vault, moveId, direction: move.direction, reason: request.reason });
       if (!stopped.ok) return answer(409, { error: 'move_retry', sync: stopped.error });
       return stopped.outcome.result === 'committed' ? answer(409, { error: 'move_finished' }) : answer(200, { phase: 'cancelled' });
     }
+    if (!move) return answer(409, { error: 'move_conflict' });
     const outcome = await outcomeOf(move, moveId);
     if (action === 'progress') return outcome?.result === 'open' ? answer(200, { phase: 'prepared' }) : answer(409, { error: 'move_conflict' });
     if (outcome?.result !== 'committed') return answer(409, { error: 'receipt_unconfirmed' });
@@ -248,7 +270,7 @@ function accountsService(cloud) {
     }
     return answer(200, { phase: 'committed' });
   }
-  return { ask, published, founders };
+  return { ask, lookup, published, founders };
 }
 
 async function computers(t) {

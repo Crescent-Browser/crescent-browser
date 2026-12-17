@@ -537,24 +537,56 @@ struct Service {
 };
 
 // ---- the accounts service, played ----
+constexpr char kPlacement[] = "6f9b4c1e-2d3a-4b5c-8d7e-1a2b3c4d5e6f";  // the relationship of the account's placement
+
+// As strict as the real one about what a booking and a cancel have to name: a driver that leaves something out, or changes it between two tries, is refused here too.
 struct Accounts {
+  // A move it has heard of, and the placement it was named with.
+  struct Row {
+    std::string direction, relationship;
+    int64_t sequence = 0;
+  };
   Service* service;
   std::set<std::string> closed;
-  std::map<std::string, std::string> booked;  // move id -> direction
+  std::map<std::string, Row> rows;  // move id -> what it was booked, or cancelled, with
+  int64_t unbooked = 0;             // moves cancelled before they were booked: each advances the placement
+  std::vector<Json> requests;       // every request that reached it
   bool stopping = false;
   const char* refuses = nullptr;  // every booking is refused with this, and what it had booked is closed
   explicit Accounts(Service* s) : service(s) {}
   static Json Reply(int status, Json body) { return Object({{"status", Json(status)}, {"body", std::move(body)}}); }
   static Json Error(int status, const char* code) { return Reply(status, Object({{"error", Json(code)}})); }
+  int64_t Sequence() const { return static_cast<int64_t>(service->published.size()) + unbooked; }
+  // POST /api/hub-setup {"action":"lookup"}.
+  Json Lookup() const {
+    return Reply(200, Object({{"role", Json("host")}, {"hosting", Json("local")}, {"relationship", Json(kPlacement)}, {"ready", Json(true)}, {"initialized", Json(true)},
+                              {"canRelease", Json(false)}, {"moveSeq", Json(Sequence())}, {"move", Json()}}));
+  }
+  static bool Names(const Json& request) {
+    const Json* sequence = request.Get("sequence");
+    return S(request, "relationship").size() == 36 && sequence && sequence->is_int() && sequence->as_int() >= 0;
+  }
+  static Row Named(const Json& request) { return Row{S(request, "direction"), S(request, "relationship"), IntOf(request, "sequence")}; }
+  bool Current(const Json& request) const { return S(request, "relationship") == kPlacement && IntOf(request, "sequence") == Sequence(); }
   Json Booking(const std::string& phase) {
     Json body = Object({{"phase", Json(phase)}, {"hubPublicKey", Json(service->Key())}});
     if (stopping) body.Set("stopping", true);
     return Reply(200, body);
   }
   Json Handle(const Json& request) {
+    requests.push_back(request);
     const std::string action = S(request, "action"), move_id = S(request, "moveId");
     const auto ended = service->outcomes.find(move_id);
     if (action == "prepare") {
+      if (!Names(request)) return Error(400, "invalid_move");
+      const auto row = rows.find(move_id);
+      if (row != rows.end()) {
+        if (row->second.relationship != S(request, "relationship") || row->second.sequence != IntOf(request, "sequence")) return Error(409, "move_conflict");
+      } else if (!Current(request)) {
+        return Error(409, "move_conflict");
+      } else if (std::any_of(rows.begin(), rows.end(), [&](const auto& other) { return !closed.count(other.first) && !service->outcomes.count(other.first); })) {
+        return Error(409, "move_conflict");  // another move of the account is open
+      }
       if (refuses) {
         if (service->OpenBooking(move_id)) service->Close();
         return Error(409, refuses);
@@ -577,11 +609,18 @@ struct Accounts {
       const Json answer = service->Book(move_id, direction, S(request, "sourcePublicKey"),
                                         direction == "to-personal" ? S(request, "destinationPublicKey") : service->Key(), S(request, "device"));
       if (!Ok(answer)) return Reply(409, Object({{"error", Json("move_retry")}, {"reason", At(answer, "error")}}));
-      booked[move_id] = direction;
+      rows[move_id] = Named(request);
       return Booking("prepared");
     }
     if (action == "cancel") {
       if (ended != service->outcomes.end()) return ended->second.result == "committed" ? Error(409, "move_finished") : Booking("cancelled");
+      if (!rows.count(move_id)) {
+        // Never booked: the cancel names all a booking would, and takes the placement's next place.
+        const std::string direction = S(request, "direction");
+        if ((direction != "to-cloud" && direction != "to-personal") || !Names(request) || !Current(request)) return Error(409, "move_conflict");
+        rows[move_id] = Named(request);
+        ++unbooked;
+      }
       service->CloseStalled();
       if (service->OpenBooking(move_id)) service->Close();
       closed.insert(move_id);
@@ -675,16 +714,23 @@ struct Network {
     return response;
   }
 
+  // A request of the accounts service, with what goes wrong on the way.
   Json Ask(const Json& request) {
-    const std::optional<Fault> now = Next("accounts " + S(request, "action"));
+    return Accounted("accounts " + S(request, "action"), [&] { return accounts.Handle(request); });
+  }
+  Json Lookup() {
+    return Accounted("accounts lookup", [&] { return accounts.Lookup(); });
+  }
+  Json Accounted(const std::string& name, const std::function<Json()>& handle) {
+    const std::optional<Fault> now = Next(name);
     const Json lost = Object({{"status", Json(0)}});
     if (!now || *now == Fault::kLostBefore) return lost;
     if (*now == Fault::kRefused) return Accounts::Error(503, "hosted_unavailable");
     if (*now == Fault::kNotFound) return Accounts::Error(404, "not_found");
     if (*now == Fault::kRefusedByService) return Accounts::Error(409, "move_retry");
-    const Json answer = accounts.Handle(request);
+    const Json answer = handle();
     if (*now == Fault::kLostAfter) return lost;
-    if (lose_once == "accounts " + S(request, "action")) {
+    if (lose_once == name) {
       lose_once.clear();
       return lost;
     }
@@ -775,6 +821,10 @@ struct Computer : HostingMoveHost {
   Json Accounts(const Json& request) override {
     Check(Signed(), "the accounts service is asked for an account that is not signed in: " + S(request, "action"));
     return net->Ask(request);
+  }
+  Json Placement() override {
+    Check(Signed(), "the accounts service is asked where an account that is not signed in is placed");
+    return HostingPlacement(net->Lookup());
   }
   DesktopHub* Hub() override { return hub.get(); }
   HostingHubStores HubStores() override { return {&device.table, &journal.table, &files}; }
@@ -1021,8 +1071,8 @@ void UploadCompletes() {
   Begin(c, "upload");
   const End end = Drive(c, true);
   Check(S(end.answer, "state") == "done" && True(end.answer, "applied"), "done: " + CanonicalJson(end.answer));
-  const std::vector<std::string> expected = {"accounts prepare", "/v2/hosting/preflight", "accounts progress", "/v2/hosting/prepare"};
-  Check(net.log.size() > 6 && std::vector<std::string>(net.log.begin(), net.log.begin() + 4) == expected, "books, preflights, then prepares");
+  const std::vector<std::string> expected = {"accounts lookup", "accounts prepare", "/v2/hosting/preflight", "accounts progress", "/v2/hosting/prepare"};
+  Check(net.log.size() > 7 && std::vector<std::string>(net.log.begin(), net.log.begin() + 5) == expected, "asks the placement, books, preflights, then prepares");
   Check(net.log.back() == "accounts commit" && net.log[net.log.size() - 2] == "/v2/hosting/acknowledge", "acknowledges, then tells the accounts service");
   Check(IntOf(At(At(end.answer, "progress"), "files"), "done") == 3, "three files");
   CheckUpload(c, "done");
@@ -2002,6 +2052,74 @@ void FileGoneAfterListing() {
   CheckHome(c, "done");
 }
 
+// ---- the placement a move names ----
+std::vector<Json> Requests(const Network& net, const std::string& action) {
+  std::vector<Json> found;
+  for (const Json& request : net.accounts.requests)
+    if (S(request, "action") == action) found.push_back(request);
+  return found;
+}
+
+// Every booking of a move repeats the placement its first one named, even when the account's has moved on since.
+void PlacementIsKept(bool upload) {
+  g_scenario = std::string(upload ? "upload" : "home") + ", the placement is kept with the move";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  net.lose_once = "accounts prepare";
+  Begin(c, upload ? "upload" : "home");
+  StepUntil(c, [&] { return Called(net, "accounts prepare"); });
+  ++net.accounts.unbooked;  // the account's placement moves on
+  const End end = Drive(c, upload);
+  Check(S(end.answer, "state") == "done", "done: " + CanonicalJson(end.answer));
+  const std::vector<Json> prepares = Requests(net, "prepare");
+  Check(prepares.size() >= 2, "booked twice");
+  for (const Json& request : prepares)
+    Check(S(request, "relationship") == kPlacement && At(request, "sequence").is_int() && IntOf(request, "sequence") == 0, "the same placement: " + CanonicalJson(request));
+  Check(std::count_if(net.log.begin(), net.log.end(), [](const std::string& name) { return name == "accounts lookup"; }) == 1, "asked once");
+  if (upload) CheckUpload(c, "done");
+  else CheckHome(c, "done");
+}
+
+// Without a placement nothing is asked of the move: it waits, and can be put down at once. The next move asks again.
+void NoPlacement(bool upload) {
+  g_scenario = std::string(upload ? "upload" : "home") + " without a placement";
+  Network net;
+  Computer c(&net);
+  if (upload) OwnHub(c);
+  else CloudBorn(c);
+  Begin(c, upload ? "upload" : "home");
+  const auto placement_fails = [&](Fault fault, const std::string& problem) {
+    net.saw = [&net, fault](const std::string& name) {
+      net.fault = fault;
+      net.fault_at = name == "accounts lookup" ? net.calls + 1 : -1;
+    };
+    Json answer;
+    for (int i = 0; i < 6 && S(answer, "problem").empty(); ++i) {
+      answer = c.Step();
+      g_now += IntOf(answer, "nextDelayMs");
+    }
+    Check(S(answer, "problem") == problem && S(answer, "state") == "starting", "it waits: " + CanonicalJson(answer));
+  };
+  placement_fails(Fault::kLostBefore, "offline");
+  placement_fails(Fault::kRefused, "unavailable");
+  placement_fails(Fault::kUnsigned, "unavailable");
+  Check(Requests(net, "prepare").empty() && Requests(net, "cancel").empty(), "nothing is asked of the move");
+  net.saw = nullptr;
+  net.fault_at = -1;
+  Must(c.mover->Cancel(), "put down");
+  const End end = Drive(c, upload);
+  Check(S(end.answer, "state") == "cancelled" && net.accounts.requests.empty(), "the service never heard of it: " + CanonicalJson(end.answer));
+  Must(c.mover->Clear(), "cleared");
+  net.log.clear();
+  Must(c.mover->Start(upload ? "upload" : "home"), "a new move");
+  Check(S(Drive(c, upload).answer, "state") == "done", "done");
+  Check(Called(net, "accounts lookup"), "it asks again");
+  if (upload) CheckUpload(c, "done");
+  else CheckHome(c, "done");
+}
+
 // ---- a follower that is behind ----
 // Somebody joined while this follower was away, so the receipts stand on a longer chain than it knows: it asks the place the vault is at now.
 void FollowerBehind(bool to_cloud) {
@@ -2137,6 +2255,10 @@ int main() {
   SwitchAnswerLost(false);
   UnsignedNotFound(true);
   UnsignedNotFound(false);
+  for (const bool upload : {true, false}) {
+    PlacementIsKept(upload);
+    NoPlacement(upload);
+  }
   PauseRunsOut();
   NoRoom();
   RunsOutOfSpace();

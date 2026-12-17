@@ -400,34 +400,17 @@ struct Worker::Impl : sync::HostingMoveHost {
     return reply;
   }
 
-  // A booking names the placement it moves from, by the sequence the accounts service gave it. Where it says none, none is sent.
-  void AddSequence(sync::Json* request) {
-    struct Source {
-      const char* method;
-      const char* path;
-      const char* body;
-    };
-    for (const Source& source : {Source{"GET", kMovePath, ""}, Source{"POST", kSetupPath, "{\"action\":\"lookup\"}"}}) {
-      const Reply reply = Ask(source.method, source.path, source.body);
-      if (reply.status != 200) continue;
-      const sync::Json body = ObjectOf(reply.body);
-      const sync::Json& placed = At(body, "sequence").is_int() ? At(body, "sequence") : At(At(body, "placement"), "sequence");
-      if (!placed.is_int()) continue;
-      request->Set("sequence", sync::Json(placed.as_int()));
-      return;
-    }
-  }
-
-  // ---- sync::HostingMoveHost ----
-  sync::Json Accounts(const sync::Json& request) override {
-    sync::Json body = request;
-    if (Str(request, "action") == "prepare") AddSequence(&body);
-    const Reply reply = Ask("POST", kMovePath, sync::CanonicalJson(body));
+  // {"status", "body"} as the driver takes an answer of the accounts service; status 0 when nothing answered.
+  static sync::Json Answered(const Reply& reply) {
     sync::Json answer = sync::Json::MakeObject();
     answer.Set("status", sync::Json(static_cast<int64_t>(reply.status < 0 ? 0 : reply.status)));
     answer.Set("body", ObjectOf(reply.body));
     return answer;
   }
+
+  // ---- sync::HostingMoveHost ----
+  sync::Json Accounts(const sync::Json& request) override { return Answered(Ask("POST", kMovePath, sync::CanonicalJson(request))); }
+  sync::Json Placement() override { return sync::HostingPlacement(Answered(Ask("POST", kSetupPath, "{\"action\":\"lookup\"}"))); }
 
   sync::Json Receipts() override {
     sync::Json all = sync::Json::MakeArray();
