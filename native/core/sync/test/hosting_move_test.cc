@@ -27,6 +27,7 @@
 #include "native/core/sync/hub_move.h"
 #include "native/core/sync/membership.h"
 #include "native/core/sync/providers/openssl_crypto.h"
+#include "native/core/sync/publisher.h"
 #include "native/core/sync/store.h"
 #include "native/core/sync/transport.h"
 
@@ -2153,6 +2154,57 @@ void UploadAgain(bool handed_over) {
   Check(net.service.published.size() == 3, "the third receipt of the vault");
 }
 
+// ---- Profiles and device names, through Crescent Cloud and back ----
+std::string ParentOf(const Json& view, const std::string& id) {
+  for (const Json& node : At(At(view, "state"), "nodes").items()) {
+    if (S(node, "id") == id) return S(node, "parent");
+  }
+  return "";
+}
+// What was deleted before the upload is still deleted after a move home, what was made at Crescent Cloud is there, no computer can delete a Profile there, and a name a device wrote there is
+// in the vault. `kept`: the Hub store the computer uploaded from is still there; else it is empty, as on a computer that never was the Hub.
+void ProfilesAndNamesComeHome(bool kept) {
+  g_scenario = kept ? "Profiles and names, home on the kept Hub" : "Profiles and names, home on an empty Hub";
+  Network net;
+  Computer c(&net);
+  OwnHub(c);
+  Must(c.HubCommand(Command("cmd-work", {Object({{"op", Json("node.create")}, {"id", Json("pw")}, {"type", Json("profile")}, {"parent", Json("root")}, {"pos", Json("b")},
+                                                 {"meta", Object({{"name", Json("Work")}})}})})),
+       "a second Profile");
+  Must(c.HubCommand(Command("cmd-delete", {Object({{"op", Json("node.trash")}, {"id", Json("pw")}})})), "deleted before the upload");
+  Begin(c, "upload");
+  Check(S(Drive(c, true).answer, "state") == "done", "uploaded");
+  Must(c.mover->Clear(), "cleared");
+  c.mover.reset();
+  c.hub.reset();
+  c.OpenReplica();
+  Settle(c);
+  const Json refused = c.ReplicaCommand(Command("cmd-there", {Object({{"op", Json("node.trash")}, {"id", Json("pa")}})}));
+  Check(!Ok(refused) && S(refused, "error") == "UNSAFE_OP", "a computer cannot delete a Profile from the vault at Crescent Cloud: " + CanonicalJson(refused));
+  Must(c.replica->Hosted("addProfile", Object({{"local", Json("Profile 2")}, {"profile", Json("pn")}, {"name", Json("Made there")}})), "a Profile made at Crescent Cloud");
+  const std::string device = S(c.replica->Status(), "device");
+  const Json label = Object({{"name", Json("Desk Mac")}, {"platform", Json("macos")}});
+  Must(c.ReplicaCommand(Command("cmd-name", {Object({{"op", Json("collection.put")}, {"collection", Json("devices")}, {"key", Json(device)}, {"value", label}})})), "this computer's name, written there");
+  Settle(c);
+  Check(IntOf(c.replica->Status(), "pending") == 0, "sent");
+  if (!kept) {
+    Check(c.journal.Clear(), "no Hub store kept");
+    c.files.files = MemoryBlobStore();
+  }
+  c.NewMover();
+  Must(c.mover->Start("home"), "home");
+  const End end = Drive(c, false);
+  Check(S(end.answer, "state") == "done", "done: " + CanonicalJson(end.answer));
+  CheckHome(c, "done");
+  if (!c.kept_key) return;
+  DesktopHub home(c.HubConfig(&c.home_device.table, c.used_fresh ? &c.home_journal.table : &c.journal.table, c.used_fresh ? &c.home_files : &c.files));
+  Must(home.Open(*c.kept_key), "the computer's Hub opens");
+  const Json view = home.Call("tree", Json::MakeObject());
+  Check(ParentOf(view, "pw") == "trash", "the Profile deleted before the upload stays in the Trash: " + ParentOf(view, "pw"));
+  Check(ParentOf(view, "pa") == "root" && ParentOf(view, "pn") == "root", "the others are there, the one made at Crescent Cloud too");
+  Check(HubDeviceLabel(view, device) == CanonicalJson(label), "the name written there is in the vault: " + HubDeviceLabel(view, device));
+}
+
 // ---- what is left of a move that did not happen ----
 // A computer that uploaded its Hub, whose vault took another file since.
 void Uploaded(Computer& c) {
@@ -2557,6 +2609,8 @@ int main() {
   }
   NotTheFounders(false);
   NotTheFounders(true);
+  ProfilesAndNamesComeHome(true);
+  ProfilesAndNamesComeHome(false);
   ReceiptPages();
   PauseRunsOut();
   NoRoom();
