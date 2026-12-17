@@ -5,11 +5,16 @@
 #ifndef CRESCENT_PLAN_END_COVER_H_
 #define CRESCENT_PLAN_END_COVER_H_
 
+#include <vector>
+
 #include "crescent/hosted_move.h"
 #include "crescent/plan_end_text.h"
 #include "ui/gfx/native_ui_types.h"
 
 class GURL;
+namespace views {
+class Widget;
+}  // namespace views
 
 namespace crescent::plan_end {
 
@@ -21,6 +26,8 @@ hosted_move::MoveFacts MoveFactsOf(const hosted_move::View& view);
 
 // AppKit's part (plan_end_cover_mac.mm).
 void SetCoveredWindowClose(gfx::NativeWindow window, bool enabled);  // the window's red button: closing a covered window would close its tabs
+// The windows that belong to no other one: the browser's, and those that stand free (Settings, the Library).
+std::vector<views::Widget*> FreeWidgets();
 // Opens a web page where it can be seen: in the default browser, or in Safari when that is this browser, whose windows are covered.
 void OpenOutsideThisBrowser(const GURL& url);
 

@@ -58,6 +58,8 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/font.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
@@ -71,6 +73,7 @@
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/view.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -168,6 +171,7 @@ class CoverPanel : public views::View {
     UseSubtleScrollBars(scroll_.get(), ui::kColorLabelForeground);
     scroll_->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
     scroll_->SetBackgroundColor(std::nullopt);
+    scroll_->SetDrawOverflowIndicator(false);  // (the line at the scroller's edge)
     column_ = scroll_->SetContents(std::make_unique<views::View>());
     auto* layout = column_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(40, 24), 10));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
@@ -232,6 +236,12 @@ class CoverPanel : public views::View {
     label->SetHorizontalAlignment(gfx::ALIGN_CENTER);
     return label;
   }
+  // What the window is about: the one large thing on it.
+  void Title(const std::string& text) {
+    auto* label = Text(text, views::style::CONTEXT_DIALOG_TITLE, views::style::STYLE_PRIMARY);
+    label->SetFontList(label->font_list().DeriveWithSizeDelta(7).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+    label->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 4, 0));
+  }
   void Line(const std::string& text) { Text(text, views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_PRIMARY); }
   void Quiet(const std::string& text) {
     if (!text.empty()) Text(text, views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_SECONDARY);
@@ -255,7 +265,7 @@ class CoverPanel : public views::View {
     progress_text_ = nullptr;
     column_->RemoveAllChildViews();
     const Screen& screen = *screen_;
-    Text(title_, views::style::CONTEXT_DIALOG_TITLE, views::style::STYLE_PRIMARY);
+    Title(title_);
     if (screen.list) {
       BuildList(*screen.list);
       return;
@@ -510,6 +520,9 @@ class Cover : public BrowserCollectionObserver {
     const std::optional<Panel> panel = PanelFor(facts);
     if (!panel) {
       covers_.clear();
+      for (const base::WeakPtr<views::Widget>& widget : free_)
+        if (widget && !widget->IsClosed()) widget->ShowInactive();
+      free_.clear();
       list_open_ = false;
       chosen_.clear();
       chosen_name_.clear();
@@ -534,6 +547,16 @@ class Cover : public BrowserCollectionObserver {
       CoverWindow(browser, screen);
       return true;
     });
+    HideFreeWindows();
+  }
+
+  // A window that belongs to no browser window (Settings, the Library) has no panel to stand behind: it is hidden, and shown again afterwards. (None is opened meanwhile: their commands are off.)
+  void HideFreeWindows() {
+    for (views::Widget* widget : FreeWidgets()) {
+      if (widget->IsClosed() || !widget->IsVisible() || BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow())) continue;
+      widget->Hide();
+      free_.push_back(widget->GetWeakPtr());
+    }
   }
 
   void CoverWindow(BrowserWindowInterface* browser, const Screen& screen) {
@@ -630,6 +653,7 @@ class Cover : public BrowserCollectionObserver {
   std::string chosen_, chosen_name_, kit_note_;
   std::optional<std::pair<View, bool>> qa_;  // QA only: the case last drawn
   std::map<BrowserWindowInterface*, std::unique_ptr<WindowCover>> covers_;
+  std::vector<base::WeakPtr<views::Widget>> free_;  // hidden by HideFreeWindows
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> windows_{this};
   base::CallbackListSubscription plan_, move_;
   base::WeakPtrFactory<Cover> weak_{this};

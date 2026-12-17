@@ -6,7 +6,7 @@
 //   - a main menu or Dock menu command, which may go to no window at all: SwallowAppCommand, in the app controller's commandDispatch:;
 //   - a click on the frame: CoverHitTest, at the top of BrowserView::NonClientHitTest, so that the covered window still drags by the panel;
 //   - a navigation a menu asks of a page that is already open (History, Bookmarks): AddBlockThrottle, beside the other navigation throttles.
-// Links from other apps wait by another way (quick_window.cc). Implemented in plan_end_cover.cc (macOS only: every call site is under BUILDFLAG(IS_MAC)). UI thread only.
+// Links from other apps wait by another way (quick_window.cc), and Settings does not open (settings_view.cc). Implemented in plan_end_cover.cc (macOS only: every call site is under BUILDFLAG(IS_MAC)). UI thread only.
 #ifndef CRESCENT_PLAN_END_GATE_H_
 #define CRESCENT_PLAN_END_GATE_H_
 

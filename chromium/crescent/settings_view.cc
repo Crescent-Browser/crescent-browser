@@ -86,6 +86,7 @@
 #include "crescent/hosted_move_text.h"
 #include "crescent/plan_end.h"
 #include "crescent/plan_end_cover.h"
+#include "crescent/plan_end_gate.h"
 #include "crescent/plan_end_text.h"
 #include "crescent/hub_move.h"
 #include "crescent/mac_sync.h"
@@ -5535,6 +5536,10 @@ class SettingsNativeWidgetMac : public views::NativeWidgetMac {
 #endif
 bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate) {
   if (!browser || browser->GetProfile()->IsOffTheRecord()) return false;
+#if BUILDFLAG(IS_MAC)
+  // While a plan that ended covers the browser, nothing opens over the panel; "true", or Chromium's own settings page would open in a tab instead. (The app menu's Settings… is no command.)
+  if (crescent::plan_end::Blocked()) return true;
+#endif
   auto* owner = BrowserView::GetBrowserViewForBrowser(browser);
   if (!owner) return false;
   if (!owner->GetProperty(kSettingsWindow))
