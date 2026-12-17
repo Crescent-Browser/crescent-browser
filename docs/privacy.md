@@ -173,6 +173,11 @@ the accounts service carries a one-time pairing code between them, so whoever
 controls the account, or the service, can add a device. The Phone sync card
 says which phone joined, with Remove.
 
+A signed-in phone also reads its account each time the app is opened, which says
+where a Crescent Cloud plan stands. After its library has moved, it reads the
+published records of the move, and, when the library went to a computer, may ask
+to be linked again only to learn that computer's addresses.
+
 | | |
 | --- | --- |
 | Endpoint | `https://accounts.crescentbrowser.com/api/auth/*` and `/api/link`, plus `/api/hub-setup` for signed-in Mac setup (dev and local origins only with `--crescent-accounts-origin`) |

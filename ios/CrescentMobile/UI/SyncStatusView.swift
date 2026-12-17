@@ -8,7 +8,8 @@ import UIKit
 /// A held pairing and a library on Crescent Cloud have states of their own (`held`, `onCloud`), and so does asking to join (`joining`). For a
 /// computer's Hub:
 ///
-/// paired (signed out of the account whose Hub it is: asked to sign in) → needs an update → removed by the computer (signed out of the account, told so) → a
+/// paired (signed out of the account whose Hub it is: asked to sign in; the library moved on, or gone to a computer not found yet: looking for it) → needs an
+/// update → removed by the computer (signed out of the account, told so) → a
 /// Disconnect that did not finish → a pairing under way (an older version's, with its check number, or the link's) → signed out → Local Network refused →
 /// retrying → the accounts service unreachable → waiting for the computer. There is no "paused" state: a signed-in phone is on its account's Hub (owner, 2026-12-06).
 struct SyncStatus: Equatable {
@@ -53,6 +54,10 @@ struct SyncStatus: Equatable {
         var otherAccount = false
         /// A computer's pairing is held: `true` as the library is on Crescent Cloud, `false` while the account has not said; `nil` when it is not held.
         var heldForCloud: Bool?
+        /// The library went to a computer this phone has not reached yet (`SyncEngine.seekingComputer`).
+        var seeking = false
+        /// Where the end of a Crescent Cloud plan stands, as the account last said.
+        var planEnd: PlanEnd? = nil
     }
 
     /// For UI tests: which state is shown.
@@ -76,9 +81,9 @@ struct SyncStatus: Equatable {
     private static func held(forCloud: Bool) -> SyncStatus {
         if forCloud {
             return SyncStatus(id: "cloudHeld", title: "Sync is paused",
-                              detail: "This iPhone is connected to a library on a computer, and this account’s library is on Crescent Cloud. Nothing is merged or "
-                                + "removed: the connection, and any changes not sent yet, stay on this iPhone.",
-                              tone: .problem)
+                              detail: "This account’s library is on Crescent Cloud, and this iPhone is still connected to a library on a computer. It switches over "
+                                + "by itself if that library moved from the computer. Nothing is merged or removed, and changes not sent yet stay on this iPhone.",
+                              tone: .waiting, actions: [.tryAgain])
         }
         return SyncStatus(id: "cloudChecking", title: "Sync is paused",
                           detail: "Checking where this account’s library is. What you change stays on this iPhone until then.",
@@ -102,10 +107,16 @@ struct SyncStatus: Equatable {
                               detail: "Your library stays on this iPhone, but it isn’t syncing while you’re signed out. Sign in with the same account to carry on.",
                               tone: .offer, actions: [.signIn])
         }
+        // (the plan is over, or the synced data gone: that says more than what the service answered)
+        if let notice = PlanNotice.make(input.planEnd, syncsWithComputer: false), notice.blocking {
+            return SyncStatus(id: input.planEnd?.phase == .deleted ? "cloudDeleted" : "cloudEnded", title: notice.title ?? PlanNotice.pausedTitle,
+                              detail: notice.text, tone: .problem)
+        }
         if input.moved {
             return SyncStatus(id: "cloudMoved", title: "Your library moved",
-                              detail: "Your library now syncs somewhere else. This iPhone has stopped syncing and keeps everything, including changes it has not sent.",
-                              tone: .problem)
+                              detail: "Your library now syncs somewhere else. This iPhone is looking for where it went, and keeps everything, including changes "
+                                + "it has not sent.",
+                              tone: .waiting, actions: [.tryAgain])
         }
         if input.suspended { return SyncStatus(id: "cloudAccountCheck", title: "Checking your account…", tone: .working) }
         if input.engine == .needsUpdate {
@@ -190,6 +201,24 @@ struct SyncStatus: Equatable {
             if input.suspended {
                 return SyncStatus(id: "syncSignedOut", title: signedOutTitle, detail: signedOutDetail, tone: .offer, actions: [.signIn])
             }
+            if input.moved {
+                return SyncStatus(id: "syncMoved", title: "Your library moved",
+                                  detail: (input.signedIn ? "This iPhone is looking for where it went."
+                                           : "Sign in to the account your computer uses, and this iPhone follows it.")
+                                    + " It keeps everything, including changes it has not sent.",
+                                  tone: input.signedIn ? .waiting : .offer, actions: [input.signedIn ? .tryAgain : .signIn])
+            }
+            if input.seeking {
+                return SyncStatus(id: "syncSeeking", title: "Looking for \(input.planEnd?.movedTo ?? "your computer")",
+                                  detail: "Your synced data is on a computer now. Open Crescent Browser there, on the same Wi-Fi or your own tailnet. "
+                                    + "What you change stays on this iPhone until then.",
+                                  tone: .waiting, actions: [.tryAgain])
+            }
+            // (said only now that the phone syncs there)
+            if let name = input.planEnd?.movedTo, input.planEnd?.phase == .moved || input.planEnd?.phase == .returning {
+                return SyncStatus(id: input.planEnd?.phase == .returning ? "syncReturning" : "syncThrough", title: "Syncing through \(name)",
+                                  detail: input.planEnd?.phase == .returning ? "Until your synced data is back on Crescent Cloud." : nil, tone: .good)
+            }
             return SyncStatus(id: "linkSynced", title: "Connected to your computer", tone: .good)
         case .needsUpdate:
             return SyncStatus(id: "syncNeedsUpdate", title: "Update Crescent to keep syncing",
@@ -269,7 +298,8 @@ struct SyncStatusView: View {
                                 localNetwork: localNetwork, cleanupFailed: sync.cleanupFailed, cleanupMessage: sync.lastError,
                                 cloud: environment.cloudJoin.status, plan: environment.account.plan, hosted: sync.isHosted, syncing: sync.isSyncing,
                                 moved: sync.moved != nil, problem: sync.cloudProblem, otherAccount: sync.isForAnotherAccount,
-                                heldForCloud: sync.isHeld ? sync.hold?.onCloud : nil)
+                                heldForCloud: sync.isHeld ? sync.hold?.onCloud : nil, seeking: sync.seekingComputer,
+                                planEnd: environment.account.account?.planEnd)
     }
 
     /// Looking for the computer: the only time Local Network access matters here.

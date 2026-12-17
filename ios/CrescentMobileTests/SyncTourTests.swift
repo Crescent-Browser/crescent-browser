@@ -50,9 +50,15 @@ final class SyncTourTests: XCTestCase {
     func testEachWayIsSaidInItsOwnWords() {
         XCTAssertTrue(SyncRoute.wifi.text.contains("Wi‑Fi"))
         XCTAssertTrue(SyncRoute.vpn.text.contains("Tailscale"))
-        XCTAssertTrue(SyncRoute.cloud.tag.contains("Paid"), "the cloud is the paid one")
-        XCTAssertTrue(SyncRoute.cloud.tag.contains("coming soon"), "and it is not open yet (after December 1)")
-        XCTAssertFalse(SyncRoute.wifi.tag.contains("Paid") || SyncRoute.vpn.tag.contains("Paid"))
+        XCTAssertTrue(SyncRoute.cloud.tag.contains("We host it"), "the cloud is the one we run")
+        // (App Store: the app names no price and asks nobody to buy anything, and Crescent Cloud is open)
+        for route in SyncRoute.allCases {
+            for words in [route.tag, route.text, route.spoken] {
+                for never in ["Paid", "coming soon", "Buy", "Subscribe", "price", "$", "€", "£"] {
+                    XCTAssertFalse(words.localizedCaseInsensitiveContains(never), "\(route): \(words)")
+                }
+            }
+        }
         XCTAssertTrue(SyncRoute.vpn.isTunnel)
         XCTAssertFalse(SyncRoute.wifi.isTunnel || SyncRoute.cloud.isTunnel)
         for route in SyncRoute.allCases { XCTAssertFalse(route.spoken.isEmpty) }

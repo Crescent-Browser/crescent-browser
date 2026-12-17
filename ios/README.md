@@ -374,7 +374,7 @@ pairing, never sees it) asking the person to **sign in**, with **Not now** (brow
 The cards before it: Welcome (the Prism moon), Spaces, Pins, and the **sync card** (`SyncTourView`, model `SyncTour`), which shows three toggles with a diagram each, in turn from
 the left, a few seconds each, the selected toggle filling like a progress bar and a tap restarting its time (owner, 2026-12-01): **Same Wi‑Fi** (the Hub is the desktop computer; laptop,
 phone and tablet each on a line to it), **Your VPN** (the same, the lines dashed as a tunnel; Tailscale is the example) and **Cloud** (the Hub is the cloud, the desktop computer one of four
-devices; paid, hosted by us, and marked "coming soon" because it opens after December 1). Nothing changes by itself with Reduce Motion or VoiceOver. The moon (`PrismMark`) tilts with the gyroscope
+devices; hosted by us, said without a price or anything to buy). Nothing changes by itself with Reduce Motion or VoiceOver. The moon (`PrismMark`) tilts with the gyroscope
 (floats where there is none) and is still only with Reduce Motion, Low Power Mode or in the background: it used to read `scenePhase`, which the UIKit-hosted screens do not keep up to
 date, so it never moved (`testTheWelcomeMoonMoves`).
 
@@ -394,8 +394,9 @@ linked (`POST /api/link`, then `GET /api/link/:id` every 5 s for two minutes, th
 account** (its user ID, never only the email) answers with a one-time pairing code from its Hub; the phone pairs with it exactly as if it
 had been given it by hand (SPEC 9), over the same Wi-Fi or the person's tailnet, and the computer approves it by itself and lists the phone. If the
 code does not work (another network), the phone asks for a new one. A phone signed in before any computer just waits, browsing with its
-own Spaces and tabs; once Crescent Browser is signed in on a computer, the phone links the next time it is open. Nothing runs signed out,
-in the background, or once paired. **Trade-off:** whoever controls the account,
+own Spaces and tabs; once Crescent Browser is signed in on a computer, the phone links the next time it is open. Nothing runs signed out
+or in the background. Once paired, the phone asks to be linked again only to find the computer a moved library went to (below), and pairs
+with nothing that way. **Trade-off:** whoever controls the account,
 or the accounts service, can add a device to the person's sync. The desktop browser's half is `CloudAccount` linking
 (`chromium/crescent/cloud_account.cc`): while a Profile is signed in and phone sync is on, it answers link requests with a one-time code
 (`PhoneSync::MintLinkCode`, three minutes, single use) and approves the pairing that arrives on it without the prompt. It answers only
@@ -408,20 +409,22 @@ its tabs and does not sync) · update needed · removed by the computer ("Your c
 Sign in again to rejoin your computer."; the phone is signed out of the account, and signing in again joins as a new phone) · a Disconnect that
 did not finish (**Try Disconnect Again**; nothing pairs meanwhile) · a pairing under way (the link's: "Connecting", no Cancel; or an older
 version's: its check number, with Cancel) · signed out (**Sign In**, to the account screen) · Local Network refused (**Open Settings**) ·
-retrying with the reason, or the accounts service unreachable (**Try Again**) · waiting for the computer, with what to do there.
+retrying with the reason, or the accounts service unreachable (**Try Again**) · waiting for the computer, with what to do there. A paired
+phone whose library moved says so ("Your library moved", until it has followed), that it is looking for the new computer, or which computer
+it now syncs through.
 
 **One Hub per account (owner, 2026-12-06).** A phone signed in to an account is on that account's Hub and leaves it only by signing out of the
 account: there is no Disconnect on it, no Cancel on the link's pairing and no "Connect to your computer" state. Signing out keeps the pairing
 (`SyncEngine.hubAccount`, the account's email, kept across launches) and the phone's tabs, Spaces and pins, and stops sync (`isSuspended`);
 signing in to the same account carries on with the same pairing, and signing in to another account, or after the computer removed the phone,
-forgets the old pairing and joins as a new phone. **Disconnect** stays only for a phone paired without an account (an older version's code)
-that is not signed in (`mayDisconnect`). **Disconnect pauses the link** (kept across launches) before the engine forgets the computer so the
+forgets the old pairing and joins as a new phone. **Disconnect** stays for a phone paired without an account (an older version's code) that
+is not signed in, and for a signed-in phone whose pairing cannot go on: held for a library on Crescent Cloud, or its computer has handed the
+library on (`mayDisconnect`). **Disconnect pauses the link** (kept across launches) before the engine forgets the computer so the
 phone never joins again by itself as a new device; a new sign-in resumes it, and a signed-in phone an earlier build left paused is resumed at launch.
 
 **Sync by plan.** Free: the same Wi-Fi, or anywhere both devices are on the person's own tailnet (the desktop puts its tailnet address
-in the pairing code; the phone tries the same network first, no setting). Paid: Crescent Cloud, the route for syncing from anywhere,
-after December 1. `AccountPlan` reads `user.plan` from the session (`"cloud"`); the accounts service does not send one yet, so every
-account is free until Crescent Cloud ships. The Sync screen and the account screen say which route the last sync used.
+in the pairing code; the phone tries the same network first, no setting). Paid: Crescent Cloud, the route for syncing from anywhere.
+`AccountPlan` reads `user.plan` from the session (`"cloud"`); an answer with no plan the app knows reads as free. The Sync screen and the account screen say which route the last sync used.
 
 **Test end to end:** `node ios/Tools/account-signin-test.mjs --destination 'id=<simulator>'` starts crescent-cloud's Worker locally
 (`wrangler dev` from a checkout with `/api/link`, a throwaway D1, no provider credentials, no mail), two local accounts and
@@ -446,13 +449,41 @@ An account's library can be on Crescent Cloud in place of a computer. The phone 
   is on screen a change socket says when there is something new, and the 15-second poll stays quiet unless something waits to be sent, the last
   pass did not finish, or five minutes have passed.
 - **What stops it.** A plan that is not active, full storage or a library being moved: changes stay on the phone and are sent later. A removed
-  phone, or a library that is not where the phone syncs any more (`SyncEngine.libraryMoved`): sync stops and everything stays. Following a moved
-  library is not built.
-- **Nothing is mixed.** A phone paired with a computer keeps that pairing, paused, when the account's library is on Crescent Cloud, and a phone
-  holding one account's library sends none of it to another.
+  phone: sync stops and everything stays.
+- **Nothing is mixed.** A phone paired with a computer keeps that pairing when the account's library is on Crescent Cloud, and follows it only
+  by the receipts below. A phone holding one account's library sends none of it to another.
+- **Removing it.** Settings › Sync can take a Cloud library off the phone, so that it can hold another account's: the phone signs out of the
+  library's own account, keeps its tabs, Spaces and pins, and deletes nothing on Crescent Cloud.
 - **Two services.** `accounts-dev` goes with `sync-dev`, and each has its own database, device key and sealing key on the phone.
 
-The phone's client against the real sync Worker under local workerd (no hosted resource is used):
+### Following a library that moved
+
+A library moves between a computer and Crescent Cloud, and the phone goes with it, both ways (`SyncEngine.followIfDue`, `HubClient.follow`).
+
+- **When it looks.** The place it syncs with answers `HUB_MOVED`, is retired (nothing it says can be verified any more) or cannot be
+  verified. The phone then asks the accounts service, with the signed-in session, for the published receipts of the library's moves
+  (`GET /api/hosted-hub/handover?after=<index>`). Signed out, or signed in to another account, nothing is asked. It backs off from one minute
+  to half an hour between tries (Try Again asks at once), and does not open the Cloud change socket for this.
+- **What is believed.** Only receipts that verify from the Hub key the phone pinned move the pin (`crescent_core_accept_hosting_move`). When
+  the membership chain the phone knows is too short for them, the new place is asked for its chain (`GET /v2/handover`), which proves itself.
+- **To a computer.** The phone needs its address: Bonjour on this network, then the account link (the computer answers with a code, and only
+  its addresses are read, and only for the pinned key). Only the Hub that signs with the new key is taken. Until one is found the phone waits
+  and says it is looking.
+- **What is kept.** Everything on the phone. Changes not yet sent stay queued and are sent once, to the new place. The pin moves in one store
+  transaction: a stop leaves the phone on the old place or on the new one.
+- **Not followed.** A library handed from one computer to another directly (without Crescent Cloud in between): the phone says that the
+  library moved and offers Disconnect.
+
+### When a plan ends
+
+`user.planEnd` of the account's session says where a plan stands, and is read at launch and on each return to the app; the last answer is kept
+with the account, so a launch without a network knows. `PlanNotice` turns it into the words, as a pure function: a banner at the top of the
+Spaces list and of Settings › Sync while a date or a move stands ahead, and, once Cloud sync has ended or the data is deleted, a screen over
+the app with **Keep Browsing** (a phone that does not sync still browses), shown once each time the app is opened. A phone that syncs with a
+computer again is not told of an ending. The phone never chooses a computer, and the app has no price, purchase or link to buy.
+
+The phone's client against the real sync Worker under local workerd, with the native driver as the computer: joining, a lapsed plan, a
+retired vault, and following real moves to a computer and to Crescent Cloud (no hosted resource is used):
 
 ```sh
 (cd packages/cloud/worker && npm ci)          # from the repository root

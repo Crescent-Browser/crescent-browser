@@ -12,6 +12,8 @@ public struct HubAnswer: Sendable {
     public var unavailable: Bool
     /// A 401 or 426 the Hub could not sign (a bad timestamp or an unknown device): shown, never acted on.
     public var unsigned: Bool
+    /// An answer came, and the pinned key did not sign it: another Hub at this address, or a vault the service no longer holds.
+    public var unproven = false
     public var message: String?
     /// When there was no answer at all: why, if the transport could tell (see `HTTPFailure`).
     public var failure: HTTPFailure?
@@ -27,6 +29,20 @@ public struct HubAnswer: Sendable {
 }
 
 extension HubAnswer: Error {}
+
+/// What `HubClient.follow` came to. Only `toCloud` and `toComputer` change anything this phone syncs with.
+public enum HostingFollow: Sendable, Equatable {
+    /// The receipts end where this phone looks already, or add nothing to what it has followed.
+    case unchanged
+    /// Followed: the library is on Crescent Cloud, and every call from here on goes there.
+    case toCloud(HostedHub)
+    /// Followed: the library is on the computer with this key. An address of it is still to be found.
+    case toComputer(hubKey: Data)
+    /// The chain the receipts were made under could not be had: the new place gave none (`refusal` is what it said), or no address of it is known.
+    case noChain(refusal: String?)
+    /// Not followed, with the core's code. Nothing changed, except for `DEVICE_REVOKED`: the chain says this phone was removed, and the core has it.
+    case refused(String)
+}
 
 public enum PairingProgress: Sendable, Equatable {
     /// The Hub is waiting for its person to approve; both screens show `checkNumber`.
@@ -47,8 +63,8 @@ public struct SyncReport: Sendable, Equatable {
     /// The Hub refused the outbox for good (a revoked device, a counter gap, a reused command id): sending stops until a person looks. From Crescent
     /// Cloud also a plan that is not active (`ENTITLEMENT_INACTIVE`) or a full vault (`STORAGE_FULL`): the commands stay queued and are sent again.
     public var stopped: JSON?
-    /// Crescent Cloud, with its signature, said the vault is not there any more (`HUB_MOVED`, `NOT_FOUND`, `VAULT_RETIRED`): nothing more is sent
-    /// or read, and everything on the phone stays.
+    /// The place this phone syncs with said, with its signature, that the library is not there any more (`HUB_MOVED`; from Crescent Cloud also
+    /// `NOT_FOUND` and `VAULT_RETIRED`): nothing more is sent or read, and everything on the phone stays (`follow` goes where it went).
     public var gone: String?
     /// The work was only cut off by its budget (pages or rounds): call again now.
     public var more = false
@@ -60,6 +76,8 @@ public struct SyncReport: Sendable, Equatable {
     /// phone's request: usually the clock; the answer was unsigned).
     public var error: String?
     public var message: String?
+    /// The pass ended on an answer the pinned key did not sign: the place cannot be verified.
+    public var unproven = false
     /// This phone was revoked by the desktop: it can no longer write.
     public var revoked: Bool { error == "DEVICE_REVOKED" || stopped?["error"]?.string == "DEVICE_REVOKED" }
 
@@ -179,7 +197,9 @@ public actor HubClient {
             adopt(hub)
             return
         }
-        if let key = try await core.appValue("hub.key"), key.count == 65 { hubKey = key }
+        // The core's pin is the authority: it goes where the library goes (`follow`), and what the app wrote beside it may be from before.
+        if let key = Self.key(status["hubPublicKey"]) { hubKey = key }
+        else if let key = try await core.appValue("hub.key"), key.count == 65 { hubKey = key }
         if let data = try await core.appValue("hub.endpoint"), let saved = try? JSONDecoder().decode(HubEndpoint.self, from: data), saved.baseURL != nil { setEndpoint(saved) }
         guard let data = try await core.appValue("pair.attempt"), let saved = try? JSONDecoder().decode(Attempt.self, from: data) else { return }
         if status["role"]?.string == "member" || status["role"]?.string == "revoked" {
@@ -271,9 +291,10 @@ public actor HubClient {
 
     /// A request signed by this phone's key (SPEC 10.1), and its signature (what the Hub's answer is signed over).
     private func sign(_ method: String, _ call: String, body: Data?, contentType: String?, idleTimeout: TimeInterval? = nil,
-                      progress: (@Sendable (Int64, Int64?) -> Void)? = nil, joining hub: HostedHub? = nil) -> Result<(request: HTTPRequest, signature: String), HubAnswer> {
+                      progress: (@Sendable (Int64, Int64?) -> Void)? = nil, joining hub: HostedHub? = nil,
+                      toComputer: Bool = false) -> Result<(request: HTTPRequest, signature: String), HubAnswer> {
         // on Crescent Cloud the path names the vault, and the signature covers the whole of it
-        let target = (hub ?? hosted)?.target(call) ?? call
+        let target = toComputer ? call : (hub ?? hosted)?.target(call) ?? call
         let payload = body ?? Data()
         let timestamp = clock()
         var nonceBytes = [UInt8](repeating: 0, count: 16)
@@ -398,7 +419,9 @@ public actor HubClient {
         if response.status == 401 || response.status == 426 {
             return HubAnswer(status: response.status, unavailable: false, unsigned: true, message: "the Hub did not accept this phone's request (is the clock right?)")
         }
-        return HubAnswer(status: 0, unavailable: true, unsigned: false, message: "the answer is not signed by the desktop this phone paired with")
+        var answer = HubAnswer(status: 0, unavailable: true, unsigned: false, message: "the answer is not signed by the desktop this phone paired with")
+        answer.unproven = true
+        return answer
     }
 
     // MARK: Files (SPEC 8.8)
@@ -575,6 +598,90 @@ public actor HubClient {
         }
     }
 
+    // MARK: Following a library that moved
+
+    /// Goes where the published receipts of the library's moves say it went. The core verifies them link by link from the Hub key this phone
+    /// pinned, and nothing else moves the pin. When the chain this phone knows is too short for them, it is asked of the place the last receipt
+    /// names: Crescent Cloud, or a computer at one of `addresses`. What is queued stays queued and goes to the new place.
+    public func follow(_ receipts: [JSON],
+                       addresses: @Sendable (_ hubKey: Data) async -> [HubEndpoint] = { _ in [] }) async throws -> HostingFollow {
+        let status = try await core.status()
+        guard let vault = status["vault"]?.string, status["role"]?.string == "member" else { return .refused("NOT_READY") }
+        guard !receipts.isEmpty else { return .unchanged }
+        // Only where to ask for the chain is read from a receipt here; whether it holds is the core's to say.
+        guard let last = receipts.last?["payload"], let destination = Self.key(last["destination"]), let source = Self.key(last["source"]),
+              let member = last["member"]?.string else { return .refused("BAD_HOSTING_TRANSFER") }
+        // The member of a move is a computer: the library left it (for Crescent Cloud) or arrived at it.
+        if DeviceID.of(publicKey: source) == member {
+            guard let realm else { return .refused("NOT_READY") }
+            // Which service comes first: a stop between the two writes leaves a phone on its computer that remembers a service it does not use.
+            try await core.setAppValue(Data(realm.rawValue.utf8), for: Self.realmKey)
+        }
+        var answer = try await core.acceptHostingMove(receipts: receipts, membership: [])
+        if Self.wantsChain(answer) {
+            var places: [(any HubHTTP, HTTPRequest)] = []
+            if DeviceID.of(publicKey: source) == member {
+                if let realm, let hub = HostedHub(realm: realm, vault: vault, publicKey: destination.base64EncodedString()), let transport = transport(for: hub),
+                   case .success(let signed) = sign("GET", Self.chainTarget, body: nil, contentType: nil, joining: hub) {
+                    places.append((transport, signed.request))
+                }
+            } else {
+                for endpoint in await addresses(destination) {
+                    guard let transport = transport(for: endpoint),
+                          case .success(let signed) = sign("GET", Self.chainTarget, body: nil, contentType: nil,
+                                                           idleTimeout: Self.reachWindow + Self.reachGrace, toComputer: true) else { continue }
+                    places.append((transport, signed.request))
+                }
+            }
+            var offered = false, refusal: String?
+            for (transport, request) in places where Self.wantsChain(answer) {
+                // The answer's signature is not looked at: this phone pins the old place's key. The chain needs none: every record in it is
+                // signed, and the core takes only a chain that goes on from the one this phone knows.
+                let response = await transport.send(request)
+                let body = try? JSON(parsing: response.body)
+                guard response.status == 200, let records = body?["membership"]?.array, !records.isEmpty else {
+                    refusal = body?["error"]?.string ?? refusal
+                    continue
+                }
+                offered = true
+                answer = try await core.acceptHostingMove(receipts: receipts, membership: records)
+            }
+            if !offered { return .noChain(refusal: refusal) }
+        }
+        guard answer.isOK else { return .refused(answer.errorCode ?? "BAD_HOSTING_TRANSFER") }
+        guard answer["moved"]?.bool == true else { return .unchanged }
+        guard let key = Self.key(answer["hubPublicKey"]) else { return .refused("BAD_HOSTING_TRANSFER") }
+        // Whatever is still on its way to or from the old place is not used.
+        interrupt()
+        ackedCursor = 0
+        // (a computer's addresses are of the Hub before: a stop before this leaves them to be tried and not believed)
+        var values: [String: Data?] = ["hub.key": nil, "hub.endpoint": nil, "hub.endpoints": nil, "pair.attempt": nil]
+        attempt = nil
+        if answer["to"]?.string == "cloud" {
+            guard let realm, let hub = HostedHub(realm: realm, vault: vault, publicKey: key.base64EncodedString()) else { return .refused("NOT_READY") }
+            adopt(hub)
+            try await core.setAppValues(values)
+            return .toCloud(hub)
+        }
+        hosted = nil
+        hubKey = key
+        endpoint = nil
+        http = nil
+        values["hub.key"] = key
+        try await core.setAppValues(values)
+        return .toComputer(hubKey: key)
+    }
+
+    private static let chainTarget = "/v2/handover"
+
+    private static func wantsChain(_ answer: JSON) -> Bool { ["BAD_HOSTING_TRANSFER", "BAD_MEMBERSHIP"].contains(answer.errorCode ?? "") }
+
+    /// A P-256 public key as the wire writes it.
+    private static func key(_ value: JSON?) -> Data? {
+        guard let data = value?.string.flatMap({ Data(base64Encoded: $0) }), data.count == 65 else { return nil }
+        return data
+    }
+
     // MARK: Pairing (SPEC 9.3)
 
     /// The code's `exp` (ms), or `nil` when the text cannot be read; the Hub says when it is over, this only stops a phone waiting for ever.
@@ -720,6 +827,7 @@ public actor HubClient {
             report.error = "UNAUTHORIZED"; report.message = "\(what): \(answer.message ?? "the Hub did not accept this phone's request")"
         } else {
             report.error = "UNAVAILABLE"; report.message = answer.message ?? "\(what): the desktop did not answer"
+            report.unproven = answer.unproven
         }
         return report
     }
@@ -737,11 +845,11 @@ public actor HubClient {
         return body["error"]?.string != nil && answer.status >= 400
     }
 
-    /// What a signed answer says when the vault is not on Crescent Cloud any more (it moved home, or was retired). Only there: a computer's Hub
-    /// that moved is followed by its own records (SPEC 8.9).
+    /// What a signed answer says when the library is not at this place any more: a computer's Hub that handed it on, or Crescent Cloud once it
+    /// moved home or was retired.
     private func gone(_ answer: HubAnswer) -> String? {
-        guard hosted != nil, answer.status >= 400, let code = answer.errorCode, ["HUB_MOVED", "NOT_FOUND", "VAULT_RETIRED"].contains(code) else { return nil }
-        return code
+        guard answer.status >= 400, let code = answer.errorCode else { return nil }
+        return code == "HUB_MOVED" || (hosted != nil && ["NOT_FOUND", "VAULT_RETIRED"].contains(code)) ? code : nil
     }
 
     /// Why a bootstrap answer cannot be used by a phone at `cursor` (`hub_client.cc`, `BootstrapNow`): its journal is older than what the phone
@@ -881,7 +989,10 @@ public actor HubClient {
                 switch outcome["action"]?.string {
                 case "done": continue
                 case "stop": report.stopped = answer.body
-                case "retry": report.retry = true
+                case "retry":
+                    report.retry = true
+                    // (a vault paused for a move takes no write: that wait is not the same as a busy Hub, and the screens say which it is)
+                    if answer.errorCode == "MOVE_IN_PROGRESS" { report.error = "MOVE_IN_PROGRESS" }
                 default: break   // "pull" or "reseal": the journal or the epoch moved; the next round starts from there
                 }
                 break
