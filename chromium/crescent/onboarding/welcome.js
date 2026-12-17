@@ -1345,7 +1345,8 @@
         : setupState === 'initialized' ? 'This Mac hosts your Personal Hub.'
         : 'Crescent Browser will keep checking for your Personal Hub.',
     };
-    if (setupHosted) {
+    // The Mac that made the library on Crescent Cloud went on from the checklist without a lookup that says so.
+    if (setupHosted || cloudSetup.state === 'cloudReady') {
       details.local = 'Your library syncs through Crescent Cloud.';
       details.client = setupState === 'connected' ? 'This Mac is connected to Crescent Cloud.' : 'Crescent Browser will keep checking Crescent Cloud.';
     }
