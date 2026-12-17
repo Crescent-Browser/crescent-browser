@@ -117,7 +117,8 @@ Moved: go on at 5. Staging that did not finish is thrown away and done again.
 6. `DesktopHub::StageFromHosted` into a new device store, then `DesktopHub::Open` on it and the Hub store.
 
 After a crash, `HostingStatus` says where the Hub is. `receiving`: stage the files again (those that are there are kept) and go on; until `ready` the Hub
-keeps no intent, so the host keeps its own. `ready`: the state has the `intent` and the `ready` to switch with. `active`: go on at 6.
+keeps no intent, so the host saves the whole answer of `homeIntent` before it pauses Crescent Cloud, which stores no new checkpoint while paused. `ready`:
+the state has the `intent` and the `ready` to switch with. `active`: go on at 6.
 
 `HostingDiscard` drops what was received. An installed copy goes only on Crescent Cloud's signed refusal of the move, or on a verified receipt chain
 that goes on from the move's position with another move and ends at another Hub.
