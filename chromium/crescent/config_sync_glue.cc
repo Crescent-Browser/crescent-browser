@@ -32,11 +32,6 @@ namespace crescent {
 
 namespace {
 
-#if BUILDFLAG(IS_MAC)
-// A joined computer plans from what it last pulled, so only while that is recent (it pulls every 10 seconds when the Hub answers).
-constexpr base::TimeDelta kPullIsRecent = base::Seconds(60);
-#endif
-
 int PendingCount(const base::DictValue* core) {
   if (!core) return 0;
   if (const std::optional<int> as_int = core->FindInt("pending")) return *as_int;
@@ -85,7 +80,7 @@ ThemeSyncHost::Place WhereThisComputerStands() {
   if (JoinedHere()) {
     const mac_sync::View joined = mac_sync::MacSync::Get()->view();
     place.available = true;
-    place.held = mac_sync::MacSync::Get()->move_paused() || joined.last_synced.is_null() || base::Time::Now() - joined.last_synced > kPullIsRecent;
+    place.held = !mac_sync::MacSync::Get()->RecordsCurrent();
     // The host holds the first pass after a Move until a pull that was asked after the owner was stored has finished (ThemeSyncHost::PlaceNow).
     place.joined = true;
     place.pull_started = joined.pull_started;

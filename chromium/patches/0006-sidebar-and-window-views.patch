@@ -281,12 +281,12 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":browser_view_layout_params",
      ":browser_widget",
      ":contents_container_view",
-@@ -755,9 +759,86 @@ source_set("browser_view_header") {
+@@ -755,9 +759,87 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/config_sync_glue.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/config_sync_glue.cc", "//crescent/site_icon_sync.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -329,6 +329,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
 +    "//crescent:themes",
 +    "//crescent:theme_mixer",
 +    "//crescent:onboarding_public",
++    "//crescent:memory_relief",
 +    "//crescent:onboarding_resources",
 +    "//crescent:start_page_resources",
 +    "//crescent:snapshot_core",
@@ -369,7 +370,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":app_menu_button",
      ":browser_frame_view",
      ":browser_native_widget",
-@@ -798,6 +879,8 @@ source_set("browser_view") {
+@@ -798,6 +880,8 @@ source_set("browser_view") {
      "//chrome/browser/desktop_to_mobile_promos:utils",
      "//chrome/browser/devtools",
      "//chrome/browser/enterprise",
@@ -378,7 +379,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/enterprise/data_protection:data_protection_view_lib",
      "//chrome/browser/enterprise/isolated_mode",
      "//chrome/browser/enterprise/watermark:watermark_lib",
-@@ -810,6 +893,8 @@ source_set("browser_view") {
+@@ -810,6 +894,8 @@ source_set("browser_view") {
      "//chrome/browser/profiles:profile_manager",
      "//chrome/browser/profiles:profile_util",
      "//chrome/browser/sessions",
@@ -387,7 +388,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/sharing_hub",
      "//chrome/browser/signin",
      "//chrome/browser/sync",
-@@ -819,6 +904,8 @@ source_set("browser_view") {
+@@ -819,6 +905,8 @@ source_set("browser_view") {
      "//chrome/browser/ui:browser_actions",
      "//chrome/browser/ui:browser_command_controller",
      "//chrome/browser/ui:browser_commands",
@@ -396,7 +397,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/ui:browser_element_identifiers",
      "//chrome/browser/ui:browser_init_state",
      "//chrome/browser/ui:browser_tabstrip",
-@@ -988,6 +1075,10 @@ source_set("browser_view") {
+@@ -988,6 +1076,10 @@ source_set("browser_view") {
      "//ui/views",
      "//ui/views/controls/webview",
    ]
@@ -407,7 +408,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
    if (use_aura) {
      deps += [
        "//chrome/browser/ui/views:theme_profile_key",
-@@ -1014,6 +1105,8 @@ source_set("browser_view") {
+@@ -1014,6 +1106,8 @@ source_set("browser_view") {
    if (is_mac) {
      deps += [
        ":immersive_mode_overlay_views_mac",
@@ -416,7 +417,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
        "//chrome/browser:global_keyboard_shortcuts_mac",
        "//chrome/browser/ui:fullscreen_util_mac",
        "//components/remote_cocoa/app_shim",
-@@ -1571,6 +1664,7 @@ source_set("tab_modal_dialog_host_impl") {
+@@ -1571,6 +1665,7 @@ source_set("tab_modal_dialog_host_impl") {
    sources = [ "tab_modal_dialog_host.cc" ]
    public_deps = [ ":tab_modal_dialog_host" ]
    deps = [
@@ -424,7 +425,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":contents_container_view",
      ":multi_contents_resize_area",
      ":multi_contents_view",
-@@ -1994,6 +2088,8 @@ if (is_mac) {
+@@ -1994,6 +2089,8 @@ if (is_mac) {
      sources = [ "browser_native_widget_mac.mm" ]
      public_deps = [ ":browser_native_widget_mac" ]
      deps = [
@@ -433,7 +434,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
        ":browser_frame_view",
        ":browser_widget",
        ":glass_frame_service",
-@@ -3072,6 +3168,8 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3072,6 +3169,8 @@ source_set("browser_view_tabbed_layout_impl") {
      "//ui/views",
    ]
    deps = [
@@ -442,7 +443,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
-@@ -3204,6 +3302,7 @@ source_set("contents_container_view_impl") {
+@@ -3204,6 +3303,7 @@ source_set("contents_container_view_impl") {
    sources = [ "contents_container_view.cc" ]
    public_deps = [ ":contents_container_view" ]
    deps = [
@@ -450,7 +451,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":browser_view_header",
      ":contents_capture_border_view",
      ":contents_container_outline",
-@@ -3258,6 +3357,7 @@ source_set("multi_contents_view_impl") {
+@@ -3258,6 +3358,7 @@ source_set("multi_contents_view_impl") {
    sources = [ "multi_contents_view.cc" ]
    public_deps = [ ":multi_contents_view" ]
    deps = [
@@ -477,7 +478,7 @@ index 6917e720a4..730396d726 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
-index 7dde6850a6..640c208891 100644
+index 7dde6850a6..78463525f1 100644
 --- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 @@ -2,6 +2,7 @@
@@ -508,7 +509,7 @@ index 7dde6850a6..640c208891 100644
  std::unique_ptr<ExpandOnHoverLock> BaseTabStripRegionView::GetExpandOnHoverLock(
      ExpandOnHoverLockType lock_type) {
    return nullptr;
-@@ -500,13 +514,74 @@ TabDragTarget* BaseTabStripRegionView::GetTabDragTarget(
+@@ -500,13 +514,93 @@ TabDragTarget* BaseTabStripRegionView::GetTabDragTarget(
      return nullptr;
    }
    gfx::Rect tab_strip_draggable_bounds = GetTabStripDraggableBounds();
@@ -517,23 +518,33 @@ index 7dde6850a6..640c208891 100644
 +  // takes the drop (crescent/sidebar_drop_resolver.h). The footer's icons lie
 +  // below the strip, so the drag stays here while over one.
 +  crescent::SidebarDropTarget crescent_drop;
++  bool over_favorites = false;
++  bool by_line = false;
 +  if (orientation() == TabStripOrientation::kVertical && drag_handler_->IsDragging()) {
 +    // The Favorites area comes first. While it has the drag, what its new size
 +    // slid under the pointer takes nothing.
-+    if (GetPinnedTabsContainer() &&
++    over_favorites = GetPinnedTabsContainer() &&
 +        GetPinnedTabsContainer()->CrescentFollowFavoritesDrag(
 +            point_in_screen,
 +            drag_handler_->IsDraggingGroups()
 +                ? std::vector<tabs::TabInterface*>()
-+                : drag_handler_->CrescentDraggedTabs())) {
++                : drag_handler_->CrescentDraggedTabs());
++    by_line = drag_handler_->CrescentDropsByLine();
++    if (over_favorites) {
 +      crescent::EndSidebarDrop();
++    } else if (by_line) {
++      // The one insertion line (or outline) at the closest place under the
++      // pointer: the rows stay where they are and the drop lands there.
++      crescent_drop = drag_handler_->CrescentUpdateDropLine(point_in_screen);
 +    } else {
 +      crescent_drop = crescent::UpdateSidebarDrop(
 +          this, point_in_screen, drag_handler_->CrescentIsDraggingFavorite(),
 +          drag_handler_->CrescentDraggedTabs(),
 +          [this](const views::View& view) { return drag_handler_->IsViewDragging(view); });
 +    }
-+    drag_handler_->CrescentSetPendingDrop(crescent_drop);
++    if (!by_line || over_favorites) {
++      drag_handler_->CrescentSetPendingDrop(crescent_drop);
++    }
 +  }
 +  if (!tab_strip_draggable_bounds.Contains(point_in_screen) &&
 +      crescent_drop.space.empty()) {
@@ -546,7 +557,16 @@ index 7dde6850a6..640c208891 100644
 +  // Crescent (Arc parity): dragging a today tab above the today rows pins it
 +  // on drop (over the Favorites grid it becomes a Favorite); dragging a pinned
 +  // tab or Favorite down into the today rows unpins it on drop.
-+  if (orientation() == TabStripOrientation::kVertical &&
++  if (by_line) {
++    // A drag by the line has its place in the pending drop (above); only the
++    // Favorites grid is a section of its own: dropped over it, the tabs
++    // become Favorites.
++    drag_handler_->CrescentSetPendingSection(
++        over_favorites ? std::optional<bool>(true) : std::nullopt, over_favorites);
++    if (over_favorites) {
++      crescent::ShowSectionDrop(this, true, true, drag_handler_->CrescentDraggedTabs());
++    }
++  } else if (orientation() == TabStripOrientation::kVertical &&
 +      drag_handler_->IsDragging() && GetUnpinnedTabsContainer() &&
 +      GetPinnedTabsContainer() && GetUnpinnedTabsContainer()->GetVisible()) {
 +    const int top = GetUnpinnedTabsContainer()->GetBoundsInScreen().y();
@@ -597,10 +617,10 @@ index 3841cb7d49..0df1ac06f0 100644
        ExpandOnHoverLockType lock_type) override;
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index eaab09bd42..5d578d9437 100644
+index eaab09bd42..5cc667d284 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -2,7 +2,33 @@
+@@ -2,7 +2,34 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -622,6 +642,7 @@ index eaab09bd42..5d578d9437 100644
 +#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "crescent/peek.h"
++#include "crescent/plan_end_gate.h"
 +#include "crescent/quick_window.h"
 +#include "base/task/single_thread_task_runner.h"
 +
@@ -634,7 +655,7 @@ index eaab09bd42..5d578d9437 100644
  
  #include <stdint.h>
  
-@@ -19,6 +45,8 @@
+@@ -19,6 +46,8 @@
  #include "base/check_op.h"
  #include "base/command_line.h"
  #include "base/containers/flat_set.h"
@@ -643,7 +664,7 @@ index eaab09bd42..5d578d9437 100644
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback_helpers.h"
-@@ -82,6 +110,7 @@
+@@ -82,6 +111,7 @@
  #include "chrome/browser/ui/browser_actions.h"
  #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
  #include "chrome/browser/ui/browser_command_controller.h"
@@ -651,7 +672,7 @@ index eaab09bd42..5d578d9437 100644
  #include "chrome/browser/ui/browser_commands.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_init_state.h"
-@@ -379,7 +408,6 @@
+@@ -379,7 +409,6 @@
  #include "ash/public/cpp/metrics_util.h"
  #include "ash/wm/window_properties.h"
  #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
@@ -659,7 +680,7 @@ index eaab09bd42..5d578d9437 100644
  #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view_chromeos.h"
  #include "chrome/browser/ui/views/frame/immersive_mode_controller_chromeos.h"
-@@ -1126,6 +1154,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -1126,6 +1155,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
  }
  
  BrowserView::~BrowserView() {
@@ -667,7 +688,7 @@ index eaab09bd42..5d578d9437 100644
    // Remove the layout manager to avoid dangling. This needs to be earlier than
    // other cleanups that destroy views referenced in the layout manager.
    SetLayoutManager(nullptr);
-@@ -1240,6 +1269,10 @@ void BrowserView::SetDisableRevealerDelayForTesting(bool disable) {
+@@ -1240,6 +1270,10 @@ void BrowserView::SetDisableRevealerDelayForTesting(bool disable) {
  }
  
  gfx::Rect BrowserView::GetFindBarBoundingBox() const {
@@ -678,7 +699,7 @@ index eaab09bd42..5d578d9437 100644
    gfx::Rect contents_bounds = multi_contents_view_->ConvertRectToWidget(
        multi_contents_view_->GetLocalBounds());
  
-@@ -1283,6 +1316,11 @@ ClientFrameElementInfo BrowserView::GetFrameElementInfo() const {
+@@ -1283,6 +1317,11 @@ ClientFrameElementInfo BrowserView::GetFrameElementInfo() const {
    if (toolbar_ && IsToolbarVisible()) {
      info.toolbar_preferred_height = toolbar_->GetPreferredSize().height();
    }
@@ -690,7 +711,7 @@ index eaab09bd42..5d578d9437 100644
    return info;
  }
  
-@@ -1489,6 +1527,8 @@ bool BrowserView::ShouldDrawTabStrip() const {
+@@ -1489,6 +1528,8 @@ bool BrowserView::ShouldDrawTabStrip() const {
  
  bool BrowserView::ShouldDrawVerticalTabStrip() const {
    auto* controller = tabs::VerticalTabStripStateController::From(browser_);
@@ -699,7 +720,7 @@ index eaab09bd42..5d578d9437 100644
    return ShouldDrawTabStrip() && controller &&
           controller->ShouldDisplayVerticalTabs() &&
           browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
-@@ -1525,6 +1565,17 @@ bool BrowserView::GetRegularOrGuestSession() const {
+@@ -1525,6 +1566,17 @@ bool BrowserView::GetRegularOrGuestSession() const {
  
  bool BrowserView::GetAccelerator(int cmd_id,
                                   ui::Accelerator* accelerator) const {
@@ -717,7 +738,7 @@ index eaab09bd42..5d578d9437 100644
    // Different command IDs are used for the task manager for telemetry
    // purpose. Map thees commands to the Task Manager shortcut ID.
    if (cmd_id == IDC_TASK_MANAGER || cmd_id == IDC_TASK_MANAGER_APP_MENU ||
-@@ -2504,6 +2555,10 @@ void BrowserView::ResetToolbarTabState(content::WebContents* contents) {
+@@ -2504,6 +2556,10 @@ void BrowserView::ResetToolbarTabState(content::WebContents* contents) {
  }
  
  void BrowserView::FocusToolbar() {
@@ -728,7 +749,7 @@ index eaab09bd42..5d578d9437 100644
    // Temporarily reveal the top-of-window views (if not already revealed) so
    // that the toolbar is visible and is considered focusable. If the
    // toolbar gains focus, ImmersiveModeController will keep the top-of-window
-@@ -2584,7 +2639,7 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+@@ -2584,7 +2640,7 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
  TabDragTarget* BrowserView::GetTabDragTarget(
      const gfx::Point& point_in_screen) {
    if (ShouldDrawVerticalTabStrip()) {
@@ -737,7 +758,7 @@ index eaab09bd42..5d578d9437 100644
        if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
                point_in_screen)) {
          return target;
-@@ -3175,6 +3230,14 @@ bool BrowserView::IsToolbarVisible() const {
+@@ -3175,6 +3231,14 @@ bool BrowserView::IsToolbarVisible() const {
    }
  #endif
  
@@ -752,7 +773,7 @@ index eaab09bd42..5d578d9437 100644
    // It's possible to reach here before we've been notified of being added to a
    // widget, so |toolbar_| is still null.  Return false in this case so callers
    // don't assume they can access the toolbar yet.
-@@ -3380,12 +3443,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3380,12 +3444,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -783,7 +804,7 @@ index eaab09bd42..5d578d9437 100644
      UpdateAcceleratorMetrics(accelerator, id);
      return focus_manager->ProcessAccelerator(accelerator)
                 ? content::KeyboardEventProcessingResult::HANDLED
-@@ -3431,7 +3512,20 @@ void BrowserView::HandleDragEnded() {
+@@ -3431,7 +3513,20 @@ void BrowserView::HandleDragEnded() {
    }
  }
  
@@ -804,7 +825,7 @@ index eaab09bd42..5d578d9437 100644
    if (browser_widget_->HandleKeyboardEvent(event)) {
      return true;
    }
-@@ -3628,7 +3722,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3628,7 +3723,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
            browser_->GetTabStripModel()->GetActiveTab();
  
        if (active_tab->GetSplit() == change.split_id) {
@@ -822,7 +843,7 @@ index eaab09bd42..5d578d9437 100644
        }
        break;
      }
-@@ -3655,6 +3758,14 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3655,6 +3759,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
    }
  }
  
@@ -830,14 +851,15 @@ index eaab09bd42..5d578d9437 100644
 +                                 TabChangeType change_type) {
 +  if (change_type != TabChangeType::kLoadingOnly ||
 +      !tab->GetContents()->IsLoading()) {
-+    crescent::RefreshFoldersPanel(browser_.get());
++    // Crescent: the tab's row takes the change in place (a title, an address, an icon); the folders are not made again.
++    crescent::RefreshFolderRow(browser_.get(), tab);
 +  }
 +}
 +
  void BrowserView::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
    if (auto* container = multi_contents_view_->GetContentsContainerViewFor(
            tab->GetContents())) {
-@@ -3741,7 +3852,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
+@@ -3741,7 +3854,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
  bool BrowserView::GetAcceleratorForCommandId(
      int command_id,
      ui::Accelerator* accelerator) const {
@@ -855,7 +877,7 @@ index eaab09bd42..5d578d9437 100644
    return toolbar_->GetAcceleratorForCommandId(command_id, accelerator);
  }
  
-@@ -3785,6 +3905,9 @@ std::u16string BrowserView::GetWindowTitle() const {
+@@ -3785,6 +3907,9 @@ std::u16string BrowserView::GetWindowTitle() const {
    std::u16string title =
        WindowMetadataController::From(browser_.get())
            ->GetWindowTitleForCurrentTab(true /* include_app_name */);
@@ -865,7 +887,7 @@ index eaab09bd42..5d578d9437 100644
  #if BUILDFLAG(IS_MAC)
    bool any_tab_playing_audio = false;
    bool any_tab_playing_muted_audio = false;
-@@ -3832,8 +3955,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
+@@ -3832,8 +3957,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
    }
  
    // Add the name of the browser, unless this is an app window.
@@ -878,7 +900,7 @@ index eaab09bd42..5d578d9437 100644
      int message_id;
      switch (channel) {
        case version_info::Channel::CANARY:
-@@ -4316,6 +4441,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4316,6 +4443,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -888,7 +910,7 @@ index eaab09bd42..5d578d9437 100644
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4465,6 +4593,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+@@ -4465,6 +4595,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
    }
@@ -899,7 +921,7 @@ index eaab09bd42..5d578d9437 100644
    const int first_split_tab_index =
        browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
    const int relative_active_position = active_index - first_split_tab_index;
-@@ -4511,18 +4643,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
+@@ -4511,18 +4645,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
    // However, there are cases where inactive tab can be activated without a
    // focus change e.g. using tab shortcuts and in these cases update focus.
    if (GetWidget()->IsActive() &&
@@ -922,7 +944,7 @@ index eaab09bd42..5d578d9437 100644
  }
  
  void BrowserView::UpdateTabModalDialogHost() {
-@@ -4570,11 +4703,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+@@ -4570,11 +4705,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
  std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
    std::vector<ContentsWebView*> contents_views;
    contents_views.push_back(multi_contents_view_->GetActiveContentsView());
@@ -942,7 +964,18 @@ index eaab09bd42..5d578d9437 100644
    return contents_views;
  }
  
-@@ -4907,6 +5043,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4746,6 +4884,10 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+ }
+ 
+ int BrowserView::NonClientHitTest(const gfx::Point& point) {
++#if BUILDFLAG(IS_MAC)
++  // While a plan that ended covers the window, only the panel's buttons take a click and the rest of it drags the window (crescent/plan_end_gate.h).
++  if (const int covered = crescent::plan_end::CoverHitTest(this, point); covered != HTNOWHERE) return covered;
++#endif
+ #if BUILDFLAG(IS_MAC)
+   // The top container while in immersive fullscreen on macOS lives in another
+   // Widget (OverlayWidgetMac). This means that BrowserView does not need to
+@@ -4907,6 +5049,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
      }
    }
  
@@ -992,7 +1025,7 @@ index eaab09bd42..5d578d9437 100644
    // For apps with window-controls-overlay or unframed display mode, see if
    // we're in an app defined draggable region so we can return `HTCAPTION`.
    web_app::AppBrowserController* controller =
-@@ -5028,6 +5207,9 @@ void BrowserView::Layout(PassKey) {
+@@ -5028,6 +5213,9 @@ void BrowserView::Layout(PassKey) {
  
    LayoutSuperclass<views::View>(this);
  
@@ -1002,7 +1035,7 @@ index eaab09bd42..5d578d9437 100644
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
    GetFrameView()->UpdateMinimumSize();
-@@ -5417,6 +5599,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5417,6 +5605,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
    if (!FindCommandIdForAccelerator(accelerator, &command_id)) {
      return false;
    }
@@ -1015,7 +1048,7 @@ index eaab09bd42..5d578d9437 100644
  
    UpdateAcceleratorMetrics(accelerator, command_id);
  
-@@ -5868,7 +6056,12 @@ void BrowserView::LoadAccelerators() {
+@@ -5868,7 +6062,12 @@ void BrowserView::LoadAccelerators() {
  #endif
  
      ui::Accelerator accelerator(entry.keycode, entry.modifiers);
@@ -1028,7 +1061,7 @@ index eaab09bd42..5d578d9437 100644
  
      // Also register with the focus manager.
      focus_manager->RegisterAccelerator(
-@@ -6154,11 +6347,14 @@ bool BrowserView::FindCommandIdForAccelerator(
+@@ -6154,11 +6353,14 @@ bool BrowserView::FindCommandIdForAccelerator(
      const ui::Accelerator& accelerator,
      int* command_id) const {
    auto iter = accelerator_table_.find(accelerator);
@@ -1048,7 +1081,7 @@ index eaab09bd42..5d578d9437 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6570,635 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6576,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1098,6 +1131,13 @@ index eaab09bd42..5d578d9437 100644
 +  raw_ptr<RootTabCollectionNode> root = nullptr;
 +  // The Spaces' empty states (crescent::IsSpaceFiller) the last pass hid.
 +  std::vector<base::WeakPtr<tabs::TabInterface>> fillers;
++  // RefreshSpaces settles which Space the window shows at once and posts one flush for the rest (the walk over the tabs
++  // and the views that follow): `flush_posted` while it waits, `structure_dirty` while something it must do is owed.
++  bool flush_posted = false;
++  bool structure_dirty = false;
++  // A flush that had to wait for a session restore asks again after a moment; kept apart from `flush_posted` so that a refresh that follows
++  // the restore can still post one at once.
++  bool flush_delayed = false;
 +};
 +DEFINE_UI_CLASS_PROPERTY_TYPE(CrescentWindowSpaces*)
 +namespace crescent {
@@ -1126,9 +1166,30 @@ index eaab09bd42..5d578d9437 100644
 +    view->SetProperty(kWindowSpaces, std::make_unique<CrescentWindowSpaces>());
 +  return view->GetProperty(kWindowSpaces);
 +}
++// What one pass over the tabs needs, resolved once: whether Spaces apply, the Space shown, and the Space each tab's tag
++// names (resolved against the registry once per distinct tag, not once per tab).
++struct SpacePass {
++  bool use_spaces = false;
++  std::string active;
++  raw_ptr<const base::DictValue> registry = nullptr;
++  std::map<std::string, std::string> resolved;
++  bool changed = false;  // A view was shown or hidden.
++  const std::string& Resolve(const std::string& tag) {
++    auto it = resolved.find(tag);
++    if (it == resolved.end()) it = resolved.emplace(tag, ResolveSpaceID(*registry, tag)).first;
++    return it->second;
++  }
++};
++// IsTabInActiveSpace for a tab of the pass: a Favorite is in every Space.
++bool InShownSpace(SpacePass& pass, const tabs::TabInterface* tab) {
++  auto* contents = const_cast<tabs::TabInterface*>(tab)->GetContents();
++  if (IsFavorite(contents)) return true;
++  return !pass.use_spaces || pass.Resolve(TabSpace(contents)) == pass.active;
++}
 +bool FilterSpaceNode(BrowserWindowInterface* browser, TabCollectionNode* node,
 +                     const std::set<std::string>& folder_ids,
 +                     const std::set<std::string>& imported_ids,
++                     SpacePass& pass,
 +                     bool parent_collapsed = false) {
 +  bool children_collapsed = false;
 +  if (node->type() == TabCollectionNode::Type::GROUP)
@@ -1144,13 +1205,13 @@ index eaab09bd42..5d578d9437 100644
 +    const bool folder_pin = tab->IsPinned() && folder_ids.contains(TabFolder(tab->GetContents()));
 +    // Favorites sit in the grid at the top of every Space.
 +    visible = (tab->IsPinned() && IsFavorite(tab->GetContents())) ||
-+        (IsTabInActiveSpace(browser, tab) && !folder_pin && !filler &&
++        (InShownSpace(pass, tab) && !folder_pin && !filler &&
 +         !(tab->IsPinned() && imported_ids.contains(TabArchiveIdentity(tab->GetContents()))) &&
 +         // A snoozed pin is in the Snoozed section until it wakes.
 +         !(tab->IsPinned() && SnoozeUntil(const_cast<tabs::TabInterface*>(tab)->GetContents()) > NowMs()));
 +  } else {
 +    for (const auto& child : node->children())
-+      visible = FilterSpaceNode(browser, child.get(), folder_ids, imported_ids, children_collapsed) || visible;
++      visible = FilterSpaceNode(browser, child.get(), folder_ids, imported_ids, pass, children_collapsed) || visible;
 +  }
 +  // Keep the structural scroll regions alive even when a Space has no pins.
 +  const bool hidden = !visible && (node->type() == TabCollectionNode::Type::TAB ||
@@ -1158,9 +1219,11 @@ index eaab09bd42..5d578d9437 100644
 +  if (auto* view = node->view(); view && view->GetProperty(kSpaceHidden) != hidden) {
 +    view->SetProperty(kSpaceHidden, hidden);
 +    view->SetVisible(!hidden && !parent_collapsed);
-+    view->InvalidateLayout();
++    if (!hidden) view->InvalidateLayout();  // (hiding already invalidated the parents)
++    pass.changed = true;
 +  } else if (view && hidden && view->GetVisible()) {
 +    view->SetVisible(false);
++    pass.changed = true;
 +  }
 +  return visible;
 +}
@@ -1341,11 +1404,10 @@ index eaab09bd42..5d578d9437 100644
 +  // A page opening in a Space's empty state gets its row (and a new one loses it).
 +  if (hidden != IsSpaceFiller(tab)) RefreshSpaces(browser);
 +}
-+void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active) {
-+  if (g_space_refresh_pauses > 0) return;
-+  EnsureSettingsServices(browser);
-+  auto* state = WindowSpaces(browser);
-+  if (!state) return;
++namespace {
++// Whether the window shows another Space now, once the tabs' Space tags and the Space the strip is on are settled. What a caller
++// reads straight after RefreshSpaces (ActiveSpace, SpaceForTab) is right when it returns; the views follow in FlushSpaces.
++bool SettleSpaces(BrowserWindowInterface* browser, CrescentWindowSpaces* state, bool follow_active) {
 +  auto* model = browser->GetTabStripModel();
 +  const std::string previous_space = state->active;
 +  if (CanUseSpaces(browser)) {
@@ -1361,18 +1423,86 @@ index eaab09bd42..5d578d9437 100644
 +      state->last_active[state->active] = active->GetWeakPtr();
 +  }
 +  // Afterglow follows the shown Space's colours (imported Arc Spaces).
-+  if (!previous_space.empty() && previous_space != state->active)
-+    ApplyCrescentTheme(browser->GetProfile(), browser);
++  const bool shown_changed = !previous_space.empty() && previous_space != state->active;
++  if (shown_changed) ApplyCrescentTheme(browser->GetProfile(), browser);
++  return shown_changed;
++}
++void FlushSpaces(base::WeakPtr<BrowserWindowInterface> window);
++void FlushSpacesAgain(base::WeakPtr<BrowserWindowInterface> window);
++void PostSpaceFlush(BrowserWindowInterface* browser, CrescentWindowSpaces* state) {
++  if (state->flush_posted) return;
++  state->flush_posted = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&FlushSpaces, browser->GetWeakPtr()));
++}
++}  // namespace
++void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active) { TRACE_EVENT0("views", "Crescent.RefreshSpaces");
++  if (g_space_refresh_pauses > 0) return;
++  EnsureSettingsServices(browser);
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  // (Asking listens for the end of a session restore from the first refresh on: SpaceRefreshWaitsForRestore.)
++  SpaceRefreshWaitsForRestore(browser);
++  SettleSpaces(browser, state, follow_active);
++  // The walk over every tab and the views that follow it run once however many times this is asked in a task (the strip tells
++  // of every tab, and a click can ask more than once), and once when a session being restored is done.
++  state->structure_dirty = true;
++  PostSpaceFlush(browser, state);
++}
++void RefreshSpacesAfterSelection(BrowserWindowInterface* browser) { TRACE_EVENT0("views", "Crescent.RefreshSpaces.Selection");
++  if (g_space_refresh_pauses > 0) return;
++  EnsureSettingsServices(browser);
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  // Which tab is selected or in front moves no tab: only a window that now shows another Space is walked again.
++  if (!SettleSpaces(browser, state, /*follow_active=*/true)) {
++    // The blank a Space keeps while it is its only tab closes once another tab of the Space is in front (it is left behind then).
++    if (!state->fillers.empty()) CloseLeftFillers(browser);
++    return;
++  }
++  state->structure_dirty = true;
++  PostSpaceFlush(browser, state);
++}
++namespace {
++void FlushSpacesAgain(base::WeakPtr<BrowserWindowInterface> window) {
++  if (!window) return;
++  if (auto* state = WindowSpaces(window.get())) state->flush_delayed = false;
++  FlushSpaces(std::move(window));
++}
++void FlushSpaces(base::WeakPtr<BrowserWindowInterface> window) {
++  if (!window) return;
++  auto* browser = window.get();
++  auto* state = WindowSpaces(browser);
++  if (!state) return;
++  state->flush_posted = false;
++  if (!state->structure_dirty) return;
++  if (SpaceRefreshWaitsForRestore(browser)) {
++    // While a session is restored: asked again shortly, in case the restore ended in the task that made the tabs (after a crash), whose
++    // announcement came before this was asked.
++    if (!std::exchange(state->flush_delayed, true))
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE, base::BindOnce(&FlushSpacesAgain, std::move(window)), base::Milliseconds(300));
++    return;
++  }
++  state->structure_dirty = false;
++  TRACE_EVENT0("views", "Crescent.RefreshSpaces.Flush");
++  auto* model = browser->GetTabStripModel();
 +  // The window may not be tracked on its first construction callback. Retry
 +  // on later model notifications; a session rebuild also captures this key.
 +  if (CanUseSpaces(browser) && model->GetActiveTab() && !model->closing_all()) {
 +    if (auto* service = SessionServiceFactory::GetForProfileIfExisting(browser->GetProfile()))
-+      service->AddWindowExtraData(browser->GetSessionID(), kSelectedSpaceKey, ActiveSpace(browser));
++      { TRACE_EVENT0("views", "Crescent.SessionSelectedSpace"); service->AddWindowExtraData(browser->GetSessionID(), kSelectedSpaceKey, ActiveSpace(browser)); }
 +  }
 +  state->fillers.clear();
++  SpacePass pass;
 +  if (state->root) {
++    pass.use_spaces = CanUseSpaces(browser);
++    if (pass.use_spaces) {
++      pass.registry = &browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
++      pass.active = ActiveSpace(browser);
++    }
 +    const auto folder_ids = PresentedFolderIDs(browser);
-+    FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser));
++    { TRACE_EVENT0("views", "Crescent.FilterSpaceNode"); TabLayoutBatch batch; FilterSpaceNode(browser, state->root, folder_ids, PresentedImportedIDs(browser), pass); }
 +  } else if (LastTabWindowFor(browser) == LastTabWindow::kNormal) {
 +    // With tabs on top there is no sidebar tree to collect the last-tab blank.
 +    for (auto* tab : *model) {
@@ -1395,9 +1525,12 @@ index eaab09bd42..5d578d9437 100644
 +      button->GetViewAccessibility().SetName(name);
 +      button->SetTooltipText(name);
 +    }
-+    view->InvalidateLayout();
++    // Only a tab view shown or hidden changes what the window lays out.
++    if (pass.changed) view->InvalidateLayout();
 +  }
 +}
++}  // namespace
++
 +void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
 +  if (!tab || !tab->GetBrowserWindowInterface() || !CanMoveTabToSpace(tab)) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
@@ -4324,10 +4457,19 @@ index 8461dee471..432dd10978 100644
      "//cc/paint",
      "//chrome/app/theme:theme_resources",
 diff --git a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
-index 647040470b..799e9ef6aa 100644
+index 647040470b..2db858a279 100644
 --- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
 +++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
-@@ -16,14 +16,17 @@
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ 
++#include "crescent/workspace_commands.h"
++
+ #include <algorithm>
+ 
+ #include "base/auto_reset.h"
+@@ -16,14 +18,17 @@
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -4345,17 +4487,51 @@ index 647040470b..799e9ef6aa 100644
  #include "ui/compositor/layer.h"
  #include "ui/gfx/geometry/point.h"
  #include "ui/gfx/geometry/vector2d.h"
-@@ -164,6 +167,9 @@ void DraggedTabsContainer::ApplyUpdatesForDragPositionChange() {
+@@ -164,6 +169,21 @@ void DraggedTabsContainer::ApplyUpdatesForDragPositionChange() {
    UpdateDraggingViewTransforms(point_in_container);
  
    HandleTabDragInContainer(dragged_bounds_in_container, point_in_container);
 +  // Crescent: again, for a tile whose slot that move changed
 +  // (CrescentDraggedViewPosition).
 +  UpdateDraggingViewTransforms(point_in_container);
++}
++
++void DraggedTabsContainer::OnDraggedScrolled() {
++  // Crescent: the rows moved under a pointer that did not: the line goes to the place that is under it now.
++  if (GetDragHandler().IsDragging() && GetDragHandler().CrescentDropsByLine()) {
++    GetDragHandler().CrescentUpdateDropLine(last_drag_point_in_screen_);
++  }
++  ApplyUpdatesForDragPositionChange();
++}
++
++bool DraggedTabsContainer::CrescentKeepsPlaces() const {
++  return IsHandlingDrag() && GetDragHandler().CrescentDropsByLine();
  }
  
  void DraggedTabsContainer::OnTabDragExited(const gfx::Point& point_in_screen) {
-@@ -587,6 +593,10 @@ gfx::Vector2d DraggedTabsContainer::GetDraggingViewPositionForBounds(
+@@ -192,7 +212,10 @@ bool DraggedTabsContainer::CanDropTab() {
+ void DraggedTabsContainer::HandleTabDragEnteredContainer() {
+   last_move_drag_x_ = std::nullopt;
+   CHECK(collection_node_);
+-  GetDragHandler().HandleDraggedTabsIntoNode(*collection_node_);
++  // Crescent: a drag by the line gathers no tabs; they stay where they are until the drop.
++  if (!GetDragHandler().CrescentDropsByLine()) {
++    GetDragHandler().HandleDraggedTabsIntoNode(*collection_node_);
++  }
+ 
+   // We don't need to snap any views here, since the layout manager already
+   // skips animating dragged views.
+@@ -259,8 +282,7 @@ void DraggedTabsContainer::InitializeDragState(
+   CHECK(scroll_view);
+   on_scrolled_subscription_ =
+       scroll_view->AddContentsScrolledCallback(base::BindRepeating(
+-          &DraggedTabsContainer::ApplyUpdatesForDragPositionChange,
+-          base::Unretained(this)));
++          &DraggedTabsContainer::OnDraggedScrolled, base::Unretained(this)));
+ 
+   const auto& session_data = controller.GetSessionData();
+   BuildDragLayout(session_data);
+@@ -587,6 +609,10 @@ gfx::Vector2d DraggedTabsContainer::GetDraggingViewPositionForBounds(
      const views::View* dragging_view,
      const gfx::Rect& dragging_views_bounding_box,
      const gfx::Vector2d& target_offset) const {
@@ -4366,13 +4542,17 @@ index 647040470b..799e9ef6aa 100644
    gfx::Vector2d target(IsHorizontalDragSupported()
                             ? dragging_views_bounding_box.x() + target_offset.x()
                             : dragging_view->GetMirroredX(),
-@@ -774,9 +784,31 @@ void DraggedTabsContainer::HandleTabDragInContainer(
-     }
+@@ -775,8 +801,35 @@ void DraggedTabsContainer::HandleTabDragInContainer(
    }
  
+   TabDragHandler& drag_handler = GetDragHandler();
++  // Crescent: a drag by the line moves no tab as the pointer goes: the line shows where it would land (the strip's drag target), the dragged
++  // rows are drawn under the pointer, and the drop puts them there.
++  if (drag_handler.CrescentDropsByLine()) {
++    return;
++  }
 +  const std::vector<const views::View*> dragging = GetDraggingViews();
 +  OnCrescentDragPoint(point_in_container, dragging);
-   TabDragHandler& drag_handler = GetDragHandler();
 +  // Crescent: over a folder or Space icon the tabs keep their place, so the
 +  // sidebar doesn't move under the pointer.
 +  if (drag_handler.CrescentHasPendingDrop()) {
@@ -4399,7 +4579,7 @@ index 647040470b..799e9ef6aa 100644
  
    // A null target implies the drag is at the end of the container. We
    // intentionally invalidate layout here to support resizing the container as
-@@ -791,6 +823,100 @@ void DraggedTabsContainer::HandleTabDragInContainer(
+@@ -791,6 +844,100 @@ void DraggedTabsContainer::HandleTabDragInContainer(
    }
  }
  
@@ -4501,7 +4681,7 @@ index 647040470b..799e9ef6aa 100644
      const views::ProposedLayout& layout,
      const gfx::Rect& dragged_tab_bounds) const {
 diff --git a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
-index 8a216b6623..d7d4686275 100644
+index 8a216b6623..d40fe9be5b 100644
 --- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
 +++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
 @@ -5,13 +5,17 @@
@@ -4522,7 +4702,27 @@ index 8a216b6623..d7d4686275 100644
  #include "ui/gfx/animation/animation_delegate.h"
  #include "ui/gfx/animation/slide_animation.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -219,6 +223,52 @@ class DraggedTabsContainer : public TabDragTarget,
+@@ -80,6 +84,9 @@ class DraggedTabsContainer : public TabDragTarget,
+ 
+   // Whether this container is currently handling a drag.
+   bool IsHandlingDrag() const;
++  // Crescent: the drag moves no tab until the drop, and shows where it lands by the sidebar's line (TabDragHandler::CrescentDropsByLine): the
++  // dragged rows keep their places, empty, and the rows around them stay where they are.
++  bool CrescentKeepsPlaces() const;
+ 
+   DragAxes drag_axes() const { return drag_axes_; }
+   void set_drag_axes(DragAxes drag_axes) { drag_axes_ = drag_axes; }
+@@ -155,6 +162,9 @@ class DraggedTabsContainer : public TabDragTarget,
+   // updates to reparent them into this.
+   void HandleTabDragEnteredContainer();
+ 
++  // Crescent: the scroll view scrolled under a drag: the line is where the pointer is now.
++  void OnDraggedScrolled();
++
+   // Updates state related to dragging tabs, to be used when this container
+   // starts handling a drag.
+   void InitializeDragState(TabDragTarget::DragController& controller);
+@@ -219,6 +229,52 @@ class DraggedTabsContainer : public TabDragTarget,
    void ApplyUpdatesForDragPositionChange();
  
    std::vector<const views::View*> GetDraggingViews() const;
@@ -5349,7 +5549,7 @@ index 4cfd377a18..f7de2e69b1 100644
      if (!should_show_child) {
        layouts.child_layouts.emplace_back(child, false, gfx::Rect());
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
-index b026f1a766..ce6064d00c 100644
+index b026f1a766..acbbec88e0 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 @@ -4,18 +4,31 @@
@@ -5417,7 +5617,7 @@ index b026f1a766..ce6064d00c 100644
    const float min_rows = std::min(
        (collapse_state != tabs::VerticalTabStripCollapseState::kExpanded ? 1.5f
                                                                          : 1.0f),
-@@ -42,7 +68,7 @@ gfx::Size PinnedTabContainerViewVerticalLayout::GetMinimumSize(
+@@ -42,27 +68,100 @@ gfx::Size PinnedTabContainerViewVerticalLayout::GetMinimumSize(
                        min_rows) +
        (num_children > 1 ? PinnedTabContainerView::kTabPadding : 0);
    return gfx::Size(GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth),
@@ -5426,7 +5626,43 @@ index b026f1a766..ce6064d00c 100644
  }
  
  views::ProposedLayout
-@@ -53,16 +79,56 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+     const views::SizeBounds& size_bounds) const {
++  return memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds, crescent::SidebarRowGap()), [&] {
++    return CalculateProposedLayoutUncached(size_bounds);
++  });
++}
++
++void PinnedTabContainerViewVerticalLayout::OnLayoutChanged() {
++  PinnedTabContainerView::LayoutManager::OnLayoutChanged();
++  memo_.Clear();
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewAdded(views::View* host, views::View* view) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewAdded(host, view);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewRemoved(views::View* host, views::View* view) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewRemoved(host, view);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnViewVisibilitySet(views::View* host, views::View* view, bool visible) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnViewVisibilitySet(host, view, visible);
++}
++
++bool PinnedTabContainerViewVerticalLayout::OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) {
++  memo_.Clear();
++  return PinnedTabContainerView::LayoutManager::OnChildViewIncludedInLayoutSet(child_view, included);
++}
++
++views::ProposedLayout
++PinnedTabContainerViewVerticalLayout::CalculateProposedLayoutUncached(
++    const views::SizeBounds& size_bounds) const {
+   views::ProposedLayout layouts;
+   const auto children =
        PinnedTabContainerView().collection_node_
            ? PinnedTabContainerView().collection_node_->GetDirectChildren()
            : TabCollectionNode::ChildViews();
@@ -5486,7 +5722,7 @@ index b026f1a766..ce6064d00c 100644
      return layouts;
    }
  
-@@ -80,26 +146,10 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -80,26 +179,10 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // Since all children are allocated the same width this will be the same for
    // every row.
    if (size_bounds.width().is_bounded() && size_bounds.width().value() > 0) {
@@ -5515,7 +5751,7 @@ index b026f1a766..ce6064d00c 100644
      // Allocate extra space to the tabs.
      available_width -=
          (children_on_row * child_width) +
-@@ -107,44 +157,162 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -107,44 +190,166 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -5634,21 +5870,25 @@ index b026f1a766..ce6064d00c 100644
 +        }
 +        continue;
 +      }
-+      gfx::Rect bounds =
-+          gfx::Rect(child->GetPreferredSize(views::SizeBounds(pass_width, {})));
-+      bounds.set_width(pass_width);
  
 -    bounds.set_y(drag_data ? drag_data->offset.y() : y);
 -    bounds.set_x(drag_data ? drag_data->offset.x() : x);
 +      auto drag_data =
 +          PinnedTabContainerView().GetVisualDataForDraggedView(*child);
 +      const bool should_show_child = !crescent::IsSpaceViewHidden(child) && !(drag_data && drag_data->should_hide);
-+      if (!should_show_child) {
++      // Crescent: a pin dragged along with the one held is drawn nowhere, but its place stays (empty): no row moves while rows are dragged.
++      const bool keeps_place = !should_show_child && !favorites_pass && drag_data && !crescent::IsSpaceViewHidden(child) &&
++                               PinnedTabContainerView().CrescentKeepsPlaces();
++      if (!should_show_child && !keeps_place) {
 +        layouts.child_layouts.emplace_back(child, false, gfx::Rect());
 +        continue;
 +      }
 +      any_favorite |= favorites_pass;
 +      if (!favorites_pass) ++visible_pinned_rows;
++      // (a row of another Space is not asked its size: 450 of 600 tab views are those, at each layout)
++      gfx::Rect bounds =
++          gfx::Rect(child->GetPreferredSize(views::SizeBounds(pass_width, {})));
++      bounds.set_width(pass_width);
  
 -    if (row_index != 0) {
 -      bounds.set_x(bounds.x() + PinnedTabContainerView::kTabPadding);
@@ -5689,7 +5929,7 @@ index b026f1a766..ce6064d00c 100644
 -    }
  
 -    layouts.child_layouts.emplace_back(child, true, bounds);
-+      layouts.child_layouts.emplace_back(child, true, bounds);
++      layouts.child_layouts.emplace_back(child, should_show_child, bounds);
 +    }
 +  }
 +  // Crescent: snoozed pins, then imported pages not yet in the sidebar, follow the pinned rows.
@@ -5707,7 +5947,7 @@ index b026f1a766..ce6064d00c 100644
    }
  
    // Make sure we snap to bounded width if defined. This is necessary as the
-@@ -152,7 +320,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -152,7 +357,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // off-by-one width calculations when the number of children on a row changes.
    // Changes in host width can be interpreted as a resize and animations may
    // otherwise snap to target.
@@ -5724,6 +5964,40 @@ index b026f1a766..ce6064d00c 100644
 +          visible_pinned_rows, crescent::SidebarRowGap()));
    return layouts;
  }
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
+index 10b51f8..6a3cf28 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h
+@@ -6,6 +6,8 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
+ 
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
++#include "crescent/proposal_memo.h"
++#include "ui/views/layout/proposed_layout.h"
+ 
+ namespace views {
+ class SizeBounds;
+@@ -29,6 +31,20 @@ class PinnedTabContainerViewVerticalLayout
+   // views::LayoutManagerBase:
+   views::ProposedLayout CalculateProposedLayout(
+       const views::SizeBounds& size_bounds) const override;
++  // views::LayoutManagerBase: what was proposed is dropped when the layout manager drops its caches, and on every change of the children (a view
++  // that is gone must not be in a proposal handed out later; crescent/proposal_memo.h). The default hooks call OnLayoutChanged; they are said here so
++  // that it does not rest on that.
++  void OnLayoutChanged() override;
++  bool OnViewAdded(views::View* host, views::View* view) override;
++  bool OnViewRemoved(views::View* host, views::View* view) override;
++  bool OnViewVisibilitySet(views::View* host, views::View* view, bool visible) override;
++  bool OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) override;
++
++ private:
++  views::ProposedLayout CalculateProposedLayoutUncached(
++      const views::SizeBounds& size_bounds) const;
++
++  mutable crescent::ProposalMemo<views::ProposedLayout> memo_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 index 720fe92..8750097 100644
 --- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
@@ -5785,11 +6059,16 @@ index 720fe92..8750097 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +302,13 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +302,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);
-+  crescent::RefreshSpaces(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  // Crescent: a change that only moves the selection or the tab in front does not walk the sidebar again.
++  if (change.type() == TabStripModelChange::kSelectionOnly) {
++    crescent::RefreshSpacesAfterSelection(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  } else {
++    crescent::RefreshSpaces(tab_strip_model->delegate()->GetBrowserWindowInterface());
++  }
 +}
 +
 +void RootTabCollectionNode::OnTabChangedAt(tabs::TabInterface* tab,
@@ -6491,7 +6770,7 @@ index 2f87746fd1..971bfceb88 100644
    bool pinned_ = false;
    bool collapsed_ = false;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
-index eb33323a76..f04b508e91 100644
+index eb33323a76..3942f536d7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 @@ -4,6 +4,16 @@
@@ -6519,13 +6798,13 @@ index eb33323a76..f04b508e91 100644
 +void ApplyCrescentSection(std::vector<base::WeakPtr<tabs::TabInterface>> tabs,
 +                          bool pinned, bool favorite);
 +void ApplyCrescentDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::string folder,
-+                       std::string space, std::string join);
++                       std::string space, std::string join, std::string join_before);
 +}  // namespace
 +
  void TabDragHandler::EndDrag(EndDragReason reason) {
    // Note: we avoid ending the SystemDnD if the `EndDragReason` is "capture
    // lost" because some window managers on Wayland don't send exit events to tab
-@@ -346,8 +363,82 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
+@@ -346,8 +363,91 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
    // Let TabDragController decide whether this reason should actually end the
    // drag (e.g. capture loss while dragging a detached window) and destroy
    // itself when appropriate.
@@ -6536,6 +6815,8 @@ index eb33323a76..f04b508e91 100644
 +  std::string folder = std::exchange(crescent_pending_folder_, std::string());
 +  std::string space = std::exchange(crescent_pending_space_, std::string());
 +  std::string join = std::exchange(crescent_pending_join_, std::string());
++  std::string join_before = std::exchange(crescent_pending_join_before_, std::string());
++  std::shared_ptr<const crescent::TabsDropPlan> plan = std::exchange(crescent_pending_plan_, nullptr);
 +  // A full split view takes nothing: there is nothing more to do for it.
 +  crescent_pending_full_ = false;
 +  crescent_by_pointer_ = false;
@@ -6544,15 +6825,17 @@ index eb33323a76..f04b508e91 100644
 +  crescent::EndSidebarDrop();
 +  // Only a drop inside the folder, row or Space icon counts: the pointer may
 +  // have left the sidebar (and the window) since it was there.
-+  if ((!folder.empty() || !space.empty() || !join.empty()) &&
++  if ((!folder.empty() || !space.empty() || !join.empty() || plan) &&
 +      !zone.Contains(display::Screen::Get()->GetCursorScreenPoint())) {
 +    folder.clear();
 +    space.clear();
 +    join.clear();
++    join_before.clear();
++    plan.reset();
 +  }
 +  if (!space.empty()) pending.reset();  // Moving to a Space keeps the section.
 +  std::vector<base::WeakPtr<tabs::TabInterface>> dropped;
-+  if ((pending || !folder.empty() || !space.empty() || !join.empty()) && reason == EndDragReason::kComplete &&
++  if ((pending || !folder.empty() || !space.empty() || !join.empty() || plan) && reason == EndDragReason::kComplete &&
 +      drag_controller_ && !GetDraggingGroupHeaderId()) {
 +    for (const auto& tab_data : drag_controller_->GetSessionData().tab_drag_data_) {
 +      if (!tab_data.is_group_header && tab_data.contents) {
@@ -6601,14 +6884,19 @@ index eb33323a76..f04b508e91 100644
 +      PinnedTabContainerView::CrescentEndFavoritesDrag();
 +    }
 +  }
++  // Crescent: a drag by the line puts the tabs where it showed the line, together, once the controller is done with them.
++  if (!dropped.empty() && plan) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&crescent::ApplyTabsDrop, dropped, std::move(plan)));
++  }
 +  if (!dropped.empty() && (!folder.empty() || !space.empty() || !join.empty())) {
 +    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +        FROM_HERE, base::BindOnce(&ApplyCrescentDrop, std::move(dropped), std::move(folder),
-+                                  std::move(space), std::move(join)));
++                                  std::move(space), std::move(join), std::move(join_before)));
    }
  }
  
-@@ -404,7 +495,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
+@@ -404,7 +504,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
    target_index = target_index - num_dragged_tabs_before_target;
    target_index = std::clamp(target_index, 0, tab_strip_model_->count() - 1);
  
@@ -6626,7 +6914,7 @@ index eb33323a76..f04b508e91 100644
  }
  
  TabDragContext* TabDragHandler::GetDragContext() {
-@@ -444,6 +545,129 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
+@@ -444,6 +554,153 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
                       [](const auto& tab_data) { return tab_data.pinned; });
  }
  
@@ -6639,10 +6927,30 @@ index eb33323a76..f04b508e91 100644
 +  crescent_pending_folder_ = drop.folder;
 +  crescent_pending_space_ = drop.space;
 +  crescent_pending_join_ = drop.join;
++  crescent_pending_join_before_ = drop.join_before;
 +  crescent_pending_full_ = drop.full;
 +  crescent_by_pointer_ = drop.by_pointer;
 +  crescent_joins_ = drop.joins;
 +  crescent_pending_zone_ = drop.zone;
++  crescent_pending_plan_ = drop.plan;
++}
++
++bool TabDragHandler::CrescentDropsByLine() const {
++  if (!drag_controller_) return false;
++  // Asked on every move of the pointer: read once for the drag the controller holds.
++  if (!crescent_drops_by_line_) {
++    crescent_drops_by_line_ = root_node_->orientation() == TabStripOrientation::kVertical && !IsDraggingGroups() &&
++                              !GetDraggingGroupHeaderId() && crescent::DropsByLine(CrescentDraggedTabs());
++  }
++  return *crescent_drops_by_line_;
++}
++
++crescent::SidebarDropTarget TabDragHandler::CrescentUpdateDropLine(const gfx::Point& point_in_screen) {
++  crescent::SidebarDropTarget drop = crescent::UpdateTabsDrop(
++      &tab_strip_region_view_.get(), point_in_screen, CrescentDraggedTabs(),
++      [this](const views::View& view) { return IsViewDragging(view); });
++  CrescentSetPendingDrop(drop);
++  return drop;
 +}
 +
 +std::vector<tabs::TabInterface*> TabDragHandler::CrescentDraggedTabs() const {
@@ -6708,13 +7016,17 @@ index eb33323a76..f04b508e91 100644
 +// there), joins the dropped page to a row or moves the tabs to another Space,
 +// once the drag has ended.
 +void ApplyCrescentDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::string folder,
-+                       std::string space, std::string join) {
++                       std::string space, std::string join, std::string join_before) {
 +  if (!join.empty()) {
-+    // Onto a row's middle: the page joins it in a split view.
++    // Onto a row's middle: the page joins it in a split view, before the row's page `join_before` (none: last). A page
++    // that has closed since the preview is no anchor: the page goes last.
 +    int handle = 0;
 +    if (tabs.size() != 1 || !tabs.front() || !base::StringToInt(join, &handle)) return;
++    int before_handle = 0;
++    tabs::TabInterface* before = !join_before.empty() && base::StringToInt(join_before, &before_handle)
++                                     ? tabs::TabHandle(before_handle).Get() : nullptr;
 +    if (tabs::TabInterface* target = tabs::TabHandle(handle).Get())
-+      crescent::JoinRow(tabs.front().get(), target);
++      crescent::JoinRow(tabs.front().get(), target, before);
 +    return;
 +  }
 +  // A whole pinned split view dropped onto a folder files into it as one row.
@@ -6756,7 +7068,12 @@ index eb33323a76..f04b508e91 100644
  bool TabDragHandler::IsDraggingGroups() const {
    if (!drag_controller_) {
      return false;
-@@ -768,15 +992,49 @@ void TabDragHandler::OwnDragController(
+@@ -764,19 +1021,57 @@ TabDragController* TabDragHandler::GetDragController() {
+ 
+ void TabDragHandler::OwnDragController(
+     std::unique_ptr<TabDragController> controller) {
++  crescent_drops_by_line_.reset();
+   drag_controller_ = std::move(controller);
  }
  
  std::unique_ptr<TabDragController> TabDragHandler::ReleaseDragController() {
@@ -6764,6 +7081,7 @@ index eb33323a76..f04b508e91 100644
 +  // the length of RunMoveLoop, which hands it back here. The area is let go
 +  // either way; a drag that is still here settles it again on its next move.
 +  PinnedTabContainerView::CrescentEndFavoritesDrag();
++  crescent_drops_by_line_.reset();
    return std::move(drag_controller_);
  }
  
@@ -6779,7 +7097,7 @@ index eb33323a76..f04b508e91 100644
 +  // Crescent: a drag the controller ends itself (Escape) leaves nothing
 +  // pending and nothing highlighted.
 +  if (std::exchange(crescent_by_pointer_, false) || CrescentHasPendingDrop() ||
-+      crescent_pending_pinned_) {
++      crescent_pending_pinned_ || crescent_pending_plan_) {
 +    crescent_pending_pinned_.reset();
 +    CrescentSetPendingDrop(crescent::SidebarDropTarget());
 +    crescent::EndSidebarDrop();
@@ -6789,6 +7107,7 @@ index eb33323a76..f04b508e91 100644
 +    crescent::EndSidebarDrop();
 +    PinnedTabContainerView::CrescentEndFavoritesDrag();
 +  }
++  crescent_drops_by_line_.reset();
    drag_controller_.reset();
 +  if (crescent_pin_drag_) {
 +    crescent::FinishPinRowDrag(*std::exchange(crescent_pin_drag_, std::nullopt),
@@ -6800,13 +7119,14 @@ index eb33323a76..f04b508e91 100644
    const auto& drag_data = drag_controller_->GetSessionData();
 +  // Crescent: a folder placed before a dragged pin does not follow it
 +  // (crescent/pin_row_drag.h). Once a drag, whatever window it goes to.
-+  if (!crescent_pin_drag_ && !drag_data.group_header_drag_data_.has_value()) {
++  // A drag by the line moves no pin until the drop, which places the folders itself (crescent::ApplyTabsDrop).
++  if (!crescent_pin_drag_ && !drag_data.group_header_drag_data_.has_value() && !CrescentDropsByLine()) {
 +    crescent_pin_drag_ = crescent::BeginPinRowDrag(CrescentDraggedTabs());
 +  }
    if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
        drag_data.group_header_drag_data_.has_value()) {
      tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
-@@ -810,8 +1068,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
+@@ -810,8 +1105,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
      CHECK(tab_strip_view);
      for (views::ScrollView* scroll_view :
           {tab_strip_view->pinned_tabs_scroll_view(),
@@ -6822,7 +7142,15 @@ index eb33323a76..f04b508e91 100644
        scroll_synchronizers_.push_back(
            scroll_view->EnableScrollSynchronization());
      }
-@@ -1040,6 +1303,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -964,6 +1264,7 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
+ }
+ 
+ void TabDragHandler::ResetDragState() {
++  crescent_drops_by_line_.reset();
+   drag_controller_.reset();
+   scroll_synchronizers_.clear();
+   detached_drag_range_ = gfx::Range();
+@@ -1040,6 +1341,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      return false;
    }
  
@@ -6836,7 +7164,7 @@ index eb33323a76..f04b508e91 100644
    if (auto dragged_group = GetDraggingGroupHeaderId()) {
      if (tab_strip_model_->GetFocusedGroup() == dragged_group) {
        return false;
-@@ -1049,6 +1319,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1049,6 +1357,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      tab_strip_model_->MoveSelectedTabsTo(adjusted_target_index,
                                           target_group_id);
    }
@@ -6849,7 +7177,7 @@ index eb33323a76..f04b508e91 100644
  }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
-index 6d3d6c6ded..bb0bbf12df 100644
+index 6d3d6c6ded..3ed0d9e1e2 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 @@ -9,6 +9,10 @@
@@ -6863,18 +7191,19 @@ index 6d3d6c6ded..bb0bbf12df 100644
  #include "base/callback_list.h"
  #include "base/functional/callback.h"
  #include "base/memory/raw_ptr.h"
-@@ -34,6 +38,10 @@ class TabStripModel;
+@@ -34,6 +38,11 @@ class TabStripModel;
  class TabLinkDropHandler;
  class TabStripRegionView;
  class ExpandOnHoverLock;
 +namespace crescent {
 +struct SidebarDropTarget;
 +struct SidebarFolderBlock;
++struct TabsDropPlan;
 +}
  
  enum class DragPositionHint {
    kBefore,  // The drag is before the drag target.
-@@ -90,6 +98,34 @@ class TabDragHandler : public TabDragContext,
+@@ -90,6 +99,39 @@ class TabDragHandler : public TabDragContext,
    // Returns true if there is an ongoing drag that includes a pinned tab.
    bool IsDraggingPinnedTabs() const;
  
@@ -6889,6 +7218,11 @@ index 6d3d6c6ded..bb0bbf12df 100644
 +  // target's zone; a split view of four that takes nothing; and whether the
 +  // dragged row moves by the pointer.
 +  void CrescentSetPendingDrop(const crescent::SidebarDropTarget& drop);
++  // Crescent: the drag shows where it lands by the sidebar's one insertion line and moves nothing until the drop (crescent::DropsByLine): tabs of
++  // this window's shown Space in the vertical strip, none a Favorite or in a group.
++  bool CrescentDropsByLine() const;
++  // Crescent: the line for the pointer at `point_in_screen` (crescent::UpdateTabsDrop), kept as the pending drop, which it returns.
++  crescent::SidebarDropTarget CrescentUpdateDropLine(const gfx::Point& point_in_screen);
 +  // Crescent: the drag holds a Favorite.
 +  bool CrescentIsDraggingFavorite() const;
 +  // Crescent: the tabs being dragged.
@@ -6909,7 +7243,7 @@ index 6d3d6c6ded..bb0bbf12df 100644
    // Returns true if there is an ongoing drag where a group is being moved.
    bool IsDraggingGroups() const;
  
-@@ -211,6 +247,18 @@ class TabDragHandler : public TabDragContext,
+@@ -211,6 +253,21 @@ class TabDragHandler : public TabDragContext,
    void InvalidateContainerLayouts();
  
    const raw_ref<TabStripModel> tab_strip_model_;
@@ -6921,13 +7255,123 @@ index 6d3d6c6ded..bb0bbf12df 100644
 +  std::string crescent_pending_folder_;
 +  std::string crescent_pending_space_;
 +  std::string crescent_pending_join_;
++  std::string crescent_pending_join_before_;  // The handle of the row's page the dropped page goes before; empty: last.
 +  bool crescent_pending_full_ = false;
 +  bool crescent_by_pointer_ = false;
 +  bool crescent_joins_ = false;
 +  gfx::Rect crescent_pending_zone_;
++  std::shared_ptr<const crescent::TabsDropPlan> crescent_pending_plan_;  // Where a drag by the line drops.
++  mutable std::optional<bool> crescent_drops_by_line_;  // The answer for the drag the controller holds.
    const raw_ref<RootTabCollectionNode> root_node_;
    const raw_ref<TabStripRegionView> tab_strip_region_view_;
    const base::RepeatingCallback<gfx::Rect()> get_draggable_bounds_callback_;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
+index c7d985b..46cd55d 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
+@@ -11,6 +11,7 @@
+ #include "base/check_deref.h"
+ #include "base/containers/flat_map.h"
+ #include "base/containers/flat_set.h"
++#include "base/no_destructor.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
+ #include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+ #include "ui/base/class_property.h"
+@@ -129,8 +130,37 @@ void SortChildLayoutsByMidpointX(
+       });
+ }
+ 
++// Crescent: see ScopedRecalculationBatch.
++int& RecalculationBatchDepth() {
++  static int depth = 0;
++  return depth;
++}
++
++std::vector<TabCollectionAnimatingLayoutManager*>& PendingRecalculations() {
++  static base::NoDestructor<std::vector<TabCollectionAnimatingLayoutManager*>> pending;
++  return *pending;
++}
++
+ }  // namespace
+ 
++TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch::
++    ScopedRecalculationBatch() {
++  ++RecalculationBatchDepth();
++}
++
++TabCollectionAnimatingLayoutManager::ScopedRecalculationBatch::
++    ~ScopedRecalculationBatch() {
++  if (--RecalculationBatchDepth() > 0) {
++    return;
++  }
++  // One at a time, off the list first: a pass can invalidate again, and can end an animation whose delegate destroys another manager that waits.
++  while (!PendingRecalculations().empty()) {
++    auto* manager = PendingRecalculations().front();
++    PendingRecalculations().erase(PendingRecalculations().begin());
++    manager->PropagateRecalculateTarget();
++  }
++}
++
+ bool TabCollectionAnimatingLayoutManager::Delegate::IsDragging() const {
+   return false;
+ }
+@@ -317,6 +347,7 @@ TabCollectionAnimatingLayoutManager::TabCollectionAnimatingLayoutManager(
+ }
+ 
+ TabCollectionAnimatingLayoutManager::~TabCollectionAnimatingLayoutManager() {
++  std::erase(PendingRecalculations(), this);
+   animation_coordinator_->UnregisterManager(this);
+ }
+ 
+@@ -433,6 +464,12 @@ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
+     // `PropagateRecalculateTarget()` pass once ancestor caches are cleared.
+     return;
+   }
++  if (RecalculationBatchDepth() > 0) {
++    if (!std::ranges::contains(PendingRecalculations(), this)) {
++      PendingRecalculations().push_back(this);
++    }
++    return;
++  }
+   // If a new layout target was computed ensure we recalculate and update the
+   // current layout to ensure layout metadata is available for preferred size
+   // calculations. Running this once to compute metadata is more efficient than
+@@ -484,6 +521,13 @@ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
+ }
+ 
+ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
++  // Crescent: a layout pass that runs inside a batch must not apply a target that is waiting to be recalculated.
++  if (RecalculationBatchDepth() > 0) {
++    auto* top = GetTopLevelAnimatingLayoutManager(this);
++    if (std::erase(PendingRecalculations(), top) > 0) {
++      top->PropagateRecalculateTarget();
++    }
++  }
+   // Recalculate the target layout if the available size bounds changed (e.g.
+   // when the host or parent container is resized without invalidating layout).
+   if (GetAvailableHostSize() != last_target_size_bounds_) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
+index d10f067..f1bbccd 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
++++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
+@@ -155,6 +155,17 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
+   void AnimateAndReparentView(std::unique_ptr<views::View> view_to_reparent,
+                               const gfx::Rect& previous_bounds_in_screen);
+ 
++  // Crescent: while one of these is alive, an invalidation that reaches a top-level manager does not recalculate its target layout (a pass over every
++  // child, 0.7-1.4 ms at 600 tabs, for each view added, shown or changed); the managers that were invalidated recalculate once when the last one goes.
++  // For a burst of changes to the views of the sidebar (a folder's rows, a Space switch's tab views).
++  class ScopedRecalculationBatch {
++   public:
++    ScopedRecalculationBatch();
++    ScopedRecalculationBatch(const ScopedRecalculationBatch&) = delete;
++    ScopedRecalculationBatch& operator=(const ScopedRecalculationBatch&) = delete;
++    ~ScopedRecalculationBatch();
++  };
++
+   const views::ProposedLayout& target_layout() const { return target_layout_; }
+ 
+   // Returns the target preferred size that `host_view()` will occupy once
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc
 index acf5639d0b..9ad9584628 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc
@@ -7485,19 +7929,58 @@ index 5321afc..3111a6e 100644
    } else {
      // Request a final scroll to ensure the tracked views are moved beyond the
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-index 5843f08995..a0d8dd9030 100644
+index 5843f08..ea66fab 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-@@ -18,6 +18,8 @@
+@@ -18,6 +18,9 @@
  #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
  #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
  #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
 +#include "crescent/pinned_divider_policy.h"
++#include "crescent/tab_appearance.h"
 +#include "crescent/tab_strip_buttons.h"
  #include "ui/views/controls/scroll_view.h"
  #include "ui/views/controls/separator.h"
  #include "ui/views/view_utils.h"
-@@ -251,7 +253,6 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -64,7 +67,36 @@ views::ProposedLayout TabStripViewLayout::CalculateProposedLayout(
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+     return CalculateHorizontalLayout(tab_strip_view, size_bounds);
+   }
+-  return CalculateVerticalLayout(tab_strip_view, size_bounds);
++  // The flex layout above asks for this size fifteen to forty times in one pass; Chromium keeps the answer for none of them but the unbounded one
++  // (crescent/proposal_memo.h).
++  return vertical_memo_.GetOrCalculate(crescent::ProposalKeyOf(size_bounds, crescent::SidebarRowGap()), [&] {
++    return CalculateVerticalLayout(tab_strip_view, size_bounds);
++  });
++}
++
++void TabStripViewLayout::OnLayoutChanged() {
++  views::LayoutManagerBase::OnLayoutChanged();
++  vertical_memo_.Clear();
++}
++
++bool TabStripViewLayout::OnViewAdded(views::View* host, views::View* view) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewAdded(host, view);
++}
++
++bool TabStripViewLayout::OnViewRemoved(views::View* host, views::View* view) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewRemoved(host, view);
++}
++
++bool TabStripViewLayout::OnViewVisibilitySet(views::View* host, views::View* view, bool visible) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnViewVisibilitySet(host, view, visible);
++}
++
++bool TabStripViewLayout::OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) {
++  vertical_memo_.Clear();
++  return views::LayoutManagerBase::OnChildViewIncludedInLayoutSet(child_view, included);
+ }
+ 
+ views::ProposedLayout TabStripViewLayout::CalculateHorizontalLayout(
+@@ -251,7 +283,6 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    views::ScrollView* unpinned_tabs_scroll_view =
        tab_strip_view->unpinned_tabs_scroll_view();
    views::Separator* tabs_separator = tab_strip_view->GetTabsSeparator();
@@ -7505,7 +7988,7 @@ index 5843f08995..a0d8dd9030 100644
  
    if (!size_bounds.width().is_bounded()) {
      return layouts;
-@@ -275,22 +276,23 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -275,22 +306,23 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    const int unpinned_preferred_height =
        unpinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
  
@@ -7539,7 +8022,7 @@ index 5843f08995..a0d8dd9030 100644
      // Clamp the remaining height to 0 if we have less space.
      remaining_height = std::max(remaining_height, 0);
    }
-@@ -316,13 +318,11 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -316,13 +348,11 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
                                       pinned_tabs_scroll_view->GetVisible(),
                                       pinned_container_bounds);
  
@@ -7558,7 +8041,7 @@ index 5843f08995..a0d8dd9030 100644
  
    // Place the tabs separator if visible.
    gfx::Rect separator_bounds;
-@@ -330,9 +330,24 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -330,9 +360,24 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
      int separator_width =
          size_bounds.width().value() - 2 * region_horizontal_padding;
      int separator_x = region_horizontal_padding;
@@ -7567,7 +8050,7 @@ index 5843f08995..a0d8dd9030 100644
 -    y += separator_bounds.height() + region_vertical_padding;
 +    separator_bounds = gfx::Rect(separator_x, stack.divider_top,
 +                                 separator_width, separator_height);
-   }
++  }
 +  // Crescent: the "Clear" on the line shows over it while the pointer is there
 +  // (crescent/tab_strip_buttons.h).
 +  views::View* clear_line = nullptr;
@@ -7583,9 +8066,48 @@ index 5843f08995..a0d8dd9030 100644
 +        clear_line, should_show_separator,
 +        gfx::Rect(separator_bounds.x(), band.top, separator_bounds.width(),
 +                  band.height));
-+  }
+   }
    layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
                                       separator_bounds);
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
+index c2e402b..c269f36 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
+@@ -8,7 +8,9 @@
+ #include <optional>
+ 
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
++#include "crescent/proposal_memo.h"
+ #include "ui/views/layout/layout_manager_base.h"
++#include "ui/views/layout/proposed_layout.h"
+ 
+ namespace views {
+ class SizeBounds;
+@@ -30,6 +32,16 @@ class TabStripViewLayout : public views::LayoutManagerBase {
+   views::ProposedLayout CalculateProposedLayout(
+       const views::SizeBounds& size_bounds) const override;
+ 
++ protected:
++  // views::LayoutManagerBase: what was proposed is dropped when the layout manager drops its caches, and on every change of the children (a view
++  // that is gone must not be in a proposal handed out later; crescent/proposal_memo.h). The default hooks call OnLayoutChanged; they are said here so
++  // that it does not rest on that.
++  void OnLayoutChanged() override;
++  bool OnViewAdded(views::View* host, views::View* view) override;
++  bool OnViewRemoved(views::View* host, views::View* view) override;
++  bool OnViewVisibilitySet(views::View* host, views::View* view, bool visible) override;
++  bool OnChildViewIncludedInLayoutSet(views::View* child_view, bool included) override;
++
+  private:
+   views::ProposedLayout CalculateHorizontalLayout(
+       const TabStripView* tab_strip_view,
+@@ -42,6 +54,7 @@ class TabStripViewLayout : public views::LayoutManagerBase {
+       const TabStripView* tab_strip_view) const;
+ 
+   const TabStripOrientation orientation_;
++  mutable crescent::ProposalMemo<views::ProposedLayout> vertical_memo_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
 index f1cb02ee40..bfa02d1d5f 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc

@@ -8,6 +8,7 @@
 #include <iterator>
 
 #include "native/core/sync/envelope.h"
+#include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/kit.h"
 #include "native/core/sync/model.h"
 #include "native/core/sync/pairing.h"
@@ -115,7 +116,8 @@ void DeviceCore::Load() {
   records_.clear(); keys_.clear(); pending_.clear(); ids_.clear(); counters_.clear(); state_.reset(); replica_.reset();
   saved_records_ = 0; saved_keys_.clear(); saved_pending_.clear(); saved_ids_.clear(); dirty_pending_.clear(); state_dirty_ = true; k_ = 0;
   hub_move_index_ = 0; hub_move_hash_ = kZeroHash; rebase_after_move_ = false;
-  needs_bootstrap_ = false; last_snapshot_.reset(); blocked_.reset(); member_in_flight_.reset(); pending_kit_.reset(); phone_pairing_.reset(); hub_public_.clear();
+  needs_bootstrap_ = false; last_snapshot_.reset(); blocked_.reset(); member_in_flight_.reset(); pending_kit_.reset(); phone_pairing_.reset(); hub_public_.clear(); hosting_index_ = 0; hosting_hash_.clear();
+  hosted_hub_ = false;
   joiners_.clear(); session_.reset(); snapshot_dirty_ = false; joiners_dirty_ = false; saved_joiners_.clear();
   if (!meta) { role_ = "none"; vault_.clear(); next_device_seq_ = 1; reader_floor_ = 2; mutated_ = false; BuildReplica(Json(), 0, 2); return; }
   device_id_ = StrOf(*meta, "device");
@@ -130,6 +132,9 @@ void DeviceCore::Load() {
   anchor_hash_ = StrOf(*meta, "anchorHash");
   if (const Json* c = meta->Get("counters")) for (const auto& kv : c->members()) counters_[kv.first] = kv.second.as_int();
   if (meta->Has("hubKey") && !StrOf(*meta, "hubKey").empty()) hub_public_ = DecodeBase64(StrOf(*meta, "hubKey"), 65, 65);
+  hosting_index_ = IntOf(*meta, "hostingIndex");
+  hosting_hash_ = StrOf(*meta, "hostingHash");
+  hosted_hub_ = meta->Has("hostedHub") && meta->Get("hostedHub")->is_bool() && meta->Get("hostedHub")->as_bool();
   hub_move_index_ = IntOf(*meta, "hubMoveIndex");
   hub_move_hash_ = StrOf(*meta, "hubMoveHash");
   if (hub_move_hash_.empty()) hub_move_hash_ = kZeroHash;
@@ -167,12 +172,14 @@ void DeviceCore::Load() {
 
 void DeviceCore::Reload() { Load(); if (has_key_) device_id_ = DeviceIdOf(crypto_, key_.public_key); }
 
-void DeviceCore::Save(const CaptureReceipt* receipt) {
+void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureReceipt>* rows) {
   Json meta = Json::MakeObject();
   meta.Set("v", 1); meta.Set("device", device_id_); meta.Set("publicKey", Base64(has_key_ ? key_.public_key : stored_public_)); meta.Set("vault", vault_); meta.Set("role", role_);
   meta.Set("k", static_cast<int64_t>(k_)); meta.Set("nextDeviceSeq", next_device_seq_); meta.Set("readerFloor", replica_ ? replica_->reader_floor() : reader_floor_);
   meta.Set("anchorIndex", anchor_index_); meta.Set("anchorHash", anchor_hash_); meta.Set("needsBootstrap", needs_bootstrap_);
   meta.Set("hubKey", hub_public_.empty() ? std::string() : Base64(hub_public_));
+  if (hosted_hub_) meta.Set("hostedHub", true);
+  if (hosting_index_) { meta.Set("hostingIndex", hosting_index_); meta.Set("hostingHash", hosting_hash_); }
   meta.Set("hubMoveIndex", hub_move_index_); meta.Set("hubMoveHash", hub_move_hash_.empty() ? std::string(kZeroHash) : hub_move_hash_); meta.Set("rebaseAfterMove", rebase_after_move_);
   Json counters = Json::MakeObject();
   for (const auto& kv : counters_) counters.Set(kv.first, Json(kv.second));
@@ -208,6 +215,8 @@ void DeviceCore::Save(const CaptureReceipt* receipt) {
       store_.PutJson("core.pending", NumberKey(kv.first), e);
     }
     if (receipt) store_.PutJson(receipt->space, receipt->key, receipt->value);
+    if (rows) for (const CaptureReceipt& row : *rows) store_.PutJson(row.space, row.key, row.value);
+    if (record_) record_->Save(store_, JournalName(), replica_->cursor());
     store_.Commit();
   } catch (...) {
     store_.Rollback();
@@ -227,6 +236,10 @@ void DeviceCore::Save(const CaptureReceipt* receipt) {
     joiners_dirty_ = false;
   }
   mutated_ = false;
+}
+
+std::string DeviceCore::JournalName() const {
+  return vault_ + " " + Base64(hub_public_) + " " + std::to_string(hosting_index_) + " " + std::to_string(hub_move_index_);
 }
 
 // ---- key, status ----
@@ -280,6 +293,8 @@ Json DeviceCore::Status() const {
   r.Set("memberInFlight", member_in_flight_ ? Json(true) : Json(false));
   r.Set("kitUnconfirmed", pending_kit_ ? Json(true) : Json(false));
   r.Set("needsBootstrap", needs_bootstrap_);
+  r.Set("hubPublicKey", hub_public_.empty() ? Json() : Json(Base64(hub_public_)));
+  r.Set("hostedHub", hosted_hub_);
   return r;
 }
 
@@ -473,7 +488,8 @@ Json DeviceCore::OutboxResult(const std::string& command_id, const Json& receipt
   } else if (error == "EPOCH_STALE") {
     if (IntOf(receipt, "epoch") > KnownEpoch()) action = "pull";
     else { try { Reseal(); action = "reseal"; } catch (const ProtocolError&) { action = "pull"; } }
-  } else if (error == "RATE_LIMITED" || error == "UNAVAILABLE") {
+  } else if (error == "RATE_LIMITED" || error == "UNAVAILABLE" || error == "MOVE_IN_PROGRESS") {
+    // (MOVE_IN_PROGRESS: the Hub takes no write while the vault is moved. The command waits, and goes to whichever place serves after the move.)
     action = "retry";
   }
   try { mutated_ = true; Save(); } catch (...) { Reload(); throw; }
@@ -548,7 +564,14 @@ Json DeviceCore::ApplyJournal(const Json& input) {
         throw;
       }
     };
-    replica_->Remote(*entries, open, on_member);
+    Replica::ChangeFn on_change;
+    if (record_) on_change = [&](int64_t seq, const State& state, const ApplyObserver::Change& change) {
+      if (change.removed) return;
+      const auto node = state.nodes.find(change.id);
+      if (node != state.nodes.end()) record_->Changed(node->second, seq);
+    };
+    replica_->Remote(*entries, open, on_member, on_change);
+    if (record_) record_->Applied(cursor_before, replica_->cursor());
     // pending entries the journal has confirmed are gone from the replica: drop ours too
     std::set<std::string> still;
     for (const auto& p : replica_->pending()) still.insert(StrOf(p.command, "id"));
@@ -610,23 +633,79 @@ Json DeviceCore::LearnMembership(const std::vector<Json>& membership) {
       if (RecordHash(crypto_, records_[i]) != RecordHash(crypto_, membership[i])) return Fail("BAD_MEMBERSHIP", "the chain does not extend the one this device knows");
     const size_t added = membership.size() - records_.size();
     if (added) {
-      const Chain chain = VerifyChain(crypto_, membership);  // every link and signature, the same rules the Hub applies
-      std::map<int64_t, Bytes> learned = LearnFrom(membership);
-      mutated_ = true;
-      records_ = membership;
-      for (auto& kv : learned) keys_[kv.first] = std::move(kv.second);
-      if (member_in_flight_) {
-        const std::string waiting = RecordHash(crypto_, *member_in_flight_);
-        for (size_t i = records_.size() - added; i < records_.size(); ++i)
-          if (RecordHash(crypto_, records_[i]) == waiting) { member_in_flight_.reset(); break; }
-      }
-      const auto me = chain.members.find(device_id_);
-      if (me != chain.members.end() && !me->second.active) role_ = "revoked";
-      if (role_ == "member") Reseal();
+      Adopt(membership);
       Save();
     }
     Json r = Ok();
     r.Set("learned", static_cast<int64_t>(added));
+    return r;
+  } catch (const ProtocolError& e) {
+    if (mutated_) Reload();
+    if (e.code() == "CRYPTO" || e.code() == "STORAGE") throw;
+    return Fail(e.code(), e.what());
+  }
+}
+
+void DeviceCore::Adopt(const std::vector<Json>& membership) {
+  const size_t added = membership.size() - records_.size();
+  if (!added) return;
+  const Chain chain = VerifyChain(crypto_, membership);  // every link and signature, the same rules the Hub applies
+  std::map<int64_t, Bytes> learned = LearnFrom(membership);
+  mutated_ = true;
+  records_ = membership;
+  for (auto& kv : learned) keys_[kv.first] = std::move(kv.second);
+  if (member_in_flight_) {
+    const std::string waiting = RecordHash(crypto_, *member_in_flight_);
+    for (size_t i = records_.size() - added; i < records_.size(); ++i)
+      if (RecordHash(crypto_, records_[i]) == waiting) { member_in_flight_.reset(); break; }
+  }
+  const auto me = chain.members.find(device_id_);
+  if (me != chain.members.end() && !me->second.active) role_ = "revoked";
+  if (role_ == "member") Reseal();
+}
+
+// ---- moving the whole Hub ----
+Json DeviceCore::AcceptHostingMove(const Json& receipts, const std::vector<Json>& membership) {
+  return FollowHosting(hub_public_, receipts, membership, {});
+}
+
+Json DeviceCore::FollowHosting(const Bytes& pinned, const Json& receipts, const std::vector<Json>& offered,
+                               const std::function<std::vector<CaptureReceipt>(const Json& answer)>& also) {
+  try { RequireKey(); } catch (const ProtocolError& e) { return Fail(e.code(), e.what()); }
+  if (vault_.empty() || pinned.empty()) return Fail("NOT_READY", "this device has no Hub it follows");
+  if (role_ == "revoked") return Fail("DEVICE_REVOKED", "this device was revoked");
+  if (role_ != "member") return Fail("NOT_READY", "this device is not a member");
+  try {
+    const std::vector<Json> membership = offered.empty() ? records_ : offered;  // none offered: the chain this device knows
+    if (membership.size() < records_.size()) return Fail("BAD_MEMBERSHIP", "the chain is shorter than the one this device knows");
+    for (size_t i = 0; i < records_.size(); ++i)
+      if (RecordHash(crypto_, records_[i]) != RecordHash(crypto_, membership[i])) return Fail("BAD_MEMBERSHIP", "the chain does not extend the one this device knows");
+    HostingPinParams params;
+    params.receipts = receipts;
+    params.membership = Json::MakeArray();
+    for (const Json& record : membership) params.membership.Push(record);
+    params.known_membership = Json::MakeArray();
+    for (const Json& record : records_) params.known_membership.Push(record);
+    params.pinned = pinned;
+    if (hosting_index_) params.position = HostingPosition{hosting_index_, hosting_hash_};
+    params.minimum_head = cursor();
+    const HostingPin found = FollowHostingPin(crypto_, params);
+    Json r = Ok();
+    r.Set("moved", found.moved);
+    if (!found.moved) return r;
+    if (DeviceIdOf(crypto_, found.followed.hub_key) == device_id_) return Fail("NOT_READY", "this device is the new Hub");
+    mutated_ = true;
+    Adopt(membership);
+    if (role_ == "revoked") { Save(); return Fail("DEVICE_REVOKED", "this device was revoked"); }
+    hub_public_ = found.followed.hub_key;
+    hosted_hub_ = found.to_cloud;
+    hosting_index_ = found.followed.index;
+    hosting_hash_ = found.followed.hash;
+    r.Set("to", found.to_cloud ? "cloud" : "computer");
+    r.Set("hubPublicKey", Base64(hub_public_));
+    r.Set("index", hosting_index_);
+    const std::vector<CaptureReceipt> rows = also ? also(r) : std::vector<CaptureReceipt>();
+    Save(nullptr, &rows);
     return r;
   } catch (const ProtocolError& e) {
     if (mutated_) Reload();
@@ -1146,6 +1225,54 @@ Json DeviceCore::PairingAccept(const Json& response) {
     if (mutated_) Reload();
     if (e.code() == "CRYPTO" || e.code() == "STORAGE") throw;
     return Fail(e.code() == "BAD_APPROVAL" ? "UNAUTHORIZED" : e.code(), e.what());
+  }
+}
+
+Json DeviceCore::AcceptHostedMembership(const Json& args) {
+  try {
+    RequireKey();
+    if (!vault_.empty()) return Fail("NOT_READY", "this device already has a vault");
+    const std::string vault = StrOf(args, "vault");
+    const Bytes hub_key = DecodeBase64(StrOf(args, "hubPublicKey"), 65, 65);
+    const Json* membership = args.Get("membership");
+    const Json* record = args.Get("record");
+    if (!Id22Ok(vault) || !crypto_.ValidPublicKey(hub_key) || !membership || !membership->is_array() ||
+        !record || !record->is_object()) return Fail("BAD_MEMBERSHIP", "invalid hosted enrollment");
+    const std::vector<Json>& records = membership->items();
+    const Chain chain = VerifyChain(crypto_, records);
+    const int64_t own_index = IntOf(*record, "index");
+    const auto own = chain.members.find(device_id_);
+    if (chain.vault != vault || own_index <= 1 || own_index > static_cast<int64_t>(records.size()) ||
+        RecordHash(crypto_, *record) != RecordHash(crypto_, records[own_index - 1]) ||
+        StrOf(*record, "type") != "member.add" || StrOf(*record, "device") != device_id_ ||
+        own == chain.members.end() || !own->second.active || own->second.role != "member" || own->second.public_key != key_.public_key)
+      return Fail("BAD_MEMBERSHIP", "the hosted vault has not enrolled this device");
+
+    const int64_t own_epoch = IntOf(*record, "epoch");
+    const std::optional<std::string> wrap = WrapFor(records, device_id_, own_epoch);
+    if (!wrap) return Fail("BAD_MEMBERSHIP", "the enrollment has no key for this device");
+    Bytes vault_key = UnwrapVaultKey(crypto_, vault, own_epoch, device_id_, key_, *wrap);
+
+    mutated_ = true;
+    vault_ = vault;
+    records_ = records;
+    keys_[own_epoch] = std::move(vault_key);
+    Learn();
+    VaultKey(chain.epoch);
+    role_ = "member";
+    anchor_index_ = own_index;
+    anchor_hash_ = RecordHash(crypto_, *record);
+    hub_public_ = hub_key;
+    hosted_hub_ = true;
+    needs_bootstrap_ = true;
+    phone_pairing_.reset();
+    BuildReplica(Json(), 0, 2);
+    Save();
+    return Ok();
+  } catch (const ProtocolError& e) {
+    if (mutated_) Reload();
+    if (e.code() == "CRYPTO" || e.code() == "STORAGE") throw;
+    return Fail(e.code(), e.what());
   }
 }
 

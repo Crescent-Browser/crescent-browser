@@ -14,10 +14,8 @@
 #include "net/base/network_interfaces.h"
 
 namespace crescent {
-namespace {
 
-// This Mac's own private IPv4 addresses on Wi-Fi or Ethernet, and those interfaces' indices (what Bonjour is held to). GetNetworkList may block: a worker reads it. A failed read says so (ok false): that is
-// not an empty network. A tunnel, VPN or virtual interface is never one of them, whatever type the system gives it, and neither is an interface of unknown type that is not a physical port.
+// (hub_rediscovery.h)
 OwnNetwork ReadOwnNetwork() {
   OwnNetwork own;
   net::NetworkInterfaceList list;
@@ -40,6 +38,8 @@ OwnNetwork ReadOwnNetwork() {
   }
   return own;
 }
+
+namespace {
 
 rediscovery::Connection ConnectionNow() {
   switch (net::NetworkChangeNotifier::GetConnectionType()) {
@@ -71,7 +71,7 @@ rediscovery::Facts HubRediscovery::CurrentFacts() const {
   // A pairing that syncs: it holds the Hub's vault and is in none of the states in which nothing is pulled or the Hub is not this Mac's to find.
   const bool open = !view.vault.empty() && view.phase != "pairing" && view.phase != "revoked" && view.phase != "paused" && view.phase != "idle" && view.phase != "hostData" &&
                     view.phase != "relationshipMismatch" && view.phase != "unavailable";
-  facts.joined = open && !join->shut_down() && !join->forgetting() && !mac_sync::MacSync::Get()->move_paused() &&
+  facts.joined = open && !view.hosted && !join->shut_down() && !join->forgetting() && !mac_sync::MacSync::Get()->move_paused() &&
                  !view.bonjour_hint.empty() && !view.hub_device.empty();
   facts.hub_answering = answering_;
   // (an address read that failed, or is old, says nothing: the look reads again, and what it finds decides)

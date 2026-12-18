@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }
                     behaviour
                     SettingsGroup {
-                        SettingsNavigationRow("Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
+                        SettingsNavigationRow(environment.syncsThroughCrescentCloud ? "Sync" : "Sync with Computer", "arrow.triangle.2.circlepath", nil, id: "row-sync") { SyncView(environment: environment) }
                         SettingsDivider()
                         ExtensionsRow(environment: environment)
                     }
@@ -414,17 +414,39 @@ enum TabExport {
 struct SyncView: View {
     let environment: AppEnvironment
     @State private var confirmingDisconnect = false
+    @State private var confirmingRemove = false
     @State private var signingIn = false
     @State private var backup: BackupDocument?
     @State private var backupError: String?
     /// What is in the Device name field (not trimmed while it is typed: a space between two words must stay); the stored name is the trimmed one.
     @State private var deviceNameDraft = ""
 
+    /// Under the status. That changes are sent later is only said of a phone that will send them.
+    private var statusFooter: String? {
+        let engine = environment.sync
+        // (a plan that stopped sync: nothing waits for Crescent Cloud to be reached, and the status says what happens instead)
+        if engine.isHosted, environment.planNotice?.blocking == true { return nil }
+        if engine.isHosted, engine.state == .paired, !engine.isSuspended, engine.moved == nil, engine.cloudProblem == nil || engine.cloudProblem == .offline {
+            return "What you change while offline waits here and is sent when Crescent Cloud can be reached. Your iPhone keeps working either way."
+        }
+        // (a computer the library has left is not one that is merely switched off: what waits is not said to go to it)
+        if environment.syncsThroughCrescentCloud || engine.isHeld || engine.seekingComputer || engine.moved != nil { return nil }
+        return "Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
+            + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver)
+    }
+
     var body: some View {
         let engine = environment.sync
         let defaultDeviceName = DeviceName.currentDefault()
         let _ = environment.store.revision          // the count of Share pins still waiting is part of the tab model: redraw when it changes
+        // (the name goes to the computer a phone pairs with; a library on Crescent Cloud is joined by a code, and takes none)
+        let onCloud = environment.syncsThroughCrescentCloud
         Form {
+            // (on a library that stopped, the status below says it already)
+            if let notice = environment.planNotice, !(notice.blocking && engine.isHosted) {
+                Section { PlanBanner(notice: notice) }
+            }
+            if !onCloud {
             Section {
                 HStack(spacing: 12) {
                     Text("Device name")
@@ -444,6 +466,7 @@ struct SyncView: View {
             } footer: {
                 Text("Your computer shows the new name the next time this phone connects to it. Leave it empty for “\(defaultDeviceName)”.")
             }
+            }
             Section {
                 SyncStatusView(environment: environment, signIn: { signingIn = true }).padding(.vertical, 4)
                 LabeledContent("Waiting to send", value: "\(engine.queued + environment.store.syncCheckpoint.shareIDs.count)")
@@ -454,7 +477,7 @@ struct SyncView: View {
                 }
                 if let message = engine.lastError, !engine.cleanupFailed { Text(message).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("syncError") }
                 if let message = engine.bridgeProblem { Text(message).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("tabSyncError") }
-                if engine.state == .paired, !engine.isSuspended {
+                if engine.state == .paired, !engine.isSuspended, engine.moved == nil {
                     Button {
                         Task { await environment.deliver(reason: .userAsked) }
                     } label: {
@@ -464,8 +487,7 @@ struct SyncView: View {
                     .accessibilityIdentifier("syncNow")
                 }
             } footer: {
-                Text("Pins you make while your computer is unreachable wait here and send when it is. Your phone keeps working either way. "
-                     + SyncSummary.text(plan: environment.account.plan, state: engine.state, connectedOver: engine.connectedOver))
+                if let statusFooter { Text(statusFooter).accessibilityIdentifier("syncFooter") }
             }
             if engine.state == .paired {
                 Section {
@@ -484,33 +506,70 @@ struct SyncView: View {
                     Text("The file holds your synced tabs, sealed. It restores your vault only together with the Recovery Kit your computer made. Keep both, in different places.")
                 }
             }
-            // Only a phone paired without an account (an older version's code) that is not signed in may disconnect. A phone signed in to an account is on that
-            // account's Hub (owner, 2026-12-06): it leaves only by signing out of the account.
+            // A phone paired without an account (an older version's code) that is not signed in may disconnect, and so may one whose pairing cannot go on: held, or
+            // waiting for a computer the library moved to. Otherwise a phone signed in to an account is on that account's Hub (owner, 2026-12-06).
             if engine.mayDisconnect {
                 Section {
                     Button("Disconnect from this computer", role: .destructive) { confirmingDisconnect = true }
                         .accessibilityIdentifier("disconnect")
                 }
             }
+            if engine.mayRemoveLibrary {
+                Section {
+                    Button("Remove this library from this iPhone", role: .destructive) { confirmingRemove = true }
+                        .accessibilityIdentifier("removeLibrary")
+                }
+            }
         }
-        .navigationTitle("Sync with Computer")
+        .navigationTitle(onCloud ? "Sync" : "Sync with Computer")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $signingIn) { AccountView(environment: environment) }
         .fileExporter(isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } }), document: backup ?? BackupDocument(data: Data()),
                       contentType: .json, defaultFilename: SyncBackup.filename) { result in
             if case .failure = result { backupError = "The backup file could not be saved." } else { backupError = nil }
         }
-        .confirmationDialog("Disconnect from this computer?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) { Task { await environment.disconnectFromComputer() } }
-                .accessibilityIdentifier("disconnectConfirm")
+        // (alerts, not popovers: what stays and what is lost has to be readable with large text)
+        .alert("Disconnect from this computer?", isPresented: $confirmingDisconnect) {
+            Button("Cancel", role: .cancel) {}
+            Button("Disconnect", role: .destructive) {
+                // (signed in, the phone is not left without a Hub: it sets sync up again for the account it is signed in to)
+                Task { if environment.account.isSignedIn { await environment.reconnectAsNewPhone() } else { await environment.disconnectFromComputer() } }
+            }
+            .accessibilityIdentifier("disconnectConfirm")
         } message: {
-            Text("This phone forgets the computer and its sync data, and stays disconnected until you sign in to your Crescent account, which connects it again as a new phone. Your tabs on this phone stay.")
+            Text(SyncRemoval.disconnect(signedIn: environment.account.isSignedIn))
+        }
+        .alert("Remove this library from this iPhone?", isPresented: $confirmingRemove) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { Task { await environment.removeLibrary() } }
+                .accessibilityIdentifier("removeLibraryConfirm")
+        } message: {
+            Text(SyncRemoval.library(signedIn: environment.account.isSignedIn, anotherAccount: engine.isForAnotherAccount))
         }
         .onAppear {
             deviceNameDraft = environment.settings.customDeviceName ?? ""
             Task { await environment.sync.start() }
         }
         .onDisappear { deviceNameDraft = environment.settings.customDeviceName ?? "" }
+    }
+}
+
+/// What the confirmations say before this iPhone lets go of a computer or of a library.
+enum SyncRemoval {
+    static func disconnect(signedIn: Bool) -> String {
+        signedIn
+            ? "This iPhone forgets the computer and sets up sync again for the account you’re signed in to. Your tabs, Spaces and pins stay on this iPhone. "
+                + "Changes not sent to that computer won’t reach it."
+            : "This phone forgets the computer and its sync data, and stays disconnected until you sign in to your Crescent account, which connects it again "
+                + "as a new phone. Your tabs on this phone stay."
+    }
+
+    static func library(signedIn: Bool, anotherAccount: Bool) -> String {
+        let forgets = anotherAccount ? "This iPhone forgets the other account’s library and sets up sync for this account."
+            : signedIn ? "This iPhone signs out and forgets this library." : "This iPhone forgets this library."
+        let next = anotherAccount ? "this account’s library" : "the library you sync with next"
+        return forgets + " Your tabs, Spaces and pins stay on this iPhone, and are added to \(next). Changes not sent yet won’t reach the library you remove. "
+            + "Nothing is deleted on Crescent Cloud."
     }
 }
 

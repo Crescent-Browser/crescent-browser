@@ -13,6 +13,7 @@
 
 #include "native/core/sync/hub_client.h"
 #include "native/core/sync/publisher.h"
+#include "native/core/sync/sweep_report.h"
 
 namespace crescent::sync {
 
@@ -41,6 +42,8 @@ using CommitGuard = std::function<bool(const std::function<void()>& commit)>;
 class DesktopReplica {
  public:
   static constexpr char kSealedSpace[] = "desktop.client";
+  // In kSealedSpace, for a replica made from a Hub that was moved to Crescent Cloud: {"history":true,"receipt":{..}}. The vault has been on Crescent Cloud.
+  static constexpr char kHostingKey[] = "hosting";
 
   struct Config {
     const crescent_crypto* crypto = nullptr;
@@ -48,6 +51,12 @@ class DesktopReplica {
     std::function<HttpResponse(const DesktopHubRoute&, const HttpRequest&)> transport;
     std::function<int64_t()> now;
     bool allow_loopback = false;
+    Transport hosted_transport{};
+    // Which service a hosted replica belongs to ("production", "development"): kept in the sealed state, and state made for one
+    // never opens for the other.
+    std::string hosted_realm{};
+    // Sealed files this computer holds, if it holds any (not owned; it outlives the replica): the sweep's round puts back one the service has lost (SPEC 8.8).
+    BlobStore* files = nullptr;
   };
 
   explicit DesktopReplica(Config config);
@@ -61,6 +70,37 @@ class DesktopReplica {
   Json Status() const;
   Json PairStart(const std::string& code, const std::string& name);
   Json PairPoll();
+  // The hosted service's actions. Two are this computer's half of a move home (README, "Moving the whole Hub to Crescent Cloud and back"), which the Hub store cannot do:
+  // `held` -> {ok, membership, head}: the chain and the journal position this replica holds, for Hub::HostingReceive.
+  // `homeIntent {moveId, previous:{index,hash}, files:[{hash,bytes}]}` -> {ok, intent, membership, checkpoint}: pulls to the head, stores a checkpoint there
+  // and signs this member's consent to the move from the service to this computer. `previous` is where the vault's receipt chain stands: the receipt it last
+  // moved by (its index and HostingTransferHash), or {index:0, hash: 64 zeros} for a vault made at the service that never moved. The host keeps the answer: a
+  // second call signs over another checkpoint. NOT_READY when this computer is not a member that is level with the vault, or membership work waits.
+  //   `repairKit` -> {ok, needed, kit?:{code,file}}: a move home needs an active Recovery Kit, and a vault without one (the plan may have ended) gets it here, from
+  //   the member the accounts service booked: the checkpoint first, then the Kit's record. Safe to repeat: the same Kit is shown until `confirmRepairKit`.
+  //   `confirmRepairKit` -> {ok}: the person saved the Kit.
+  Json Hosted(const std::string& action, const Json& arguments);
+  // For a computer that follows the Hub, after the whole Hub moved (README, "Moving the whole Hub to Crescent Cloud and back"): `receipts` are the vault's, oldest first,
+  // and `membership` the chain under them, both arrays; an empty `membership` stands for the chain this computer knows. `realm` names the hosted service, used when the vault went there; `host` and `port` are where the computer that took it was found on the
+  // local network, used when it went to one. Only receipts that verify from the pinned key move it, with the relationship, in one transaction
+  // (DeviceCore::AcceptHostingMove); the commands waiting stay queued. -> {ok, moved, to?:"cloud"|"computer", hubPublicKey?, index?}. NO_PRIVATE_ROUTE: it went to a
+  // computer and no usable address was given; nothing changed. When `moved`, this object is finished: open a new one, configured for the new place.
+  Json FollowHosting(const Json& receipts, const Json& membership, const std::string& realm, const std::string& host, int64_t port);
+  // For when that chain is too short (devices were added before the move that this computer never saw): the chain of the place the last receipt names, as its
+  // GET /v2/handover gives it to this member. `send` reaches that place; `hosted` says it is the hosted service, whose paths carry the vault. -> {ok, membership},
+  // which FollowHosting takes only if it extends the known chain and the receipts fit it. A computer removed before the move is refused there (DEVICE_REVOKED) and can
+  // verify no chain; given the `receipts`, the refusal is kept as the removal when the key they lead to from the pinned one signed it, and is UNAVAILABLE when not.
+  Json ChainAt(const Transport& send, bool hosted, const Json& receipts = Json::MakeArray());
+  // What a move home does with this computer's key, which lives only here (hosting_move.h): `use` gets the key's handle and public half, never the private scalar,
+  // and this device's id; the handle is good only while the call lasts and is not the caller's to release
+  // (a DeviceCore given it would release it). NOT_READY unless this is a member of a hosted vault.
+  Json WithDeviceKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
+  // The same, also after this computer was removed from the vault, for what only ends a move it began: asking the outcome, acknowledging, dropping or opening the
+  // copy. The service and the Hub check each of those themselves. Nothing new is ever signed with it.
+  Json WithMoveKey(const std::function<Json(const KeyPair& key, const std::string& device)>& use);
+  // The vault's files at the hosted service: {"ok":true,"blobs":[{hash,bytes}..]} (every one, sorted by hash), and one of them, checked against its hash.
+  Json HostedFiles();
+  Json HostedFile(const std::string& hash, Bytes* sealed);
   // Abandons only a local, not-yet-enrolled attempt. It cannot revoke or
   // dismiss a request the previous Hub already received.
   Json CancelPairing(bool expired_only = false);
@@ -70,6 +110,7 @@ class DesktopReplica {
   Json SyncPull();
   // A long poll (hub_client.h: Watch): returns {ok, changed} when something arrives in the Hub's journal, or after at most `wait_seconds` (1..3) with nothing. Pulls nothing, pushes nothing.
   Json Watch(int wait_seconds);
+  std::optional<HostedWatchRequest> PrepareHostedWatch();
   Json ReplaceRoute(std::string_view host, int64_t port);
   // The Hub's address changed (a lease, a cable pulled, another network) and a discovery on the local network (Bonjour) found something there: keeps it as the first route only when it proves
   // to be THIS device's Hub. The proof is VerifyVpnRoute's, and then ReplaceRoute's: hello names the Hub key this device pinned, and the Hub signs an answer to this device's own request. A name
@@ -128,6 +169,13 @@ class DesktopReplica {
   // throw away.
   static Json StageFromHub(const crescent_crypto* crypto, const crescent_store* device_store, const crescent_store* replica_store, const Bytes& scalar, const Json& move_record,
                            const DesktopHubRoute& route, const std::vector<std::pair<std::string, std::string>>& links, int64_t now);
+  // After an upload: Crescent Cloud has the vault, and this computer, which was its Hub, stays its member. Stages THIS computer's stores as a hosted
+  // replica's: `device_store` and `hub_store` are the Hub's (only read), `replica_store` is empty and becomes the DesktopReplica store. Needs the Hub's receipt of the
+  // completed upload (NOT_READY otherwise), no membership work (PENDING_MEMBERSHIP), and `scalar`, this device's key (KEY_MISMATCH). Edits of this computer that the
+  // Hub never took go along in its outbox. The relationship it writes: the hosted service `realm` and its key from the receipt, `founder`, one link per Profile.
+  // Returns {"ok":true}. A failure leaves `replica_store` for the host to throw away. The host keeps `hub_store`: a move home follows from the receipt in it.
+  static Json StageFromUpload(const crescent_crypto* crypto, const crescent_store* device_store, const crescent_store* hub_store, const crescent_store* replica_store,
+                              const Bytes& scalar, const std::string& realm, const std::vector<std::pair<std::string, std::string>>& links);
 
   // The same facade DesktopHub::CallText gives the publisher, with this device's own answers: `status`, `tree` (the view: confirmed state with this device's waiting commands),
   // `themeRecords` (the view's theme records alone, theme_sync.h ThemeRecordsAnswer; NOT_READY until the first bootstrap is done and while blocked), `iconRecords` (the same for site
@@ -151,6 +199,19 @@ class DesktopReplica {
 
  private:
   bool LoadIdentity();
+  void ConfigureClient();
+  Json HostedPrepare(bool founder);
+  Json HostedBind(const Json& grant);
+  Json HostedSetup(const Json& profile);
+  Json HostedHeld() const;
+  Json HostedHomeIntent(const Json& arguments);
+  Json HostedRepairKit();
+  Json HostedSweep();
+  Json HostedApprove(const Json& request);
+  Json MembershipRefused(const Json& answer);
+  std::string stopped_;  // what the service refused the outbox with, for Status
+  Json HostedAddProfile(const Json& profile);
+  std::string HostedPrefix() const;
   void SaveRelationship(Json state);
   bool Ready() const;
   bool BoundProfilePresent() const;
@@ -174,6 +235,7 @@ class DesktopReplica {
   Config config_;
   std::unique_ptr<Crypto> crypto_;
   std::unique_ptr<Store> store_;
+  SweepRecord sweep_record_;  // told by core_ of what each entry names (hosted only), so it is destroyed after it
   std::unique_ptr<DeviceCore> core_;
   std::unique_ptr<HubClient> client_;
   Json state_;

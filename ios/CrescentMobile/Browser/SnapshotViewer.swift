@@ -44,13 +44,13 @@ enum SnapshotViewer {
     }
 
     /// A page of the app's own words for a copy that cannot be shown: no script, no address, no picture.
-    static func noticeHTML(for problem: SnapshotProblem) -> String {
+    static func noticeHTML(for problem: SnapshotProblem, onCloud: Bool = false) -> String {
         func escaped(_ text: String) -> String { text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
         <style>body{margin:0;padding:48px 24px;font:17px/1.4 -apple-system,system-ui,sans-serif;text-align:center;background:#11141d;color:#cfd2dc}h1{font-size:20px;color:#f4f3ef}</style>
-        </head><body><h1>\(escaped(problem.title))</h1><p>\(escaped(problem.detail))</p></body></html>
+        </head><body><h1>\(escaped(problem.title(onCloud: onCloud)))</h1><p>\(escaped(problem.detail(onCloud: onCloud)))</p></body></html>
         """
     }
 
@@ -99,6 +99,9 @@ enum SnapshotAction: Equatable, Sendable {
     case pairAgain
     /// Give up on a load that is under way.
     case cancel
+
+    /// As `label`, for a phone whose library is on Crescent Cloud.
+    func label(onCloud: Bool) -> String { onCloud && self == .pairAgain ? "Open Sync" : label }
 
     var label: String {
         switch self {
@@ -187,6 +190,33 @@ enum SnapshotProblem: Equatable, Sendable {
         case .revoked: "Snapshots already on this iPhone still open. Pair again to load the others."
         case .syncNeedsUpdate: "Snapshots already on this iPhone still open."
         case .failed: "Your computer didn’t send it. The page itself is still there to open."
+        }
+    }
+
+    /// As `title` and `detail`, for a phone whose library is on Crescent Cloud: the files come from there, not from a computer.
+    func title(onCloud: Bool) -> String {
+        guard onCloud else { return title }
+        return switch self {
+        case .hubNotFound: "Can’t reach Crescent Cloud"
+        case .hubBusy: "Crescent Cloud is busy"
+        case .tooSlow: "Crescent Cloud is taking too long"
+        case .notAccepted: "Crescent Cloud didn’t accept this request"
+        case .stillArriving: "Still arriving at Crescent Cloud…"
+        case .fileGone: "This snapshot’s file is no longer on Crescent Cloud"
+        case .revoked: "This iPhone isn’t syncing your library any more"
+        default: title
+        }
+    }
+
+    func detail(onCloud: Bool) -> String {
+        guard onCloud else { return detail }
+        return switch self {
+        case .hubNotFound: "Check this iPhone’s internet connection."
+        case .tooSlow: "The download stopped. Try again."
+        case .stillArriving: "It was just taken on another device and opens here once it gets to Crescent Cloud."
+        case .revoked: "Snapshots already on this iPhone still open. Check Sync to load the others."
+        case .failed: "Crescent Cloud didn’t send it. The page itself is still there to open."
+        default: detail
         }
     }
 

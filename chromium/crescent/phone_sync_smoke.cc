@@ -283,6 +283,24 @@ void Words() {
   LabelDevices(&devices, labels);
   Check(DeviceTitle(devices[0]) == u"MacBook Pro · Mac" && DeviceTitle(devices[1]) == u"Phone dev-c" && devices[0].platform == "macos", "a labelled device is named with its platform, an unlabelled one by its id");
   Check(DeviceTitle({"dev-b", "member", "Pixel", "android"}) == u"Pixel · Android phone" && DeviceTitle({"dev-d", "member", "Mystery", "plan9"}) == u"Mystery · Phone", "other platforms");
+  // A Hub made after the vault was somewhere else: the names the devices wrote into the vault meanwhile are newer than the list an earlier Hub kept.
+  {
+    DeviceLabels kept;
+    kept["dev-a"] = {"Old name", "macos", 1};
+    kept["dev-b"] = {"Pixel", "android", 2};
+    const std::string tree = R"({"ok":true,"state":{"collections":{"devices":{
+        "dev-a":{"value":{"name":"Desk Mac","platform":"macos"}},
+        "dev-b":{"value":{"name":"","platform":"android"}},
+        "dev-n":{"value":{"name":"Kitchen\u0001 Mac","platform":"macos"}},
+        "dev-x":{"gone":true}}}}})";
+    const DeviceLabels now = WithTreeLabels(kept, tree);
+    Check(now.size() == 3 && now.at("dev-a") == DeviceLabel{"Desk Mac", "macos", 1}, "a device renamed meanwhile has its new name and keeps its number");
+    Check(now.at("dev-b") == kept.at("dev-b"), "a label with no name leaves the kept one");
+    Check(now.at("dev-n") == DeviceLabel{"Kitchen Mac", "macos", 3}, "a device added meanwhile is named, numbered after the others, and its name is cleaned as any is");
+    Check(WithTreeLabels(kept, "") == kept && WithTreeLabels(kept, "not json") == kept && WithTreeLabels(kept, R"({"ok":false,"error":"NOT_READY"})") == kept, "what is no tree changes nothing");
+    const DeviceLabels fresh = WithTreeLabels({}, tree);
+    Check(fresh.size() == 2 && fresh.at("dev-a").name == "Desk Mac" && fresh.at("dev-n").name == "Kitchen Mac", "with no list kept, the vault's names are the list");
+  }
   // 2026-12-06 (J16): Remove says which device, and the card is not only about phones once a Mac is listed.
   Check(RemovedDeviceText({"dev-a", "member", "Sam’s Mac Mini", "macos"}) == u"“Sam’s Mac Mini” was removed and is signed out of your account. Nothing on it was deleted.", "the removed Mac is named, and signed out");
   Check(RemovedDeviceText({"dev-b", "member", "Pixel", "android"}) == u"“Pixel” was removed. It no longer syncs; nothing on it was deleted.", "a removed phone no longer syncs");

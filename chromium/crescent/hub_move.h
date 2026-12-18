@@ -2,6 +2,7 @@
 // Moving the Hub from one computer to another (issue #274; docs/design/hub-switch.md): the orchestration of both computers, which is all restartable from Local State `crescent.hub_move`
 // and the files on disk. The rules it follows (what each side does next, the preconditions, the words, the swap and demote step lists) are in hub_move_policy.h and are checked by
 // hub_move_smoke; the core's part (the signed record, the freeze, the stores of the new Hub and of the old one as a joined computer) is native/core/sync, checked by hub_move_test.
+// Neither computer takes part for a vault that has ever been on Crescent Cloud, or while a move to or from Crescent Cloud is kept on it (hosted_move.h).
 //
 // Two computers: A hosts the Hub before the move, B after it. B starts it (Settings > Account > Make this computer the Hub…) and drives it; A answers through its Hub's calls and the account
 // service. The account service's row decides the one Hub (offer, accept, cancel): A is frozen from the freeze until it knows the move ended either way, and B listens only after its accept
@@ -10,6 +11,7 @@
 #define CRESCENT_HUB_MOVE_H_
 
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -118,6 +120,9 @@ class HubMove {
   // ---- A ----
   void TickFrom();
   void AdoptHubMove(const base::DictValue& move);
+  // A frozen Hub with no offer number: its store is asked whether an offer may have been sent, and NextFrozen says what follows. `give_up`: no offer can be made.
+  void CheckFrozen(bool give_up);
+  void OnFrozenStatus(bool give_up, std::string answer);
   void FreezeAndOffer();
   void OnFrozen(std::string answer);
   void OnLookedUpForOffer(cloud::HubMoveAnswer answer);
@@ -143,9 +148,18 @@ class HubMove {
   void TickTo();
   void PrepareLocally();
   void Freeze();
+  // Whether anything here shows the vault has been on Crescent Cloud; nullopt when it could not be read.
+  void CheckHistory(base::OnceCallback<void(std::optional<bool>)> done);
+  void OnHistoryOfState(std::optional<bool> hosted);
+  void OnHistoryBeforeBegin(base::OnceCallback<void(Plan)> done, Dict first, std::optional<bool> hosted);
+  void OnHistoryBeforeAccept(std::optional<bool> hosted);
+  void PostAccept();
+  void LookUpAccept();
+  void OnAcceptLookedUp(cloud::HubMoveAnswer answer);
   void PollHub();
   void OnPolled(std::string answer);
   void StartStaging(const base::DictValue& status);
+  void StagingNotStarted();
   void OnStaged(std::string error);
   void SendAccept();
   void OnAccept(cloud::HubMoveAnswer answer);
@@ -175,6 +189,10 @@ class HubMove {
   bool replica_closed_ = false;     // B's swap: the pairing was closed and set aside in this run
   bool finishing_ = false;          // B: the swap is done and the Hub is being started
   bool hub_stopped_ = false;        // A's demote: the Hub was stopped in this run
+  bool made_record_ = false;        // A: this run made the signed record and is still trying to offer it
+  bool history_checked_ = false;    // B: this run has looked for hosted history since the move's record was loaded
+  bool ask_before_accept_ = false;  // B: an `accept` may have been sent before this run: the account is asked first
+  int history_failures_ = 0;
   int polls_failed_ = 0;
   int staging_tries_ = 0;
   int hub_start_ticks_ = 0;

@@ -137,6 +137,33 @@
     "archive_views.cc": {
       "provenance": "crescent"
     },
+    "boost_editor.cc": {
+      "provenance": "crescent"
+    },
+    "boost_editor.h": {
+      "provenance": "crescent"
+    },
+    "boost_engine.cc": {
+      "provenance": "crescent"
+    },
+    "boost_engine.h": {
+      "provenance": "crescent"
+    },
+    "boost_policy.h": {
+      "provenance": "crescent"
+    },
+    "boost_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "boost_store.h": {
+      "provenance": "crescent"
+    },
+    "boost_views.cc": {
+      "provenance": "crescent"
+    },
+    "boost_views.h": {
+      "provenance": "crescent"
+    },
     "browser_import.cc": {
       "provenance": "crescent"
     },
@@ -410,6 +437,24 @@
     "default_browser_policy.h": {
       "provenance": "crescent"
     },
+    "default_browser_trial.cc": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_mac.mm": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_policy.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_prefs.h": {
+      "provenance": "crescent"
+    },
+    "default_browser_trial_smoke.cc": {
+      "provenance": "crescent"
+    },
     "default_keys.cc": {
       "provenance": "crescent"
     },
@@ -481,6 +526,9 @@
       "provenance": "crescent"
     },
     "download_count.h": {
+      "provenance": "crescent"
+    },
+    "download_filter_policy.h": {
       "provenance": "crescent"
     },
     "download_indicator.cc": {
@@ -622,6 +670,54 @@
     "hooks_smoke.cc": {
       "provenance": "crescent"
     },
+    "hosted_follow.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_core.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_policy.h": {
+      "provenance": "crescent"
+    },
+    "hosted_follow_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move.h": {
+      "provenance": "crescent"
+    },
+    "hosted_move_policy.h": {
+      "provenance": "crescent"
+    },
+    "hosted_move_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_text.h": {
+      "provenance": "crescent"
+    },
+    "hosted_move_text_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_worker.cc": {
+      "provenance": "crescent"
+    },
+    "hosted_move_worker.h": {
+      "provenance": "crescent"
+    },
+    "hosted_watch_socket.h": {
+      "provenance": "crescent"
+    },
+    "hosted_watch_socket.mm": {
+      "provenance": "crescent"
+    },
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },
@@ -635,6 +731,15 @@
       "provenance": "crescent"
     },
     "hub_move.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_files.cc": {
+      "provenance": "crescent"
+    },
+    "hub_move_files.h": {
+      "provenance": "crescent"
+    },
+    "hub_move_hosted_smoke.cc": {
       "provenance": "crescent"
     },
     "hub_move_policy.h": {
@@ -834,6 +939,21 @@
       "provenance": "crescent"
     },
     "mass_removal_policy.h": {
+      "provenance": "crescent"
+    },
+    "memory_defaults.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief.cc": {
+      "provenance": "crescent"
+    },
+    "memory_relief.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_policy.h": {
+      "provenance": "crescent"
+    },
+    "memory_relief_smoke.cc": {
       "provenance": "crescent"
     },
     "menu_bar.cc": {
@@ -1227,6 +1347,42 @@
     "pinned_divider_policy.h": {
       "provenance": "crescent"
     },
+    "plan_end.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_cover.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end_cover.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_cover_mac.mm": {
+      "provenance": "crescent"
+    },
+    "plan_end_engine.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end_engine.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_gate.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_policy.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "plan_end_text.h": {
+      "provenance": "crescent"
+    },
+    "plan_end_text_smoke.cc": {
+      "provenance": "crescent"
+    },
     "preview_look_policy.h": {
       "provenance": "crescent"
     },
@@ -1279,6 +1435,9 @@
       "provenance": "crescent"
     },
     "program_files.h": {
+      "provenance": "crescent"
+    },
+    "proposal_memo.h": {
       "provenance": "crescent"
     },
     "quarantine_lifecycle_smoke.cc": {
@@ -1460,6 +1619,12 @@
     "shortcut_tooltip_policy_smoke.cc": {
       "provenance": "crescent"
     },
+    "sidebar_bench.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_bench.h": {
+      "provenance": "crescent"
+    },
     "sidebar_commands.h": {
       "provenance": "crescent"
     },
@@ -1481,7 +1646,16 @@
     "sidebar_outline.h": {
       "provenance": "crescent"
     },
+    "sidebar_outline_model.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_outline_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sidebar_policy_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_refresh_policy.h": {
       "provenance": "crescent"
     },
     "sidebar_reveal_policy.cc": {
@@ -1491,6 +1665,15 @@
       "provenance": "crescent"
     },
     "sidebar_row_drop.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_list_policy.h": {
       "provenance": "crescent"
     },
     "sidebar_shortcut_smoke.mm": {
@@ -1672,7 +1855,13 @@
     "space_title_row_policy.h": {
       "provenance": "crescent"
     },
+    "spaces_board_policy.h": {
+      "provenance": "crescent"
+    },
     "spaces_page_policy.h": {
+      "provenance": "crescent"
+    },
+    "spaces_today_policy.h": {
       "provenance": "crescent"
     },
     "split_close.cc": {
@@ -1736,6 +1925,12 @@
       "provenance": "crescent"
     },
     "sync_backups.h": {
+      "provenance": "crescent"
+    },
+    "sync_blob_store.cc": {
+      "provenance": "crescent"
+    },
+    "sync_blob_store.h": {
       "provenance": "crescent"
     },
     "sync_bonjour.cc": {
@@ -1912,6 +2107,42 @@
     "unplaced_policy.h": {
       "provenance": "crescent"
     },
+    "updater/swap_app.sh": {
+      "provenance": "crescent"
+    },
+    "updater/updater_endpoints.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_install_mac.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_install_mac.mm": {
+      "provenance": "crescent"
+    },
+    "updater/updater_policy.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_prefs.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_prefs.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_row.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_row.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_service.cc": {
+      "provenance": "crescent"
+    },
+    "updater/updater_service.h": {
+      "provenance": "crescent"
+    },
+    "updater/updater_smoke.cc": {
+      "provenance": "crescent"
+    },
     "url_display.h": {
       "provenance": "crescent"
     },
@@ -1988,7 +2219,9 @@
       "0007-macos-shell-integration.patch",
       "0008-browser-services-and-features.patch",
       "0009-engine-media-and-network.patch",
-      "0010-desktop-hub-client.patch"
+      "0010-desktop-hub-client.patch",
+      "0011-in-app-updater.patch",
+      "0012-onboarding-native.patch"
     ]
   }
 }

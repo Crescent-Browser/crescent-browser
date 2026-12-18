@@ -11,7 +11,7 @@
 set -eu
 [[ $# == 2 ]] || { print -u2 'usage: reopen-welcome.sh <profile-dir> <port>'; exit 64; }
 profile=$1; port=$2
-app=${CRESCENT_APP:-"$HOME/Applications/Crescent Dev/Crescent Browser.app"}
+app=${CRESCENT_APP:-"$HOME/Applications/Crescent Dev/Crescent Dev.app"}
 binary="$app/Contents/MacOS/Crescent Browser"
 [[ -f $profile/Local State ]] || { print -u2 "$profile has no Local State (use launch.sh --new first)"; exit 66; }
 for pid in $(pgrep -f "^$binary" || true); do

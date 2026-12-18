@@ -43,6 +43,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/desktop_sync_join.h"
 #include "crescent/held_folders.h"
+#include "crescent/hub_move_files.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_files.h"
@@ -64,13 +65,12 @@ struct LocalProfiles {
 
 namespace {
 
-constexpr char kHubFolder[] = "Crescent Sync";
 constexpr const char* kStagedComplete = mac_sync::kStagedCompleteFile;  // written last into the staged Hub folder: the folder is whole
-constexpr char kRecordsDone[] = "records.done";        // written last after the records are copied into the staged client folder
 constexpr double kPrepareGiveUpSeconds = 180;          // B: getting its own Profiles level before the freeze
 constexpr double kConfirmWaitSeconds = 600;            // B: the confirmation was left open
 constexpr double kFrozenNoOfferSeconds = 60;           // A: frozen, and the account service has not been reached to offer: the Hub is let go again
 constexpr int kPollFailuresGiveUp = 180;               // B: ticks of 1 s in which A does not answer while it waits for the offer
+constexpr int kHistoryFailuresGiveUp = 180;            // B: ticks of 1 s in which its own stores cannot be read for hosted history (its pairing not open yet, or unreadable)
 
 double Now() { return base::Time::Now().InSecondsFSinceUnixEpoch(); }
 int64_t NowMs() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
@@ -119,10 +119,6 @@ std::string AnswerError(const std::string& text) {
   return code.empty() ? "UNAVAILABLE" : code;
 }
 
-bool WriteWhole(const base::FilePath& path, const std::string& text) {
-  return base::ImportantFileWriter::WriteFileAtomically(path, text, "CrescentHubMove");
-}
-
 base::FilePath UserDataDirectory() {
   base::FilePath path;
   base::PathService::Get(chrome::DIR_USER_DATA, &path);
@@ -156,67 +152,45 @@ struct StageInput {
   std::string from_device;    // A's device id (the `from` of the record)
   std::string from_name;      // what A is called
   int port = 0;
+  std::set<std::string> gone_folders;  // linked folders that are no Profile here any more (hub_move_policy.h: GoneFolders)
 };
 
+// Every store this computer has of the replica's vault (on the replica's sequence): whether one shows it has been on Crescent Cloud.
+std::optional<bool> HistoryTask(base::FilePath root, SyncReplicaService* service, base::FilePath) {
+  const auto answer = ReadDict(service->HostedHistory(HubStoreFolders(root)));
+  if (!answer || !answer->FindBool("ok").value_or(false)) return std::nullopt;
+  return answer->FindBool("hosted");
+}
+
 std::string StageTask(StageInput in, SyncReplicaService* service, base::FilePath client_dir) {
+  // Before anything is copied.
+  const std::optional<bool> history = HistoryTask(in.staged.DirName(), service, client_dir);
+  if (!history) return "STORE_UNAVAILABLE";
+  if (*history) return "HOSTED";
   // One more pull: A is frozen, so this computer's journal is level with the checkpoint's head when it completes.
   const std::string pulled = service->Pull(5);
   if (!AnswerOk(pulled)) return AnswerError(pulled);
   base::DeletePathRecursively(in.staged);  // a staged folder of an earlier try is not reused
   const std::string staged = service->StageHub(in.staged, in.moves_json);
   if (!AnswerOk(staged)) {
-    const std::string code = AnswerError(staged);
+    const auto refusal = ReadDict(staged);
+    const std::string code = refusal && StrOf(*refusal, "reason") == "hosted" ? "HOSTED" : AnswerError(staged);
     base::DeletePathRecursively(in.staged);
     return code;
   }
   const auto staged_answer = ReadDict(staged);
   const std::string own_device = staged_answer ? StrOf(*staged_answer, "device") : std::string();
-  bool ok = true;
-  // What B's own joined-computer record says it told the Hub becomes the record of what this Hub told its browser (the same format: SPEC-wise the same `Published`), and the ids of what other
-  // devices made: both carried so that the new Hub's first publish sends nothing it should not.
-  for (const char* name : {"published.json", "ids.json"}) {
-    const base::FilePath from = client_dir.AppendASCII(name);
-    if (!base::PathExists(from)) continue;
-    std::string text;
-    if (!base::ReadFileToString(from, &text) || text.empty() || !WriteWhole(in.staged.AppendASCII(name), text)) ok = false;
-  }
-  // The Profiles this Hub reads: the ones linked to a Hub Profile, by the Hub's id.
-  {
-    const auto links = ReadDict(service->Links());
-    KnownProfiles known;
-    if (links && links->FindBool("ok").value_or(false)) {
-      if (const base::ListValue* list = links->FindList("links")) {
-        for (const base::Value& value : *list) {
-          const base::DictValue* one = value.GetIfDict();
-          if (!one) continue;
-          const std::string local = StrOf(*one, "local"), remote = StrOf(*one, "remote");
-          if (local.empty() || remote.empty() || !IsPlainFolderName(local)) continue;
-          known.folders[remote] = local;
-          known.present.insert(remote);
-        }
-      }
-    } else {
-      ok = false;
-    }
-    if (!WriteWhole(in.staged.AppendASCII("profiles.json"), SerializeKnownProfiles(known))) ok = false;
-  }
-  // What each device called itself: A's list, with A in it and this computer out of it (it is the Hub: the list holds the others).
-  {
-    phone_sync::DeviceLabels labels = in.host_devices.empty() ? phone_sync::DeviceLabels() : phone_sync::ParseDeviceLabels(in.host_devices);
-    labels.erase(own_device);
-    // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" (never an id or "Phone").
-    if (!in.from_device.empty()) {
-      const auto known = labels.find(in.from_device);
-      labels[in.from_device] = {phone_sync::FormerHubName(in.from_name, known == labels.end() ? std::string_view() : std::string_view(known->second.name)), "macos",
-                                known == labels.end() ? 0 : known->second.joined};
-    }
-    if (!WriteWhole(in.staged.AppendASCII("devices.json"), phone_sync::SerializeDeviceLabels(labels))) ok = false;
-  }
-  if (!in.host_deleted.empty() && ParseDeletedList(in.host_deleted)) {
-    if (!WriteWhole(in.staged.AppendASCII("deleted-profiles.json"), in.host_deleted)) ok = false;
-  }
-  if (in.port > 0 && !WriteWhole(in.staged.AppendASCII("port"), base::NumberToString(in.port))) ok = false;
-  if (!ok || !WriteWhole(in.staged.AppendASCII(kStagedComplete), "1")) {
+  HubRecords records;
+  records.client_dir = client_dir;
+  records.links_json = service->Links();
+  records.gone_folders = in.gone_folders;
+  records.devices = in.host_devices;
+  records.deleted = in.host_deleted;
+  records.own_device = own_device;
+  records.previous_hub = in.from_device;
+  records.previous_name = in.from_name;
+  records.port = in.port;
+  if (!WriteStagedHubRecords(in.staged, records)) {
     base::DeletePathRecursively(in.staged);
     return "STORE_UNAVAILABLE";
   }
@@ -286,73 +260,6 @@ struct DemoteFileInput {
   scoped_refptr<os_crypt_async::Encryptor> encryptor;
 };
 
-std::string ClientFolderOf(const std::string& account) { return cloud::ReplicaSlotFolder(cloud::ReplicaSlotKey(account)); }
-
-// The Hub Profiles of this computer as links of a joined computer: the Profile folders the Hub's host knew (profiles.json) that still exist, minus the ones the person deleted.
-// A folder that is pending or a rejoin's pair (held_folders.h: the lists this Hub carries), or kept apart AND holding a held pair's id (GuardedKeptOnDisk: the Hub never collected it), is never a link,
-// whatever profiles.json or its own id says: it holds a Hub Profile's id and is not linked (mac_sync_policy.h: the invariant); the lists go back into the new client folder as lists (DemoteFileStep).
-// Any other kept-apart folder was collected by the Hub like its own Profiles (owner decision D4) and is linked like one. nullopt when the lists cannot be read (or are damaged): no link is made on a guess.
-std::optional<std::string> LinksOfHub(const base::FilePath& root) {
-  const base::FilePath hub = root.AppendASCII(kHubFolder);
-  base::ListValue links;
-  const std::optional<mac_sync::HeldFolders> held_lists = mac_sync::ReadHeldFolders(hub);
-  if (!held_lists) return std::nullopt;
-  std::set<std::string> held = held_lists->Folders();
-  for (const std::string& folder : mac_sync::GuardedKeptOnDisk(root, *held_lists)) held.insert(folder);
-  const auto known_text = phone_sync::ReadSyncFile(hub.AppendASCII("profiles.json"));
-  const auto deleted_text = phone_sync::ReadSyncFile(hub.AppendASCII("deleted-profiles.json"));
-  if (!known_text || known_text->empty()) return std::string("[]");
-  const KnownProfiles known = ParseKnownProfiles(*known_text);
-  std::set<std::string> deleted;
-  if (deleted_text && !deleted_text->empty()) {
-    if (const auto list = ParseDeletedList(*deleted_text)) {
-      for (const auto& profile : *list) deleted.insert(profile.id);
-    }
-  }
-  std::set<std::string> linked_ids, linked_folders;
-  for (const auto& [id, folder] : known.folders) {
-    if (deleted.count(id) || !IsPlainFolderName(folder) || !base::DirectoryExists(root.AppendASCII(folder)) || !MayLinkAtDemotion(folder, held)) continue;
-    links.Append(base::DictValue().Set("local", folder).Set("remote", id));
-    linked_ids.insert(id);
-    linked_folders.insert(folder);
-  }
-  // Every other Profile folder whose own id is a live Profile of the Hub is that Profile: it is linked too. profiles.json can miss one (a Profile the Hub published while an older
-  // deleted list, carried from another computer, named its id: found on two real Macs 2026-12-08, the demoted computer then offered to Add a Profile it already had, which would have
-  // made it twice). A folder this computer itself listed as deleted (the same id in the same folder) is left out.
-  std::set<std::string> live;
-  if (const auto record = phone_sync::ReadSyncFile(hub.AppendASCII("published.json")); record && !record->empty()) {
-    if (const auto parsed = base::JSONReader::ReadDict(*record, base::JSON_PARSE_RFC)) {
-      if (const base::ListValue* nodes = parsed->FindList("nodes")) {
-        for (const base::Value& value : *nodes) {
-          const base::DictValue* node = value.GetIfDict();
-          if (!node || StrOf(*node, "t") != "profile" || node->FindInt("d").value_or(0) != 0) continue;
-          live.insert(StrOf(*node, "id"));
-        }
-      }
-    }
-  }
-  std::set<std::pair<std::string, std::string>> deleted_here;
-  if (deleted_text && !deleted_text->empty()) {
-    if (const auto list = ParseDeletedList(*deleted_text)) {
-      for (const auto& profile : *list) deleted_here.insert({profile.id, profile.folder});
-    }
-  }
-  base::FileEnumerator folders(root, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
-  for (base::FilePath dir = folders.Next(); !dir.empty(); dir = folders.Next()) {
-    const std::string folder = dir.BaseName().AsUTF8Unsafe();
-    if (!IsPlainFolderName(folder) || linked_folders.count(folder) || !MayLinkAtDemotion(folder, held)) continue;
-    std::string text;
-    if (!base::ReadFileToString(dir.AppendASCII("Preferences"), &text)) continue;
-    const auto prefs = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
-    const std::string* id = prefs ? prefs->FindStringByDottedPath("crescent.profile_id") : nullptr;
-    if (!id || id->empty() || !live.count(*id) || linked_ids.count(*id) || deleted_here.count({*id, folder})) continue;
-    links.Append(base::DictValue().Set("local", folder).Set("remote", *id));
-    linked_ids.insert(*id);
-    linked_folders.insert(folder);
-  }
-  return base::WriteJson(links).value_or("[]");
-}
-
 bool DemoteFileStep(DemoteStep step, const DemoteFileInput& in) {
   const base::FilePath hub = in.root.AppendASCII(kHubFolder);
   const base::FilePath staging = in.root.AppendASCII(StagedClientFolder(in.move_id));
@@ -367,35 +274,18 @@ bool DemoteFileStep(DemoteStep step, const DemoteFileInput& in) {
       const std::optional<std::string> links = LinksOfHub(in.root);
       if (!links) return false;
       const std::string answer = StageReplicaFromHub(hub, partial, in.encryptor, in.record_json, in.host, in.port, *links);
-      // The markers a pairing of this account's slot has (desktop_sync_join.cc: it opens a folder that has them).
-      if (!AnswerOk(answer) || !WriteWhole(partial.AppendASCII("account"), in.relationship) || !WriteWhole(partial.AppendASCII("join-role"), "join\n") ||
-          !WriteWhole(partial.AppendASCII("enabled"), "enabled\n") || !WriteWhole(partial.AppendASCII("first-join.json"), "{\"done\":true}") ||
-          // The pending and rejoin pairs this Hub held go back as lists of the new client folder (and the guarded kept-apart folders), and are never links (LinksOfHub left them out).
-          !mac_sync::CarryToClient(hub, partial, in.root)) {
+      if (!AnswerOk(answer) || !FinishStagedClient(hub, partial, staging, in.root, in.relationship)) {
         base::DeletePathRecursively(partial);
         return false;
       }
-      return base::Move(partial, staging);
+      return true;
     }
-    case DemoteStep::kCopyRecords: {
-      // What this Hub last told its browser and the ids it knows: the joined computer's own record, so that its first round sends nothing it should not and brings nothing back.
-      for (const char* name : {"published.json", "ids.json"}) {
-        const base::FilePath from = hub.AppendASCII(name);
-        if (!base::PathExists(from)) continue;
-        std::string text;
-        if (!base::ReadFileToString(from, &text) || text.empty() || !WriteWhole(staging.AppendASCII(name), text)) return false;
-      }
-      return WriteWhole(staging.AppendASCII(kRecordsDone), "1");
-    }
+    case DemoteStep::kCopyRecords:
+      return CopyHubRecords(hub, staging);
     case DemoteStep::kPlaceClient:
-      if (base::PathExists(client)) return false;  // never written over
-      return base::Move(staging, client);
-    case DemoteStep::kSetHubAside: {
-      const base::FilePath retired = in.root.AppendASCII(RetiredHubFolder(in.stamp));
-      if (!base::PathExists(hub)) return true;
-      if (base::PathExists(retired) || base::IsLink(hub)) return false;
-      return base::Move(hub, retired);
-    }
+      return PlaceStagedClient(staging, client);
+    case DemoteStep::kSetHubAside:
+      return SetHubAside(hub, in.root.AppendASCII(RetiredHubFolder(in.stamp)));
     default:
       return true;
   }
@@ -451,6 +341,8 @@ void HubMove::ClearRecord() {
   hub_stopped_ = false;
   replica_closed_ = false;
   finishing_ = false;
+  made_record_ = history_checked_ = ask_before_accept_ = false;
+  history_failures_ = 0;
   last_cancel_ms_ = last_accept_ms_ = 0;
   if (auto* local = g_browser_process ? g_browser_process->local_state() : nullptr) {
     local->ClearPref(kHubMovePref);
@@ -622,8 +514,17 @@ void HubMove::Resume() {
       EnsureTimer();
       return;
     }
-    if (state == ToState::kWaiting || state == ToState::kStaging || state == ToState::kStaged) mac_sync::MacSync::Get()->PauseForMove(true);
-    if (state == ToState::kWaiting || state == ToState::kStaging || state == ToState::kStaged) OpenReplica();
+    // A record written before `accepting` was kept cannot say whether its accept left: it is taken as one that may have been sent.
+    if (state == ToState::kStaged && !Flag("recordsAccept")) {
+      state = ToState::kAccepting;
+      Put("state", base::Value(std::string(ToName(state))));
+      Save();
+    }
+    ask_before_accept_ = state == ToState::kAccepting;
+    if (state == ToState::kWaiting || state == ToState::kStaging || state == ToState::kStaged || state == ToState::kAccepting) {
+      mac_sync::MacSync::Get()->PauseForMove(true);
+      OpenReplica();
+    }
     if (state == ToState::kStaging) {  // a staging that was under way is made again from the status call
       Put("state", base::Value(std::string(ToName(ToState::kWaiting))));
     }
@@ -667,6 +568,11 @@ void HubMove::OnHubMoveEvent(const std::string& json) {
 void HubMove::AdoptHubMove(const base::DictValue& move) {
   const std::string state = StrOf(move, "state"), id = StrOf(move, "moveId");
   if (state != "prepared" && state != "frozen" && state != "offered" && state != "moved") return;
+  if (!HasRecord() && state == "prepared" && cloud::CloudAccount::HostedMoveUnderWay()) {
+    // While this computer's library moves to or from Crescent Cloud it is not handed to another computer: a move that froze nothing is turned down.
+    phone_sync::PhoneSync::Get()->CallHub("moveAbort", Write(base::DictValue().Set("moveId", id)), base::BindOnce([](std::string) {}));
+    return;
+  }
   if (HasRecord()) {
     if (Str("role") != "from" || Str("moveId") != id) return;
     if (Str("state") == "prepared" && state == "frozen") {
@@ -678,7 +584,7 @@ void HubMove::AdoptHubMove(const base::DictValue& move) {
     record_.Set("role", "from");
     record_.Set("moveId", id);
     record_.Set("state", state);
-    record_.Set("seq", state == "prepared" || state == "frozen" ? 0 : -1);  // -1: an offer was made and its number is lost: a lookup gives the number to cancel with
+    record_.Set("seq", AdoptedSeq(state, move.FindDict("record") != nullptr));  // -1: an offer may have been made and its number is lost: a lookup gives the number to cancel with
     record_.Set("at", Now());
     record_.Set("frozenAt", Now());
     record_.Set("deadline", Now() + kOfferSeconds);
@@ -729,8 +635,8 @@ void HubMove::TickFrom() {
   }
   switch (state) {
     case FromState::kPrepared:
-      // A prepared move nobody went on with is dropped (the Hub drops its own when a device calls; this is for a Hub nobody calls).
-      if (Now() - record_.FindDouble("at").value_or(Now()) > kPreparedKeepSeconds) {
+      // A prepared move nobody went on with is dropped (the Hub drops its own when a device calls; this is for a Hub nobody calls), and so is one while the library moves to Crescent Cloud.
+      if (Now() - record_.FindDouble("at").value_or(Now()) > kPreparedKeepSeconds || cloud::CloudAccount::HostedMoveUnderWay()) {
         busy_ = true;
         AbortOnHub(base::BindOnce([](base::WeakPtr<HubMove> self) {
           if (!self) return;
@@ -741,14 +647,8 @@ void HubMove::TickFrom() {
       return;
     case FromState::kFrozen:
       if (Int("seq") == 0) {
-        // No offer was ever sent: if it cannot be made soon, the Hub is let go again.
-        if (Now() - record_.FindDouble("frozenAt").value_or(Now()) > kFrozenNoOfferSeconds) {
-          Put("state", base::Value(std::string(FromName(FromState::kCancelling))));
-          Put("confirmed", base::Value(true));
-          Save();
-          return;
-        }
-        FreezeAndOffer();
+        // No offer has a number yet: if one cannot be made soon, the move ends.
+        CheckFrozen(Now() - record_.FindDouble("frozenAt").value_or(Now()) > kFrozenNoOfferSeconds);
       } else {
         SendCancel();  // an offer may have been sent: only a cancel ends it
       }
@@ -771,6 +671,41 @@ void HubMove::AbortOnHub(base::OnceClosure then) {
                                         base::BindOnce([](base::OnceClosure then, std::string) { std::move(then).Run(); }, std::move(then)));
 }
 
+void HubMove::CheckFrozen(bool give_up) {
+  busy_ = true;
+  phone_sync::PhoneSync::Get()->CallHub("moveStatus", "{}", base::BindOnce(&HubMove::OnFrozenStatus, weak_.GetWeakPtr(), give_up));
+}
+
+void HubMove::OnFrozenStatus(bool give_up, std::string answer) {
+  busy_ = false;
+  if (!HasRecord() || Str("role") != "from" || Str("state") != FromName(FromState::kFrozen)) return;
+  const auto status = ReadDict(answer);
+  FrozenFacts facts;
+  facts.store_answered = status && status->FindBool("ok").value_or(false);
+  if (facts.store_answered) {
+    facts.offer_may_have_been_sent = status->FindBool("offerMayHaveBeenSent").value_or(true);
+    facts.hosted_history = status->FindBool("hostedHistory").value_or(true);
+  }
+  facts.own_record = made_record_;
+  facts.hosted_move = cloud::CloudAccount::HostedMoveUnderWay();
+  facts.waited_too_long = give_up;
+  switch (NextFrozen(facts)) {
+    case FrozenAction::kWait:
+      return;
+    case FrozenAction::kOffer:
+      FreezeAndOffer();
+      return;
+    case FrozenAction::kUnfreeze:
+      Put("state", base::Value(std::string(FromName(FromState::kCancelling))));
+      Put("confirmed", base::Value(true));
+      Save();
+      return;
+    case FrozenAction::kCancel:
+      SendCancel();
+      return;
+  }
+}
+
 // Frozen, no offer yet: make the checkpoint and the signed record, ask the account service for the number, write it down, offer.
 void HubMove::FreezeAndOffer() {
   auto* phone = phone_sync::PhoneSync::Get();
@@ -787,13 +722,11 @@ void HubMove::OnFrozen(std::string answer) {
   const auto parsed = ReadDict(answer);
   const base::DictValue* record = parsed && parsed->FindBool("ok").value_or(false) ? parsed->FindDict("record") : nullptr;
   if (!record) {
-    // The Hub could not make its checkpoint: nothing was offered, so it is let go.
-    busy_ = false;
-    Put("state", base::Value(std::string(FromName(FromState::kCancelling))));
-    Put("confirmed", base::Value(true));
-    Save();
+    // The Hub could not make its checkpoint: this move cannot be offered. Its store says whether an earlier try may have been.
+    CheckFrozen(/*give_up=*/true);
     return;
   }
+  made_record_ = true;
   Put("record", base::Value(Write(*record)));
   Ask(cloud::HubMoveBody("lookup", "", "", "", 0), base::BindOnce(&HubMove::OnLookedUpForOffer, weak_.GetWeakPtr()));
 }
@@ -805,10 +738,7 @@ void HubMove::OnLookedUpForOffer(cloud::HubMoveAnswer answer) {
   }
   cloud::CloudAccount* account = SignedInAccount();
   if (answer.role != "host" || !answer.ready || answer.hosting != "personal" || answer.relationship.empty() || !account) {
-    busy_ = false;  // this computer is not the Hub the account service has: nothing is offered
-    Put("state", base::Value(std::string(FromName(FromState::kCancelling))));
-    Put("confirmed", base::Value(true));
-    Save();
+    CheckFrozen(/*give_up=*/true);  // this computer is not the Hub the account service has: nothing is offered
     return;
   }
   // The number is written down before the offer is sent, so that a restart always knows which one to cancel.
@@ -843,14 +773,14 @@ void HubMove::OnOffer(cloud::HubMoveAnswer answer) {
     return;
   }
   busy_ = false;
-  if (answer.status >= 400 && answer.status < 500 && answer.status != 409) {
+  if (OfferRefused(answer.status)) {
     // Refused before it could change anything (an old service answers 400 to the new actions; a stale session 401): the Hub is let go.
     Put("state", base::Value(std::string(FromName(FromState::kCancelling))));
     Put("confirmed", base::Value(true));
     Put("failure", base::Value("ACCOUNT_REFUSED"));
     Save();
   }
-  // Anything else (409, no answer, 5xx): an offer may exist. The state stays `frozen` with its number, and the next look cancels it.
+  // Anything else (409, a timeout, no answer, 5xx): an offer may exist. The state stays `frozen` with its number, and the next look cancels it.
 }
 
 void HubMove::Offered(base::DictValue host) {
@@ -881,6 +811,7 @@ void HubMove::OnLookedUp(cloud::HubMoveAnswer answer) {
   ParseFromState(Str("state"), &state);
   facts.state = state;
   facts.seq_recorded = Int("seq") != 0;
+  facts.record_cached = !Str("record").empty();
   facts.deadline_passed = Now() > record_.FindDouble("deadline").value_or(0);
   facts.account = FactsOf(answer);
   const FromAction action = NextFrom(facts, Flag("confirmed"));
@@ -983,27 +914,12 @@ void HubMove::Demote() {
 }
 
 void HubMove::ReadDemoteDisk(base::OnceCallback<void(DemoteDisk, bool)> then) {
-  const base::FilePath root = UserDataDirectory();
-  const std::string account = Str("account"), id = Str("moveId"), stamp = Str("stamp"), relationship = Str("relationship");
+  const std::string account = Str("account"), relationship = Str("relationship");
   runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce([](base::FilePath root, std::string account, std::string id, std::string stamp) {
-        DemoteDisk disk;
-        disk.hub_folder = base::PathExists(root.AppendASCII(kHubFolder));
-        disk.retired_hub = base::PathExists(root.AppendASCII(RetiredHubFolder(stamp)));
-        const base::FilePath staging = root.AppendASCII(StagedClientFolder(id));
-        disk.staging_folder = base::PathExists(staging);
-        disk.records_copied = base::PathExists(staging.AppendASCII(kRecordsDone));
-        disk.client_folder = base::PathExists(root.AppendASCII(ClientFolderOf(account)).AppendASCII("replica.sqlite"));
-        return disk;
-      }, root, account, id, stamp),
+      FROM_HERE, base::BindOnce(&ReadDemoteFiles, UserDataDirectory(), Str("moveId"), Str("stamp"), account),
       base::BindOnce([](base::WeakPtr<HubMove> self, std::string relationship, std::string account, base::OnceCallback<void(DemoteDisk, bool)> then, DemoteDisk disk) {
         if (!self) return;
-        auto* local = g_browser_process->local_state();
-        const cloud::SlotRef ref = cloud::AccountSlot(local, account, "");
-        disk.slot = cloud::IsMine(ref.kind) && ref.slot.relationship == relationship && cloud::SlotJoined(ref.slot);
-        disk.owner_cleared = local->GetString(kHubOwnerPref).empty();
-        disk.vpn_cleared = local->GetDict(kHubVpnPref).empty();
+        ReadDemotePrefs(g_browser_process->local_state(), account, relationship, &disk);
         std::move(then).Run(disk, true);
       }, weak_.GetWeakPtr(), relationship, account, std::move(then)));
 }
@@ -1018,26 +934,10 @@ void HubMove::DoDemoteStep(DemoteStep step) {
         self->AfterDemoteStep(ok);
       }, weak_.GetWeakPtr()));
       return;
-    case DemoteStep::kWriteSlot: {
-      cloud::ReplicaSlot slot;
-      slot.key = cloud::ReplicaSlotKey(Str("account"));
-      slot.folder = ClientFolderOf(Str("account"));
-      slot.relationship = Str("relationship");
-      slot.joined = slot.relationship;  // the first full pull is the Hub's own state: joined
-      cloud::SaveSlot(local, slot);
-      local->CommitPendingWrite();
-      AfterDemoteStep(!slot.key.empty());
-      return;
-    }
+    case DemoteStep::kWriteSlot:
     case DemoteStep::kClearOwner:
-      local->ClearPref(kHubOwnerPref);
-      local->CommitPendingWrite();
-      AfterDemoteStep(true);
-      return;
     case DemoteStep::kClearVpn:
-      local->ClearPref(kHubVpnPref);
-      local->CommitPendingWrite();
-      AfterDemoteStep(true);
+      AfterDemoteStep(DemotePrefStep(local, step, Str("account"), Str("relationship")));
       return;
     default:
       break;
@@ -1103,6 +1003,8 @@ void HubMove::FinishDemote() {
 
 Blocker HubMove::BlockerNow(std::string* hub_name) const {
   Facts facts;
+  // While this computer moves to or from Crescent Cloud it does not move the Hub too.
+  facts.cloud_move = cloud::CloudAccount::HostedMoveUnderWay();
   const auto sync = mac_sync::MacSync::Get()->view();
   const auto join = DesktopSyncJoin::Get()->view();
   if (hub_name) *hub_name = sync.hub_name;
@@ -1160,6 +1062,25 @@ void HubMove::Check(base::OnceCallback<void(Plan)> done) {
   first.Set("stamp", Stamp());
   first.Set("staged", StagedHubFolder(id));
   first.Set("hubName", hub_name);
+  first.Set("recordsAccept", true);  // `accepting` is on disk before an accept is sent
+  CheckHistory(base::BindOnce(&HubMove::OnHistoryBeforeBegin, weak_.GetWeakPtr(), std::move(done), std::move(first)));
+}
+
+void HubMove::CheckHistory(base::OnceCallback<void(std::optional<bool>)> done) {
+  auto [first, second] = base::SplitOnceCallback(std::move(done));
+  const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::optional<bool>>(base::BindOnce(&HistoryTask, UserDataDirectory()), std::move(first));
+  if (!queued) std::move(second).Run(std::nullopt);
+}
+
+void HubMove::OnHistoryBeforeBegin(base::OnceCallback<void(Plan)> done, Dict first, std::optional<bool> hosted) {
+  if (!hosted || *hosted) {
+    busy_ = false;
+    Plan plan;
+    plan.error = hosted ? "HOSTED" : "UNAVAILABLE";
+    plan.message = base::UTF8ToUTF16(FailureText(plan.error, hub_name_));
+    std::move(done).Run(std::move(plan));
+    return;
+  }
   const base::FilePath root = UserDataDirectory();
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&PrepareTask, root),
@@ -1211,6 +1132,7 @@ void HubMove::OnBegun(base::OnceCallback<void(Plan)> done, std::string answer) {
     std::move(done).Run(std::move(plan));
   };
   if (call.status == 404) return stop("HUB_OLD", BlockerText(Blocker::kHubNeedsUpdate, hub_name_));
+  if (call.status == 409 && call.reason == "hosted") return stop("HOSTED", FailureText("HOSTED", hub_name_));
   if (call.status == 409 && call.error == "MOVE_IN_PROGRESS") return stop("MOVE_IN_PROGRESS", FailureText("MOVE_IN_PROGRESS", hub_name_));
   if (call.status == 409 || call.error == "NOT_READY") return stop("NOT_READY", BlockerText(Blocker::kHubNotReady, hub_name_));
   if (call.status != 200) return stop("HUB_STOPPED", FailureText("HUB_STOPPED", hub_name_));
@@ -1279,6 +1201,10 @@ void HubMove::TellHubToAbort(base::OnceClosure then) {
 void HubMove::Confirm() {
   EnsureLoaded();
   if (!HasRecord() || Str("role") != "to" || Str("state") != ToName(ToState::kPreparing)) return;
+  if (cloud::CloudAccount::HostedMoveUnderWay()) {
+    Abandon("CANCELLED", true);
+    return;
+  }
   view_.failure.clear();
   Put("state", base::Value(std::string(ToName(ToState::kCopying))));
   Put("startedAt", base::Value(Now()));
@@ -1306,6 +1232,16 @@ void HubMove::TickTo() {
     ClearRecord();
     return;
   }
+  if ((state == ToState::kPreparing || state == ToState::kCopying) && cloud::CloudAccount::HostedMoveUnderWay()) {
+    Abandon("CANCELLED", true);
+    return;
+  }
+  // Also a move that began before: this computer looks at its own stores once before it goes on with it.
+  if (!history_checked_ && (state == ToState::kCopying || state == ToState::kWaiting || state == ToState::kStaging || state == ToState::kStaged)) {
+    busy_ = true;
+    CheckHistory(base::BindOnce(&HubMove::OnHistoryOfState, weak_.GetWeakPtr()));
+    return;
+  }
   switch (state) {
     case ToState::kPreparing:
       if (Now() - record_.FindDouble("at").value_or(Now()) > kConfirmWaitSeconds) Abandon("CANCELLED", true);  // the confirmation was left open
@@ -1318,6 +1254,7 @@ void HubMove::TickTo() {
       PollHub();
       return;
     case ToState::kStaged:
+    case ToState::kAccepting:
       SendAccept();
       return;
     case ToState::kAccepted:
@@ -1330,6 +1267,24 @@ void HubMove::TickTo() {
       CleanUpAfterAbandon(Str("failure"));
       return;
   }
+}
+
+void HubMove::OnHistoryOfState(std::optional<bool> hosted) {
+  busy_ = false;
+  ToState state = ToState::kPreparing;
+  if (!HasRecord() || Str("role") != "to" || !ParseToState(Str("state"), &state)) return;
+  if (!hosted) {
+    // The replica is not open yet, or a store could not be read: asked again, not for ever.
+    OpenReplica();
+    if (++history_failures_ > kHistoryFailuresGiveUp) Abandon("UNAVAILABLE", state == ToState::kCopying);
+    return;
+  }
+  history_failures_ = 0;
+  if (AbandonsForHistory(state, *hosted)) {
+    Abandon("HOSTED", state == ToState::kCopying);  // the Hub's move is still only prepared while copying; a frozen one is let go by its own computer
+    return;
+  }
+  history_checked_ = true;
 }
 
 // Before the freeze: this computer has every Profile of the Hub, is level with it, and holds still.
@@ -1384,7 +1339,7 @@ void HubMove::Freeze() {
           self->Save();
           return;
         }
-        self->Abandon(call.status == 409 ? "MOVE_IN_PROGRESS" : "HUB_STOPPED", false);
+        self->Abandon(call.reason == "hosted" ? "HOSTED" : call.status == 409 ? "MOVE_IN_PROGRESS" : "HUB_STOPPED", false);
       }, weak_.GetWeakPtr()));
   if (!queued) {
     busy_ = false;
@@ -1416,7 +1371,7 @@ void HubMove::OnPolled(std::string answer) {
   polls_failed_ = 0;
   const std::string state = StrOf(call.body, "state");
   if (state == "aborted") {
-    Abandon("HUB_STOPPED", false);
+    Abandon(StrOf(call.body, "reason") == "hosted" ? "HOSTED" : "HUB_STOPPED", false);
     return;
   }
   if (state != "offered") return;  // still freezing
@@ -1445,18 +1400,35 @@ void HubMove::StartStaging(const base::DictValue& status) {
   Put("state", base::Value(std::string(ToName(ToState::kStaging))));
   Save();
   busy_ = true;
+  // The links first: which of those Profiles were deleted here is asked on this thread, and the Hub is staged without them.
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
-      base::BindOnce([](StageInput in, SyncReplicaService* service, base::FilePath dir) { return StageTask(std::move(in), service, std::move(dir)); }, std::move(in)),
-      base::BindOnce(&HubMove::OnStaged, weak_.GetWeakPtr()));
-  if (!queued) {
-    busy_ = false;
-    Put("state", base::Value(std::string(ToName(ToState::kWaiting))));
-    OpenReplica();
-  }
+      base::BindOnce([](SyncReplicaService* service, base::FilePath) { return service->Links(); }),
+      base::BindOnce(
+          [](base::WeakPtr<HubMove> self, StageInput in, std::string links_json) {
+            if (!self) return;
+            in.gone_folders = GoneFolders(LinkedFolders(links_json), [](const std::string& folder) { return mac_sync::MacSync::Get()->ProfileDeleted(folder); });
+            const bool staging = DesktopSyncJoin::Get()->PostToReplica<std::string>(
+                base::BindOnce([](StageInput in, SyncReplicaService* service, base::FilePath dir) { return StageTask(std::move(in), service, std::move(dir)); }, std::move(in)),
+                base::BindOnce(&HubMove::OnStaged, self));
+            if (!staging) self->StagingNotStarted();
+          },
+          weak_.GetWeakPtr(), std::move(in)));
+  if (!queued) StagingNotStarted();
+}
+
+// No replica is open to stage from: it is opened, and the next look at the old Hub stages again.
+void HubMove::StagingNotStarted() {
+  busy_ = false;
+  Put("state", base::Value(std::string(ToName(ToState::kWaiting))));
+  OpenReplica();
 }
 
 void HubMove::OnStaged(std::string error) {
   busy_ = false;
+  if (error == "HOSTED") {
+    Abandon("HOSTED", false);
+    return;
+  }
   if (!error.empty()) {
     // Not level, or the checkpoint did not seed: nothing was accepted. Tried again while A still offers, then given up (A takes the offer back by itself).
     if (++staging_tries_ >= 3) {
@@ -1475,7 +1447,65 @@ void HubMove::SendAccept() {
   if (NowMs() - last_accept_ms_ < 3000) return;
   last_accept_ms_ = NowMs();
   busy_ = true;
+  if (Str("state") == ToName(ToState::kStaged)) {
+    CheckHistory(base::BindOnce(&HubMove::OnHistoryBeforeAccept, weak_.GetWeakPtr()));
+    return;
+  }
+  if (ask_before_accept_) {
+    LookUpAccept();
+    return;
+  }
+  PostAccept();
+}
+
+void HubMove::OnHistoryBeforeAccept(std::optional<bool> hosted) {
+  if (!hosted) {
+    busy_ = false;
+    history_checked_ = false;  // looked for again, and given up if it cannot be read
+    return;
+  }
+  if (*hosted) {
+    busy_ = false;
+    Abandon("HOSTED", false);
+    return;
+  }
+  // From here on an accept may have been sent: that is on disk before the request leaves.
+  Put("state", base::Value(std::string(ToName(ToState::kAccepting))));
+  Save(base::BindOnce(&HubMove::PostAccept, weak_.GetWeakPtr()));
+}
+
+void HubMove::PostAccept() {
   Ask(cloud::HubMoveBody("accept", Str("relationship"), "", Str("moveId"), 0), base::BindOnce(&HubMove::OnAccept, weak_.GetWeakPtr()));
+}
+
+void HubMove::LookUpAccept() {
+  Ask(cloud::HubMoveBody("lookup", "", "", "", 0), base::BindOnce(&HubMove::OnAcceptLookedUp, weak_.GetWeakPtr()));
+}
+
+// After a restart with `accepting` on disk: the account says whether the accept won, is still to be sent, or can never be.
+void HubMove::OnAcceptLookedUp(cloud::HubMoveAnswer answer) {
+  busy_ = false;
+  ToFacts facts;
+  facts.state = ToState::kAccepting;
+  facts.account = FactsOf(answer);
+  switch (NextTo(facts)) {
+    case ToAction::kSwap:
+      Put("state", base::Value(std::string(ToName(ToState::kAccepted))));
+      Save();
+      return;
+    case ToAction::kAcceptAgain:
+      ask_before_accept_ = false;
+      busy_ = true;
+      PostAccept();
+      return;
+    case ToAction::kResumeSync:
+      Abandon("", false);
+      return;
+    case ToAction::kWait:
+    case ToAction::kRestartStaging:
+    case ToAction::kAbandon:
+      return;
+  }
 }
 
 void HubMove::OnAccept(cloud::HubMoveAnswer answer) {
@@ -1538,28 +1568,11 @@ void HubMove::Swap() {
 }
 
 void HubMove::ReadSwapDisk(base::OnceCallback<void(SwapDisk)> then) {
-  const base::FilePath root = UserDataDirectory();
-  const std::string account = Str("account"), staged = Str("staged"), stamp = Str("stamp");
   runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce([](base::FilePath root, std::string account, std::string staged, std::string stamp) {
-        SwapDisk disk;
-        disk.client_folder = base::PathExists(root.AppendASCII(ClientFolderOf(account)));
-        disk.retired_client = base::PathExists(root.AppendASCII(cloud::RetiredClientFolder(stamp)));
-        disk.staged_folder = base::PathExists(root.AppendASCII(staged));
-        disk.hub_folder = base::PathExists(root.AppendASCII(kHubFolder));
-        disk.hub_stores = base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
-        disk.stale_aside = base::PathExists(root.AppendASCII(StaleHubRecordsFolder(stamp)));
-        disk.enabled_mark = base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("enabled"));
-        return disk;
-      }, root, account, staged, stamp),
+      FROM_HERE, base::BindOnce(&ReadSwapFiles, UserDataDirectory(), Str("account"), Str("staged"), Str("stamp")),
       base::BindOnce([](base::WeakPtr<HubMove> self, base::OnceCallback<void(SwapDisk)> then, SwapDisk disk) {
         if (!self) return;
-        auto* local = g_browser_process->local_state();
-        const cloud::SlotRef ref = cloud::AccountSlot(local, self->Str("account"), "");
-        disk.slot = cloud::IsMine(ref.kind);
-        disk.owner_set = local->GetString(kHubOwnerPref) == self->Str("account");
-        disk.vpn_cleared = local->GetDict(kHubVpnPref).empty();
+        ReadSwapPrefs(g_browser_process->local_state(), self->Str("account"), &disk);
         std::move(then).Run(disk);
       }, weak_.GetWeakPtr(), std::move(then)));
 }
@@ -1587,33 +1600,18 @@ void HubMove::DoSwapStep(SwapStep step) {
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
     case SwapStep::kPlaceHub:
-      // The Profiles this computer made for Hub Profiles and had not linked, the pairs a rejoin kept, and the ones kept on it only, are in the client folder that was set aside: their lists go into the
-      // staged Hub folder first, so that they are in `Crescent Sync/` from the moment it exists (mac_sync_policy.h: the invariant; a pair whose folder the Hub's own links name is not held). The marker says
-      // the lists travelled, so that the Hub's start does not carry them again. A repeat of the step writes the same.
       runner_->PostTaskAndReplyWithResult(FROM_HERE,
-                                          base::BindOnce([](base::FilePath staged, base::FilePath hub, base::FilePath retired_client) {
-                                            if (base::PathExists(hub)) return false;
-                                            std::set<std::string> linked;
-                                            if (std::string known_text; base::ReadFileToString(staged.AppendASCII("profiles.json"), &known_text)) {
-                                              for (const auto& entry : ParseKnownProfiles(known_text).folders) linked.insert(entry.second);
-                                            }
-                                            return mac_sync::CarryToHub(retired_client, staged, linked) && mac_sync::MarkHeldCarried(staged) && base::Move(staged, hub);
-                                          }, root.AppendASCII(Str("staged")), root.AppendASCII(kHubFolder), root.AppendASCII(cloud::RetiredClientFolder(Str("stamp")))),
+                                          base::BindOnce(&PlaceStagedHub, root.AppendASCII(Str("staged")), root.AppendASCII(kHubFolder),
+                                                         root.AppendASCII(cloud::RetiredClientFolder(Str("stamp")))),
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
     case SwapStep::kWriteEnabled:
-      runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath mark) { return WriteWhole(mark, "1"); }, root.AppendASCII(kHubFolder).AppendASCII("enabled")),
+      runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteEnabledMark, root.AppendASCII(kHubFolder)),
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
     case SwapStep::kSetOwner:
-      local->SetString(kHubOwnerPref, Str("account"));
-      local->CommitPendingWrite();
-      AfterSwapStep(true);
-      return;
     case SwapStep::kClearVpn:
-      local->ClearPref(kHubVpnPref);  // it named the old Hub's address
-      local->CommitPendingWrite();
-      AfterSwapStep(true);
+      AfterSwapStep(SwapPrefStep(local, step, Str("account")));
       return;
     case SwapStep::kDone:
       AfterSwapStep(true);

@@ -135,6 +135,15 @@ const page = async expression => {
 };
 const step = () => page('window.crescentWelcome?.step');
 const click = id => page(`document.getElementById(${JSON.stringify(id)}).click()`);
+// The checklist stands between the Recovery Kit and Import: it is there, it has the three settings, and Continue goes on (twice when a needed row is off).
+async function passChecklist(kind) {
+  await until(async () => (await step()) === 16, 'the checklist');
+  assert.equal(await page('window.crescentWelcome.checklist.kind'), kind);
+  const rows = await page("[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row)");
+  assert.deepEqual(rows.filter(row => row !== 'localNetwork'), ['defaultBrowser', 'login', 'notifications']);
+  await click('check-continue');
+  if (await page("window.crescentWelcome.step === 16 && !document.getElementById('check-warning').hidden")) await click('check-continue');
+}
 async function shot(name) {
   if (outIndex === -1) return;
   const out = resolve(process.argv[outIndex + 1]);
@@ -306,6 +315,7 @@ try {
   await click('kit-continue');
   await until(() => page("document.getElementById('kit-continue').dataset.saved === 'true'"), 'the kit to be saved');
   await click('kit-continue');
+  await passChecklist('host');
   await until(async () => (await step()) === 2, 'Import');
   await until(() => hub.ready, 'the account service to hear that the Hub is ready');
   await shot('host-before-quit');
@@ -360,6 +370,7 @@ try {
     await click('kit-continue');
     await until(() => page("document.getElementById('kit-continue').dataset.saved === 'true'"), 'the kit to be saved');
     await click('kit-continue');
+    await passChecklist('host');
     await until(async () => (await step()) === 2, 'Import');
     await until(() => hub.ready, 'the account service to hear that the Hub is ready');
   };

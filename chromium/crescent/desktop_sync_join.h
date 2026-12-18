@@ -21,6 +21,11 @@
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "crescent/replica_slots.h"
+#include "url/gurl.h"
+
+namespace network {
+class SharedURLLoaderFactory;
+}
 
 namespace os_crypt_async {
 class Encryptor;
@@ -28,6 +33,7 @@ class Encryptor;
 
 namespace crescent {
 
+class HostedNetwork;
 class SyncReplicaService;
 
 // The isolated, manual QA enrollment surface. Browser Profile projection
@@ -46,6 +52,11 @@ class DesktopSyncJoin {
   };
   struct View {
     bool busy = false;
+    bool hosted = false;
+    // Hosted only: this Mac made the vault; its Recovery Kit is saved; what the service refused the outbox with ("" when nothing was refused).
+    bool hosted_founder = false;
+    bool hosted_recovery_saved = false;
+    std::string hosted_stopped;
     bool last_pull_succeeded = false;
     std::string phase;
     std::string error;
@@ -57,6 +68,7 @@ class DesktopSyncJoin {
     // services that carry both as candidates.
     std::string bonjour_hint;
     std::string hub_device;
+    std::string hub_public_key;  // public
     std::string local_profile;
     std::string remote_profile;
     std::string captured_pin;
@@ -104,9 +116,17 @@ class DesktopSyncJoin {
   // Opens THIS ACCOUNT's pairing (crescent/replica_slots.h): the one `account_id` saved earlier, or a new one under its own client folder. Each account has its own, so another
   // account's pairing stays closed on disk while this one runs; if another account's was open, it is closed first (switching accounts). A pairing saved before accounts had slots,
   // whose owner this answer shows to be `account_id`, moves into the account's slot here. False: nothing is opened (the account's saved Hub is another one, or the id names no slot).
-  bool UseAccountRelationship(const std::string& relationship, const std::string& account_id);
+  bool UseAccountRelationship(const std::string& relationship, const std::string& account_id,
+      scoped_refptr<HostedNetwork> hosted = {});
+  void HostedAction(std::string action, std::string arguments,
+                    base::OnceCallback<void(std::string)> done);
   // The account is signed out: its pairing is closed (stopped, the store released) and kept on disk, untouched, for when it signs in again. Another account's open pairing stays.
   void ReleaseAccount(const std::string& account_id);
+  // Whose pairing is open here, "" when none is.
+  const std::string& account_owner() const { return account_owner_; }
+  // Following a moved library (hosted_follow.h): this account's pairing is closed and nothing of it is given up (unlike a sign-out, its open tabs stay where they are sent);
+  // the next UseAccountRelationship opens it again.
+  void CloseForFollow(const std::string& account_id);
   // The second half of a sign-out (ReleaseAccount): the pairing of `key` closes once this computer's open tabs were taken off the Hub.
   void CloseForSignOut(const std::string& key);
   // The account service says the Hub `account_id` joined no longer exists (or a different one is registered). Stops this account's join, deletes everything it saved (the replica
@@ -145,6 +165,20 @@ class DesktopSyncJoin {
         std::move(reply));
     return true;
   }
+  // ---- For the move to and from Crescent Cloud (hosted_move.h) ----
+  // Runs `task` on the replica's own sequence, after whatever is running there, with the open service when it is the one of `folder` and with null otherwise; then `reply` on the UI
+  // sequence with its result.
+  template <typename R>
+  void RunBeside(const base::FilePath& folder, base::OnceCallback<R(SyncReplicaService*)> task, base::OnceCallback<void(R)> reply) {
+    SyncReplicaService* open = worker_ && !shut_down_ && !forgetting_ && !folder.empty() && ClientDirectory() == folder ? worker_.get() : nullptr;
+    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(std::move(task), base::Unretained(open)), std::move(reply));
+  }
+  // `before` is run on the replica's sequence before anything here opens, moves or deletes a replica folder, so that a replica someone else holds open on it is closed first.
+  void SetBeforeFolderUse(base::RepeatingCallback<void(const base::FilePath&)> before) { before_folder_use_ = std::move(before); }
+  // MacSync's pull of a hosted replica reached the service or did not: the same "answering / silent" a Hub's pulls give the view.
+  void RecordHostedPull(bool caught_up);
+  // The sync origin of the open hosted replica, empty for a Personal Hub's.
+  GURL hosted_origin() const;
   // The folder of this pairing's replica (replica.sqlite, and what MacSync keeps beside it: published.json, ids.json).
   base::FilePath ClientDirectory() const;
 #endif
@@ -175,13 +209,15 @@ class DesktopSyncJoin {
 
  private:
   friend class base::NoDestructor<DesktopSyncJoin>;
-  enum class Action { kOpen, kPair, kApproval, kCancelPairing, kSync, kRoute, kFind, kVpn, kVpnClear, kBind, kConfirm, kCapture };
+  enum class Action { kOpen, kPair, kApproval, kCancelPairing, kSync, kRoute, kFind, kVpn, kVpnClear, kHosted, kBind, kConfirm, kCapture };
   struct Request {
     Action action = Action::kOpen;
     std::string code{};
     std::string local_profile{};
     std::string remote_id{};
     std::string event_id{};
+    std::string hosted_action{};
+    std::string hosted_arguments{};
     int64_t cursor = -1;
     std::string host{};
     int port = 0;
@@ -200,6 +236,7 @@ class DesktopSyncJoin {
 #if BUILDFLAG(IS_MAC)
   // Stops whatever is open and forgets this run's state (nothing on disk changes). The next UseAccountRelationship opens a pairing again.
   void CloseActive();
+  void WarnBeforeFolderUse(const base::FilePath& folder);
   // The second half of RetireRevokedAccountReplica, once the old pairing's links have been read (`links_answer`: the replica's answer, "" when they could not be).
   void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy, std::string links_answer);
   // QA only (--crescent-join-hub-qa-pair=<file>): pairs with the code in the file, checks for the approval and finishes the first pull, so that a test can join a Hub with no one at Settings.
@@ -220,9 +257,12 @@ class DesktopSyncJoin {
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
   std::shared_ptr<std::atomic<bool>> cancelled_;
+  base::RepeatingCallback<void(const base::FilePath&)> before_folder_use_;
   base::CallbackListSubscription on_terminating_;
   std::string account_relationship_;
   std::string account_owner_;
+  scoped_refptr<HostedNetwork> hosted_;
+  base::OnceCallback<void(std::string)> hosted_done_;
   // The pairing that is open: its slot key (the account's) and the client folder it lives in (under the user data folder).
   std::string slot_key_;
   std::string folder_ = cloud::kLegacyClientFolder;

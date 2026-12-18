@@ -4,6 +4,7 @@
 // the panel's own list; pressing it (or Return, Space, or the command View All Snoozed) opens the card and keeps it until dismissed. The rules (when it shows, its words, when the card opens
 // and closes) are crescent/snoozed_tab_policy.h; this file is the views that follow them, and the list is archive_views.cc's AllSnoozedView in a bubble.
 #include <algorithm>
+#include "base/trace_event/trace_event.h"
 #include <map>
 #include <memory>
 #include <optional>
@@ -618,6 +619,7 @@ bool ShowSnoozedTabCard(BrowserWindowInterface* browser) {
 }
 
 void RefreshSnoozedTabs() {
+  TRACE_EVENT0("views", "Crescent.RefreshSnoozedTabs");
   // A copy: a refresh may close a card, and nothing here owns the entries.
   const std::vector<SnoozedTabEntry*> all(Entries().begin(), Entries().end());
   for (SnoozedTabEntry* entry : all) entry->Refresh();

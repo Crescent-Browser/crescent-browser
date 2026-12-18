@@ -166,6 +166,54 @@ void Rounds() {
   Check(BackoffMs(10) == kMaxBackoffMs && BackoffMs(100) == kMaxBackoffMs && BackoffMs(-1) == 0, "and never longer than five minutes");
 }
 
+// Crescent Cloud: a socket says when something changed, so the clock only reconciles; without one the service is asked less often than a Hub in the same room.
+void HostedRounds() {
+  Check(HostedPullEveryMs(true) == kHostedReconcileMs && HostedPullEveryMs(false) == kHostedFallbackMs, "the socket decides how often Crescent Cloud is asked");
+  RoundFacts f;
+  f.now_ms = 1000 * 1000;
+  f.pull_every_ms = HostedPullEveryMs(true);
+  f.last_pull_ms = f.now_ms - 60 * 1000;
+  Check(NextRound(f) == RoundReason::kNone, "with the socket open, a minute after a pull nothing is due");
+  f.pull_pending = true;
+  Check(NextRound(f) == RoundReason::kPull, "a change the socket announced (or an interrupted pull) is pulled at once");
+  f.not_before_ms = f.now_ms + 1000;
+  Check(NextRound(f) == RoundReason::kNone, "but a back-off still holds it");
+  f.not_before_ms = 0;
+  f.pull_pending = false;
+  f.pull_every_ms = HostedPullEveryMs(false);
+  Check(NextRound(f) == RoundReason::kPull, "without the socket, after half a minute");
+
+  WatchFacts watch;
+  watch.linked = watch.pulled_once = true;
+  watch.now_ms = 1000;
+  Check(MayWatch(watch), "a joined Mac long-polls its Hub");
+  watch.hosted = true;
+  Check(!MayWatch(watch), "Crescent Cloud has its own socket: no long poll");
+}
+
+// The sweep of unused saved pages: only for a library on Crescent Cloud, only while sync is up to date, and when the last look said to come back.
+void Sweeps() {
+  SweepFacts f;
+  f.hosted = f.up_to_date = true;
+  f.now_ms = 1800000000000;
+  f.due_ms = f.now_ms + kSweepAfterStartMs;
+  Check(!MaySweep(f), "not before some minutes after start");
+  f.now_ms = f.due_ms;
+  Check(MaySweep(f), "then it looks");
+  SweepFacts busy = f, personal = f, behind = f;
+  busy.busy = true;
+  personal.hosted = false;
+  behind.up_to_date = false;
+  Check(!MaySweep(busy) && !MaySweep(personal) && !MaySweep(behind), "not while one is under way, for a Personal Hub, or while sync is not up to date");
+  f.due_ms = f.now_ms + kSweepLatestMs;
+  Check(!MaySweep(f), "the latest a look can ask for is waited out");
+  f.due_ms += 1;
+  Check(MaySweep(f), "a due time further off than that means the clock was set back: it looks");
+  Check(SweepNextMs(true, 0) == kSweepSoonestMs && SweepNextMs(true, 3 * 60 * 60 * 1000) == 3 * 60 * 60 * 1000 && SweepNextMs(true, 100 * kSweepLatestMs) == kSweepLatestMs,
+        "the answer says when, within bounds");
+  Check(SweepNextMs(false, 0) == kSweepFailedAgainMs, "a look that failed outright is tried again in an hour");
+}
+
 void Sending() {
   // (pull reached the Hub, record readable, ids readable, actions left, the gate allows)
   Check(MaySend(true, true, true, false, true), "right after a pull that reached the Hub, with everything readable");
@@ -2116,6 +2164,7 @@ void FirstPullRejoinById() {
 // END first-pull-smoke
 
 int main() {
+  Sweeps();
   HeldProfiles();
   RelinkKeepsUntilLive();
   LinkCutShortRules();
@@ -2156,6 +2205,7 @@ int main() {
   RemovedRejoinAndKeep();
   AddedProfileRun();
   MassRemovals();
+  HostedRounds();
   Phase_B_Rules();
   WelcomeWindow();
   Eligible();

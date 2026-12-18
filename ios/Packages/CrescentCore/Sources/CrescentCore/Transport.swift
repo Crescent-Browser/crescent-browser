@@ -76,8 +76,8 @@ public extension HubHTTP {
     func cancelInFlight() {}
 }
 
-/// Where a Hub can be reached: an IP address and a port (a local address, a tailnet address, later Crescent Cloud). Never trusted: the Hub is
-/// recognised by its pinned key, not by where it answers.
+/// Where a computer's Hub can be reached: an IP address and a port (a local address or a tailnet address). Never trusted: the Hub is
+/// recognised by its pinned key, not by where it answers. A vault on Crescent Cloud is a `HostedHub`.
 public struct HubEndpoint: Hashable, Sendable, Codable {
     public var host: String
     public var port: Int
@@ -142,8 +142,16 @@ public enum HubLimits {
     public static let file = 12 << 20
     static let filePrefix = "/v2/blob/"
 
+    /// The call of SPEC 10 in a path that was sent: the same path, or the part after `/v2/vaults/<vault>` (Crescent Cloud).
+    static func call(in path: String) -> String {
+        let prefix = "/v2/vaults/"
+        guard path.hasPrefix(prefix), let slash = path.dropFirst(prefix.count).firstIndex(of: "/") else { return path }
+        return String(path[slash...])
+    }
+
     public static func responseLimit(forPath path: String) -> Int {
-        let bare = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let call = call(in: path)
+        let bare = call.split(separator: "?", maxSplits: 1).first.map(String.init) ?? call
         if bare.hasPrefix(filePrefix) { return file }
         return ["/v2/bootstrap", "/v2/snapshot", "/v2/pair/status"].contains(bare) ? large : general
     }
@@ -169,6 +177,7 @@ public final class URLSessionHubHTTP: HubHTTP, @unchecked Sendable {
             configuration.urlCache = nil
             configuration.httpShouldSetCookies = false
             configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
             configuration.timeoutIntervalForRequest = timeout
             configuration.timeoutIntervalForResource = resource
             configuration.waitsForConnectivity = false
@@ -194,7 +203,7 @@ public final class URLSessionHubHTTP: HubHTTP, @unchecked Sendable {
         if !request.body.isEmpty { urlRequest.httpBody = request.body }
         if let idle = request.idleTimeout { urlRequest.timeoutInterval = idle }
         let limit = HubLimits.responseLimit(forPath: request.path)
-        let transfer = request.path.hasPrefix(HubLimits.filePrefix) ? bulk : session
+        let transfer = HubLimits.call(in: request.path).hasPrefix(HubLimits.filePrefix) ? bulk : session
         let box = TaskBox()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<HTTPResponse, Never>) in
@@ -310,6 +319,9 @@ public struct PairingCodeInfo: Sendable, Equatable {
     public var hubDevice: String
     public var hasBonjourRoute: Bool
     public var hasIPRoute: Bool
+    public var hubKey: Data
+    /// The code's `ip` routes that are addresses a Hub is reached on.
+    public var addresses: [HubEndpoint]
 
     public init?(code: String) {
         guard let range = code.range(of: "d=") else { return nil }
@@ -322,6 +334,12 @@ public struct PairingCodeInfo: Sendable, Equatable {
         let routes = json["routes"]?.array ?? []
         hasBonjourRoute = routes.contains { $0["k"]?.string == "bonjour" }
         hasIPRoute = routes.contains { $0["k"]?.string == "ip" }
+        hubKey = key
+        addresses = routes.compactMap { route in
+            guard route["k"]?.string == "ip", let host = route["host"]?.string, let port = route["port"]?.int else { return nil }
+            let endpoint = HubEndpoint(host: host, port: Int(clamping: port))
+            return endpoint.baseURL != nil && endpoint.isLocalAddress ? endpoint : nil
+        }
     }
 }
 

@@ -36,9 +36,9 @@ com.crescentbrowser.<platform>[.<variant-or-extension>]
 | iOS App Group | `group.com.crescentbrowser.ios` | `ios/CrescentMobile/Model/AppGroup.swift`, both `.entitlements` files; developer portal |
 | iOS background refresh task | `com.crescentbrowser.ios.sync` | `ios/CrescentMobile/Sync/BackgroundSync.swift`, `Info.plist` (`BGTaskSchedulerPermittedIdentifiers`) |
 | iOS other namespaces | `…ios.window` (scene activity), `…ios.device-key` (keychain service), `…ios.block.<list>` (content rule lists), `…ios.tests.<uuid>` (test keychain services) | `WindowState.swift`, `DeviceKey.swift`, `ContentBlocker.swift`, tests |
-| macOS release | `com.crescentbrowser.macos` | `tools/release/build_release.py` (`PRODUCTION_ID`), `tools/release/verify.py`, `chromium/crescent/keychain_namespace.cc` (`kPrefix`) |
-| macOS development build | `com.crescentbrowser.macos.dev` (helpers `…dev.helper`, `…dev.framework`) | `MAC_BUNDLE_ID` in `chromium/patches/0002-…patch`, `native/bootstrap/mac/*.plist.in` |
-| macOS QA build | `com.crescentbrowser.macos.qa[.<run>]` | `tools/package-macos-dev.py`, `tools/install-qa-app.py` |
+| macOS release | `com.crescentbrowser.macos` (name "Crescent Browser", `Crescent Browser.app`, data in `~/Library/Application Support/Crescent`) | `tools/release/build_release.py` (`PRODUCTION_ID`), `tools/release/verify.py`, `chromium/crescent/keychain_namespace.cc` (`kPrefix`) |
+| macOS development build | `com.crescentbrowser.macos.dev` (helpers `…dev.helper`, `…dev.framework`); packaged copy named "Crescent Dev" (`Crescent Dev.app`), data in `Application Support/Crescent Dev` | `MAC_BUNDLE_ID` in `chromium/patches/0002-…patch`, `native/bootstrap/mac/*.plist.in` |
+| macOS QA build | `com.crescentbrowser.macos.qa[.<run>]`; named "Crescent QA[ <suffix>]" (installed as `~/Applications/Crescent QA/Crescent QA.app`), data in `Application Support/Crescent QA[ <suffix>]` | `tools/package-macos-dev.py`, `tools/install-qa-app.py` |
 | Android | `com.crescentbrowser.android` (`applicationId`) | Not created yet. Debug or internal variants are an `applicationIdSuffix` such as `.dev`, never another root. |
 | Crescent Cloud sign-in (web client) | `com.crescentbrowser.accounts` (Apple Services ID) | Planned, not registered. See "Sign in with Apple for Crescent Cloud". |
 | Linux, Windows | Not decided | See "Not decided yet". |
@@ -94,8 +94,11 @@ Connect help, "Add platforms" and "App information"; `developer.android.com/buil
 macOS specifics that depend on the bundle ID (all in `chromium/crescent/` and `tools/`): the Keychain item name table
 (`NamesForBundle`: an ID that matches no row stops a fresh install at startup), the release gate that rejects any DMG not
 exactly `com.crescentbrowser.macos`, helper and shortcut-copier signing identifiers derived from it, and per-ID
-permissions. The user data directory is **not** tied to the ID (`CrProductDirName=Crescent`; a test build made by release CI uses
-`CrProductDirName=Crescent CI Test`, so it does not share that data).
+permissions. The user data directory is **not** tied to the ID, but only the release uses `Crescent` (set by `tools/release/ci_build.py`
+for a release build). A raw development build and a packaged dev copy use `CrProductDirName=Crescent Dev` (patch 0002), a QA
+copy `Crescent QA[ <suffix>]`, and a test build made by release CI `Crescent CI Test`, so no test copy shares the release's data
+or its keychain item. The visible names follow the same rule: no development or QA copy is called "Crescent Browser" or named
+`Crescent Browser.app` (`tools/package-macos-dev.py` refuses that output name).
 
 ## The domain behind the IDs
 

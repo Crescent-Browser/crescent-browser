@@ -26,6 +26,7 @@
 #include "base/supports_user_data.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/cloud_session_store.h"
 #include "url/gurl.h"
@@ -79,6 +80,44 @@ class CloudAccount : public base::SupportsUserData::Data {
   // This Mac hosts the account's Hub and the account service says its setup is finished (the Recovery Kit was confirmed).
   bool IsFinishedHost() const;
   bool IsOnboardingClient() const;
+#if BUILDFLAG(IS_MAC)
+  // ---- Crescent Cloud (hosted sync) ----
+  // A computer asking to join this account's vault: the service's request id and the code both computers show (cloud_account_policy.h: HostedDeviceCode).
+  struct HostedApproval {
+    std::string id;
+    std::string code;
+  };
+  bool UsesHostedSync() const { return hosted_sync_; }
+  // This browser can use hosted sync with the accounts service it talks to.
+  bool HostedAvailable() const;
+  // This Profile chose Crescent Cloud for the signed-in account (kept across restarts).
+  bool HostedChosen() const;
+  bool MayChooseHostedSync() const;
+  // Welcome's cloudEntitlement: {state, plan, devices, storageBytes} (cloud_account_policy.h: HostedEntitlementAnswer), or {error}.
+  using EntitlementReply = base::OnceCallback<void(base::DictValue)>;
+  void HostedEntitlement(EntitlementReply done);
+  // The accounts page for this plan, to open in the default browser; empty when nothing may be sold here: an account that has a Personal Hub
+  // is never sent to pay from Welcome (the Hub computer's Settings > Account moves it: hosted_move.h), and neither is one whose answer is not known yet.
+  GURL HostedCheckoutPage(std::string_view plan, std::string_view interval) const;
+  // Asked before that page is opened: can this sign-in make the vault it would pay for? "" when it can, else "computerSession", "offline" or "failed"
+  // (cloud_account_policy.h: ComputerSessionAnswer). Changes nothing on the service.
+  void CheckComputerSession(base::OnceCallback<void(std::string)> done);
+  // The account service's last answer named a Personal Hub for this account.
+  bool AccountHasPersonalHub() const;
+  // This Mac made the account's vault (or is making it).
+  bool IsHostedFounder() const;
+  bool HostedKitSaved() const;
+  // The Recovery Kit to save, only while it is not saved yet.
+  const std::string& HostedKit() const { return hosted_kit_; }
+  // The service's or the sync core's code for why Crescent Cloud is not working, "" when nothing is wrong (HostedProblemText).
+  std::string HostedProblem() const;
+  // The code this Mac shows while it waits to be approved.
+  const std::string& HostedRequestCode() const { return hosted_request_code_; }
+  std::vector<HostedApproval> HostedApprovals() const;
+  void ApproveHostedDevice(std::string id);
+  bool MayAddHostedProfile(Profile* profile) const;
+  void AddHostedProfile(Profile* profile, SetupReply done);
+#endif
   // 2026-12-06: a Mac signed in to an account that has a Hub cannot stop syncing or go on without it ("Stop syncing this Mac" and the connecting step's "Use without multi-device sync" are gone):
   // its only way out is SignOut(), which keeps everything on the Mac, local only, and signing in again goes back onto the Hub with the pairing and links it kept.
   // A Mac that hosts the account's Hub cannot sign out (mac_sync_policy.h: MaySignOut); SignOutBlockedText() says why, "" when it may.
@@ -154,6 +193,25 @@ class CloudAccount : public base::SupportsUserData::Data {
   void CheckSetupNow() { ContinueSetup(); }
   // A move of the Hub is under way on this computer (Local State crescent.hub_move is not empty): no answer of the account service is judged by the rules that host, join or forget a Hub.
   static bool HubMoveUnderWay();
+  // ---- The move of the Hub to and from Crescent Cloud (hosted_move.h) ----
+  // One request of the move to the accounts service (the hosted-hub routes and the hub-setup lookup), on a slot of its own. `done` runs with the HTTP status (0: no answer) and the
+  // body; with 0 and "" when this Profile is not signed in.
+  void HostedMoveCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
+  // ---- A Crescent Cloud plan that ends (plan_end.h) ----
+  // One request about this computer and the plan (/api/computers/this and /api/plan-end) to the accounts service, on a slot of its own. `done` runs with the HTTP status (0: no answer, one
+  // is already on its way, or this Profile is not signed in) and the body.
+  void PlanEndCall(const std::string& method, const std::string& path, const std::string& body, base::OnceCallback<void(int status, std::string body)> done);
+  // The library is on this computer now: this Profile no longer asks for Crescent Cloud, and no longer counts as one of its computers.
+  void ForgetHostedChoice();
+  // The library moved and this account's pairing went after it (hosted_follow.h): what this session held about the old place is let go.
+  void FollowedLibrary();
+  // A move is kept on this computer and its own part is not finished (Local State crescent.hosted_move): the other ways this computer changes what it is stand aside.
+  static bool HostedMoveUnderWay();
+  // This computer is setting its Hub aside, or has, for Crescent Cloud: nothing starts it.
+  static bool HostedMoveSetsHubAside();
+  // The local identifier of an account's pairing with Crescent Cloud, and the accounts service this browser talks to.
+  static std::string HostedRelationshipOf(const std::string& account);
+  static GURL ServiceOrigin();
   // The installation's hash as the account service sees it (SHA-256 of Local State crescent.hub_installation, hex), "" before one was made.
   static std::string InstallationHash();
   // From the first window of this Profile: looks for phones of the same
@@ -195,6 +253,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   void FinishSocialAuth(std::string result);
   void SetSignedIn(StoredSession session);
   void OnSessionRemoved(bool removed);
+  void RevokeSession(bool removed);  // the sign-out request itself
+  void FarewellDone();               // this computer's leaving the account's list was answered, or waited for long enough
   void OnSignedOut(bool removed, int status, std::string body);
   void Store();
   void Forget();
@@ -230,11 +290,40 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The rest of OnSetupResponse, once this Mac's disk has been looked at (a Hub of its own, on the file runner).
   void OnSetupAnswerChecked(std::string session, std::string action, SetupReply done, int status, std::string body, bool old_hub_on_disk);
   void ContinueSetup();
+#if BUILDFLAG(IS_MAC)
+  // One hosted step at a time; `done` of the step gets the setup state.
+  void RunHosted(base::OnceCallback<void(SetupReply)> step, SetupReply done);
+  void LookupHosted(SetupReply done);
+  void OnHostedIdentity(SetupReply done, std::string body);
+  void OnHostedVault(base::DictValue identity, SetupReply done, int status, std::string body);
+  void ClaimHostedVault(SetupReply done);
+  void OnHostedBound(base::DictValue identity, bool first_binding, SetupReply done, std::string body);
+  void SetupHostedFounder(std::string action, SetupReply done);
+  void StartHostedEnrollment(base::DictValue identity, SetupReply done);
+  void PollHostedEnrollment(SetupReply done);
+  void WatchHostedEnrollments(SetupReply done);
+  void AbandonHosted(std::string next, SetupReply done);
+  void HostedMoved(SetupReply done);
+  void FailHosted(std::string problem, SetupReply done);
+  void PullHosted();
+  void OnEntitlementSession(std::string token, EntitlementReply done, int status, std::string body);
+  void OnEntitlementBilling(std::string token, std::string access, std::string plan, EntitlementReply done,
+                            int status, std::string body);
+  void SendHostedAccount(const char* method, std::string path,
+                         std::optional<std::string> body, ResponseCallback done);
+  bool OpenHostedReplica();
+  bool HostedSlot() const;
+#endif
   base::OneShotTimer setup_timer_;
   void DriveReplica(const std::string& relationship, bool registry_online, SetupReply done);
   void RequestDesktopLink(std::string session, SetupReply done);
   std::unique_ptr<network::SimpleURLLoader> setup_loader_;
   std::unique_ptr<network::SimpleURLLoader> move_loader_;  // HubMoveCall
+  std::unique_ptr<network::SimpleURLLoader> hosted_move_loader_;  // HostedMoveCall
+  std::unique_ptr<network::SimpleURLLoader> plan_end_loader_;     // PlanEndCall
+  std::unique_ptr<network::SimpleURLLoader> farewell_loader_;     // DELETE /api/computers/this at sign-out
+  base::OnceClosure after_farewell_;
+  base::OneShotTimer farewell_timer_;
   std::string setup_request_;
   std::string host_relationship_;
   std::string releasable_relationship_;
@@ -314,6 +403,19 @@ class CloudAccount : public base::SupportsUserData::Data {
   base::CallbackListSubscription join_subscription_;
   // A sign-out that CheckRemovedByHub started (the Hub Mac removed this Mac): once it has worked, the notice is recorded (kRemovedByHubPref, kSignedOutByHubPref); if it fails, nothing is.
   bool signing_out_removed_ = false;
+#if BUILDFLAG(IS_MAC)
+  bool hosted_sync_ = false;
+  bool hosted_flow_ = false;
+  std::string hosted_kit_;
+  std::string hosted_problem_;
+  std::string hosted_enrollment_;
+  std::string hosted_request_code_;
+  base::DictValue hosted_requests_;
+  std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
+  std::unique_ptr<network::SimpleURLLoader> entitlement_loader_;
+  std::unique_ptr<network::SimpleURLLoader> probe_loader_;
+  bool personal_hub_ = false;
+#endif
   base::WeakPtrFactory<CloudAccount> social_weak_{this};
   base::WeakPtrFactory<CloudAccount> weak_{this};
 };

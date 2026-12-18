@@ -1,4 +1,5 @@
 import CrescentCore
+import CryptoKit
 import Foundation
 import Observation
 import Security
@@ -137,10 +138,31 @@ enum UITestHooks {
     }
 
     /// `-uitest-sync-scenario <name>`: a signed-in phone on its account's Hub (`hub`), the same one signed out (`hub-signed-out`), one its computer removed while signed in
-    /// (`removed`: it is signed out, as the app does), or one paired without an account (`legacy`). No network is touched: the account is a stand-in.
+    /// (`removed`: it is signed out, as the app does), or one paired without an account (`legacy`). `cloud-<state>` is a phone whose account keeps its library
+    /// on Crescent Cloud, in that state (`cloud-end-<phase>`: with its plan ending). `hub-end-<phase>`, `hub-seeking` and `hub-moved` are a phone whose library
+    /// is, or was, on a computer. No network is touched: the account is a stand-in.
     static var syncScenario: String? {
         guard let index = arguments.firstIndex(of: "-uitest-sync-scenario"), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
+    }
+
+    /// The `user.planEnd` of a scenario with a plan that ends, as the accounts service sends it.
+    static func planEndJSON(_ scenario: String) -> String? {
+        let studio = #"{"id":"1","name":"Studio Mac"}"#
+        // (15 January 2027)
+        let ends = "1800000000000"
+        switch scenario {
+        case "cloud-end-planned": return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio)}"#
+        case "cloud-end-no-target": return #"{"phase":"planned","endsAt":\#(ends),"target":null}"#
+        case "cloud-end-moving": return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio),"moving":true}"#
+        case "cloud-end-short":
+            return #"{"phase":"planned","endsAt":\#(ends),"target":\#(studio),"problem":{"reason":"insufficient_space","computer":"Studio Mac"}}"#
+        case "cloud-end-ended": return #"{"phase":"ended","endsAt":\#(ends),"target":\#(studio)}"#
+        case "cloud-end-deleted": return #"{"phase":"deleted"}"#
+        case "hub-end-moved", "hub-seeking": return #"{"phase":"moved","movedTo":\#(studio)}"#
+        case "hub-end-returning": return #"{"phase":"returning","movedTo":\#(studio)}"#
+        default: return nil
+        }
     }
 
     /// UI and unit tests start in the browser, not in onboarding; `-uitest-onboarding` is the test that wants it.
@@ -179,10 +201,11 @@ enum UITestHooks {
         for location in DownloadCenter.standardLocations + SnapshotStore.standardLocations { try? fm.removeItem(at: location) }     // no downloads from an earlier run
         try? fm.removeItem(at: PrivateTabsFile.standard.url)          // no private tabs from an earlier run
         // A phone that never paired: no sync database, no device key, no seal key.
-        let configuration = SyncEngine.Configuration.standard
-        for suffix in ["", "-wal", "-shm", ".lock"] { try? fm.removeItem(atPath: configuration.directory.appendingPathComponent("core.sqlite").path + suffix) }
-        DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).delete()
-        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: configuration.sealService, kSecAttrAccount: "store-seal-key"] as CFDictionary)
+        for configuration in FreshInstall.syncConfigurations {
+            for suffix in ["", "-wal", "-shm", ".lock"] { try? fm.removeItem(atPath: configuration.directory.appendingPathComponent("core.sqlite").path + suffix) }
+            DeviceKeyStore(service: configuration.keyService, allowSecureEnclave: configuration.allowSecureEnclave).delete()
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: configuration.sealService, kSecAttrAccount: "store-seal-key"] as CFDictionary)
+        }
         AccountStore.deleteAll()          // signed out
         if let domain = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: domain) }
         UserDefaults(suiteName: AppGroup.identifier)?.removePersistentDomain(forName: AppGroup.identifier)
@@ -327,8 +350,7 @@ enum UITestHooks {
     /// The account of a sync scenario: a stand-in service that knows one session (`ana@example.com`), so nothing here reaches the network.
     @MainActor static func scenarioAccount(origin: URL) -> AccountModel? {
         guard let scenario = syncScenario else { return nil }
-        _ = scenario
-        return AccountModel(origin: origin, transport: ScenarioAccountTransport(), store: AccountStore(origin: origin))
+        return AccountModel(origin: origin, transport: ScenarioAccountTransport(scenario: scenario), store: AccountStore(origin: origin))
     }
 
     /// Puts the engine where the scenario says (the phone has no real Hub here).
@@ -336,14 +358,48 @@ enum UITestHooks {
         guard let scenario = syncScenario else { return }
         // (after the fresh-install clean-up, which would have taken the session out of the Keychain)
         let store = AccountStore(origin: environment.account.origin)
-        if ["hub", "removed"].contains(scenario) { store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com"))) } else { store.delete() }
+        let planEnd = planEndJSON(scenario).flatMap { PlanEnd(try? JSONSerialization.jsonObject(with: Data($0.utf8))) }
+        if scenario.hasPrefix("cloud-") {
+            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com", plan: .cloud, id: "uitest-ana",
+                                                                          planEnd: planEnd)))
+        } else if ["hub", "removed", "hub-end-moved", "hub-end-returning", "hub-seeking", "hub-moved"].contains(scenario) {
+            store.save(.init(token: "uitest-session", account: AccountInfo(name: "Ana Silva", email: "ana@example.com", planEnd: planEnd)))
+        } else { store.delete() }
         environment.account.load()
+        let ana = HostedOwner(account: "uitest-ana", realm: .production)
+        func onCloud(_ owner: HostedOwner = ana, state: SyncEngine.State = .paired, moved: SyncEngine.MovedBy? = nil, problem: SyncEngine.CloudProblem? = nil) {
+            environment.sync.forceForUITest(cloud: owner, state: state, moved: moved, problem: problem)
+        }
         switch scenario {
         case "hub": environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
         case "hub-signed-out": environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
         case "removed": environment.sync.forceForUITest(state: .revoked, hubAccount: nil)
         case "legacy": environment.sync.forceForUITest(state: .paired, hubAccount: nil)
-        default: break
+        // what only the sync service could bring about is set on the screen
+        case "cloud-joining": environment.cloudJoin.forceForUITest(.joining)
+        case "cloud-unverified": environment.cloudJoin.forceForUITest(.unverified)
+        case "cloud-device-limit": environment.cloudJoin.forceForUITest(.deviceLimit)
+        case "cloud-synced": onCloud()
+        case "cloud-offline": onCloud(problem: .offline)
+        case "cloud-plan-ended": onCloud(problem: .planEnded)
+        case "cloud-storage-full": onCloud(problem: .storageFull)
+        case "cloud-moving": onCloud(problem: .moving)
+        case "cloud-moved": onCloud(moved: .service)
+        case "cloud-removed": onCloud(state: .revoked)
+        case "cloud-other-account": onCloud(HostedOwner(account: "uitest-bo", realm: .production))
+        case "cloud-held":
+            environment.sync.forceForUITest(state: .paired, hubAccount: nil)
+            environment.sync.forceForUITest(hold: .init(account: "ana@example.com", onCloud: true))
+        case "cloud-end-planned", "cloud-end-no-target", "cloud-end-moving", "cloud-end-short", "cloud-end-deleted": onCloud()
+        case "cloud-end-ended": onCloud(problem: .planEnded)
+        case "hub-end-moved", "hub-end-returning": environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+        case "hub-seeking":
+            environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+            environment.sync.forceForUITest(seeking: true)
+        case "hub-moved":
+            environment.sync.forceForUITest(state: .paired, hubAccount: "ana@example.com")
+            environment.sync.forceForUITest(cloud: nil, state: .paired, moved: .service)
+        default: break          // (cloud-waiting, -expired, -closed, -busy, -unreachable: the stand-in service says so)
         }
     }
 
@@ -509,12 +565,38 @@ struct FileSource: ExtensionPackageSource {
 }
 
 #if DEBUG
-/// The accounts service as `-uitest-sync-scenario` needs it: one session is valid, signing out works, nothing else is known.
+/// The accounts service as `-uitest-sync-scenario` needs it: one session is valid and signing out works; for `cloud-<state>` it also says where the library
+/// is and answers a request to join. Nothing else is known.
 struct ScenarioAccountTransport: AccountTransport {
-    func send(_ request: AccountRequest) async -> AccountResponse {
+    var scenario = ""
+    private static let hubKey = P256.Signing.PrivateKey().publicKey.x963Representation.base64EncodedString()
+    private static let requestID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
+    private func onCrescentCloud(_ request: AccountRequest) -> AccountResponse? {
+        func answer(_ status: Int, _ body: String) -> AccountResponse { AccountResponse(status: status, body: Data(body.utf8)) }
         switch request.path {
         case "get-session":
-            let body = #"{"session":{"token":"uitest-session"},"user":{"name":"Ana Silva","email":"ana@example.com"}}"#
+            let planEnd = UITestHooks.planEndJSON(scenario).map { #","planEnd":\#($0)"# } ?? ""
+            return answer(200, #"{"session":{"token":"uitest-session"},"user":{"id":"uitest-ana","name":"Ana Silva","email":"ana@example.com","plan":"cloud"\#(planEnd)}}"#)
+        case AccountRules.hostedPath:
+            return scenario == "cloud-unreachable" ? AccountResponse.none
+                : answer(200, #"{"vault":"AAAAAAAAAAAAAAAAAAAAAA","hubPublicKey":"\#(Self.hubKey)"}"#)
+        case AccountRules.enrollmentPath:
+            if scenario == "cloud-closed" { return answer(403, #"{"error":"enrollment_closed"}"#) }
+            if scenario == "cloud-busy" { return answer(429, #"{"error":"too_many_requests"}"#) }
+            return answer(200, #"{"id":"\#(Self.requestID)"}"#)
+        case AccountRules.enrollmentPath + "/" + Self.requestID:
+            return scenario == "cloud-expired" ? answer(404, #"{"error":"not_found"}"#) : answer(200, #"{"state":"pending","expiresAt":9999999999999}"#)
+        default: return nil
+        }
+    }
+
+    func send(_ request: AccountRequest) async -> AccountResponse {
+        if scenario.hasPrefix("cloud-"), let answer = onCrescentCloud(request) { return answer }
+        switch request.path {
+        case "get-session":
+            let planEnd = UITestHooks.planEndJSON(scenario).map { #","planEnd":\#($0)"# } ?? ""
+            let body = #"{"session":{"token":"uitest-session"},"user":{"name":"Ana Silva","email":"ana@example.com"\#(planEnd)}}"#
             return AccountResponse(status: 200, body: Data(body.utf8))
         case "sign-out": return AccountResponse(status: 200, body: Data(#"{"success":true}"#.utf8))
         default: return AccountResponse(status: 404, body: Data("{}".utf8))

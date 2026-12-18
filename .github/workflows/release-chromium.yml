@@ -27,6 +27,10 @@ on:
         description: The release version, MAJOR.MINOR.PATCH (release builds)
         type: string
         default: ''
+      build:
+        description: The update manifest's build number (release builds; macOS writes it into the app as CrescentUpdateBuild)
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -50,6 +54,7 @@ jobs:
           previous: ''
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-2:
     name: Stage 2
     needs: stage-1
@@ -73,6 +78,7 @@ jobs:
           xcode: ${{ needs.stage-1.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-3:
     name: Stage 3
     needs: stage-2
@@ -96,6 +102,7 @@ jobs:
           xcode: ${{ needs.stage-2.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-4:
     name: Stage 4
     needs: stage-3
@@ -119,6 +126,7 @@ jobs:
           xcode: ${{ needs.stage-3.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-5:
     name: Stage 5
     needs: stage-4
@@ -142,6 +150,7 @@ jobs:
           xcode: ${{ needs.stage-4.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-6:
     name: Stage 6
     needs: stage-5
@@ -165,6 +174,7 @@ jobs:
           xcode: ${{ needs.stage-5.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-7:
     name: Stage 7
     needs: stage-6
@@ -188,6 +198,7 @@ jobs:
           xcode: ${{ needs.stage-6.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
   stage-8:
     name: Stage 8
     needs: stage-7
@@ -211,4 +222,5 @@ jobs:
           xcode: ${{ needs.stage-7.outputs.xcode }}
           release: ${{ inputs.release }}
           version: ${{ inputs.version }}
+          build: ${{ inputs.build }}
           last: 'true'

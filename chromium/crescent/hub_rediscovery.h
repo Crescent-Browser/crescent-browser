@@ -30,6 +30,9 @@ struct OwnNetwork {
   std::vector<std::string> addresses;  // private IPv4 addresses on Wi-Fi or Ethernet
   std::set<uint32_t> interfaces;       // those interfaces' indices
 };
+// This Mac's own private IPv4 addresses on Wi-Fi or Ethernet, and those interfaces' indices (what Bonjour is held to). GetNetworkList may block: a worker reads it. A failed read says so (ok false): that is
+// not an empty network. A tunnel, VPN or virtual interface is never one of them, whatever type the system gives it, and neither is an interface of unknown type that is not a physical port.
+OwnNetwork ReadOwnNetwork();
 
 class HubRediscovery {
  public:
