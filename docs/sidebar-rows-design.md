@@ -505,3 +505,51 @@ Owner report: a tab row dragged from the pinned section or Today could not be dr
 - A tab drag keeps its place in `SidebarDropTarget::plan` (`TabsDropPlan`), which `TabDragHandler::EndDrag` hands to `crescent::ApplyTabsDrop` once the controller is done: the rows are pinned or unpinned as the place is and put there together in the order they had (`PlacementOrder`). Space icons, a row's middle and a full split view keep the old pending drop (`ApplyCrescentDrop`).
 
 **Not by the line (Chromium's own live drag, as before).** A Favorite's tile and anything over the Favorites area, tabs in a tab group, tabs dragged in from another window or Space, a tear-off.
+
+## 16. Joining a split view at a place: left, between, right (design, 2026-12-18)
+
+Owner request: a tab dropped on the middle half of another row still makes a split view, and dropped on a split view's row it adds one more page. Where the pointer is across the row picks where the new page goes: left of every page, between two pages, or right of every page. The preview shows the row as the drop will leave it, the new page at that place, before release. It must stay as smooth as the line drags of §15.
+
+### What there is now
+- Vertical bands (`RowBandAt`, `sidebar_row_drop.h`): a joinable row's middle half joins; its top and bottom quarters place the drop (line). Unchanged.
+- `JoinRow` (`row_join.cc`) always adds the page as the row's last page: it moves the page beside `pages.back()`, rebuilds the split with `AddToNewSplit`, and keeps the old page widths with `InsertPane(widths, n)`.
+- The preview (`SidebarDropIndicator::Style::kJoin`, `folder_views.cc`) draws the row's name on the left and the dragged page's name on a right half. `kFull` says "Split is full" for a split of `kMaxSplitPanes` (4).
+- Joins are reached from three drags: the tab drag drawn by the line (`UpdateTabsDrop` → `ResolveRowDragTarget` → `JoinDragTarget`; applied by patch 0006's pending drop `crescent_pending_join_` → `ApplyCrescentDrop` → `JoinRow`), the row drag of a folder's pin (`RowDragTarget::Kind::kJoin` → `JoinRow`), and Chromium's own live drag for tabs the line does not draw (`UpdateSidebarDrop` → `AppendRowDropZones`/`NameRowDropZone`). The Library's Spaces page has no join (`RowDropKind::kJoin` does nothing there).
+
+### Rule (pure, `sidebar_row_drop.h`)
+- A row of n pages (a single page is n = 1) has n + 1 places: 0 = before its first page, k = between page k − 1 and page k, n = after its last page.
+- `JoinSlotAt(panes, x, rtl, previous)`: `panes` are the pages' rects across the row in page order (the tab strip's order, which is the split view's order). In a left-to-right window the place is the number of pages whose centre is left of `x`; a single page's left half is place 0 and its right half place 1. In a right-to-left window the row is mirrored: the count runs from the right. `x` outside the row clamps to 0 or n.
+- Hysteresis: with `previous` (the place shown for the same row on the last move), a pointer within `kJoinSlotHysteresis` (6 px) of the centre that separates the two places keeps `previous`, so the preview doesn't flicker on a boundary. A new row starts without one.
+- A split of 4 has no place: it stays `kFull`, as now.
+- `JoinMoveIndex(from, page_indices, slot)`: the index `MoveWebContentsAt` takes to put the dragged page (now at `from`) just before page `slot`, or just after the last page for `slot == n`, counting the removal of `from` (from < to: to − 1). Pure, unit-tested.
+
+### Where the panes come from (no layout, O(pages))
+Only for the one row the resolver already found under the pointer, and only while the pointer is in its middle band: the pane views' bounds in screen, already laid out.
+- A single page's row (`TabView`, `FolderPinButton`): one pane, the row.
+- A split view's row in the tab strip (`SplitTabView`): its `TabView` children, ordered by their tabs' model index.
+- A split view's row in a folder: the row's `FolderPinButton` children, ordered the same way.
+At most 4 `GetBoundsInScreen` calls per move on top of §15's work. No view is added, moved or relaid out.
+
+### Carrying the place to the drop
+- `RowDragTarget` and `SidebarDropTarget` gain `join_slot` (−1: none, the end, as before).
+- Patch 0006: the pending drop keeps `crescent_pending_join_slot_` beside `crescent_pending_join_`; `ApplyCrescentDrop` passes it on.
+- `JoinRow(dragged, target, slot)`: as today, except the page is moved with `JoinMoveIndex` to its place, inserted into `pages` at `slot`, and the widths take `InsertPane(widths, slot)`. `slot` is clamped to the row's page count at drop time (the row is re-read, as every step of `JoinRow` already does). The dropped page comes to the front, as now. Its section and folder are the row's, as now.
+- `UpdateSidebarDrop` (Chromium's live drag) computes the place with the same helper for its join zone, so all three drags agree.
+
+### Preview (`SidebarDropIndicator`)
+- `kJoin` draws the row as the drop leaves it: n + 1 equal segments with thin dividers, like the sidebar's split row. Each existing page: its favicon, and its name where the segment has room (favicon only under ~56 px). The dropped page's segment, at the place: the accent-tinted fill and outline that mean "join", its favicon and name. Too narrow a row keeps today's picture-and-"Split".
+- Data: `JoinPreview { pages: [name, favicon], dropped: {name, favicon}, slot, row id }`. The indicator compares it and repaints only when the row or the place changes; it is already layer-backed and ignored by layout, so a repaint never touches the sidebar's own layout or paint.
+- Names and favicons are read only when the row under the pointer changes (`NameRowDropZone` does so for names today), kept in a small cache keyed by the row's page handles and the dragged page, cleared at `EndSidebarDrop`. Moving across a row only changes `slot`.
+- `kFull` is unchanged.
+
+### Performance budget
+Per pointer move, over §15: ≤ 4 rect reads and an integer compare. Strings and favicons: once per row entered. Paint: one layer repaint per place change. Add `TRACE_EVENT0("views", "Crescent.JoinSlot")` around the place computation so a trace of a drag shows it; it should stay in the noise next to `ResolveRowDragTarget`.
+
+### Tests
+- `sidebar_policy_smoke`: `JoinSlotAt` (1 page: left/right halves; 2 pages: 3 places; 3 pages: 4 places; clamping outside the row; RTL mirrored; hysteresis keeps and releases), `JoinMoveIndex` (from before and after the row, every place, a row of 1 to 3).
+- Source guards (`tests/`): `JoinRow` takes the place; the pending drop carries it; the indicator draws the place.
+- Live (parent, mini, bench profile): a Today tab onto a single row's left and right halves; onto a 2-page split at left, between, right; onto a 3-page split at each of 4 places; a folder's pin onto a split in a folder; onto a split of 4 ("Split is full"); each time the preview just before release matches the row after the drop.
+
+### Not in this change
+- The Library's Spaces page still has no join (it never had); a later change can add it with the same rule.
+- Dragging a page out of a split view, or reordering pages inside one, is not a join (`CanDragJoinRows` refuses split pages) and stays as it is.
