@@ -6519,7 +6519,7 @@ void PinnedDividerPolicy() {
     CHECK(!WakeAllShown(false, false, 2, 240));  // not hovered, no focus: hidden
     CHECK(!WakeAllShown(true, true, 0, 240));    // nothing asleep (the section is gone then, too)
     CHECK(!WakeAllShown(true, true, 2, kWakeAllMinWidth - 1));  // a narrow sidebar
-    CHECK_EQ(std::u16string(kSnoozedDropRefusal), std::u16string(u"Can't snooze by dragging"));
+    CHECK(kSnoozedDropRefusal == std::u16string_view(u"Can't snooze by dragging"));
   }
   std::cout << "PINNED_DIVIDER_POLICY_PASS\n";
 }
