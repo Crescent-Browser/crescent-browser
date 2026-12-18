@@ -1,9 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// "Move to": the rules behind the panel that moves a tab to a Space, a
-// folder or a nested folder (crescent/move_to_panel.cc). A Space's folders
-// are a tree; the panel shows them with the path to the tab's own folder
-// open, filters them by name as you type, and offers the last few folders
-// used. Pure, so it is tested without views (sidebar_policy_smoke).
+// "Move to": the rules behind the tab menu's Move To submenu and the folder
+// finder that moves a tab to a Space, a folder or a nested folder
+// (crescent/move_to_panel.cc). A Space's folders are a tree; the finder shows
+// them with the path to the tab's own folder open, filters them by name as you
+// type, and offers the last few folders used; the submenu nests them all.
+// Pure, so it is tested without views (sidebar_policy_smoke).
 #pragma once
 
 #include <algorithm>
@@ -43,6 +44,32 @@ struct MoveMatch {
   bool current = false;
   bool operator==(const MoveMatch&) const = default;
 };
+
+// What the tabs being moved are now: the Space of the first and, when they are
+// all pinned in one place, that place (`folder` "" is the top level; "" too when
+// they are not all pinned in one place, see `uniform` and `all_pinned`).
+struct MoveFacts {
+  std::string space, folder;
+  bool uniform = true, any_pinned = false, all_pinned = false;
+};
+
+// "Pin at top level" of a Space: pickable unless the tabs are already pinned at
+// the top level of it (a reminder is still a reason to pick it).
+inline bool MovePinTopEnabled(const MoveFacts& facts, std::string_view space, bool remind) {
+  const bool here = facts.space == space;
+  return remind || !(here && facts.all_pinned && facts.uniform && facts.folder.empty());
+}
+
+// "Keep in Today": only for Today tabs, in another Space, with no reminder
+// (a reminder pins).
+inline bool MoveKeepTodayShown(const MoveFacts& facts, std::string_view space, bool remind) {
+  return !facts.any_pinned && facts.space != space && !remind;
+}
+
+// The folder the tabs are in as seen from `space`: only their own Space has one.
+inline std::string MoveCurrentFolder(const MoveFacts& facts, std::string_view space) {
+  return facts.space == space && facts.uniform && facts.all_pinned ? facts.folder : std::string();
+}
 
 // The last folders used (ids), newest first, in the Profile's preferences.
 inline constexpr char kMoveRecentPref[] = "crescent.move_recent";

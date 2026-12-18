@@ -5628,7 +5628,7 @@ index 001dffea4e..c1b7c61025 100644
 +constexpr int kBulkKeepLoadedCommand = 2112;
 +constexpr int kBulkUnloadCommand = 2113;
 +constexpr int kBulkArchiveCommand = 2116;  // 2114 and 2115 are the split commands below
-+// One "Move to" panel for Spaces and folders (crescent/move_to_panel.cc).
++// "Move To": a submenu of the Spaces and the places in them (crescent/move_to_panel.cc).
 +constexpr int kMoveToCommand = 2117;
 +// Snooze: the submenu, Wake Now (or Dismiss), and the submenu's times (crescent/snooze_policy.h).
 +constexpr int kSnoozeMenuCommand = 2118;
@@ -5912,7 +5912,7 @@ index 001dffea4e..c1b7c61025 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +835,102 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -535,6 +835,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -5957,8 +5957,13 @@ index 001dffea4e..c1b7c61025 100644
 +    }
 +  }
 +  if (crescent::CanMoveTabsTo(selection)) {
-+    // Spaces, folders and the folders inside them, in one panel.
-+    AddItem(kMoveToCommand, several ? crescent::BulkLabel(u"Move ", selection.size(), u" Tabs to…") : u"Move to…");
++    // Spaces, folders and the folders inside them, as a real submenu: the menu opens it on hover next to
++    // this item, sizes it to its rows and gives it the arrow keys. The finder panel is "Find Folder…" in it.
++    crescent_move_to_submenu_ = crescent::MakeMoveToMenu(selection);
++    if (crescent_move_to_submenu_)
++      AddSubMenu(kMoveToCommand,
++                 several ? crescent::BulkLabel(u"Move ", selection.size(), u" Tabs To") : std::u16string(u"Move To"),
++                 crescent_move_to_submenu_.get());
 +  } else if (crescent_bulk_) {
 +    std::vector<crescent::BulkTabFacts> facts;
 +    for (auto* tab : selection) facts.push_back(crescent::BulkFactsForTab(tab));
@@ -6015,7 +6020,7 @@ index 001dffea4e..c1b7c61025 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +950,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -554,7 +955,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -6026,7 +6031,7 @@ index 001dffea4e..c1b7c61025 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1081,30 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -683,11 +1086,30 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -6061,7 +6066,7 @@ index 001dffea4e..c1b7c61025 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1134,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -717,7 +1139,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -6094,7 +6099,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1171,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1176,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -6155,7 +6160,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1251,142 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1256,127 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -6251,21 +6256,6 @@ index 001dffea4e..c1b7c61025 100644
 +    }
 +    return;
 +  }
-+  if (command == kMoveToCommand) {
-+    std::vector<base::WeakPtr<tabs::TabInterface>> weak;
-+    for (auto* tab : CrescentSelection()) weak.push_back(tab->GetWeakPtr());
-+    // After the menu has closed: the panel opens where it was.
-+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
-+        [](std::vector<base::WeakPtr<tabs::TabInterface>> weak) {
-+          std::vector<tabs::TabInterface*> tabs;
-+          for (const auto& tab : weak) {
-+            if (!tab) return;
-+            tabs.push_back(tab.get());
-+          }
-+          crescent::ShowMoveToPanel(tabs);
-+        }, std::move(weak)));
-+    return;
-+  }
 +  if (command == kMoveToFolderCommand) {
 +    if (tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab)
 +      ShowCrescentSpaceMove({tab_interface_.get()}, true);
@@ -6302,16 +6292,18 @@ diff --git a/chrome/browser/ui/tabs/tab_menu_model.h b/chrome/browser/ui/tabs/ta
 index 4f56e951ba..04b003c2a8 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.h
 +++ b/chrome/browser/ui/tabs/tab_menu_model.h
-@@ -108,6 +108,8 @@ class TabMenuModel : public ui::SimpleMenuModel {
+@@ -108,6 +108,10 @@ class TabMenuModel : public ui::SimpleMenuModel {
    std::unique_ptr<ui::SimpleMenuModel> glic_tab_sub_menu_model_;
    std::unique_ptr<ui::SimpleMenuModel> contextual_tasks_tab_sub_menu_model_;
    std::unique_ptr<ui::SimpleMenuModel> send_tab_to_self_submenu_;
 +  // Snooze (crescent/snooze_policy.h): the times of the "Snooze" submenu.
 +  std::unique_ptr<ui::SimpleMenuModel> crescent_snooze_submenu_;
++  // "Move To" (crescent/move_to_panel.cc): the Spaces and the places in them.
++  std::unique_ptr<ui::SimpleMenuModel> crescent_move_to_submenu_;
  
    // `tab_strip_` needs to outlive this class.
    raw_ptr<TabStripModel> tab_strip_;
-@@ -120,6 +122,12 @@ class TabMenuModel : public ui::SimpleMenuModel {
+@@ -120,6 +124,12 @@ class TabMenuModel : public ui::SimpleMenuModel {
    // recommended RegisterWillDetach approach failed to prevent dangling pointers
    // during teardown.
    base::WeakPtr<tabs::TabInterface> tab_interface_;

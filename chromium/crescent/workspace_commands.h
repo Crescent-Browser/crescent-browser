@@ -21,6 +21,7 @@ namespace base { class Uuid; }
 namespace sessions::tab_restore { struct Tab; }
 namespace tab_groups { class SavedTabGroup; class TabGroupId; }
 namespace gfx { class Point; }
+namespace ui { class SimpleMenuModel; }
 namespace ui::mojom { enum class MenuSourceType; }
 class BrowserView;
 class Profile;
@@ -411,7 +412,13 @@ bool IsTabDue(tabs::TabInterface* tab);
 int64_t NowMs();
 // The sidebar's Snoozed section, which the pinned container lays out after the pins.
 views::View* SnoozedPinsBlock(views::View* panel);
-// The panel itself: the Spaces on the left, a Space's folders on the right.
+// The tab menu's "Move To" submenu: the Spaces, each opening the places in it (the top level, Today, the
+// last folders used, its folders) and "Remind Me"; "New Space…" and "Find Folder…" below. A real submenu,
+// so the menu opens it on hover and the keys work as for any submenu. Null when there is nowhere to move to.
+// The caller adds it with AddSubMenu and keeps it as long as the menu.
+std::unique_ptr<ui::SimpleMenuModel> MakeMoveToMenu(const std::vector<tabs::TabInterface*>& tabs);
+// "Find Folder…": a panel with the Spaces on the left and a Space's folders on the right, a box that
+// filters them as you type, and the "Remind me" times.
 void ShowMoveToPanel(const std::vector<tabs::TabInterface*>& tabs);
 // Splits of up to four pages (crescent/split_layout.h): `tab` joins the split
 // in front as its last page, when it has room and the tab matches it (same

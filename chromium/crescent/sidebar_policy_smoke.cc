@@ -5279,6 +5279,34 @@ void MoveToPolicy() {
   CHECK((crescent::MoveRecentFor(kept, live) == std::vector<std::string>{"invoices", "reading", "clients"}));
   CHECK((crescent::MoveRecentFor(kept, live, "invoices") == std::vector<std::string>{"reading", "clients", "tools"}));
   CHECK(crescent::MoveRecentFor({}, live).empty());
+  // The Move To submenu's Space entries. A pin in Work's Clients folder:
+  crescent::MoveFacts pin;
+  pin.space = "work";
+  pin.folder = "clients";
+  pin.any_pinned = pin.all_pinned = true;
+  CHECK(crescent::MovePinTopEnabled(pin, "work", false));       // in a folder: the top level of its Space is a move
+  CHECK(crescent::MovePinTopEnabled(pin, "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(pin, "home", false));     // a pin never goes back to Today
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "work"), std::string("clients"));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "home"), std::string());
+  // A pin already at the top level of Work: nothing to move, unless it is to be reminded.
+  crescent::MoveFacts top = pin;
+  top.folder.clear();
+  CHECK(!crescent::MovePinTopEnabled(top, "work", false));
+  CHECK(crescent::MovePinTopEnabled(top, "work", true));
+  CHECK(crescent::MovePinTopEnabled(top, "home", false));
+  // A Today tab: "Keep in Today" in another Space only, and not with a reminder (a reminder pins).
+  crescent::MoveFacts today;
+  today.space = "work";
+  CHECK(!crescent::MoveKeepTodayShown(today, "work", false));
+  CHECK(crescent::MoveKeepTodayShown(today, "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "home", true));
+  CHECK(crescent::MovePinTopEnabled(today, "work", false));
+  // Tabs pinned in different places have no current folder.
+  crescent::MoveFacts mixed = pin;
+  mixed.uniform = false;
+  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "work"), std::string());
+  CHECK(crescent::MovePinTopEnabled(mixed, "work", false));
   std::cout << "MOVE_TO_PASS\n";
 }
 

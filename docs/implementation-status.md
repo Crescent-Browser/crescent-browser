@@ -3063,7 +3063,9 @@ Move to, and Snooze (2026-11-23):
     the nearest tab of the Space (or a new tab).
 - Built as:
   - the rules in `crescent/move_to_policy.h` and `crescent/snooze_policy.h`, pure headers;
-  - the panel in `crescent/move_to_panel.cc`, the move in `MoveTabsTo` and the snooze actions in
+  - the tab menu's "Move To" submenu (2026-12-18: a real menu submenu, `MakeMoveToMenu`, that opens on hover; its
+    "Find Folder…" item opens the panel, which has the folder filter a native menu cannot hold) and the panel in
+    `crescent/move_to_panel.cc`, the move in `MoveTabsTo` and the snooze actions in
     `crescent/folder_views.cc` (with the Snoozed section and the Due labels), the entries in
     patch 0004 (`tab_menu_model.cc`, command ids 2117–2124) and the stash fields in
     `crescent_stash.cc` (`snooze_until`, `pin_added`, `pin_opened`).
