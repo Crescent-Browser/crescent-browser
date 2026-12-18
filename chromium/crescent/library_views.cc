@@ -27,6 +27,7 @@
 #include "crescent/tab_appearance.h"
 #include "crescent/library_profile_observer.h"
 #include "crescent/workspace_prefs.h"
+#include "crescent/snooze_icon.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/space_row.h"
 #include "crescent/spaces_page_policy.h"
@@ -3861,12 +3862,14 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page) {
  auto* rail=panel->AddChildView(std::make_unique<views::View>());
  rail->SetPreferredSize(gfx::Size(112,600));
  rail->SetBackground(views::CreateSolidBackground(SkColorSetA(SK_ColorGRAY,12)));
- auto* navigation=rail->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets::VH(8,6),22));
+ // Six page buttons and the back button share the rail: the gap between them is what lets them all fit in the panel's least height.
+ auto* navigation=rail->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets::VH(8,6),10));
  auto* top=rail->AddChildView(std::make_unique<views::View>());top->SetPreferredSize(gfx::Size(1,50));navigation->SetFlexForView(top,1);
  struct Section {LibraryPage page;const char16_t* label;raw_ptr<const gfx::VectorIcon> icon;};
  const Section sections[]={{LibraryPage::kMedia,u"Media",&vector_icons::kPhotoIcon},{LibraryPage::kDownloads,u"Downloads",&vector_icons::kDownloadIcon},
  {LibraryPage::kSpaces,u"Spaces",&kTabIcon},
- {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon}};
+ {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon},
+ {LibraryPage::kSnoozed,u"Snoozed",&kAlarmIcon}};
  for(const auto& section:sections) {
   rail->AddChildView(std::make_unique<LibraryNavButton>(base::BindRepeating([](Window w,LibraryPage page){
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,LibraryPage page){if(w) ShowLibraryPage(w.get(),page);},w,page));
