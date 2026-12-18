@@ -85,7 +85,7 @@ index a3c565167c..ee0f7d4983 100644
  }
  
 diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
-index cc9f37a562..a18f5bf354 100644
+index cc9f37a..8e56164 100644
 --- a/chrome/browser/download/download_target_determiner.cc
 +++ b/chrome/browser/download/download_target_determiner.cc
 @@ -66,6 +66,8 @@
@@ -115,17 +115,22 @@ index cc9f37a562..a18f5bf354 100644
    // A danger level of ALLOW_ON_USER_GESTURE is used to label potentially
    // dangerous file types that have a high frequency of legitimate use. We would
    // like to avoid prompting for the legitimate cases as much as possible. To
-@@ -1484,10 +1497,23 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
+@@ -1484,13 +1497,32 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
  
  bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
  #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 -  if (!base::FeatureList::IsEnabled(
-+  // Crescent: a build without a Safe Browsing key can check no file, so a
-+  // warning by file type alone would hold every disk image and installer from
-+  // a site first visited today, whatever is in it. Those files are saved as
-+  // any other; macOS checks them when they are opened (they are quarantined).
-+  // With a key, Chromium's own switch decides.
-+  if (crescent::SafeBrowsingAvailable() &&
++  // Crescent: only Google's download checks can clear a warning by file type,
++  // and they need Google's own services. Without them (no Safe Browsing, or
++  // Crescent's proxy, which checks addresses only) such a warning would hold
++  // every disk image and installer from a site first visited today, whatever
++  // is in it. Those files are saved as any other; macOS checks them when they
++  // are opened (they are quarantined). A download from an address on a
++  // malware list is still blocked by the proxy's lists. With Google's
++  // services, Chromium's own switch decides.
++  const bool google_download_checks =
++      crescent::GoogleSafeBrowsingServicesAvailable();
++  if (google_download_checks &&
 +      !base::FeatureList::IsEnabled(
            safe_browsing::kSafeBrowsingNoProtectionSuppressWarnings)) {
      return false;
@@ -138,8 +143,14 @@ index cc9f37a562..a18f5bf354 100644
 +    return false;
 +  }
    const PrefService& prefs = *GetProfile()->GetPrefs();
-   if (safe_browsing::GetSafeBrowsingState(prefs) !=
-       safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING) {
+-  if (safe_browsing::GetSafeBrowsingState(prefs) !=
+-      safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING) {
++  if (google_download_checks &&
++      safe_browsing::GetSafeBrowsingState(prefs) !=
++          safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING) {
+     return false;
+   }
+   if (safe_browsing::IsSafeBrowsingPolicyManaged(prefs) ||
 diff --git a/chrome/browser/download/download_ui_safe_browsing_util.cc b/chrome/browser/download/download_ui_safe_browsing_util.cc
 index 58852a0d70..d56b26d615 100644
 --- a/chrome/browser/download/download_ui_safe_browsing_util.cc
@@ -1091,10 +1102,10 @@ index aa1cc90074..d4c6629b84 100644
      <div class="shortcut-card">
        <div class="card-title cr-title-text">
 diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
-index 19048e96e0..a7069ccb46 100644
+index 19048e9..2a6218f 100644
 --- a/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
 +++ b/chrome/browser/resources/settings/privacy_page/security/security_page.html.ts
-@@ -15,7 +15,15 @@ export function getHtml(this: SettingsSecurityPageElement) {
+@@ -15,11 +15,20 @@ export function getHtml(this: SettingsSecurityPageElement) {
      route-path="${this.routePath}">
    <div id="safeBrowsingSection">
      <h2 class="cr-title-text">$i18n{safeBrowsingSectionLabel}</h2>
@@ -1110,28 +1121,84 @@ index 19048e96e0..a7069ccb46 100644
          pref-key="generated.safe_browsing"
          selectable-elements="cr-radio-button, settings-collapse-radio-button"
          @change="${this.onSafeBrowsingRadioChange_}">
+       <settings-collapse-radio-button id="safeBrowsingEnhanced"
++          ?hidden="${this.crescentSafeBrowsingProxy_}"
+           name="${SafeBrowsingSetting.ENHANCED}"
+           pref-key="generated.safe_browsing" label="$i18n{safeBrowsingEnhanced}"
+           sub-label="$i18n{safeBrowsingEnhancedDescUpdated}"
 diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
-index 37c912b671..42f8f27ccf 100644
+index 37c912b..1bea15b 100644
 --- a/chrome/browser/resources/settings/privacy_page/security/security_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
-@@ -130,6 +130,7 @@ export class SettingsSecurityPageElement extends
+@@ -130,6 +130,8 @@ export class SettingsSecurityPageElement extends
        enableSecurityKeysSubpage_: {type: Boolean},
        enableHashPrefixRealTimeLookups_: {type: Boolean},
        hideExtendedReportingRadioButton_: {type: Boolean},
 +      crescentSafeBrowsingAvailable_: {type: Boolean},
++      crescentSafeBrowsingProxy_: {type: Boolean},
        showDisableSafebrowsingDialog_: {type: Boolean},
  
        /**
-@@ -170,6 +171,9 @@ export class SettingsSecurityPageElement extends
+@@ -170,6 +172,12 @@ export class SettingsSecurityPageElement extends
    protected accessor enableSecurityKeysSubpage_: boolean =
        loadTimeData.getBoolean('enableSecurityKeysSubpage');
    protected accessor showDisableSafebrowsingDialog_: boolean = false;
 +  // Crescent: false when this build has no Safe Browsing list source.
 +  protected accessor crescentSafeBrowsingAvailable_: boolean =
 +      loadTimeData.getBoolean('crescentSafeBrowsingAvailable');
++  // Crescent: true when the lists come from Crescent's proxy.
++  protected accessor crescentSafeBrowsingProxy_: boolean =
++      loadTimeData.getBoolean('crescentSafeBrowsingProxy');
    private accessor enableHashPrefixRealTimeLookups_: boolean =
        loadTimeData.getBoolean('enableHashPrefixRealTimeLookups');
    protected accessor httpsFirstModeUncheckedValues_: HttpsFirstModeSetting[] =
+@@ -186,8 +194,9 @@ export class SettingsSecurityPageElement extends
+   private accessor isRouteSecurity_: boolean = true;
+   private eventTracker_: EventTracker = new EventTracker();
+   protected accessor hideExtendedReportingRadioButton_: boolean =
+-      loadTimeData.getBoolean('extendedReportingRemovePrefDependency') &&
+-      loadTimeData.getBoolean('hashPrefixRealTimeLookupsSamplePing');
++      loadTimeData.getBoolean('crescentSafeBrowsingProxy') ||
++      (loadTimeData.getBoolean('extendedReportingRemovePrefDependency') &&
++       loadTimeData.getBoolean('hashPrefixRealTimeLookupsSamplePing'));
+   private accessor safeBrowsingPref_:
+       chrome.settingsPrivate.PrefObject<SafeBrowsingSetting>|undefined;
+   private accessor httpsFirstModePref_:
+@@ -390,6 +399,9 @@ export class SettingsSecurityPageElement extends
+   }
+ 
+   protected getSafeBrowsingStandardSubLabel_(): string {
++    if (this.crescentSafeBrowsingProxy_) {
++      return this.i18n('crescentSafeBrowsingStandardDescProxy');
++    }
+     return this.i18n(
+         this.enableHashPrefixRealTimeLookups_ ?
+             'safeBrowsingStandardDescProxy' :
+diff --git a/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc b/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
+index a6146bf..1420359 100644
+--- a/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
++++ b/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
+@@ -23,6 +23,7 @@
+ #include "components/security_interstitials/content/content_metrics_helper.h"
+ #include "components/security_interstitials/content/security_interstitial_controller_client.h"
+ #include "content/public/browser/web_contents.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/hats/trust_safety_sentiment_service.h"
+@@ -82,7 +83,11 @@ ChromeSafeBrowsingBlockingPageFactory::CreateSafeBrowsingPage(
+           IsEnhancedProtectionEnabled(*prefs), is_proceed_anyway_disabled,
+           false,  // should_open_links_in_new_tab
+           true,   // always_show_back_to_safety
+-          true,   // is_enhanced_protection_message_enabled
++          // Crescent: Enhanced protection needs Google's own services; with
++          // Crescent's proxy Settings doesn't offer it, so neither does the
++          // warning page.
++          crescent::GoogleSafeBrowsingServicesAvailable(),
++          // ^ is_enhanced_protection_message_enabled
+           IsSafeBrowsingPolicyManaged(*prefs), kHelpCenterLink);
+ 
+   auto* trigger_manager =
 diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
 index 92f67ab422..acb9fd1ae9 100644
 --- a/chrome/browser/search/search.cc
@@ -1353,10 +1420,10 @@ index 298cf85d96..75ee9aab29 100644
  }
  
 diff --git a/chrome/browser/ui/webui/settings/security_settings_provider.cc b/chrome/browser/ui/webui/settings/security_settings_provider.cc
-index 8e35b19caa..d82038d895 100644
+index 8e35b19..d73b36c 100644
 --- a/chrome/browser/ui/webui/settings/security_settings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/security_settings_provider.cc
-@@ -10,10 +10,16 @@
+@@ -10,10 +10,20 @@
  #include "components/safe_browsing/core/common/features.h"
  #include "components/safe_browsing/core/common/hashprefix_realtime/hash_realtime_utils.h"
  #include "content/public/browser/web_ui_data_source.h"
@@ -1369,20 +1436,26 @@ index 8e35b19caa..d82038d895 100644
 +  // and the page says why.
 +  html_source->AddBoolean("crescentSafeBrowsingAvailable",
 +                          crescent::SafeBrowsingAvailable());
++  // With Crescent's proxy: Standard protection only, with its own description
++  // and no reporting choice (Enhanced protection and reports need Google).
++  html_source->AddBoolean("crescentSafeBrowsingProxy",
++                          crescent::SafeBrowsingProxyConfigured());
 +
    html_source->AddBoolean("enableHttpsFirstModeNewSettings",
                            IsBalancedModeAvailable());
  
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index e404ed261d..f4eb0f9dad 100644
+index e404ed2..57e71fa 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -2803,6 +2803,8 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
+@@ -2803,6 +2803,10 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
         IDS_SETTINGS_SAFEBROWSING_STANDARD_HELP_IMPROVE},
        {"safeBrowsingNone", IDS_SETTINGS_SAFEBROWSING_NONE},
        {"safeBrowsingNoneDesc", IDS_SETTINGS_SAFEBROWSING_NONE_DESC},
 +      {"crescentSafeBrowsingUnavailable",
 +       IDS_SETTINGS_CRESCENT_SAFEBROWSING_UNAVAILABLE},
++      {"crescentSafeBrowsingStandardDescProxy",
++       IDS_SETTINGS_CRESCENT_SAFEBROWSING_STANDARD_DESC_PROXY},
        {"safeBrowsingDisableDialog",
         IDS_SETTINGS_SAFEBROWSING_DISABLE_DIALOG_TITLE},
        {"safeBrowsingDisableDialogDesc",
@@ -1859,6 +1932,63 @@ index 640c05ccb3..753de2290f 100644
    // Returns details about whether a page can be frozen.
    freezing::CanFreezeDetails GetCanFreezeDetails(const PageNode* page_node);
  
+diff --git a/components/safe_browsing/core/browser/client_side_detection/client_side_detection_service_base.cc b/components/safe_browsing/core/browser/client_side_detection/client_side_detection_service_base.cc
+index f78bb40..37ccdbb 100644
+--- a/components/safe_browsing/core/browser/client_side_detection/client_side_detection_service_base.cc
++++ b/components/safe_browsing/core/browser/client_side_detection/client_side_detection_service_base.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "components/safe_browsing/core/browser/client_side_detection/client_side_detection_service_base.h"
+ 
++#include "crescent/safe_browsing_availability.h"
++
+ #include <algorithm>
+ #include <cmath>
+ #include <memory>
+@@ -196,7 +198,9 @@ void ClientSideDetectionServiceBase::OnPrefsUpdated() {
+     return;
+   }
+ 
+-  bool enabled = IsSafeBrowsingEnabled(*prefs_);
++  // Crescent: the classifier's requests go to Google itself.
++  bool enabled = crescent::GoogleSafeBrowsingServicesAvailable() &&
++                 IsSafeBrowsingEnabled(*prefs_);
+   bool extended_reporting = IsEnhancedProtectionEnabled(*prefs_) ||
+                             IsExtendedReportingEnabled(*prefs_);
+   if (enabled == IsEnabled() && extended_reporting_ == extended_reporting) {
+diff --git a/components/safe_browsing/core/browser/db/sb_protocol_manager_util.cc b/components/safe_browsing/core/browser/db/sb_protocol_manager_util.cc
+index cda7a09..400c33a 100644
+--- a/components/safe_browsing/core/browser/db/sb_protocol_manager_util.cc
++++ b/components/safe_browsing/core/browser/db/sb_protocol_manager_util.cc
+@@ -32,6 +32,7 @@
+ #include "net/http/http_request_headers.h"
+ #include "url/url_canon_stdstring.h"
+ #include "url/url_util.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ using base::Time;
+ namespace safe_browsing {
+@@ -588,11 +589,17 @@ void SBProtocolManagerUtil::GetRequestUrlAndHeaders(
+     const SBProtocolConfig& config,
+     GURL* gurl,
+     net::HttpRequestHeaders* headers) {
++  // Crescent: with its proxy, list updates and hash lookups go there, and no
++  // Google key goes with them (the proxy holds its own Web Risk key).
++  const std::string& crescent_proxy = crescent::SafeBrowsingProxyPrefix();
++  const bool use_proxy =
++      !g_sbv4_url_prefix_for_testing && !crescent_proxy.empty();
+   const char* url_prefix = g_sbv4_url_prefix_for_testing
+                                ? g_sbv4_url_prefix_for_testing
+-                               : kSbV4UrlPrefix;
+-  *gurl = GURL(
+-      ComposeUrl(url_prefix, method_name, request_base64, config.key_param));
++                           : use_proxy ? crescent_proxy.c_str()
++                                       : kSbV4UrlPrefix;
++  *gurl = GURL(ComposeUrl(url_prefix, method_name, request_base64,
++                          use_proxy ? std::string() : config.key_param));
+   UpdateHeaders(headers);
+ }
+ 
 diff --git a/components/safe_browsing/core/common/BUILD.gn b/components/safe_browsing/core/common/BUILD.gn
 index feaf04262e..8e6e6fecc8 100644
 --- a/components/safe_browsing/core/common/BUILD.gn
@@ -1872,7 +2002,7 @@ index feaf04262e..8e6e6fecc8 100644
    ]
  
 diff --git a/components/safe_browsing/core/common/safe_browsing_prefs.cc b/components/safe_browsing/core/common/safe_browsing_prefs.cc
-index 71ef1f8222..26205b7adb 100644
+index 71ef1f8..88cac41 100644
 --- a/components/safe_browsing/core/common/safe_browsing_prefs.cc
 +++ b/components/safe_browsing/core/common/safe_browsing_prefs.cc
 @@ -4,6 +4,8 @@
@@ -1893,17 +2023,48 @@ index 71ef1f8222..26205b7adb 100644
      return SafeBrowsingState::STANDARD_PROTECTION;
    } else {
      return SafeBrowsingState::NO_SAFE_BROWSING;
-@@ -251,7 +253,9 @@ void SetSafeBrowsingState(PrefService* prefs,
+@@ -251,13 +253,18 @@ void SetSafeBrowsingState(PrefService* prefs,
  }
  
  bool IsSafeBrowsingEnabled(const PrefService& prefs) {
 -  return prefs.GetBoolean(prefs::kSafeBrowsingEnabled);
-+  // Crescent: off whenever this build cannot protect (no API key).
++  // Crescent: off whenever this build cannot protect (no proxy, no key).
 +  return crescent::SafeBrowsingAvailable() &&
 +         prefs.GetBoolean(prefs::kSafeBrowsingEnabled);
  }
  
  bool IsEnhancedProtectionEnabled(const PrefService& prefs) {
+   // SafeBrowsingEnabled is checked too due to devices being out
+   // of sync or not on a version that includes SafeBrowsingEnhanced pref.
+-  return prefs.GetBoolean(prefs::kSafeBrowsingEnhanced) &&
++  // Crescent: Enhanced protection's lookups go to Google itself; with
++  // Crescent's proxy (or no key) the effective state is Standard at most.
++  return crescent::GoogleSafeBrowsingServicesAvailable() &&
++         prefs.GetBoolean(prefs::kSafeBrowsingEnhanced) &&
+          IsSafeBrowsingEnabled(prefs);
+ }
+ 
+@@ -272,13 +279,19 @@ ExtendedReportingLevel GetExtendedReportingLevel(const PrefService& prefs) {
+ }
+ 
+ bool IsExtendedReportingOptInAllowed(const PrefService& prefs) {
+-  if (IsExtendedReportingDeprecated()) {
++  // Crescent: reports go to Google itself.
++  if (IsExtendedReportingDeprecated() ||
++      !crescent::GoogleSafeBrowsingServicesAvailable()) {
+     return false;
+   }
+   return prefs.GetBoolean(prefs::kSafeBrowsingExtendedReportingOptInAllowed);
+ }
+ 
+ bool IsExtendedReportingEnabled(const PrefService& prefs) {
++  // Crescent: reports go to Google itself.
++  if (!crescent::GoogleSafeBrowsingServicesAvailable()) {
++    return false;
++  }
+   if (IsExtendedReportingDeprecated()) {
+     return IsEnhancedProtectionEnabled(prefs);
+   }
 diff --git a/components/safety_check/safety_check.cc b/components/safety_check/safety_check.cc
 index 2db533d45a..df6452af95 100644
 --- a/components/safety_check/safety_check.cc
