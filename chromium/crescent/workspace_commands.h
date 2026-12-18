@@ -6,6 +6,7 @@
 #include "crescent/bulk_tabs.h"
 #include "crescent/last_tab_policy.h"
 #include "crescent/sidebar_drop_resolver.h"
+#include "crescent/sidebar_hover_cards.h"
 #include <cstdint>
 #include <map>
 #include "base/memory/weak_ptr.h"
@@ -384,6 +385,10 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favorite,
                      const std::vector<tabs::TabInterface*>& dragged);
 void EndSidebarDrop();
+// A drag has begun in the sidebar of the window `in_window` is in (a tab drag, the line drag, Chromium's live drag, a folder pin's or a folder's
+// ghost): the tab hover card that shows, or waits to open, is put away, and none opens until the returned scope is gone and the pointer has moved
+// again (crescent/sidebar_hover_cards.h). Hold it as long as the drag goes on.
+std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window);
 // The footer's icons for `browser`'s other Spaces of its own Profile.
 std::vector<SidebarDropZone> SpaceDropZones(views::View* root, BrowserWindowInterface* browser);
 bool CanMoveTabToSpace(tabs::TabInterface* tab);

@@ -70,6 +70,7 @@
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
 #include "crescent/spaces_snoozed_policy.h"
+#include "crescent/sidebar_hover_cards.h"
 #include "crescent/spaces_today_policy.h"
 #include "base/uuid.h"
 #include "crescent/tab_switcher_policy.h"
@@ -4198,6 +4199,12 @@ void WindowPins() {
       CHECK((InsertionLineFor(today, 20) == gfx::Rect(10, 100 + 20 * 32 - 5, 200, 8)));
       CHECK((InsertionLineFor(today, 40) == gfx::Rect(10, 100 + 39 * 32 + 28 - 3, 200, 8)));
       CHECK((InsertionLineFor({}, 0) == gfx::Rect()));
+      // An empty Today shows its line at its top, where a first row's line would be, inset like the pinned list's end line.
+      using crescent::EmptyTodayLine;
+      CHECK((EmptyTodayLine(gfx::Rect(10, 100, 200, 0)) == gfx::Rect(18, 95, 184, 8)));
+      CHECK((EmptyTodayLine(gfx::Rect(10, 100, 200, 300)) == EmptyTodayLine(gfx::Rect(10, 100, 200, 0))));
+      CHECK((EmptyTodayLine(gfx::Rect(10, 100, 200, 0)).CenterPoint().y() == InsertionLineFor({gfx::Rect(10, 100, 200, 28)}, 0).CenterPoint().y()));
+      CHECK((EmptyTodayLine(gfx::Rect(0, 50, 10, 0)).width() == 0));
       // Left out the rows being dragged, a gap of their size is between two rows: the drop goes before the row after it.
       std::vector<gfx::Rect> without = today;
       without.erase(without.begin() + 5);
@@ -6574,6 +6581,55 @@ void PinnedDividerPolicy() {
   std::cout << "PINNED_DIVIDER_POLICY_PASS\n";
 }
 
+// Tab hover cards in the sidebar (crescent/sidebar_hover_cards.h): none while any drag goes on, and none from a hover after it until the pointer has
+// really moved.
+void SidebarHoverCardRules() {
+  crescent::HoverCardGate gate;
+  CHECK(gate.Allows(true));
+  CHECK(gate.Allows(false));
+  gate.DragBegan();
+  CHECK(gate.dragging());
+  CHECK(!gate.Allows(true));    // a hover
+  CHECK(!gate.Allows(false));   // the keyboard too
+  gate.PointerMoved(false);     // the pointer moving during the drag changes nothing
+  CHECK(!gate.Allows(true));
+  gate.DragEnded();
+  CHECK(!gate.dragging());
+  CHECK(!gate.Allows(true));    // rows slid under the still pointer: not a hover
+  CHECK(gate.Allows(false));    // a focused row's card is not held
+  gate.PointerMoved(true);      // a synthesized enter is not the pointer moving
+  CHECK(!gate.Allows(true));
+  gate.PointerMoved(false);
+  CHECK(gate.Allows(true));
+  // Drags nest: the card is held until the last one ends.
+  gate.DragBegan();
+  gate.DragBegan();
+  gate.DragEnded();
+  CHECK(!gate.Allows(false));
+  gate.DragEnded();
+  CHECK(!gate.Allows(true));
+  gate.DragEnded();             // an end with no drag is ignored
+  CHECK(!gate.dragging());
+  gate.PointerMoved(false);
+  CHECK(gate.Allows(true));
+  // A new drag forgets the wait of the one before.
+  gate.DragBegan();
+  gate.DragEnded();
+  gate.DragBegan();
+  gate.DragEnded();
+  CHECK(!gate.Allows(true));
+  // The scope holds the process's gate for as long as it lives.
+  {
+    crescent::HoverCardDragScope scope;
+    CHECK(crescent::SidebarHoverCards().dragging());
+    CHECK(!crescent::SidebarHoverCards().Allows(false));
+  }
+  CHECK(!crescent::SidebarHoverCards().dragging());
+  crescent::SidebarHoverCards().PointerMoved(false);
+  CHECK(crescent::SidebarHoverCards().Allows(true));
+  std::cout << "SIDEBAR_HOVER_CARDS_PASS\n";
+}
+
 // A look previewed in the theme editor goes through the one path a save uses (no per-window override), and the backdrop
 // does not fade across a light/dark switch.
 // The sidebar list does not scroll by itself after a removal or an unpin; choosing a tab still does (crescent/sidebar_reveal_policy.h).
@@ -6789,6 +6845,7 @@ int main() {
   SpaceRowOrder();
   SpacesPageWidth();
   SidebarRefreshPolicy();
+  SidebarHoverCardRules();
   SpaceSlide();
   DropZones();
   RowJoins();
