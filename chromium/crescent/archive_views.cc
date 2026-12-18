@@ -2725,7 +2725,7 @@ class AllSnoozedView : public views::View, public views::TextfieldController, pu
     if (hooks_) return kept;
     const int64_t now_ms = NowMs();
     const AllSnoozedDayEdges edges = AllSnoozedEdgesAt(now_ms);
-    const std::u16string query = search_ ? search_->GetText() : std::u16string();
+    const std::u16string_view query = search_ ? search_->GetText() : std::u16string_view();
     for (size_t i = 0; i < found.rows.size(); ++i) {
       const SleepingPin& pin = found.pins[found.rows[i].pin];
       kept[i] = AllSnoozedFilterKeeps(filter_, pin.line, AllSnoozedWakeOf(pin.line.until_ms, now_ms, edges)) &&
