@@ -36,9 +36,11 @@ struct SidebarDropZone {
   int depth = 0;   // Folders: 0 at the top of a Space.
   int edge = 0;    // The band along the top and bottom left to reordering.
   std::string id;  // The folder's or Space's id.
-  // kJoin and kFull: the names the indicator shows, the row's and the dragged
-  // page's.
-  std::u16string row_name, page_name;
+  // kJoin and kFull: the row's name (what a full split view shows), and the
+  // whole row on screen (`rect` is clipped to what shows of it; the preview is
+  // drawn from the whole row).
+  std::u16string row_name;
+  gfx::Rect row;
   friend bool operator==(const SidebarDropZone&, const SidebarDropZone&) = default;
 };
 

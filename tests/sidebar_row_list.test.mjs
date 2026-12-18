@@ -81,11 +81,13 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   const refresh = views.slice(views.indexOf('bool SpacesPage::RefreshCards()'), views.indexOf('void SpacesPage::ReplaceCard('));
   assert.match(refresh, /ReplaceCard\(index,/, 'a changed header makes the card again');
   assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),open_\)/, 'the others take their rows through the list');
-  assert.match(refresh, /ReadOutlineFacts\(row\)/);
+  assert.match(refresh, /CardRows\(now\[index\]\.profile,now\[index\]\.target,now\[index\]\.slot\.space\)/, 'the rows are the pinned ones and the Space\'s Today');
+  assert.match(views, /ReadOutlineFacts\(row\)/);
   assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
   assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
   assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
   assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);
+  assert.match(views, /void TodayChanged\(TabStripModel\* strip\) \{\n  \+\+today_epochs_\[strip\];\n  Dirty\(DirtyKind::kStructure\);/, 'Today tabs that came, went or moved are a change of their window\'s strip only');
   // The accessibility tree: every shown row is a virtual child in the rows' order; row views are in it only while they have the keyboard.
   assert.match(list, /class SidebarRowAX : public views::AXVirtualView/);
   assert.match(list, /ax\.AddVirtualChildViewAt\(std::move\(made\), at\)/, 'nodes are put in at their place');
@@ -101,14 +103,14 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.match(views, /DirtyBuildsRows\(kind\)\) \{RebuildLibrarySpaces\(window_\.get\(\)\);return;\}/);
   assert.match(views, /list->RefreshFacts\(\)/, 'a title or the page in front repaints the row');
   const feed = views.slice(views.indexOf('class SpacesTabFeed'), views.indexOf('// The lifted card is about 3% larger'));
-  assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab \|\| !tab->IsPinned\(\)/, 'a page loading or a Today tab changes no row');
+  assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab\) return;/, 'a page loading changes no row; a pin\'s and a Today tab\'s title repaint theirs');
   assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');
   assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');
   assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\)/, 'a pin or unpin changes which rows there are');
-  assert.match(feed, /IndexOfFirstNonPinnedTab\(\)/, 'only a change that touches the pinned tabs changes the rows there are (a Today tab does not)');
+  assert.match(feed, /IndexOfFirstNonPinnedTab\(\)/, 'a change that touches the pinned tabs changes the pinned rows there are');
   assert.match(feed, /seen->second!=pinned/);
-  assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\) override \{\n   for\(auto& \[strip,count\]:observed_\) count=strip->IndexOfFirstNonPinnedTab\(\);/, 'a pin or unpin that moves nothing still refreshes the counts the feed compares with');
+  assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\) override \{\n   for\(auto& \[strip,count\]:observed_\) \{\n    count=strip->IndexOfFirstNonPinnedTab\(\);/, 'a pin or unpin that moves nothing still refreshes the counts the feed compares with');
   // The drop operations of PR #5 stay the only way to change anything.
   for (const name of ['PlaceSpaceRow', 'MovePinToSpaceAt', 'MoveFolderToSpaceAt', 'MoveRowToOtherProfile']) assert.match(views, new RegExp(`${name}\\(`));
   assert.doesNotMatch(list, /PlaceSpaceRow|MovePinToSpaceAt|SetDict\(|ActivateTabAt/, 'the list changes nothing itself');

@@ -50,7 +50,7 @@ class SidebarRowView;
 
 // What a list asks of what owns it (the Spaces page): the page is held still while a row is pressed, and takes the drag.
 struct SidebarRowListHooks {
-  // A pin, an imported pin not made yet or a folder was clicked, or Return was pressed on it.
+  // A pin, a Today tab, an imported pin not made yet or a folder was clicked, or Return was pressed on it; or the divider's "↓ Clear" (Clear Today).
   base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
   // The left button went down on a row: `draggable` (a pending imported pin is not).
   base::RepeatingCallback<void(bool draggable)> pressed;
@@ -60,6 +60,8 @@ struct SidebarRowListHooks {
   base::RepeatingCallback<bool(views::View* row, const SpaceOutlineRow&, const gfx::Point& press, const ui::MouseEvent&)> dragged;
   // The button is up: true when there was a drag (so it is no click).
   base::RepeatingCallback<bool(views::View* row, const ui::MouseEvent&)> released;
+  // The "x" at the end of a Today row was pressed: its page closes (into the Archive).
+  base::RepeatingCallback<void(const SpaceOutlineRow&)> close_row;
 };
 
 // The facts of a pin's row that change while it shows: whether its page is in front, its address, whether it has an icon of its own yet, its tab's
@@ -92,7 +94,10 @@ class SidebarRowView : public views::View {
   // The keyboard is on this row's button: tell assistive technology which node.
   void FocusAX();
   bool FocusButton();
-  // The "-" or "x" at the row's end (a pin's): where it is, whether it is drawn now (the pointer or the keyboard is on the row), and its press.
+  // The divider's "↓ Clear": where it is, and whether it shows (the pointer or the keyboard is on the line, and Today has rows).
+  gfx::Rect ClearRect() const;
+  bool ClearShown() const;
+  // The "-" or "x" at the row's end (a pin's, or a Today row's "x"): where it is, whether it is drawn now (the pointer or the keyboard is on the row), and its press.
   gfx::Rect ButtonRect() const;
   bool ButtonDrawn() const;
   PinRowButton button_kind() const { return button_; }
@@ -121,6 +126,7 @@ class SidebarRowView : public views::View {
 
  private:
   void LoadPinIcon();
+  void PaintDivider(gfx::Canvas* canvas);
   void OnIcon(const std::string& icon_key, const gfx::ImageSkia& image);
   void Activate();
 

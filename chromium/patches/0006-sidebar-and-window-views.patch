@@ -6798,13 +6798,13 @@ index eb33323a76..3942f536d7 100644
 +void ApplyCrescentSection(std::vector<base::WeakPtr<tabs::TabInterface>> tabs,
 +                          bool pinned, bool favorite);
 +void ApplyCrescentDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::string folder,
-+                       std::string space, std::string join);
++                       std::string space, std::string join, std::string join_before);
 +}  // namespace
 +
  void TabDragHandler::EndDrag(EndDragReason reason) {
    // Note: we avoid ending the SystemDnD if the `EndDragReason` is "capture
    // lost" because some window managers on Wayland don't send exit events to tab
-@@ -346,8 +363,89 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
+@@ -346,8 +363,91 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
    // Let TabDragController decide whether this reason should actually end the
    // drag (e.g. capture loss while dragging a detached window) and destroy
    // itself when appropriate.
@@ -6815,6 +6815,7 @@ index eb33323a76..3942f536d7 100644
 +  std::string folder = std::exchange(crescent_pending_folder_, std::string());
 +  std::string space = std::exchange(crescent_pending_space_, std::string());
 +  std::string join = std::exchange(crescent_pending_join_, std::string());
++  std::string join_before = std::exchange(crescent_pending_join_before_, std::string());
 +  std::shared_ptr<const crescent::TabsDropPlan> plan = std::exchange(crescent_pending_plan_, nullptr);
 +  // A full split view takes nothing: there is nothing more to do for it.
 +  crescent_pending_full_ = false;
@@ -6829,6 +6830,7 @@ index eb33323a76..3942f536d7 100644
 +    folder.clear();
 +    space.clear();
 +    join.clear();
++    join_before.clear();
 +    plan.reset();
 +  }
 +  if (!space.empty()) pending.reset();  // Moving to a Space keeps the section.
@@ -6890,11 +6892,11 @@ index eb33323a76..3942f536d7 100644
 +  if (!dropped.empty() && (!folder.empty() || !space.empty() || !join.empty())) {
 +    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +        FROM_HERE, base::BindOnce(&ApplyCrescentDrop, std::move(dropped), std::move(folder),
-+                                  std::move(space), std::move(join)));
++                                  std::move(space), std::move(join), std::move(join_before)));
    }
  }
  
-@@ -404,7 +502,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
+@@ -404,7 +504,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
    target_index = target_index - num_dragged_tabs_before_target;
    target_index = std::clamp(target_index, 0, tab_strip_model_->count() - 1);
  
@@ -6912,7 +6914,7 @@ index eb33323a76..3942f536d7 100644
  }
  
  TabDragContext* TabDragHandler::GetDragContext() {
-@@ -444,6 +552,148 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
+@@ -444,6 +554,153 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
                       [](const auto& tab_data) { return tab_data.pinned; });
  }
  
@@ -6925,6 +6927,7 @@ index eb33323a76..3942f536d7 100644
 +  crescent_pending_folder_ = drop.folder;
 +  crescent_pending_space_ = drop.space;
 +  crescent_pending_join_ = drop.join;
++  crescent_pending_join_before_ = drop.join_before;
 +  crescent_pending_full_ = drop.full;
 +  crescent_by_pointer_ = drop.by_pointer;
 +  crescent_joins_ = drop.joins;
@@ -7013,13 +7016,17 @@ index eb33323a76..3942f536d7 100644
 +// there), joins the dropped page to a row or moves the tabs to another Space,
 +// once the drag has ended.
 +void ApplyCrescentDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::string folder,
-+                       std::string space, std::string join) {
++                       std::string space, std::string join, std::string join_before) {
 +  if (!join.empty()) {
-+    // Onto a row's middle: the page joins it in a split view.
++    // Onto a row's middle: the page joins it in a split view, before the row's page `join_before` (none: last). A page
++    // that has closed since the preview is no anchor: the page goes last.
 +    int handle = 0;
 +    if (tabs.size() != 1 || !tabs.front() || !base::StringToInt(join, &handle)) return;
++    int before_handle = 0;
++    tabs::TabInterface* before = !join_before.empty() && base::StringToInt(join_before, &before_handle)
++                                     ? tabs::TabHandle(before_handle).Get() : nullptr;
 +    if (tabs::TabInterface* target = tabs::TabHandle(handle).Get())
-+      crescent::JoinRow(tabs.front().get(), target);
++      crescent::JoinRow(tabs.front().get(), target, before);
 +    return;
 +  }
 +  // A whole pinned split view dropped onto a folder files into it as one row.
@@ -7061,7 +7068,7 @@ index eb33323a76..3942f536d7 100644
  bool TabDragHandler::IsDraggingGroups() const {
    if (!drag_controller_) {
      return false;
-@@ -764,19 +1014,57 @@ TabDragController* TabDragHandler::GetDragController() {
+@@ -764,19 +1021,57 @@ TabDragController* TabDragHandler::GetDragController() {
  
  void TabDragHandler::OwnDragController(
      std::unique_ptr<TabDragController> controller) {
@@ -7119,7 +7126,7 @@ index eb33323a76..3942f536d7 100644
    if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
        drag_data.group_header_drag_data_.has_value()) {
      tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
-@@ -810,8 +1098,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
+@@ -810,8 +1105,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
      CHECK(tab_strip_view);
      for (views::ScrollView* scroll_view :
           {tab_strip_view->pinned_tabs_scroll_view(),
@@ -7135,7 +7142,7 @@ index eb33323a76..3942f536d7 100644
        scroll_synchronizers_.push_back(
            scroll_view->EnableScrollSynchronization());
      }
-@@ -964,6 +1257,7 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
+@@ -964,6 +1264,7 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
  }
  
  void TabDragHandler::ResetDragState() {
@@ -7143,7 +7150,7 @@ index eb33323a76..3942f536d7 100644
    drag_controller_.reset();
    scroll_synchronizers_.clear();
    detached_drag_range_ = gfx::Range();
-@@ -1040,6 +1334,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1040,6 +1341,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      return false;
    }
  
@@ -7157,7 +7164,7 @@ index eb33323a76..3942f536d7 100644
    if (auto dragged_group = GetDraggingGroupHeaderId()) {
      if (tab_strip_model_->GetFocusedGroup() == dragged_group) {
        return false;
-@@ -1049,6 +1350,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1049,6 +1357,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      tab_strip_model_->MoveSelectedTabsTo(adjusted_target_index,
                                           target_group_id);
    }
@@ -7236,7 +7243,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
    // Returns true if there is an ongoing drag where a group is being moved.
    bool IsDraggingGroups() const;
  
-@@ -211,6 +253,20 @@ class TabDragHandler : public TabDragContext,
+@@ -211,6 +253,21 @@ class TabDragHandler : public TabDragContext,
    void InvalidateContainerLayouts();
  
    const raw_ref<TabStripModel> tab_strip_model_;
@@ -7248,6 +7255,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
 +  std::string crescent_pending_folder_;
 +  std::string crescent_pending_space_;
 +  std::string crescent_pending_join_;
++  std::string crescent_pending_join_before_;  // The handle of the row's page the dropped page goes before; empty: last.
 +  bool crescent_pending_full_ = false;
 +  bool crescent_by_pointer_ = false;
 +  bool crescent_joins_ = false;

@@ -122,9 +122,16 @@ size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folde
 // not close; they moved). Cookies and site data do not move: the pages load with the other Profile's sign-ins. A split view is not carried. As a Space's move: refused while the other
 // Profile waits for "Restore pages?", is being deleted or has the Space moving; its session is written and the pages leave here only once that write holds (else all is taken back, with
 // a note), so what returns is only a refusal: a failure later is told in a note over `notes` (the window the person is in; else `from`'s, else `to`'s).
+//
+// A row of the Spaces page that is a page (a pin, or a Today tab) may also land in the other Profile's Today (`into_today`: before `before` or after `after`, tabs of `to`'s strip, none in a Today with
+// no other row), and a Today tab may land among its pins: a Today tab is made again there from its address and title (a web page only) and closes here without a record, as a pin does.
+struct TodayPlace {
+  bool today = false;
+  base::WeakPtr<tabs::TabInterface> before, after;
+};
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
-                                     base::WeakPtr<BrowserWindowInterface> notes = base::WeakPtr<BrowserWindowInterface>());
+                                     base::WeakPtr<BrowserWindowInterface> notes = base::WeakPtr<BrowserWindowInterface>(), TodayPlace into_today = TodayPlace());
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).

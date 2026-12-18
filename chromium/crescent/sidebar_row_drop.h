@@ -83,6 +83,41 @@ inline RowBand RowBandAt(const gfx::Rect& row, int y) {
   return y >= row.bottom() - band ? RowBand::kBottom : RowBand::kMiddle;
 }
 
+// Joining a row of `pages` pages puts the dragged page at one of pages + 1 places: 0 before the first page, k between page k - 1 and page k,
+// `pages` after the last. The row's preview is pages + 1 equal segments, and the place is the segment under the pointer at `x`, counted from the
+// right in a right-to-left window (`row` is the whole row, not the part that shows; the real panes under the preview are not read). With
+// `previous` (the place shown for this row on the last move), a pointer within min(6 px, segment / 6) of that segment keeps it, so that the
+// preview does not flicker on a boundary.
+inline constexpr int kJoinSlotHysteresis = 6;
+inline int JoinSlotAt(const gfx::Rect& row, int pages, int x, bool rtl, std::optional<int> previous = std::nullopt) {
+  const int last = std::max(pages, 0);
+  if (row.width() <= 0) return last;
+  const long long count = last + 1;
+  const long long width = row.width();
+  // Pixels from the row's start edge (its mirror image in a right-to-left window).
+  const long long d = rtl ? row.right() - 1 - x : x - row.x();
+  if (previous && *previous >= 0 && *previous <= last && d >= 0 && d < width) {
+    const long long margin = std::min<long long>(kJoinSlotHysteresis, width / count / 6);
+    if (d * count >= *previous * width - margin * count && d * count < (*previous + 1) * width + margin * count)
+      return *previous;
+  }
+  if (d <= 0) return 0;
+  return static_cast<int>(std::min<long long>(d * count / width, last));
+}
+
+// The start (a distance from the row's start edge) of segment `index` of the `count` equal segments a row of `width` is drawn as: the first pixel
+// JoinSlotAt gives that place, so that the preview's boundaries are the places' (a pixel is in segment `index` from this edge to the next).
+inline int JoinSegmentEdge(int width, int count, int index) {
+  return count > 0 ? static_cast<int>((static_cast<long long>(std::max(width, 0)) * index + count - 1) / count) : 0;
+}
+
+// The index MoveWebContentsAt takes to put the dragged page, now at `from`, just before the page at `anchor`, or, with no anchor, just after the
+// row's last page at `last`.
+inline int JoinMoveIndex(int from, std::optional<int> anchor, int last) {
+  if (anchor) return from < *anchor ? *anchor - 1 : *anchor;
+  return from < last ? last : last + 1;
+}
+
 // Where a row that moves along as it is dragged goes: its slot among the other
 // rows (`rows`, top to bottom) with the pointer at `y`: i for before rows[i],
 // rows.size() for the end; between two rows, between them. A row that `joins`

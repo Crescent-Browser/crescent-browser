@@ -7,9 +7,12 @@
 // Today keeps its saved address with its tab, as any unpinned pin does, until it
 // is pinned again; its name and emoji are the page's own and go with it.
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "base/check.h"
+#include "base/check_op.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -79,7 +82,7 @@ RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInt
   return RowJoinAnswer(pages, row);
 }
 
-bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target) {
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before) {
   if (RowJoinFor({dragged}, target) != RowJoin::kYes) return false;
   BrowserWindowInterface* browser = target->GetBrowserWindowInterface();
   TabStripModel* model = browser->GetTabStripModel();
@@ -90,6 +93,8 @@ bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target) {
   // step looks at who is still here.
   const base::WeakPtr<BrowserWindowInterface> window = browser->GetWeakPtr();
   const base::WeakPtr<tabs::TabInterface> page = dragged->GetWeakPtr();
+  // The row page the new one goes before; none (or one that has left the row) puts it last.
+  const base::WeakPtr<tabs::TabInterface> anchor = before ? before->GetWeakPtr() : nullptr;
   std::vector<base::WeakPtr<tabs::TabInterface>> row;
   for (tabs::TabInterface* tab : RowPages(model, target)) row.push_back(tab->GetWeakPtr());
   const auto row_here = [&]() -> std::vector<tabs::TabInterface*> {
@@ -144,21 +149,34 @@ bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target) {
   if (row_here().empty()) return false;
   for (tabs::TabInterface* tab : pages)
     if (tab->IsSplit()) return false;
-  // Beside the row's last page first, so that it joins as the last page.
+  // The place: before the anchor page when it is still one of the row's, else after the last page.
+  const size_t place = static_cast<size_t>(std::ranges::find(pages, anchor.get()) - pages.begin());
   const int last = model->GetIndexOfTab(pages.back());
   const int from = model->GetIndexOfTab(page.get());
-  model->MoveWebContentsAt(from, from < last ? last : last + 1, /*select_after_move=*/false);
+  const std::optional<int> anchor_index =
+      place < pages.size() ? std::optional<int>(model->GetIndexOfTab(pages[place])) : std::nullopt;
+  model->MoveWebContentsAt(from, JoinMoveIndex(from, anchor_index, last), /*select_after_move=*/false);
   pages = row_here();
   // AddToNewSplit CHECKs its size.
   if (pages.empty() || pages.size() >= static_cast<size_t>(kMaxSplitPanes) || page->IsSplit()) return false;
-  pages.push_back(page.get());
+  // The split's pages in the order they will have: the new one at its place.
+  const tabs::TabInterface* const first = pages.front();
+  const size_t at = std::min(place, pages.size());
+  pages.insert(pages.begin() + static_cast<std::ptrdiff_t>(at), page.get());
   if (!widths.empty() && widths.size() + 1 == pages.size())
-    SaveSplitWidths(browser, pages, InsertPane(widths, static_cast<int>(widths.size())));
-  // The row's first page leads: the split keeps its section and group.
-  std::vector<int> indices;
-  for (tabs::TabInterface* tab : pages) indices.push_back(model->GetIndexOfTab(tab));
+    SaveSplitWidths(browser, pages, InsertPane(widths, static_cast<int>(at)));
+  // The row's original first page leads (AddToNewSplit sorts the indices, and the split keeps its section and group).
+  std::vector<int> indices = {model->GetIndexOfTab(first)};
+  for (tabs::TabInterface* tab : pages)
+    if (tab != first) indices.push_back(model->GetIndexOfTab(tab));
   model->AddToNewSplit(indices, visual, split_tabs::SplitTabCreatedSource::kDragAndDropTab);
   if (!window || !page || !IsIn(model, page.get())) return true;
+  // The dropped page is where the preview showed it.
+  if (const auto split = page->GetSplit()) {
+    const std::vector<tabs::TabInterface*> joined = model->GetSplitData(*split)->ListTabs();
+    DCHECK_EQ(joined.size(), pages.size());
+    DCHECK(at < joined.size() && joined[at] == page.get());
+  }
   if (pinned)
     for (tabs::TabInterface* tab : RowPages(model, page.get())) SetTabFolder(tab->GetContents(), folder);
   // The page that was dropped comes to the front, in its split view.
