@@ -1041,8 +1041,10 @@ void DeleteSpaceMoving(Window window, std::string id, std::string target) {
   std::vector<BrowserWindowInterface*> showing;
   for (auto* browser : ProfileWindows(profile))
     if (ActiveSpace(browser) == id) showing.push_back(browser);
-  // The old folders go, then the Space (the registry is written last). The copies of its Live Folders are plain folders, so their entries are dismissed, as when a Space is
-  // deleted with its pages archived: the file does not make them again.
+  // Every tab has moved and the old folders go now, so a feed folder's new one takes the feed: it stays a feed in the other Space.
+  KeepMovedFeeds(original_folders, *renamed, folders);
+  // The old folders go, then the Space (the registry is written last). The copies of its program folders are plain folders, so their entries are dismissed, as when a Space
+  // is deleted with its pages archived: the file does not make them again.
   DismissLiveScripts(prefs, LiveScriptIdsOfSpace(original_folders, id));
   prefs->SetDict(kSidebarFoldersPref, std::move(folders));
   done.push_back(MoveSpaceStep::kRemoveFolders);

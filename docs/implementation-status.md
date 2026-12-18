@@ -830,9 +830,11 @@ the serialized state, so after a restart a record written back to exactly what i
 * While no program can start (the switch is off, or Windows), a folder says why and shows no mark, and no failure is counted.
 * The script folder itself syncs as an ordinary folder, as the design says, and its items do not. Another computer that has the same file and has not yet received the folder may make its own Live Folder first; the two folders then sync as two folders of the same name. The design did not say how to avoid it, and nothing here tries.
 * Deleting a Space dismisses the entries of its script folders, as Delete Folder does, and so does Delete Space with Move once every move was made. Moving a Space to another Profile (and undoing a move) is not a deletion.
-* Delete Space with Move makes the new folder of a Live Folder, a program's or a feed's, a plain folder: it carries none of `live_feed`, `live_script`, `live_items`, `live_closed` and `live_updated`. The old folder keeps them until it goes, so a move that stops half way never leaves two folders that one feed or program fills. It also means that a feed folder is no longer a feed after a move that works.
+* Delete Space with Move makes the new folder of a Live Folder, a program's or a feed's, a plain folder first: it carries none of `live_feed`, `live_script`, `live_items`, `live_closed` and `live_updated`. The old folder keeps them until it goes, so a move that stops half way never leaves two folders that one feed or program fills. Once every tab has moved, a feed folder's new one takes its feed fields again (`KeepMovedFeeds`, `space_operations.h`), so it stays a feed. A program's folder stays plain, and its entry is dismissed with the Space.
 * Because a pin moved out of the folder is the person's, `generated` (not published) is now only for a pin that is still in the program's folder and is not a Favorite.
 * A removal or an unpin that sync applies to this computer is told to the Live Folders, so the item is not given back.
+* A folder or a Space that sync deletes goes through the same delete functions as Delete Folder and Delete Space (`DeleteFolderNow`, `DeleteSpaceOf`), so its program entries are dismissed too. A source test holds this.
+* Known limits, not changed: an item the person moved out of the folder and later removed while the program still lists it comes back into the folder; moving a single folder to another Space that stops half way may leave two folders with the same source.
 * A run the full queue refused is no failure: the folder is due again at the next tick.
 * What counts as a change of an entry that runs it at once: `run`, `space`, `profile`, `max_items`, or a place it waited for. An answer that arrives for the entry as it was is not used.
 * The folders that are missing are made, and the status written, every five minutes; the one-minute tick only compares times and runs what is due.
@@ -5419,8 +5421,8 @@ its PROVENANCE entry and `MOVE_RULES_PASS` are gone; the `ASpaceMovedWithItsFold
 computer and phone on main already applies, done on the computer where the person asked (`DeleteSpaceMoving`, `space_menu.cc`; the order is `MoveSpaceStep`, `space_delete_policy.h`):
 
 1. Pending imported pins and split views, and pins only the Profile keeps for closed windows, are made native first (as before).
-2. Each destination folder is made as an ordinary new folder in the target Space (`MoveSpaceFoldersInto`): new id, same name, nesting, order, collapsed state and sort **on this computer** (a Live Folder's new folder is a plain one since 2026-12-18:
-   see the Live Folders section). The old folders stay until step 5, so the Space is whole if a move fails.
+2. Each destination folder is made as an ordinary new folder in the target Space (`MoveSpaceFoldersInto`): new id, same name, nesting, order, collapsed state and sort **on this computer** (since 2026-12-18 a program folder's new one is plain, and a feed
+   folder's takes its feed again only once every tab has moved: see the Live Folders section). The old folders stay until step 5, so the Space is whole if a move fails.
 3. Each pin and split view is moved into its new folder or the target's top level with `SetTabSpace` / `SetTabFolder`, as Move to Space does (the person's own change), keeping when it joined its folder here.
 4. Today tabs move the same way (`SetTabSpace`).
 5. The old folders and then the Space are removed. **The Space is never removed unless every move was made** (`MayRemoveSourceSpace`: no tab left in it, every pin in its new folder, every kept or imported pin a tab

@@ -522,6 +522,13 @@ Live rows of a script folder are **not sent to the Hub** (sync design, decision 
 - Leaving live rows out of sync changes what the phone shows for that folder: it shows the folder with the person's own pins only.
 - Two computers with the same entry each fill their own folder. That is the intended result.
 
+### Known limits
+
+Noted on 2026-12-18. Neither is to be changed now.
+
+- An item that the person moved out of the folder, and later removed while the program still lists it, comes back into the folder.
+- Moving a single folder to another Space that stops half way may leave two folders with the same source.
+
 ## (e) Safe mode
 
 ### What starts it

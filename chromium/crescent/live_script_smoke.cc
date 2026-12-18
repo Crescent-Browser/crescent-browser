@@ -1541,9 +1541,10 @@ void TheMenuOffersAnEntryWhereItsFolderGoes() {
   Check(!offered(first), "an entry that has its folder is offered nowhere");
 }
 
-// Delete Space with Move (space_operations.h MoveSpaceFoldersInto): what arrives in the other Space is a plain folder, so that no two folders are ever filled by one
-// program or feed, while the old folder, which stays when a move stops half way, keeps its own.
-void AMovedSpacesLiveFolderArrivesPlain() {
+// Delete Space with Move (space_operations.h). What MoveSpaceFoldersInto makes is plain for both kinds of Live Folder: it is what stands beside the old folders while the tabs
+// move, and what stays when a move stops half way, so no two folders are ever filled by one program or feed. Once every tab has moved, KeepMovedFeeds gives a feed folder's
+// new one its feed back; a program's stays plain.
+void AMovedSpacesFeedStaysAFeedOnlyWhenEveryTabMoved() {
   World world = MakeWorld({"Home", "Work"});
   crescent::EnsureLiveScriptFolders(Entries(kTwo).entries, "Personal", base::ListValue(), world.registry, world.folders, nullptr);
   const std::string script = crescent::FolderOfLiveScript(world.folders, "review");
@@ -1556,20 +1557,36 @@ void AMovedSpacesLiveFolderArrivesPlain() {
     base::DictValue& record = value.GetDict();
     if (*record.FindString("id") == *feed) record.Set(crescent::kLiveFeedKey, "https://example.com/feed.xml");
   }
+  crescent::ApplyLiveItems(world.folders, *feed, {Item("https://example.com/n", "N"), Item("https://example.com/o", "O")}, {}, base::Time::Now(), &IdentityFor);
+  crescent::CloseLiveItem(world.folders, "pin:https://example.com/o");
   const base::DictValue before = world.folders.Clone();
   base::DictValue registry = world.registry.Clone();
   base::DictValue folders = world.folders.Clone();
   const auto renamed = crescent::MoveSpaceFoldersInto(registry, folders, world.space_ids.at("Work"), world.space_ids.at("Home"));
   Check(renamed && renamed->size() == 2, "both folders move");
   if (!renamed || renamed->size() != 2) return;
+  const auto plain = [](const base::DictValue* record) {
+    return record && !record->Find(kLiveScriptKey) && !record->Find(crescent::kLiveFeedKey) && !record->Find(kLiveItemsKey) && !record->Find(crescent::kLiveClosedKey) &&
+           !record->Find(kLiveUpdatedKey);
+  };
+  // A move that stops half way: the old folders stay as they were beside these.
   for (const auto& [old_id, new_id] : *renamed) {
     const base::DictValue* record = crescent::FindSidebarFolder(folders, new_id);
-    Check(record && !record->Find(kLiveScriptKey) && !record->Find(crescent::kLiveFeedKey) && !record->Find(kLiveItemsKey) && !record->Find(crescent::kLiveClosedKey) &&
-              !record->Find(kLiveUpdatedKey),
-          "the folder that arrives is a plain folder");
+    Check(plain(record), "while the old folder may stay, the folder that arrives is a plain folder");
     Check(record && *record->FindString("name") == *crescent::FindSidebarFolder(before, old_id)->FindString("name"), "with its name");
   }
-  Check(*crescent::FindSidebarFolder(folders, stays) == *crescent::FindSidebarFolder(before, stays), "a Live Folder of the Space that stays is still one");
+  // Every tab moved: the old folders go.
+  crescent::KeepMovedFeeds(before, *renamed, folders);
+  Check(plain(crescent::FindSidebarFolder(folders, renamed->at(script))), "a program's folder arrives plain");
+  const base::DictValue* moved = crescent::FindSidebarFolder(folders, renamed->at(*feed));
+  const base::DictValue* old = crescent::FindSidebarFolder(before, *feed);
+  CHECK(moved && old);
+  for (const char* key : {crescent::kLiveFeedKey, kLiveItemsKey, crescent::kLiveClosedKey, kLiveUpdatedKey}) {
+    Check(old->Find(key) && moved->Find(key) && *moved->Find(key) == *old->Find(key), std::string("a feed folder that arrives keeps its ") + key);
+  }
+  Check(!moved->Find(kLiveScriptKey) && *moved->FindString("space_id") == world.space_ids.at("Home"), "as a feed of the other Space");
+  Check(crescent::IsValidSidebarFolders(folders, registry), "and the folders are ones the browser accepts");
+  Check(*crescent::FindSidebarFolder(folders, stays) == *crescent::FindSidebarFolder(before, stays), "a Live Folder of the Space that stays is untouched");
 }
 
 // ---- With the config service: the file is followed, and config-status.json says what the folders came to ----
@@ -1716,7 +1733,7 @@ int main(int argc, char** argv) {
   APlaceChosenAgainRunsAtOnce();
   AFullQueueIsNoFailure();
   TheMenuOffersAnEntryWhereItsFolderGoes();
-  AMovedSpacesLiveFolderArrivesPlain();
+  AMovedSpacesFeedStaysAFeedOnlyWhenEveryTabMoved();
   TheServiceAndTheStatusFile();
   printf("live script: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

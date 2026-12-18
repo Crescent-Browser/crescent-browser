@@ -101,7 +101,10 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 ## Delete and change
 
 * **Delete Folder**, or deleting the folder's Space, removes the folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the menu of the Space the entry names: **Live Folders**, then the entry's name. With two Spaces of that name, it is the first of them.
-* **Delete Space** with **Move** moves the folder and its pins to the other Space as a plain folder. It no longer updates, and its pins are yours. Crescent does not make the Live Folder again by itself. For a feed folder, make a new one with the feed's address.
+* Deleting the folder or its Space on your phone or another computer counts the same, once sync applies it here.
+* **Delete Space** with **Move** moves a program's folder and its pins to the other Space as a plain folder. It no longer updates, and its pins are yours. Crescent does not make the Live Folder again by itself.
+* A feed folder stays a feed when **Delete Space** with **Move** moves all of the Space's tabs.
+* If some tabs cannot move, the Space stays, with its Live Folders as they were. The new folders in the other Space are plain ones, for a feed too.
 * If you take the entry out of the file, the folder stays and stops updating. Its tooltip says "Not updating: live-folders.toml has no [live.review]".
 * If you change `name`, nothing happens to a folder that exists. The folder follows the entry by its id, whatever you called it.
 * An entry with `profile` for another Profile does not touch this Profile's folder; the folder's tooltip says which Profile the entry is for.
@@ -118,3 +121,5 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 * At most 50 tables, 50 items a folder, 256 KiB of output and 30 seconds a run.
 * One Live Folder program at a time on this computer. Others wait, and 64 refreshes can wait. One more than that is asked for again a minute later.
+* If you move a pin out of the folder and later remove it, and the program still lists its page, the page comes back into the folder.
+* If moving one folder to another Space stops half way, there may be two folders with the same program or feed. Delete one of them.

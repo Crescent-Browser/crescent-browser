@@ -90,3 +90,35 @@ test('Delete Space with Move dismisses the entries whose folders arrive as plain
   const saved = move.indexOf('prefs->SetDict(kSidebarFoldersPref, std::move(folders));\n  done.push_back(MoveSpaceStep::kRemoveFolders);');
   assert.ok(kept > 0 && dismissed > kept && saved > dismissed);
 });
+
+test('Delete Space with Move gives a feed folder its feed back only once every tab has moved, and never a program folder', () => {
+  const move = between(spaces, 'void DeleteSpaceMoving(', '\nvoid DeleteSpaceAsked(');
+  const staged = move.indexOf('auto staged = folders.Clone();');
+  const half = move.indexOf('if (!MayRemoveSourceSpace(not_moved))');
+  const stopped = move.indexOf('return;', half);
+  const feeds = move.indexOf('KeepMovedFeeds(original_folders, *renamed, folders);');
+  const saved = move.indexOf('prefs->SetDict(kSidebarFoldersPref, std::move(folders));\n  done.push_back(MoveSpaceStep::kRemoveFolders);');
+  assert.ok(staged > 0 && staged < half, 'what stands beside the old folders while the tabs move is plain');
+  assert.ok(feeds > stopped && saved > feeds, 'the feed comes back after the last way out and before the save');
+  assert.equal(move.match(/KeepMovedFeeds\(/g).length, 1);
+  const helper = between(read('space_operations.h'), 'inline void KeepMovedFeeds(', '\n}\n');
+  assert.match(helper, /if \(!old \|\| !old->Find\(kLiveFeedKey\)\) continue;/);
+  assert.match(helper, /\{kLiveFeedKey, kLiveItemsKey, kLiveClosedKey, kLiveUpdatedKey\}/);
+});
+
+// The deletions above are the only ones there are: what sync applies goes through the same functions, so it dismisses as the menu does.
+test('a folder or a Space that sync deletes goes through the functions that dismiss', () => {
+  const folder = between(phone, 'bool RemoveFolder(', '\n  }\n');
+  assert.match(folder, /return DeleteFolderNow\(place\.profile, \*raw\);/);
+  assert.doesNotMatch(folder, /SetDict\(/);
+  const space = between(phone, 'bool RemoveSpace(', '\n  }\n');
+  assert.match(space, /return RemoveLastSpaceNow\(\*from, \*raw, std::move\(unchanged\)\);/);
+  assert.match(space, /RemoveSpaceNow\(\*window, \*raw, into\);/);
+  assert.doesNotMatch(space, /SetDict\(/);
+  assert.match(between(spaces, 'void RemoveSpaceNow(', '\n}\n'), /DeleteSpace\(window->GetWeakPtr\(\), space_id, into\);/);
+  assert.match(spaces, /void DeleteSpace\(Window window, std::string id, std::string keep_in\) \{ DeleteSpaceOf\(/);
+  // A Profile's last Space: the window moves away first, then it is the same deletion.
+  assert.match(between(spaces, 'bool RemoveLastSpaceNow(', '\n}\n'), /DeleteLastSpace\(window->GetWeakPtr\(\), space_id, std::move\(unchanged\)\);/);
+  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /&FinishLastSpaceDeletion/);
+  assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), deletion->id, std::string\(\), \/\*last=\*\/true\);/);
+});

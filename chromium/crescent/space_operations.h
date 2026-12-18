@@ -193,8 +193,8 @@ inline std::optional<std::string> ExportSpaceIntoFolder(base::DictValue& registr
 // A new folder in the target, with the pins moved into it (a pin may move to a folder of another Space) and the old
 // folder removed, is what every computer and phone applies today, with no change to the contract.
 //
-// The new folder of a Live Folder is a plain folder (no feed, no program, no items): the old one keeps its own until it is removed, so that a move that stops half way
-// never leaves two folders that one feed or program fills. The pins that move are the person's from then on.
+// The new folder of a Live Folder is made a plain folder (no feed, no program, no items): the old one keeps its own until it is removed, so that a move that stops half way
+// never leaves two folders that one feed or program fills. Once every tab has moved, KeepMovedFeeds makes a feed folder's new one a feed again.
 inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(base::DictValue& registry,
                                                                               base::DictValue& folders,
                                                                               std::string_view source,
@@ -228,6 +228,25 @@ inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(ba
   registry = std::move(spaces);
   folders = std::move(draft);
   return renamed;
+}
+
+// Delete Space with Move, once every tab has moved and the old folders are about to go (`before` is the folders as they were; `renamed` and `folders` are what
+// MoveSpaceFoldersInto made of them): the new folder of a feed folder takes the feed and what it holds, so it stays a feed in the other Space. Never call this while an old
+// folder may still stay. A program's folder stays plain: its entry is dismissed with the Space.
+inline void KeepMovedFeeds(const base::DictValue& before, const std::map<std::string, std::string>& renamed, base::DictValue& folders) {
+  base::ListValue* records = folders.FindList("folders");
+  if (!records) return;
+  for (const auto& [old_id, new_id] : renamed) {
+    const base::DictValue* old = FindSidebarFolder(before, old_id);
+    if (!old || !old->Find(kLiveFeedKey)) continue;
+    for (base::Value& value : *records) {
+      base::DictValue& record = value.GetDict();
+      if (*record.FindString("id") != new_id) continue;
+      for (const char* key : {kLiveFeedKey, kLiveItemsKey, kLiveClosedKey, kLiveUpdatedKey}) {
+        if (const base::Value* kept = old->Find(key)) record.Set(key, kept->Clone());
+      }
+    }
+  }
 }
 
 // A Space moved in from another Profile: its record (name, icon, colours) and
