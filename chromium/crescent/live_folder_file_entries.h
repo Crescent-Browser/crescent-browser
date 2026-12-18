@@ -47,6 +47,8 @@ class LiveFolderFileEntries : public ConfigObserver {
   // it declares none.
   const config::LiveFoldersResolved& resolved() const { return resolved_; }
   const config::LiveFolderEntry* Find(std::string_view id) const { return resolved_.Find(id); }
+  // Whether the file has been read once (an empty or missing file counts); until then the entries are empty because nothing is known yet.
+  bool loaded() const { return loaded_; }
 
   // The file the entries are read from, as the runner is told (`declared_in`): empty when there is no config folder.
   base::FilePath DeclaringFile() const;
@@ -77,6 +79,7 @@ class LiveFolderFileEntries : public ConfigObserver {
 
   raw_ptr<ConfigService> service_ = nullptr;
   config::LiveFoldersResolved resolved_;
+  bool loaded_ = false;
   base::RepeatingClosureList subscribers_;
   std::vector<std::string> profile_order_;
   std::map<std::string, std::vector<config::LiveFolderStatus>> folders_;

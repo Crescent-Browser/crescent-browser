@@ -46,6 +46,7 @@ void LiveFolderFileEntries::ResetForTesting() {
   if (service_) service_->RemoveObserver(this);
   service_ = nullptr;
   resolved_ = config::LiveFoldersResolved();
+  loaded_ = false;
   profile_order_.clear();
   folders_.clear();
   program_paths_.clear();
@@ -81,6 +82,7 @@ void LiveFolderFileEntries::OnConfigFileChanged(const std::string& file, const c
 }
 
 bool LiveFolderFileEntries::Apply(const config::LiveFoldersResolved& resolved) {
+  loaded_ = true;
   if (resolved == resolved_) return false;
   resolved_ = resolved;
   return true;

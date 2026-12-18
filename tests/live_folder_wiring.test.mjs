@@ -133,3 +133,13 @@ test('a stored item the person took stays closed, and one they put back keeps it
   // Nor is it the program's where sync looks: a closed item is published.
   assert.match(read('phone_sync_collect.cc'), /identity && !identity->empty\(\) && !closed\.contains\(\*identity\)/);
 });
+
+test('the switch reaches the engine as a posted task, and its first look waits for the file', () => {
+  const posted = between(adapter, 'void LiveProgramsSwitchChanged() {', '\n}\n');
+  assert.match(posted, /PostTask\(FROM_HERE, base::BindOnce\(\[\] \{ ChromeLiveFolders::Get\(\)\.engine\(\)\.SwitchChanged\(\); \}\)\)/);
+  const engine = read('live_folder_engine.cc');
+  const look = between(engine, 'void LiveFolderEngine::SwitchChanged() {', '\n}\n');
+  assert.match(look, /if \(!before && !LiveFolderFileEntries::Get\(\)\.loaded\(\)\) return;/);
+  // The status counts what the folder shows, not what the person took out.
+  assert.match(engine, /status\.items = static_cast<int>\(config::LiveItemsNotClosed\(LiveStoredItemsOf\(\*record\), LiveClosedOf\(\*record\)\)\.size\(\)\);/);
+});

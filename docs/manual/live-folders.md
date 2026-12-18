@@ -113,7 +113,7 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 ## What `config-status.json` says
 
-`liveFolders` lists each folder: its `id`, the `profile`, when it `lastRun`, when it was last updated (`lastOk`), how many `items` it has and how many were `skipped`, and a `problem` when the entry could not make or run the folder. An entry whose folder you deleted is listed too, with the problem "dismissed; the Space menu's Live Folders submenu brings it back". The program is in `programs` as well, with the kind `live_folder`, and with why it is `skipped` when it cannot run.
+`liveFolders` lists each folder: its `id`, the `profile`, when it `lastRun`, when it was last updated (`lastOk`), how many `items` it shows (an item you took out is not counted) and how many were `skipped`, and a `problem` when the entry could not make or run the folder. An entry whose folder you deleted is listed too, with the problem "dismissed; the Space menu's Live Folders submenu brings it back". The program is in `programs` as well, with the kind `live_folder`, and with why it is `skipped` when it cannot run.
 
 ## `local/live-folders.toml`
 

@@ -1169,13 +1169,49 @@ void TheFirstLookRunsWhatWasDueBeforeIt() {
   browser.AddWindow(personal);
   browser.Refresh(personal);
   Check(browser.started == 0, "a folder looked at before the switch is read runs nothing");
+  const std::string review = FolderOf(personal, "review");
+  const std::u16string off = base::UTF8ToUTF16(std::string("Not updating: ") + config::kProgramsSwitchMessage);
+  Check(browser.Notice(personal, review).tooltip == off, "and says the switch is off");
   browser.refusal.clear();
   browser.engine.SwitchChanged();  // the first look finds it on
   Check(browser.started == 1, "the first look that finds the switch on runs the folder that was due");
   browser.Answer("review", Lists({"a"}));
+  Check(browser.Notice(personal, review).tooltip.find(u"Run my programs") == std::u16string::npos, "and the folder no longer names the switch");
   browser.Minute();
   browser.engine.SwitchChanged();
   Check(browser.started == 1, "and a look that finds no change runs nothing");
+}
+
+void TheFirstLookMakesNothingElseDue() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  browser.AddWindow(personal);
+  // The runner knew the switch was on before the first look reached the engine.
+  browser.Refresh(personal);
+  Check(browser.started == 1, "a folder runs when the switch is on");
+  browser.Answer("review", Lists({"a"}));
+  browser.Minute();
+  browser.engine.SwitchChanged();  // the first look
+  Check(browser.started == 1, "a first look that finds the switch on does not run a folder that ran a minute ago");
+}
+
+void TheFirstLookWaitsForTheFile() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* window = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a"}));
+  Check(!FolderOf(personal, "review").empty(), "the folder is made");
+  // At a start, before the config service's first notice: the file has not been read.
+  crescent::LiveFolderFileEntries::Get().ResetForTesting();
+  Check(!crescent::LiveFolderFileEntries::Get().loaded(), "the entries are not read yet");
+  const int redraws = window->redraws;
+  browser.engine.SwitchChanged();  // the first look
+  Check(window->redraws == redraws, "a first look before the file is read draws no folder again (no entry is said to be missing)");
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries(kOne));
+  Check(crescent::LiveFolderFileEntries::Get().loaded(), "once read, the entries are loaded");
 }
 
 void TheSwitchTurningOnRunsWhatWaited() {
@@ -1846,6 +1882,8 @@ int main(int argc, char** argv) {
   TheLastWindowClosingCancelsTheRuns();
   APrivateWindowRunsNothing();
   TheFirstLookRunsWhatWasDueBeforeIt();
+  TheFirstLookMakesNothingElseDue();
+  TheFirstLookWaitsForTheFile();
   TheSwitchTurningOnRunsWhatWaited();
   AnEntryThatChangesIsRunAtOnce();
   TheFullPassMakesAFolderWhoseSpaceCame();

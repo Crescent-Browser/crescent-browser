@@ -80,7 +80,8 @@ std::vector<config::LiveFolderStatus> StatusesOf(LiveFolderProfile& profile, con
         status.skipped = state->skipped;
       }
       if (const base::Value* updated = record->Find(kLiveUpdatedKey); updated && status.last_ok.empty()) status.last_ok = iso(base::ValueToTime(*updated).value_or(base::Time()));
-      status.items = static_cast<int>(LiveStoredItemsOf(*record).size());
+      // What the folder shows: an item the person took out stays stored and closed, and is not counted.
+      status.items = static_cast<int>(config::LiveItemsNotClosed(LiveStoredItemsOf(*record), LiveClosedOf(*record)).size());
       status.problem = LiveNotUpdatingText(*record, resolved.Find(id), profile_name, refusal);
       if (const std::string prefix = "Not updating: "; status.problem.starts_with(prefix)) status.problem.erase(0, prefix.size());
     }
@@ -205,6 +206,9 @@ void LiveFolderEngine::SwitchChanged() {
   const std::optional<bool> before = programs_allowed_;
   programs_allowed_ = allowed;
   if (before && *before == allowed) return;  // no change
+  // Before live-folders.toml has been read, the first look refreshes nothing: a refresh now would say that every folder's entry is missing, and the file's
+  // notice refreshes every window once it is read.
+  if (!before && !LiveFolderFileEntries::Get().loaded()) return;
   // The first look can come after a window's folders were looked at while the switch was not yet read: a folder that was due then runs now, and the
   // programs' status loses the switch's sentence. Only a real turn-on makes every script folder due.
   for (const std::string& key : host_->ProfileKeys()) {
