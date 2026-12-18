@@ -142,7 +142,8 @@ class LiveFolderEngine {
   void MakeScriptFolder(LiveFolderProfile& profile, const std::string& entry_id);
   // Gives a window that opened later the Live Folder pins, except those the person closed. A window that has some of a folder's items is left alone.
   void Fill(LiveFolderProfile& profile, LiveFolderWindow& window);
-  // "Run my programs" may have changed. When it came on, every script folder of every Profile with a window is due at once.
+  // "Run my programs" may have changed. When it came on, every script folder of every Profile with a window is due at once. The first look refreshes every
+  // Profile with a window, so a folder that was due while the switch was not yet read runs then, without making the others due.
   void SwitchChanged();
   // The Profile's last window closed: its program runs that wait or run are cancelled, and nothing is recorded for them.
   void LastWindowClosed(const std::string& profile_key);

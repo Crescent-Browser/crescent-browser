@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
@@ -370,7 +371,10 @@ void TickLiveFolders(BrowserWindowInterface* window) {
   ChromeLiveFolders::Get().engine().Tick(profile);
 }
 
-void LiveProgramsSwitchChanged() { ChromeLiveFolders::Get().engine().SwitchChanged(); }
+// Posted: the first look comes from the first window's setup, and the engine's refresh must not run in the middle of it.
+void LiveProgramsSwitchChanged() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] { ChromeLiveFolders::Get().engine().SwitchChanged(); }));
+}
 
 void RefreshLiveFolderNow(BrowserWindowInterface* window, const std::string& folder_id) {
   if (!CanRunLiveFolders(window)) return;

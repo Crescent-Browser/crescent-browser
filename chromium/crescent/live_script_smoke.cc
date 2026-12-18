@@ -1160,6 +1160,24 @@ void APrivateWindowRunsNothing() {
   Check(browser.started == 0 && window->tabs.empty(), "nothing is run or filled in it");
 }
 
+void TheFirstLookRunsWhatWasDueBeforeIt() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  // The runner has not been told the switch yet when the first window's folders are looked at.
+  browser.refusal = config::kProgramsSwitchMessage;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  Check(browser.started == 0, "a folder looked at before the switch is read runs nothing");
+  browser.refusal.clear();
+  browser.engine.SwitchChanged();  // the first look finds it on
+  Check(browser.started == 1, "the first look that finds the switch on runs the folder that was due");
+  browser.Answer("review", Lists({"a"}));
+  browser.Minute();
+  browser.engine.SwitchChanged();
+  Check(browser.started == 1, "and a look that finds no change runs nothing");
+}
+
 void TheSwitchTurningOnRunsWhatWaited() {
   UseFile(kTwo);
   FakeBrowser browser;
@@ -1827,6 +1845,7 @@ int main(int argc, char** argv) {
   AWindowClosingWhileAnotherStays();
   TheLastWindowClosingCancelsTheRuns();
   APrivateWindowRunsNothing();
+  TheFirstLookRunsWhatWasDueBeforeIt();
   TheSwitchTurningOnRunsWhatWaited();
   AnEntryThatChangesIsRunAtOnce();
   TheFullPassMakesAFolderWhoseSpaceCame();

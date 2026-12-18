@@ -204,11 +204,13 @@ void LiveFolderEngine::SwitchChanged() {
   const bool allowed = host_->ProgramsRefusal().empty();
   const std::optional<bool> before = programs_allowed_;
   programs_allowed_ = allowed;
-  if (!before || *before == allowed) return;  // the first look, or no change
+  if (before && *before == allowed) return;  // no change
+  // The first look can come after a window's folders were looked at while the switch was not yet read: a folder that was due then runs now, and the
+  // programs' status loses the switch's sentence. Only a real turn-on makes every script folder due.
   for (const std::string& key : host_->ProfileKeys()) {
     const std::unique_ptr<LiveFolderProfile> profile = host_->FindProfile(key);
     if (!profile || profile->IsPrivate()) continue;
-    if (allowed) {
+    if (allowed && before) {
       if (const base::ListValue* list = profile->Prefs()->GetDict(kSidebarFoldersPref).FindList("folders")) {
         for (const base::Value& value : *list) {
           const base::DictValue* record = value.GetIfDict();
