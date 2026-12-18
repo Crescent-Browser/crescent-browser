@@ -104,6 +104,7 @@ LibraryFilterChip::LibraryFilterChip(base::WeakPtr<const LibraryKeyboardWatch> w
   GetViewAccessibility().SetName(name);
   Update();
 }
+LibraryFilterChip::~LibraryFilterChip() = default;
 void LibraryFilterChip::SetLook(const std::u16string& text, const std::u16string& name) {
   SetText(text);
   SetTooltipText(name);

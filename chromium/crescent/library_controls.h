@@ -70,6 +70,7 @@ class LibraryFilterChip : public views::LabelButton {
  public:
   LibraryFilterChip(base::WeakPtr<const LibraryKeyboardWatch> watch, const std::u16string& text, const std::u16string& name, bool on,
                     base::RepeatingCallback<void(bool)> changed);
+  ~LibraryFilterChip() override;
   bool is_on() const { return on_; }
   // Another text and name, the chip and its focus staying.
   void SetLook(const std::u16string& text, const std::u16string& name);
