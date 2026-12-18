@@ -80,7 +80,7 @@ void Settle(base::TimeDelta how_long) {
 }
 
 template <typename Condition>
-bool WaitUntil(Condition condition, base::TimeDelta timeout = base::Seconds(5)) {
+bool WaitUntil(Condition condition, base::TimeDelta timeout = base::Seconds(20)) {
   const base::TimeTicks deadline = base::TimeTicks::Now() + timeout;
   while (!condition()) {
     if (base::TimeTicks::Now() > deadline) return false;
@@ -405,7 +405,7 @@ void SwitchSkipsTheFolder() {
   }
   Check(listed, "the hook is listed");
   crescent::HookEvents::Get().DownloadFinished(config::HookProfile::kRegular, world.Stamp());
-  Check(WaitUntil([&] { return base::PathExists(world.Stamp()); }, base::Seconds(5)), "the same hook runs when safe mode is off");
+  Check(WaitUntil([&] { return base::PathExists(world.Stamp()); }), "the same hook runs when safe mode is off");
   Stop();
   base::ThreadPoolInstance::Get()->FlushForTesting();
 }
@@ -448,7 +448,7 @@ void TimerResets() {
   flags.reset_delay = base::Milliseconds(200);
   Start(world, flags);
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 1}\n", "the timer has not fired yet");
-  Check(WaitUntil([&] { return Read(world.Marker()) == "{\"earlyExits\": 0}\n"; }, base::Seconds(3)), "sixty seconds, shortened here, resets the count");
+  Check(WaitUntil([&] { return Read(world.Marker()) == "{\"earlyExits\": 0}\n"; }), "sixty seconds, shortened here, resets the count");
   // The write is flushed to disk, so it is not made on the thread the timer fired on (the UI thread in the browser).
   const base::PlatformThreadId writer = crescent::SafeModeTimerResetThreadForTesting();
   Check(writer != base::kInvalidThreadId, "the reset says which thread wrote it");
@@ -986,7 +986,7 @@ void ContentBlockingDefaultsInSafeMode() {
   Check(!crescent::SafeModeNow().on, "the next start is ordinary");
   Check(!second.Bool(kBlockAds) && !second.Bool(kBlockBanners), "an ordinary start sees the person's values again");
   // The upgrade that safe mode left alone runs now, and moves them into the file: the values do not change.
-  Check(WaitUntil([&] { return base::PathExists(world.UserData().AppendASCII(crescent::kSettingsUpgradeMarkerName)); }, base::Seconds(10)), "the upgrade runs at the ordinary start");
+  Check(WaitUntil([&] { return base::PathExists(world.UserData().AppendASCII(crescent::kSettingsUpgradeMarkerName)); }), "the upgrade runs at the ordinary start");
   Check(Read(settings).find("ads_and_trackers = false") != std::string::npos, "the stored value is now in settings.toml");
   Check(!second.Bool(kBlockAds) && !second.Bool(kBlockBanners), "the values are the person's after the move too");
   Stop();

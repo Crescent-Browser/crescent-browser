@@ -45,6 +45,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
@@ -140,6 +141,13 @@ struct Attached {
     CommandFileEntries::Get().ResetForTesting();
   }
   const config::FileStatus* Status() const { return service.status("commands.jsonc"); }
+  // The service has read what is on disk now, and this thread has been told: EnsureFolderExists reads every changed file and answers after what it found is
+  // delivered. For a check that an edit changed nothing, which must not pass only because the edit had not been read yet.
+  void ReadNow() {
+    bool done = false;
+    service.EnsureFolderExists(base::BindLambdaForTesting([&](bool) { done = true; }));
+    Check(WaitUntil([&] { return done; }), "the service reads what is on disk");
+  }
   ConfigService service;
 };
 
@@ -582,7 +590,7 @@ void LiveEditsAndADeletedFile() {
   const int before_comment = notified;
   Write(w.Commands(), R"(// a note
 {"commands": [{"id": "user.a", "title": "Alpha 2", "url": "https://a2.example", "aliases": ["al"]}, {"id": "user.b", "title": "Beta", "url": "https://b.example"}]})");
-  Settle(base::Milliseconds(300));
+  attached.ReadNow();
   Check(notified == before_comment && Entries().size() == 2, "a new comment changes no entry and tells nobody");
   // The file deleted: the shipped default (which has no entries) is all that is left.
   base::DeleteFile(w.Commands());
@@ -592,7 +600,7 @@ void LiveEditsAndADeletedFile() {
   Write(w.Commands(), "");
   Check(WaitUntil([&] { return attached.Status()->state == config::FileState::kOk; }), "an empty file is fine");
   Write(w.Commands(), "// my commands will go here\n");
-  Settle(base::Milliseconds(200));
+  attached.ReadNow();
   Check(attached.Status()->state == config::FileState::kOk && Entries().empty(), "a file of comments is fine");
   // A byte order mark (some editors write one).
   Write(w.Commands(), std::string("\xEF\xBB\xBF{\"commands\": [{\"id\": \"user.a\", \"title\": \"A\", \"url\": \"https://a.example\"}]}"));
