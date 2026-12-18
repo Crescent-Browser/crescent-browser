@@ -1241,7 +1241,7 @@ executable("menus_file_smoke") {
 # stand-ins for its windows and its program runner.
 executable("live_script_smoke") {
   testonly = true
-  sources = [ "live_script_smoke.cc" ]
+  sources = [ "live_script_smoke.cc", "sidebar_outline.h", "spaces_board_policy.h" ]
   deps = [ ":config_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("links_file_smoke") {

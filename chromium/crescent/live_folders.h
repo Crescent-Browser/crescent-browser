@@ -16,8 +16,8 @@ inline constexpr char kLiveItemsKey[] = "live_items";
 // A folder that a program fills (live-folders.toml): the id of its [live.<id>] table. The folder keeps its items in kLiveItemsKey as a feed folder does; the browser
 // keeps them out of sync (phone_sync_collect.h: CollectedPin::generated), as nothing but the program can say what they are.
 inline constexpr char kLiveScriptKey[] = "live_script";
-// The identities of the stored items that the person closed (or unpinned): no window is given them again. An identity is forgotten once the program's answer (or the
-// feed) no longer lists it. Feed folders and script folders alike.
+// The identities of the stored items that the person closed, unpinned, moved out of the folder or made a Favorite: no window is given them again, and the fill does not
+// close or retitle a pin of theirs. An identity is forgotten once the program's answer (or the feed) no longer lists it. Feed folders and script folders alike.
 inline constexpr char kLiveClosedKey[] = "live_closed";
 // When the folder last took an answer from its program or feed (base::TimeToValue). A script folder without it has never loaded.
 inline constexpr char kLiveUpdatedKey[] = "live_updated";

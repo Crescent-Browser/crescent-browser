@@ -211,11 +211,13 @@ void ProgramFilledFolders() {
   // Two the folder still lists that the person has taken: moved to another folder, and made a Favorite.
   script_items.Append(base::DictValue().Set("id", "moved-item").Set("url", "https://example.com/4").Set("title", "Four"));
   script_items.Append(base::DictValue().Set("id", "favorite-item").Set("url", "https://example.com/5").Set("title", "Five"));
+  // One the person took out and put back: it is in the folder again, and on its closed list.
+  script_items.Append(base::DictValue().Set("id", "returned-item").Set("url", "https://example.com/6").Set("title", "Six"));
   base::ListValue feed_items;
   feed_items.Append(base::DictValue().Set("id", "feed-1").Set("url", "https://example.com/news/1").Set("title", "News one"));
   auto record = [](const char* id, const char* name) { return base::DictValue().Set("id", id).Set("name", name).Set("space_id", kHome).Set("parent_id", ""); };
   base::ListValue records;
-  records.Append(record("script-folder", "Review").Set("live_script", "review").Set("live_items", std::move(script_items)));
+  records.Append(record("script-folder", "Review").Set("live_script", "review").Set("live_items", std::move(script_items)).Set("live_closed", base::ListValue().Append("returned-item")));
   records.Append(record("feed-folder", "News").Set("live_feed", "https://example.com/feed.xml").Set("live_items", std::move(feed_items)));
   records.Append(record("plain", "Mine"));
   // A folder with a live_script and no items yet, and one whose live_script is empty text: no pin is the program's.
@@ -238,7 +240,8 @@ void ProgramFilledFolders() {
             {"plain-pin", "https://example.com/plain", "Plain", "", kHome, "plain", false},
             {"odd-item", "https://example.com/odd", "Odd", "", kHome, "odd", false},
             {"moved-item", "https://example.com/4", "Four", "", kHome, "plain", false},
-            {"favorite-item", "https://example.com/5", "Five", "", kHome, "script-folder", true}};
+            {"favorite-item", "https://example.com/5", "Five", "", kHome, "script-folder", true},
+            {"returned-item", "https://example.com/6", "Six", "", kHome, "script-folder", false}};
   MarkGeneratedPins(folders, &p);
   std::set<std::string> generated;
   for (const CollectedPin& pin : p.pins)
@@ -252,6 +255,7 @@ void ProgramFilledFolders() {
   Check(Find(s, Id(p, "feed-1")) && Find(s, Id(p, "feed-1"))->parent == Id(p, "feed-folder"), "the items of a feed's folder are still published");
   Check(Find(s, Id(p, "plain-pin")) && Find(s, Id(p, "odd-item")), "pins of other folders are published, and a live_script with no id is none");
   Check(Find(s, Id(p, "moved-item")) && Find(s, Id(p, "favorite-item")), "an item the person moved out of the folder, or made a Favorite, is theirs and published");
+  Check(Find(s, Id(p, "returned-item")) != nullptr, "and so is one they put back into it");
   Check(Find(s, Id(p, "new-script-folder")) != nullptr, "a folder that has no items yet is published");
 
   // Nothing is marked from a Profile with no folders, and a mark does not outlive the items it was made from.

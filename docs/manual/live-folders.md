@@ -70,7 +70,8 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 
 * A new address becomes a pin that is not loaded. It opens when you click it.
 * An address that is no longer listed closes its pin in every window. Only a pin that is still in the folder closes.
-* A pin the folder made is yours once you unpin it, move it out of the folder or make it a Favorite. While you keep it, the folder does not close it or rename it, and does not add the address a second time, however often the program lists it.
+* A pin the folder made is yours once you unpin it, move it out of the folder or make it a Favorite. The folder does not close it or rename it, also if you put it back.
+* The folder does not add that address again while the program keeps listing it, even after you later remove your own copy. If the program stops listing the address and lists it again later, it is a new page and the folder adds it. It does not add it while you still have your copy, except when the folder was moved to another Space since it first added the page. An address past the first `max_items` counts as not listed.
 * A pin you unpin or remove stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. Removing or unpinning it on your phone or another computer counts the same. A feed folder does the same.
 * The pins you made in the folder are yours. Crescent never closes, moves or renames them. If you pinned a page that the program lists too, the program does not add it again.
 * A pin that is not loaded takes the program's latest title.
@@ -103,8 +104,9 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 * **Delete Folder**, or deleting the folder's Space, removes the folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the menu of the Space the entry names: **Live Folders**, then the entry's name. With two Spaces of that name, it is the first of them.
 * Deleting the folder or its Space on your phone or another computer counts the same, once sync applies it here.
 * **Delete Space** with **Move** moves a program's folder and its pins to the other Space as a plain folder. It no longer updates, and its pins are yours. Crescent does not make the Live Folder again by itself.
+* Those pins (up to 50) then sync to your phone and your other computers, like any pin of yours.
 * A feed folder stays a feed when **Delete Space** with **Move** moves all of the Space's tabs.
-* If some tabs cannot move, the Space stays, with its Live Folders as they were. The new folders in the other Space are plain ones, for a feed too.
+* If some tabs cannot move, the Space stays, with its Live Folders as they were. The new folders in the other Space are plain ones, for a feed too. A pin that did move counts as one you moved out: the Live Folder does not add it again.
 * If you take the entry out of the file, the folder stays and stops updating. Its tooltip says "Not updating: live-folders.toml has no [live.review]".
 * If you change `name`, nothing happens to a folder that exists. The folder follows the entry by its id, whatever you called it.
 * An entry with `profile` for another Profile does not touch this Profile's folder; the folder's tooltip says which Profile the entry is for.
@@ -121,5 +123,4 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 * At most 50 tables, 50 items a folder, 256 KiB of output and 30 seconds a run.
 * One Live Folder program at a time on this computer. Others wait, and 64 refreshes can wait. One more than that is asked for again a minute later.
-* If you move a pin out of the folder and later remove it, and the program still lists its page, the page comes back into the folder.
 * If moving one folder to another Space stops half way, there may be two folders with the same program or feed. Delete one of them.

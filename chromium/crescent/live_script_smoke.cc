@@ -10,7 +10,8 @@
 //   * an answer adds the new items and drops the ones that went in every window of the Profile, keeps the identity of the ones that stay (with the program's latest title),
 //     leaves out an address that the person's own pins hold already, and an empty answer empties the folder; an item the person closed stays closed, in later windows and after
 //     a restart, until it leaves the list; a tab or pin that the person has unpinned or moved out of the folder is theirs, whatever the list does: it is never closed,
-//     forgotten, retitled or kept as an item;
+//     forgotten or retitled, and a stored item they took stays stored and closed, so that it is not added again after they remove their copy, also in a folder that was
+//     moved to another Space and has a new id;
 //   * a run that fails (exit code, time, too much output, text that is not an answer, a program that never started) changes nothing in the folder, tells why in the words the
 //     tooltip has, and moves the next try to 5, 10 and 20 minutes after the run started, then to the folder's own interval; one at a time; Refresh Now forces a try;
 //   * one run serves every window; a window that closes while another stays changes nothing; the last one cancels the Profile's runs; a private window runs nothing; the
@@ -62,6 +63,7 @@
 #include "crescent/live_script_state.h"
 #include "crescent/script_runner.h"
 #include "crescent/space_operations.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/workspace_registry.h"
 #include "url/gurl.h"
 #include <native/core/config/live_folders_map.h>
@@ -1314,6 +1316,7 @@ void AnItemListedAgainLeavesThePersonsTab() {
   answer({"x", "y"});
   CheckText(Held(first, folder), "-x y", "x listed again while the person has the tab: the window that has it is given no pin");
   CheckText(Held(second, folder), "y", "and neither is any other");
+  // It left the list above, so it was forgotten: listed again it is an address the folder does not hold.
   CheckText(StoredIds(*RecordIn(personal, folder)), IdentityOf(first, "y"), "it is not stored as an item, so nothing marks the person's page as the program's");
   answer({"y"});
   CheckText(Held(first, folder), "-x y", "x leaving again closes nothing of the person's");
@@ -1369,7 +1372,7 @@ void APinMadeAgainOutsideTheFolderIsThePersons() {
   Check(crescent::LiveClosedOf(*RecordIn(personal, folder)) == std::vector<std::string>{x}, "the unpin is recorded");
   PinIn(personal, x, "");
   answer(renamed);
-  CheckText(StoredIds(*RecordIn(personal, folder)), IdentityOf(first, "y"), "a stored item the person pinned elsewhere is an item no longer");
+  CheckText(StoredIds(*RecordIn(personal, folder)), x + " " + IdentityOf(first, "y"), "a stored item the person pinned elsewhere stays stored");
   CheckText(second->tabs.back().title, "x", "their pin keeps its title");
   Check(crescent::LiveClosedOf(*RecordIn(personal, folder)) == std::vector<std::string>{x}, "and it stays closed while it is listed");
   answer(only_y);
@@ -1434,6 +1437,108 @@ void APinMovedOutOfTheFolderStays() {
   CheckText(Held(first, folder), "x@mine -y -z", "the tab stays");
   CheckText(Held(second, folder), "x@mine z", "and nothing is closed for an address the person holds");
   Check(personal.forgotten.size() == 1 && KeptIn(personal, z) == folder, "or forgotten");
+}
+
+// The person moves the Live Folder to another Space (space_menu.cc MoveFolderToSpaceAt): it is made again there under a new id, its record whole (CopyFolderSubtree), its
+// pins keep their identities and go with it, and the old folder goes. Gives the new id.
+std::string MoveFolderTo(FakeProfileState& profile, const std::string& folder, const std::string& space) {
+  const std::string to = profile.space_ids.at(space);
+  const base::DictValue& registry = profile.prefs.GetDict(crescent::kWorkspaceRegistryPref);
+  base::DictValue folders = profile.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+  const auto new_id = [] { return base::Uuid::GenerateRandomV4().AsLowercaseString(); };
+  const auto copy = crescent::CopyFolderSubtree(folders, folder, to, "", new_id);
+  CHECK(copy.has_value());
+  for (const base::Value& value : copy->records) folders.FindList("folders")->Append(value.Clone());
+  CHECK(crescent::DeleteSidebarFolder(folders, registry, folder).has_value());
+  profile.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(folders));
+  for (const auto& window : profile.windows) {
+    for (FakeTab& tab : window->tabs) {
+      if (tab.folder != folder) continue;
+      tab.folder = copy->root;
+      tab.space = to;
+    }
+  }
+  for (auto& [identity, pin] : profile.kept) {
+    if (pin.folder == folder) pin.folder = copy->root;
+  }
+  return copy->root;
+}
+// The person's own copy of the item goes, pin or tab, in every window, with nothing told to the Live Folders.
+void RemoveCopies(FakeProfileState& profile, const std::string& identity) {
+  for (const auto& window : profile.windows) std::erase_if(window->tabs, [&identity](const FakeTab& tab) { return tab.identity == identity; });
+  profile.kept.erase(identity);
+}
+
+// A folder that was moved to another Space has a new id while its items keep the identities made from the old one. What the person takes out of it is theirs, and is not
+// added a second time, also once they have removed their own copy.
+void AnItemTakenOutOfAMovedFolderIsNotAddedAgain() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"v", "x", "y", "z"}));
+  const std::string made = FolderOf(personal, "review");
+  const std::string v = IdentityOf(first, "v"), x = IdentityOf(first, "x"), y = IdentityOf(first, "y"), z = IdentityOf(first, "z");
+  const std::string folder = MoveFolderTo(personal, made, "Home");
+  Check(folder != made && FolderOf(personal, "review") == folder, "the moved folder is the entry's, under a new id");
+  const auto answer = [&](std::initializer_list<const char*> names) {
+    browser.RefreshNow(personal, folder);
+    Check(browser.Answer("review", Lists(names)), "the program answers for the moved folder");
+  };
+  // x is moved to another folder; y is unpinned, and its tab closed only after an answer.
+  PinIn(personal, x, "mine");
+  Unpin(personal, first, "y");
+  for (const char* run : {"first", "second"}) {
+    answer({"v", "x", "y", "z"});
+    CheckText(Held(first, folder), "v x@mine -y z", std::string("no second pin for what the person took, at the ") + run + " answer");
+    CheckText(Held(second, folder), "v x@mine z", std::string("in any window, at the ") + run + " answer");
+  }
+  CheckText(StoredIds(*RecordIn(personal, folder)), v + " " + x + " " + y + " " + z, "the items stay stored under the identities they have");
+  Check(crescent::LiveClosedOf(*RecordIn(personal, folder)) == std::vector<std::string>{y, x}, "and what the person took is closed");
+  CloseTab(first, "y");
+  RemoveCopies(personal, x);
+  // v is unpinned and its tab closed before any answer.
+  Unpin(personal, first, "v");
+  CloseTab(first, "v");
+  for (const char* run : {"third", "fourth"}) {
+    answer({"v", "x", "y", "z"});
+    CheckText(Held(first, folder), "z", std::string("nor after the person removed their copies, at the ") + run + " answer");
+    CheckText(Held(second, folder), "z", std::string("in any window, at the ") + run + " answer");
+  }
+  FakeWindowState* later = browser.AddWindow(personal);
+  browser.Fill(personal, later);
+  CheckText(Pins(later), "z", "a window opened later is not given them");
+  // What the program stops listing is forgotten, and is a new item when it lists it again.
+  answer({"z"});
+  Check(RecordIn(personal, folder)->Find(crescent::kLiveClosedKey) == nullptr, "what left the list is no longer closed");
+  answer({"v", "x", "y", "z"});
+  CheckText(Held(first, folder), "z v x y", "listed again after that, they are new items");
+}
+
+// A pin the person moves out of the folder and puts back is theirs: it is not retitled, and not closed when its address leaves the list.
+void AnItemPutBackStaysThePersons() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"x", "y"}));
+  const std::string folder = FolderOf(personal, "review");
+  const std::string x = IdentityOf(first, "x");
+  PinIn(personal, x, "mine");
+  browser.RefreshNow(personal, folder);
+  Check(browser.Answer("review", Lists({"x", "y"})), "the program answers while the pin is elsewhere");
+  PinIn(personal, x, folder);
+  browser.RefreshNow(personal, folder);
+  Check(browser.Answer("review", Exited(0, R"([{"title":"X again","url":"https://example.com/x"},{"title":"y","url":"https://example.com/y"}])")), "it answers with another title");
+  CheckText(first->tabs[0].title, "x", "the pin that was put back keeps its title");
+  Check(!personal.retitled_pins.contains(x), "and so does the Profile's record of it");
+  browser.RefreshNow(personal, folder);
+  Check(browser.Answer("review", Lists({"y"})), "it lists x no longer");
+  CheckText(Held(first, folder), "x y", "the pin that was put back stays");
+  Check(personal.forgotten.empty(), "and is not forgotten");
 }
 
 // A pin removed on a phone reaches the Live Folders as an unpin does (phone_sync_apply.cc RemovePin): the pin goes in every window and is not given back.
@@ -1729,6 +1834,8 @@ int main(int argc, char** argv) {
   AnItemListedAgainLeavesThePersonsTab();
   APinMadeAgainOutsideTheFolderIsThePersons();
   APinMovedOutOfTheFolderStays();
+  AnItemTakenOutOfAMovedFolderIsNotAddedAgain();
+  AnItemPutBackStaysThePersons();
   AnItemRemovedOnAPhoneStaysRemoved();
   APlaceChosenAgainRunsAtOnce();
   AFullQueueIsNoFailure();

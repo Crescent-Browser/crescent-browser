@@ -240,11 +240,8 @@ std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_
     }
     record->Set(kLiveItemsKey, std::move(stored));
     applied.closed = LiveClosedOf(*record);
-    // What the person holds elsewhere is still listed: a closed one stays closed.
-    std::vector<config::LiveStoredItem> listed = applied.plan.items;
-    for (const std::string& identity : applied.plan.held) listed.push_back({identity, std::string(), std::string()});
     base::ListValue still_closed;
-    for (const std::string& identity : config::KeepListedClosed(applied.closed, listed)) still_closed.Append(identity);
+    for (const std::string& identity : config::LiveClosedAfter(applied.closed, applied.plan)) still_closed.Append(identity);
     if (still_closed.empty()) {
       record->Remove(kLiveClosedKey);
     } else {

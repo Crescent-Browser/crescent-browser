@@ -605,12 +605,41 @@ void Plan() {
   CheckEq(Urls(p.added), "https://new", "and is not new");
   Check(p.own == 1 && JoinedIds(p.held) == "id:https://held", "it is counted and told");
   p = PlanLiveAnswer({Stored("https://held", "Old"), Stored("https://other")}, {Item("https://held", "New"), Item("https://other")}, none, Ident, {"id:https://held"});
-  CheckEq(Urls(p.items), "https://other", "a stored item the person holds elsewhere is an item no longer");
-  Check(p.retitled.empty() && JoinedIds(p.held) == "id:https://held", "and is not retitled");
-  CheckEq(JoinedIds(p.removed), "id:https://held", "the record gives it up");
+  CheckEq(Urls(p.items), "https://held https://other", "a stored item the person holds elsewhere stays stored");
+  Check(p.added.empty() && p.retitled.empty() && JoinedIds(p.held) == "id:https://held", "and is not added or retitled");
+  Check(p.removed.empty(), "and nothing is removed for it");
   // The stored identity is the one that counts, not the one the address would make now.
-  p = PlanLiveAnswer({Stored("https://a", "A", "old-identity")}, {Item("https://a", "A")}, none, Ident, {"old-identity"});
-  Check(p.items.empty() && JoinedIds(p.held) == "old-identity", "a stored item is held by its stored identity");
+  // Two answers and a third, as they go with a folder that has a new id: `Ident` would now give the address another identity than the stored one.
+  const std::vector<LiveStoredItem> moved = {Stored("https://a", "A", "old-identity")};
+  p = PlanLiveAnswer(moved, {Item("https://a", "A")}, none, Ident, {"old-identity"});
+  Check(p.added.empty() && p.items == moved && JoinedIds(p.held) == "old-identity", "a stored item is held by its stored identity");
+  std::vector<std::string> closed = LiveClosedAfter({}, p);
+  CheckEq(JoinedIds(closed), "old-identity", "and is closed from then on");
+  p = PlanLiveAnswer(p.items, {Item("https://a", "A")}, none, Ident, {"old-identity"});
+  Check(p.added.empty() && p.items == moved, "the second answer adds nothing");
+  closed = LiveClosedAfter(closed, p);
+  CheckEq(JoinedIds(closed), "old-identity", "and it is closed once");
+  // The person removes their copy: the address is still not added, and no window is given it.
+  p = PlanLiveAnswer(p.items, {Item("https://a", "A")}, none, Ident);
+  Check(p.added.empty() && p.removed.empty() && p.items == moved, "nor does the third, after the person removed their copy");
+  closed = LiveClosedAfter(closed, p);
+  Check(JoinedIds(closed) == "old-identity" && LiveItemsNotClosed(p.items, closed).empty(), "which no window is given");
+
+  // The same for an unpin (closed at once) and the tab then closed, so that nothing is held at the answers.
+  closed = {"old-identity"};
+  p = PlanLiveAnswer(moved, {Item("https://a", "A")}, none, Ident, {"old-identity"});
+  closed = LiveClosedAfter(closed, p);
+  for (const char* run : {"first", "second"}) {
+    p = PlanLiveAnswer(p.items, {Item("https://a", "A")}, none, Ident);
+    closed = LiveClosedAfter(closed, p);
+    Check(p.added.empty() && p.items == moved && JoinedIds(closed) == "old-identity", std::string("unpinned and its tab closed: the ") + run + " answer after adds nothing");
+  }
+
+  // What the program no longer lists is forgotten, held or not, and only a stored item is ever closed.
+  p = PlanLiveAnswer(moved, {}, none, Ident, {"old-identity"});
+  Check(p.items.empty() && LiveClosedAfter({"old-identity"}, p).empty(), "a held item that left the list is pruned");
+  p = PlanLiveAnswer({}, {Item("https://held")}, none, Ident, {"id:https://held"});
+  Check(p.items.empty() && LiveClosedAfter({}, p).empty(), "an address the folder never held is not stored or closed");
 
   // A repeat inside an answer: the first wins.
   p = PlanLiveAnswer({}, {Item("https://a", "first"), Item("https://a", "second")}, none, Ident);

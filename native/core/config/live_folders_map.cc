@@ -430,8 +430,13 @@ LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::ve
     next.identity = known != by_url.end() ? known->second->identity : identity_for(item.url);
     // The person has a tab or pin of this identity elsewhere: the address is theirs, whether it was stored or not.
     if (held.contains(next.identity)) {
-      ++plan.own;
       plan.held.push_back(next.identity);
+      // A stored one stays stored: a folder that has a new id would make another identity of the address, one that nobody holds, and add it again.
+      if (known == by_url.end()) {
+        ++plan.own;
+      } else if (current.insert(next.identity).second) {
+        plan.items.push_back(std::move(next));
+      }
       continue;
     }
     // The person's own pin has this address already: the item is not added (a stored item is never taken away by it).
@@ -520,6 +525,13 @@ bool LiveRunWasNotMade(std::string_view skipped, bool cancelled) {
 }
 
 // ---- What the person closed ----
+
+std::vector<std::string> LiveClosedAfter(std::vector<std::string> closed, const LivePlan& plan) {
+  for (const std::string& identity : plan.held) {
+    if (std::ranges::find(closed, identity) == closed.end()) closed.push_back(identity);
+  }
+  return KeepListedClosed(closed, plan.items);
+}
 
 std::vector<std::string> KeepListedClosed(const std::vector<std::string>& closed, const std::vector<LiveStoredItem>& listed) {
   std::set<std::string> identities;

@@ -90,9 +90,9 @@ struct LiveApplied {
 // Takes `items` (as LiveItemsToShow gives them) into the record of `folder_id` in `folders`: the folder's items become the answer's, `live_updated` becomes `now`. Items the
 // folder held keep their identity, a new one has `identity_for(url)`, a new one whose address is in `own_urls` (a pin of the person's own in this folder) is not added. The
 // person's own pins are not touched, and an item the person closed is still stored, so it does not come back; what the answer no longer lists is forgotten from the closed
-// ones too. An address whose identity is in `held` (a tab or pin of the person's that is not a pinned item of this folder) is the person's: it is not stored
-// (LivePlan::held), and a closed one stays closed while it is listed. None when there is no such folder. Does not look at the Spaces:
-// the caller saves `folders` after checking it (IsValidSidebarFolders).
+// ones too. An address whose identity is in `held` (a tab or pin of the person's that is not a pinned item of this folder) is the person's: a new one is not stored
+// (LivePlan::held), a stored one stays stored and is closed from now on (config::LiveClosedAfter), so it is not added again after the person removes their copy. None when
+// there is no such folder. Does not look at the Spaces: the caller saves `folders` after checking it (IsValidSidebarFolders).
 std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_view folder_id, const std::vector<config::LiveItem>& items, const std::set<std::string>& own_urls,
                                           base::Time now, const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held = {});
 

@@ -154,7 +154,8 @@ struct LiveStoredItem {
 };
 
 struct LivePlan {
-  // What the folder holds after this answer, in the program's order: the items already stored that are still listed (with the program's latest title) and the new ones.
+  // What the folder holds after this answer, in the program's order: the items already stored that are still listed (with the program's latest title) and the new ones. A
+  // stored item that the person holds elsewhere is one of them too, so that its identity is not forgotten (see `held`).
   std::vector<LiveStoredItem> items;
   // The new ones: they become unloaded pins in every window. An item the person closed is still stored, so it is never here again.
   std::vector<LiveStoredItem> added;
@@ -162,9 +163,10 @@ struct LivePlan {
   std::vector<std::string> removed;
   // The stored items that are still listed with another title than the one stored: an item that is not open takes it.
   std::vector<LiveStoredItem> retitled;
-  // How many items were left out because the person has the address already: in a pin of their own in the folder, or in a tab or pin elsewhere.
+  // How many new addresses were left out because the person has them already: in a pin of their own in the folder, or in a tab or pin elsewhere.
   size_t own = 0;
-  // The identities of the listed addresses that the person holds elsewhere (`held`): not stored, and nothing of theirs is closed for them.
+  // The identities of the listed addresses that the person holds elsewhere (`held`): nothing of theirs is closed or retitled for them. A new one is not stored; a stored
+  // one stays in `items` and the caller puts it on the closed list (LiveClosedAfter).
   std::vector<std::string> held;
   bool operator==(const LivePlan&) const = default;
 };
@@ -172,7 +174,8 @@ struct LivePlan {
 // `stored` is what the record held, `answer` the program's items with their addresses and titles already in the form the browser shows (address as the browser writes it,
 // the site's name for a missing title), `own_urls` the addresses of the person's own pins in the folder (pins that are not one of `stored`). A stored item keeps its identity
 // whatever the folder's id is now; a new one takes `identity_for(url)`. In one answer the first item with an address wins, and so does the first with an identity.
-// `held` are the identities of the tabs and pins of the person's that are not pinned items of this folder: an address with one of them, stored or new, is left out.
+// `held` are the identities of the tabs and pins of the person's that are not pinned items of this folder: an address with one of them, stored or new, is never added or
+// retitled, and is not in `removed`. A stored one is checked and kept under its stored identity.
 LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::vector<LiveItem>& answer, const std::set<std::string>& own_urls,
                         const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held = {});
 
@@ -210,6 +213,9 @@ bool LiveRunWasNotMade(std::string_view skipped, bool cancelled);
 
 // ---- What the person closed ----
 
+// The closed list after an answer: what was closed before, and every stored item the person holds elsewhere (they moved it out of the folder, made it a Favorite or
+// unpinned it), which stays closed after they remove their own copy. Only the identities in `plan.items` are kept.
+std::vector<std::string> LiveClosedAfter(std::vector<std::string> closed, const LivePlan& plan);
 // The closed identities that are still listed: an entry is forgotten once the program's answer (or the feed) no longer lists it. In `closed`'s order.
 std::vector<std::string> KeepListedClosed(const std::vector<std::string>& closed, const std::vector<LiveStoredItem>& listed);
 // The stored items a window may be given: not the ones the person closed.

@@ -522,11 +522,23 @@ Live rows of a script folder are **not sent to the Hub** (sync design, decision 
 - Leaving live rows out of sync changes what the phone shows for that folder: it shows the folder with the person's own pins only.
 - Two computers with the same entry each fill their own folder. That is the intended result.
 
+### Items the person took out
+
+Decided on 2026-12-18. An item the person moved out of the folder, made a Favorite or unpinned is theirs. A Favorite counts the same as a move out.
+
+- The folder keeps the item in `live_items`, under the identity it was stored with, and puts it on `live_closed`. So every check uses the stored identity, also after the folder gets a new id (a move to another Space, or Delete Space with Move).
+- The program does not add that address to this folder again, even after the person removes their own copy. An unpin or a removal is noted at once; a move or a Favorite at the folder's next answer.
+- A closed item is never given to a window, and the folder never closes, renames or hides from sync a pin of it that the person puts back.
+- What the program stops listing is forgotten, closed or not. Listed again later, it is a new item. It is added unless a tab or pin of the person's holds its identity, which in a folder with a new id an older copy does not.
+
+### Delete Space with Move and sync
+
+A program folder's copy in the other Space is plain. So its former program pins (up to 50) start to sync to the phone and other computers like any of the person's pins.
+
 ### Known limits
 
-Noted on 2026-12-18. Neither is to be changed now.
+Noted on 2026-12-18. Not to be changed now.
 
-- An item that the person moved out of the folder, and later removed while the program still lists it, comes back into the folder.
 - Moving a single folder to another Space that stops half way may leave two folders with the same source.
 
 ## (e) Safe mode

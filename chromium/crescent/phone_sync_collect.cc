@@ -101,17 +101,24 @@ void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile
       if (!folder) {
         continue;
       }
+      // An item the person closed is theirs where they still have a pin of it: one they took out and put back into the folder is published.
+      std::set<std::string> closed;
+      if (const base::ListValue* taken = record->FindList(kLiveClosedKey)) {
+        for (const base::Value& entry : *taken) {
+          if (entry.is_string()) closed.insert(entry.GetString());
+        }
+      }
       for (const base::Value& item : *items) {
         // An item is {id, url, title}; early builds stored the identity alone.
         const std::string* identity = item.is_string() ? &item.GetString() : (item.is_dict() ? item.GetDict().FindString("id") : nullptr);
-        if (identity && !identity->empty()) {
+        if (identity && !identity->empty() && !closed.contains(*identity)) {
           generated.emplace(*folder, *identity);
         }
       }
     }
   }
   for (CollectedPin& pin : profile->pins) {
-    // Only while it is still a pin in that folder: moved out of it, or made a Favorite, it is the person's.
+    // Only while it is a pin in that folder and not closed: moved out of it, or made a Favorite, it is the person's.
     pin.generated = !pin.favorite && generated.contains({pin.folder, pin.identity});
   }
 }

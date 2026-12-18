@@ -431,6 +431,7 @@ void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& fold
   if (!applied) return;
   const config::LivePlan& plan = applied->plan;
   // Items that left the list close in every window. What the person had closed or unpinned, and what they hold elsewhere, is theirs: it is left as it is.
+  // (A stored item they hold is still in the plan's items; `held` also covers a record from before that kept no address.)
   std::set<std::string> gone(plan.removed.begin(), plan.removed.end());
   for (const std::string& identity : applied->closed) gone.erase(identity);
   for (const std::string& identity : plan.held) gone.erase(identity);
@@ -459,6 +460,7 @@ void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& fold
   if (script && !plan.retitled.empty()) {
     std::map<std::string, std::string> titles;
     for (const config::LiveStoredItem& item : plan.retitled) titles.emplace(item.identity, item.title);
+    for (const std::string& identity : applied->closed) titles.erase(identity);  // one the person took out and put back is theirs: it keeps its title
     std::set<std::string> retitled;
     for (const auto& window : profile.Windows()) {
       const std::vector<LiveTab> tabs = window->Tabs();

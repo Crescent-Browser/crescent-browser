@@ -121,7 +121,7 @@ PinCounts CountPins(const std::vector<CollectedPin>& pins);
 void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile);
 
 // Marks the pins that a program made: those whose identity is one of the items a Live Folder with a `live_script` holds (kLiveItemsKey of its record in the Profile's sidebar folders) and
-// that are still in that folder, not Favorites. A pin the person moved out of it, a pin the person made in such a folder, and an item of a feed folder (`live_feed`, which the Hub's other computers can reproduce from the feed as well), are not marked: they are the person's, and sent.
+// that are still in that folder, not Favorites, and not on its closed list (kLiveClosedKey). A pin the person moved out of it (also one they moved back), a pin the person made in such a folder, and an item of a feed folder (`live_feed`, which the Hub's other computers can reproduce from the feed as well), are not marked: they are the person's, and sent.
 void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile);
 
 // The id an older build gave the Space it made up for a Profile that had none ("home-<profile>"). Nothing is made up now (AppendProfile); the id is still known, to bind a real Space to it and to leave it on the Hub.

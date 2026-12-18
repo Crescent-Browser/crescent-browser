@@ -122,3 +122,14 @@ test('a folder or a Space that sync deletes goes through the functions that dism
   assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /&FinishLastSpaceDeletion/);
   assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), deletion->id, std::string\(\), \/\*last=\*\/true\);/);
 });
+
+test('a stored item the person took stays closed, and one they put back keeps its title', () => {
+  const state = read('live_script_state.cc');
+  const apply = between(state, 'std::optional<LiveApplied> ApplyLiveItems(', '\n}\n');
+  assert.match(apply, /config::LiveClosedAfter\(applied\.closed, applied\.plan\)\) still_closed\.Append\(identity\);/);
+  const engine = read('live_folder_engine.cc');
+  const retitle = between(engine, 'if (script && !plan.retitled.empty()) {', 'window->RetitleUnopened(');
+  assert.match(retitle, /for \(const std::string& identity : applied->closed\) titles\.erase\(identity\);/);
+  // Nor is it the program's where sync looks: a closed item is published.
+  assert.match(read('phone_sync_collect.cc'), /identity && !identity->empty\(\) && !closed\.contains\(\*identity\)/);
+});
