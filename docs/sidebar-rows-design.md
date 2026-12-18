@@ -553,6 +553,16 @@ Per pointer move, over §15: one division and a compare (n comes from the cached
 - Source guards (`tests/`): `JoinRow` takes the anchor; the pending drop carries and resets it; the indicator draws the place.
 - Live (parent, mini, bench profile): a Today tab onto a single row's left and right; onto a 2-page split at all 3 places; a 3-page split at all 4; a folder's pin onto a split in a folder; a split of 4 ("Split is full"); an unloaded pin dropped (its favicon shows); a half-scrolled target row; a narrow sidebar; the same spot from the line drag and the folder-pin drag giving the same place; each time the preview just before release matches the row after the drop.
 
+### As built
+Where the code differs from the text above (the code is right):
+- The preview's segment edges are the places' boundaries to the pixel: `JoinSegmentEdge(width, count, i)` is the first pixel of segment `i` (rounded up), the same pixel `JoinSlotAt` gives place `i`, so the divider drawn and the place chosen never disagree by one pixel.
+- Narrow (under 110 px) and stacked rows (a row at least one and a half rows tall) draw the n + 1 boxes at the middle of each segment, so the box is where the pointer is. The word "Split" is not drawn there (it would cover the boxes); a full split of four keeps its glyph and "Full".
+- The segments are mirrored from the whole row's edges (`row.right() - to`), not with `View::GetMirroredRect`, because the indicator's bounds are only what shows of the row (a half-scrolled row), and the row's layout is its own.
+- `SidebarDropZone` gains `row` (the whole row on screen; `rect` stays what shows) and keeps `row_name` for "Split is full"; `page_name` and `RowName`/`NameRowDropZone` are gone, replaced by the indicator's cache (`JoinPreview`: handles, names, icons).
+- A page's icon is the web contents' own favicon when it has loaded, else the image its pin row shows (found once, on entering the row), else a globe: no favicon lookup is started.
+- `JoinRow(dragged, target, before = nullptr)`: the default keeps the old callers' "last page". Chromium's live drag and the pending drop carry the anchor as the page's handle (`join_before`), the line drag and the folder-pin drag as a weak pointer; a handle that no longer names a page, or a page that left the row, is "last".
+- A model-level `JoinRow` check was not possible: the repo's smokes (`*_smoke.cc`) are standalone executables over pure code and none builds a `TabStripModel`. The `JoinMoveIndex` test does the move on a list for every anchor and start index instead, and the live test covers the rest.
+
 ### Not in this change
 - The Library's Spaces page still has no join (it never had); a later change can add it with the same rule.
 - Dragging a page out of a split view, or reordering pages inside one, is not a join (`CanDragJoinRows` refuses split pages) and stays as it is.

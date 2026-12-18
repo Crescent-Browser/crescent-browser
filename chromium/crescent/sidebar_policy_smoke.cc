@@ -2,6 +2,7 @@
 // Collapsed-folder visibility, hover intent, the floating sidebar, the
 // pinned outline order and the accessibility theme adjustment: pure policies,
 // checked without a browser.
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -1857,6 +1858,161 @@ void RowJoins() {
   CHECK(crescent::RowSlotAt({gfx::Rect(0, 0, 60, 68)}, 10, true) == 0u);
   CHECK(crescent::RowSlotAt({gfx::Rect(0, 0, 60, 68)}, 60, true) == 1u);
   std::cout << "ROW_JOIN_PASS\n";
+}
+
+// The place a page dropped on a row's middle takes in it (sidebar_row_drop.h): n + 1 equal segments of the whole row, the one under the pointer,
+// counted from the right in a right-to-left window, with a margin that keeps the place shown at a boundary; and the index the page is moved to.
+void JoinPlaces() {
+  using crescent::JoinMoveIndex;
+  using crescent::JoinSegmentEdge;
+  using crescent::JoinSlotAt;
+  const gfx::Rect row(10, 100, 240, 34);  // x 10..249
+  const auto slot = [&](int pages, int x, bool rtl = false, std::optional<int> previous = std::nullopt) {
+    return JoinSlotAt(row, pages, x, rtl, previous);
+  };
+  // A single page: two places, left and right half.
+  CHECK_EQ(slot(1, 10), 0);
+  CHECK_EQ(slot(1, 129), 0);
+  CHECK_EQ(slot(1, 130), 1);
+  CHECK_EQ(slot(1, 249), 1);
+  // A split of two: thirds (80 px).
+  CHECK_EQ(slot(2, 10), 0);
+  CHECK_EQ(slot(2, 89), 0);
+  CHECK_EQ(slot(2, 90), 1);
+  CHECK_EQ(slot(2, 169), 1);
+  CHECK_EQ(slot(2, 170), 2);
+  CHECK_EQ(slot(2, 249), 2);
+  // A split of three: quarters (60 px), every segment.
+  CHECK_EQ(slot(3, 10), 0);
+  CHECK_EQ(slot(3, 69), 0);
+  CHECK_EQ(slot(3, 70), 1);
+  CHECK_EQ(slot(3, 129), 1);
+  CHECK_EQ(slot(3, 130), 2);
+  CHECK_EQ(slot(3, 189), 2);
+  CHECK_EQ(slot(3, 190), 3);
+  CHECK_EQ(slot(3, 249), 3);
+  // Outside the row it is the nearest end: the pointer may be left of it or right of it (the area around a row is the row's).
+  for (int pages = 1; pages <= 3; ++pages) {
+    CHECK_EQ(slot(pages, -500), 0);
+    CHECK_EQ(slot(pages, 9), 0);
+    CHECK_EQ(slot(pages, 250), pages);
+    CHECK_EQ(slot(pages, 5000), pages);
+    CHECK_EQ(slot(pages, 5000, /*rtl=*/true), 0);
+    CHECK_EQ(slot(pages, -500, /*rtl=*/true), pages);
+  }
+  // No width, or no pages: the end, as a join always was.
+  CHECK_EQ(JoinSlotAt(gfx::Rect(10, 100, 0, 34), 2, 20, false, std::nullopt), 2);
+  CHECK_EQ(slot(0, 100), 0);
+  // A right-to-left window counts from the right: the mirror of the same row.
+  for (int pages = 1; pages <= 3; ++pages)
+    for (int x = 10; x < 250; ++x) CHECK_EQ(slot(pages, x, /*rtl=*/true), slot(pages, 10 + 249 - x, /*rtl=*/false));
+  CHECK_EQ(slot(2, 249, true), 0);
+  CHECK_EQ(slot(2, 170, true), 0);
+  CHECK_EQ(slot(2, 169, true), 1);
+  CHECK_EQ(slot(2, 10, true), 2);
+  // Every pixel has a place, they come in order and every place is reached.
+  for (int pages = 1; pages <= 3; ++pages) {
+    int last = 0;
+    std::set<int> seen;
+    for (int x = 10; x < 250; ++x) {
+      const int place = slot(pages, x);
+      CHECK(place >= last && place <= pages);
+      last = place;
+      seen.insert(place);
+    }
+    CHECK_EQ(seen.size(), static_cast<size_t>(pages + 1));
+  }
+  // The segments the preview is drawn in: equal, covering the row, in step with the places.
+  CHECK_EQ(JoinSegmentEdge(240, 3, 0), 0);
+  CHECK_EQ(JoinSegmentEdge(240, 3, 1), 80);
+  CHECK_EQ(JoinSegmentEdge(240, 3, 3), 240);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 1), 34);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 2), 67);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 3), 100);
+  for (int width : {55, 100, 187, 240})
+    for (int count = 2; count <= 4; ++count)
+      for (int x = 0; x < width; ++x) {
+        const int place = JoinSlotAt(gfx::Rect(0, 0, width, 34), count - 1, x, false, std::nullopt);
+        CHECK(x >= JoinSegmentEdge(width, count, place) && x < JoinSegmentEdge(width, count, place + 1));
+      }
+  // Hysteresis: next to the boundary between the shown place and the next, the shown place stays (min(6 px, a sixth of a segment)).
+  CHECK_EQ(slot(2, 90, false, 0), 0);   // at the boundary: still 0
+  CHECK_EQ(slot(2, 95, false, 0), 0);   // 5 px past it
+  CHECK_EQ(slot(2, 96, false, 0), 1);   // 6 px: it moves
+  CHECK_EQ(slot(2, 89, false, 1), 1);   // before the boundary: stays 1 within 6 px
+  CHECK_EQ(slot(2, 84, false, 1), 1);
+  CHECK_EQ(slot(2, 83, false, 1), 0);
+  CHECK_EQ(slot(2, 170, false, 1), 1);  // and at the next boundary
+  CHECK_EQ(slot(2, 175, false, 1), 1);
+  CHECK_EQ(slot(2, 176, false, 1), 2);
+  CHECK_EQ(slot(2, 169, false, 2), 2);
+  CHECK_EQ(slot(2, 164, false, 2), 2);
+  CHECK_EQ(slot(2, 163, false, 2), 1);
+  // A jump past the neighbour is not held, and a place that is not one of this row's is ignored.
+  CHECK_EQ(slot(2, 240, false, 0), 2);
+  CHECK_EQ(slot(2, 15, false, 2), 0);
+  CHECK_EQ(slot(2, 96, false, 7), 1);
+  CHECK_EQ(slot(2, 96, false, -1), 1);
+  // The same on the mirrored row.
+  CHECK_EQ(slot(2, 249 - 90 + 10, true, 0), 0);
+  CHECK_EQ(slot(2, 249 - 96 + 10, true, 0), 1);
+  // The row's ends keep their place when the pointer is outside it.
+  CHECK_EQ(slot(2, 5, false, 0), 0);
+  CHECK_EQ(slot(2, 255, false, 2), 2);
+  CHECK_EQ(slot(2, 255, false, 0), 2);
+  // A narrow row (a collapsed sidebar) has little to hold: a sixth of its segments (60 px, three pages: 15 px, 2 px).
+  {
+    const gfx::Rect narrow(0, 0, 60, 34);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 16, false, 0), 0);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 17, false, 0), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 14, false, 1), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 13, false, 1), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 12, false, 1), 0);
+    // So small a segment holds nothing.
+    CHECK_EQ(JoinSlotAt(gfx::Rect(0, 0, 20, 34), 3, 5, false, 0), 1);
+    CHECK_EQ(JoinSlotAt(gfx::Rect(0, 0, 20, 34), 3, 4, false, 0), 0);
+  }
+
+  // The index the page is moved to, for a row of pages at 4..(3 + n), the page at every index outside it: just before the anchor page, or after the
+  // last, found by doing the move on a list.
+  for (int n = 1; n <= 3; ++n) {
+    const int first = 4;
+    const int last = first + n - 1;
+    for (int from = 0; from < 10 + n; ++from) {
+      if (from >= first && from <= last) continue;
+      for (int place = 0; place <= n; ++place) {
+        // The strip: the row's pages "r0".. at first.., the page "x" at `from`, other tabs "o<index>".
+        std::vector<std::string> strip;
+        for (int i = 0; i < 10 + n; ++i)
+          strip.push_back(i == from ? "x" : i >= first && i <= last ? "r" + std::to_string(i - first) : "o" + std::to_string(i));
+        const int row_first = first;
+        const int row_last = last;
+        CHECK_EQ(strip[static_cast<size_t>(from)], "x");
+        const std::optional<int> anchor = place < n ? std::optional<int>(row_first + place) : std::nullopt;
+        const int to = JoinMoveIndex(from, anchor, row_last);
+        CHECK(to >= 0 && to < static_cast<int>(strip.size()));
+        strip.erase(strip.begin() + from);
+        strip.insert(strip.begin() + to, "x");
+        const size_t at = static_cast<size_t>(std::ranges::find(strip, "x") - strip.begin());
+        CHECK_EQ(static_cast<int>(at), to);
+        // Just before r<place>, just after r<place - 1>, and the row's own order is unchanged.
+        if (place < n) CHECK_EQ(strip[at + 1], "r" + std::to_string(place));
+        if (place > 0) CHECK_EQ(strip[at - 1], "r" + std::to_string(place - 1));
+        if (place == 0) CHECK(at == 0 || strip[at - 1].rfind("r", 0) != 0);
+        if (place == n) CHECK(at + 1 == strip.size() || strip[at + 1].rfind("r", 0) != 0);
+      }
+    }
+  }
+  // A few by number: the row at 3..5, the page at 0 before it or at 8 after it.
+  CHECK_EQ(JoinMoveIndex(0, 3, 5), 2);
+  CHECK_EQ(JoinMoveIndex(0, 4, 5), 3);
+  CHECK_EQ(JoinMoveIndex(0, 5, 5), 4);
+  CHECK_EQ(JoinMoveIndex(0, std::nullopt, 5), 5);
+  CHECK_EQ(JoinMoveIndex(8, 3, 5), 3);
+  CHECK_EQ(JoinMoveIndex(8, 4, 5), 4);
+  CHECK_EQ(JoinMoveIndex(8, 5, 5), 5);
+  CHECK_EQ(JoinMoveIndex(8, std::nullopt, 5), 6);
+  std::cout << "JOIN_PLACES_PASS\n";
 }
 
 // Where a split view's pinned row goes when it moves beside another row, over
@@ -6461,6 +6617,7 @@ int main() {
   SpaceSlide();
   DropZones();
   RowJoins();
+  JoinPlaces();
   RowDrops();
   SplitRowMoves();
   SplitCloses();

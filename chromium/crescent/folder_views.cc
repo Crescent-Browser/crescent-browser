@@ -4,6 +4,8 @@
 #include "crescent/sidebar_bench.h"
 #include "crescent/sidebar_refresh_policy.h"
 #include <limits>
+#include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include "crescent/boost_views.h"
@@ -3616,11 +3618,34 @@ bool MoveTabsToCreatedSpace(const std::vector<tabs::TabInterface*>& tabs, std::s
 namespace {
 inline constexpr int kSidebarDropIndicatorViewId = 2195;
 
+// A page of a row, as the join preview shows it.
+struct JoinPreviewPage {
+  int32_t handle = 0;
+  std::u16string name;
+  ui::ImageModel icon;
+};
+
+// What the join preview shows of a row and the page dropped on it, read once when the pointer enters the row (names and icons are taken from what
+// the views already show, never looked up during the drag).
+struct JoinPreview {
+  int32_t row = 0;      // The row's first page.
+  int32_t dragged = 0;  // The dragged page.
+  std::vector<JoinPreviewPage> pages;  // The row's pages, in order.
+  JoinPreviewPage dropped;
+  std::u16string row_name;  // The row's names one after another (a full split view shows them).
+};
+
+// The preview of a row with the place the dragged page would take in it.
+struct JoinMark {
+  std::shared_ptr<const JoinPreview> preview;
+  int place = 0;
+};
+
 // The highlight on what a dragged row would do: an outline on the folder or
 // Space icon it would drop into, a line where it would go, or, over a row's
-// middle, the row as the drop would leave it (the row's pages, then the
-// dragged page beside them in a split view) or that the split view there is
-// full.
+// middle, the row as the drop would leave it (its pages in n + 1 equal
+// segments, the dragged page's at the place the pointer is over, in a split
+// view) or that the split view there is full.
 class SidebarDropIndicator : public views::View {
   METADATA_HEADER(SidebarDropIndicator, views::View)
 
@@ -3644,15 +3669,36 @@ class SidebarDropIndicator : public views::View {
     style_ = style;
     SchedulePaint();
   }
-  void SetNames(const std::u16string& row, const std::u16string& page) {
-    if (row_name_ == row && page_name_ == page) return;
+  void SetRowName(const std::u16string& row) {
+    if (row_name_ == row) return;
     row_name_ = row;
-    page_name_ = page;
     SchedulePaint();
   }
+  // The row the pointer is over, with its preview and the place shown (kJoin), drawn over `row`: the whole row in this view's coordinates (this
+  // view covers only what shows of it). It repaints when the row or the place changes, not on every move.
+  void SetJoin(const JoinMark& mark, const gfx::Rect& row) {
+    if (join_.preview == mark.preview && join_.place == mark.place && row_ == row) return;
+    join_ = mark;
+    row_ = row;
+    SchedulePaint();
+  }
+  // The row and place shown, kept for the drag (the previous place, for the hysteresis, and the names and icons).
+  const JoinMark& join() const { return join_; }
+  void ClearJoin() {
+    join_ = JoinMark();
+    row_ = gfx::Rect();
+  }
+  void Hide() {
+    SetVisible(false);
+    ClearJoin();
+  }
   void OnPaint(gfx::Canvas* canvas) override {
-    if (style_ == Style::kJoin || style_ == Style::kFull) {
-      PaintRow(canvas);
+    if (style_ == Style::kJoin) {
+      PaintJoin(canvas);
+      return;
+    }
+    if (style_ == Style::kFull) {
+      PaintFull(canvas);
       return;
     }
     if (style_ == Style::kLine) {
@@ -3679,26 +3725,36 @@ class SidebarDropIndicator : public views::View {
   }
 
  private:
-  // Over a row's middle. The dragged row covers the one under it, so this
-  // draws what the drop would make of that row: its name, and beside it the
-  // dragged page's, on the accent that means "join". A split view of four
-  // keeps its name and says it is full. A row too narrow for names shows the
-  // split view's picture and "Split" or "Full", or the picture alone.
-  void PaintRow(gfx::Canvas* canvas) {
-    const auto* colors = GetColorProvider();
-    if (!colors) return;
-    const bool full = style_ == Style::kFull;
-    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
-    const SkColor ground = SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255);
-    const SkColor mark = full ? ink : color_;
-    gfx::RectF bounds(GetLocalBounds());
+  // The row's background and the accent outline round it.
+  void PaintRowGround(gfx::Canvas* canvas, const gfx::Rect& row, SkColor ground) {
+    gfx::RectF bounds(row);
     bounds.Inset(1);
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
     flags.setColor(ground);
     canvas->DrawRoundRect(bounds, 8, flags);
+  }
+  void PaintRowOutline(gfx::Canvas* canvas, const gfx::Rect& row, SkColor mark) {
+    gfx::RectF bounds(row);
+    bounds.Inset(1);
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(2);
+    flags.setColor(mark);
+    canvas->DrawRoundRect(bounds, 8, flags);
+  }
+
+  // Over the middle of a split view of four: it keeps its name and says it is
+  // full. A row too narrow for the name shows the picture of two panes struck
+  // through and "Full", or the picture alone.
+  void PaintFull(gfx::Canvas* canvas) {
+    const auto* colors = GetColorProvider();
+    if (!colors) return;
+    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
+    PaintRowGround(canvas, GetLocalBounds(), SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255));
     const auto glyph = [&](float x, SkColor color) {
-      // Two pages side by side; struck through where nothing more fits.
+      // Two pages side by side, struck through: nothing more fits.
       cc::PaintFlags line;
       line.setAntiAlias(true);
       line.setStyle(cc::PaintFlags::kStroke_Style);
@@ -3707,12 +3763,11 @@ class SidebarDropIndicator : public views::View {
       const float top = (height() - 10) / 2.f;
       canvas->DrawRoundRect(gfx::RectF(x + 0.75f, top, 4.5f, 10), 1.5f, line);
       canvas->DrawRoundRect(gfx::RectF(x + 6.75f, top, 4.5f, 10), 1.5f, line);
-      if (full) canvas->DrawLine(gfx::PointF(x, top + 10), gfx::PointF(x + 12, top), line);
+      canvas->DrawLine(gfx::PointF(x, top + 10), gfx::PointF(x + 12, top), line);
     };
-    const bool narrow = width() < 110;
-    if (narrow) {
-      const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
-      const std::u16string word = full ? u"Full" : u"Split";
+    const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
+    if (width() < 110) {
+      const std::u16string word = u"Full";
       const int words = gfx::GetStringWidth(word, font);
       const bool fits = 12 + 5 + words <= width() - 8;
       const int x = (width() - (fits ? 12 + 5 + words : 12)) / 2;
@@ -3720,8 +3775,7 @@ class SidebarDropIndicator : public views::View {
       if (fits)
         canvas->DrawStringRectWithFlags(word, font, ink, gfx::Rect(x + 17, 0, words + 2, height()),
                                         gfx::Canvas::TEXT_ALIGN_LEFT);
-    } else if (full) {
-      const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
+    } else {
       const std::u16string words = u"Split is full";
       const int chip_width = gfx::GetStringWidth(words, font) + 14 + 17;
       const gfx::Rect chip(width() - chip_width - 5, (height() - 20) / 2, chip_width, 20);
@@ -3736,36 +3790,100 @@ class SidebarDropIndicator : public views::View {
       canvas->DrawStringRectWithFlags(words, font, color_utils::GetColorWithMaxContrast(ink),
                                       gfx::Rect(chip.x() + 24, chip.y(), chip.width() - 31, chip.height()),
                                       gfx::Canvas::TEXT_ALIGN_LEFT);
-    } else {
-      // The dragged page's half, at the end of the row. Marked in the row's
-      // text colour: a theme's accent can be the row's own colour.
-      gfx::RectF half(bounds);
-      half.Inset(gfx::InsetsF::TLBR(3, bounds.width() / 2, 3, 3));
-      cc::PaintFlags fill;
-      fill.setAntiAlias(true);
-      fill.setColor(SkColorSetA(ink, 44));
-      canvas->DrawRoundRect(half, 6, fill);
-      fill.setStyle(cc::PaintFlags::kStroke_Style);
-      fill.setStrokeWidth(1);
-      fill.setColor(SkColorSetA(ink, 150));
-      canvas->DrawRoundRect(half, 6, fill);
-      const int mid = static_cast<int>(half.x());
-      canvas->DrawStringRectWithFlags(row_name_, gfx::FontList(), ink, gfx::Rect(12, 0, std::max(0, mid - 18), height()),
-                                      gfx::Canvas::TEXT_ALIGN_LEFT);
-      glyph(mid + 6, ink);
-      canvas->DrawStringRectWithFlags(page_name_, gfx::FontList(), ink,
-                                      gfx::Rect(mid + 23, 0, std::max(0, width() - mid - 30), height()),
-                                      gfx::Canvas::TEXT_ALIGN_LEFT);
     }
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(2);
-    flags.setColor(SkColorSetA(mark, full ? 150 : 255));
-    canvas->DrawRoundRect(bounds, 8, flags);
+    PaintRowOutline(canvas, GetLocalBounds(), SkColorSetA(ink, 150));
+  }
+
+  // Over a row's middle. The dragged row covers the one under it, so this draws what the drop would make of that row: n + 1 equal segments
+  // (n pages, and one more for the dragged page), the row's pages in order with their icons and, where the segment has room, their names, and
+  // the dragged page's segment at the place the pointer is over, on the accent that means "join". The place is the segment under the pointer
+  // (JoinSlotAt), so what is drawn is what decides. A row too narrow for that, or one stacked, shows n + 1 small boxes, one at the middle of
+  // each segment, the chosen one filled. The row is laid out from the whole row (`row_`), which a scrolled list may show only part of.
+  void PaintJoin(gfx::Canvas* canvas) {
+    const auto* colors = GetColorProvider();
+    if (!colors || !join_.preview) return;
+    const JoinPreview& preview = *join_.preview;
+    const gfx::Rect row = row_.IsEmpty() ? GetLocalBounds() : row_;
+    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
+    const int count = static_cast<int>(preview.pages.size()) + 1;
+    const int place = std::clamp(join_.place, 0, count - 1);
+    const bool rtl = base::i18n::IsRTL();
+    PaintRowGround(canvas, row, SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255));
+    // Segment `index` of the row, in page order; the first is at the right in a right-to-left window.
+    const auto segment = [&](int index) {
+      const int from = JoinSegmentEdge(row.width(), count, index);
+      const int to = JoinSegmentEdge(row.width(), count, index + 1);
+      return gfx::Rect(rtl ? row.right() - to : row.x() + from, row.y(), to - from, row.height());
+    };
+    const bool boxes = row.width() < 110 || row.height() >= RowHeight() * 3 / 2;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    if (boxes) {
+      for (int i = 0; i < count; ++i) {
+        const gfx::Rect cell = segment(i);
+        const int box_width = std::clamp(cell.width() - 6, 4, 14);
+        const int box_height = std::min(10, std::max(4, row.height() - 8));
+        const gfx::RectF box(cell.CenterPoint().x() - box_width / 2.f, row.CenterPoint().y() - box_height / 2.f, box_width, box_height);
+        if (i == place) {
+          flags.setStyle(cc::PaintFlags::kFill_Style);
+          flags.setColor(ink);
+        } else {
+          flags.setStyle(cc::PaintFlags::kStroke_Style);
+          flags.setStrokeWidth(1.5f);
+          flags.setColor(SkColorSetA(ink, 150));
+        }
+        canvas->DrawRoundRect(box, 1.5f, flags);
+      }
+      PaintRowOutline(canvas, row, color_);
+      return;
+    }
+    const gfx::FontList font;
+    for (int i = 0; i < count; ++i) {
+      const gfx::Rect cell = segment(i);
+      const JoinPreviewPage& page = i == place ? preview.dropped : preview.pages[static_cast<size_t>(i < place ? i : i - 1)];
+      if (i == place) {
+        // Marked in the row's text colour: a theme's accent can be the row's own colour.
+        gfx::RectF mark(cell);
+        mark.Inset(gfx::InsetsF::VH(3, 2));
+        flags.setStyle(cc::PaintFlags::kFill_Style);
+        flags.setColor(SkColorSetA(ink, 44));
+        canvas->DrawRoundRect(mark, 6, flags);
+        flags.setStyle(cc::PaintFlags::kStroke_Style);
+        flags.setStrokeWidth(1);
+        flags.setColor(SkColorSetA(ink, 150));
+        canvas->DrawRoundRect(mark, 6, flags);
+      } else if (i > 0 && i != place + 1) {
+        // A divider on the segment's start edge (the highlight has its own outline).
+        const int x = rtl ? cell.right() : cell.x();
+        flags.setStyle(cc::PaintFlags::kStroke_Style);
+        flags.setStrokeWidth(1);
+        flags.setColor(SkColorSetA(ink, 60));
+        canvas->DrawLine(gfx::PointF(x, row.y() + 8), gfx::PointF(x, row.bottom() - 8), flags);
+      }
+      // The icon, and the name where the segment has room (the icon alone, centred, under ~56 px).
+      const bool named = cell.width() >= 56;
+      const int icon_x = named ? (rtl ? cell.right() - 8 - 16 : cell.x() + 8) : cell.x() + (cell.width() - 16) / 2;
+      const int icon_y = row.y() + (row.height() - 16) / 2;
+      if (!page.icon.IsEmpty()) {
+        const gfx::ImageSkia icon = page.icon.Rasterize(colors);
+        if (!icon.isNull())
+          canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), icon_x, icon_y, 16, 16, /*filter=*/true);
+      }
+      if (named) {
+        const gfx::Rect text = rtl ? gfx::Rect(cell.x() + 6, row.y(), std::max(0, icon_x - 6 - (cell.x() + 6)), row.height())
+                                    : gfx::Rect(icon_x + 16 + 6, row.y(), std::max(0, cell.right() - 6 - (icon_x + 16 + 6)), row.height());
+        canvas->DrawStringRectWithFlags(page.name, font, ink, text,
+                                        rtl ? gfx::Canvas::TEXT_ALIGN_RIGHT : gfx::Canvas::TEXT_ALIGN_LEFT);
+      }
+    }
+    PaintRowOutline(canvas, row, color_);
   }
 
   SkColor color_ = SK_ColorWHITE;
   Style style_ = Style::kOutline;
-  std::u16string row_name_, page_name_;
+  std::u16string row_name_;
+  JoinMark join_;
+  gfx::Rect row_;  // The whole row, in this view's coordinates (kJoin).
 };
 BEGIN_METADATA(SidebarDropIndicator)
 END_METADATA
@@ -3809,14 +3927,17 @@ void AppendFolderDropZones(views::View* root, views::View* view, std::vector<Sid
   }
 }
 
-void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, BrowserWindowInterface* browser) {
+// Shows `zone` as the drop's mark. Over a row's middle (kJoin, kFull), `join` is the row's preview and the place the dragged page would take in it:
+// the indicator keeps it for the drag, and repaints only when the row or the place changes.
+void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, BrowserWindowInterface* browser,
+                       const JoinMark* join = nullptr) {
   auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view());
   if (indicator && indicator->parent() != region) {
-    indicator->SetVisible(false);
+    indicator->Hide();
     indicator = nullptr;
   }
   if (!zone) {
-    if (indicator) indicator->SetVisible(false);
+    if (indicator) indicator->Hide();
     return;
   }
   if (!indicator) {
@@ -3836,8 +3957,17 @@ void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, Browser
   indicator->SetStyle(zone->kind == SidebarDropKind::kJoin ? Style::kJoin
                       : zone->kind == SidebarDropKind::kFull ? Style::kFull
                                                              : Style::kOutline);
-  indicator->SetNames(zone->row_name, zone->page_name);
+  indicator->SetRowName(zone->row_name);
   indicator->SetBoundsRect(bounds);
+  if (join && join->preview && (zone->kind == SidebarDropKind::kJoin || zone->kind == SidebarDropKind::kFull)) {
+    // The whole row in the indicator's coordinates: the indicator covers only what shows of it.
+    gfx::Rect row = zone->row.IsEmpty() ? zone->rect : zone->row;
+    gfx::Point row_origin = row.origin();
+    views::View::ConvertPointFromScreen(region, &row_origin);
+    indicator->SetJoin(*join, gfx::Rect(row_origin.x() - bounds.x(), row_origin.y() - bounds.y(), row.width(), row.height()));
+  } else {
+    indicator->ClearJoin();
+  }
   indicator->SetColor(SkColor(CurrentThemeTokens(browser->GetProfile()).accent));
   indicator->SetVisible(true);
 }
@@ -3868,21 +3998,85 @@ std::optional<SidebarFolderBlock> FolderBlockOf(const views::View& view) {
   return block;
 }
 
-// What a row is called in the join indicator: each page's name and emoji as its
-// row shows them, else its title, a split view's pages one after another.
-std::u16string RowName(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
-  std::vector<tabs::TabInterface*> pages = {tab};
-  if (const auto split = tab->GetSplit()) pages = browser->GetTabStripModel()->GetSplitData(*split)->ListTabs();
-  std::u16string name;
-  for (tabs::TabInterface* page : pages) {
-    content::WebContents* contents = page->GetContents();
-    std::u16string one = PinName(contents);
-    if (one.empty()) one = contents->GetTitle();
-    if (const auto emoji = PinEmoji(contents); !emoji.empty()) one = emoji + u" " + one;
-    name += (name.empty() ? u"" : u" | ") + one;
-  }
+namespace {
+// What a page is called in the join indicator: its name and emoji as its row shows them, else its title.
+std::u16string PageName(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab->GetContents();
+  std::u16string name = PinName(contents);
+  if (name.empty()) name = contents->GetTitle();
+  if (const auto emoji = PinEmoji(contents); !emoji.empty()) name = emoji + u" " + name;
   return name;
 }
+
+// The pages of the row `tab` is in, in order.
+std::vector<tabs::TabInterface*> JoinRowPages(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (const auto split = tab->GetSplit()) return browser->GetTabStripModel()->GetSplitData(*split)->ListTabs();
+  return {tab};
+}
+
+// The image a pin's row already shows for `tab`, if any (an unloaded pin's icon is loaded by its row, asynchronously).
+ui::ImageModel RowImageOf(views::View* view, const tabs::TabInterface* tab) {
+  for (views::View* child : view->children()) {
+    if (auto* pin = views::AsViewClass<FolderPinButton>(child)) {
+      if (pin->tab() == tab) {
+        const auto& image = pin->GetImageModel(views::Button::STATE_NORMAL);
+        if (image && !image->IsEmpty()) return *image;
+      }
+      continue;
+    }
+    if (ui::ImageModel found = RowImageOf(child, tab); !found.IsEmpty()) return found;
+  }
+  return ui::ImageModel();
+}
+
+// The icon a page shows now: its own once it has loaded, else what its pin row shows, else a globe. Never a lookup of its own.
+ui::ImageModel IconOfPage(views::View* region, tabs::TabInterface* tab) {
+  auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents());
+  if (driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty()) return ui::ImageModel::FromImage(driver->GetFavicon());
+  if (region) {
+    if (ui::ImageModel found = RowImageOf(region, tab); !found.IsEmpty()) return found;
+  }
+  return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 16);
+}
+
+// The preview of the row `row` is in with `dragged` dropped on it, and the place shown for it on the last move: the indicator's, while the pointer
+// stays in that row (it is read once per row entered, not on every move: the names and icons are cached on the indicator). `region`: where the
+// views that show the icons are.
+struct JoinContext {
+  std::shared_ptr<const JoinPreview> preview;
+  std::optional<int> previous;
+};
+JoinContext JoinContextFor(BrowserWindowInterface* browser, views::View* region, tabs::TabInterface* row, tabs::TabInterface* dragged) {
+  const std::vector<tabs::TabInterface*> pages = JoinRowPages(browser, row);
+  if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) {
+    const JoinMark& shown = indicator->join();
+    if (shown.preview && shown.preview->row == pages.front()->GetHandle().raw_value() &&
+        shown.preview->dragged == dragged->GetHandle().raw_value())
+      return {shown.preview, shown.place};
+  }
+  auto preview = std::make_shared<JoinPreview>();
+  preview->row = pages.front()->GetHandle().raw_value();
+  preview->dragged = dragged->GetHandle().raw_value();
+  for (tabs::TabInterface* page : pages) {
+    preview->pages.push_back({page->GetHandle().raw_value(), PageName(page), IconOfPage(region, page)});
+    preview->row_name += (preview->row_name.empty() ? u"" : u" | ") + preview->pages.back().name;
+  }
+  preview->dropped = {dragged->GetHandle().raw_value(), PageName(dragged), IconOfPage(region, dragged)};
+  return {std::move(preview), std::nullopt};
+}
+
+// The place a dragged page would take in the row `preview` is of, with the pointer at `x` over the whole row `row` (screen coordinates).
+int JoinPlaceAt(const JoinContext& context, const gfx::Rect& row, int x) {
+  TRACE_EVENT0("views", "Crescent.JoinSlot");
+  return JoinSlotAt(row, static_cast<int>(context.preview->pages.size()), x, base::i18n::IsRTL(), context.previous);
+}
+
+// The page of the row the dragged page goes before at `place`; none at the end.
+tabs::TabInterface* JoinAnchorAt(const JoinPreview& preview, int place) {
+  if (place < 0 || static_cast<size_t>(place) >= preview.pages.size()) return nullptr;
+  return tabs::TabHandle(preview.pages[static_cast<size_t>(place)].handle).Get();
+}
+}  // namespace
 
 // The rows a dragged page can join by a drop onto their middle: loose rows,
 // rows in folders and Today's, single pages and split views, as far as they
@@ -3918,7 +4112,8 @@ void AppendRowDropZones(views::View* root, views::View* view, const std::vector<
     if (!tab || !row->IsDrawn()) continue;
     const RowJoin answer = RowJoinFor(dragged, tab);
     if (answer == RowJoin::kNo) continue;
-    gfx::Rect rect = row->GetBoundsInScreen();
+    const gfx::Rect whole = row->GetBoundsInScreen();
+    gfx::Rect rect = whole;
     int depth = 0;
     for (views::View* up = row->parent(); up && up != root; up = up->parent()) {
       if (IsFolderGroup(up)) ++depth;
@@ -3929,21 +4124,12 @@ void AppendRowDropZones(views::View* root, views::View* view, const std::vector<
       }
     }
     if (rect.IsEmpty()) continue;
-    zones.push_back({answer == RowJoin::kFull ? SidebarDropKind::kFull : SidebarDropKind::kJoin, rect, depth,
-                     SidebarDropEdge(rect.height()), base::NumberToString(tab->GetHandle().raw_value())});
-  }
-}
-
-// The names the indicator shows for a row's zone (AppendRowDropZones): read for
-// the zone under the pointer alone, not for every row on every drag move.
-void NameRowDropZone(BrowserWindowInterface* browser, tabs::TabInterface* dragged, SidebarDropZone& zone) {
-  int handle = 0;
-  if ((zone.kind != SidebarDropKind::kJoin && zone.kind != SidebarDropKind::kFull) ||
-      !base::StringToInt(zone.id, &handle))
-    return;
-  if (tabs::TabInterface* row = tabs::TabHandle(handle).Get()) {
-    zone.row_name = RowName(browser, row);
-    zone.page_name = RowName(browser, dragged);
+    zones.push_back({.kind = answer == RowJoin::kFull ? SidebarDropKind::kFull : SidebarDropKind::kJoin,
+                     .rect = rect,
+                     .depth = depth,
+                     .edge = SidebarDropEdge(rect.height()),
+                     .id = base::NumberToString(tab->GetHandle().raw_value()),
+                     .row = whole});
   }
 }
 
@@ -4003,8 +4189,23 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
   // pointer, so that what it can drop onto stays under it.
   target.by_pointer = target.joins || split_row;
   const auto chosen = ResolveSidebarDrop(zones, point_in_screen);
-  if (chosen && target.joins) NameRowDropZone(browser, dragged.front(), zones[*chosen]);
-  ShowDropIndicator(region, chosen ? &zones[*chosen] : nullptr, browser);
+  // Over a row: its preview (names and icons cached on the indicator while the pointer stays in it) and the place the dragged page would take.
+  JoinMark mark;
+  if (chosen && target.joins && (zones[*chosen].kind == SidebarDropKind::kJoin || zones[*chosen].kind == SidebarDropKind::kFull)) {
+    int handle = 0;
+    tabs::TabInterface* row = base::StringToInt(zones[*chosen].id, &handle) ? tabs::TabHandle(handle).Get() : nullptr;
+    if (row) {
+      const JoinContext context = JoinContextFor(browser, region, row, dragged.front());
+      mark.preview = context.preview;
+      zones[*chosen].row_name = context.preview->row_name;
+      if (zones[*chosen].kind == SidebarDropKind::kJoin) {
+        mark.place = JoinPlaceAt(context, zones[*chosen].row, point_in_screen.x());
+        if (tabs::TabInterface* before = JoinAnchorAt(*context.preview, mark.place))
+          target.join_before = base::NumberToString(before->GetHandle().raw_value());
+      }
+    }
+  }
+  ShowDropIndicator(region, chosen ? &zones[*chosen] : nullptr, browser, &mark);
   if (!chosen) return target;
   const SidebarDropZone& zone = zones[*chosen];
   switch (zone.kind) {
@@ -4018,7 +4219,7 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 }
 
 void EndSidebarDrop() {
-  if (views::View* indicator = ShownDropIndicator().view()) indicator->SetVisible(false);
+  if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
   ShownDropIndicator().SetView(nullptr);
 }
 
@@ -4106,6 +4307,8 @@ struct RowDragTarget {
   Kind kind = Kind::kNone;
   RowPlace place;                                    // kPlace.
   base::WeakPtr<tabs::TabInterface> join;            // kJoin: a page of the row to join.
+  base::WeakPtr<tabs::TabInterface> join_before;     // kJoin: the row's page the dragged page goes before; none: after the last.
+  JoinMark join_mark;                                // kJoin: the row's preview and the place shown.
   base::WeakPtr<tabs::TabInterface> before, after;   // kToday: the neighbours, if any.
   std::string space;                                 // kSpace.
   std::u16string refusal;                            // Why it can't drop here.
@@ -4217,6 +4420,7 @@ struct TodayRow {
   gfx::Rect rect;
   raw_ptr<tabs::TabInterface> first = nullptr;
   raw_ptr<tabs::TabInterface> last = nullptr;
+  gfx::Rect whole;  // `rect` before it is clipped to what shows of the list.
 };
 void AppendTodayRows(views::View* view, std::vector<TodayRow>& out, base::FunctionRef<bool(const views::View&)> dragging) {
   for (views::View* child : view->children()) {
@@ -4226,10 +4430,11 @@ void AppendTodayRows(views::View* view, std::vector<TodayRow>& out, base::Functi
       if (!tab || tab->IsPinned()) continue;
       if (!out.empty() && tab->GetSplit() && out.back().last->GetSplit() == tab->GetSplit()) {
         out.back().rect.Union(child->GetBoundsInScreen());
+        out.back().whole = out.back().rect;
         out.back().last = tab;
         continue;
       }
-      out.push_back({child->GetBoundsInScreen(), tab, tab});
+      out.push_back({child->GetBoundsInScreen(), tab, tab, child->GetBoundsInScreen()});
       continue;
     }
     AppendTodayRows(child, out, dragging);
@@ -4526,7 +4731,7 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
       if (tab) ToggleFavorite(browser, tab);
       return;
     case RowDragTarget::Kind::kJoin:
-      if (tab && target.join) JoinRow(tab, target.join.get());
+      if (tab && target.join) JoinRow(tab, target.join.get(), target.join_before.get());
       return;
     case RowDragTarget::Kind::kToday: {
       if (!tab) return;
@@ -4563,19 +4768,31 @@ void ShowDropLine(views::View* region, const gfx::Rect& line, BrowserWindowInter
   }
 }
 
-// A drop onto the middle of `page`'s row: the dragged page joins it, or the
-// split view of four there says it is full.
-RowDragTarget JoinDragTarget(tabs::TabInterface* dragged, tabs::TabInterface* page, gfx::Rect row, const gfx::Rect& area,
-                             RowJoin answer) {
+// A drop onto the middle of `page`'s row: the dragged page joins it, at the place of the row's n + 1 equal segments the pointer (`point`, over the
+// whole `row`) is in, or the split view of four there says it is full. `area`: what shows of the list; `region`: the sidebar.
+RowDragTarget JoinDragTarget(BrowserWindowInterface* browser, views::View* region, tabs::TabInterface* dragged,
+                             tabs::TabInterface* page, const gfx::Rect& row, const gfx::Rect& area, RowJoin answer,
+                             const gfx::Point& point) {
   RowDragTarget target;
   target.kind = RowDragTarget::Kind::kJoin;
   target.join = page->GetWeakPtr();
-  row.Intersect(area);
+  gfx::Rect shown = row;
+  shown.Intersect(area);
   const bool full = answer == RowJoin::kFull;
-  BrowserWindowInterface* browser = page->GetBrowserWindowInterface();
-  target.outline = SidebarDropZone{full ? SidebarDropKind::kFull : SidebarDropKind::kJoin, row, 0, 0, "row",
-                                   RowName(browser, page), RowName(browser, dragged)};
-  if (full) target.refusal = u"Split is full";
+  const JoinContext context = JoinContextFor(browser, region, page, dragged);
+  target.outline = SidebarDropZone{.kind = full ? SidebarDropKind::kFull : SidebarDropKind::kJoin,
+                                   .rect = shown,
+                                   .id = "row",
+                                   .row_name = context.preview->row_name,
+                                   .row = row};
+  target.join_mark.preview = context.preview;
+  if (full) {
+    target.refusal = u"Split is full";
+    return target;
+  }
+  target.join_mark.place = JoinPlaceAt(context, row, point.x());
+  if (tabs::TabInterface* before = JoinAnchorAt(*context.preview, target.join_mark.place))
+    target.join_before = before->GetWeakPtr();
   return target;
 }
 
@@ -4674,7 +4891,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
       if (point.y() < row.y() || point.y() >= row.bottom()) continue;
       if (const RowJoin answer = RowJoinFor({dragged}, rows[i].first); answer != RowJoin::kNo) {
         const RowBand band = RowBandAt(row, point.y());
-        if (band == RowBand::kMiddle) return JoinDragTarget(dragged, rows[i].first, row, area, answer);
+        if (band == RowBand::kMiddle) return JoinDragTarget(browser, region, dragged, rows[i].first, rows[i].whole, area, answer, point);
         slot = band == RowBand::kTop ? i : i + 1;
       }
       break;
@@ -4700,7 +4917,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
       if (drop.kind == RowDropKind::kNone ||
           (drop.kind != RowDropKind::kEnd && subject.ids.contains(rows.rows[drop.row].id))) return target;
       if (drop.kind == RowDropKind::kJoin || drop.kind == RowDropKind::kFull)
-        return JoinDragTarget(dragged, rows.pages[drop.row], rows.rows[drop.row].rect, area, rows.rows[drop.row].join);
+        return JoinDragTarget(browser, region, dragged, rows.pages[drop.row], rows.rows[drop.row].rect, area, rows.rows[drop.row].join, point);
       target.kind = RowDragTarget::Kind::kPlace;
       target.place = *RowDropPlace(rows.rows, drop);
       // Just after the row before it: the slot it already holds.
@@ -4784,7 +5001,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
 // nothing for a drop that can't happen.
 void ShowRowDragTarget(views::View* region, const RowDragTarget& target, BrowserWindowInterface* browser) {
   const bool full = target.outline && target.outline->kind == SidebarDropKind::kFull;
-  if ((target.refusal.empty() || full) && target.outline) ShowDropIndicator(region, &*target.outline, browser);
+  if ((target.refusal.empty() || full) && target.outline) ShowDropIndicator(region, &*target.outline, browser, &target.join_mark);
   else if (target.refusal.empty() && target.line) ShowDropLine(region, *target.line, browser);
   else ShowDropIndicator(region, nullptr, browser);
 }
@@ -5282,7 +5499,10 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
       if (target.join && target.outline) {
         out.zone = target.outline->rect;
         if (target.outline->kind == SidebarDropKind::kFull) out.full = true;
-        else out.join = base::NumberToString(target.join->GetHandle().raw_value());
+        else {
+          out.join = base::NumberToString(target.join->GetHandle().raw_value());
+          if (target.join_before) out.join_before = base::NumberToString(target.join_before->GetHandle().raw_value());
+        }
       }
       break;
     case Kind::kPlace:

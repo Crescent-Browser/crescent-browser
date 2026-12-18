@@ -285,14 +285,16 @@ bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
 bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& dragged);
 // What a drop of the dragged row onto the middle of `target`'s row would do.
 RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target);
-// The dragged page joins `target`'s row as its last page, in a split view: it
+// The dragged page joins `target`'s row in a split view, just before the row's
+// page `before`, or as the last page when `before` is null or is not (any more)
+// one of the row's pages (crescent::JoinSlotAt picks the place): it
 // becomes pinned or unpinned and takes the folder as that row is, and comes to
 // the front. A pin that joins a row in Today keeps its saved address with its
 // tab. False when the page was not joined. Unless RowJoinFor says kYes nothing
 // is touched; if a model observer closes, moves or adds a page while they are
 // being joined, it stops there and the steps already taken stay (the page may
 // have changed section or folder, or the row's split view be dissolved).
-bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target);
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before = nullptr);
 // Before a pin's row leaves its place to join another row: the folders of its
 // list keep their places without it.
 void LeaveFolderPlaces(tabs::TabInterface* pin);
@@ -310,6 +312,9 @@ struct SidebarDropTarget {
   std::string folder;
   std::string space;
   std::string join;  // A tab's handle: the drop joins the dragged page to its row.
+  // The handle of the row's page the dragged page goes before; empty: after the row's last page. A page, not a number: another page may close
+  // between the preview and the drop.
+  std::string join_before;
   bool full = false;  // Over a split view of four, which takes nothing: the drop does nothing.
   // The drag is one row (a single page that can join rows, or a pinned split
   // view): while it moves, it is reordered by the pointer (RowSlotAt);
