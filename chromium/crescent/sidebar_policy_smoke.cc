@@ -3881,6 +3881,67 @@ void WindowPins() {
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/false), 560);
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/true), 400);
     CHECK_EQ(crescent::TodayDropBottom(400, 380, false), 400);
+    // The line a drag shows among Today's rows (the dragged rows left out): one place for every y, before the first row whose middle is below the
+    // pointer, so a drop lands between any two rows of a long list and not only at its end.
+    {
+      using crescent::InsertionLineFor;
+      using crescent::InsertionSlotAt;
+      std::vector<gfx::Rect> today;
+      for (int i = 0; i < 40; ++i) today.push_back(gfx::Rect(10, 100 + i * 32, 200, 28));  // a long list: 40 rows, 4 px apart
+      CHECK_EQ(InsertionSlotAt(today, 0), 0u);                      // above the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 13), 0u);               // in the top half of the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 14), 1u);               // in its bottom half: before the second
+      CHECK_EQ(InsertionSlotAt(today, 100 + 30), 1u);               // in the gap under it
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 5), 20u);     // in the middle of a long list
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 20), 21u);
+      CHECK_EQ(InsertionSlotAt(today, 100 + 39 * 32 + 20), 40u);    // under the last row's middle: the end
+      CHECK_EQ(InsertionSlotAt(today, 5000), 40u);
+      // Every y has one slot, and the slots only grow as the pointer goes down.
+      size_t last = 0;
+      for (int y = 0; y < 1500; ++y) {
+        const size_t slot = InsertionSlotAt(today, y);
+        CHECK(slot >= last && slot <= today.size());
+        last = slot;
+      }
+      // The line lies just above the row the drop goes before, or just under the last row, with that row's x and width.
+      CHECK((InsertionLineFor(today, 0) == gfx::Rect(10, 95, 200, 8)));
+      CHECK((InsertionLineFor(today, 20) == gfx::Rect(10, 100 + 20 * 32 - 5, 200, 8)));
+      CHECK((InsertionLineFor(today, 40) == gfx::Rect(10, 100 + 39 * 32 + 28 - 3, 200, 8)));
+      CHECK((InsertionLineFor({}, 0) == gfx::Rect()));
+      // Left out the rows being dragged, a gap of their size is between two rows: the drop goes before the row after it.
+      std::vector<gfx::Rect> without = today;
+      without.erase(without.begin() + 5);
+      CHECK_EQ(InsertionSlotAt(without, 100 + 5 * 32 + 10), 5u);
+    }
+    // Several rows dragged to one place keep their order: each goes before the same row (or one after another at the end), the first first; to the start
+    // of a list each goes to the very front, so the last first.
+    {
+      using crescent::PlacementOrder;
+      CHECK((PlacementOrder(3, /*first=*/false) == std::vector<size_t>{0, 1, 2}));
+      CHECK((PlacementOrder(3, /*first=*/true) == std::vector<size_t>{2, 1, 0}));
+      CHECK((PlacementOrder(1, true) == std::vector<size_t>{0}));
+      CHECK(PlacementOrder(0, false).empty());
+      // As the list takes them (MoveInOrder puts the item before `place.before`, or at the front): a, c taken out of a b c d to before d, and to the front.
+      using crescent::MoveInOrder;
+      using crescent::RowPlace;
+      using crescent::SourceItem;
+      const auto ids = [](const std::vector<SourceItem>& order) {
+        std::string out;
+        for (const SourceItem& item : order) out += item.id;
+        return out;
+      };
+      const std::vector<SourceItem> list = {{"a", false}, {"b", false}, {"c", false}, {"d", false}};
+      std::vector<SourceItem> now = list;
+      const std::vector<SourceItem> taken = {{"a", false}, {"c", false}};
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "d", false});
+      CHECK(ids(now) == "bacd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), true)) now = MoveInOrder(now, taken[at], RowPlace{"", "", true});
+      CHECK(ids(now) == "acbd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "", false});
+      CHECK(ids(now) == "bdac");
+    }
     // A split torn out from between folders and loose pins: the Space shows Welcome, Research, [Left|Right], p1, p2. The folders are placed before the split's
     // first pane. While the row is dragged the folders leave it (anchored to the pin after it, p1: slot 0); when the pins come back at the head of the
     // window they would then show ABOVE the folders. A drag that took the pins to another window leaves the folders as they were.
