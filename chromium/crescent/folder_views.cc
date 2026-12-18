@@ -113,7 +113,6 @@
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view_utils.h"
 #include <iterator>
-#include "base/no_destructor.h"
 #include "crescent/prism_views.h"
 #include "ui/compositor/layer.h"
 #include "crescent/themes.h"
@@ -5567,8 +5566,8 @@ void FinishPinRowDrag(PinRowDrag drag, bool moved_away, bool called_off) {
 }
 
 HoverCardGate& SidebarHoverCards() {
-  static base::NoDestructor<HoverCardGate> gate;
-  return *gate;
+  static HoverCardGate gate;
+  return gate;
 }
 
 std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window) {
@@ -5577,7 +5576,7 @@ std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window
   BrowserView* browser_view = widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow()) : nullptr;
   VerticalTabStripRegionView* sidebar = browser_view ? browser_view->crescent_sidebar() : nullptr;
   // The card that shows, or waits to open (the same call cancels the timer): the scope keeps the next ones from being asked for.
-  if (TabHoverCardController* controller = sidebar ? sidebar->hover_card_controller() : nullptr)
+  if (TabHoverCardController* controller = sidebar ? sidebar->GetHoverCardController() : nullptr)
     controller->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
   return scope;
 }
