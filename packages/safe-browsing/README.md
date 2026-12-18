@@ -78,4 +78,5 @@ npx wrangler deploy --env dev
 with a made-up Web Risk. `tools/chromium-safe-browsing-proxy-qa.mjs` runs the
 proxy on this computer against a Crescent build: the browser must fetch its
 lists from it, show the warning for a listed page, block a download from a
-listed address, and send nothing to Google's Safe Browsing hosts.
+listed address (opened as a page, or by a link with the download attribute),
+save the one beside it, and send nothing to Google's Safe Browsing hosts.

@@ -8,7 +8,10 @@
 // address. The browser is pointed at it with --crescent-safe-browsing-proxy and must:
 // - fetch its lists from the proxy (no Google key in the request);
 // - show the warning page for the listed page, and not for a page beside it;
-// - block the download from the listed address, and save the one beside it (a disk image from a site met a moment ago, kept as #21 left it);
+// - block the download from the listed address, both as a link the page opens (the warning page) and as a link with the download attribute
+//   (the download's own address check: kept back as dangerous), and save the one beside it (a disk image from a site met a moment ago,
+//   kept as #21 left it);
+// - not offer Enhanced protection on the warning page, as Settings doesn't with the proxy;
 // - ask the proxy to confirm only prefixes that matched, and nothing else of Google's: every other host resolves to nothing, and the
 //   browser's own requests are recorded in a NetLog that must name no Safe Browsing host of Google's.
 import assert from 'node:assert/strict';
@@ -89,10 +92,11 @@ const site = createServer((req, res) => {
     res.writeHead(200, {'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${pathname.slice(1)}"`, 'content-length': BODY.length});
     return res.end(BODY);
   }
-  const link = new URL(req.url, 'http://x').searchParams.get('link');
+  const query = new URL(req.url, 'http://x').searchParams;
+  const link = query.get('link');
   res.writeHead(200, {'content-type': 'text/html'});
   res.end(link
-    ? `<!doctype html><title>page</title><a id="get" href="${link}" style="position:absolute;left:40px;top:40px;width:200px;height:60px;background:#ddd">Download</a>`
+    ? `<!doctype html><title>page</title><a id="get" href="${link}"${query.has('attribute') ? ' download' : ''} style="position:absolute;left:40px;top:40px;width:200px;height:60px;background:#ddd">Download</a>`
     : '<!doctype html><title>ordinary page</title><p>Nothing here.</p>');
 });
 await new Promise(r => site.listen(0, '127.0.0.1', r));
@@ -115,6 +119,9 @@ await writeFile(join(data, 'Default', 'Preferences'), JSON.stringify({
 const browser = launchTestBrowser(app, data, null, 'Default', [
   onlyLocalHosts(['MAP *.crescent-test 127.0.0.1']),
   `--crescent-safe-browsing-proxy=${proxyPrefix}`, '--safebrowsing-fast-initial-lists-update',
+  // The fixture serves plain HTTP under made-up names, and Chromium holds a file fetched that way as an insecure download, which is not what is
+  // tested here: these two origins count as secure, as https:// sites would.
+  `--unsafely-treat-insecure-origin-as-secure=${at('files.crescent-test', '')},${at('phishing.crescent-test', '')}`,
   `--log-net-log=${netlog}`, '--net-log-capture-mode=Default',
 ], ['about:blank'], process.env, {backgroundNetworking: true});
 const report = {app, proxy: proxyPrefix};
@@ -137,8 +144,8 @@ async function pageText(sessionId) {
   }
   return last;
 }
-async function download(name, host) {
-  const {targetId, sessionId} = await open(`${at(host, '/page')}?link=${encodeURIComponent(`/${name}`)}`);
+async function download(name, host, attribute = false) {
+  const {targetId, sessionId} = await open(`${at(host, '/page')}?link=${encodeURIComponent(`/${name}`)}${attribute ? '&attribute' : ''}`);
   await pageText(sessionId);
   await client.send('Page.bringToFront', {}, sessionId);
   for (const type of ['mousePressed', 'mouseReleased'])
@@ -179,6 +186,7 @@ try {
   await client.send('Target.closeTarget', {targetId: beside.targetId}).catch(() => {});
   report.badDownload = await download('bad.dmg', 'files.crescent-test');
   report.goodDownload = await download('good.dmg', 'files.crescent-test');
+  report.badDownloadByAttribute = await download('bad.dmg', 'files.crescent-test', true);
   report.searches = calls.search;
   report.proxyRequests = calls.requests;
 
@@ -186,6 +194,8 @@ try {
   assert.match(report.besidePage, /ordinary page/, 'the page beside it opens');
   assert.equal(report.badDownload, 'blocked', 'the download from the listed address is blocked');
   assert.equal(report.goodDownload, 'saved', 'the download beside it is saved');
+  assert.notEqual(report.badDownloadByAttribute, 'saved', 'the download from the listed address is not saved when the link asks to download it');
+  assert.doesNotMatch(report.listedPage, /enhanced protection/i, 'the warning page offers no Enhanced protection');
   assert.ok(calls.requests.length > 0 && calls.requests.every(r => !r.key), 'no key is sent to the proxy');
   assert.ok(calls.search.length >= 2, 'the matching prefixes were confirmed');
   const searched = new Set(calls.search.map(s => s.prefix));
@@ -205,6 +215,12 @@ try {
     report.downloads = execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'Default', 'History'),
       "select tab_url, danger_type, state, interrupt_reason from downloads order by id"], {encoding: 'utf8'}).trim().split('\n');
   } catch {}
+  // The download from the listed address by the download attribute is kept back as a dangerous address (danger type 2, DANGEROUS_URL).
+  if (report.pass && !(report.downloads ?? []).some(row => row.includes('attribute') && row.split('|')[1] === '2')) {
+    report.pass = false;
+    report.error = 'the download from the listed address was not marked as a dangerous address';
+    failed = new Error(report.error);
+  }
   // Google's Safe Browsing hosts never appear in the browser's own requests.
   const log = await readFile(netlog, 'utf8').catch(() => '');
   report.googleSafeBrowsingInNetLog = ['safebrowsing.googleapis.com', 'sb-ssl.google.com', 'safebrowsing.google.com', 'ohttp-relay-safebrowsing']

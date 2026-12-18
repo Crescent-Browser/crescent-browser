@@ -17,7 +17,8 @@ protocol from Web Risk, and Crescent points Safe Browsing there
   default: the warning page for known phishing, malware and unwanted-software
   sites, and a blocked download when the file's address is on the malware list.
 - **No Enhanced protection** (it sends full addresses to Google) and no
-  "help improve security" reports. The choice is hidden.
+  "help improve security" reports. The choice is hidden, and the warning page
+  doesn't offer it.
 - **Downloads as #21 left them**: a disk image or installer is saved and macOS
   checks it when it is opened. Only Google's own download checks could clear a
   warning by file type, so none is shown for the type alone.

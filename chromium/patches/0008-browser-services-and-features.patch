@@ -1174,6 +1174,31 @@ index 37c912b..1bea15b 100644
      return this.i18n(
          this.enableHashPrefixRealTimeLookups_ ?
              'safeBrowsingStandardDescProxy' :
+diff --git a/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc b/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
+index a6146bf..1420359 100644
+--- a/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
++++ b/chrome/browser/safe_browsing/interstitials/chrome_safe_browsing_blocking_page_factory.cc
+@@ -23,6 +23,7 @@
+ #include "components/security_interstitials/content/content_metrics_helper.h"
+ #include "components/security_interstitials/content/security_interstitial_controller_client.h"
+ #include "content/public/browser/web_contents.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/hats/trust_safety_sentiment_service.h"
+@@ -82,7 +83,11 @@ ChromeSafeBrowsingBlockingPageFactory::CreateSafeBrowsingPage(
+           IsEnhancedProtectionEnabled(*prefs), is_proceed_anyway_disabled,
+           false,  // should_open_links_in_new_tab
+           true,   // always_show_back_to_safety
+-          true,   // is_enhanced_protection_message_enabled
++          // Crescent: Enhanced protection needs Google's own services; with
++          // Crescent's proxy Settings doesn't offer it, so neither does the
++          // warning page.
++          crescent::GoogleSafeBrowsingServicesAvailable(),
++          // ^ is_enhanced_protection_message_enabled
+           IsSafeBrowsingPolicyManaged(*prefs), kHelpCenterLink);
+ 
+   auto* trigger_manager =
 diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
 index 92f67ab422..acb9fd1ae9 100644
 --- a/chrome/browser/search/search.cc
