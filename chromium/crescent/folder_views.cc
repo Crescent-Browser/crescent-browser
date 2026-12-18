@@ -32,6 +32,7 @@
 #include "crescent/sidebar_keys.h"
 #include "crescent/residency.h"
 #include "crescent/snooze_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/snooze_icon.h"
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/snooze_row_indicator.h"
@@ -5812,6 +5813,78 @@ std::u16string SpaceTodayRowTitle(tabs::TabInterface* first) {
     for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) titles.push_back(TodayLabel(page));
   if (titles.empty()) titles.push_back(TodayLabel(first));
   return JoinSplitTitles(titles);
+}
+
+std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || !window || space_id.empty() || profile->IsOffTheRecord() || window->GetProfile() != profile || !CanUseFolders(window)) return out;
+  if (!HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), space_id)) return out;
+  // As the sidebar's Snoozed section lists them: the sleeping pins of the Space, not Favorites, soonest first.
+  std::vector<SnoozedTab> order;
+  std::map<std::string, tabs::TabInterface*> by_id;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || !IsTabAsleep(tab) || SpaceForTab(window, tab) != space_id) continue;
+    const std::string id = TabArchiveIdentity(tab->GetContents());
+    by_id[id] = tab;
+    order.push_back({id, PinLabel(tab), SnoozeUntil(tab->GetContents())});
+  }
+  if (order.empty()) return out;
+  SortSnoozed(order);
+  SpaceOutlineRow header;
+  header.kind = SpaceOutlineRow::Kind::kSnoozeHeader;
+  header.id = kSnoozedSectionId;
+  header.title = u"Snoozed";
+  header.snoozed_count = static_cast<int>(order.size());
+  out.push_back(std::move(header));
+  const int64_t now = NowMs();
+  for (const SnoozedTab& item : order) {
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kSnoozed;
+    row.id = item.id;
+    row.title = item.title;
+    row.tab = by_id[item.id]->GetWeakPtr();
+    row.snooze_until_ms = item.until_ms;
+    row.chip = SnoozeChipText(item.until_ms, now);
+    out.push_back(std::move(row));
+  }
+  return out;
+}
+
+bool RefreshSnoozedRow(SpaceOutlineRow& row) {
+  if (row.kind != SpaceOutlineRow::Kind::kSnoozed || !row.tab || !IsTabAsleep(row.tab.get())) return false;
+  const int64_t until = SnoozeUntil(row.tab->GetContents());
+  const std::u16string chip = SnoozeChipText(until, NowMs());
+  std::u16string title = PinLabel(row.tab.get());
+  bool changed = false;
+  if (until != row.snooze_until_ms) {
+    row.snooze_until_ms = until;
+    changed = true;
+  }
+  if (chip != row.chip) {
+    row.chip = chip;
+    changed = true;
+  }
+  if (!title.empty() && title != row.title) {
+    row.title = std::move(title);
+    changed = true;
+  }
+  return changed;
+}
+
+size_t WakeSpaceSnoozed(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || space_id.empty() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return 0;
+  // Captured first: each wake refreshes the Spaces, and the strip is not walked while it changes.
+  std::vector<base::WeakPtr<tabs::TabInterface>> sleeping;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel())
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && IsTabAsleep(tab) && SpaceForTab(window, tab) == space_id) sleeping.push_back(tab->GetWeakPtr());
+  size_t woke = 0;
+  for (const auto& tab : sleeping) {
+    // As the sidebar's wake button does it (it looks again right before: another window may have woken the pin).
+    if (!tab || !IsTabAsleep(tab.get())) continue;
+    WakeTab(tab.get());
+    ++woke;
+  }
+  return woke;
 }
 
 std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {

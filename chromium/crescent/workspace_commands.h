@@ -136,8 +136,9 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
 // One row of a Space's pinned section as the sidebar draws it, for the cards of the Library's Spaces page (SpaceOutline).
 struct SpaceOutlineRow {
-  // kToday: a Space's Today tab (a split view is one row); kDivider: the line between the pinned rows and Today, with "↓ Clear" at its end (SpaceTodayOutline).
-  enum class Kind { kFolder, kPin, kPending, kToday, kDivider };
+  // kToday: a Space's Today tab (a split view is one row); kDivider: the line between the pinned rows and Today, with "↓ Clear" at its end (SpaceTodayOutline); kSnoozeHeader: the line over the Space's
+  // snoozed pins, with its fold and "Wake All" at its end, and kSnoozed: one of those pins, asleep (SpaceSnoozedOutline).
+  enum class Kind { kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed };
   Kind kind = Kind::kPin;
   std::string id;       // a folder's id; a pin's identity (a split view's first page's); a pending imported pin's id; a Today row's first page's handle ("h<n>")
   std::string list;     // the folder it is in ("" at the top level of the Space)
@@ -152,6 +153,9 @@ struct SpaceOutlineRow {
   bool has_icon = false;    // the page has an icon of its own
   int64_t handle = 0;       // the tab's handle (0: none)
   int today_count = 0;      // the divider's: how many Today rows come after it
+  int snoozed_count = 0;    // the Snoozed header's: how many snoozed rows come after it
+  int64_t snooze_until_ms = 0;  // a snoozed row's wake time (milliseconds since the Unix epoch)
+  std::u16string chip;      // a snoozed row's time left now ("15h"), as the sidebar's Snoozed section says it
 };
 // A pin's row text now: its page's label, or its pages' joined ("A | B") for a split view. Empty for no tab.
 std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
@@ -162,6 +166,13 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
 // A Space's Today section for its card: the divider, then the Space's tabs that are not pinned in `window`'s strip (a window of `profile`), in the strip's order, a split view as one row and the
 // Space's empty state (its hidden Start Page) not at all. With no window there is no Today to show: nothing at all (no divider either).
 std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// A Space's Snoozed section for its card: the header, then the Space's sleeping pins of `window`'s strip (not Favorites), soonest first, as the sidebar's Snoozed section lists them. Nothing at all
+// (no header either) when the Space has none, or with no window, or when the Profile's folders can't be used (the sidebar shows no section then either).
+std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// What a snoozed row says now: the time left, from its pin's own snooze (true when it changed). False and unchanged for a pin that is not asleep any more.
+bool RefreshSnoozedRow(SpaceOutlineRow& row);
+// Wake All on a card: every sleeping pin of Space `space_id` in `window` wakes, by the function a snoozed row's wake button in the sidebar uses (WakeTab), whichever Space the window shows. How many woke.
+size_t WakeSpaceSnoozed(BrowserWindowInterface* window, const std::string& space_id);
 // A Today row's text now (its page's label, or its pages' joined for a split view). Empty for no tab.
 std::u16string SpaceTodayRowTitle(tabs::TabInterface* first);
 // The "x" on a Today row: the page closes into the Archive as the sidebar's close does (a split view as one).
@@ -192,6 +203,9 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
                                 const std::string& before, bool first);
 // The same in every window: a Space's look changed (previewed in the theme editor, saved, or the Profile's theme changed), and the cards of the Spaces page paint with it.
 void RefreshAllLibrarySpaces();
+// The Library's Spaces page, in every window that has it open, looks at its cards' snoozed rows again: a pin was snoozed, woke, came due or moved (window_pins.cc NotifyPinChanged, after a burst
+// of changes has settled). Only the cards whose Space's sleeping pins differ from what they show are built again.
+void RefreshSpacesSnoozed();
 // Whether `view` is the Library's panel or inside it: a sideways scroll there
 // belongs to the page (the Spaces board), never to the Space swipe.
 bool IsInLibraryPanel(const views::View* view);

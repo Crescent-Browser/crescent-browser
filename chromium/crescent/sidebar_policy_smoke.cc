@@ -69,6 +69,7 @@
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/spaces_today_policy.h"
 #include "base/uuid.h"
 #include "crescent/tab_switcher_policy.h"
@@ -871,11 +872,11 @@ void SpacesTodayCard() {
   const std::optional<gfx::Rect> line_at = divider;
   const std::vector<gfx::Rect> today = {gfx::Rect(10, 330, 240, 28), gfx::Rect(10, 360, 240, 28), gfx::Rect(10, 390, 240, 28)};
   // The pinned rows are above the divider's middle, Today's below it; with no divider (no window) every point is the pinned rows'.
-  CHECK(crescent::CardZoneAt(line_at, 250) == CardZone::kPinned);
-  CHECK(crescent::CardZoneAt(line_at, 311) == CardZone::kPinned);
-  CHECK(crescent::CardZoneAt(line_at, 312) == CardZone::kToday);
-  CHECK(crescent::CardZoneAt(line_at, 500) == CardZone::kToday);
-  CHECK(crescent::CardZoneAt(std::nullopt, 500) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 250) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 311) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 312) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 500) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(std::nullopt, std::nullopt, 500) == CardZone::kPinned);
   // The slot: before the first row whose middle is below the pointer, else after the last.
   CHECK_EQ(crescent::TodaySlotAt(today, 335).slot, size_t(0));
   CHECK_EQ(crescent::TodaySlotAt(today, 345).slot, size_t(1));  // the first row's middle is 344
@@ -942,6 +943,55 @@ void SpacesTodayCard() {
   CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = false, .reach = BoardReach::kOtherProfile}).empty());
   CHECK(crescent::BoardDropRefusal({.to_today = true, .holds_snapshot = true, .reach = BoardReach::kOtherProfile}) == u"Saved pages (snapshots) can't move to another Profile yet");
   std::cout << "SPACES_TODAY_PASS\n";
+}
+
+// A card's Snoozed section on the Spaces page (spaces_snoozed_policy.h): its words, which snoozed pins a refresh builds again, how its fold is kept, the zone it is in the pointer's eyes, and what a drop
+// on it says.
+void SpacesSnoozedCard() {
+  using crescent::CardZone;
+  // The header's words, as the sidebar's: the fold's glyph and the count.
+  CHECK(crescent::SnoozedHeaderText(3, true) == u"\u25BE Snoozed  3");
+  CHECK(crescent::SnoozedHeaderText(12, false) == u"\u25B8 Snoozed  12");
+  CHECK(std::u16string(crescent::kWakeAllLabel) == u"Wake All");
+  // The fold: the section starts open; its key in the page's set means it was folded.
+  CHECK(crescent::SnoozedSectionOpen(false));
+  CHECK(!crescent::SnoozedSectionOpen(true));
+  // What a refresh compares: identity and wake time in order. The same pins are the same; a pin more or less, a new time, or another order is a change; a title is not in it.
+  const std::vector<crescent::SnoozedPinFact> two = {{"a", 100}, {"b", 200}};
+  CHECK(crescent::SnoozedSignature(two) == crescent::SnoozedSignature({{"a", 100}, {"b", 200}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 100}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 100}, {"b", 300}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"b", 200}, {"a", 100}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 1001}, {"b", 200}}));  // the id and the time do not run together
+  CHECK(crescent::SnoozedSignature({}).empty());
+  // The pointer: the section (its header's top to its last row's bottom) is its own zone; above it the pinned rows, and below it the divider's halves decide as before.
+  const gfx::Rect snoozed(10, 220, 240, 84);  // the header, two rows
+  const gfx::Rect divider(10, 306, 240, 24);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 200) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 219) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 220) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 260) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 303) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 304) == CardZone::kPinned);  // the gap under the last row, over the divider's middle (318)
+  CHECK(crescent::CardZoneAt(snoozed, divider, 317) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 318) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 500) == CardZone::kToday);
+  // A card with no window has no divider, and may still list nothing under it: the section alone.
+  CHECK(crescent::CardZoneAt(snoozed, std::nullopt, 260) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, std::nullopt, 400) == CardZone::kPinned);
+  // A folded section is its header alone.
+  CHECK(crescent::CardZoneAt(gfx::Rect(10, 220, 240, 24), divider, 230) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(gfx::Rect(10, 220, 240, 24), divider, 250) == CardZone::kPinned);
+  // What a drop on the section says, whatever else is true of the row (a snoozed pin dragged over its own section, a folder, a Today tab, another Profile's row).
+  CHECK(crescent::BoardDropRefusal({.to_snoozed = true}) == u"Can't snooze by dragging");
+  CHECK(crescent::BoardDropRefusal({.folder = true, .to_snoozed = true}) == u"Can't snooze by dragging");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_snoozed = true, .reach = crescent::BoardReach::kOtherProfile}) == u"Can't snooze by dragging");
+  // A snoozed row dragged out lands as a pin does: the same moves, with nothing special for where it started.
+  CHECK(crescent::CardMoveFor(false, false, true, true) == crescent::CardMove::kPinnedPlace);
+  CHECK(crescent::CardMoveFor(false, false, true, false) == crescent::CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(false, true, true, true) == crescent::CardMove::kToToday);
+  CHECK(crescent::BoardDropRefusal({.reach = crescent::BoardReach::kOtherProfile}).empty());
+  std::cout << "SPACES_SNOOZED_PASS\n";
 }
 
 void SpacePictures() {
@@ -6724,6 +6774,7 @@ int main() {
   SpaceCardFooter();
   SpacesBoardRows();
   SpacesTodayCard();
+  SpacesSnoozedCard();
   SpaceRowOrder();
   SpacesPageWidth();
   SidebarRefreshPolicy();

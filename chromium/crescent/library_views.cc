@@ -31,6 +31,7 @@
 #include "crescent/space_row.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/spaces_today_policy.h"
 #include "crescent/split_close.h"
 #include "crescent/profile_delete.h"
@@ -2267,8 +2268,8 @@ END_METADATA
 // A Space's card on the Spaces page. A right-click on its header opens the Space's menu (Arc's: rename, Set Profile, Delete Space, ...), the one
 // the "⋯" in the card's footer (SpaceCardHandle's neighbour) and a right-click on the Space's icon in the sidebar open. The card is painted with the look
 // its Space has (SpaceThemeTokens: the Space's own look, or its Profile's theme), shown or not, previewed or saved.
-// Its list is the Space's pinned section as the sidebar draws it: folders (shut until opened here) and pins in one outline (SpaceOutline), then the line with "↓ Clear" at its end and the Space's
-// Today tabs under it (SpaceTodayOutline), all in one scroll.
+// Its list is the Space's pinned section as the sidebar draws it: folders (shut until opened here) and pins in one outline (SpaceOutline), then, when the Space has snoozed pins, its Snoozed section
+// (SpaceSnoozedOutline), then the line with "↓ Clear" at its end and the Space's Today tabs under it (SpaceTodayOutline), all in one scroll.
 class SpaceCard : public views::View, public views::ContextMenuController {
  METADATA_HEADER(SpaceCard,views::View)
  public:
@@ -2306,7 +2307,11 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  }
  std::set<std::string> OpenIds(const std::vector<SpaceOutlineRow>& rows,const std::set<std::string>& open) const {
   std::set<std::string> ids;
-  for(const auto& row:rows) if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
+  for(const auto& row:rows) {
+   if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
+   // The Snoozed section starts open, as the sidebar's does: its key in the set means it was folded here (spaces_snoozed_policy.h).
+   if(row.kind==SpaceOutlineRow::Kind::kSnoozeHeader && SnoozedSectionOpen(open.contains(FolderKey(row.id)))) ids.insert(row.id);
+  }
   return ids;
  }
  // Whether the Space's Profile shows Prism in colour or mono (Prism's facets are painted in it).
@@ -2355,7 +2360,7 @@ struct SpacesPageState {
  float scroll_x=0;
  std::string focus;
  std::map<std::string,float> card_scroll;  // Each card's list, up and down, by (Profile, Space).
- std::set<std::string> open_folders;  // The folders opened on the cards (SpaceCard::FolderKey); not saved: a folder is shut again when the page is opened afresh.
+ std::set<std::string> open_folders;  // The folders opened on the cards (SpaceCard::FolderKey), and the Snoozed sections folded (their key is in it too); not saved: a folder is shut again when the page is opened afresh.
 };
 // A soft shadow under the lifted card, on a layer of its own (the card's layer clips to its rounded corners, so it cannot cast one).
 class SpaceCardShadow : public views::View {
@@ -2538,6 +2543,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::PrefsChanged,weak_.GetWeakPtr()));
   feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()),base::BindRepeating(&SpacesPage::TodayChanged,weak_.GetWeakPtr()));
   feed_->Sync();
+  // The time left on the snoozed rows counts down, and a pin comes due while the page is open: looked at as slowly as the sidebar's own Snoozed section is (CheckSnoozed).
+  snooze_tick_.Start(FROM_HERE,base::Seconds(20),this,&SpacesPage::CheckSnoozed);
   auto scroll=std::make_unique<views::ScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
   // A bar that stays: the sideways scroll must be seen. The cards' own lists scroll up and down.
@@ -2606,10 +2613,30 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // Another part of the browser (a sync, a pref, a Profile) wants the page built again: not while a card is held (a drag would lose its handle), but
  // once the press is over (Queue). RebuildLibrarySpaces is the one that rebuilds.
  void RequestRefresh() { Queue(); }
+ // The cards' snoozed rows looked at: the time left on each is read again (a repaint of the rows that changed), and a card whose Space's sleeping pins differ from the ones its list shows (one was
+ // snoozed, woke, came due or moved to another Space) is built again, that card alone (its stamp has a count of these). Called by the slow tick, by the browser when a pin's state changed
+ // (RefreshSpacesSnoozed), and after the page itself woke something.
+ void CheckSnoozed() {
+  TRACE_EVENT0("views","Crescent.Library.CheckSnoozed");
+  bool changed=false;
+  for(const auto& slot:cards_) {
+   SidebarRowList* list=slot.card->row_list();
+   Profile* profile=list?list->profile().get():nullptr;
+   if(!list || !profile || !slot.window) continue;
+   list->RefreshSnoozed();
+   std::vector<SnoozedPinFact> shown,now;
+   for(const auto& row:list->rows()) if(row.kind==SpaceOutlineRow::Kind::kSnoozed) shown.push_back({row.id,row.snooze_until_ms});
+   for(const auto& row:SpaceSnoozedOutline(profile,slot.window.get(),slot.entry.space)) if(row.kind==SpaceOutlineRow::Kind::kSnoozed) now.push_back({row.id,row.snooze_until_ms});
+   if(SnoozedSignature(shown)==SnoozedSignature(now)) continue;
+   ++snooze_epochs_[slot.key];
+   changed=true;
+  }
+  if(changed) Dirty(DirtyKind::kStructure);
+ }
  // What a card's rows are built from, as it is now: the Space's folders and the registry (preferences), the tabs (an epoch that counts the changes that touched the pinned tabs, and every
  // refresh asked for from outside; and, for Today, one for each window's tab strip that counts its unpinned tabs coming, going and moving), and the window the card acts through. A refresh
  // builds again only the cards whose stamp differs from the one they were built with; a title, an icon or the page in front is not in it (RefreshFacts repaints those rows).
- std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space) const {
+ std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space,const std::string& card_key) const {
   auto* prefs=profile->GetPrefs();
   std::string out;
   if(const auto* folders=prefs->GetDict(kSidebarFoldersPref).FindList("folders"))
@@ -2623,7 +2650,10 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   out+=IsValidSidebarFolders(prefs->GetDict(kSidebarFoldersPref),prefs->GetDict(kWorkspaceRegistryPref))?"|v":"|x";
   // (a Space's Today is its window's: the card is built again when that window's unpinned tabs came, went or moved, not for another window's)
   const auto today=target?today_epochs_.find(target->GetTabStripModel()):today_epochs_.end();
-  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id())+"|t"+std::to_string(today!=today_epochs_.end()?today->second:0):"|n");
+  // (its snoozed pins are this card's own: CheckSnoozed counts a change in them for this card alone)
+  const auto snoozed=snooze_epochs_.find(card_key);
+  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id())+"|t"+std::to_string(today!=today_epochs_.end()?today->second:0):"|n")+
+    "|z"+std::to_string(snoozed!=snooze_epochs_.end()?snoozed->second:0);
  }
  void SetInputs(const std::string& card_key,std::string stamp) { inputs_[card_key]=std::move(stamp); }
  bool CardsCompact() const { return SpaceCardChipCompact(card_width_); }
@@ -2986,6 +3016,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  }
  uint64_t tabs_epoch_=0;std::map<std::string,std::string> inputs_;
  std::map<raw_ptr<TabStripModel>,uint64_t> today_epochs_;  // by tab strip
+ std::map<std::string,uint64_t> snooze_epochs_;             // by card: how many times its Space's snoozed pins were found changed (CheckSnoozed)
+ base::RepeatingTimer snooze_tick_;
  Window window_;std::unique_ptr<LibraryProfileObserver> profiles_;std::unique_ptr<SpacesTabFeed> feed_;bool queued_=false;DirtyKind dirty_=DirtyKind::kNone;
  raw_ptr<views::ScrollView> scroller_=nullptr;raw_ptr<views::View> strip_=nullptr,add_=nullptr;
  std::vector<std::pair<std::string,raw_ptr<views::View>>> tracked_;
@@ -3119,7 +3151,7 @@ bool SpacesPage::ReleaseRow(views::View* view,const ui::MouseEvent& event) {
 bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press) {
  auto* button=views::AsViewClass<SidebarRowView>(view);
  const auto index=IndexOf(card);
- if(!window_ || !GetWidget() || !button || !index || !cards_[*index].window || button->row().kind==SpaceOutlineRow::Kind::kPending || button->row().kind==SpaceOutlineRow::Kind::kDivider) return false;
+ if(!window_ || !GetWidget() || !button || !index || !cards_[*index].window || button->row().kind==SpaceOutlineRow::Kind::kPending || button->row().kind==SpaceOutlineRow::Kind::kDivider || button->row().kind==SpaceOutlineRow::Kind::kSnoozeHeader) return false;
  RowDrag drag;
  drag.from=*index;
  drag.row=button->row();
@@ -3200,7 +3232,8 @@ void SpacesPage::RowScrollTick() {
  FollowRow(row_drag_->last);
 }
 // What the pointer is over: a place in a card's list, as the sidebar resolves its own (ResolveRowDrop and RowDropPlace for the pinned rows; InsertionSlotAt and InsertionLineFor for Today's), and
-// whether the row may go there. A card's list is the pinned rows, the divider and Today's rows: the pointer's section is spaces_today_policy.h's CardZoneAt.
+// whether the row may go there. A card's list is the pinned rows, the Snoozed section, the divider and Today's rows: the pointer's section is spaces_today_policy.h's CardZoneAt (a snoozed row is
+// dragged out like a pin; nothing is dropped into the Snoozed section).
 SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
  BoardTarget out;
  if(!row_drag_) return out;
@@ -3226,10 +3259,15 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   std::vector<gfx::Rect> today_rects;     // Today's rows that stay (the dragged one is not among them)
   std::vector<base::WeakPtr<tabs::TabInterface>> today_tabs;
   std::optional<gfx::Rect> divider;
+  std::optional<gfx::Rect> snoozed;       // the Snoozed section: its header and the rows under it (just the header while it is folded)
   std::optional<size_t> own_place;        // the dragged Today row's place among the others: how many of them are above it
   for(const auto& shown:row_list->ShownRows()) {
    const SpaceOutlineRow& listed=row_list->rows()[shown.index];
    if(listed.kind==SpaceOutlineRow::Kind::kDivider) {divider=shown.screen;continue;}
+   if(listed.kind==SpaceOutlineRow::Kind::kSnoozeHeader || listed.kind==SpaceOutlineRow::Kind::kSnoozed) {
+    if(snoozed) snoozed->Union(shown.screen); else snoozed=shown.screen;
+    continue;
+   }
    if(listed.kind==SpaceOutlineRow::Kind::kToday) {
     if(same_card && dragged.kind==SpaceOutlineRow::Kind::kToday && listed.id==dragged.id) {own_place=today_rects.size();continue;}
     today_rects.push_back(shown.screen);today_tabs.push_back(listed.tab);
@@ -3249,7 +3287,16 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
    blocks.push_back(block);
   }
   RowDrop drop;
-  if(CardZoneAt(divider,point.y())==CardZone::kPinned) {
+  const CardZone zone=CardZoneAt(snoozed,divider,point.y());
+  if(zone==CardZone::kSnoozed) {
+   // Nothing goes into the Snoozed section: no line, and the copy says why; the release does nothing.
+   BoardDropFacts refused;
+   refused.to_snoozed=true;
+   out.valid=true;out.card=i;
+   out.refusal=BoardDropRefusal(refused);
+   return out;
+  }
+  if(zone==CardZone::kPinned) {
    drop=ResolveRowDrop(rows,point,area);
    if(drop.kind==RowDropKind::kNone) return out;
    // Over its own row: it stays where it is.
@@ -3421,7 +3468,20 @@ void SpacesPage::FinishRow(bool drop) {
   const bool folder=move.row.kind==SpaceOutlineRow::Kind::kFolder;
   const bool from_today=move.row.kind==SpaceOutlineRow::Kind::kToday;
   std::u16string note;
-  if(!move.from_window) {
+  // A snoozed row is dragged out of its section: its pin wakes (the same state change as its wake button, the function the sidebar's uses), and goes where the line showed as a pin does.
+  if(move.row.kind==SpaceOutlineRow::Kind::kSnoozed && move.from_window) {
+   tabs::TabInterface* tab=move.row.tab.get();
+   if(!tab || tab->GetBrowserWindowInterface()!=move.from_window.get() || move.from_window->GetTabStripModel()->GetIndexOfTab(tab)==TabStripModel::kNoTab) {
+    note=u"That tab is not there any more.";
+   } else {
+    if(IsTabAsleep(tab)) WakeTab(tab);
+    // (it kept its folder while it slept: that is the list it comes from)
+    move.row.list=TabFolder(tab->GetContents());
+   }
+  }
+  if(!note.empty()) {
+   // (nothing is moved)
+  } else if(!move.from_window) {
    note=u"Open a window of this Profile first.";
   } else if(move.from_profile==move.to_profile) {
    // What the move is (CardMoveFor): the same Space's rows as the sidebar's drop moves them, another Space's as Move to Space does, Today's as the sidebar's drop on Today does.
@@ -3501,10 +3561,13 @@ void ClearTodayOfCard(Window w,std::string id) {
   if(w) ClearSpaceToday(w.get(),id);
  },w,id));
 }
-// A card's rows: the Space's pinned section, then, when its Profile has a window, the divider and the Space's Today tabs in that window (SpaceTodayOutline). A card whose Profile has no
-// window shows no Today at all (its tabs are in windows), no divider either.
+// A card's rows: the Space's pinned section, then its Snoozed section when it has sleeping pins (where the sidebar has it: under the pinned rows, over Today), then, when its Profile has a
+// window, the divider and the Space's Today tabs in that window (SpaceTodayOutline). A card whose Profile has no window shows no Snoozed section and no Today at all (its tabs are in windows), no
+// divider either.
 std::vector<SpaceOutlineRow> CardRows(Profile* profile,BrowserWindowInterface* target,const std::string& space) {
  auto rows=SpaceOutline(profile,target,space);
+ auto snoozed=SpaceSnoozedOutline(profile,target,space);
+ rows.insert(rows.end(),std::make_move_iterator(snoozed.begin()),std::make_move_iterator(snoozed.end()));
  auto today=SpaceTodayOutline(profile,target,space);
  rows.insert(rows.end(),std::make_move_iterator(today.begin()),std::make_move_iterator(today.end()));
  for(auto& row:rows) ReadOutlineFacts(row);
@@ -3514,10 +3577,14 @@ std::vector<SpaceOutlineRow> CardRows(Profile* profile,BrowserWindowInterface* t
 void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::FilePath path,std::string id,base::RepeatingClosure show_space,const SpaceOutlineRow& row) {
  switch(row.kind) {
   case SpaceOutlineRow::Kind::kFolder:
+  case SpaceOutlineRow::Kind::kSnoozeHeader:
+   // (the Snoozed section folds as a folder opens, per card and not saved)
    page->ToggleFolder(card,row.id);
    break;
   case SpaceOutlineRow::Kind::kPin:
   case SpaceOutlineRow::Kind::kToday:
+  case SpaceOutlineRow::Kind::kSnoozed:
+   // (opening a snoozed pin wakes it, as a click on its row in the sidebar does)
    ShowPinOfCard(s,w,row.tab,id);
    break;
   case SpaceOutlineRow::Kind::kDivider:
@@ -3668,6 +3735,20 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(tab) CloseTodayRow(tab.get());
    },row.tab));
   });
+  // The slashed alarm clock on a snoozed row wakes its pin; "Wake All" on the Snoozed header wakes the card's Space's sleeping pins in the card's window (whichever Space that window shows), once this
+  // press is over. The card is looked at again at once (the sidebar's own refresh follows a moment later).
+  hooks.wake_row=base::BindRepeating([](SpacesPage* page,const SpaceOutlineRow& row) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,base::WeakPtr<tabs::TabInterface> tab) {
+    if(tab && IsTabAsleep(tab.get())) WakeTab(tab.get());
+    if(page) page->CheckSnoozed();
+   },page->GetWeak(),row.tab));
+  },base::Unretained(page));
+  hooks.wake_all=base::BindRepeating([](SpacesPage* page,Window w,std::string id) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,Window w,std::string id) {
+    if(w) WakeSpaceSnoozed(w.get(),id);
+    if(page) page->CheckSnoozed();
+   },page->GetWeak(),w,id));
+  },base::Unretained(page),window,id);
   hooks.dragged=base::BindRepeating([](SpacesPage* page,SpaceCard* card,views::View* row,const SpaceOutlineRow&,const gfx::Point& press,const ui::MouseEvent& event) {
    return page->DragRow(row,card,press,event);
   },base::Unretained(page),base::Unretained(card));
@@ -3715,7 +3796,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   footer_icons(handle,more,tokens);
   card->OnRestyle(base::BindRepeating(footer_icons,base::Unretained(static_cast<views::LabelButton*>(handle)),base::Unretained(static_cast<views::LabelButton*>(more))));
   page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
-  page->SetInputs(key,page->InputsStamp(profile,target,id));
+  page->SetInputs(key,page->InputsStamp(profile,target,id,key));
   return card;
 }
 // Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
@@ -3763,7 +3844,7 @@ bool SpacesPage::RefreshCards() {
   SidebarRowList* list=cards_[index].card->row_list();
   if(!list) continue;
   // What this card's rows are built from has not changed since they were: nothing is walked, built or compared.
-  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space);
+  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space,cards_[index].key);
   if(inputs_[cards_[index].key]==stamp) {
    // (what its rows are built from is as it was; what they say may not be: a title, the page in front, a button)
    list->RefreshFacts();
@@ -3830,6 +3911,13 @@ void RefreshLibrarySpaces(BrowserWindowInterface* browser) {
   TRACE_EVENT0("views", "Crescent.Library.Refresh");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->RequestRefresh();
+}
+void RefreshSpacesSnoozed() {
+ ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {
+  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
+  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->CheckSnoozed();
+  return true;
+ });
 }
 void RefreshAllLibrarySpaces() {
  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {

@@ -1489,6 +1489,8 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
         base::BindOnce([] {
           looking_soon = false;
           RefreshSnoozedTabs();
+          // The Library's Spaces page lists each Space's snoozed pins on its card.
+          RefreshSpacesSnoozed();
         }),
         base::Milliseconds(250));
   }

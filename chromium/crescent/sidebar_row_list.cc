@@ -26,6 +26,9 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/all_snoozed_policy.h"
+#include "crescent/snooze_icon.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/split_close.h"
 #include "crescent/split_row.h"
 #include "crescent/tab_appearance.h"
@@ -61,6 +64,9 @@ constexpr int kRowRadius = 6;
 constexpr int kDividerHeight = 24;  // the line between the pinned rows and Today, with room for its "↓ Clear"
 constexpr char16_t kClearLabel[] = u"\u2193 Clear";
 constexpr int kClearPad = 6;        // either side of the label
+constexpr int kWakeIconSize = 18;   // the slashed alarm clock at the end of a snoozed row
+constexpr int kClockSize = 16;      // the alarm clock beside the time left
+constexpr int kClockGap = 4;        // the clock to the time, and the time to the title
 
 // Page icons found in the favicon database, kept across the page's rebuilds (a card lists every pin of its Space, a rebuild would ask the database for each again).
 // The most recently used 5000 (several Profiles of ~600 pins each fit in one rebuild).
@@ -71,6 +77,8 @@ base::LRUCache<std::string, gfx::ImageSkia>& IconCache() {
 
 // What a row's button is called: a Today row's closes its page into the Archive (as a tab's own close does); a pin's is the sidebar's own.
 std::u16string RowButtonName(const SpaceOutlineRow& row, PinRowButton kind) {
+  if (row.kind == SpaceOutlineRow::Kind::kSnoozeHeader) return kWakeAllLabel;
+  if (row.kind == SpaceOutlineRow::Kind::kSnoozed) return AllSnoozedWakeName();
   if (row.kind == SpaceOutlineRow::Kind::kToday) return std::u16string(SplitPageCloseName(/*off_the_record=*/false));
   return std::u16string(PinRowButtonName(kind));
 }
@@ -79,6 +87,12 @@ const gfx::FontList& RowFont(bool folder) {
   static const base::NoDestructor<gfx::FontList> plain;
   static const base::NoDestructor<gfx::FontList> medium(gfx::FontList().DeriveWithWeight(gfx::Font::Weight::MEDIUM));
   return folder ? *medium : *plain;
+}
+
+// The Snoozed header's "Wake All": its width from the label, within a row `row_width` wide (the same at the row's end and in the list's accessibility tree).
+int WakeAllWidth(int row_width) {
+  const int label = gfx::GetStringWidth(std::u16string(kWakeAllLabel), RowFont(false)) + 2 * kClearPad;
+  return std::min(label, std::max(0, row_width - 2 * kLead));
 }
 }  // namespace
 
@@ -106,9 +120,12 @@ OutlineEntry EntryOf(const SpaceOutlineRow& row) {
                : row.kind == SpaceOutlineRow::Kind::kPin     ? OutlineKind::kPin
                : row.kind == SpaceOutlineRow::Kind::kToday   ? OutlineKind::kToday
                : row.kind == SpaceOutlineRow::Kind::kDivider ? OutlineKind::kDivider
+               : row.kind == SpaceOutlineRow::Kind::kSnoozeHeader ? OutlineKind::kSnoozeHeader
+               : row.kind == SpaceOutlineRow::Kind::kSnoozed ? OutlineKind::kSnoozed
                                                              : OutlineKind::kPending;
   entry.id = row.id;
-  entry.list = row.list;
+  // A snoozed row is in its section as a pin is in a folder: the fold hides it.
+  entry.list = row.kind == SpaceOutlineRow::Kind::kSnoozed ? std::string(kSnoozedSectionId) : row.list;
   entry.depth = row.depth;
   entry.data.title = row.title;
   entry.data.split = row.split;
@@ -117,11 +134,18 @@ OutlineEntry EntryOf(const SpaceOutlineRow& row) {
   entry.data.address = row.address;
   entry.data.has_icon = row.has_icon;
   entry.data.handle = row.handle;
-  entry.data.count = row.today_count;
+  entry.data.count = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader ? row.snoozed_count : row.today_count;
+  entry.data.chip = row.chip;
   return entry;
 }
 
 bool RefreshOutlinePin(SpaceOutlineRow& row) {
+  if (row.kind == SpaceOutlineRow::Kind::kSnoozed) {
+    const OutlineEntry before = EntryOf(row);
+    RefreshSnoozedRow(row);
+    ReadOutlineFacts(row);
+    return !(before == EntryOf(row));
+  }
   if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday) || !row.tab) return false;
   const OutlineEntry before = EntryOf(row);
   std::u16string title = row.kind == SpaceOutlineRow::Kind::kToday ? SpaceTodayRowTitle(row.tab.get()) : SpaceOutlinePinTitle(row.tab.get());
@@ -144,8 +168,10 @@ class SidebarRowButton : public views::Button {
   }
   // The button for `kind`, drawn in `color` and called `name`; none for kNone.
   void Configure(PinRowButton kind, SkColor color, const std::u16string& name = std::u16string()) {
-    if (kind == kind_ && color == color_ && name == name_) return;
+    if (kind == kind_ && color == color_ && name == name_ && !icon_ && text_.empty()) return;
     kind_ = kind;
+    icon_ = nullptr;
+    text_.clear();
     color_ = color;
     name_ = name;
     GetViewAccessibility().SetName(name);
@@ -153,10 +179,27 @@ class SidebarRowButton : public views::Button {
     SetReachable(reachable_);
     SchedulePaint();
   }
+  // A button of the Snoozed section: a vector icon of `icon_size` (the slashed alarm clock that wakes a snoozed row), or a text (the header's "Wake All"); drawn in `color`, and in `accent` under
+  // the pointer and when it has the keyboard.
+  void ConfigureCustom(const gfx::VectorIcon* icon, int icon_size, std::u16string text, SkColor color, SkColor accent, const std::u16string& name) {
+    if (kind_ == PinRowButton::kNone && icon == icon_ && icon_size == icon_size_ && text == text_ && color == color_ && accent == accent_ && name == name_) return;
+    kind_ = PinRowButton::kNone;
+    icon_ = icon;
+    icon_size_ = icon_size;
+    text_ = std::move(text);
+    color_ = color;
+    accent_ = accent;
+    name_ = name;
+    GetViewAccessibility().SetName(name);
+    SetTooltipText(name);
+    SetReachable(reachable_);
+    SchedulePaint();
+  }
+  bool Active() const { return kind_ != PinRowButton::kNone || icon_ || !text_.empty(); }
   // Only a button that is drawn is a stop of the keyboard and a node of the accessibility tree (so a row is one stop of Tab, as in the sidebar).
   void SetReachable(bool reachable) {
     reachable_ = reachable;
-    const bool on = reachable && kind_ != PinRowButton::kNone;
+    const bool on = reachable && Active();
     // The keyboard is on the button and it goes away (the pin's page was closed in another window, it was split): it stays with the row, and does not
     // go on to the next one (a view that cannot be focused any more passes the keyboard on).
     if (!on && HasFocus()) row_->RequestFocus();
@@ -177,7 +220,35 @@ class SidebarRowButton : public views::Button {
   }
   bool held() const { return held_; }
   void PaintButtonContents(gfx::Canvas* canvas) override {
-    if (kind_ == PinRowButton::kNone || !row_->ButtonDrawn()) return;
+    if (!Active() || !row_->ButtonDrawn()) return;
+    if (icon_ || !text_.empty()) {
+      const bool lit = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED || HasFocus();
+      const SkColor ink = lit ? accent_ : color_;
+      if (!text_.empty()) {
+        if (lit) {
+          cc::PaintFlags wash;
+          wash.setAntiAlias(true);
+          wash.setColor(SkColorSetA(accent_, 36));
+          canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRowRadius, wash);
+        }
+        canvas->DrawStringRectWithFlags(text_, RowFont(false), ink, GetLocalBounds(), gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+        if (HasFocus()) {
+          cc::PaintFlags ring;
+          ring.setAntiAlias(true);
+          ring.setStyle(cc::PaintFlags::kStroke_Style);
+          ring.setStrokeWidth(2);
+          ring.setColor(accent_);
+          gfx::RectF edge(GetLocalBounds());
+          edge.Inset(1.f);
+          canvas->DrawRoundRect(edge, kRowRadius, ring);
+        }
+        return;
+      }
+      gfx::ScopedCanvas scoped(canvas);
+      canvas->Translate(gfx::Vector2d((width() - icon_size_) / 2, (height() - icon_size_) / 2));
+      gfx::PaintVectorIcon(canvas, *icon_, icon_size_, ink);
+      return;
+    }
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(gfx::Vector2d((width() - kIconSize) / 2, (height() - kIconSize) / 2));
     gfx::PaintVectorIcon(canvas, kind_ == PinRowButton::kUnload ? kRemoveIcon : vector_icons::kCloseIcon, kIconSize, color_);
@@ -202,7 +273,11 @@ class SidebarRowButton : public views::Button {
   bool held_ = false;
   std::u16string name_;
   PinRowButton kind_ = PinRowButton::kNone;
+  raw_ptr<const gfx::VectorIcon> icon_ = nullptr;
+  int icon_size_ = 0;
+  std::u16string text_;
   SkColor color_ = SK_ColorBLACK;
+  SkColor accent_ = SK_ColorBLACK;
 };
 BEGIN_METADATA(SidebarRowButton)
 END_METADATA
@@ -242,6 +317,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
   SetTooltipText(data.title);
   button_ = PinRowButton::kNone;
+  end_ = EndButton::kNone;
   switch (data.kind) {
     case SpaceOutlineRow::Kind::kFolder:
       SetFolderOpen(list_->IsOpen(data.id));
@@ -266,13 +342,40 @@ void SidebarRowView::Bind(size_t index, bool reset) {
       SetFocusBehavior(data.today_count > 0 ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
       SetTooltipText(std::u16string());
       break;
+    case SpaceOutlineRow::Kind::kSnoozeHeader: {
+      // The line folds the section (a click, Return, Space; Right and Left); "Wake All" at its end is the row's button.
+      const bool open = list_->IsOpen(data.id);
+      GetViewAccessibility().SetName((open ? u"Collapse Snoozed tabs, " : u"Expand Snoozed tabs, ") + base::NumberToString16(data.snoozed_count));
+      if (open) GetViewAccessibility().SetIsExpanded();
+      else GetViewAccessibility().SetIsCollapsed();
+      SetTooltipText(std::u16string());
+      if (data.snoozed_count > 0) end_ = EndButton::kWakeAll;
+      break;
+    }
+    case SpaceOutlineRow::Kind::kSnoozed:
+      GetViewAccessibility().SetName(u"Open snoozed tab: " + data.title + (data.chip.empty() ? u"" : u", " + data.chip + u" left"));
+      // The time left is the row's end; the slashed alarm clock (wake) takes its place while the pointer or the keyboard is on the row.
+      if (data.tab) end_ = EndButton::kWake;
+      LoadPinIcon();
+      break;
   }
-  if (button_view_) {
-    button_view_->Configure(button_, SkColor(list_->tokens().tab_text), RowButtonName(data, button_));
-    button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
-    UpdateButton();
-  }
+  if (button_view_) ConfigureButton();
   SchedulePaint();
+}
+
+// The end button as this row has it: a pin's "-" or "x", a snoozed row's wake, the Snoozed header's "Wake All"; none for the rest.
+void SidebarRowView::ConfigureButton() {
+  const ThemeTokens& tokens = list_->tokens();
+  const SpaceOutlineRow& data = row();
+  if (end_ == EndButton::kWake) {
+    button_view_->ConfigureCustom(&kAlarmClockOffIcon, kWakeIconSize, std::u16string(), SkColor(tokens.tab_text), SkColor(tokens.accent), RowButtonName(data, button_));
+  } else if (end_ == EndButton::kWakeAll) {
+    button_view_->ConfigureCustom(nullptr, 0, std::u16string(kWakeAllLabel), SkColor(tokens.tab_text), SkColor(tokens.accent), RowButtonName(data, button_));
+  } else {
+    button_view_->Configure(button_, SkColor(tokens.tab_text), RowButtonName(data, button_));
+  }
+  button_view_->SetBoundsRect(HasEndButton() ? ButtonRect() : gfx::Rect());
+  UpdateButton();
 }
 
 void SidebarRowView::RefreshButtonKind() {
@@ -280,9 +383,7 @@ void SidebarRowView::RefreshButtonKind() {
   const PinRowButton kind = PinRowButtonOf(row().tab.get());
   if (kind == button_) return;
   button_ = kind;
-  button_view_->Configure(button_, SkColor(list_->tokens().tab_text), RowButtonName(row(), button_));
-  button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
-  UpdateButton();
+  ConfigureButton();
   SchedulePaint();
 }
 
@@ -299,6 +400,7 @@ void SidebarRowView::Park() {
   hot_ = pressed_ = false;
   press_.reset();
   button_ = PinRowButton::kNone;
+  end_ = EndButton::kNone;
   if (button_view_) {
     button_view_->Configure(PinRowButton::kNone, SK_ColorBLACK);
     button_view_->SetReachable(false);
@@ -309,10 +411,22 @@ void SidebarRowView::Park() {
 }
 
 void SidebarRowView::Layout(PassKey) {
-  if (button_view_) button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
+  if (button_view_) button_view_->SetBoundsRect(HasEndButton() ? ButtonRect() : gfx::Rect());
 }
 
 void SidebarRowView::PressButton(const ui::Event& event) {
+  if (end_ != EndButton::kNone) {
+    // (the later click of a double click would wake the row that moved up under the pointer)
+    if (event.IsMouseEvent() && event.AsMouseEvent()->GetClickCount() > 1) return;
+    if (end_ == EndButton::kWakeAll) {
+      if (list_->hooks().wake_all) list_->hooks().wake_all.Run();
+    } else if (list_->hooks().wake_row) {
+      // (a copy: waking the pin gives the list other rows)
+      const SpaceOutlineRow copy = row();
+      list_->hooks().wake_row.Run(copy);
+    }
+    return;
+  }
   if (!row().tab || button_ == PinRowButton::kNone) return;
   if (row().kind == SpaceOutlineRow::Kind::kToday) {
     // (the later click of a double click would close the row that moved up under the pointer)
@@ -399,12 +513,18 @@ void SidebarRowView::OnIcon(const std::string& icon_key, const gfx::ImageSkia& i
 
 gfx::Rect SidebarRowView::ButtonRect() const {
   const int end = std::max(0, width() - kTail);
+  // (the child's own bounds are in the row's own order: the view mirrors them in a right-to-left window)
+  if (end_ == EndButton::kWakeAll) {
+    const int w = WakeAllWidth(width());
+    return gfx::Rect(std::max(0, end - w), 0, w, height());
+  }
   return gfx::Rect(std::max(0, end - kButtonSize), (height() - kButtonSize) / 2, kButtonSize, kButtonSize);
 }
 
 // The pin's "-" or "x", at the trailing end while the pointer or the keyboard is on the row. It is always where it is; it is only drawn (or not): no layout changes when the pointer arrives.
 bool SidebarRowView::ButtonDrawn() const {
   const bool hot = hot_ || pressed_ || HasFocus() || (button_view_ && button_view_->HasFocus());
+  if (end_ != EndButton::kNone) return hot;
   return PinRowButtonDrawn(button_, /*activated=*/false, hot, /*collapsed=*/false);
 }
 
@@ -449,12 +569,64 @@ void SidebarRowView::PaintDivider(gfx::Canvas* canvas) {
   }
 }
 
+// The Snoozed header: the fold and the label ("▾ Snoozed  3") at the start, a line like Today's under the same look, and "Wake All" at the end while the pointer or the keyboard is on the line
+// (the row's end button draws it; the line stops short of it).
+void SidebarRowView::PaintSnoozeHeader(gfx::Canvas* canvas) {
+  const ThemeTokens& tokens = list_->tokens();
+  const SpaceOutlineRow& data = row();
+  const gfx::Rect local = GetLocalBounds();
+  const std::u16string text = SnoozedHeaderText(static_cast<size_t>(data.snoozed_count), list_->IsOpen(data.id));
+  const gfx::FontList& font = RowFont(true);
+  const int label_w = std::min(gfx::GetStringWidth(text, font), std::max(0, local.width() - 2 * kLead));
+  const gfx::Rect label = GetMirroredRect(gfx::Rect(kLead, 0, label_w, local.height()));
+  canvas->DrawStringRectWithFlags(text, font, SkColor(tokens.tab_text), label, gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  const int start = kLead + label_w + kClearPad;
+  const int end = ButtonDrawn() ? std::max(start, ButtonRect().x() - kClearPad) : local.width() - kLead;
+  if (end > start)
+    canvas->FillRect(GetMirroredRect(gfx::Rect(start, local.height() / 2, end - start, 1)), SkColorSetA(tokens.text, tokens.increase_contrast ? 140 : 48));
+  if (HasFocus() && focus_visible_) {
+    cc::PaintFlags ring;
+    ring.setAntiAlias(true);
+    ring.setStyle(cc::PaintFlags::kStroke_Style);
+    ring.setStrokeWidth(2);
+    ring.setColor(SkColor(tokens.accent));
+    gfx::RectF edge(local);
+    edge.Inset(1.f);
+    canvas->DrawRoundRect(edge, kRowRadius, ring);
+  }
+}
+
+// A snoozed row's end while its wake button is not drawn: the alarm clock and the time left ("15h"), as the sidebar's Snoozed rows show them. `text_end` is where the title may reach.
+void SidebarRowView::PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end) {
+  const ThemeTokens& tokens = list_->tokens();
+  const SpaceOutlineRow& data = row();
+  static const base::NoDestructor<gfx::FontList> small(gfx::FontList().DeriveWithSizeDelta(-1));
+  const int chip_w = data.chip.empty() ? 0 : gfx::GetStringWidth(data.chip, *small);
+  const int w = kClockSize + (chip_w ? kClockGap + chip_w : 0);
+  const int start = std::max(0, width() - kTail - w);
+  const SkColor ink = SkColor(tokens.tab_text);
+  gfx::Rect clock = GetMirroredRect(gfx::Rect(start, (height() - kClockSize) / 2, kClockSize, kClockSize));
+  {
+    gfx::ScopedCanvas scoped(canvas);
+    canvas->Translate(clock.OffsetFromOrigin());
+    gfx::PaintVectorIcon(canvas, kAlarmClockIcon, kClockSize, ink);
+  }
+  if (chip_w)
+    canvas->DrawStringRectWithFlags(data.chip, *small, ink, GetMirroredRect(gfx::Rect(start + kClockSize + kClockGap, 0, chip_w, height())),
+                                    gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  *text_end = std::max(0, start - kClockGap * 2);
+}
+
 void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   const SpaceOutlineRow& data = row();
   const ThemeTokens& tokens = list_->tokens();
   const gfx::Rect local = GetLocalBounds();
   if (data.kind == SpaceOutlineRow::Kind::kDivider) {
     PaintDivider(canvas);
+    return;
+  }
+  if (data.kind == SpaceOutlineRow::Kind::kSnoozeHeader) {
+    PaintSnoozeHeader(canvas);
     return;
   }
   cc::PaintFlags flags;
@@ -484,7 +656,11 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   }
   const bool button = ButtonDrawn();
   const int text_x = lead + kIconSize + kIconGap;
-  const int text_end = button ? std::max(text_x, ButtonRect().x() - 2) : std::max(text_x, local.width() - kTail);
+  int text_end = button ? std::max(text_x, ButtonRect().x() - 2) : std::max(text_x, local.width() - kTail);
+  if (data.kind == SpaceOutlineRow::Kind::kSnoozed && !button) {
+    PaintSnoozeIndicator(canvas, &text_end);
+    text_end = std::max(text_x, text_end);
+  }
   const gfx::Rect text_at = GetMirroredRect(gfx::Rect(text_x, 0, text_end - text_x, local.height()));
   if (text_at.width() > 0) {
     const gfx::FontList& font = RowFont(folder_);
@@ -523,7 +699,7 @@ bool SidebarRowView::OnMousePressed(const ui::MouseEvent& event) {
   if (row().kind == SpaceOutlineRow::Kind::kDivider) return ClearShown() && ClearRect().Contains(event.location());
   // The press shows at once: the row is painted pressed inside this event; what the click does follows its release.
   pressed_ = true;
-  const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider;
+  const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider && row().kind != SpaceOutlineRow::Kind::kSnoozeHeader;
   if (draggable) press_ = event.location();
   if (list_->hooks().pressed) list_->hooks().pressed.Run(draggable);
   focus_visible_ = false;
@@ -589,7 +765,8 @@ bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
       return list_->FocusNeighbour(index_, 1);
     case ui::VKEY_LEFT:
     case ui::VKEY_RIGHT: {
-      if (!folder_) return false;
+      // (the Snoozed header folds its section as a folder's row folds its contents)
+      if (!folder_ && row().kind != SpaceOutlineRow::Kind::kSnoozeHeader) return false;
       const bool opens = (event.key_code() == ui::VKEY_RIGHT) != base::i18n::IsRTL();
       if (opens != list_->IsOpen(row().id)) Activate();
       return true;
@@ -615,7 +792,7 @@ void SidebarRowView::FocusAX() {
 
 // Gives the keyboard to this row's button (a press by assistive technology on the button's node, a "focus" of it).
 bool SidebarRowView::FocusButton() {
-  if (!button_view_ || button_ == PinRowButton::kNone) return false;
+  if (!button_view_ || !HasEndButton()) return false;
   RequestFocus();
   UpdateButton();
   button_view_->RequestFocus();
@@ -753,7 +930,8 @@ void SidebarRowList::Reflatten() {
   // The divider is not as tall as a row.
   std::vector<int> heights;
   heights.reserve(shown_.size());
-  for (const size_t index : shown_) heights.push_back(rows_[index].kind == SpaceOutlineRow::Kind::kDivider ? kDividerHeight : row_height_);
+  for (const size_t index : shown_)
+    heights.push_back(rows_[index].kind == SpaceOutlineRow::Kind::kDivider || rows_[index].kind == SpaceOutlineRow::Kind::kSnoozeHeader ? kDividerHeight : row_height_);
   geometry_ = BuildRowGeometry(heights, row_gap_);
 }
 
@@ -824,7 +1002,7 @@ bool SidebarRowList::RefreshFacts() {
   bool changed = false;
   for (size_t i = 0; i < rows_.size(); ++i) {
     SpaceOutlineRow& row = rows_[i];
-    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday) || !RefreshOutlinePin(row)) continue;
+    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday && row.kind != SpaceOutlineRow::Kind::kSnoozed) || !RefreshOutlinePin(row)) continue;
     entries_[i] = EntryOf(row);
     changed = true;
     if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
@@ -832,6 +1010,20 @@ bool SidebarRowList::RefreshFacts() {
   // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
   for (const auto& [index, view] : built_) view->RefreshButtonKind();
   UpdateAX();
+  return changed;
+}
+
+bool SidebarRowList::RefreshSnoozed() {
+  TRACE_EVENT0("views", "Crescent.SidebarRowList.RefreshSnoozed");
+  bool changed = false;
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    SpaceOutlineRow& row = rows_[i];
+    if (row.kind != SpaceOutlineRow::Kind::kSnoozed || !RefreshSnoozedRow(row)) continue;
+    entries_[i] = EntryOf(row);
+    changed = true;
+    if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
+  }
+  if (changed) UpdateAX();
   return changed;
 }
 
@@ -988,12 +1180,18 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     case SpaceOutlineRow::Kind::kDivider:
       name = row.today_count > 0 ? u"Clear Today" : u"Today";
       break;
+    case SpaceOutlineRow::Kind::kSnoozeHeader:
+      name = (IsOpen(row.id) ? u"Collapse Snoozed tabs, " : u"Expand Snoozed tabs, ") + base::NumberToString16(row.snoozed_count);
+      break;
+    case SpaceOutlineRow::Kind::kSnoozed:
+      name = u"Open snoozed tab: " + row.title + (row.chip.empty() ? u"" : u", " + row.chip + u" left");
+      break;
   }
   if (node.last_name != name) {
     node.SetName(name);
     node.last_name = std::move(name);
   }
-  if (row.kind == SpaceOutlineRow::Kind::kFolder && node.last_open != IsOpen(row.id)) {
+  if ((row.kind == SpaceOutlineRow::Kind::kFolder || row.kind == SpaceOutlineRow::Kind::kSnoozeHeader) && node.last_open != IsOpen(row.id)) {
     node.last_open = IsOpen(row.id);
     if (*node.last_open) node.SetIsExpanded();
     else node.SetIsCollapsed();
@@ -1009,9 +1207,12 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     node.SetBounds(bounds);
   }
   // A pin's "-" or "x" is a child of its row.
-  const PinRowButton kind = !row.tab                                   ? PinRowButton::kNone
+  // (the Snoozed section's buttons, "Wake All" and a row's wake, are nodes of their rows as the "x" is: what kind they announce only says there is one)
+  const PinRowButton kind = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader ? (row.snoozed_count > 0 ? PinRowButton::kRemove : PinRowButton::kNone)
+                            : !row.tab                                   ? PinRowButton::kNone
                             : row.kind == SpaceOutlineRow::Kind::kPin   ? PinRowButtonOf(row.tab.get())
                             : row.kind == SpaceOutlineRow::Kind::kToday ? PinRowButton::kRemove
+                            : row.kind == SpaceOutlineRow::Kind::kSnoozed ? PinRowButton::kRemove
                                                                         : PinRowButton::kNone;
   if (kind != node.button_kind) {
     if (node.button_node && kind != PinRowButton::kNone) {
@@ -1040,8 +1241,10 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
   }
   if (node.button_node) {
     // (the button is at the row's end: the other side in a right-to-left list)
-    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - kTail - kButtonSize), geometry_.tops[position] + (geometry_.heights[position] - kButtonSize) / 2,
-                                                   kButtonSize, kButtonSize));
+    const bool wake_all = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader;
+    const int button_w = wake_all ? WakeAllWidth(width()) : kButtonSize;
+    const int button_h = wake_all ? geometry_.heights[position] : kButtonSize;
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - kTail - button_w), geometry_.tops[position] + (geometry_.heights[position] - button_h) / 2, button_w, button_h));
     const gfx::RectF button_bounds(at);
     if (node.button_node->last_bounds != button_bounds) {
       node.button_node->last_bounds = button_bounds;
@@ -1134,7 +1337,18 @@ void SidebarRowList::ActivateKey(const std::string& key) {
 
 void SidebarRowList::PressButtonKey(const std::string& key, PinRowButton announced) {
   const auto found = key_index_.find(key);
-  if (found == key_index_.end() || !rows_[found->second].tab || announced == PinRowButton::kNone) return;
+  if (found == key_index_.end() || announced == PinRowButton::kNone) return;
+  if (rows_[found->second].kind == SpaceOutlineRow::Kind::kSnoozeHeader) {
+    if (hooks_.wake_all) hooks_.wake_all.Run();
+    return;
+  }
+  if (rows_[found->second].kind == SpaceOutlineRow::Kind::kSnoozed) {
+    if (!hooks_.wake_row) return;
+    const SpaceOutlineRow copy = rows_[found->second];
+    hooks_.wake_row.Run(copy);
+    return;
+  }
+  if (!rows_[found->second].tab) return;
   if (rows_[found->second].kind == SpaceOutlineRow::Kind::kToday) {
     if (!hooks_.close_row) return;
     const SpaceOutlineRow copy = rows_[found->second];
