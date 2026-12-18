@@ -118,23 +118,8 @@ void LiveFolderFileEntries::NoteProgramPath(const std::string& id, const std::st
 void LiveFolderFileEntries::DeclarePrograms() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!service_) return;
-  std::vector<config::ProgramEntry> programs;
-  const bool allowed = ScriptRunner::Get().allowed();
-  for (const config::LiveFolderEntry& entry : resolved_.entries) {
-    config::ProgramEntry program;
-    program.kind = config::ScriptKindName(config::ScriptKind::kLiveFolder);
-    program.id = entry.id;
-    program.file = config::kLiveFoldersFileName;
-    program.program = entry.argv.empty() ? std::string() : entry.argv.front();
-    if (entry.inert) {
-      program.skipped = entry.status;
-    } else if (!allowed) {
-      program.skipped = config::kProgramsSwitchMessage;
-    }
-    const auto path = program_paths_.find(entry.id);
-    if (path != program_paths_.end()) program.resolved = path->second;
-    programs.push_back(std::move(program));
-  }
+  // With why one does not run: the switch, or a system programs do not run on (Windows).
+  std::vector<config::ProgramEntry> programs = config::LiveProgramEntries(resolved_, ScriptRunner::Get().StartRefusal(), program_paths_);
   service_->SetDeclaredProgramsOfKind(config::ScriptKindName(config::ScriptKind::kLiveFolder), std::move(programs));
 }
 

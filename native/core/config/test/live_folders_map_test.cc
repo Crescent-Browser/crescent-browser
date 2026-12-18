@@ -15,6 +15,7 @@
 #include "native/core/config/entry_id.h"
 #include "native/core/config/jsonc.h"
 #include "native/core/config/live_folders_map.h"
+#include "native/core/config/program_rules.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
 #include "native/core/config/reset.h"
@@ -650,6 +651,135 @@ void Status() {
   Check(BuildLiveFoldersJson({}) == "[]", "no folders is an empty array");
 }
 
+// ---- When a folder runs ----
+
+constexpr int64_t kMinute = 60 * 1000;
+
+void Schedule() {
+  g_section = "schedule";
+  const int64_t every = 30 * kMinute;
+  const int64_t t0 = 1'000'000;
+  LiveSchedule s;
+  Check(BeginLiveSchedule(s, false, t0, every), "a folder that never ran is due");
+  Check(!BeginLiveSchedule(s, false, t0 + every, every) && !BeginLiveSchedule(s, true, t0 + every, every), "one run at a time, also when forced");
+  // The run takes 30 seconds: the next one is counted from when it started.
+  EndLiveSchedule(s, true, t0 + 30 * 1000, every);
+  Check(!BeginLiveSchedule(s, false, t0 + every - 1, every), "not due before `every` after the start");
+  Check(BeginLiveSchedule(s, false, t0 + every, every), "due `every` after the start, however long the run took");
+  // Retries: 5, 10 and 20 minutes after the start of the run that failed, then `every`.
+  int64_t start = t0 + every;
+  for (const int64_t wait : {5 * kMinute, 10 * kMinute, 20 * kMinute, 30 * kMinute, 30 * kMinute}) {
+    EndLiveSchedule(s, false, start + 30 * 1000, every);
+    Check(!BeginLiveSchedule(s, false, start + wait - 1, every), "a retry is not early: " + std::to_string(wait / kMinute));
+    Check(BeginLiveSchedule(s, false, start + wait, every), "a retry is counted from the start: " + std::to_string(wait / kMinute));
+    start += wait;
+  }
+  Check(s.failures == 5, "the failures in a row are counted");
+  EndLiveSchedule(s, true, start, every);
+  Check(s.failures == 0, "a success forgets them");
+  // A folder of five minutes is never made to wait longer than that.
+  LiveSchedule quick;
+  BeginLiveSchedule(quick, false, t0, 5 * kMinute);
+  EndLiveSchedule(quick, false, t0, 5 * kMinute);
+  Check(BeginLiveSchedule(quick, false, t0 + 5 * kMinute, 5 * kMinute), "a first retry of five minutes");
+  EndLiveSchedule(quick, false, t0 + 5 * kMinute, 5 * kMinute);
+  Check(BeginLiveSchedule(quick, false, t0 + 10 * kMinute, 5 * kMinute), "and no longer than `every` after that");
+  // An abandoned run leaves no trace: the folder is due as it was.
+  LiveSchedule dropped;
+  BeginLiveSchedule(dropped, false, t0, every);
+  AbandonLiveSchedule(dropped);
+  Check(BeginLiveSchedule(dropped, false, t0 + 1, every), "a first run that was abandoned is due again at once");
+  EndLiveSchedule(dropped, true, t0 + 2, every);
+  Check(BeginLiveSchedule(dropped, true, t0 + 3, every), "forced");
+  AbandonLiveSchedule(dropped);
+  Check(!BeginLiveSchedule(dropped, false, t0 + 4, every) && BeginLiveSchedule(dropped, false, t0 + 1 + every, every), "an abandoned forced run keeps the earlier times");
+  EndLiveSchedule(dropped, true, t0 + 1 + every, every);
+  AbandonLiveSchedule(dropped);
+  Check(!BeginLiveSchedule(dropped, false, t0 + 2 + every, every), "abandoning a folder that is not running changes nothing");
+  // A change of `every` while a retry waits does not move the retry; a shorter `every` than the wait ends it sooner.
+  LiveSchedule waiting;
+  BeginLiveSchedule(waiting, false, t0, every);
+  EndLiveSchedule(waiting, false, t0, every);
+  Check(!BeginLiveSchedule(waiting, false, t0 + 5 * kMinute - 1, 2 * every) && BeginLiveSchedule(waiting, false, t0 + 5 * kMinute, 2 * every), "a longer `every` leaves the retry");
+  EndLiveSchedule(waiting, false, t0 + 5 * kMinute, every);
+  Check(BeginLiveSchedule(waiting, false, t0 + 10 * kMinute, 5 * kMinute), "a shorter `every` than the wait ends it sooner");
+  EndLiveSchedule(waiting, true, t0 + 10 * kMinute, every);
+  Check(!BeginLiveSchedule(waiting, false, t0 + 10 * kMinute + every - 1, every), "a success goes back to `every`");
+  // Due at once, also over a run that is abandoned afterwards.
+  MakeLiveScheduleDue(dropped);
+  Check(BeginLiveSchedule(dropped, false, t0 + 3 + every, every), "made due");
+  EndLiveSchedule(dropped, true, t0 + 4 + every, every);
+  Check(BeginLiveSchedule(dropped, true, t0 + 5 + every, every), "forced again");
+  MakeLiveScheduleDue(dropped);
+  AbandonLiveSchedule(dropped);
+  Check(BeginLiveSchedule(dropped, false, t0 + 6 + every, every), "made due while running, then abandoned: still due");
+}
+
+void RunInput() {
+  g_section = "run input";
+  LiveFolderEntry entry;
+  entry.id = "a";
+  entry.name = "A";
+  entry.space = "Work";
+  entry.argv = {"scripts/a", "--all"};
+  const std::string first = LiveRunInput(entry);
+  LiveSchedule s;
+  Check(!SetLiveScheduleInput(s, first), "the first input is not a change");
+  BeginLiveSchedule(s, false, 1000, 60'000);
+  EndLiveSchedule(s, false, 1000, 60'000);
+  Check(!SetLiveScheduleInput(s, first) && s.failures == 1 && !BeginLiveSchedule(s, false, 1001, 60'000), "the same input changes nothing");
+  LiveFolderEntry renamed = entry;
+  renamed.name = "B";
+  renamed.every_seconds = 600;
+  Check(LiveRunInput(renamed) == first, "the name and `every` do not change what is run");
+  std::vector<LiveFolderEntry> changes(5, entry);
+  changes[0].argv = {"scripts/a --all"};
+  changes[1].space = "Home";
+  changes[2].profile = "Personal";
+  changes[3].max_items = 3;
+  changes[4].inert = true;
+  std::set<std::string> inputs{first};
+  for (const LiveFolderEntry& change : changes) inputs.insert(LiveRunInput(change));
+  Check(inputs.size() == 6, "the program, its arguments, the Space, the Profile, the count and a missing place do");
+  Check(SetLiveScheduleInput(s, LiveRunInput(changes[0])) && s.failures == 0 && BeginLiveSchedule(s, false, 1002, 60'000), "a changed input is due at once, with no failures");
+}
+
+void NotMade() {
+  g_section = "not made";
+  Check(LiveRunWasNotMade(kProgramsSwitchMessage, false), "a refusal because the switch is off is not a run");
+  Check(LiveRunWasNotMade(kProgramsPlatformMessage, false), "nor one because of the system");
+  Check(LiveRunWasNotMade("cancelled", false) && LiveRunWasNotMade("", true), "nor a cancelled one");
+  Check(LiveRunWasNotMade("the browser is quitting", false), "nor one the quit dropped");
+  Check(!LiveRunWasNotMade("", false) && !LiveRunWasNotMade("it is writable by others", false), "a run, and a program that is refused, are");
+}
+
+void Closed() {
+  g_section = "closed";
+  const std::vector<LiveStoredItem> stored = {{"1", "https://a.example/", "A"}, {"2", "https://b.example/", "B"}, {"3", "https://c.example/", "C"}};
+  const std::vector<LiveStoredItem> open = LiveItemsNotClosed(stored, {"2", "9"});
+  Check(open.size() == 2 && open[0].identity == "1" && open[1].identity == "3", "a window is not given what the person closed");
+  Check(LiveItemsNotClosed(stored, {}).size() == 3, "with nothing closed, all of them");
+  Check(Joined(KeepListedClosed({"9", "3", "2"}, stored)) == Joined({"3", "2"}), "what the answer no longer lists is forgotten");
+  Check(KeepListedClosed({"1"}, {}).empty(), "an empty answer forgets everything");
+}
+
+void Programs() {
+  g_section = "programs";
+  LiveFoldersResolved file = Resolve("[live.a]\nname = \"A\"\nspace = \"Work\"\nrun = [\"scripts/a\"]\n[live.b]\nname = \"B\"\nspace = \"Work\"\nrun = [\"scripts/b\"]\n");
+  Check(file.entries.size() == 2, "two entries");
+  if (file.entries.size() != 2) return;
+  file.entries[1].inert = true;
+  file.entries[1].status = "choose a folder for `x` on this computer";
+  const std::vector<ProgramEntry> on = LiveProgramEntries(file, ProgramStartRefusal(Os::kMac, true), {{"a", "/tmp/config/scripts/a"}});
+  Check(on.size() == 2 && on[0].kind == "live_folder" && on[0].id == "a" && on[0].file == "live-folders.toml" && on[0].program == "scripts/a", "the entry as `programs` lists it");
+  Check(on.size() == 2 && on[0].skipped.empty() && on[0].resolved == "/tmp/config/scripts/a" && on[1].resolved.empty(), "it runs, and its path is told where known");
+  Check(on.size() == 2 && on[1].skipped == file.entries[1].status, "an entry that waits says why");
+  const std::vector<ProgramEntry> off = LiveProgramEntries(file, ProgramStartRefusal(Os::kMac, false), {});
+  Check(off.size() == 2 && off[0].skipped == kProgramsSwitchMessage, "the switch is off");
+  const std::vector<ProgramEntry> windows = LiveProgramEntries(file, ProgramStartRefusal(Os::kWindows, true), {});
+  Check(windows.size() == 2 && windows[0].skipped == kProgramsPlatformMessage, "on Windows programs do not run, whatever the switch says");
+}
+
 // ---- The shipped default ----
 
 std::string ReadAll(const std::string& path) {
@@ -704,6 +834,11 @@ int main(int argc, char** argv) {
   FailureText();
   Plan();
   Status();
+  Schedule();
+  RunInput();
+  NotMade();
+  Closed();
+  Programs();
   if (argc > 1) Shipped(argv[1]);
   std::printf("config live folders: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

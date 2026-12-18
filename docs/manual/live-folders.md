@@ -70,7 +70,7 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 
 * A new address becomes a pin that is not loaded. It opens when you click it.
 * An address that is no longer listed closes its pin in every window.
-* A page you close stays closed while the program keeps listing it. It comes back only after the program stops listing it and lists it again later.
+* A pin you unpin or remove stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. A feed folder does the same.
 * The pins you made in the folder are yours. Crescent never closes, moves or renames them. If you pinned a page that the program lists too, the program does not add it again.
 * A pin that is not loaded takes the program's latest title.
 * The items are not sent to your other computers or your phone. Each computer runs the program itself. The folder itself, and the pins you made in it, are synced like any folder.
@@ -78,17 +78,18 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 ## When it runs
 
 * The first time a window of the Profile is open and the Space is there, Crescent makes the folder, once for each id, at the top level of that Space. Then it runs the program. It makes no folder where the Space is missing: the warning says "live.review: no Space named Work in this Profile".
-* After that the program runs when it is due. Crescent looks every five minutes, so a time is kept to within a few minutes. One run serves every window of the Profile.
-* Nothing runs when no window of the Profile is open, and nothing runs in a private or guest window.
+* After that the program runs `every` after its last run started. Crescent looks every minute, so it is at most about a minute late. One run serves every window of the Profile.
+* Nothing runs when no window of the Profile is open, and nothing runs in a private or guest window. Closing the Profile's last window stops a program that is running or waiting. That is not a failure, and the program runs again when a window opens.
+* While **Run my programs** is off (and on Windows, where programs do not run yet), nothing runs. The folder says why ("Not updating: Turn on Run my programs in Settings > Advanced"), with no warning mark. When you turn the switch on, every program folder runs at once.
 * **Refresh Now** in the folder's menu runs it at once. It is in the menu of a feed folder too.
-* Saving the file makes new folders and runs their programs within a few seconds.
+* Saving the file makes new folders and runs their programs within a few seconds. A folder whose `run`, `space`, `profile` or `max_items` you changed runs at once. A change of `name` or `every` alone runs nothing early.
 
 ## When the program fails
 
-A run fails when the program exits with a code that is not 0, takes more than 30 seconds, prints more than 256 KiB, prints something that is not JSON, or prints JSON that is not a list of items. A program that never started is a failure too, and the words say why (for example "Turn on Run my programs in Settings > Advanced").
+A run fails when the program exits with a code that is not 0, takes more than 30 seconds, prints more than 256 KiB, prints something that is not JSON, or prints JSON that is not a list of items. A program that could not start (for example, the file is not there) is a failure too, and the words say why.
 
 * The folder keeps what it had.
-* Crescent tries again after 5, 10 and 20 minutes, then every `every`. It never waits longer than `every`.
+* Crescent tries again 5 minutes after the failed run started, then 10, then 20, then every `every`. It never waits longer than `every`.
 * A small warning mark shows on the folder after the first failure of a folder that has never loaded, and after the third failure in a row of one that has. Hover it to read why:
 
   `Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10.`
@@ -97,14 +98,14 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 ## Delete and change
 
-* **Delete Folder** removes the folder as any folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the Space menu: **Live Folders**, then the entry's name.
+* **Delete Folder**, or deleting the folder's Space, removes the folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the Space menu: **Live Folders**, then the entry's name.
 * If you take the entry out of the file, the folder stays and stops updating. Its tooltip says "Not updating: live-folders.toml has no [live.review]".
 * If you change `name`, nothing happens to a folder that exists. The folder follows the entry by its id, whatever you called it.
 * An entry with `profile` for another Profile does not touch this Profile's folder; the folder's tooltip says which Profile the entry is for.
 
 ## What `config-status.json` says
 
-`liveFolders` lists each folder: its `id`, the `profile`, when it `lastRun`, when it was last updated (`lastOk`), how many `items` it has and how many were `skipped`, and a `problem` when the entry could not make or run the folder. The program is in `programs` as well, with the kind `live_folder`.
+`liveFolders` lists each folder: its `id`, the `profile`, when it `lastRun`, when it was last updated (`lastOk`), how many `items` it has and how many were `skipped`, and a `problem` when the entry could not make or run the folder. An entry whose folder you deleted is listed too, with the problem "dismissed; the Space menu's Live Folders submenu brings it back". The program is in `programs` as well, with the kind `live_folder`, and with why it is `skipped` when it cannot run.
 
 ## `local/live-folders.toml`
 

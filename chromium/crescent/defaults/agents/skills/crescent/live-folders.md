@@ -37,17 +37,17 @@ It prints JSON, at most 256 KiB, in one of two shapes:
 ## Rules to keep
 
 1. **A program is code that runs on its own.** Show the person the whole script, and say when it runs, before you write it into `scripts/`. Never put a secret in an argument or in a script others can read. See [programs.md](programs.md) for what a program must be.
-2. **Never turn on Run my programs yourself.** Until it is on, nothing runs and the folder says "Turn on Run my programs in Settings > Advanced". Tell the person where the switch is.
+2. **Never turn on Run my programs yourself.** Until it is on, nothing runs and the folder says "Not updating: Turn on Run my programs in Settings > Advanced". Tell the person where the switch is. Turning it on runs every program folder at once.
 3. A table that is wrong is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables.
-4. Crescent makes each folder once for an id, at the top of its Space. After that the entry only fills the folder: renaming the entry's `name` does not rename a folder that exists. If the person deletes the folder, Crescent does not make it again; the Space menu's Live Folders brings it back.
-5. An entry that is taken out of the file leaves its folder where it is, not updating.
+4. Crescent makes each folder once for an id, at the top of its Space. After that the entry only fills the folder: renaming the entry's `name` does not rename a folder that exists. If the person deletes the folder or its Space, Crescent does not make it again; the Space menu's Live Folders brings it back. A change of `run`, `space`, `profile` or `max_items` runs the entry as soon as the file is saved.
+5. An entry that is taken out of the file leaves its folder where it is, not updating. A pin the person unpins or removes is not given back while the program still lists its address.
 6. The items are not synced to the person's other computers or phone: each computer runs the program itself.
 7. `local/live-folders.toml` is laid over this file by id and is read by `crescent config check`. The running browser does not apply it yet, so do not put an entry only there.
 8. Settings never writes `live-folders.toml`.
 
 ## Seeing what happened
 
-`config-status.json` has `liveFolders`: for each folder its `id`, when it last ran (`lastRun`), when it last took an answer (`lastOk`), its `items` and `skipped` counts and a `problem` when it could not be made or run. The program is also in `programs` with the kind `live_folder`. A folder whose program failed shows a small warning mark; its tooltip says what happened, for example "Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10." The folder's menu has **Refresh Now**.
+`config-status.json` has `liveFolders`: for each folder its `id`, when it last ran (`lastRun`), when it last took an answer (`lastOk`), its `items` and `skipped` counts and a `problem` when it could not be made or run, or when the person deleted its folder ("dismissed; ..."). The program is also in `programs` with the kind `live_folder`. A folder whose program failed shows a small warning mark; its tooltip says what happened, for example "Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10." The folder's menu has **Refresh Now**.
 
 Give the person the way back: the backup's name, as for every file.
 

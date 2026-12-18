@@ -904,6 +904,12 @@
     "live_feed.h": {
       "provenance": "crescent"
     },
+    "live_folder_engine.cc": {
+      "provenance": "crescent"
+    },
+    "live_folder_engine.h": {
+      "provenance": "crescent"
+    },
     "live_folder_file_entries.cc": {
       "provenance": "crescent"
     },

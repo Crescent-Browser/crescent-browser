@@ -42,6 +42,7 @@
 
 #include "native/core/config/commands_map.h"
 #include "native/core/config/entry_id.h"
+#include "native/core/config/program_status.h"
 #include "native/core/config/toml.h"
 
 namespace crescent::config {
@@ -171,5 +172,52 @@ struct LivePlan {
 // whatever the folder's id is now; a new one takes `identity_for(url)`. In one answer the first item with an address wins, and so does the first with an identity.
 LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::vector<LiveItem>& answer, const std::set<std::string>& own_urls,
                         const std::function<std::string(const std::string& url)>& identity_for);
+
+// ---- When a folder runs ----
+
+// When one folder's program or feed is run next. Times are milliseconds on a clock that only goes forward. Both the next run and a retry are counted from when the run
+// before them started, so that how long a run takes never pushes the next one back.
+struct LiveSchedule {
+  bool running = false;
+  std::optional<int64_t> from_ms;     // the next run is counted from this; none: due now
+  std::optional<int64_t> wait_ms;     // after a failure: how long after `from_ms` the next try is (never longer than `every`); none: `every`
+  std::optional<int64_t> started_ms;  // when the run that is going (or the last one) started
+  std::optional<int64_t> before_ms;   // `from_ms` as it was before that run, for a run that is abandoned
+  int failures = 0;                   // failures in a row
+  std::string input;                  // what the folder was last run with (LiveRunInput); empty for a feed
+};
+// True when the folder is due (not running, and `force`, or due now, or `every` has passed): it is then marked running.
+bool BeginLiveSchedule(LiveSchedule& schedule, bool force, int64_t now_ms, int64_t every_ms);
+// A run ended. ok: the failures are forgotten and the next run is `every` after this one started. Not ok: the next try is LiveRetrySeconds after this one started.
+void EndLiveSchedule(LiveSchedule& schedule, bool ok, int64_t now_ms, int64_t every_ms);
+// A run that nothing is recorded for (its windows are gone, or it was never made): the folder is due as it was before the run.
+void AbandonLiveSchedule(LiveSchedule& schedule);
+// The folder is due at once, also after a run that is going is abandoned.
+void MakeLiveScheduleDue(LiveSchedule& schedule);
+// `input` is what the folder's entry would run now. When it is not what the folder was last run with, the folder is due at once and the earlier failures are forgotten.
+// True when it changed. The first input of a folder is not a change.
+bool SetLiveScheduleInput(LiveSchedule& schedule, std::string input);
+// Everything of an entry that changes what is run or where its answer goes: the program and its arguments, the Space, the Profile, how many items are kept, and whether it
+// waits for a place of this computer. The name and `every` are not in it.
+std::string LiveRunInput(const LiveFolderEntry& entry);
+
+// Whether a result of the runner is of a run that was never made: cancelled, refused because Run my programs is off or programs do not run on this system, or dropped
+// because the browser quits. Nothing is recorded for it, and it is not a failure. `skipped` is the runner's sentence, empty for a run that started.
+bool LiveRunWasNotMade(std::string_view skipped, bool cancelled);
+
+// ---- What the person closed ----
+
+// The closed identities that are still listed: an entry is forgotten once the program's answer (or the feed) no longer lists it. In `closed`'s order.
+std::vector<std::string> KeepListedClosed(const std::vector<std::string>& closed, const std::vector<LiveStoredItem>& listed);
+// The stored items a window may be given: not the ones the person closed.
+std::vector<LiveStoredItem> LiveItemsNotClosed(const std::vector<LiveStoredItem>& stored, const std::vector<std::string>& closed);
+
+// ---- config-status.json ----
+
+// Why an entry whose folder the person deleted has no folder, and how it comes back.
+inline constexpr char kLiveDismissedReason[] = "dismissed; the Space menu's Live Folders submenu brings it back";
+// The entries of the file as `programs` lists them (program_status.h), with why one does not run: it waits for a place of this computer, else `refusal`
+// (ProgramStartRefusal: Run my programs is off, or programs do not run on this system). `resolved` holds the program's full path by entry id, where it is known.
+std::vector<ProgramEntry> LiveProgramEntries(const LiveFoldersResolved& file, const std::string& refusal, const std::map<std::string, std::string>& resolved);
 
 }  // namespace crescent::config

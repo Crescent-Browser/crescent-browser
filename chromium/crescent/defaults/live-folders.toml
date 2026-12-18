@@ -20,7 +20,7 @@
 #   profile    optional. The name of one Profile, as Profiles shows it. Without it, every Profile that has the Space gets the folder.
 #   run        the program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your config folder's
 #              scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.
-#   every      optional. How often, as a number and a unit: 5m to 24h ("10m", "2h"). Default 30m. After a failure it tries again after 5, 10 and 20 minutes, never later than this.
+#   every      optional. How often, as a number and a unit: 5m to 24h ("10m", "2h"). Default 30m. After a failure it tries again 5, 10 and 20 minutes after the failed run started, never later than this.
 #   max_items  optional. How many items the folder holds, 1 to 50. Default 25.
 #
 # The program prints JSON on its standard output, at most 256 KiB, in either shape:

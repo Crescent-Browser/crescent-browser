@@ -3,8 +3,8 @@
 //
 // The reading of the file, of what a program prints, the retry times and the failure words are in native/core/config/live_folders_map.h, and what a folder holds and says
 // is in crescent/live_script_state.h; this holds the file's entries as the browser's one config service last read them, tells the windows when they change, and tells the
-// service what to write in config-status.json (`programs`, with the kind live_folder, and `liveFolders`). The windows part (making the folders, running the programs,
-// drawing the header) is crescent/live_folders.cc.
+// service what to write in config-status.json (`programs`, with the kind live_folder, and `liveFolders`). What is done with the entries (making the folders, running the
+// programs) is crescent/live_folder_engine.h, over the browser's windows in crescent/live_folders.cc.
 //
 // The entries are checked once, on the config service's file sequence (ConfigService::live_folders_resolved); nothing here checks them again. local/live-folders.toml is read by
 // `crescent config check` and not here yet, as local/menus.toml is not.

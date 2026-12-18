@@ -7,6 +7,7 @@
 
 #include "native/core/config/durations.h"
 #include "native/core/config/jsonc.h"
+#include "native/core/config/program_rules.h"
 #include "native/core/config/templates.h"
 
 namespace crescent::config {
@@ -447,6 +448,110 @@ LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::ve
     if (!current.contains(item.identity)) plan.removed.push_back(item.identity);
   }
   return plan;
+}
+
+// ---- When a folder runs ----
+
+bool BeginLiveSchedule(LiveSchedule& schedule, bool force, int64_t now_ms, int64_t every_ms) {
+  if (schedule.running) return false;
+  if (!force && schedule.from_ms && now_ms - *schedule.from_ms < std::min(schedule.wait_ms.value_or(every_ms), every_ms)) return false;
+  schedule.running = true;
+  schedule.before_ms = schedule.from_ms;
+  schedule.started_ms = now_ms;
+  schedule.from_ms = now_ms;
+  return true;
+}
+
+void EndLiveSchedule(LiveSchedule& schedule, bool ok, int64_t now_ms, int64_t every_ms) {
+  schedule.running = false;
+  schedule.from_ms = schedule.started_ms.value_or(now_ms);
+  if (ok) {
+    schedule.failures = 0;
+    schedule.wait_ms.reset();
+    return;
+  }
+  schedule.wait_ms = LiveRetrySeconds(schedule.failures, every_ms / 1000) * 1000;
+  ++schedule.failures;
+}
+
+void AbandonLiveSchedule(LiveSchedule& schedule) {
+  if (!schedule.running) return;
+  schedule.running = false;
+  schedule.from_ms = schedule.before_ms;
+}
+
+void MakeLiveScheduleDue(LiveSchedule& schedule) {
+  schedule.from_ms.reset();
+  schedule.before_ms.reset();
+}
+
+bool SetLiveScheduleInput(LiveSchedule& schedule, std::string input) {
+  const bool changed = !schedule.input.empty() && schedule.input != input;
+  schedule.input = std::move(input);
+  if (changed) {
+    MakeLiveScheduleDue(schedule);
+    schedule.failures = 0;
+  }
+  return changed;
+}
+
+std::string LiveRunInput(const LiveFolderEntry& entry) {
+  std::string input;
+  const auto add = [&input](std::string_view part) {
+    input += std::to_string(part.size());
+    input += ':';
+    input += part;
+  };
+  for (const std::string& argument : entry.argv) add(argument);
+  input += '|';
+  add(entry.space);
+  add(entry.profile);
+  add(std::to_string(entry.max_items));
+  add(entry.inert ? "waits" : "");
+  return input;
+}
+
+bool LiveRunWasNotMade(std::string_view skipped, bool cancelled) {
+  return cancelled || skipped == "cancelled" || skipped == "the browser is quitting" || skipped == kProgramsSwitchMessage || skipped == kProgramsPlatformMessage;
+}
+
+// ---- What the person closed ----
+
+std::vector<std::string> KeepListedClosed(const std::vector<std::string>& closed, const std::vector<LiveStoredItem>& listed) {
+  std::set<std::string> identities;
+  for (const LiveStoredItem& item : listed) identities.insert(item.identity);
+  std::vector<std::string> kept;
+  for (const std::string& identity : closed) {
+    if (identities.contains(identity)) kept.push_back(identity);
+  }
+  return kept;
+}
+
+std::vector<LiveStoredItem> LiveItemsNotClosed(const std::vector<LiveStoredItem>& stored, const std::vector<std::string>& closed) {
+  const std::set<std::string> gone(closed.begin(), closed.end());
+  std::vector<LiveStoredItem> open;
+  for (const LiveStoredItem& item : stored) {
+    if (!gone.contains(item.identity)) open.push_back(item);
+  }
+  return open;
+}
+
+// ---- config-status.json ----
+
+std::vector<ProgramEntry> LiveProgramEntries(const LiveFoldersResolved& file, const std::string& refusal, const std::map<std::string, std::string>& resolved) {
+  std::vector<ProgramEntry> programs;
+  for (const LiveFolderEntry& entry : file.entries) {
+    ProgramEntry program;
+    program.kind = ScriptKindName(ScriptKind::kLiveFolder);
+    program.id = entry.id;
+    program.file = kLiveFoldersFileName;
+    program.program = entry.argv.empty() ? std::string() : entry.argv.front();
+    program.skipped = entry.inert ? entry.status : refusal;
+    const auto path = resolved.find(entry.id);
+    if (path != resolved.end()) program.resolved = path->second;
+    programs.push_back(std::move(program));
+  }
+  return programs;
 }
 
 }  // namespace crescent::config

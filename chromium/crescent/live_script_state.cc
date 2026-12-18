@@ -10,6 +10,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "components/prefs/pref_service.h"
 #include "crescent/folder_registry.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/workspace_registry.h"
@@ -76,6 +77,27 @@ bool UndismissLiveScript(base::ListValue& dismissed, std::string_view entry_id) 
   const size_t before = dismissed.size();
   dismissed.EraseIf([&](const base::Value& value) { return value.is_string() && value.GetString() == entry_id; });
   return dismissed.size() != before;
+}
+
+std::vector<std::string> LiveScriptIdsOfSpace(const base::DictValue& folders, std::string_view space_id) {
+  std::set<std::string> in_space;
+  if (const base::ListValue* list = folders.FindList("folders")) {
+    for (const base::Value& value : *list) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* id = record ? record->FindString("id") : nullptr;
+      const std::string* space = record ? record->FindString("space_id") : nullptr;
+      if (id && space && *space == space_id) in_space.insert(*id);
+    }
+  }
+  return LiveScriptIdsOfFolders(folders, in_space);
+}
+
+void DismissLiveScripts(PrefService* prefs, const std::vector<std::string>& entry_ids) {
+  if (entry_ids.empty()) return;
+  base::ListValue dismissed = prefs->GetList(kLiveScriptDismissedPref).Clone();
+  bool changed = false;
+  for (const std::string& entry_id : entry_ids) changed = DismissLiveScript(dismissed, entry_id) || changed;
+  if (changed) prefs->SetList(kLiveScriptDismissedPref, std::move(dismissed));
 }
 
 bool LiveEntryIsForProfile(const config::LiveFolderEntry& entry, std::string_view profile_name) {
@@ -165,6 +187,36 @@ std::vector<config::LiveItem> LiveItemsToShow(const std::vector<config::LiveItem
   return shown;
 }
 
+std::vector<std::string> LiveClosedOf(const base::DictValue& record) {
+  std::vector<std::string> closed;
+  if (const base::ListValue* list = record.FindList(kLiveClosedKey)) {
+    for (const base::Value& value : *list) {
+      if (value.is_string()) closed.push_back(value.GetString());
+    }
+  }
+  return closed;
+}
+
+bool CloseLiveItem(base::DictValue& folders, const std::string& identity) {
+  base::ListValue* list = folders.FindList("folders");
+  if (!list || identity.empty()) return false;
+  bool changed = false;
+  for (base::Value& value : *list) {
+    base::DictValue* record = value.GetIfDict();
+    if (!record || (!record->FindString(kLiveFeedKey) && !record->FindString(kLiveScriptKey))) continue;
+    const std::vector<config::LiveStoredItem> items = LiveStoredItemsOf(*record);
+    if (std::ranges::find(items, identity, &config::LiveStoredItem::identity) == items.end()) continue;
+    const std::vector<std::string> closed = LiveClosedOf(*record);
+    if (std::ranges::find(closed, identity) != closed.end()) continue;
+    base::ListValue next;
+    for (const std::string& each : closed) next.Append(each);
+    next.Append(identity);
+    record->Set(kLiveClosedKey, std::move(next));
+    changed = true;
+  }
+  return changed;
+}
+
 std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_view folder_id, const std::vector<config::LiveItem>& items, const std::set<std::string>& own_urls,
                                           base::Time now, const std::function<std::string(const std::string& url)>& identity_for) {
   base::ListValue* list = folders.FindList("folders");
@@ -181,6 +233,14 @@ std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_
       stored.Append(base::DictValue().Set("id", item.identity).Set("url", item.url).Set("title", item.title));
     }
     record->Set(kLiveItemsKey, std::move(stored));
+    applied.closed = LiveClosedOf(*record);
+    base::ListValue still_closed;
+    for (const std::string& identity : config::KeepListedClosed(applied.closed, applied.plan.items)) still_closed.Append(identity);
+    if (still_closed.empty()) {
+      record->Remove(kLiveClosedKey);
+    } else {
+      record->Set(kLiveClosedKey, std::move(still_closed));
+    }
     record->Set(kLiveUpdatedKey, base::TimeToValue(now));
     return applied;
   }
@@ -225,6 +285,9 @@ std::map<std::string, LiveRunState>& States() {
   static base::NoDestructor<std::map<std::string, LiveRunState>> states;
   return *states;
 }
+
+// The clock of a schedule: milliseconds of TimeTicks.
+int64_t ScheduleTime(base::TimeTicks ticks) { return (ticks - base::TimeTicks()).InMilliseconds(); }
 }  // namespace
 
 LiveRunState& LiveRunStateOf(const std::string& folder_id) { return States()[folder_id]; }
@@ -237,35 +300,30 @@ const LiveRunState* FindLiveRunState(const std::string& folder_id) {
 void ResetLiveRunStatesForTesting() { States().clear(); }
 
 bool BeginLiveRun(const std::string& folder_id, bool force, base::TimeTicks now, base::TimeDelta every) {
-  LiveRunState& state = States()[folder_id];
-  if (state.running) return false;
-  if (!force && !state.last.is_null() && now - state.last < every) return false;
-  state.running = true;
-  state.last = now;
-  return true;
+  return config::BeginLiveSchedule(States()[folder_id].schedule, force, ScheduleTime(now), every.InMilliseconds());
 }
 
 void EndLiveRun(const std::string& folder_id, bool ok, base::TimeTicks now, base::TimeDelta every, base::Time at, const std::string& failure) {
   LiveRunState& state = States()[folder_id];
-  state.running = false;
+  config::EndLiveSchedule(state.schedule, ok, ScheduleTime(now), every.InMilliseconds());
   state.ran = at;
   if (ok) {
-    state.failures = 0;
     state.failure.clear();
     state.ok = at;
     return;
   }
-  // The next try is after the retry time, however long ago the folder was due: `last` is moved so that `every` is up when the retry time is.
-  const base::TimeDelta wait = base::Seconds(config::LiveRetrySeconds(state.failures, every.InSeconds()));
-  ++state.failures;
   state.failure = failure;
-  state.last = now - every + wait;
 }
 
-void AbandonLiveRun(const std::string& folder_id) {
+void AbandonLiveRun(const std::string& folder_id) { config::AbandonLiveSchedule(States()[folder_id].schedule); }
+
+void MakeLiveRunDue(const std::string& folder_id) { config::MakeLiveScheduleDue(States()[folder_id].schedule); }
+
+bool SetLiveRunInput(const std::string& folder_id, const std::string& input) {
   LiveRunState& state = States()[folder_id];
-  state.running = false;
-  state.last = base::TimeTicks();
+  if (!config::SetLiveScheduleInput(state.schedule, input)) return false;
+  state.failure.clear();
+  return true;
 }
 
 std::string LiveFailureSentence(const LiveRunAnswer& answer, const std::string& folder_name, const std::string& program, base::Time at, base::Time updated, const LiveClock& clock) {
@@ -297,22 +355,24 @@ LiveTaken TakeLiveRun(const std::string& folder_id, const std::string& folder_na
   return taken;
 }
 
-std::string LiveNotUpdatingText(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name) {
+std::string LiveNotUpdatingText(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name, std::string_view refusal) {
   const std::string* id = LiveScriptIdOf(record);
   if (!id) return std::string();
   if (!entry) return "Not updating: live-folders.toml has no [live." + *id + "]";
   if (!LiveEntryIsForProfile(*entry, profile_name)) return "Not updating: [live." + *id + "] is for the Profile " + entry->profile;
   if (entry->inert) return "Not updating: " + entry->status;
+  if (!refusal.empty()) return "Not updating: " + std::string(refusal);
   return std::string();
 }
 
-LiveNotice NoticeOfLiveFolder(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name, const LiveRunState* state) {
+LiveNotice NoticeOfLiveFolder(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name, const LiveRunState* state,
+                              std::string_view refusal) {
   LiveNotice notice;
   if (!LiveScriptIdOf(record)) return notice;
-  notice.tooltip = LiveNotUpdatingText(record, entry, profile_name);
+  notice.tooltip = LiveNotUpdatingText(record, entry, profile_name, refusal);
   if (!notice.tooltip.empty()) return notice;  // a folder that is not run has no failure to tell: what it says is why
   const bool ever_loaded = record.Find(kLiveUpdatedKey) != nullptr;
-  if (state && !state->failure.empty() && config::ShowsLiveFailureMark(ever_loaded, state->failures)) {
+  if (state && !state->failure.empty() && config::ShowsLiveFailureMark(ever_loaded, state->schedule.failures)) {
     notice.mark = true;
     notice.tooltip = state->failure;
   }

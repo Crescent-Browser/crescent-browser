@@ -750,7 +750,10 @@ void DeleteSpaceOf(Window window, std::string id, std::string keep_in, bool last
   const std::set<std::string> unarchived = MoveArchiveOfSpace(profile, id, into);
   auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+  // As with a folder that is deleted: the Space's folders that a program fills are not made again by the file's entries.
+  const std::vector<std::string> live_ids = LiveScriptIdsOfSpace(folders, id);
   if (!(last ? RemoveLastSpace(registry, folders, id) : RemoveSpace(registry, folders, id))) return;
+  DismissLiveScripts(prefs, live_ids);  // before the folders are saved, so that nothing that hears of that makes one again
   if (!folders.empty() || !prefs->GetDict(kSidebarFoldersPref).empty())
     prefs->SetDict(kSidebarFoldersPref, std::move(folders));
   if (last) {
@@ -1497,12 +1500,7 @@ bool DeleteFolderNow(Profile* profile, const std::string& id) {
   const std::vector<std::string> live_ids = LiveScriptIdsOfFolders(folders, contents->folders);
   if (!DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), id)) return false;
   prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-  if (!live_ids.empty()) {
-    base::ListValue dismissed = prefs->GetList(kLiveScriptDismissedPref).Clone();
-    bool changed = false;
-    for (const std::string& live_id : live_ids) changed = DismissLiveScript(dismissed, live_id) || changed;
-    if (changed) prefs->SetList(kLiveScriptDismissedPref, std::move(dismissed));
-  }
+  DismissLiveScripts(prefs, live_ids);
   ForgetRetainedPins(profile, "", contents->folders);
   RefreshAll();
   return true;

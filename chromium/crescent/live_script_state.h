@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Live Folders that a program fills (live-folders.toml, v0.2 step 3 PR 3.8): everything that decides what a folder holds and says, as plain functions of the Profile's own
-// values (the sidebar folders, the Spaces, the dismissed list, the result of a run), so that live_script_smoke can run all of it with no window and no program. The windows
-// part (starting the program, closing and making pins, drawing the header) is live_folders.cc, which calls these.
+// values (the sidebar folders, the Spaces, the dismissed list, the result of a run), so that live_script_smoke can run all of it with no window and no program. When a program is
+// started and what its answer does to the windows is live_folder_engine.h, which calls these.
 //
 // The reading of the file, of what a program prints, the retry times, the mark rule and the failure sentence are in native/core/config/live_folders_map.h; this adds the
 // browser's side of them.
@@ -22,6 +22,8 @@
 #include "crescent/script_runner.h"
 #include <native/core/config/live_folders_map.h>
 
+class PrefService;
+
 namespace crescent {
 
 // ---- The folders the file's entries make ----
@@ -39,6 +41,11 @@ bool IsLiveScriptDismissed(const base::ListValue& dismissed, std::string_view en
 bool DismissLiveScript(base::ListValue& dismissed, std::string_view entry_id);
 // `entry_id` comes off the list. True when the list changed.
 bool UndismissLiveScript(base::ListValue& dismissed, std::string_view entry_id);
+// The entry ids of the script folders in the Space `space_id`, for a Space that is about to be deleted.
+std::vector<std::string> LiveScriptIdsOfSpace(const base::DictValue& folders, std::string_view space_id);
+// Puts `entry_ids` on the Profile's dismissed list: their folders were deleted by the person, so the file does not make them again. Every path that deletes a folder or a
+// Space calls it.
+void DismissLiveScripts(PrefService* prefs, const std::vector<std::string>& entry_ids);
 
 struct LiveFoldersEnsured {
   std::vector<std::string> made;                // entry ids whose folder was made now, in the file's order
@@ -63,13 +70,20 @@ std::vector<config::LiveStoredItem> LiveStoredItemsOf(const base::DictValue& rec
 // page address is left out (the program's reading and the browser's must not disagree on one).
 std::vector<config::LiveItem> LiveItemsToShow(const std::vector<config::LiveItem>& items);
 
+// The identities the person closed in the folder of `record` (kLiveClosedKey).
+std::vector<std::string> LiveClosedOf(const base::DictValue& record);
+// The person closed (or unpinned) the pin `identity`: the live folders that hold it as an item keep it closed. True when `folders` changed.
+bool CloseLiveItem(base::DictValue& folders, const std::string& identity);
+
 struct LiveApplied {
   config::LivePlan plan;
-  std::string space_id;  // the folder's Space
+  std::string space_id;             // the folder's Space
+  std::vector<std::string> closed;  // what the person had closed before this answer: their tabs are theirs, not the fill's to close
 };
 // Takes `items` (as LiveItemsToShow gives them) into the record of `folder_id` in `folders`: the folder's items become the answer's, `live_updated` becomes `now`. Items the
 // folder held keep their identity, a new one has `identity_for(url)`, a new one whose address is in `own_urls` (a pin of the person's own in this folder) is not added. The
-// person's own pins are not touched, and an item the person closed is still stored, so it does not come back. None when there is no such folder. Does not look at the Spaces:
+// person's own pins are not touched, and an item the person closed is still stored, so it does not come back; what the answer no longer lists is forgotten from the closed
+// ones too. None when there is no such folder. Does not look at the Spaces:
 // the caller saves `folders` after checking it (IsValidSidebarFolders).
 std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_view folder_id, const std::vector<config::LiveItem>& items, const std::set<std::string>& own_urls,
                                           base::Time now, const std::function<std::string(const std::string& url)>& identity_for);
@@ -93,10 +107,8 @@ std::string LiveClockText(base::Time time);
 
 // What the browser knows about a folder's runs, by folder id (process-wide: every window of a Profile serves the same folder). Folders of feeds use it too, for the retry times.
 struct LiveRunState {
-  bool running = false;
-  base::TimeTicks last;  // when the folder was last due; a failure moves it so that the next try comes after the retry time (LiveRetrySeconds)
-  int failures = 0;      // failures in a row
-  std::string failure;   // the words of the last failure (config::LiveFailureText), while failures > 0
+  config::LiveSchedule schedule;  // when it runs next, and how many failures in a row there were (live_folders_map.h)
+  std::string failure;            // the words of the last failure (config::LiveFailureText), while schedule.failures > 0
   base::Time ran;        // when the last run ended
   base::Time ok;         // when the last run that gave an answer ended
   int items = 0;         // the answer's items, after the folder's limit
@@ -106,13 +118,17 @@ LiveRunState& LiveRunStateOf(const std::string& folder_id);
 const LiveRunState* FindLiveRunState(const std::string& folder_id);
 void ResetLiveRunStatesForTesting();
 
-// Whether the folder is due: not running, and (`force`, or never run, or `every` has passed since `last`). When it is, the folder is marked running and due from now.
+// Whether the folder is due: not running, and (`force`, or due at once, or `every` has passed since the last run started). When it is, the folder is marked running.
 bool BeginLiveRun(const std::string& folder_id, bool force, base::TimeTicks now, base::TimeDelta every);
-// A run ended. ok: the failures are forgotten. Not ok: they count one more, the next try is after LiveRetrySeconds (5, 10 and 20 minutes, then `every`, never longer),
-// and `failure` is the folder's tooltip while it lasts.
+// A run ended. ok: the failures are forgotten. Not ok: they count one more, the next try is LiveRetrySeconds after the run started (5, 10 and 20 minutes, then `every`,
+// never longer), and `failure` is the folder's tooltip while it lasts.
 void EndLiveRun(const std::string& folder_id, bool ok, base::TimeTicks now, base::TimeDelta every, base::Time at, const std::string& failure);
-// A run that was never answered because its window went away: nothing counts, and the folder is due again at once.
+// A run that nothing is recorded for (the Profile has no window left, or it was never made): the folder is due as it was before the run.
 void AbandonLiveRun(const std::string& folder_id);
+// The folder is due at once (Run my programs was turned on).
+void MakeLiveRunDue(const std::string& folder_id);
+// What the folder's entry would run now (config::LiveRunInput). A change makes the folder due at once and forgets the earlier failure. True when it changed.
+bool SetLiveRunInput(const std::string& folder_id, const std::string& input);
 
 // What a run that has ended came to for its folder: the run is ended in the folder's state (EndLiveRun), and for an answer the items it gives are told as the folder shows them.
 struct LiveTaken {
@@ -135,10 +151,13 @@ struct LiveNotice {
   bool mark = false;
   std::string tooltip;  // the failure's words while there is a mark; else why the folder does not update, else empty
 };
-// `entry` is the file's entry for the record's `live_script` (null: the entry is gone). A folder of a feed has no mark and no tooltip here.
-LiveNotice NoticeOfLiveFolder(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name, const LiveRunState* state);
+// `entry` is the file's entry for the record's `live_script` (null: the entry is gone). `refusal` is why no program can start now (config::ProgramStartRefusal; empty when
+// they can). A folder of a feed has no mark and no tooltip here.
+LiveNotice NoticeOfLiveFolder(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name, const LiveRunState* state,
+                              std::string_view refusal = std::string_view());
 // "Not updating: live-folders.toml has no [live.review]".
-std::string LiveNotUpdatingText(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name);
+std::string LiveNotUpdatingText(const base::DictValue& record, const config::LiveFolderEntry* entry, std::string_view profile_name,
+                                std::string_view refusal = std::string_view());
 
 }  // namespace crescent
 

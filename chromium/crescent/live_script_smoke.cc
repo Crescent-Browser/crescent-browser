@@ -1,40 +1,68 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Live Folders that a person's program fills (live-folders.toml, v0.2 step 3, PR 3.8): everything that decides what a folder holds and says, run with no window and no
-// program. The runner's results are canned (a ScriptResult is what the runner gives back); the folders, the Spaces and the dismissed list are plain values, as the Profile keeps them.
+// Live Folders that a person's program fills (live-folders.toml, v0.2 step 3, PR 3.8), with no window and no program: the plain functions that decide what a folder holds and
+// says (live_script_state.h), and the engine the browser runs (live_folder_engine.h) over stand-ins for its windows, its Profiles, the feed reader and the program runner. The
+// runner's results are canned (a ScriptResult is what the runner gives back). The last part runs on the real config service and a temporary folder.
 //
 //   * an entry makes its folder once per id, at the top of its Space (named as the entry says, open, with `live_script` and no items): for the Profile it names (or every Profile),
 //     with the Space's name matched as links.toml's are; a Space that is not there (or is still a draft) says so and makes nothing, and the folder is made when the Space comes;
-//     an entry that waits for a place of this computer makes nothing; a folder the person deleted is not made again until the Space menu's Live Folders asks (the dismissed list);
-//   * an answer adds the new items, drops the ones that went, keeps the identity of the ones that stay (with the program's latest title), leaves out an address that the person's
-//     own pins hold already, writes when the folder was updated, and an empty answer empties the folder; an item the person closed stays closed while the program lists it;
+//     an entry that waits for a place of this computer makes nothing; a folder the person deleted (or whose Space they deleted) is not made again until the Space menu's Live
+//     Folders asks (the dismissed list);
+//   * an answer adds the new items and drops the ones that went in every window of the Profile, keeps the identity of the ones that stay (with the program's latest title),
+//     leaves out an address that the person's own pins hold already, and an empty answer empties the folder; an item the person closed stays closed, in later windows and after
+//     a restart, until it leaves the list;
 //   * a run that fails (exit code, time, too much output, text that is not an answer, a program that never started) changes nothing in the folder, tells why in the words the
-//     tooltip has, and moves the next try to 5, 10 and 20 minutes after, then to the folder's own interval; one at a time; Refresh Now forces a try;
+//     tooltip has, and moves the next try to 5, 10 and 20 minutes after the run started, then to the folder's own interval; one at a time; Refresh Now forces a try;
+//   * one run serves every window; a window that closes while another stays changes nothing; the last one cancels the Profile's runs; a private window runs nothing; the
+//     switch turning on, and a change of what an entry runs, make folders due at once;
 //   * the mark shows after the first failure of a folder that never loaded and after the third in a row of one that did, goes with the next success, and a folder whose entry
-//     is gone (or is for another Profile, or waits for a place) says why it is not updating instead.
+//     is gone (or is for another Profile, or waits for a place, or programs cannot run) says why it is not updating instead;
+//   * config-status.json lists the programs and the folders.
 #include <stdint.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/at_exit.h"
 #include "base/check_op.h"
+#include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
 #include "base/i18n/icu_util.h"
+#include "base/json/json_reader.h"
 #include "base/json/values_util.h"
+#include "base/memory/raw_ptr.h"
+#include "base/run_loop.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/task_environment.h"
+#include "base/test/test_timeouts.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/testing_pref_service.h"
+#include "crescent/config_service.h"
 #include "crescent/folder_registry.h"
+#include "crescent/live_folder_engine.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/live_folders.h"
 #include "crescent/live_script_state.h"
 #include "crescent/script_runner.h"
 #include "crescent/workspace_registry.h"
+#include "url/gurl.h"
 #include <native/core/config/live_folders_map.h>
+#include <native/core/config/program_rules.h>
+#include <native/core/config/program_status.h>
 #include <native/core/config/toml.h>
 
 namespace {
@@ -388,39 +416,22 @@ struct Clock {
   }
 };
 
-// What the browser does with a result (live_folders.cc: ScriptRan): the run is taken, and an answer is applied; a failure applies nothing.
-struct Taken {
-  crescent::LiveTaken taken;
-  std::optional<crescent::LiveApplied> applied;
-};
-Taken Run(World& world, const std::string& entry_id, const crescent::ScriptResult& result, base::TimeTicks ticks, base::Time at, base::TimeDelta every = base::Minutes(30)) {
-  Taken out;
-  const std::string folder = crescent::FolderOfLiveScript(world.folders, entry_id);
-  const base::DictValue* record = crescent::FindSidebarFolder(world.folders, folder);
-  base::Time updated;
-  if (record && record->Find(kLiveUpdatedKey)) updated = base::ValueToTime(*record->Find(kLiveUpdatedKey)).value_or(base::Time());
-  Clock clock{at, updated};
-  out.taken = crescent::TakeLiveRun(folder, "Review", updated, "scripts/prs-to-review", 25, every, ticks, at, result, clock.Text());
-  if (out.taken.ok) out.applied = crescent::ApplyLiveItems(world.folders, folder, out.taken.shown, {}, at, &IdentityFor);
-  return out;
-}
-
-void AFailureKeepsTheItemsAndSaysWhy() {
+void TheWordsOfAFailure() {
   crescent::ResetLiveRunStatesForTesting();
-  const config::LiveFoldersResolved file = Entries(kFile);
-  World world = MakeWorld({"Home", "Work"});
-  const base::ListValue dismissed;
-  crescent::EnsureLiveScriptFolders(file.entries, "Personal", dismissed, world.registry, world.folders, nullptr);
-  const std::string folder = crescent::FolderOfLiveScript(world.folders, "review");
+  const std::string folder = "folder-words";
   const base::TimeTicks t0 = base::TimeTicks::Now();
   const base::Time at = base::Time::FromSecondsSinceUnixEpoch(1'700'100'000);
-
+  const base::Time loaded = at - base::Hours(1);
+  const auto run = [&folder](const crescent::ScriptResult& result, base::TimeTicks ticks, base::Time when, base::Time updated) {
+    const Clock clock{when, updated};
+    return crescent::TakeLiveRun(folder, "Review", updated, "scripts/prs-to-review", 25, base::Minutes(30), ticks, when, result, clock.Text());
+  };
   Check(crescent::BeginLiveRun(folder, false, t0, base::Minutes(30)), "a folder that never ran is due");
-  const Taken good = Run(world, "review", Exited(0, kAnswer), t0, at);
-  Check(good.taken.ok && good.applied && good.applied->plan.added.size() == 2, "an answer is taken and applied");
-  const base::DictValue held = world.folders.Clone();
+  const crescent::LiveTaken good = run(Exited(0, kAnswer), t0, loaded, base::Time());
+  Check(good.ok && good.shown.size() == 2, "an answer is taken");
   const crescent::LiveRunState* state = crescent::FindLiveRunState(folder);
-  Check(state && !state->running && state->failures == 0 && state->items == 2 && state->skipped == 0 && state->ok == at && state->ran == at, "a run that ended well leaves its counts and times in the state");
+  Check(state && !state->schedule.running && state->schedule.failures == 0 && state->items == 2 && state->skipped == 0 && state->ok == loaded && state->ran == loaded,
+        "a run that ended well leaves its counts and times in the state");
 
   struct Case {
     std::string what;
@@ -453,13 +464,12 @@ void AFailureKeepsTheItemsAndSaysWhy() {
     ticks += base::Hours(2);
     Check(crescent::BeginLiveRun(folder, true, ticks, base::Minutes(30)), one.what + ": the folder is run");
     const base::Time failed_at = at + base::Hours(1);
-    const Taken failed = Run(world, "review", one.result, ticks, failed_at);
-    Check(!failed.taken.ok && !failed.applied.has_value(), one.what + ": the run is a failure and applies nothing");
-    Check(world.folders == held, one.what + ": the folder keeps its items");
-    if (!one.expected.empty()) CheckText(failed.taken.words, one.expected, one.what + ": the words");
-    Check(!failed.taken.words.empty() && failed.taken.words.find("Last updated") != std::string::npos, one.what + ": the words say when the folder last updated: " + failed.taken.words);
+    const crescent::LiveTaken failed = run(one.result, ticks, failed_at, loaded);
+    Check(!failed.ok && failed.shown.empty(), one.what + ": the run is a failure and gives no items");
+    if (!one.expected.empty()) CheckText(failed.words, one.expected, one.what + ": the words");
+    Check(!failed.words.empty() && failed.words.find("Last updated") != std::string::npos, one.what + ": the words say when the folder last updated: " + failed.words);
     state = crescent::FindLiveRunState(folder);
-    Check(state && !state->running && state->failure == failed.taken.words && state->failures >= 1, one.what + ": the state keeps the words");
+    Check(state && !state->schedule.running && state->failure == failed.words && state->schedule.failures >= 1, one.what + ": the state keeps the words");
     crescent::AbandonLiveRun(folder);  // so that the next case starts from a folder that is not running
   }
   // A folder that never loaded says only when its program failed.
@@ -477,7 +487,8 @@ void TheRetryTimesAndOneRunAtATime() {
   const base::Time at = base::Time::FromSecondsSinceUnixEpoch(1'700'200'000);
   Check(crescent::BeginLiveRun(folder, false, t, every), "a folder that never ran is due");
   Check(!crescent::BeginLiveRun(folder, false, t, every) && !crescent::BeginLiveRun(folder, true, t, every), "one run at a time, even for Refresh Now");
-  crescent::EndLiveRun(folder, false, t, every, at, "words one");
+  // Each run takes two minutes to end: the waits are counted from its start.
+  crescent::EndLiveRun(folder, false, t + base::Minutes(2), every, at, "words one");
   // 5, 10 and 20 minutes after the first three failures, then the folder's own interval.
   int failure = 0;
   for (const int seconds : {300, 600, 1200, 1800}) {
@@ -486,10 +497,10 @@ void TheRetryTimesAndOneRunAtATime() {
     Check(!crescent::BeginLiveRun(folder, false, t + wait - base::Seconds(1), every), "failure " + std::to_string(failure) + ": not due a second before the retry time");
     Check(crescent::BeginLiveRun(folder, false, t + wait, every), "failure " + std::to_string(failure) + ": due at the retry time");
     t += wait;
-    crescent::EndLiveRun(folder, false, t, every, at, "words " + std::to_string(failure + 1));
+    crescent::EndLiveRun(folder, false, t + base::Minutes(2), every, at, "words " + std::to_string(failure + 1));
   }
   const crescent::LiveRunState* state = crescent::FindLiveRunState(folder);
-  Check(state && state->failures == 5 && state->failure == "words 5", "the failures in a row are counted, and the last words kept");
+  Check(state && state->schedule.failures == 5 && state->failure == "words 5", "the failures in a row are counted, and the last words kept");
   // A folder whose own interval is shorter than the retry time is not made to wait longer than that interval.
   crescent::ResetLiveRunStatesForTesting();
   const base::TimeDelta short_every = base::Minutes(5);
@@ -499,13 +510,14 @@ void TheRetryTimesAndOneRunAtATime() {
   Check(crescent::BeginLiveRun(folder, false, t + short_every, short_every), "no retry waits longer than the folder's interval");
   crescent::EndLiveRun(folder, true, t, short_every, at, "");
   state = crescent::FindLiveRunState(folder);
-  Check(state && state->failures == 0 && state->failure.empty(), "a success forgets the failures");
-  Check(!crescent::BeginLiveRun(folder, false, t + short_every - base::Seconds(1), short_every) && crescent::BeginLiveRun(folder, false, t + short_every * 2, short_every),
+  Check(state && state->schedule.failures == 0 && state->failure.empty(), "a success forgets the failures");
+  Check(!crescent::BeginLiveRun(folder, false, t + short_every * 2 - base::Seconds(1), short_every) && crescent::BeginLiveRun(folder, false, t + short_every * 2, short_every),
         "after a success the folder is due again after its interval");
-  // A window that went away takes the run with it: the next window asks at once.
+  // A run that nothing is recorded for leaves the folder due as it was before.
   crescent::AbandonLiveRun(folder);
-  Check(crescent::BeginLiveRun(folder, false, t, short_every), "a run nobody answered is made again at once");
+  Check(crescent::BeginLiveRun(folder, false, t + short_every * 2, short_every), "a run nobody answered is made again");
   // Refresh Now runs a folder that is not due.
+  t += short_every * 2;
   crescent::EndLiveRun(folder, true, t, short_every, at, "");
   Check(!crescent::BeginLiveRun(folder, false, t + base::Seconds(1), short_every) && crescent::BeginLiveRun(folder, true, t + base::Seconds(1), short_every), "Refresh Now runs a folder that is not due");
   crescent::ResetLiveRunStatesForTesting();
@@ -521,7 +533,7 @@ base::DictValue ScriptRecord(bool loaded) {
 
 crescent::LiveRunState Failed(int times) {
   crescent::LiveRunState state;
-  state.failures = times;
+  state.schedule.failures = times;
   if (times) state.failure = "Review: scripts/prs-to-review exited with 1 at 10:42. Last updated 09:10.";
   return state;
 }
@@ -560,6 +572,12 @@ void TheMarkRule() {
   waiting.status = "choose a folder for `finance` on this computer";
   CheckText(crescent::NoticeOfLiveFolder(loaded, &waiting, "Personal", &third).tooltip, "Not updating: choose a folder for `finance` on this computer", "an entry that waits for a place says so");
 
+  // While no program can start, the folder says that, and shows no mark of an earlier failure.
+  const crescent::LiveNotice off = crescent::NoticeOfLiveFolder(loaded, entry, "Personal", &third, config::kProgramsSwitchMessage);
+  Check(!off.mark, "no mark while the switch is off");
+  CheckText(off.tooltip, std::string("Not updating: ") + config::kProgramsSwitchMessage, "it says why");
+  CheckText(crescent::LiveNotUpdatingText(loaded, nullptr, "Personal", config::kProgramsSwitchMessage), "Not updating: live-folders.toml has no [live.review]", "a missing entry comes first");
+
   // The folder of a feed has no mark and no tooltip here.
   base::DictValue feed = base::DictValue().Set("id", "g").Set("name", "News").Set(crescent::kLiveFeedKey, "https://example.com/feed.xml");
   const crescent::LiveNotice feed_notice = crescent::NoticeOfLiveFolder(feed, entry, "Personal", &third);
@@ -576,11 +594,724 @@ void ATimeIsWrittenForAPerson() {
   Check(earlier.size() > today.size(), "a time on another day has its date too: " + earlier);
 }
 
+// ---- The engine the browser runs (live_folder_engine.h), with stand-ins for its windows, its Profiles, the feed reader and the program runner ----
+
+struct FakeTab {
+  std::string identity, url, title, folder, space;
+  bool open = false;  // the person has opened it
+};
+struct FakeWindowState {
+  std::vector<FakeTab> tabs;
+  int redraws = 0;
+};
+struct FakeFetch {
+  std::string address;
+  base::OnceCallback<void(std::optional<crescent::LiveFeedAnswer>)> done;
+};
+struct FakeProfileState {
+  std::string key, name;
+  bool is_private = false;
+  TestingPrefServiceSimple prefs;
+  std::vector<std::unique_ptr<FakeWindowState>> windows;
+  std::map<std::string, std::string> space_ids;          // a Space's name -> its id
+  std::map<std::string, std::set<std::string>> own;      // folder id -> the addresses of the person's own pins there
+  std::vector<std::string> forgotten;                    // the pins the Profile was told to stop keeping
+  std::map<std::string, std::string> retitled_pins;      // identity -> the title the Profile was told
+  std::vector<FakeFetch> fetches;
+};
+
+class FakeWindow : public crescent::LiveFolderWindow {
+ public:
+  explicit FakeWindow(FakeWindowState* state) : state_(state) {}
+  std::set<std::string> TabIdentities() override {
+    std::set<std::string> identities;
+    for (const FakeTab& tab : state_->tabs) identities.insert(tab.identity);
+    return identities;
+  }
+  void AddPins(const std::vector<crescent::LivePin>& pins, const std::string& space_id) override {
+    for (const crescent::LivePin& pin : pins) state_->tabs.push_back({pin.identity, pin.url, pin.title, pin.folder, space_id, false});
+  }
+  void ClosePins(const std::set<std::string>& identities) override {
+    std::erase_if(state_->tabs, [&identities](const FakeTab& tab) { return identities.contains(tab.identity); });
+  }
+  std::set<std::string> RetitleUnopened(const std::map<std::string, std::string>& titles) override {
+    std::set<std::string> done;
+    for (FakeTab& tab : state_->tabs) {
+      const auto found = titles.find(tab.identity);
+      if (found == titles.end() || tab.open) continue;
+      tab.title = found->second;
+      done.insert(tab.identity);
+    }
+    return done;
+  }
+  void Redraw() override { ++state_->redraws; }
+
+ private:
+  const raw_ptr<FakeWindowState> state_;
+};
+
+class FakeProfile : public crescent::LiveFolderProfile {
+ public:
+  explicit FakeProfile(FakeProfileState* state) : state_(state) {}
+  std::string Key() override { return state_->key; }
+  std::string Name() override { return state_->name; }
+  bool IsPrivate() override { return state_->is_private; }
+  PrefService* Prefs() override { return &state_->prefs; }
+  std::vector<std::unique_ptr<crescent::LiveFolderWindow>> Windows() override {
+    std::vector<std::unique_ptr<crescent::LiveFolderWindow>> windows;
+    for (const auto& window : state_->windows) windows.push_back(std::make_unique<FakeWindow>(window.get()));
+    return windows;
+  }
+  std::set<std::string> OwnAddresses(const std::string& folder_id, const std::set<std::string>&) override { return state_->own[folder_id]; }
+  void ForgetPin(const std::string& identity) override { state_->forgotten.push_back(identity); }
+  void UpdatePinTitle(const std::string& identity, const std::string& title) override { state_->retitled_pins[identity] = title; }
+  std::string IdentityFor(const std::string& text) override { return "pin:" + text; }
+  void FetchFeed(const GURL& address, base::OnceCallback<void(std::optional<crescent::LiveFeedAnswer>)> done) override {
+    state_->fetches.push_back({address.spec(), std::move(done)});
+  }
+
+ private:
+  const raw_ptr<FakeProfileState> state_;
+};
+
+struct FakeRun {
+  uint64_t number = 0;
+  std::string id;
+  std::vector<std::string> argv;
+  base::OnceCallback<void(crescent::ScriptResult)> done;
+};
+
+class FakeBrowser : public crescent::LiveFolderHost {
+ public:
+  // LiveFolderHost
+  std::vector<std::string> ProfileKeys() override {
+    std::vector<std::string> keys;
+    for (const auto& profile : profiles) {
+      if (!profile->is_private && !profile->windows.empty()) keys.push_back(profile->key);
+    }
+    return keys;
+  }
+  std::unique_ptr<crescent::LiveFolderProfile> FindProfile(const std::string& key) override {
+    for (const auto& profile : profiles) {
+      if (!profile->is_private && profile->key == key && !profile->windows.empty()) return std::make_unique<FakeProfile>(profile.get());
+    }
+    return nullptr;
+  }
+  uint64_t RunProgram(crescent::ScriptRequest request, base::OnceCallback<void(crescent::ScriptResult)> done) override {
+    runs.push_back({++last_run, request.id, request.argv, std::move(done)});
+    ++started;
+    return last_run;
+  }
+  // The runner answers a cancelled run later, as a test does with Cancelled().
+  void CancelProgram(uint64_t run) override { cancelled.push_back(run); }
+  std::string ProgramsRefusal() override { return refusal; }
+  base::FilePath DeclaringFile() override { return declaring_file; }
+  base::TimeTicks Ticks() override { return ticks; }
+  base::Time Now() override { return now; }
+  std::string ClockText(base::Time) override { return "10:42"; }
+
+  // ---- What the tests do ----
+  FakeProfileState& AddProfile(const std::string& name, std::initializer_list<const char*> spaces) {
+    auto profile = std::make_unique<FakeProfileState>();
+    profile->name = name;
+    profile->key = "/profiles/" + name;
+    profile->prefs.registry()->RegisterDictionaryPref(crescent::kWorkspaceRegistryPref);
+    profile->prefs.registry()->RegisterDictionaryPref(crescent::kSidebarFoldersPref);
+    profile->prefs.registry()->RegisterListPref(crescent::kLiveScriptDismissedPref);
+    World world = MakeWorld(spaces);
+    profile->space_ids = world.space_ids;
+    profile->prefs.SetDict(crescent::kWorkspaceRegistryPref, std::move(world.registry));
+    profiles.push_back(std::move(profile));
+    return *profiles.back();
+  }
+  FakeWindowState* AddWindow(FakeProfileState& profile) {
+    profile.windows.push_back(std::make_unique<FakeWindowState>());
+    return profile.windows.back().get();
+  }
+  // As the browser does: the engine hears of the Profile's last window only (ChromeLiveFolders::OnBrowserClosed in live_folders.cc).
+  void CloseWindow(FakeProfileState& profile, FakeWindowState* window) {
+    std::erase_if(profile.windows, [window](const auto& held) { return held.get() == window; });
+    if (profile.windows.empty() && !profile.is_private) engine.LastWindowClosed(profile.key);
+  }
+  void Refresh(FakeProfileState& profile) {
+    FakeProfile wrapped(&profile);
+    engine.Refresh(wrapped);
+  }
+  void RefreshNow(FakeProfileState& profile, const std::string& folder) {
+    FakeProfile wrapped(&profile);
+    engine.RefreshNow(wrapped, folder);
+  }
+  void Fill(FakeProfileState& profile, FakeWindowState* window) {
+    FakeProfile wrapped(&profile);
+    FakeWindow filled(window);
+    engine.Fill(wrapped, filled);
+  }
+  crescent::LiveFolderNotice Notice(FakeProfileState& profile, const std::string& folder) {
+    FakeProfile wrapped(&profile);
+    return engine.Notice(wrapped, folder);
+  }
+  // One minute passes: every window has its own timer, as in the browser.
+  void Minute() {
+    ticks += base::Minutes(1);
+    now += base::Minutes(1);
+    for (const auto& profile : profiles) {
+      FakeProfile wrapped(profile.get());
+      for (size_t i = 0; i < profile->windows.size(); ++i) engine.Tick(wrapped);
+    }
+  }
+  void Minutes(int count) {
+    for (int i = 0; i < count; ++i) Minute();
+  }
+  // How many minutes pass until another program is started (0: none within `limit`).
+  int MinutesUntilARun(int limit) {
+    const int before = started;
+    for (int i = 1; i <= limit; ++i) {
+      Minute();
+      if (started > before) return i;
+    }
+    return 0;
+  }
+  // Gives the oldest waiting run of the entry `id` its result. False when none waits.
+  bool Answer(const std::string& id, crescent::ScriptResult result) {
+    for (auto it = runs.begin(); it != runs.end(); ++it) {
+      if (it->id != id) continue;
+      auto done = std::move(it->done);
+      runs.erase(it);
+      std::move(done).Run(std::move(result));
+      return true;
+    }
+    return false;
+  }
+  size_t Waiting(const std::string& id) const {
+    return static_cast<size_t>(std::ranges::count(runs, id, &FakeRun::id));
+  }
+
+  std::vector<std::unique_ptr<FakeProfileState>> profiles;
+  std::vector<FakeRun> runs;  // started and not answered
+  std::vector<uint64_t> cancelled;
+  uint64_t last_run = 0;
+  int started = 0;
+  std::string refusal;
+  base::FilePath declaring_file = base::FilePath(FILE_PATH_LITERAL("/nonexistent/config/live-folders.toml"));
+  base::TimeTicks ticks = base::TimeTicks::Now();
+  base::Time now = base::Time::FromSecondsSinceUnixEpoch(1'700'300'000);
+  crescent::LiveFolderEngine engine{this};
+};
+
+// The entries the engine reads, and no earlier run.
+void UseFile(const std::string& text) {
+  crescent::ResetLiveRunStatesForTesting();
+  crescent::LiveFolderFileEntries::Get().ResetForTesting();
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries(text));
+}
+
+const char kOne[] = "[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/prs\"]\n";
+const char kTwo[] = "[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/prs\"]\n[live.reading]\nname = \"Reading\"\nspace = \"Home\"\nrun = [\"scripts/reading\"]\nevery = \"10m\"\n";
+
+// An answer of a program: items of example.com, by name.
+crescent::ScriptResult Lists(std::initializer_list<const char*> names) {
+  std::string out;
+  for (const char* name : names) out += (out.empty() ? "" : ",") + std::string("{\"title\":\"") + name + "\",\"url\":\"https://example.com/" + name + "\"}";
+  return Exited(0, "[" + out + "]");
+}
+crescent::ScriptResult Cancelled() {
+  crescent::ScriptResult result;
+  result.cancelled = true;
+  result.skipped = "cancelled";
+  return result;
+}
+
+std::string FolderOf(FakeProfileState& profile, const std::string& entry) { return crescent::FolderOfLiveScript(profile.prefs.GetDict(crescent::kSidebarFoldersPref), entry); }
+const base::DictValue* RecordIn(FakeProfileState& profile, const std::string& folder) { return crescent::FindSidebarFolder(profile.prefs.GetDict(crescent::kSidebarFoldersPref), folder); }
+// The names (the last part of the address) of the pins a window holds, in order.
+std::string Pins(const FakeWindowState* window) {
+  std::string out;
+  for (const FakeTab& tab : window->tabs) out += (out.empty() ? "" : " ") + tab.url.substr(tab.url.rfind('/') + 1);
+  return out;
+}
+std::string IdentityOf(const FakeWindowState* window, const std::string& name) {
+  for (const FakeTab& tab : window->tabs) {
+    if (tab.url == "https://example.com/" + name) return tab.identity;
+  }
+  return std::string();
+}
+// The person unpins the item in this window: the pin stays as an ordinary tab, and window_pins.cc tells the Live Folders.
+void Unpin(FakeProfileState& profile, const FakeWindowState* window, const std::string& name) { crescent::NoteLiveItemRemoved(&profile.prefs, IdentityOf(window, name)); }
+
+void OneRunServesEveryWindow() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Refresh(personal);
+  browser.Minutes(2);
+  Check(browser.started == 1 && browser.Waiting("review") == 1, "one program run, whatever the number of windows");
+  Check(!FolderOf(personal, "review").empty(), "the folder is made");
+  Check(first->redraws > 0 && second->redraws > 0, "a folder newly made is drawn in every window of the Profile");
+  const int before_first = first->redraws, before_second = second->redraws;
+  Check(browser.Answer("review", Lists({"a", "b"})), "the program answers");
+  CheckText(Pins(first), "a b", "the first window has the items");
+  CheckText(Pins(second), "a b", "and the second");
+  Check(!first->tabs.empty() && first->tabs[0].space == personal.space_ids.at("Work") && first->tabs[0].folder == FolderOf(personal, "review"), "the pins are in the folder's Space and folder");
+  Check(first->redraws == before_first && second->redraws == before_second, "a good answer that changes no header draws nothing again");
+
+  Check(browser.MinutesUntilARun(40) == 28, "the next run is `every` after the last one started (2 minutes have passed)");
+  Check(browser.Answer("review", Lists({"a", "c"})), "it answers again");
+  CheckText(Pins(first), "a c", "what left the list closes and what is new arrives, in the first window");
+  CheckText(Pins(second), "a c", "and in the second");
+  Check(personal.forgotten.size() == 1 && personal.forgotten[0].ends_with("/b"), "the Profile stops keeping the pin that left");
+
+  // A title that changes reaches a pin that is not open, and not one that is.
+  first->tabs[0].open = true;
+  Check(browser.MinutesUntilARun(40) == 30, "and again after `every`");
+  Check(browser.Answer("review", Exited(0, "[{\"title\":\"A again\",\"url\":\"https://example.com/a\"},{\"title\":\"C again\",\"url\":\"https://example.com/c\"}]")), "new titles");
+  Check(first->tabs[0].title == "a" && first->tabs[1].title == "C again" && second->tabs[0].title == "A again", "an item that is not open takes the new title; one the person opened keeps the page's");
+  Check(personal.retitled_pins.size() == 2, "and the Profile's kept pins take it");
+
+  // An address the person's own pin holds is not added.
+  personal.own[FolderOf(personal, "review")] = {"https://example.com/mine"};
+  browser.RefreshNow(personal, FolderOf(personal, "review"));
+  Check(browser.Answer("review", Lists({"a", "c", "mine"})), "Refresh Now runs a folder that is not due");
+  CheckText(Pins(second), "a c", "the person's own page is not added again");
+}
+
+void AFailureKeepsTheItemsAndMarksEveryWindow() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a", "b"}));
+  const std::string folder = FolderOf(personal, "review");
+  const base::DictValue held = personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+  for (int failure = 1; failure <= 3; ++failure) {
+    browser.RefreshNow(personal, folder);
+    const int before = second->redraws;
+    Check(browser.Answer("review", Exited(1, "")), "the program fails");
+    CheckText(Pins(first), "a b", "a failure keeps the items");
+    Check(personal.prefs.GetDict(crescent::kSidebarFoldersPref) == held, "and the folder's record");
+    Check(browser.Notice(personal, folder).mark == (failure == 3), "the mark shows after the third failure in a row of a folder that loaded");
+    Check((second->redraws > before) == (failure == 3), "and every window is drawn again when what the header says changes, not before");
+  }
+  browser.RefreshNow(personal, folder);
+  const int before = second->redraws;
+  browser.Answer("review", Lists({"a", "b"}));
+  Check(!browser.Notice(personal, folder).mark && second->redraws > before, "the next success takes the mark away in every window");
+}
+
+void TheRetryTimesAreCountedFromTheRunsStart() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  // Each program takes two minutes to fail. 5, 10 and 20 minutes after it started, then `every` (30), the next one starts.
+  for (const int wait : {5, 10, 20, 30, 30}) {
+    browser.Minutes(2);
+    Check(browser.Answer("review", Exited(1, "")), "the program fails after two minutes");
+    const int until = browser.MinutesUntilARun(60);
+    Check(until == wait - 2, "the next try is " + std::to_string(wait) + " minutes after the run started: it came " + std::to_string(until + 2));
+  }
+  // A success: `every` after the run started.
+  browser.Minutes(2);
+  browser.Answer("review", Lists({"a"}));
+  Check(browser.MinutesUntilARun(60) == 28, "after a success the next run is `every` after the last one started");
+}
+
+void AnItemThePersonClosedStaysClosed() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  const std::string folder = FolderOf(personal, "review");
+  const std::string b = IdentityOf(first, "b");
+  Unpin(personal, first, "b");
+  Check(crescent::LiveClosedOf(*RecordIn(personal, folder)) == std::vector<std::string>{b}, "the folder's record keeps what the person closed");
+
+  // A window opened later, and the browser after a restart, are not given it.
+  FakeWindowState* later = browser.AddWindow(personal);
+  browser.Fill(personal, later);
+  CheckText(Pins(later), "a c", "a new window is not given the closed item");
+  crescent::ResetLiveRunStatesForTesting();
+  FakeBrowser restarted;
+  FakeProfileState& again = restarted.AddProfile("Personal", {"Work"});
+  again.prefs.SetDict(crescent::kWorkspaceRegistryPref, personal.prefs.GetDict(crescent::kWorkspaceRegistryPref).Clone());
+  again.prefs.SetDict(crescent::kSidebarFoldersPref, personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone());
+  FakeWindowState* window = restarted.AddWindow(again);
+  restarted.Fill(again, window);
+  CheckText(Pins(window), "a c", "nor is a window after a restart");
+
+  // While the program lists it, it stays closed; the tab the person kept is left alone when the item leaves the list.
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  CheckText(Pins(later), "a c", "an answer that still lists it does not bring it back");
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a", "c"}));
+  CheckText(Pins(first), "a b c", "the tab the person unpinned is theirs: leaving the list does not close it");
+  Check(personal.forgotten.empty(), "and nothing is forgotten for it");
+  Check(RecordIn(personal, folder)->Find(crescent::kLiveClosedKey) == nullptr, "an item that left the list is no longer remembered as closed");
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  CheckText(Pins(later), "a c b", "listed again, it is a new item");
+
+  // What the fill closes itself (an item that left the answer) is not the person's close.
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a"}));
+  Check(RecordIn(personal, folder)->Find(crescent::kLiveClosedKey) == nullptr, "an item the fill closed is not recorded as closed");
+  // A pin that is no live item records nothing.
+  const base::DictValue before = personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+  crescent::NoteLiveItemRemoved(&personal.prefs, "some-other-pin");
+  Check(personal.prefs.GetDict(crescent::kSidebarFoldersPref) == before, "a pin that is no item of a Live Folder changes nothing");
+}
+
+void ADeletedFolderIsNotMadeAgainByTheEngine() {
+  UseFile(kTwo);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  // Delete Folder.
+  {
+    base::DictValue folders = personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+    const std::string review = crescent::FolderOfLiveScript(folders, "review");
+    const std::vector<std::string> going = crescent::LiveScriptIdsOfFolders(folders, {review});
+    crescent::DeleteSidebarFolder(folders, personal.prefs.GetDict(crescent::kWorkspaceRegistryPref), review);
+    personal.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(folders));
+    crescent::DismissLiveScripts(&personal.prefs, going);
+  }
+  browser.Refresh(personal);
+  browser.Minutes(12);
+  Check(FolderOf(personal, "review").empty(), "a deleted folder is not made again");
+  // Delete Space: the ids are read before the Space's folders go.
+  {
+    const base::DictValue& folders = personal.prefs.GetDict(crescent::kSidebarFoldersPref);
+    CheckText(Joined(crescent::LiveScriptIdsOfSpace(folders, personal.space_ids.at("Home"))), "reading", "a Space's script folders name their entries");
+    Check(crescent::LiveScriptIdsOfSpace(folders, personal.space_ids.at("Work")).empty(), "and only that Space's");
+    crescent::DismissLiveScripts(&personal.prefs, crescent::LiveScriptIdsOfSpace(folders, personal.space_ids.at("Home")));
+    Check(crescent::IsLiveScriptDismissed(personal.prefs.GetList(crescent::kLiveScriptDismissedPref), "reading"), "they are dismissed");
+  }
+  // The Space menu's Live Folders asks for it again: the folder is made and run at once.
+  const size_t waiting = browser.Waiting("review");
+  {
+    FakeProfile wrapped(&personal);
+    browser.engine.MakeScriptFolder(wrapped, "review");
+  }
+  Check(!FolderOf(personal, "review").empty() && browser.Waiting("review") == waiting + 1, "asked for, the folder is made and its program run");
+}
+
+void AWindowClosingWhileAnotherStays() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.CloseWindow(personal, first);
+  Check(browser.cancelled.empty(), "nothing is cancelled while the Profile has a window");
+  Check(browser.Answer("review", Lists({"a"})), "the program answers");
+  CheckText(Pins(second), "a", "the answer goes to the window that stays");
+  browser.Minutes(3);
+  Check(browser.started == 1, "and the program is not run a second time");
+}
+
+void TheLastWindowClosingCancelsTheRuns() {
+  UseFile(kTwo);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  FakeProfileState& work = browser.AddProfile("Office", {"Work"});
+  FakeWindowState* window = browser.AddWindow(personal);
+  browser.AddWindow(work);
+  browser.Refresh(personal);
+  browser.Refresh(work);
+  Check(browser.runs.size() == 3, "two programs of one Profile and one of the other");
+  std::vector<uint64_t> theirs;
+  for (const FakeRun& run : browser.runs) {
+    if (theirs.size() < 2) theirs.push_back(run.number);
+  }
+  const std::string review = FolderOf(personal, "review");
+  browser.CloseWindow(personal, window);
+  Check(browser.cancelled == std::vector<uint64_t>({theirs[1], theirs[0]}), "the last window cancels its Profile's runs, the newest first, and no other's");
+  Check(browser.Answer("review", Cancelled()) && browser.Answer("reading", Cancelled()), "the runner answers them");
+  const crescent::LiveRunState* state = crescent::FindLiveRunState(review);
+  Check(state && state->schedule.failures == 0 && !state->schedule.running && state->ran.is_null() && state->failure.empty(), "nothing is recorded for them");
+  browser.Minutes(5);
+  Check(browser.started == 3, "no program starts with no window");
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  Check(browser.Waiting("review") == 2 && browser.Waiting("reading") == 1, "a window opened again runs them at once (the other Profile's review still waits)");
+  // An answer that comes after the windows are gone, before the runner was told, records nothing either.
+  browser.runs.erase(browser.runs.begin());  // the other Profile's
+  personal.windows.clear();
+  Check(browser.Answer("review", Exited(1, "")), "an answer with no window left");
+  state = crescent::FindLiveRunState(review);
+  Check(state && state->schedule.failures == 0 && !state->schedule.running && state->ran.is_null(), "is not a failure");
+}
+
+void APrivateWindowRunsNothing() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& incognito = browser.AddProfile("Personal", {"Work"});
+  incognito.is_private = true;
+  FakeWindowState* window = browser.AddWindow(incognito);
+  browser.Refresh(incognito);
+  browser.Minutes(11);
+  {
+    FakeProfile wrapped(&incognito);
+    browser.engine.MakeScriptFolder(wrapped, "review");
+  }
+  Check(browser.started == 0 && FolderOf(incognito, "review").empty(), "a private window makes no folder and runs no program");
+  // Even with a Live Folder in its values, it runs nothing and fills nothing.
+  base::DictValue folders;
+  crescent::EnsureLiveScriptFolders(Entries(kOne).entries, "Personal", base::ListValue(), incognito.prefs.GetDict(crescent::kWorkspaceRegistryPref), folders, nullptr);
+  folders.FindList("folders")->front().GetDict().Set(kLiveItemsKey, base::ListValue().Append(base::DictValue().Set("id", "x").Set("url", "https://example.com/x").Set("title", "x")));
+  incognito.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(folders));
+  browser.RefreshNow(incognito, FolderOf(incognito, "review"));
+  browser.Fill(incognito, window);
+  Check(browser.started == 0 && window->tabs.empty(), "nothing is run or filled in it");
+}
+
+void TheSwitchTurningOnRunsWhatWaited() {
+  UseFile(kTwo);
+  FakeBrowser browser;
+  browser.refusal = config::kProgramsSwitchMessage;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  FakeProfileState& office = browser.AddProfile("Office", {"Work"});
+  FakeWindowState* window = browser.AddWindow(personal);
+  browser.AddWindow(office);
+  browser.engine.SwitchChanged();  // the first look, at the first window
+  browser.Refresh(personal);
+  browser.Refresh(office);
+  browser.Minutes(90);
+  Check(browser.started == 0, "nothing runs while the switch is off");
+  const std::string review = FolderOf(personal, "review");
+  const crescent::LiveRunState* state = crescent::FindLiveRunState(review);
+  Check(!state || state->schedule.failures == 0, "and that is no failure");
+  const crescent::LiveFolderNotice off = browser.Notice(personal, review);
+  Check(!off.mark && off.tooltip == base::UTF8ToUTF16(std::string("Not updating: ") + config::kProgramsSwitchMessage), "the folder says why, with no mark");
+  Check(window->redraws > 0, "and is drawn with those words");
+  browser.refusal.clear();
+  browser.engine.SwitchChanged();
+  Check(browser.started == 3, "turned on, every script folder of every Profile with a window runs at once");
+  browser.Answer("review", Lists({"a"}));
+  browser.Answer("reading", Lists({"b"}));
+  browser.Answer("review", Lists({"a"}));
+  // Off and on again a minute after a good run: due at once all the same.
+  browser.Minute();
+  browser.refusal = config::kProgramsSwitchMessage;
+  browser.engine.SwitchChanged();
+  Check(browser.started == 3, "turning it off starts nothing");
+  browser.Minute();
+  browser.refusal.clear();
+  browser.engine.SwitchChanged();
+  Check(browser.started == 6, "on again, they run without waiting for `every`");
+  browser.engine.SwitchChanged();
+  Check(browser.started == 6, "a look that finds no change runs nothing");
+  // A run the runner refused because the switch went off is not a failure.
+  crescent::ScriptResult refused;
+  refused.skipped = config::kProgramsSwitchMessage;
+  browser.Answer("review", refused);
+  state = crescent::FindLiveRunState(review);
+  Check(state && state->schedule.failures == 0 && !state->schedule.running, "a refusal for the switch is no failure");
+}
+
+void AnEntryThatChangesIsRunAtOnce() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  FakeWindowState* window = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Exited(1, ""));
+  const auto change = [&](const std::string& text) {
+    crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries(text));
+    browser.Minute();
+    browser.Refresh(personal);  // the file's subscribers do this
+  };
+  change("[live.review]\nname = \"Reviews\"\nspace = \"Work\"\nrun = [\"scripts/prs\"]\n");
+  Check(browser.started == 1, "a new name runs nothing early");
+  change("[live.review]\nname = \"Reviews\"\nspace = \"Work\"\nrun = [\"scripts/prs\"]\nevery = \"1h\"\n");
+  Check(browser.started == 1, "nor does a new `every`");
+  change("[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/prs\", \"--mine\"]\n");
+  Check(browser.started == 2 && browser.Waiting("review") == 1, "a changed `run` runs the entry at once, also while it waits to try again");
+  const std::string review = FolderOf(personal, "review");
+  const crescent::LiveRunState* state = crescent::FindLiveRunState(review);
+  Check(state && state->schedule.failures == 0, "and the earlier failure is forgotten");
+  // The entry changes while its program runs: that answer is the old entry's.
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries("[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/other\"]\n"));
+  Check(browser.Answer("review", Lists({"old"})), "the old program answers");
+  Check(window->tabs.empty(), "its items are not taken");
+  Check(browser.started == 3 && browser.runs.size() == 1 && browser.runs[0].argv == std::vector<std::string>{"scripts/other"}, "and the new program is run");
+}
+
+void TheFullPassMakesAFolderWhoseSpaceCame() {
+  UseFile(kTwo);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  base::DictValue registry = personal.prefs.GetDict(crescent::kWorkspaceRegistryPref).Clone();
+  registry.FindList("spaces")->Append(base::DictValue().Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString()).Set("name", "Home"));
+  personal.prefs.SetDict(crescent::kWorkspaceRegistryPref, std::move(registry));
+  browser.Minutes(4);
+  Check(FolderOf(personal, "reading").empty(), "a tick in between does not look for folders to make");
+  browser.Minute();
+  Check(!FolderOf(personal, "reading").empty() && browser.Waiting("reading") == 1, "within five minutes the folder is made and run");
+}
+
+void AFeedFolder() {
+  UseFile("");
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  base::DictValue folders;
+  const std::optional<std::string> folder = crescent::CreateSidebarFolder(folders, personal.prefs.GetDict(crescent::kWorkspaceRegistryPref), personal.space_ids.at("Work"),
+                                                                          base::UTF8ToUTF16(std::string(crescent::kLiveFeedPlaceholderName)));
+  CHECK(folder.has_value());
+  folders.FindList("folders")->front().GetDict().Set(crescent::kLiveFeedKey, "https://example.com/feed.xml");
+  personal.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(folders));
+  const auto answer = [&personal](std::initializer_list<const char*> names) {
+    crescent::LiveFeedAnswer feed{"News", {}};
+    for (const char* name : names) feed.items.push_back({std::string("https://example.com/") + name, name});
+    auto done = std::move(personal.fetches.front().done);
+    personal.fetches.erase(personal.fetches.begin());
+    std::move(done).Run(std::move(feed));
+  };
+  browser.Refresh(personal);
+  Check(personal.fetches.size() == 1 && personal.fetches[0].address == "https://example.com/feed.xml", "the feed is read");
+  answer({"a", "b"});
+  CheckText(Pins(first), "a b", "its items become pins");
+  CheckText(*RecordIn(personal, *folder)->FindString("name"), "News", "a new folder takes the feed's name");
+  Unpin(personal, first, "a");
+  FakeWindowState* later = browser.AddWindow(personal);
+  browser.Fill(personal, later);
+  CheckText(Pins(later), "b", "an item the person closed stays closed in a feed folder too");
+  // A feed that cannot be read: tried again 5 minutes after the try started, and nothing changes.
+  browser.RefreshNow(personal, *folder);
+  std::move(personal.fetches.front().done).Run(std::nullopt);
+  personal.fetches.clear();
+  CheckText(Pins(later), "b", "a feed that cannot be read changes nothing");
+  browser.Minutes(4);
+  Check(personal.fetches.empty(), "not tried again before 5 minutes");
+  browser.Minute();
+  Check(personal.fetches.size() == 1, "tried again after 5 minutes");
+  answer({"b"});
+  Check(RecordIn(personal, *folder)->Find(crescent::kLiveClosedKey) == nullptr, "what left the feed is forgotten");
+}
+
+// ---- With the config service: the file is followed, and config-status.json says what the folders came to ----
+
+template <typename Condition>
+bool WaitUntil(Condition condition) {
+  const base::TimeTicks deadline = base::TimeTicks::Now() + base::Seconds(20);
+  while (!condition()) {
+    if (base::TimeTicks::Now() > deadline) return false;
+    base::RunLoop loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, loop.QuitClosure(), base::Milliseconds(20));
+    loop.Run();
+  }
+  return true;
+}
+
+// The item of the list `key` of config-status.json whose `id` is `id` and, when `kind` is given, whose `kind` is it.
+std::optional<base::DictValue> StatusItem(const base::FilePath& path, const char* key, const std::string& id, const std::string& kind = std::string()) {
+  std::string text;
+  if (!base::ReadFileToString(path, &text)) return std::nullopt;
+  const std::optional<base::DictValue> document = base::JSONReader::ReadDict(text, 0);
+  const base::ListValue* list = document ? document->FindList(key) : nullptr;
+  if (!list) return std::nullopt;
+  for (const base::Value& value : *list) {
+    const base::DictValue* item = value.GetIfDict();
+    const std::string* found = item ? item->FindString("id") : nullptr;
+    if (!found || *found != id) continue;
+    if (!kind.empty() && (!item->FindString("kind") || *item->FindString("kind") != kind)) continue;
+    return item->Clone();
+  }
+  return std::nullopt;
+}
+std::string StatusText(const std::optional<base::DictValue>& item, const char* key) {
+  const std::string* text = item ? item->FindString(key) : nullptr;
+  return text ? *text : std::string();
+}
+
+void TheServiceAndTheStatusFile() {
+  crescent::ResetLiveRunStatesForTesting();
+  crescent::LiveFolderFileEntries& entries = crescent::LiveFolderFileEntries::Get();
+  entries.ResetForTesting();
+  base::ScopedTempDir dir;
+  CHECK(dir.CreateUniqueTempDir());
+  crescent::ConfigServiceOptions options;
+  options.config_folder = dir.GetPath().AppendASCII("config");
+  options.defaults_folder = dir.GetPath().AppendASCII("defaults");
+  options.status_file = dir.GetPath().AppendASCII("user-data").AppendASCII("config-status.json");
+  options.debounce = base::Milliseconds(40);
+  const base::FilePath file = options.config_folder.AppendASCII(config::kLiveFoldersFileName);
+  const base::FilePath status = options.status_file;
+  CHECK(base::CreateDirectory(options.config_folder));
+  CHECK(base::WriteFile(file, kOne));
+  int told = 0;
+  const base::CallbackListSubscription subscription = entries.Subscribe(base::BindRepeating([](int* count) { ++*count; }, base::Unretained(&told)));
+  {
+    crescent::ConfigService service(options);
+    entries.Attach(&service);
+    service.Start();
+    Check(WaitUntil([&] { return entries.Find("review") != nullptr; }), "the entries arrive from the file");
+    Check(told == 1, "and the windows are told");
+    CheckText(entries.DeclaringFile().AsUTF8Unsafe(), file.AsUTF8Unsafe(), "the runner is told which file declares them");
+    // Programs of another kind stay when the Live Folders' are declared.
+    config::ProgramEntry command;
+    command.kind = "command";
+    command.id = "user.standup";
+    command.file = "commands.jsonc";
+    command.program = "scripts/standup";
+    service.SetDeclaredProgramsOfKind("command", {command});
+    entries.DeclarePrograms();
+    Check(WaitUntil([&] { return StatusItem(status, "programs", "review", "live_folder").has_value(); }), "config-status.json lists the entry's program");
+    CheckText(StatusText(StatusItem(status, "programs", "review", "live_folder"), "skipped"), crescent::ScriptRunner::Get().StartRefusal(),
+              "with why it does not run while the switch is off");
+    Check(!crescent::ScriptRunner::Get().StartRefusal().empty(), "(the switch is off here)");
+    Check(StatusItem(status, "programs", "user.standup", "command").has_value(), "and the programs of another kind are kept");
+
+    // What the engine says of the folders.
+    FakeBrowser browser;
+    browser.declaring_file = entries.DeclaringFile();
+    FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+    browser.AddWindow(personal);
+    browser.Refresh(personal);
+    browser.Answer("review", Lists({"a", "b"}));
+    Check(WaitUntil([&] { return StatusItem(status, "liveFolders", "review") && StatusItem(status, "liveFolders", "review")->FindInt("items") == 2; }),
+          "liveFolders tells what the folder holds");
+    CheckText(StatusText(StatusItem(status, "liveFolders", "review"), "problem"), "", "with no problem");
+    const std::string review = FolderOf(personal, "review");
+    base::DictValue folders = personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+    crescent::DeleteSidebarFolder(folders, personal.prefs.GetDict(crescent::kWorkspaceRegistryPref), review);
+    personal.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(folders));
+    crescent::DismissLiveScripts(&personal.prefs, {"review"});
+    browser.Refresh(personal);
+    Check(WaitUntil([&] { return StatusText(StatusItem(status, "liveFolders", "review"), "problem") == config::kLiveDismissedReason; }),
+          "a dismissed entry is listed, and says how to bring it back");
+
+    // An edit of the file reaches the windows.
+    CHECK(base::WriteFile(file, kTwo));
+    Check(WaitUntil([&] { return entries.Find("reading") != nullptr && told == 2; }), "a changed file is followed, and the windows told once more");
+    entries.Detach(&service);
+  }
+  entries.ResetForTesting();
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   CHECK(base::i18n::InitializeICU());  // GURL's host tables, and the time formats
+  base::CommandLine::Init(argc, argv);
+  // Never the person's own Omarchy folder (config_service.h).
+  base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(crescent::kOmarchyStateDirSwitch, "/nonexistent/omarchy");
+  TestTimeouts::Initialize();
+  base::test::TaskEnvironment task_environment;
   EntriesMakeTheirFolders();
   ASpaceIsMatchedByNameAndMustBeReal();
   AnEntryThatWaitsMakesNothing();
@@ -588,10 +1319,23 @@ int main() {
   TheDismissedListIsShortAndOnlyAScriptFolderNamesAnEntry();
   ItemsAreShownAsTheBrowserShowsThem();
   AnAnswerAddsAndRemovesItems();
-  AFailureKeepsTheItemsAndSaysWhy();
+  TheWordsOfAFailure();
   TheRetryTimesAndOneRunAtATime();
   TheMarkRule();
   ATimeIsWrittenForAPerson();
+  OneRunServesEveryWindow();
+  AFailureKeepsTheItemsAndMarksEveryWindow();
+  TheRetryTimesAreCountedFromTheRunsStart();
+  AnItemThePersonClosedStaysClosed();
+  ADeletedFolderIsNotMadeAgainByTheEngine();
+  AWindowClosingWhileAnotherStays();
+  TheLastWindowClosingCancelsTheRuns();
+  APrivateWindowRunsNothing();
+  TheSwitchTurningOnRunsWhatWaited();
+  AnEntryThatChangesIsRunAtOnce();
+  TheFullPassMakesAFolderWhoseSpaceCame();
+  AFeedFolder();
+  TheServiceAndTheStatusFile();
   printf("live script: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
