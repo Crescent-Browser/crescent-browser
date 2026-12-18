@@ -2132,7 +2132,10 @@ class ConfigService::Worker {
       return;
     }
     look_put_offs_ = 0;
-    if (differs) ScheduleReload();
+    if (!differs) return;
+    // Read now rather than after a debounce: the put-offs above were the wait, and a debounce would leave a moment where a half-read edit can be seen.
+    LookAtLinksSoon();
+    Reload(/*only_changed=*/true);
   }
 #endif
 

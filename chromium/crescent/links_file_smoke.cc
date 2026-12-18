@@ -43,6 +43,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
@@ -143,6 +144,13 @@ struct Attached {
   ~Attached() {
     LinkFileRoutes::Get().Detach(&service);
     LinkFileRoutes::Get().ResetForTesting();
+  }
+  // The service has read what is on disk now, and this thread has been told: EnsureFolderExists (which also makes the folder if it is missing) reads every
+  // changed file and answers after what it found is delivered. For a check that an edit changed nothing, which must not pass only because it had not been read.
+  void ReadNow() {
+    bool done = false;
+    service.EnsureFolderExists(base::BindLambdaForTesting([&](bool) { done = true; }));
+    Check(WaitUntil([&] { return done; }), "the service reads what is on disk");
   }
   ConfigService service;
 };
@@ -537,7 +545,8 @@ void TheCardSaysWhenTheFileCannotBeRead() {
   // No change of the problem, no news.
   const int before = notified;
   Write(w.Links(), "[[route\nsite = oops\n# still broken, in another way\n");
-  Settle(base::Milliseconds(400));
+  attached.ReadNow();
+  Check(notified == before, "an edit that leaves the same problem tells nobody");
   Check(file.file_problem().starts_with("links.toml, line "), "still a problem");
 
   // Too large: the card says so, the rules stay.
