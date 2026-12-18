@@ -58,17 +58,6 @@ runs:
         NEED_GIB: ${{ inputs.need-gib }}
         XCODE: ${{ inputs.xcode }}
       run: python tools/release/ci_build.py free-disk --platform "$PLATFORM" --need-gib "$NEED_GIB" --xcode "$XCODE"
-    # From the xcode-27-arm64 image of 2026-12-16 on, Xcode no longer comes with its Metal toolchain, which ANGLE's
-    # shaders need ("cannot execute tool 'metal' due to missing Metal Toolchain"). Install it for the Xcode chosen above
-    # when it is missing; an image that still has it skips the download.
-    - name: Make sure the Metal toolchain is there
-      if: inputs.platform == 'macos'
-      shell: bash
-      run: |
-        if ! xcrun metal --version >/dev/null 2>&1; then
-          xcodebuild -downloadComponent MetalToolchain
-        fi
-        xcrun metal --version
     - name: Check out the pinned Chromium
       shell: bash
       env:
