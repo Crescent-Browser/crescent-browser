@@ -4381,9 +4381,9 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 }
 
 void EndSidebarDrop() {
-  ReleaseDraggedPreviews();
   if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
   ShownDropIndicator().SetView(nullptr);
+  ReleaseDraggedPreviews();
 }
 
 // Row drags (study D1, part 2): a folder's pin or a folder itself, lifted
