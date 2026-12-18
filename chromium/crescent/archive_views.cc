@@ -1249,143 +1249,6 @@ class ArchiveEntryButton : public LibraryTextButton {
 };
 BEGIN_METADATA(ArchiveEntryButton)
 END_METADATA
-// Whether `view`, a control of the Archive's filters, shows its focus ring: while it has the keyboard and the keyboard is in use in its Archive
-// (ArchiveView::keyboard_rings), as a page's :focus-visible. A click moves the keyboard into the panel or back to the Filter button without a ring.
-bool ArchiveRingShown(const views::View* view);
-// The focus ring of `button` follows ArchiveRingShown and has its shape (`radius`; none: a pill).
-void UseArchiveRing(views::Button* button, std::optional<int> radius) {
-  if (radius) views::InstallRoundRectHighlightPathGenerator(button, gfx::Insets(), *radius);
-  else views::InstallPillHighlightPathGenerator(button);
-  if (views::FocusRing* ring = views::FocusRing::Get(button)) ring->SetHasFocusPredicate(base::BindRepeating(&ArchiveRingShown));
-}
-// One toggle chip of the Archived Tabs filter panel: a rounded pill that is filled while it is on. A focusable toggle
-// button (Space switches it, and Return, which Views leaves out on macOS) whose accessible name is `name`, pressed state included.
-class ArchiveFilterChip : public views::LabelButton {
-  METADATA_HEADER(ArchiveFilterChip, views::LabelButton)
- public:
-  ArchiveFilterChip(const std::u16string& text, const std::u16string& name, bool on, base::RepeatingCallback<void(bool)> changed)
-      : views::LabelButton(views::Button::PressedCallback(), text), on_(on), changed_(std::move(changed)) {
-    SetCallback(base::BindRepeating(&ArchiveFilterChip::Toggle, base::Unretained(this)));
-    SetTextSubpixelRenderingEnabled(false);
-    SetFocusBehavior(FocusBehavior::ALWAYS);
-    SetInstallFocusRingOnFocus(true);
-    UseArchiveRing(this, std::nullopt);
-    SetHorizontalAlignment(gfx::ALIGN_CENTER);
-    SetElideBehavior(gfx::ELIDE_TAIL);
-    SetTooltipText(name);
-    GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
-    GetViewAccessibility().SetName(name);
-    Update();
-  }
-  bool is_on() const { return on_; }
-  // Another text and name, the chip and its focus staying.
-  void SetLook(const std::u16string& text, const std::u16string& name) {
-    SetText(text);
-    SetTooltipText(name);
-    GetViewAccessibility().SetName(name);
-  }
-  bool OnKeyPressed(const ui::KeyEvent& event) override {
-    // Views presses a focused button with Return except on macOS (PlatformStyle::kReturnClicksFocusedControl).
-    if (!views::PlatformStyle::kReturnClicksFocusedControl && event.key_code() == ui::VKEY_RETURN) {
-      Toggle();
-      return true;
-    }
-    return views::LabelButton::OnKeyPressed(event);
-  }
-  // A legal Space name is up to 256 characters: its chip stops at a width and shows the start of the name.
-  gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
-    gfx::Size size = views::LabelButton::CalculatePreferredSize(available);
-    size.set_width(std::min(size.width(), kMaxWidth));
-    return size;
-  }
-  void OnThemeChanged() override {
-    views::LabelButton::OnThemeChanged();
-    Update();
-  }
-
- protected:
-  void StateChanged(ButtonState old_state) override {
-    views::LabelButton::StateChanged(old_state);
-    UpdateBackground();
-  }
-
- private:
-  static constexpr float kRadius = 15;
-  static constexpr int kMaxWidth = 220;
-  void Toggle() {
-    on_ = !on_;
-    Update();
-    if (changed_) changed_.Run(on_);
-  }
-  SkColor Ink() const { return GetColorProvider() ? GetColorProvider()->GetColor(kColorToolbarButtonIcon) : SK_ColorGRAY; }
-  // Button resets the checked state each time the button's state changes (hover, press): this keeps it.
-  void UpdateAccessibleCheckedState() override {
-    GetViewAccessibility().SetCheckedState(on_ ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
-  }
-  // Off: an outline, filled a little under the pointer. On: filled solid in the theme's text colour, with the text
-  // (and a check mark) in whatever contrasts most with that fill.
-  void Update() {
-    UpdateAccessibleCheckedState();
-    const SkColor ink = Ink();
-    const SkColor on_text = color_utils::GetColorWithMaxContrast(ink);
-    if (on_) {
-      SetEnabledTextColors(on_text);
-      SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(kCheckIcon, ui::ColorVariant(on_text), 14));
-    } else {
-      SetEnabledTextColors(kColorToolbarButtonIcon);
-      SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel());
-    }
-    SetBorder(views::CreatePaddedBorder(views::CreateRoundedRectBorder(1, kRadius, SkColorSetA(ink, on_ ? 255 : 80)),
-                                        gfx::Insets::VH(5, 11)));
-    UpdateBackground();
-  }
-  void UpdateBackground() {
-    const bool hover = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
-    if (!on_ && !hover) {
-      SetBackground(nullptr);
-      return;
-    }
-    SetBackground(views::CreateRoundedRectBackground(SkColorSetA(Ink(), on_ ? (hover ? 225 : 255) : 26), kRadius, 1));
-  }
-  bool on_;
-  base::RepeatingCallback<void(bool)> changed_;
-};
-BEGIN_METADATA(ArchiveFilterChip)
-END_METADATA
-// Chips side by side, onto the next line when a line is full.
-class ArchiveChipWrap : public views::View {
-  METADATA_HEADER(ArchiveChipWrap, views::View)
- public:
-  gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
-    return Place(available.width().is_bounded() && available.width().value() > 0 ? std::optional<int>(available.width().value()) : std::nullopt, false);
-  }
-  void Layout(PassKey) override { Place(width() > 0 ? std::optional<int>(width()) : std::nullopt, true); }
-
- private:
-  static constexpr int kGap = 6;
-  // The size the chips take in `width` (one line when unbounded); with `apply`, puts them there.
-  gfx::Size Place(std::optional<int> width, bool apply) const {
-    int x = 0, y = 0, line = 0, widest = 0;
-    for (views::View* child : children()) {
-      if (!child->GetVisible()) continue;
-      gfx::Size size = child->GetPreferredSize();
-      if (width) size.set_width(std::min(size.width(), *width));  // a chip never grows past its line
-      if (x > 0 && width && x + size.width() > *width) {
-        x = 0;
-        y += line + kGap;
-        line = 0;
-      }
-      if (apply) child->SetBoundsRect(gfx::Rect(gfx::Point(x, y), size));  // logical bounds: Views mirrors them itself
-      x += size.width();
-      widest = std::max(widest, x);
-      x += kGap;
-      line = std::max(line, size.height());
-    }
-    return gfx::Size(widest, y + line);
-  }
-};
-BEGIN_METADATA(ArchiveChipWrap)
-END_METADATA
 class ArchiveView;
 // The Archived Tabs views alive now: a Library page that is built again in place (the page you are on, chosen again) makes
 // the new view while the old one is still shown, and the new one starts with the filters the old one had.
@@ -1406,7 +1269,6 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
       filters_open_ = old->filters_open_;
     }
     LiveArchiveViews().push_back(this);
-    AddPreTargetHandler(&input_watch_);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 8));
     auto* header=AddChildView(std::make_unique<views::View>());
@@ -1417,7 +1279,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
     // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
     filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
-    UseArchiveRing(filter_button_, 10);
+    UseLibraryRing(filter_button_, 10, keyboard_.GetWeakPtr());
     filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
     search_->SetPlaceholderText(u"Search Archive…");
     search_->GetViewAccessibility().SetName(u"Search Archive");
@@ -1452,14 +1314,11 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     Rebuild();
   }
   ~ArchiveView() override {
-    RemovePreTargetHandler(&input_watch_);
     std::erase(LiveArchiveViews(), this);
     if (service_) service_->RemoveObserver(this);
     for (const NotUsedArchive& other : others_)
       if (other.service) other.service->RemoveObserver(this);
   }
-  // Whether the keyboard is in use here: a key was pressed in this view since its last click (ArchiveRingShown).
-  bool keyboard_rings() const { return keyboard_rings_; }
   void ContentsChanged(views::Textfield*, const std::u16string&) override { Schedule(); }
   void TabRestoreServiceChanged(sessions::TabRestoreService*) override { Schedule(); }
   void TabRestoreServiceLoaded(sessions::TabRestoreService*) override {
@@ -1548,33 +1407,12 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     panel_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(10, 12), 8));
     panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     panel_->GetViewAccessibility().SetName(u"Filter Archived Tabs");
-    auto* title_row = panel_->AddChildView(std::make_unique<views::View>());
-    auto* title_layout = title_row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
-    title_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-    auto* title = title_row->AddChildView(std::make_unique<views::Label>(u"Filter Archived Tabs"));
-    title->SetFontList(title->font_list().Derive(1, gfx::Font::NORMAL, gfx::Font::Weight::SEMIBOLD));
-    title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    title->SetSubpixelRenderingEnabled(false);
-    title->SetEnabledColor(kColorToolbarButtonIcon);
-    title_layout->SetFlexForView(title, 1);
-    auto* done = title_row->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), u"Done"));
-    done->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
-    UseArchiveRing(done, 10);
-    const auto section = [this](const std::u16string& question) {
-      auto* label = panel_->AddChildView(std::make_unique<views::Label>(question));
-      label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
-      label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-      label->SetSubpixelRenderingEnabled(false);
-      label->SetEnabledColor(kColorToolbarButtonIcon);
-      auto* row = panel_->AddChildView(std::make_unique<ArchiveChipWrap>());
-      row->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
-      row->GetViewAccessibility().SetName(question);
-      return row;
-    };
+    AddLibraryFilterTitle(panel_, u"Filter Archived Tabs", base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), keyboard_.GetWeakPtr());
+    const auto section = [this](const std::u16string& question) { return AddLibraryFilterSection(panel_, question).chips.get(); };
     auto* reasons = section(u"How was the tab closed?");
-    first_chip_ = reasons->AddChildView(std::make_unique<ArchiveFilterChip>(u"Auto-Closed", u"Auto-Closed", filter_.auto_closed,
+    first_chip_ = reasons->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_.GetWeakPtr(), u"Auto-Closed", u"Auto-Closed", filter_.auto_closed,
         base::BindRepeating(&ArchiveView::SetReasonChip, weak_.GetWeakPtr(), true)));
-    reasons->AddChildView(std::make_unique<ArchiveFilterChip>(u"Manually Closed", u"Manually Closed", filter_.manually_closed,
+    reasons->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_.GetWeakPtr(), u"Manually Closed", u"Manually Closed", filter_.manually_closed,
         base::BindRepeating(&ArchiveView::SetReasonChip, weak_.GetWeakPtr(), false)));
     places_ = section(u"Where was the tab?");
     RefreshSpaceChips();
@@ -1613,19 +1451,19 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
       }
       lost_focus = lost_focus || it->second->HasFocus();
       // The chip goes when this owner does, after the list stops pointing at it.
-      std::unique_ptr<ArchiveFilterChip> gone = places_->RemoveChildViewT(it->second.get());
+      std::unique_ptr<LibraryFilterChip> gone = places_->RemoveChildViewT(it->second.get());
       it = space_views_.erase(it);
     }
     for (size_t i = 0; i < space_chips_.size(); ++i) {
       const SpaceChip& space = space_chips_[i];
       const std::u16string text = space.icon.empty() ? space.name : space.icon + u" " + space.name;
-      auto found = std::ranges::find(space_views_, space.id, &std::pair<std::string, raw_ptr<ArchiveFilterChip>>::first);
-      ArchiveFilterChip* chip;
+      auto found = std::ranges::find(space_views_, space.id, &std::pair<std::string, raw_ptr<LibraryFilterChip>>::first);
+      LibraryFilterChip* chip;
       if (found != space_views_.end()) {
         chip = found->second;
         chip->SetLook(text, space.name);
       } else {
-        chip = places_->AddChildView(std::make_unique<ArchiveFilterChip>(text, space.name, filter_.spaces.contains(space.id),
+        chip = places_->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_.GetWeakPtr(), text, space.name, filter_.spaces.contains(space.id),
             base::BindRepeating(&ArchiveView::SetSpaceChip, weak_.GetWeakPtr(), space.id)));
         space_views_.emplace_back(space.id, chip);
       }
@@ -1633,7 +1471,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     }
     if (!quick_chip_) {
       // Pages a Quick Window archived on its own are recorded as such (crescent/archive_export.h ArchiveRecord).
-      quick_chip_ = places_->AddChildView(std::make_unique<ArchiveFilterChip>(u"Quick Window", u"Quick Window", filter_.quick_window,
+      quick_chip_ = places_->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_.GetWeakPtr(), u"Quick Window", u"Quick Window", filter_.quick_window,
           base::BindRepeating(&ArchiveView::SetQuickWindowChip, weak_.GetWeakPtr())));
     }
     places_->ReorderChildView(quick_chip_, space_chips_.size());
@@ -1955,47 +1793,19 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   raw_ptr<views::View> first_chip_;
   PrefChangeRegistrar prefs_;
   std::vector<SpaceChip> space_chips_;
-  std::vector<std::pair<std::string, raw_ptr<ArchiveFilterChip>>> space_views_;  // the chip of each Space shown
-  raw_ptr<ArchiveFilterChip> quick_chip_;
+  std::vector<std::pair<std::string, raw_ptr<LibraryFilterChip>>> space_views_;  // the chip of each Space shown
+  raw_ptr<LibraryFilterChip> quick_chip_;
   bool places_built_ = false;
   bool spaces_queued_ = false;
   raw_ptr<views::View> rows_;
   bool queued_ = false;
   size_t total_shown_ = 0;
-  // Keys and clicks anywhere in the view, before the control they go to: a key shows the ring of the control that has the keyboard, a click hides it.
-  class InputWatch : public ui::EventHandler {
-   public:
-    explicit InputWatch(ArchiveView* view) : view_(view) {}
-    void OnKeyEvent(ui::KeyEvent* event) override {
-      if (event->type() == ui::EventType::kKeyPressed) view_->SetKeyboardRings(true);
-    }
-    void OnMouseEvent(ui::MouseEvent* event) override {
-      if (event->type() == ui::EventType::kMousePressed) view_->SetKeyboardRings(false);
-    }
-
-   private:
-    raw_ptr<ArchiveView> view_;
-  };
-  void SetKeyboardRings(bool on) {
-    if (keyboard_rings_ == on) return;
-    keyboard_rings_ = on;
-    views::FocusManager* focus = GetFocusManager();
-    views::View* focused = focus ? focus->GetFocusedView() : nullptr;
-    if (focused && Contains(focused))
-      if (views::FocusRing* ring = views::FocusRing::Get(focused)) ring->Refresh();
-  }
-  bool keyboard_rings_ = false;
-  InputWatch input_watch_{this};
+  // Keys and clicks anywhere in the view: the rings of the filter panel's controls (LibraryKeyboardWatch).
+  LibraryKeyboardWatch keyboard_{this};
   base::WeakPtrFactory<ArchiveView> weak_{this};
 };
 BEGIN_METADATA(ArchiveView)
 END_METADATA
-bool ArchiveRingShown(const views::View* view) {
-  if (!view->HasFocus()) return false;
-  for (const views::View* up = view->parent(); up; up = up->parent())
-    if (const auto* archive = views::AsViewClass<ArchiveView>(up)) return archive->keyboard_rings();
-  return true;
-}
 }
 bool ReopenClosedHere(BrowserWindowInterface* browser) {
   // First, whatever the window can use the Archive for: when this returns false the browser's own reopen reads the same closed-tab

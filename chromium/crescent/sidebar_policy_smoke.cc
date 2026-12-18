@@ -22,6 +22,7 @@
 #include "build/build_config.h"
 #include "crescent/bulk_tabs.h"
 #include "crescent/collapsed_folder_policy.h"
+#include "crescent/download_filter_policy.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/download_names.h"
 #include "crescent/floating_sidebar_policy.h"
@@ -3184,6 +3185,56 @@ void UserFileSave() {
   std::cout << "USER_FILE_SAVE_PASS\n";
 }
 
+// The Downloads page's filter: no chip on in a row does not filter, chips of a row are "or", rows are "and"; the file types by type or extension.
+void DownloadFilterPolicy() {
+  using crescent::DownloadFileType;
+  using crescent::DownloadFilter;
+  using crescent::DownloadFilterKeeps;
+  using crescent::IsDownloadOfType;
+  DownloadFilter none;
+  CHECK_EQ(none.count(), size_t(0));
+  CHECK(DownloadFilterKeeps(none, "/p/one", "", "", false));  // every download stays
+  CHECK(IsDownloadOfType(DownloadFileType::kImages, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kImages, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kVideos, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kAudio, "audio/mpeg", "mp3"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kAudio, "video/mp4", "mp4"));
+  // The Documents the old menu had (text and PDF), and the usual office files.
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "text/plain", "txt"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/pdf", "pdf"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/msword", "doc"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.oasis.opendocument.text", "odt"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kDocuments, "application/zip", "zip"));
+  // Archives: by type, or by extension for the ones with no well-known type (dmg, pkg, 7z, rar).
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/zip", "zip"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/gzip", "gz"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "dmg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "pkg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "7z"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "rar"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "", ""));
+  // A row with chips on keeps what matches any of them; the rows together keep what matches all.
+  DownloadFilter filter;
+  filter.types = {DownloadFileType::kImages, DownloadFileType::kVideos};
+  CHECK_EQ(filter.count(), size_t(2));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "video/mp4", "mp4", false));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "application/pdf", "pdf", false));
+  filter.in_progress = true;
+  CHECK_EQ(filter.count(), size_t(3));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  filter.profiles = {"/p/two"};
+  CHECK_EQ(filter.count(), size_t(4));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(DownloadFilterKeeps(filter, "/p/two", "image/png", "png", true));
+  filter.profiles = {"/p/one", "/p/two"};
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(!DownloadFilterKeeps(filter, "/p/three", "image/png", "png", true));
+}
+
 void DownloadNames() {
   using crescent::DownloadDisplayName;
   // A right-to-left override makes "invoice‮fdp.exe" look like a PDF;
@@ -6336,6 +6387,7 @@ int main() {
   PageCapture();
   UserFileSave();
   DownloadNames();
+  DownloadFilterPolicy();
   WindowPins();
   WindowPinsSync();
   PeekSizeAndDim();
