@@ -125,6 +125,8 @@
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/split_close.h"
+#include "crescent/clear_today.h"
+#include "crescent/command_bar.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "crescent/shortcut_tooltip.h"
 #include "ui/views/animation/ink_drop.h"
@@ -5561,6 +5563,193 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
       tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
       if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
     }
+  RefreshSpaces(window, /*follow_active=*/false);
+  return std::u16string();
+}
+
+// ---- A Space's Today on its card of the Spaces page: the divider and the Today rows, Clear, and the moves of a row to and from Today.
+
+namespace {
+// What a Today tab's row says: its page's title, else its address's site, else "New Tab".
+std::u16string TodayLabel(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return u"New Tab";
+  std::u16string label = contents->GetTitle();
+  if (label.empty()) {
+    const GURL url = contents->GetVisibleURL();
+    label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
+  }
+  return label.empty() ? std::u16string(u"New Tab") : label;
+}
+}  // namespace
+
+std::u16string SpaceTodayRowTitle(tabs::TabInterface* first) {
+  if (!first) return std::u16string();
+  std::vector<std::u16string> titles;
+  auto* window = first->GetBrowserWindowInterface();
+  // A split view is one row: its pages' text joined, as a pinned one's is (SpaceOutlinePinTitle).
+  if (const auto split = first->GetSplit(); split && window && window->GetTabStripModel()->ContainsSplit(*split))
+    for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) titles.push_back(TodayLabel(page));
+  if (titles.empty()) titles.push_back(TodayLabel(first));
+  return JoinSplitTitles(titles);
+}
+
+std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || !window || space_id.empty() || profile->IsOffTheRecord() || window->GetProfile() != profile) return out;
+  if (!HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), space_id)) return out;
+  SpaceOutlineRow divider;
+  divider.kind = SpaceOutlineRow::Kind::kDivider;
+  divider.id = "today";
+  out.push_back(std::move(divider));
+  int rows = 0;
+  std::optional<split_tabs::SplitTabId> last_split;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    // The Space's empty state (its hidden Start Page) shows no row, as in the sidebar.
+    if (tab->IsPinned() || SpaceForTab(window, tab) != space_id || IsSpaceFiller(tab)) {
+      last_split.reset();
+      continue;
+    }
+    if (const auto split = tab->GetSplit()) {
+      // Another page of the row above (a split view's pages are next to each other).
+      if (last_split == split) continue;
+      last_split = split;
+    } else {
+      last_split.reset();
+    }
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kToday;
+    row.id = "h" + base::NumberToString(tab->GetHandle().raw_value());
+    row.split = tab->IsSplit();
+    row.tab = tab->GetWeakPtr();
+    row.title = SpaceTodayRowTitle(tab);
+    out.push_back(std::move(row));
+    ++rows;
+  }
+  out.front().today_count = rows;
+  return out;
+}
+
+void CloseTodayRow(tabs::TabInterface* first) {
+  BrowserWindowInterface* window = first ? first->GetBrowserWindowInterface() : nullptr;
+  if (!window || first->IsPinned() || window->GetTabStripModel()->GetIndexOfTab(first) == TabStripModel::kNoTab) return;
+  // A split view goes to the Archive as one; any other tab closes as the sidebar's own close does (the row's pages may ask before they leave).
+  if (first->IsSplit()) {
+    CloseSplitView(first, SplitClose::kArchive);
+    return;
+  }
+  window->GetTabStripModel()->CloseWebContents(first->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+}
+
+bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || space_id.empty() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return false;
+  // The Space the window shows: the sidebar's own command (it also keeps the window's blank tab).
+  if (ActiveSpace(window) == space_id) {
+    if (!chrome::IsCommandEnabled(window, kClearTodayCommand)) return false;
+    chrome::ExecuteCommand(window, kClearTodayCommand);
+    return true;
+  }
+  const base::WeakPtr<BrowserWindowInterface> weak = window->GetWeakPtr();
+  std::vector<base::WeakPtr<tabs::TabInterface>> targets;
+  size_t closed = 0;
+  // As the command does it: identities are captured once and each is looked at again right before it closes, as an earlier close can move, pin or destroy a later one.
+  const auto eligible = [&](const base::WeakPtr<tabs::TabInterface>& tab) {
+    return weak && tab && !tab->IsPinned() && SpaceForTab(weak.get(), tab.get()) == space_id &&
+           weak->GetTabStripModel()->GetIndexOfTab(tab.get()) != TabStripModel::kNoTab;
+  };
+  ClearTodayTabs(
+      [&] {
+        for (tabs::TabInterface* tab : *window->GetTabStripModel())
+          if (eligible(tab->GetWeakPtr())) targets.push_back(tab->GetWeakPtr());
+        return targets;
+      },
+      [&] { return !!weak; }, eligible,
+      [&](const base::WeakPtr<tabs::TabInterface>& tab) {
+        if (!eligible(tab)) return;
+        ++closed;
+        // (a split view closes as one; its other pages are asked for again and passed over while it closes)
+        if (tab->IsSplit()) {
+          CloseSplitView(tab.get(), SplitClose::kArchive);
+          return;
+        }
+        weak->GetTabStripModel()->CloseWebContents(tab->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+      });
+  return closed > 0;
+}
+
+bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs::TabInterface* before, tabs::TabInterface* after) {
+  if (!window || !tab || tab->GetBrowserWindowInterface() != window || tab->IsPinned()) return false;
+  auto* model = window->GetTabStripModel();
+  if (model->GetIndexOfTab(tab) == TabStripModel::kNoTab) return false;
+  const std::string space = SpaceForTab(window, tab);
+  // A row that went meanwhile, was pinned, is in another Space or is the dragged row's own split view is passed over, as the sidebar's Today drop does.
+  const auto usable = [&](tabs::TabInterface* other) {
+    return other && other != tab && other->GetBrowserWindowInterface() == window && !other->IsPinned() && model->GetIndexOfTab(other) != TabStripModel::kNoTab &&
+           SpaceForTab(window, other) == space && !(other->IsSplit() && other->GetSplit() == tab->GetSplit());
+  };
+  MoveRowBeside(model, tab, usable(before) ? before : nullptr, usable(after) ? after : nullptr, /*pinned=*/false);
+  return true;
+}
+
+std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* model = window->GetTabStripModel();
+  const auto& spaces = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+  if (!tab || tab->GetBrowserWindowInterface() != window || IsFavorite(tab->GetContents()) || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+  if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  const std::string from_space = SpaceForTab(window, tab);
+  const bool was_pinned = tab->IsPinned();
+  const bool cross = from_space != to_space;
+  // A split view moves as one row, within Today.
+  if (tab->IsSplit() && (was_pinned || cross)) return u"A split view stays where it is.";
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  PauseSpaceRefresh(true);
+  // As the sidebar's drop on Today does it for a pin (it leaves its folder and the pins), and as Move to Space does for another Space (the tab's own record of its Space).
+  if (was_pinned) SetTabFolder(tab->GetContents(), "");
+  if (cross) SetTabSpace(tab->GetContents(), to_space);
+  if (was_pinned) model->SetTabPinned(model->GetIndexOfTab(tab), false);
+  PauseSpaceRefresh(false);
+  PlaceTodayTab(window, tab, before, after);
+  // A window that showed the Space the tab left, with it in front, shows another tab of that Space; the window is not moved to the other Space.
+  if (cross)
+    for (auto* browser : GetAllBrowserWindowInterfaces())
+      if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
+        tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+        if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
+      }
+  RefreshSpaces(window, /*follow_active=*/false);
+  return std::u16string();
+}
+
+std::u16string PinTodayTabAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
+                             const std::string& before, bool first) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* model = window->GetTabStripModel();
+  auto* prefs = window->GetProfile()->GetPrefs();
+  const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+  if (!tab || tab->GetBrowserWindowInterface() != window || tab->IsPinned() || IsFavorite(tab->GetContents()) || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  if (tab->IsSplit()) return u"A split view stays in Today.";
+  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+  if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  if (!list.empty() && !IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), spaces, list, to_space)) return u"That folder is not there any more.";
+  const bool cross = SpaceForTab(window, tab) != to_space;
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  PauseSpaceRefresh(true);
+  SetTabFolder(tab->GetContents(), "");
+  if (cross) SetTabSpace(tab->GetContents(), to_space);
+  model->SetTabPinned(model->GetIndexOfTab(tab), true);
+  PauseSpaceRefresh(false);
+  // Then its place among the Space's pins, as the sidebar's drop of a Today tab among them puts it.
+  PlaceRowInSpace(window, to_space, tab, std::string(), std::string(), RowPlace{list, before, first});
+  if (cross)
+    for (auto* browser : GetAllBrowserWindowInterfaces())
+      if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
+        tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+        if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
+      }
   RefreshSpaces(window, /*follow_active=*/false);
   return std::u16string();
 }

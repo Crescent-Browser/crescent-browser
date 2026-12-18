@@ -68,6 +68,7 @@
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
+#include "crescent/spaces_today_policy.h"
 #include "base/uuid.h"
 #include "crescent/tab_switcher_policy.h"
 #include "crescent/tabs_left_tip_policy.h"
@@ -857,6 +858,89 @@ void SpacesBoardRows() {
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 99), 0);
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 400), 0);
   std::cout << "SPACES_BOARD_PASS\n";
+}
+
+// A card's Today on the Spaces page (spaces_today_policy.h): which section the pointer is in, where in Today a drop lands (the sidebar's own slot and line rules, over the rows that stay, sorted by
+// where they show), what the line looks like in an empty Today, and which move a drop is.
+void SpacesTodayCard() {
+  using crescent::CardMove;
+  using crescent::CardZone;
+  // The divider is 24 tall at y 300; Today's rows (28 tall, 2 apart) follow it: 330, 360, 390.
+  const gfx::Rect divider(10, 300, 240, 24);
+  const std::optional<gfx::Rect> line_at = divider;
+  const std::vector<gfx::Rect> today = {gfx::Rect(10, 330, 240, 28), gfx::Rect(10, 360, 240, 28), gfx::Rect(10, 390, 240, 28)};
+  // The pinned rows are above the divider's middle, Today's below it; with no divider (no window) every point is the pinned rows'.
+  CHECK(crescent::CardZoneAt(line_at, 250) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(line_at, 311) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(line_at, 312) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(line_at, 500) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(std::nullopt, 500) == CardZone::kPinned);
+  // The slot: before the first row whose middle is below the pointer, else after the last.
+  CHECK_EQ(crescent::TodaySlotAt(today, 335).slot, size_t(0));
+  CHECK_EQ(crescent::TodaySlotAt(today, 345).slot, size_t(1));  // the first row's middle is 344
+  CHECK_EQ(crescent::TodaySlotAt(today, 375).slot, size_t(2));
+  CHECK_EQ(crescent::TodaySlotAt(today, 405).slot, size_t(3));
+  CHECK_EQ(crescent::TodaySlotAt(today, 900).slot, size_t(3));
+  CHECK_EQ(crescent::TodaySlotAt({}, 400).slot, size_t(0));
+  // Rows found out of order (a moved tab's view is last among its siblings) are sorted by where they show: the slot and the neighbours name the row at that place.
+  const std::vector<gfx::Rect> shuffled = {today[2], today[0], today[1]};
+  const crescent::TodaySlot between = crescent::TodaySlotAt(shuffled, 375);
+  CHECK_EQ(between.slot, size_t(2));
+  CHECK(between.sorted == today);
+  const crescent::TodayNeighbours inside = crescent::TodayNeighboursOf(between);
+  CHECK(inside.before.has_value() && !inside.after.has_value());
+  CHECK_EQ(*inside.before, size_t(0));  // the row at the third place is shuffled[0]
+  const crescent::TodayNeighbours at_end = crescent::TodayNeighboursOf(crescent::TodaySlotAt(shuffled, 900));
+  CHECK(!at_end.before.has_value() && at_end.after.has_value());
+  CHECK_EQ(*at_end.after, size_t(0));   // the last row is shuffled[0] too
+  const crescent::TodayNeighbours at_top = crescent::TodayNeighboursOf(crescent::TodaySlotAt(shuffled, 320));
+  CHECK(at_top.before.has_value());
+  CHECK_EQ(*at_top.before, size_t(1));  // the first row is shuffled[1]
+  CHECK(!crescent::TodayNeighboursOf(crescent::TodaySlotAt({}, 320)).before.has_value());
+  CHECK(!crescent::TodayNeighboursOf(crescent::TodaySlotAt({}, 320)).after.has_value());
+  // The line is 3 px high, at the slot's edge of the rows' x and width: just above a row, just under the last, just under the divider in an empty Today.
+  const crescent::TodaySlot first = crescent::TodaySlotAt(today, 335);
+  const gfx::Rect above = crescent::TodayInsertionLine(first.sorted, first.slot, divider);
+  CHECK_EQ(above.height(), 3);
+  CHECK_EQ(above.x(), 10);
+  CHECK_EQ(above.width(), 240);
+  CHECK(above.CenterPoint().y() >= 325 && above.CenterPoint().y() <= 330);
+  const crescent::TodaySlot last = crescent::TodaySlotAt(today, 900);
+  const gfx::Rect under = crescent::TodayInsertionLine(last.sorted, last.slot, divider);
+  CHECK_EQ(under.height(), 3);
+  CHECK(under.y() >= 415 && under.y() <= 418);
+  const gfx::Rect empty = crescent::TodayInsertionLine({}, 0, divider);
+  CHECK_EQ(empty.height(), 3);
+  CHECK(empty.y() >= divider.bottom() - 2 && empty.y() <= divider.bottom());
+  CHECK(empty.x() > divider.x() && empty.right() < divider.right());
+  // A Today row dropped where it already is does nothing: its place among the others is the slot.
+  CHECK(crescent::TodaySlotIsOwnPlace(1, 1));
+  CHECK(!crescent::TodaySlotIsOwnPlace(2, 1));
+  // The moves: another Profile's is its own; within a Profile Today and pinned say what it is, and the same Space or another matters for pins only.
+  CHECK(crescent::CardMoveFor(false, false, true, true) == CardMove::kPinnedPlace);
+  CHECK(crescent::CardMoveFor(false, false, true, false) == CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(true, false, true, true) == CardMove::kTodayToPinned);
+  CHECK(crescent::CardMoveFor(true, false, true, false) == CardMove::kTodayToPinned);
+  CHECK(crescent::CardMoveFor(true, true, true, true) == CardMove::kTodayToToday);
+  CHECK(crescent::CardMoveFor(true, true, true, false) == CardMove::kTodayToToday);
+  CHECK(crescent::CardMoveFor(false, true, true, true) == CardMove::kToToday);
+  CHECK(crescent::CardMoveFor(false, true, true, false) == CardMove::kToToday);
+  for (const bool from_today : {false, true})
+    for (const bool to_today : {false, true})
+      for (const bool same_space : {false, true}) CHECK(crescent::CardMoveFor(from_today, to_today, false, same_space) == CardMove::kAcrossProfiles);
+  // What is refused: a folder in Today, a tab of a group anywhere, a split view into another Space or between Today and the pins; the rest goes.
+  using crescent::BoardReach;
+  CHECK(crescent::BoardDropRefusal({.folder = true, .to_today = true}) == u"A folder can't go to Today");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .grouped = true}) == u"A tab in a tab group can't be moved here yet");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = false}) == u"Split views stay in their section");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = false, .to_today = true}) == u"Split views stay in their section");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = true}).empty());  // reordered within Today
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = true, .reach = BoardReach::kOtherSpace}).empty());
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = true, .reach = BoardReach::kOtherProfile, .target_window = false}) == u"Open a window of that Profile first");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = false, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.to_today = true, .holds_snapshot = true, .reach = BoardReach::kOtherProfile}) == u"Saved pages (snapshots) can't move to another Profile yet");
+  std::cout << "SPACES_TODAY_PASS\n";
 }
 
 void SpacePictures() {
@@ -6455,6 +6539,7 @@ int main() {
   SpaceDrag();
   SpaceCardFooter();
   SpacesBoardRows();
+  SpacesTodayCard();
   SpaceRowOrder();
   SpacesPageWidth();
   SidebarRefreshPolicy();

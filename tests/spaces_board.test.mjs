@@ -66,7 +66,8 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
-  assert.match(board, /SpaceOutline\(profile,target,id\)/);
+  assert.match(board, /CardRows\(profile,target,id\)/);
+  assert.match(views.slice(views.indexOf('std::vector<SpaceOutlineRow> CardRows(')), /SpaceOutline\(profile,target,space\)/, 'the card\'s rows start with the Space\'s outline');
   assert.match(views, /card->SetRows\(std::move\(outline\),page->open_folders\(\)\)/, 'every folder starts shut (unless opened on the page this one replaces)');
   assert.match(views, /std::set<std::string> open_folders;/, 'the open folders are kept in the page\'s state');
   assert.match(views, /SpacesBoard\(browser,kept\?&\*kept:nullptr\)/, 'and carried over a rebuild');
@@ -89,7 +90,8 @@ test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s
   assert.match(rowList, /PressPinRowButton\(row\(\)\.tab\.get\(\), event, button_\)/);
   assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
   assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
-  assert.match(rowList, /UniformRowGeometry\(shown_\.size\(\), row_height_, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics');
+  assert.match(rowList, /BuildRowGeometry\(heights, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics (the divider has its own height)');
+  assert.match(rowList, /heights\.push_back\(rows_\[index\]\.kind == SpaceOutlineRow::Kind::kDivider \? kDividerHeight : row_height_\)/);
   assert.match(rowList, /row_height_ = SidebarRowHeight\(\);/);
   assert.match(rowList, /SplitRowHoverAlpha\(tokens\.increase_contrast\)/);
 });

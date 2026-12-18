@@ -135,9 +135,10 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
 // One row of a Space's pinned section as the sidebar draws it, for the cards of the Library's Spaces page (SpaceOutline).
 struct SpaceOutlineRow {
-  enum class Kind { kFolder, kPin, kPending };
+  // kToday: a Space's Today tab (a split view is one row); kDivider: the line between the pinned rows and Today, with "↓ Clear" at its end (SpaceTodayOutline).
+  enum class Kind { kFolder, kPin, kPending, kToday, kDivider };
   Kind kind = Kind::kPin;
-  std::string id;       // a folder's id; a pin's identity (a split view's first page's); a pending imported pin's id
+  std::string id;       // a folder's id; a pin's identity (a split view's first page's); a pending imported pin's id; a Today row's first page's handle ("h<n>")
   std::string list;     // the folder it is in ("" at the top level of the Space)
   size_t depth = 0;     // 0 at the top level
   std::u16string title;  // a folder's name, a pin's row text, a split view's panes ("A | B")
@@ -149,6 +150,7 @@ struct SpaceOutlineRow {
   std::string address;      // the page's address
   bool has_icon = false;    // the page has an icon of its own
   int64_t handle = 0;       // the tab's handle (0: none)
+  int today_count = 0;      // the divider's: how many Today rows come after it
 };
 // A pin's row text now: its page's label, or its pages' joined ("A | B") for a split view. Empty for no tab.
 std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
@@ -156,6 +158,24 @@ std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
 // interleaved by their saved places (sidebar_outline.h), a folder's contents after its row and one level deeper, a folder in its sort rule's order, a split view as one row,
 // and the imported pins not made yet at the end of the folder they wait in. The pins are those of `window`'s tab strip (a window of `profile`); with no window, none.
 std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// A Space's Today section for its card: the divider, then the Space's tabs that are not pinned in `window`'s strip (a window of `profile`), in the strip's order, a split view as one row and the
+// Space's empty state (its hidden Start Page) not at all. With no window there is no Today to show: nothing at all (no divider either).
+std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// A Today row's text now (its page's label, or its pages' joined for a split view). Empty for no tab.
+std::u16string SpaceTodayRowTitle(tabs::TabInterface* first);
+// The "x" on a Today row: the page closes into the Archive as the sidebar's close does (a split view as one).
+void CloseTodayRow(tabs::TabInterface* first);
+// Clear on a card's divider: the Space's Today tabs close into the Archive as the sidebar's Clear Today does (kClearTodayCommand), for any Space of `window`'s Profile. The window's own Space runs
+// that command; another Space's tabs are closed the same way, without the blank tab the window keeps for the Space it shows. False when nothing was closed.
+bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id);
+// A Today row or a pin of `window` goes to Space `to_space` of its Profile and lands in Today there: before `before` or after `after` (tabs of that Space in the window that are not pinned; neither
+// at the end of a Today with no other row). A pin is unpinned and leaves its folder; the window that had it in front shows another tab of the Space it left. What to tell the person when it was
+// not moved; empty when it was.
+std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after);
+// A Today tab of `window` is pinned in Space `to_space` of its Profile at a place there (`list` and `before` or `first`, as MovePinToSpaceAt). A split view stays in its section. Same return.
+std::u16string PinTodayTabAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list, const std::string& before, bool first);
+// Puts `tab` (not pinned, already in the Space) in `window`'s Today before `before` or after `after`, as the sidebar's Today drop does. False when it could not (a row that is gone is passed over).
+bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs::TabInterface* before, tabs::TabInterface* after);
 // A pin (`tab`, a split view's first page; `folder` empty) or a folder (`folder`) of Space `space_id`, which sat in `from_list`, moves to a place in a list of the same Space, as a
 // drop in the sidebar does: before `before` (an item of `list`; empty: at the end), or first with `first`. False when it was not moved (it is not there any more, a rule orders the folder).
 bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab, const std::string& folder,

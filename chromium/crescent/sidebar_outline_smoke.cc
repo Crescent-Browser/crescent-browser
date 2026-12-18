@@ -55,6 +55,22 @@ OutlineEntry Pending(const std::string& id, const std::string& list, size_t dept
   return row;
 }
 
+OutlineEntry Today(const std::string& id, const std::u16string& title) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kToday;
+  row.id = id;
+  row.data.title = title;
+  row.data.address = "https://example.test/" + id;
+  return row;
+}
+OutlineEntry Divider(int count) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kDivider;
+  row.id = "today";
+  row.data.count = count;
+  return row;
+}
+
 // Work (folder) holds a pin and Docs (folder); Docs holds a pin; a loose pin; Misc (folder) holds a pin.
 std::vector<OutlineEntry> Sample() {
   return {Folder("work", "", 0, u"Work"), Pin("p1", "work", 1, u"One"), Folder("docs", "work", 1, u"Docs"),
@@ -292,8 +308,51 @@ void Refresh() {
 }
 }  // namespace
 
+// A card's Today (the divider, then the Space's unpinned tabs under it): keys of their own, always shown, a tab that came is an insert and one that went a remove, a reordered tab a move, and a new count
+// on the divider only a repaint of it.
+void TodayRows() {
+  std::vector<OutlineEntry> rows = Sample();
+  const size_t pinned = rows.size();
+  rows.push_back(Divider(2));
+  rows.push_back(Today("h1", u"One"));
+  rows.push_back(Today("h2", u"Two"));
+  const auto keys = crescent::OutlineKeys(rows);
+  Check(keys[pinned] == "d:today#0", "the divider's key");
+  Check(keys[pinned + 1] == "t:h1#0" && keys[pinned + 2] == "t:h2#0", "a Today tab's key is its handle's");
+  // Today's rows are at the top level: they show whichever folders are open.
+  const auto shown = crescent::FlattenOutline(rows, {});
+  Check(std::find(shown.begin(), shown.end(), pinned) != shown.end() && std::find(shown.begin(), shown.end(), pinned + 2) != shown.end(), "the divider and Today show with every folder shut");
+  // A tab came at the end: one insert; the divider's count changed with it: one update.
+  std::vector<OutlineEntry> more = rows;
+  more.push_back(Today("h3", u"Three"));
+  more[pinned].data.count = 3;
+  const auto grown = crescent::DiffOutline(rows, more);
+  Check(grown.count(OutlineOpType::kInsert) == 1 && grown.count(OutlineOpType::kUpdate) == 1 && grown.count(OutlineOpType::kMove) == 0 && grown.count(OutlineOpType::kRemove) == 0, "a tab that came");
+  // The first tab closed: one remove, the other keeps its place.
+  std::vector<OutlineEntry> fewer = rows;
+  fewer.erase(fewer.begin() + static_cast<std::ptrdiff_t>(pinned) + 1);
+  fewer[pinned].data.count = 1;
+  const auto shrunk = crescent::DiffOutline(rows, fewer);
+  Check(shrunk.count(OutlineOpType::kRemove) == 1 && shrunk.count(OutlineOpType::kMove) == 0 && shrunk.count(OutlineOpType::kInsert) == 0, "a tab that went");
+  // Two tabs swapped: one of them moves.
+  std::vector<OutlineEntry> swapped = rows;
+  std::swap(swapped[pinned + 1], swapped[pinned + 2]);
+  const auto moved = crescent::DiffOutline(rows, swapped);
+  Check(moved.count(OutlineOpType::kMove) == 1 && moved.count(OutlineOpType::kInsert) == 0 && moved.count(OutlineOpType::kRemove) == 0, "a tab that moved");
+  // A title that changed repaints its row only (and nothing is walked again).
+  std::vector<OutlineEntry> retitled = rows;
+  retitled[pinned + 1].data.title = u"Uno";
+  const auto repainted = crescent::DiffOutline(rows, retitled);
+  Check(repainted.count(OutlineOpType::kUpdate) == 1 && !repainted.structural(), "a title is a repaint");
+  // A pin and a Today tab of one address are two rows with their own keys.
+  std::vector<OutlineEntry> both = {Pin("x", "", 0, u"Pin"), Today("x", u"Tab")};
+  const auto both_keys = crescent::OutlineKeys(both);
+  Check(both_keys[0] != both_keys[1], "a pin's key and a Today tab's differ");
+}
+
 int main() {
   Keys();
+  TodayRows();
   Flatten();
   Diff();
   Geometry();

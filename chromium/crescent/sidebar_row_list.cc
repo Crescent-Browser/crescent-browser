@@ -43,6 +43,7 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/text_elider.h"
+#include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/view_utils.h"
@@ -57,12 +58,21 @@ constexpr int kIconGap = 8;       // the icon to the title
 constexpr int kTail = 6;          // the row's end to its last thing
 constexpr int kButtonSize = 24;   // the "-" or "x" at the end
 constexpr int kRowRadius = 6;
+constexpr int kDividerHeight = 24;  // the line between the pinned rows and Today, with room for its "↓ Clear"
+constexpr char16_t kClearLabel[] = u"\u2193 Clear";
+constexpr int kClearPad = 6;        // either side of the label
 
 // Page icons found in the favicon database, kept across the page's rebuilds (a card lists every pin of its Space, a rebuild would ask the database for each again).
 // The most recently used 5000 (several Profiles of ~600 pins each fit in one rebuild).
 base::LRUCache<std::string, gfx::ImageSkia>& IconCache() {
   static base::NoDestructor<base::LRUCache<std::string, gfx::ImageSkia>> cache(5000);
   return *cache;
+}
+
+// What a row's button is called: a Today row's closes its page into the Archive (as a tab's own close does); a pin's is the sidebar's own.
+std::u16string RowButtonName(const SpaceOutlineRow& row, PinRowButton kind) {
+  if (row.kind == SpaceOutlineRow::Kind::kToday) return std::u16string(SplitPageCloseName(/*off_the_record=*/false));
+  return std::u16string(PinRowButtonName(kind));
 }
 
 const gfx::FontList& RowFont(bool folder) {
@@ -92,9 +102,11 @@ void ReadOutlineFacts(SpaceOutlineRow& row) {
 
 OutlineEntry EntryOf(const SpaceOutlineRow& row) {
   OutlineEntry entry;
-  entry.kind = row.kind == SpaceOutlineRow::Kind::kFolder ? OutlineKind::kFolder
-               : row.kind == SpaceOutlineRow::Kind::kPin  ? OutlineKind::kPin
-                                                          : OutlineKind::kPending;
+  entry.kind = row.kind == SpaceOutlineRow::Kind::kFolder    ? OutlineKind::kFolder
+               : row.kind == SpaceOutlineRow::Kind::kPin     ? OutlineKind::kPin
+               : row.kind == SpaceOutlineRow::Kind::kToday   ? OutlineKind::kToday
+               : row.kind == SpaceOutlineRow::Kind::kDivider ? OutlineKind::kDivider
+                                                             : OutlineKind::kPending;
   entry.id = row.id;
   entry.list = row.list;
   entry.depth = row.depth;
@@ -105,13 +117,14 @@ OutlineEntry EntryOf(const SpaceOutlineRow& row) {
   entry.data.address = row.address;
   entry.data.has_icon = row.has_icon;
   entry.data.handle = row.handle;
+  entry.data.count = row.today_count;
   return entry;
 }
 
 bool RefreshOutlinePin(SpaceOutlineRow& row) {
-  if (row.kind != SpaceOutlineRow::Kind::kPin || !row.tab) return false;
+  if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday) || !row.tab) return false;
   const OutlineEntry before = EntryOf(row);
-  std::u16string title = SpaceOutlinePinTitle(row.tab.get());
+  std::u16string title = row.kind == SpaceOutlineRow::Kind::kToday ? SpaceTodayRowTitle(row.tab.get()) : SpaceOutlinePinTitle(row.tab.get());
   if (!title.empty()) row.title = std::move(title);
   ReadOutlineFacts(row);
   return !(before == EntryOf(row));
@@ -129,12 +142,12 @@ class SidebarRowButton : public views::Button {
     SetFocusBehavior(FocusBehavior::NEVER);
     GetViewAccessibility().SetIsIgnored(true);
   }
-  // The button for `kind`, drawn in `color`; none for kNone.
-  void Configure(PinRowButton kind, SkColor color) {
-    if (kind == kind_ && color == color_) return;
+  // The button for `kind`, drawn in `color` and called `name`; none for kNone.
+  void Configure(PinRowButton kind, SkColor color, const std::u16string& name = std::u16string()) {
+    if (kind == kind_ && color == color_ && name == name_) return;
     kind_ = kind;
     color_ = color;
-    const std::u16string name(PinRowButtonName(kind));
+    name_ = name;
     GetViewAccessibility().SetName(name);
     SetTooltipText(name);
     SetReachable(reachable_);
@@ -187,6 +200,7 @@ class SidebarRowButton : public views::Button {
   raw_ptr<SidebarRowView> row_;
   bool reachable_ = false;
   bool held_ = false;
+  std::u16string name_;
   PinRowButton kind_ = PinRowButton::kNone;
   SkColor color_ = SK_ColorBLACK;
 };
@@ -240,9 +254,21 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     case SpaceOutlineRow::Kind::kPending:
       GetViewAccessibility().SetName(u"Open imported page: " + data.title);
       break;
+    case SpaceOutlineRow::Kind::kToday:
+      GetViewAccessibility().SetName(u"Open tab: " + data.title);
+      // The "x" at its end closes the page (into the Archive).
+      if (data.tab) button_ = PinRowButton::kRemove;
+      LoadPinIcon();
+      break;
+    case SpaceOutlineRow::Kind::kDivider:
+      // Clear is the row itself: with nothing in Today there is nothing to clear, and the row is not a stop of the keyboard.
+      GetViewAccessibility().SetName(data.today_count > 0 ? u"Clear Today" : u"Today");
+      SetFocusBehavior(data.today_count > 0 ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+      SetTooltipText(std::u16string());
+      break;
   }
   if (button_view_) {
-    button_view_->Configure(button_, SkColor(list_->tokens().tab_text));
+    button_view_->Configure(button_, SkColor(list_->tokens().tab_text), RowButtonName(data, button_));
     button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
     UpdateButton();
   }
@@ -254,7 +280,7 @@ void SidebarRowView::RefreshButtonKind() {
   const PinRowButton kind = PinRowButtonOf(row().tab.get());
   if (kind == button_) return;
   button_ = kind;
-  button_view_->Configure(button_, SkColor(list_->tokens().tab_text));
+  button_view_->Configure(button_, SkColor(list_->tokens().tab_text), RowButtonName(row(), button_));
   button_view_->SetBoundsRect(button_ == PinRowButton::kNone ? gfx::Rect() : ButtonRect());
   UpdateButton();
   SchedulePaint();
@@ -287,7 +313,17 @@ void SidebarRowView::Layout(PassKey) {
 }
 
 void SidebarRowView::PressButton(const ui::Event& event) {
-  if (row().tab && button_ != PinRowButton::kNone) PressPinRowButton(row().tab.get(), event, button_);
+  if (!row().tab || button_ == PinRowButton::kNone) return;
+  if (row().kind == SpaceOutlineRow::Kind::kToday) {
+    // (the later click of a double click would close the row that moved up under the pointer)
+    if (event.IsMouseEvent() && event.AsMouseEvent()->GetClickCount() > 1) return;
+    if (!list_->hooks().close_row) return;
+    // (a copy: closing the page gives the list other rows)
+    const SpaceOutlineRow copy = row();
+    list_->hooks().close_row.Run(copy);
+    return;
+  }
+  PressPinRowButton(row().tab.get(), event, button_);
 }
 
 void SidebarRowView::SetFolderOpen(bool open) {
@@ -376,10 +412,51 @@ gfx::Size SidebarRowView::CalculatePreferredSize(const views::SizeBounds&) const
   return gfx::Size(0, list_->RowHeight());
 }
 
+// Where "↓ Clear" is on the divider (at its end, where the sidebar's own Today line has it), as it shows.
+gfx::Rect SidebarRowView::ClearRect() const {
+  const int width_of_label = gfx::GetStringWidth(std::u16string(kClearLabel), RowFont(false)) + 2 * kClearPad;
+  const int w = std::min(width_of_label, std::max(0, width() - 2 * kLead));
+  return GetMirroredRect(gfx::Rect(std::max(0, width() - kTail - w), 0, w, height()));
+}
+
+// "↓ Clear" shows while the pointer or the keyboard is on the line and Today has something to clear.
+bool SidebarRowView::ClearShown() const {
+  return row().kind == SpaceOutlineRow::Kind::kDivider && row().today_count > 0 && (hot_ || HasFocus());
+}
+
+// The divider: a thin line the width of the list, in the card's text colour; while "↓ Clear" shows the line stops short of it.
+void SidebarRowView::PaintDivider(gfx::Canvas* canvas) {
+  const ThemeTokens& tokens = list_->tokens();
+  const gfx::Rect local = GetLocalBounds();
+  const bool clear = ClearShown();
+  const gfx::Rect label = ClearRect();
+  const int mid = local.height() / 2;
+  // (in the row's own order: the start is the left in a left-to-right window)
+  const int end = clear ? std::max(kLead, width() - kTail - label.width() - kClearPad) : width() - kLead;
+  canvas->FillRect(GetMirroredRect(gfx::Rect(kLead, mid, std::max(0, end - kLead), 1)), SkColorSetA(tokens.text, tokens.increase_contrast ? 140 : 48));
+  if (!clear) return;
+  canvas->DrawStringRectWithFlags(std::u16string(kClearLabel), RowFont(false), SkColor(tokens.tab_text), label,
+                                  gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  if (HasFocus() && focus_visible_) {
+    cc::PaintFlags ring;
+    ring.setAntiAlias(true);
+    ring.setStyle(cc::PaintFlags::kStroke_Style);
+    ring.setStrokeWidth(2);
+    ring.setColor(SkColor(tokens.accent));
+    gfx::RectF edge(label);
+    edge.Inset(1.f);
+    canvas->DrawRoundRect(edge, kRowRadius, ring);
+  }
+}
+
 void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   const SpaceOutlineRow& data = row();
   const ThemeTokens& tokens = list_->tokens();
   const gfx::Rect local = GetLocalBounds();
+  if (data.kind == SpaceOutlineRow::Kind::kDivider) {
+    PaintDivider(canvas);
+    return;
+  }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   // The page in front, as the sidebar marks it.
@@ -434,15 +511,19 @@ void SidebarRowView::Activate() {
   if (!list_->hooks().activate) return;
   // (a copy: what the owner does may give the list other rows)
   const SpaceOutlineRow copy = row();
+  // The divider's click is Clear: with nothing in Today there is none.
+  if (copy.kind == SpaceOutlineRow::Kind::kDivider && copy.today_count == 0) return;
   list_->hooks().activate.Run(copy);
 }
 
 bool SidebarRowView::OnMousePressed(const ui::MouseEvent& event) {
   press_.reset();
   if (!event.IsOnlyLeftMouseButton()) return false;
+  // The divider is no row to lift: only its "↓ Clear" takes the press.
+  if (row().kind == SpaceOutlineRow::Kind::kDivider) return ClearShown() && ClearRect().Contains(event.location());
   // The press shows at once: the row is painted pressed inside this event; what the click does follows its release.
   pressed_ = true;
-  const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending;
+  const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider;
   if (draggable) press_ = event.location();
   if (list_->hooks().pressed) list_->hooks().pressed.Run(draggable);
   focus_visible_ = false;
@@ -467,6 +548,7 @@ void SidebarRowView::OnMouseReleased(const ui::MouseEvent& event) {
   SchedulePaint();
   if (had_press && list_->hooks().released && list_->hooks().released.Run(this, event)) return;
   if (!event.IsLeftMouseButton() || !HitTestPoint(event.location())) return;
+  if (row().kind == SpaceOutlineRow::Kind::kDivider && !ClearRect().Contains(event.location())) return;
   Activate();
 }
 
@@ -668,7 +750,11 @@ void SidebarRowList::Reflatten() {
   for (size_t at = 0; at < shown_.size(); ++at) shown_at_[shown_[at]] = static_cast<int>(at);
   row_height_ = SidebarRowHeight();
   row_gap_ = SidebarRowGap();
-  geometry_ = UniformRowGeometry(shown_.size(), row_height_, row_gap_);
+  // The divider is not as tall as a row.
+  std::vector<int> heights;
+  heights.reserve(shown_.size());
+  for (const size_t index : shown_) heights.push_back(rows_[index].kind == SpaceOutlineRow::Kind::kDivider ? kDividerHeight : row_height_);
+  geometry_ = BuildRowGeometry(heights, row_gap_);
 }
 
 OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std::set<std::string>& open) {
@@ -738,7 +824,7 @@ bool SidebarRowList::RefreshFacts() {
   bool changed = false;
   for (size_t i = 0; i < rows_.size(); ++i) {
     SpaceOutlineRow& row = rows_[i];
-    if (row.kind != SpaceOutlineRow::Kind::kPin || !RefreshOutlinePin(row)) continue;
+    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday) || !RefreshOutlinePin(row)) continue;
     entries_[i] = EntryOf(row);
     changed = true;
     if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
@@ -896,6 +982,12 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     case SpaceOutlineRow::Kind::kPending:
       name = u"Open imported page: " + row.title;
       break;
+    case SpaceOutlineRow::Kind::kToday:
+      name = u"Open tab: " + row.title;
+      break;
+    case SpaceOutlineRow::Kind::kDivider:
+      name = row.today_count > 0 ? u"Clear Today" : u"Today";
+      break;
   }
   if (node.last_name != name) {
     node.SetName(name);
@@ -917,14 +1009,17 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     node.SetBounds(bounds);
   }
   // A pin's "-" or "x" is a child of its row.
-  const PinRowButton kind = row.kind == SpaceOutlineRow::Kind::kPin && row.tab ? PinRowButtonOf(row.tab.get()) : PinRowButton::kNone;
+  const PinRowButton kind = !row.tab                                   ? PinRowButton::kNone
+                            : row.kind == SpaceOutlineRow::Kind::kPin   ? PinRowButtonOf(row.tab.get())
+                            : row.kind == SpaceOutlineRow::Kind::kToday ? PinRowButton::kRemove
+                                                                        : PinRowButton::kNone;
   if (kind != node.button_kind) {
     if (node.button_node && kind != PinRowButton::kNone) {
       // "-" became "x" (or the other way): the same node, say what it is now (the keyboard may be on it).
       node.button_kind = kind;
       node.button_node->button_kind = kind;
       node.button_node->Announce(kind);
-      const std::u16string button_name(PinRowButtonName(kind));
+      const std::u16string button_name = RowButtonName(row, kind);
       node.button_node->SetName(button_name);
       node.button_node->last_name = button_name;
     } else {
@@ -937,7 +1032,7 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     if (kind != PinRowButton::kNone && !node.button_node) {
       auto button = std::make_unique<SidebarRowAX>(weak_.GetWeakPtr(), keys_[index], /*button=*/true, kind);
       button->SetRole(ax::mojom::Role::kButton);
-      button->SetName(std::u16string(PinRowButtonName(kind)));
+      button->SetName(RowButtonName(row, kind));
       button->SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
       node.button_node = button.get();
       node.AddChildView(std::move(button));
@@ -1040,6 +1135,12 @@ void SidebarRowList::ActivateKey(const std::string& key) {
 void SidebarRowList::PressButtonKey(const std::string& key, PinRowButton announced) {
   const auto found = key_index_.find(key);
   if (found == key_index_.end() || !rows_[found->second].tab || announced == PinRowButton::kNone) return;
+  if (rows_[found->second].kind == SpaceOutlineRow::Kind::kToday) {
+    if (!hooks_.close_row) return;
+    const SpaceOutlineRow copy = rows_[found->second];
+    hooks_.close_row.Run(copy);
+    return;
+  }
   // (assistive technology is no pointer: the press always acts. It is a press of the button it was told of: if the page's has become another, nothing happens, as for a click.)
   const ui::KeyEvent event(ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_NONE);
   PressPinRowButton(rows_[found->second].tab.get(), event, announced);
