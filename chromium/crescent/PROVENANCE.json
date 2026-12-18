@@ -1598,6 +1598,9 @@
     "sidebar_header_smoke.cc": {
       "provenance": "crescent"
     },
+    "sidebar_hover_cards.h": {
+      "provenance": "crescent"
+    },
     "sidebar_keys.h": {
       "provenance": "crescent"
     },

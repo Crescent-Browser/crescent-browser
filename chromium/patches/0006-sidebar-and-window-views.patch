@@ -7068,7 +7068,7 @@ index eb33323a76..3942f536d7 100644
  bool TabDragHandler::IsDraggingGroups() const {
    if (!drag_controller_) {
      return false;
-@@ -764,19 +1021,57 @@ TabDragController* TabDragHandler::GetDragController() {
+@@ -764,19 +1021,64 @@ TabDragController* TabDragHandler::GetDragController() {
  
  void TabDragHandler::OwnDragController(
      std::unique_ptr<TabDragController> controller) {
@@ -7082,6 +7082,7 @@ index eb33323a76..3942f536d7 100644
 +  // either way; a drag that is still here settles it again on its next move.
 +  PinnedTabContainerView::CrescentEndFavoritesDrag();
 +  crescent_drops_by_line_.reset();
++  crescent_hover_hold_.reset();
    return std::move(drag_controller_);
  }
  
@@ -7108,6 +7109,7 @@ index eb33323a76..3942f536d7 100644
 +    PinnedTabContainerView::CrescentEndFavoritesDrag();
 +  }
 +  crescent_drops_by_line_.reset();
++  crescent_hover_hold_.reset();
    drag_controller_.reset();
 +  if (crescent_pin_drag_) {
 +    crescent::FinishPinRowDrag(*std::exchange(crescent_pin_drag_, std::nullopt),
@@ -7117,6 +7119,11 @@ index eb33323a76..3942f536d7 100644
  
  void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
    const auto& drag_data = drag_controller_->GetSessionData();
++  // Crescent: no tab hover card from the first move of the drag to its end: the card that shows is put away, and the next ones are not asked
++  // for (crescent/sidebar_hover_cards.h). The same for Chromium's live drag and the line drag, which both come through here.
++  if (!crescent_hover_hold_ && root_node_->orientation() == TabStripOrientation::kVertical) {
++    crescent_hover_hold_ = crescent::HoldHoverCardsForDrag(this);
++  }
 +  // Crescent: a folder placed before a dragged pin does not follow it
 +  // (crescent/pin_row_drag.h). Once a drag, whatever window it goes to.
 +  // A drag by the line moves no pin until the drop, which places the folders itself (crescent::ApplyTabsDrop).
@@ -7126,7 +7133,7 @@ index eb33323a76..3942f536d7 100644
    if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
        drag_data.group_header_drag_data_.has_value()) {
      tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
-@@ -810,8 +1105,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
+@@ -810,8 +1112,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
      CHECK(tab_strip_view);
      for (views::ScrollView* scroll_view :
           {tab_strip_view->pinned_tabs_scroll_view(),
@@ -7142,15 +7149,16 @@ index eb33323a76..3942f536d7 100644
        scroll_synchronizers_.push_back(
            scroll_view->EnableScrollSynchronization());
      }
-@@ -964,6 +1264,7 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
+@@ -964,6 +1271,8 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
  }
  
  void TabDragHandler::ResetDragState() {
 +  crescent_drops_by_line_.reset();
++  crescent_hover_hold_.reset();
    drag_controller_.reset();
    scroll_synchronizers_.clear();
    detached_drag_range_ = gfx::Range();
-@@ -1040,6 +1341,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1040,6 +1349,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      return false;
    }
  
@@ -7164,7 +7172,7 @@ index eb33323a76..3942f536d7 100644
    if (auto dragged_group = GetDraggingGroupHeaderId()) {
      if (tab_strip_model_->GetFocusedGroup() == dragged_group) {
        return false;
-@@ -1049,6 +1357,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1049,6 +1365,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      tab_strip_model_->MoveSelectedTabsTo(adjusted_target_index,
                                           target_group_id);
    }
@@ -7180,18 +7188,19 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h b/chrome/bro
 index 6d3d6c6ded..3ed0d9e1e2 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
-@@ -9,6 +9,10 @@
+@@ -9,6 +9,11 @@
  #include <set>
  #include <vector>
  
 +#include <string>
 +
 +#include "crescent/pin_row_drag.h"
++#include "crescent/sidebar_hover_cards.h"
 +#include "ui/gfx/geometry/rect.h"
  #include "base/callback_list.h"
  #include "base/functional/callback.h"
  #include "base/memory/raw_ptr.h"
-@@ -34,6 +38,11 @@ class TabStripModel;
+@@ -34,6 +39,11 @@ class TabStripModel;
  class TabLinkDropHandler;
  class TabStripRegionView;
  class ExpandOnHoverLock;
@@ -7203,7 +7212,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
  
  enum class DragPositionHint {
    kBefore,  // The drag is before the drag target.
-@@ -90,6 +99,39 @@ class TabDragHandler : public TabDragContext,
+@@ -90,6 +100,39 @@ class TabDragHandler : public TabDragContext,
    // Returns true if there is an ongoing drag that includes a pinned tab.
    bool IsDraggingPinnedTabs() const;
  
@@ -7243,12 +7252,14 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
    // Returns true if there is an ongoing drag where a group is being moved.
    bool IsDraggingGroups() const;
  
-@@ -211,6 +253,21 @@ class TabDragHandler : public TabDragContext,
+@@ -211,6 +254,23 @@ class TabDragHandler : public TabDragContext,
    void InvalidateContainerLayouts();
  
    const raw_ref<TabStripModel> tab_strip_model_;
 +  // A drag of pinned rows: the folders before them keep their places.
 +  std::optional<crescent::PinRowDrag> crescent_pin_drag_;
++  // Crescent: no tab hover card while the drag goes on (crescent::HoldHoverCardsForDrag), held from the first move of the drag to its end.
++  std::unique_ptr<crescent::HoverCardDragScope> crescent_hover_hold_;
 +  std::optional<bool> crescent_pending_pinned_;
 +  bool crescent_pending_favorite_ = false;
 +  bool crescent_ending_drag_ = false;  // Inside EndDrag's call of the controller.
@@ -8112,13 +8123,14 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui
 index f1cb02ee40..bfa02d1d5f 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,6 +4,17 @@
+@@ -4,6 +4,18 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/shortcut_tooltip.h"
++#include "crescent/sidebar_hover_cards.h"
 +#include "crescent/sidebar_keys.h"
 +#include "crescent/site_preview.h"
 +#include "crescent/split_close.h"
@@ -8130,7 +8142,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  #include <optional>
  #include <string>
  
-@@ -62,6 +73,7 @@
+@@ -62,6 +74,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -8138,7 +8150,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +87,21 @@
+@@ -75,16 +88,21 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -8160,7 +8172,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +161,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +162,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -8174,7 +8186,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +232,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +233,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8184,7 +8196,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +250,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +251,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8194,7 +8206,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +305,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +306,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -8208,7 +8220,7 @@ index f1cb02ee40..bfa02d1d5f 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -358,6 +389,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -358,6 +390,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -8217,7 +8229,7 @@ index f1cb02ee40..bfa02d1d5f 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +430,21 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +431,21 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -8239,7 +8251,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +590,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +591,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -8248,7 +8260,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +625,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +626,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -8263,7 +8275,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +645,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +646,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -8275,7 +8287,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +686,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +687,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -8284,7 +8296,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -696,7 +751,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -696,7 +752,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -8302,32 +8314,45 @@ index f1cb02ee40..bfa02d1d5f 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -715,6 +779,7 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -715,6 +780,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
  }
  
  void TabView::OnMouseMoved(const ui::MouseEvent& event) {
 +  if (IsCrescentFavorite()) crescent::SitePreviewMoved(this, GetTabInterface(), event.IsSynthesized());
++  // Crescent: a real move after a drag lets cards open again (crescent/sidebar_hover_cards.h).
++  crescent::SidebarHoverCards().PointerMoved(event.IsSynthesized());
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -732,6 +797,8 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -732,6 +800,9 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
++  crescent::SidebarHoverCards().PointerMoved(event.IsSynthesized());
    UpdateHoverCard(this, HoverCardUpdateType::kHover);
 +  // Crescent: Arc's hover preview for supported apps among the Favorites.
 +  if (IsCrescentFavorite()) crescent::SitePreviewHover(this, GetTabInterface(), true, event.IsSynthesized());
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +815,7 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +819,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
 +  if (IsCrescentFavorite()) crescent::SitePreviewHover(this, GetTabInterface(), false, event.IsSynthesized());
++  // Crescent: the strip puts a card away only when the pointer leaves the whole strip, but the sidebar is not all tabs: folder rows, folder
++  // pins and titles sit between them. A card still waiting to open, or shown, for this row would open or stay over a row the pointer is
++  // not on, so it goes when the pointer leaves the row. Moving on to the next row shows that row's card at once (the controller's
++  // last-exit buffer), so rows next to each other still slide the card.
++  if (orientation_ == TabStripOrientation::kVertical && collection_node_->GetController()) {
++    if (TabHoverCardController* hover_card = collection_node_->GetController()->GetHoverCardController();
++        hover_card && hover_card->target_tab() == this) {
++      UpdateHoverCard(nullptr, HoverCardUpdateType::kHover);
++    }
++  }
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -859,13 +927,43 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +941,43 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -8372,7 +8397,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1011,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1025,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -8380,7 +8405,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1029,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1043,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -8388,7 +8413,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1038,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1052,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -8400,7 +8425,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1055,12 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1069,12 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -8413,7 +8438,7 @@ index f1cb02ee40..bfa02d1d5f 100644
    }
  }
  
-@@ -963,12 +1074,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1088,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -8428,7 +8453,24 @@ index f1cb02ee40..bfa02d1d5f 100644
    }
  }
  
-@@ -1173,6 +1286,17 @@ void TabView::OnTabStateChanged() {
+@@ -1095,13 +1222,15 @@
+ bool TabView::IsValidHoverCardTarget() const {
+   return collection_node_ && !IsDragging();
+ }
+ 
+ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+     return views::BubbleBorder::Arrow::TOP_LEFT;
+   }
+-  if (pinned_ && !collapsed_) {
++  // Crescent: only a Favorite's tile in the grid is a pinned tab in the top grid, whose card opens below it. Every other pin is a row of the
++  // sidebar, and its card opens to the right of the row, as a Today row's does.
++  if (pinned_ && !collapsed_ && IsCrescentFavorite()) {
+     return views::BubbleBorder::Arrow::TOP_LEFT;
+   }
+   return views::BubbleBorder::Arrow::LEFT_TOP;
+ }
+@@ -1173,6 +1302,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -8446,7 +8488,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1338,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1354,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -8462,7 +8504,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1245,7 +1378,13 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1245,7 +1394,13 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
    UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
@@ -8477,7 +8519,7 @@ index f1cb02ee40..bfa02d1d5f 100644
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1271,7 +1410,14 @@ void TabView::UpdateBorder() {
+@@ -1271,7 +1426,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -8493,7 +8535,7 @@ index f1cb02ee40..bfa02d1d5f 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1441,48 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1457,48 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -8543,7 +8585,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1494,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1510,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -8682,7 +8724,7 @@ index f1cb02ee40..bfa02d1d5f 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1740,49 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1756,49 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -8732,6 +8774,23 @@ index f1cb02ee40..bfa02d1d5f 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
+@@ -1445,9 +1814,16 @@
+ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+                               HoverCardUpdateType hover_card_update_type) {
+   if (!collection_node_ || !collection_node_->GetController()) {
+     return;
+   }
+ 
++  // Crescent: no card is asked for while a drag goes on in the sidebar, nor from a hover until the pointer has moved after it
++  // (crescent/sidebar_hover_cards.h). Putting a card away is never refused.
++  if (target && hover_card_update_type != HoverCardUpdateType::kTabDataChanged &&
++      !crescent::SidebarHoverCards().Allows(hover_card_update_type == HoverCardUpdateType::kHover)) {
++    target = nullptr;
++  }
++
+   if (TabHoverCardController* hover_card_controller =
+           collection_node_->GetController()->GetHoverCardController()) {
+     hover_card_controller->UpdateHoverCard(target, hover_card_update_type);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
 index 32e63b5b49..6fec1e7640 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
