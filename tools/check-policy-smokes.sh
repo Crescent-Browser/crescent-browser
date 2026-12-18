@@ -60,3 +60,5 @@ run_block plan-end-smoke "$crescent/plan_end_smoke.cc" "plan_end_engine.h plan_e
   "chromium/crescent/plan_end_engine.cc native/core/sync/json.cc"
 run_block plan-end-text-smoke "$crescent/plan_end_text_smoke.cc" "plan_end_text.h" \
   "TextPanelCases TextList TextSettingsCases TextConfirm TextCodes TextSidebar TextQaCases TextEverything" ""
+run_block recovery-kit-name-smoke "$crescent/phone_sync_smoke.cc" "recovery_kit_name.h" \
+  "KitDownloadNames" ""

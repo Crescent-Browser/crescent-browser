@@ -939,6 +939,11 @@ void HostedCrescentCloud() {
   CHECK(ComputerSessionAnswer(200, "") == "failed");  // an answer the service cannot give: nobody is sent to pay
   CHECK(ComputerSessionAnswer(409, "reservation_changed") == "failed");
   CHECK(ComputerSessionAnswer(401, "unauthorized") == "failed");
+  // The Hub setup (CloudAccount::OnSetupResponse) reads the same refusal from the body of POST /api/hub-setup: an email sign-in is its own answer, never "can't reach your account".
+  CHECK(ComputerSessionAnswer(403, ErrorCode(R"({"error":"computer_session_required"})")) == "computerSession");
+  CHECK(ComputerSessionAnswer(403, ErrorCode(R"({"error":"installation_required"})")) == "computerSession");
+  CHECK(ComputerSessionAnswer(403, ErrorCode(R"({"error":"forbidden"})")) == "failed");
+  CHECK(ComputerSessionAnswer(409, ErrorCode(R"({"error":"hub_conflict"})")) == "failed");
 
   CHECK(HostedProblemText("subscription_required") == HostedProblemText("ENTITLEMENT_INACTIVE"));
   CHECK(HostedProblemText("computer_session_required").find("Sign out") != std::string_view::npos);

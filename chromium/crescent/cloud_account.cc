@@ -2264,6 +2264,12 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
       std::move(done).Run("releasePending");
       return;
     }
+    // An email-and-password sign-in is not a computer's own session, and only that makes a Hub: the service refuses it 403 (computer_session_required, installation_required). That is
+    // not "can't reach the account" and waiting cannot change it, and it says nothing new about the account, so what the lookup found stays (it may still go on with just this Mac).
+    if (ComputerSessionAnswer(status, ErrorCode(body)) == "computerSession") {
+      std::move(done).Run("computerSession");
+      return;
+    }
     if (status != 0 && status < 500) setup_owner_ = setup_unclaimed_ = setup_local_ = false;
 #if BUILDFLAG(IS_MAC)
     if ((status == 0 || status >= 500) && action == "lookup" && SignedInCount() == 1 &&

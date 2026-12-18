@@ -1410,6 +1410,9 @@
     "recovery_kit_file.h": {
       "provenance": "crescent"
     },
+    "recovery_kit_name.h": {
+      "provenance": "crescent"
+    },
     "replica_slots.h": {
       "provenance": "crescent"
     },

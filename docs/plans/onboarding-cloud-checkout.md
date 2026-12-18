@@ -1,4 +1,4 @@
-# Onboarding: Crescent Cloud choice, checkout and the set-up checklist
+# Onboarding: Crescent Cloud choice, checkout and the Recovery Kit
 
 Status: the page and the native side are built, including hosted sync itself on macOS. The native code has been type-checked against
 the Chromium 160 headers and the browser-free parts are tested (native core, policy smokes, the preview harness, an interop run against the
@@ -7,6 +7,11 @@ been used. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`; the
 `cloud_account.cc` and the hosted replica (`native/core/sync/desktop_replica.cc`, `chromium/crescent/sync_replica_service.cc`).
 
 ## Native now, and what is left
+
+Since 2026-12-18 (third round) Welcome has no set-up checklist for the default browser, notifications and Local Network: the default
+browser is a switch on the Privacy step, notifications are left to Chromium's own ask when a site wants them, and nothing asks for Local
+Network access. The natives for those (`localNetworkStatus`, `openLocalNetworkSettings`, `setNotifications`, the 7-day trial) are still
+built and are described below, but **Welcome sends none of them**; it never sends `{mode: 'trial'}` either.
 
 Built:
 
@@ -24,12 +29,12 @@ Built:
   offers to sign out.
 - The Cloud choice is its own setup state: the Profile pref `crescent.cloud_hosted` holds the account id that chose it, written
   before anything else, so a relaunch or a reopened Welcome goes on with it. `MayImportHere` allows import for that account.
-  `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit` and `saveKit`, and answers `cloudKit`, `cloudReady`,
+  `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit`, `saveKit`, `downloadKit` and `showKit`, and answers `cloudKit`, `cloudReady`,
   `cloudWaiting`, `cloudError`, `cloudMoved`, `connected` or `hubOffline`, with `hosted`, `hostedFounder`, `hostedRequestCode`,
   `hostedProblem` and `personalHub`.
 - The first computer makes the vault and must save its Recovery Kit before sync counts as set up. Another computer of the account
   shows its code and waits for approval in Settings > Account on a computer already syncing.
-- An account with a Personal Hub is not sent to pay: the card says that moving a Hub to Crescent Cloud comes in a later update.
+- An account with a Personal Hub is not sent to pay: the Cloud cards say "To move your Personal Hub here, open Settings › Account on your Hub" and have no button.
 - `localNetworkStatus` probes with Network.framework: it browses for Crescent's own Bonjour service (`_crescent-hub._tcp`, already
   in the app's `NSBonjourServices`) off the main thread. A browser that becomes ready is `allowed`; DNS service error
   `kDNSServiceErr_PolicyDenied` (-65570, also -65555) is `denied`; no answer in 3 seconds, or a failure, is `unknown`. The first
@@ -71,118 +76,163 @@ Not built:
 
 ## What the page does
 
-### Step 9, Where should your Hub live?
+### Step 9, How will you use Crescent?
 
-The two options that run on the person's own Mac carry a Free badge and "Runs on your own Mac · end-to-end encrypted · no
-subscription". Crescent Cloud is a real option with a Paid badge. While `cloudCheckoutAvailable` is false it also carries a
-"Coming soon" tag.
+Page 2 (owner decision, 2026-12-18). It replaces "Where should your Hub live?"; the two ways it offers do not use the word "Hub". An account that already has a
+library never sees it: the lookup answers a client state and the Mac goes on to join (step 11).
 
-The Crescent Cloud card is also the pay button. There is no separate row under the options.
+- **Just this Mac**: "Everything stays on this computer. You can add devices later in Settings." One click continues (the `local` action,
+  then Import: there is no checklist step any more).
+- **On several devices — sync pages and pins**: "Keep your Spaces, pins and Today tabs the same on your Mac, iPhone and other computers." Choosing it opens,
+  under it, a native `<input type="range">` labelled "How many devices? (computers, tablets and phones)" from 2 to 10 (10 reads "10 or more devices"; the value is
+  also the `<output>` text and the range's `aria-valuetext`; the default is 2). Under the slider are the plan cards that fit that
+  number, **one under the other, each the full width of the option**, each with one button that continues at once. Opening the option
+  scrolls it to the top of the page's scroll area (`scrollIntoView({block: 'start'})`, smooth unless the person prefers reduced motion; never
+  past it), so the slider and the cards are in view without scrolling.
 
-- Hovering, focusing or choosing the card (or the Cloud tab of the picture) puts the plans over the cloud picture on the right:
-  a Monthly/Yearly switch and two plan cards. Plan cards are radios (arrow keys, visible focus, one full spoken label each,
-  for example "Crescent Cloud Plus, $48.99 per year, launch offer · 30% off, regular $69.99, 6 devices, 25 GB storage, ...").
-  Choosing a plan card chooses the Cloud option too.
-- Chosen, the card shows the plan live from the right half ("Cloud Plus · $48.99 / year", or "$1.99 / month" for the plain plan)
-  and an inline primary-styled call to action. Before a plan is picked it says "Pick a plan on the right".
-- With a plan picked and checkout available, pressing the card (or Enter anywhere on the step) pays. The card is then the step's
-  only `data-primary`, so Enter cannot start "Use this Mac as my Hub" by mistake.
-- With the gate off the card still shows the chosen plan, and the call to action reads "Coming soon" and does nothing,
-  with "Crescent Cloud comes to Crescent Browser in a later update." under it. The website is not named.
-- Hovering or focusing an own-Mac option shows that option's picture and takes the plans away from it.
-- Crescent Cloud is hidden while this Mac holds an unfinished Hub (resume, starting, start error, back from the Recovery Kit) or
-  shows the old-Hub choice, so a person cannot start paying for a Hub this Mac cannot give up.
-- Choosing Cloud with the keyboard moves focus into the plan radiogroup (`aria-controls`). The tour's tab bar stays clickable
-  while the plans show (another tab takes the plans away); the tab choice is reset when step 9 is shown again.
+| Devices | Cards |
+| --- | --- |
+| 2 | Self-host (free), Cloud, Cloud Plus |
+| 3 to 6 | Self-host (free), Cloud Plus |
+| 7 or more | Self-host (free) only, with the line "Crescent Cloud plans cover up to 6 devices." |
+
+  The page names the choices "Self-host (free)", "Cloud" and "Cloud Plus" (`CHOICE_NAMES`). "Crescent Cloud" and "Crescent Cloud Plus"
+  remain the products' own names: checkout, the accounts site, Settings and the status lines that talk about the service keep them.
+  A plan is shown while the number is no more than its `devices`; the devices, storage, prices and the launch offer all come from
+  `CLOUD_PRICING` (the page's one data object), so a new plan appears by being added there.
+  - **Self-host (free)**: "This Mac keeps your devices in sync. Keep Crescent open on this Mac; your devices sync on the same Wi-Fi or through a
+    personal VPN." Button "Continue free": the `claim` path (Hub start, then the Recovery Kit). Always shown. When an earlier Hub is
+    still on this Mac the card says that continuing reconnects that same Hub to the account (paired phones stay; a saved kit is not
+    asked for again). When this Mac holds the Hub setup already (see below) the card goes back to its Recovery Kit step: no new claim.
+  - **Cloud** and **Cloud Plus**: "Up to 2 devices · 1 GB" and "Up to 6 devices · 25 GB", the monthly price (Cloud Plus
+    shows the regular price struck through and "Launch offer · 30% off"). Button "Continue to payment →" signs in if needed, opens
+    checkout for that plan and goes on by itself (step 15). The same states as before: "<plan> is active on your account" with
+    "Continue with Cloud →" and, for an account that has a Personal Hub, "To move your Personal Hub here, open Settings ›
+    Account on your Hub" with no button. **There is no "Coming soon" anywhere.** While `cloudCheckoutAvailable` is false (the accounts
+    server has no hosted sync) the Cloud cards stay, their button disabled, with the plain note "This accounts server doesn’t offer Crescent
+    Cloud." (the managed-account line says the same thing; the checkout step's note too).
+- The right half is one picture that follows the choice, with no carousel and no tabs: one computer for "Just this Mac"; for several
+  devices that many device icons (at most six drawn, the last a "+") around this Mac, or, while a Cloud card is hovered or
+  focused, around a cloud. Hovering or focusing a choice previews it; reduced motion stops the packets.
+- "Use another Mac as my Hub" is gone, and so is the page for waiting for it (old step 12, "Set up your other Mac"). A Mac whose
+  account later has no Hub (the Hub on the other Mac was undone while this Mac was joining) comes back to this page, which says so.
+- An account that has no Hub yet but whose Mac cannot host one (another account's connection here, or leftover sync data) is answered
+  here too, now that page 1 has no way on without the account: only "Just this Mac", with the reason, Check again (where waiting can
+  change it) and Sign out. "Just this Mac" after such a refusal goes through Import like any other.
+- An email-and-password sign-in cannot make a Hub: only a computer's own session (the Apple, Google or Microsoft device sign-in) can, and the
+  accounts service refuses `POST /api/hub-setup` with 403 `computer_session_required` (or `installation_required`) otherwise.
+  `CloudAccount::OnSetupResponse` answers that as its own setup state, `computerSession` (decided by `ComputerSessionAnswer`, the same
+  function that gates the Cloud checkout), and not as `unavailable`: it changes nothing it learned about the account, so Just this Mac
+  still works, and it is never retried by itself. Continue free (or a lookup) is then answered on this page, in place of the plan cards:
+  "This sign-in can’t set up sync on this Mac yet. Sign out, then sign in with Apple, Google or Microsoft — or choose Just this Mac." with
+  "Just this Mac" and "Sign out of this account", one click each, and no Check again, slider or plan cards. The Cloud checkout (step 15)
+  says the same thing in its own words when it is refused for the same reason.
+- **This Mac holding the Hub reservation** (it was claimed here, or Back came from the Recovery Kit) shows page 2 as usual, with the
+  Self-host card continuing to the Recovery Kit (step 10) without claiming again. "Just this Mac" gives the reservation back first and
+  then goes on as Just this Mac, to Import (the `release` action, then `local`). If the Hub cannot be given back safely (it already
+  runs and is paired), "Just this Mac" is disabled with a note, and only the Self-host card goes on. An earlier Hub on this Mac keeps its
+  notice, "Retire the old Hub and connect" and "Use just this Mac".
+- Page 2 has no Back: a signed-in person has nothing to go back to on the account step.
+
+Import comes right after the sync choice is settled: after "Just this Mac", after the Hub's Recovery Kit, after the Cloud step. A Mac that
+joined an account's existing library is the exception and goes from "Your Hub is here." to Appearance (native refuses importing there,
+`MayImportHere`).
+
+### Step 10, the Recovery Kit
+
+Title "Choose how your other devices sync securely." Only the Personal Hub (Self-host) route has it. It has one button for the file and
+none to copy the kit:
+
+- **Download Recovery Kit** sends `accountSetup('downloadKit')`. Native writes the kit **without a Save panel** into the browser's
+  download folder (`DownloadRecoveryKitFile` in `phone_sync.cc`; the pure name rule is `recovery_kit_name.h`): "Crescent Recovery Kit.txt",
+  or "Crescent Recovery Kit (2).txt", "(3)" ... when a file of that name is there (the name is reserved by creating it exclusively, so
+  two windows never share one), mode 0600, written to a temporary name and renamed (atomic). The reply is the setup state
+  `kitDownloaded` (the Hub setup is still held and the kit still unconfirmed, like `recoveryKit`) with `kitFile` (the name) and
+  `kitFolder` (the folder's own name, never a path); a failure is `kitFileError`. The page then says
+  "Saved to Downloads › Crescent Recovery Kit.txt" (the folder name is native's `kitFolder`; "Downloads" when it sends none) with
+  "Show in Finder" (`accountSetup('showKit')`: native reveals only the file this window wrote, never a path the page names). The
+  download does not confirm anything: whether this Mac may give the Hub back is decided by the confirmation only.
+- **Continue** downloads the kit first if none was written yet, then confirms it (`confirmKit`) and goes on to Import. The kit is
+  never confirmed unless a file was written: a failed download shows the problem, stays on this step and sends no `confirmKit`.
+  A kit that was written but whose confirmation failed stays on this step, and the next Continue only confirms.
+- **I changed my mind — just use this Mac** (`#kit-undo`; also `#hub-undo` on the Hub choices) is one click: it gives the Hub setup back
+  (`release`) and goes on as Just this Mac to Import (`local`). It stays until Continue has confirmed the kit. If the release fails, it says so
+  and keeps the button; a release that is still pending offers "Try again". (It was "Undo Hub setup" and "Retry undo".)
+- **Back** goes to step 9 ("How will you use Crescent?"), never to the page that says "This Mac hosts your Hub".
 
 ### Step 15, Crescent Cloud checkout
 
-One press of the card does all of this: if the person is signed out, go to the account step and come back; read the
-subscription; if there is none, open checkout; wait; when the subscription turns active, go straight on to the checklist, whose
-first Cloud row is "Save your Recovery Kit". There is no "Payment received" page (owner decision, 2026-12-16).
+One press of a Cloud card's button does all of this: if the person is signed out, go to the account step and come back; read the
+subscription; if there is none, open checkout; wait; when the subscription turns active, go straight on to the Cloud step (16), whose
+first row is "Save your Recovery Kit". There is no "Payment received" page (owner decision, 2026-12-16).
 
 | State | Shows | Way out |
 | --- | --- | --- |
 | checking | spinner | none |
 | signIn | "Crescent Cloud needs an account." (only when the page was not started from the card) | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept and checkout opens |
 | ready, gate on | plan summary (only when checkout was opened before and is offered again) | "Continue to payment" |
-| ready, gate off | the same, "Crescent Cloud comes to Crescent Browser in a later update." | the button reads "Coming soon" and is disabled |
+| ready, gate off | the same, with "This accounts server doesn’t offer Crescent Cloud." | the button is disabled |
 | opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
-| active | nothing: the checklist shows at once | none |
+| active | nothing: the Cloud step shows at once | none |
 | error: offline, openFailed | what went wrong | "Try again", "Choose another option" |
 | error: account | "This account needs attention first." (signed in, but `changed`, `conflict` or `rejoinFailed`) | "Try again", "Choose another option" |
 
 Rules that came out of review:
 
-- "I prefer free self-hosting" goes back to step 9 with Crescent Cloud let go and "Use this Mac as my Hub" in focus. A payment that went
-  through all the same is not lost: step 9 reads the subscription again and the Cloud card says "... is active on your account".
+- "I prefer free self-hosting" goes back to step 9 with "On several devices" open and the Self-host card's "Continue free" in focus. A payment that went
+  through all the same is not lost: step 9 reads the subscription again and the Cloud cards say "... is active on your account".
 - "Try again" after an error reads the subscription first and opens checkout again only when there is no payment.
 - Leaving a payment (Escape, Back) is blocked while opening or waiting. "Choose another option" is allowed; when step 9
-  is shown again after a checkout was opened, the page reads the subscription again and, if it is active, the card says so
-  ("... is active on your account", "Continue with Crescent Cloud →").
+  is shown again after a checkout was opened, the page reads the subscription again and, if it is active, the Cloud cards say so
+  ("... is active on your account", "Continue with Cloud →").
 - Polling: one request at a time (a tick is skipped while one is in flight, each read gives up after 10 s), every 3 s for the first
   90 s and every 10 s after, three failures in a row show "You're offline" (and "Try again" reads the subscription before opening
   checkout again).
 - After paying, the right side no longer says "Paid, from ...". The caption is built from `CLOUD_PRICING`, and the summary's
-  features come from `CLOUD_PRICING.features`.
+  features come from `CLOUD_PRICING.features`. The summary names the plan as "Cloud" or "Cloud Plus".
 
-### Step 16, Set up Crescent to work best
+### Step 16, the Cloud step
 
-The checklist is the only place for the default browser, notifications and open at login. They are no longer on the Privacy and Mac
-settings steps (their ids are gone; the QA tools use the checklist's). It is shown on every way on, in this order:
+Step 16 used to be a checklist ("Set up Crescent to work best") for the default browser, notifications, Local Network and open at login on
+every route. It is now **only the Crescent Cloud route's**: "Just this Mac" and the Personal Hub go from their choice straight to Import,
+and a Mac that joins an account's existing library still goes to Appearance. It keeps its title and its footer (Back, Continue; the
+sticky footer keeps "Continue anyway" off the bottom edge at 950 x 560). Its rows, in this order:
 
-| Row | Hub on this Mac | Hub on another Mac | Cloud | Without multi-device sync |
-| --- | --- | --- | --- | --- |
-| Default browser (hero) | optional | optional | optional | optional |
-| Local network access | Needed | Needed | no | no |
-| Save your Recovery Kit (until saved) | no | no | Needed | no |
-| Your Hub in the cloud ("Included") | no | no | once the kit is saved | no |
-| Open at login | Needed | optional | optional | no |
-| Notifications | optional | optional | optional | optional |
+| Row | Shown | Needed |
+| --- | --- | --- |
+| Save your Recovery Kit | while the library is being made or its kit is not saved (and `cloudCheckoutAvailable`) | yes: sync is not set up until it is saved |
+| Your Hub in the cloud ("Included") | once the kit is saved | no |
+| Open at login | always | no |
 
-- Open at login and Notifications are switches (`role="switch"`), on and off. Open at login shows a status and "Open Login Items settings"
-  instead while macOS still has to approve it, and "Not available" where it cannot be offered.
-- The local-network row is hidden while `localNetworkStatusAvailable` is false. The first answer is the person's own press on
-  "Allow access"; nothing is probed on entry or on focus before that. After the first answer the page looks again when the window
-  gets focus back from System Settings.
-- Copy by Hub choice: on the Hub Mac the local-network line says it lets the other devices on this Wi-Fi reach this Mac's Hub;
-  on a joining Mac it lets Crescent find the Hub on the same Wi-Fi. The lede lists the Needed rows that are shown, or says
-  nothing is needed. Continuing with a Needed row off is allowed: the first press shows "Without these, ..." in place of the
-  lede and the button becomes "Continue anyway".
-- The footer is sticky, so the heading stays and "Continue anyway" is never at the bottom edge at 950 x 560.
-- Open at login is not offered on the "without multi-device sync" path (the owner asked for default browser and notifications
-  only there); it stays in Settings.
+- The kit row shows its progress while the vault is made ("Try again" after a failure, with a short reason), then "Save…" (the native Save
+  panel, `saveKit`) and "Copy", then "I've saved it", which sends `confirmHostedKit`. (The Cloud route's kit row was not part of the Hub
+  Recovery Kit step's change to one Download button.) Losing every device without the kit loses the library.
+- Open at login is a switch (`role="switch"`), on and off. It shows a status and "Open Login Items settings" instead while macOS still has to
+  approve it, and "Not available" where it cannot be offered.
+- The lede lists the Needed rows that are shown, or says nothing is needed. Continuing with a Needed row off is allowed: the first press shows
+  "Without these, ..." in place of the lede and the button becomes "Continue anyway".
+- The right half is a showcase that follows the hovered or focused row: the Hub in the cloud that keeps syncing while the Mac is off; why only
+  the person's devices can read the library; the Hub awake and tabs waiting at login. Each is SVG with gentle CSS motion and stands still
+  under `prefers-reduced-motion`.
+- There are no default-browser, notifications or Local Network rows, and no trial. (Their natives still exist; see the top.)
 
-#### The default browser hero row
+#### The default browser, on the Privacy step
 
-A bigger row with the brand accent and a benefit line ("Links from Mail, Slack and Messages open in your Spaces."). Two choices,
-and a status pill: "Default", "Trying · 7 days left" or "Not default".
-
-- "Make Crescent my default browser" sends `setDefaultBrowser` with `{mode: 'always'}`.
-- "Try it for 7 days" sends `setDefaultBrowser` with `{mode: 'trial', days: 7}`.
-
-Native `setDefaultBrowser` takes no argument, meaning "always", or `{mode, days}`. The page sends the arguments, and shows the trial
-button, only when `getState` says `defaultBrowserTrialAvailable: true`; otherwise it sends the plain message and shows one button.
-What native does (built, see "Native now" above):
-
-1. On `trial`, remember the previous default browser and the trial's end date, then make Crescent the default.
-2. `getDefaultBrowser` and `default-browser-changed` report `{state: 'trial', daysLeft}` while it runs.
-3. After 7 days a native top-of-window bar asks "Keep Crescent as your default browser?" with Keep and "Switch back to
-   <previous browser>". That bar is native and is not part of this page.
-
-#### The right half
-
-A showcase replaces the Hub picture on this step. Its default picture is the default browser; it follows the hovered or focused
-row: links from Mail, Slack and Messages landing in a Space as tabs; a pin on the phone appearing on the Mac over Wi-Fi; the Hub
-awake and tabs waiting at login; two quiet notifications; and, for Cloud, the Hub in the cloud that keeps syncing while the Mac
-is off. Each is SVG with gentle CSS motion and stands still under `prefers-reduced-motion`.
+The Privacy step (7) has, **at the top**, the switch "Make Crescent your default browser", **on by default**. Nothing happens when it is
+flipped. **Finish** applies it: when the switch is on and Crescent is not already the default, Finish sends `setDefaultBrowser` once (no
+argument, meaning "always"), before the "all set" overlay; macOS may then show its own confirmation. When the switch is off, or Crescent
+is already the default (the switch is then disabled and says so), or the browser does not offer it (`getDefaultBrowser` answers
+`offer: false`, `waiting`, or an `unknown` state), nothing is sent, and the row is hidden when the page cannot tell. Native
+`setDefaultBrowser` also skips `MakeDefault()` when Crescent is already the default. Notifications are not touched: Chromium's own
+permission ask stays as it is.
 
 ## The gate
 
 Everything that talks to Crescent Cloud is behind `getState`'s `cloudCheckoutAvailable` (default false, also false when the key is
 missing). While it is false the page sends **no** `cloudEntitlement` or `openCloudCheckout`. The native side turns it on only when
-this browser can actually use hosted sync, so nobody is asked to pay for something the app cannot use. The local-network row is
-behind `localNetworkStatusAvailable`, and the trial's arguments behind `defaultBrowserTrialAvailable`, the same way.
+this browser can actually use hosted sync, so nobody is asked to pay for something the app cannot use. While it is false the Cloud cards
+are still drawn, with their button disabled and the note "This accounts server doesn’t offer Crescent Cloud." (no "Coming soon").
+`localNetworkStatusAvailable` and `defaultBrowserTrialAvailable` are still reported, but Welcome no longer reads them.
 
 Why the gates matter, verified in Chromium 160: a `chrome.send` name that the WebUI never registered reaches
 `DUMP_WILL_BE_NOTREACHED` in the browser process (`content/browser/webui/web_ui_impl.cc`, `ProcessWebUIMessage`). In a
@@ -195,21 +245,25 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 
 | Message | Arguments | Reply |
 | --- | --- | --- |
-| `getState` (existing) | none | adds `cloudCheckoutAvailable`, `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable`, all bool |
+| `getState` (existing) | none | adds `cloudCheckoutAvailable` (read by Welcome), `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable` (all bool; the last two are no longer read) |
 | `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
 | `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed' \| 'computerSession'}` |
-| `localNetworkStatus` | none | `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time, which is why the page sends it only from the person's own press. |
-| `openLocalNetworkSettings` | none | nothing; opens System Settings, Privacy & Security, Local Network |
-| `setDefaultBrowser` | none, or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs |
+| `localNetworkStatus` | none | **Not sent by Welcome any more.** `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time. |
+| `openLocalNetworkSettings` | none | **Not sent by Welcome any more.** Nothing; opens System Settings, Privacy & Security, Local Network |
+| `setDefaultBrowser` | none (Welcome's Finish sends this only), or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` (not sent by Welcome any more) | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs. With nothing to change (Crescent is already the default) native does not ask macOS again. |
+| `accountSetup` `downloadKit` | none | `{state: 'kitDownloaded', kitFile, kitFolder}` after the kit was written to the browser's download folder without a panel, or `{state: 'kitFileError'}`; the Hub setup stays held and the kit unconfirmed |
+| `accountSetup` `showKit` | none | `{state: 'kitDownloaded', ...}`; reveals the file this window wrote in Finder, never a path the page names |
 
-The page also reuses `accountSetup` with `lookup` to learn whether the person is signed in, and `setOpenAtLogin`,
-`openLoginSettings`, `setNotifications`, `getDefaultBrowser` and `defaultBrowserReturned` as they are.
+The page also reuses `accountSetup` with `lookup` to learn whether the person is signed in, `release` (the Hub setup given back),
+`local` (Just this Mac), `confirmKit`, and `setOpenAtLogin`, `openLoginSettings`, `getDefaultBrowser` and `defaultBrowserReturned` as
+they are. `setNotifications` is no longer sent. `copyKit` and `saveKit` remain for the Cloud step's kit row; the Hub's Recovery Kit
+step uses `downloadKit` only.
 
 ## After checkout
 
-The page goes straight to the checklist and sends `accountSetup('cloud')`. Its first row, "Save your Recovery Kit", shows the
-progress while the vault is made ("Try again" after a failure, with a short reason), then "Save file" and "Copy", then "I've saved
+The page goes straight to the Cloud step (16) and sends `accountSetup('cloud')`. Its first row, "Save your Recovery Kit", shows the
+progress while the vault is made ("Try again" after a failure, with a short reason), then "Save…" and "Copy", then "I've saved
 it", which sends `confirmHostedKit`. Losing every device without the kit loses the library. When the account turns out to have a
 vault already, this Mac is a second computer and goes to step 11, which shows its code and where to approve it.
 
@@ -226,6 +280,7 @@ the README); until then the object has one place to change.
 ## Previewing without a build
 
 `node tools/onboarding-preview/preview.mjs [output-directory]` opens the real page from disk in Chrome for Testing with the browser
-side stubbed (`tools/onboarding-preview/native-stub.js`), walks every state above, checks what each screen shows and writes
+side stubbed (`tools/onboarding-preview/native-stub.js`), walks every state above (page 2 with the Cloud cards off and on, the vertical cards and the scroll, the Recovery Kit step through Download,
+Show in Finder, Continue, Back and "I changed my mind", the Cloud step, the Privacy default-browser switch), checks what each screen shows and writes
 numbered screenshots in flow order at 950 x 560 CSS pixels, two times density. It deletes the old PNGs in that directory first.
 Chrome for Testing is found through `CRESCENT_PREVIEW_CHROME`, else under `~/.cache/puppeteer/chrome`.
