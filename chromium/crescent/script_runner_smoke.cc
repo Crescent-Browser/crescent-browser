@@ -861,6 +861,37 @@ void TheKillReachesTheRestOfTheGroup() {
 
 // ---- Cancel and Quit ----
 
+// A provider that was told to stop and has ended gives its place back at once: the next query does not wait for the KILL time. Its group is still killed then. A query
+// that was cancelled is not reported as a run.
+void AStoppedProviderGivesItsPlaceBackAtOnce() {
+  World w;
+  if (!w.clean()) return;
+  w.Script("child", "trap '' TERM\necho $$ > '" + w.out("child") + "'\n" + Spin());
+  w.Script("query", "echo $$ > '" + w.out("leader.") + "'$1\nif [ \"$1\" = first ]; then '" + w.Scripts().AppendASCII("child").value() + "' & wait; else exit 0; fi");
+  auto clock = std::make_shared<Clock>();
+  auto signals = std::make_shared<Signals>();
+  w.Start(World::Graced(base::Seconds(5), signals, clock));
+  auto query = [&](const std::string& tag, uint64_t* number) {
+    ScriptRequest request = w.Request(ScriptKind::kProvider, "user.p", "scripts/query", {tag});
+    request.timeout = base::Seconds(10);
+    return w.Run(request, number);
+  };
+  uint64_t first_number = 0;
+  uint64_t second_number = 0;
+  const OutcomePtr first = query("first", &first_number);
+  Check(WaitUntil([&] { return w.Has("leader.first") && Alive(base::FilePath(w.out("child"))); }), "the first query runs, with a child that ignores TERM");
+  ScriptRunner::Get().Cancel(first_number);
+  const OutcomePtr second = query("second", &second_number);
+  Check(WaitUntil([&] { return first->done && first->result.cancelled; }), "the first is cancelled");
+  Check(WaitUntil([&] { return second->done; }), "and the second runs without the clock moving: the place was given back");
+  Check(second->result.ok() && w.Has("leader.second"), "it ran");
+  Check(signals->Kills() == 0 && Alive(base::FilePath(w.out("child"))) && PlacesHeld() == 1, "the first one's group is still kept, and still counted");
+  Check(w.reports.size() == 1, "the cancelled query is not a run; the second is: " + base::NumberToString(w.reports.size()));
+  clock->Advance(base::Seconds(5));
+  Check(WaitUntil([&] { return signals->Kills() == 1 && !Alive(base::FilePath(w.out("child"))); }), "its group is killed at the KILL time");
+  Check(WaitUntil([&] { return PlacesHeld() == 0; }), "and nothing is held");
+}
+
 void CancelEndsARun() {
   World w;
   if (!w.clean()) return;
@@ -1704,6 +1735,7 @@ int main(int argc, char** argv) {
   TheTimeLimit();
   TheKillReachesTheRestOfTheGroup();
   CancelEndsARun();
+  AStoppedProviderGivesItsPlaceBackAtOnce();
   AQuitStopsPrograms();
   AQuitKillsWhatIgnoresTerm();
   AQuitDoesNotLoseAGroupWhoseLeaderEndsAtTerm();

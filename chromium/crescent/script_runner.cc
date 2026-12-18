@@ -227,7 +227,9 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   // Tests only (ScriptRunner::PlacesHeldForTesting).
   void AskPlaces(base::OnceCallback<void(size_t)> answer) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    std::move(answer).Run(queue_.running() + queue_.waiting());
+    // A provider that gave its place back early (Poll) still has a group to be killed, and is counted until that is gone.
+    const size_t released = static_cast<size_t>(std::ranges::count_if(running_, [](const auto& entry) { return entry.second->released; }));
+    std::move(answer).Run(queue_.running() + queue_.waiting() + released);
   }
 
   void Cancel(uint64_t run) {
@@ -261,6 +263,8 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   // What ended a run before its process did, if anything.
   enum class Why { kNone, kTimeout, kOverLimit, kCancelled, kQuit };
   struct Running {
+    ScriptKind kind = ScriptKind::kCommand;
+    bool released = false;  // a provider that was told to stop and has ended: its place in the queue is given back, its group is still kept
     std::unique_ptr<HookProcess> process;
     base::TimeTicks started;
     base::TimeTicks terminated;  // null until TERM was sent
@@ -382,6 +386,7 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
       return;
     }
     auto running = std::make_unique<Running>();
+    running->kind = request.kind;
     running->process = std::move(process);
     running->started = Now();
     running->timeout = timeout;
@@ -425,6 +430,12 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
       if (!running->resulted) {
         if (!running->terminated.is_null() && !running->killed && now - running->terminated >= running->kill_grace) Kill(run, *running, now);
         continue;
+      }
+      // A provider that was told to stop and has ended gives its place back now: the next query of the same provider must not wait for the KILL time. Its group is still
+      // kept and killed at that time.
+      if (running->kind == ScriptKind::kProvider && !running->terminated.is_null() && !running->released) {
+        running->released = true;
+        queue_.Done(run);
       }
       // The first process has ended.
       if (running->process->Forgotten()) {
@@ -710,8 +721,9 @@ void ScriptRunner::Refuse(base::OnceCallback<void(ScriptResult)> done, std::stri
 
 void ScriptRunner::Finished(ScriptReport report, base::OnceCallback<void(ScriptResult)> done, ScriptResult result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // A run that started, or could not be started, is told to the service. One that was refused, replaced or cancelled before it began is not a run.
-  if (result.skipped.empty() && report_) {
+  // A run that started, or could not be started, is told to the service. One that was refused, replaced or cancelled before it began is not a run. A provider's query that
+  // was cancelled because the person typed on is not recorded either: the status would show a failure that is none.
+  if (result.skipped.empty() && !(result.cancelled && report.kind == ScriptKind::kProvider) && report_) {
     report.resolved = result.resolved;
     report.real = result.real;
     report.run = result.run;
