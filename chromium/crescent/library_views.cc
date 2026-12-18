@@ -208,7 +208,8 @@ constexpr gfx::VectorIcon kLibraryIcon(kLibraryReps, 1, "CrescentLibrary");
 // The move cross on a Space card's footer (Arc's drag handle): an arrow up, down, left and right from the centre.
 constexpr gfx::PathElement kMoveCrossPath[] = {
     gfx::CANVAS_DIMENSIONS, 20,
-    gfx::STROKE, 1.5f,
+    // (a stroke as heavy as the "⋯" beside it is dark: thinner, it read as a disabled control on a dark card)
+    gfx::STROKE, 2.2f,
     // The two lines through the centre,
     gfx::MOVE_TO, 10, 3, gfx::LINE_TO, 10, 17,
     gfx::MOVE_TO, 3, 10, gfx::LINE_TO, 17, 10,
@@ -3603,8 +3604,8 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   // window's toolbar colour follows the window's look, not the card's).
   const auto footer_icons=[](views::LabelButton* handle,views::LabelButton* more,const ThemeTokens& tokens) {
    const SkColor ink=SkColor(tokens.text),faint=SkColorSetA(tokens.text,90);
-   handle->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,ink,16));
-   handle->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,faint,16));
+   handle->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,ink,18));
+   handle->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,faint,18));
    more->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(views::kMoreHorizIcon,ink,16));
   };
   footer_icons(handle,more,tokens);
