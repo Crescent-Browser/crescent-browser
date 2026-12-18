@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Tests for program_rules.h. Nothing is started.
+#include <cctype>
 #include <cstdio>
 #include <string>
 
@@ -7,6 +8,7 @@
 #include "native/core/config/program_rules.h"
 
 using crescent::config::DeclaringFileRefusal;
+using crescent::config::OpenedProgramSkipReason;
 using crescent::config::DeclaresPrograms;
 using crescent::config::HookFileFacts;
 using crescent::config::HookFileType;
@@ -170,11 +172,63 @@ void OpenPaths() {
   for (const char* name : {"run.command", "Run.COMMAND", "a.tool", "w.terminal", "setup.pkg", "setup.mpkg", ".command"}) {
     Check(OpensAsProgram(name, false, false), std::string("a file the system runs by its name: ") + name);
   }
-  for (const char* name : {"notes.txt", "command", "a.commands", "tool", "a.app", "a.sh", "a.pkg.txt", ""}) Check(!OpensAsProgram(name, false, false), std::string("a document: ") + name);
+  // Location files point the system at something else, and these scripts are run by an interpreter or a launcher when they are opened.
+  for (const char* name : {"n.webloc", "n.fileloc", "n.inetloc", "a.jar", "a.desktop", "a.py", "a.sh", "a.zsh", "a.bash", "a.pl", "a.rb", "a.applescript", "a.scpt",
+                           "a.workflow", "a.action"}) {
+    Check(OpensAsProgram(name, false, false), std::string("a launcher or a script: ") + name);
+    std::string upper = name;
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    Check(OpensAsProgram(upper, false, false), "whatever the case: " + upper);
+  }
+  for (const char* name : {"Flow.workflow", "Do.Action"}) Check(OpensAsProgram(name, /*folder=*/true, false), std::string("a bundle the system installs or runs: ") + name);
+  for (const char* name : {"notes.py", "scripts.sh", "site.webloc", "a.jar"}) Check(!OpensAsProgram(name, /*folder=*/true, false), std::string("a folder with a script's ending: ") + name);
+  for (const char* name : {"notes.txt", "command", "a.commands", "tool", "a.app", "py", "a.pyc.txt", "a.shx", "a.pkg.txt", ""}) Check(!OpensAsProgram(name, false, false), std::string("a document: ") + name);
+}
+
+// What an `open` path may start, once it counts as a program: a run's ownership rules, without the ones about executing it.
+void Opened() {
+  HookFileFacts facts = Good();
+  facts.mode = 0644;
+  facts.head = "text";
+  CheckEq(OpenedProgramSkipReason(facts, 501), "", "a file you own needs no execute bit and no first bytes");
+  facts.owner = 0;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "", "root may own it");
+  facts.owner = 502;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it is not owned by you", "another user's file");
+  facts.link = true;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it is a link to a file that belongs to another user", "a link to another user's file");
+  facts = Good();
+  facts.mode = 0664;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "the group can write it");
+  facts.mode = 0646;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "anyone can write it");
+  facts = Good();
+  facts.acl_writable = true;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "an access list lets others write to it (ls -le)", "an access list");
+  facts = Good();
+  facts.folders = {{.path = "/shared", .owner = 501, .mode = 0777}};
+  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to the folder /shared (chmod go-w)", "your own file in a folder others can write");
+  facts.folders = {{.path = "/theirs", .owner = 502, .mode = 0755}};
+  CheckEq(OpenedProgramSkipReason(facts, 501), "the folder /theirs belongs to another user", "a folder of another user");
+  facts = Good();
+  facts.readable = false;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it can't be read", "a file that cannot be read");
+  // A bundle is a folder, and nothing opens it to read it.
+  facts.type = HookFileType::kFolder;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "", "an app is a folder");
+  facts.mode = 0775;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "a bundle others can write");
+  facts.type = HookFileType::kOther;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it is not a regular file", "a pipe");
+  facts.type = HookFileType::kBrokenLink;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it is a link to nothing", "a broken link");
+  facts.type = HookFileType::kUnreadable;
+  CheckEq(OpenedProgramSkipReason(facts, 501), "it cannot be looked at", "what cannot be looked at");
 }
 
 int main() {
   Skip();
+  Opened();
   Declaring();
   StartAndLimits();
   OpenPaths();

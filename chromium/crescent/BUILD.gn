@@ -1201,8 +1201,8 @@ source_set("config_service") {
   public_deps = [ ":command_bar_rank", ":config_core", ":menu_bar", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
   deps = [ ":read_regular_file" ]
   if (is_mac) {
-    sources += [ "safe_mode_mac.mm" ]
-    frameworks = [ "AppKit.framework", "CoreFoundation.framework" ]
+    sources += [ "command_path_mac.h", "command_path_mac.mm", "safe_mode_mac.mm" ]
+    frameworks = [ "AppKit.framework", "CoreFoundation.framework", "Foundation.framework", "UniformTypeIdentifiers.framework" ]
   }
 }
 executable("safe_mode_smoke") {
@@ -1224,6 +1224,9 @@ executable("command_actions_smoke") {
   testonly = true
   sources = [ "command_actions_smoke.cc" ]
   deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  if (is_mac) {
+    frameworks = [ "CoreFoundation.framework" ]  # it writes a Finder alias
+  }
 }
 executable("hooks_smoke") {
   testonly = true

@@ -9,7 +9,8 @@
 // An entry is run as a list of steps (a `url`, `open` or `run` entry is a list of one):
 //   * a registry command or an action (split.add_left, welcome.open, guide.open): the host runs it;
 //   * an `open`: a page (the host opens it as `in` and `space` say) or a path (FillOpenPath, then the system opens it; a path that would start a program, LookAtCommandPath,
-//     only while Run my programs is on and in a normal window);
+//     only while Run my programs is on, in a normal window, and when the ownership rules of a program hold for it and for the file that declared it). A chain's paths are
+//     all looked at before its first step: one that would be refused refuses the chain, so nothing of it has run;
 //   * a `run`: ScriptRunner starts the program. The arguments are filled and checked (config::FillRunArguments) when the step runs, against the tab as it is then, and the
 //     time limit is the entry's `timeout` (a run step has the command's own);
 //   * a wait of 50 to 5,000 ms.
@@ -78,10 +79,15 @@ struct CommandOpenRequest {
 struct CommandPathFacts {
   bool exists = false;
   bool folder = false;
-  bool program = false;   // asking the system to open it would start it (config::OpensAsProgram)
+  bool program = false;   // asking the system to open it would start it (config::OpensAsProgram, and on macOS what the system says it is)
   base::FilePath real;    // the path with every link followed: what was looked at, and what is opened
+  // A program only: why it must not be started even with the switch on, in the words a `run` gets (the file that declares the entry, then the owner, who can write to
+  // the file and the folders above it); empty when it may.
+  std::string skipped;
 };
-CommandPathFacts LookAtCommandPath(const base::FilePath& path);
+// `declared_in` is the file that declares the entry (commands.jsonc). Both block.
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in);
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in);
 // Why the system is not asked to open `path` (as the entry resolves it), or empty. `programs_refusal` is config::ProgramStartRefusal as it is now.
 std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal);
 
@@ -106,6 +112,8 @@ class CommandActionsHost {
   // that is on a disk that sleeps), so the answer may come later; a page is opened and answered at once. With `after_command` the host fills the tab the last command made,
   // when there is one and it is still empty, and opens a new tab only when there is not: after split.create the pane that command made is the page's place.
   virtual void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) = 0;
+  // LookAtCommandPaths off this thread, with DeclaredIn(): the facts, in the order of the paths. Asked once, before the first step of a chain that opens paths.
+  virtual void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) = 0;
   // Starts a program and tells how it ended, as ScriptRunner::Run does; returns its number for CancelProgram.
   virtual uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void CancelProgram(uint64_t run) = 0;
@@ -144,7 +152,8 @@ class CommandActions {
   CommandActions& operator=(const CommandActions&) = delete;
 
   // Runs the entry. Returns empty when it was started: `done` (when set) is then run once, after the last step, and it may run before this returns for an entry with nothing
-  // to wait for. Returns the sentence that refused it otherwise; the notice has been shown, `done` is not run.
+  // to wait for. A chain that opens paths is started too: when one of them is refused, that is told by `done` and a notice, and no step runs. Returns the sentence that
+  // refused it otherwise; the notice has been shown, `done` is not run.
   std::string Run(std::shared_ptr<CommandActionsHost> host, CommandRunRequest request, base::OnceCallback<void(CommandRunOutcome)> done = base::OnceCallback<void(CommandRunOutcome)>());
 
   // How many runs have not ended.
@@ -185,6 +194,9 @@ class CommandActions {
 
   static bool ResolveSteps(const config::CommandEntry& entry, const std::vector<config::CommandEntry>& entries, std::vector<Step>* steps, std::string* problem);
   static Step StepOfEntry(const config::CommandEntry& entry);
+  // The paths of a chain have been looked at: the chain is refused, or its first step runs. `numbers` are the steps the paths belong to.
+  void PathsLooked(uint64_t id, std::vector<size_t> numbers, std::vector<base::FilePath> paths, std::vector<CommandPathFacts> facts);
+  void PathsChecked(uint64_t id, std::vector<size_t> numbers, std::vector<base::FilePath> paths, std::vector<CommandPathFacts> facts);
   Job* Find(uint64_t id);
   void Next(uint64_t id);
   void StepDone(uint64_t id, std::string reason);
@@ -194,7 +206,8 @@ class CommandActions {
   void StepEnded(uint64_t id, std::string reason);
   void StepResult(uint64_t id, std::string reason);
   void Deadline(uint64_t id);
-  void Finish(uint64_t id, CommandRunOutcome outcome);
+  // `refused`: nothing of the chain has run. A refusal before anything starts always says why, whatever `notify` says.
+  void Finish(uint64_t id, CommandRunOutcome outcome, bool refused = false);
   std::string DoProgram(Job& job, const Step& step);
   std::string DoOpen(Job& job, const Step& step);
   std::string OpenAndWait(Job& job, const CommandOpenRequest& request);

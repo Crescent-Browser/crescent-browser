@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The steps of commands.jsonc's entries (crescent/command_actions.h), with a fake window and a fake program runner, on mock time. Nothing starts a process or touches the
-// person's folders: the window is a list of what it was asked to do, and a program is a number of seconds and an exit code. Only the test of what an `open` path is writes
-// files, in a temporary folder.
+// The steps of commands.jsonc's entries (crescent/command_actions.h), with a fake window and a fake program runner, on mock time. No program of an entry is started and
+// the person's folders are not touched: the window is a list of what it was asked to do, and a program is a number of seconds and an exit code. Only the tests of what an
+// `open` path is write files, in a temporary folder (and run /bin/chmod to give one an access list).
 //
 //   * the steps run in order, each on a task of its own, and a wait is a wait;
 //   * a step that fails stops the chain and nothing is undone; an optional one does not stop it; the notice names the step and says why;
@@ -12,13 +12,21 @@
 //   * what is refused before anything starts: a private window, a page that is not one of the entry's sites, programs that are off, a place this computer lacks, text that
 //     is missing, a step that is gone;
 //   * a window that has gone or is closing ends its chain with no notice, while a program or a path is waited for;
-//   * an `open` path that would start a program needs Run my programs and a normal window;
+//   * an `open` path that would start a program (by its name, its mode, or on macOS what the system says it is) needs Run my programs, a normal window, and the
+//     ownership rules of a program, for it and for the file that declares it;
+//   * a chain with such a path is refused before its first step;
 //   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
 // Each test ends with the number of checks and failures, as the other smokes do.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+#include "build/build_config.h"
+
+#if BUILDFLAG(IS_MAC)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include <chrono>
 #include <map>
@@ -37,6 +45,8 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/i18n/icu_util.h"
+#include "base/process/launch.h"
+#include "base/process/process.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -53,11 +63,16 @@
 #include <native/core/config/jsonc.h>
 #include <native/core/config/program_rules.h>
 
+#if BUILDFLAG(IS_MAC)
+#include "base/apple/scoped_cftyperef.h"
+#endif
+
 namespace {
 
 using crescent::CommandActions;
 using crescent::CommandActionsHost;
 using crescent::CommandOpenRequest;
+using crescent::CommandPathFacts;
 using crescent::CommandRunOutcome;
 using crescent::CommandRunRequest;
 using crescent::CommandWindowFacts;
@@ -107,6 +122,10 @@ class FakeHost final : public CommandActionsHost {
   bool hold_opens = false;  // an open is answered only when the test answers it, as the real one is while the system opens a path
   std::vector<base::OnceCallback<void(std::string)>> held_opens;
   std::optional<GURL> page_after_split;  // the active tab's address once split.create has made its pane
+  base::FilePath declared_in{"/srv/config/commands.jsonc"};
+  std::vector<std::vector<base::FilePath>> looked;  // what was asked to be looked at before a chain's first step
+  bool hold_looks = false;                          // the look is answered only when the test answers it, as the real one is from another thread
+  std::vector<base::OnceClosure> held_looks;
 
   FakeHost() {
     facts.page = GURL("https://user:pw@example.com/p?q=1#frag");
@@ -124,7 +143,7 @@ class FakeHost final : public CommandActionsHost {
   CommandWindowFacts Facts() const override { return facts; }
   const std::vector<config::CommandEntry>& Entries() const override { return entries; }
   config::CommandContext Places() const override { return places; }
-  base::FilePath DeclaredIn() const override { return base::FilePath("/srv/config/commands.jsonc"); }
+  base::FilePath DeclaredIn() const override { return declared_in; }
   std::string ProgramsRefusal() const override { return programs_refusal; }
 
   std::string RunCommand(const std::string& id) override {
@@ -162,6 +181,16 @@ class FakeHost final : public CommandActionsHost {
       return;
     }
     std::move(done).Run(reason);
+  }
+
+  void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
+    looked.push_back(paths);
+    base::OnceClosure answer = base::BindOnce(std::move(done), crescent::LookAtCommandPaths(paths, declared_in));
+    if (hold_looks) {
+      held_looks.push_back(std::move(answer));
+      return;
+    }
+    std::move(answer).Run();
   }
 
   uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override {
@@ -756,46 +785,237 @@ void APageAStepNeedsAndDoesNotHaveIsSaid(base::test::TaskEnvironment& env) {
 
 // ---- What an `open` path is (real files, in a temporary folder) ----
 
-void AnOpenPathThatWouldStartAProgramNeedsTheSwitch() {
-  base::ScopedTempDir dir;
-  Check(dir.CreateUniqueTempDir(), "a temporary folder");
-  const auto at = [&dir](const char* name) { return dir.GetPath().AppendASCII(name); };
-  const auto file = [&at](const char* name, int mode) {
-    Check(base::WriteFile(at(name), "text\n") && base::SetPosixFilePermissions(at(name), mode), std::string("writing ") + name);
-  };
-  Check(base::CreateDirectory(at("Tool.app")) && base::CreateDirectory(at("plain")), "an app folder and a plain one");
-  file("tool", 0755);
-  file("group-only", 0614);
-  file("run.command", 0644);
-  file("a.terminal", 0644);
-  file("notes.txt", 0644);
-  Check(base::CreateSymbolicLink(at("tool"), at("link.txt")) && base::CreateSymbolicLink(at("notes.txt"), at("doc.command")), "two links");
+#if BUILDFLAG(IS_POSIX)
 
-  const std::string off = config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/false);
-  const std::string on = config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/true);
-  // link.txt is a program because what it leads to is one; doc.command is a document for the same reason.
-  for (const char* name : {"Tool.app", "tool", "group-only", "run.command", "a.terminal", "link.txt"}) {
-    const crescent::CommandPathFacts facts = crescent::LookAtCommandPath(at(name));
-    const std::string shown = at(name).value();
-    Check(facts.exists && facts.program, std::string(name) + " starts a program");
-    Check(crescent::CommandPathRefusal(at(name), facts, /*private_window=*/false, off) == shown + " opens a program: turn on Run my programs", std::string(name) + " does not open while the switch is off");
-    Check(crescent::CommandPathRefusal(at(name), facts, false, on).empty(), std::string(name) + " opens with the switch on");
-    Check(crescent::CommandPathRefusal(at(name), facts, /*private_window=*/true, on) == shown + " opens a program, which a private window does not do", std::string(name) + " does not open in a private window");
+// A temporary folder with a config folder whose commands.jsonc only this user can write.
+struct PathWorld {
+  PathWorld() {
+    Check(dir.CreateUniqueTempDir(), "a temporary folder");
+    Folder("config", 0755);
+    File("config/commands.jsonc", 0644);
   }
-  for (const char* name : {"plain", "notes.txt", "doc.command"}) {
-    const crescent::CommandPathFacts facts = crescent::LookAtCommandPath(at(name));
-    Check(facts.exists && !facts.program, std::string(name) + " starts nothing");
-    for (const bool private_window : {false, true}) {
-      Check(crescent::CommandPathRefusal(at(name), facts, private_window, off).empty() && crescent::CommandPathRefusal(at(name), facts, private_window, on).empty(),
-            std::string(name) + " opens whatever the switch says");
-    }
+  base::FilePath At(const std::string& name) const { return dir.GetPath().AppendASCII(name); }
+  base::FilePath Declared() const { return At("config/commands.jsonc"); }
+  void File(const std::string& name, int mode) const {
+    Check(base::WriteFile(At(name), "text\n") && base::SetPosixFilePermissions(At(name), mode), "writing " + name);
   }
-  const crescent::CommandPathFacts folder = crescent::LookAtCommandPath(at("Tool.app"));
-  const crescent::CommandPathFacts linked = crescent::LookAtCommandPath(at("link.txt"));
-  Check(folder.folder && !linked.folder && linked.real == base::MakeAbsoluteFilePath(at("tool")), "the path that is opened is the one that was looked at, links followed");
-  const crescent::CommandPathFacts missing = crescent::LookAtCommandPath(at("gone"));
-  Check(!missing.exists && crescent::CommandPathRefusal(at("gone"), missing, false, on) == at("gone").value() + " is not there", "a path with nothing there says so");
+  void Folder(const std::string& name, int mode) const {
+    Check(base::CreateDirectory(At(name)) && base::SetPosixFilePermissions(At(name), mode), "making " + name);
+  }
+  CommandPathFacts Look(const std::string& name) const { return crescent::LookAtCommandPath(At(name), Declared()); }
+  base::ScopedTempDir dir;
+};
+
+// Run my programs, off and on, as the runner is told it.
+std::string Off() { return config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/false); }
+std::string On() { return config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/true); }
+
+// `name` starts a program: it needs the switch and a normal window, and with both it opens.
+void CheckProgramPath(const PathWorld& world, const std::string& name) {
+  const CommandPathFacts facts = world.Look(name);
+  const std::string shown = world.At(name).value();
+  Check(facts.exists && facts.program, name + " starts a program");
+  Check(crescent::CommandPathRefusal(world.At(name), facts, /*private_window=*/false, Off()) == shown + " opens a program: turn on Run my programs", name + " does not open while the switch is off");
+  Check(crescent::CommandPathRefusal(world.At(name), facts, false, On()).empty(), name + " opens with the switch on: " + facts.skipped);
+  Check(crescent::CommandPathRefusal(world.At(name), facts, /*private_window=*/true, On()) == shown + " opens a program, which a private window does not do", name + " does not open in a private window");
 }
+
+void CheckDocumentPath(const PathWorld& world, const std::string& name) {
+  const CommandPathFacts facts = world.Look(name);
+  Check(facts.exists && !facts.program, name + " starts nothing");
+  for (const bool private_window : {false, true}) {
+    Check(crescent::CommandPathRefusal(world.At(name), facts, private_window, Off()).empty() && crescent::CommandPathRefusal(world.At(name), facts, private_window, On()).empty(),
+          name + " opens whatever the switch says");
+  }
+}
+
+void AnOpenPathThatWouldStartAProgramNeedsTheSwitch() {
+  PathWorld world;
+  world.Folder("Tool.app", 0755);
+  world.Folder("Flow.workflow", 0755);
+  world.Folder("plain", 0755);
+  world.File("tool", 0755);
+  world.File("group-only", 0614);
+  for (const char* name : {"run.command", "a.terminal", "notes.txt", "n.fileloc", "n.webloc", "n.inetloc", "n.py", "n.jar", "n.desktop", "n.sh"}) world.File(name, 0644);
+  Check(base::CreateSymbolicLink(world.At("tool"), world.At("link.txt")) && base::CreateSymbolicLink(world.At("notes.txt"), world.At("doc.command")), "two links");
+
+  // link.txt is a program because what it leads to is one; doc.command is a document for the same reason.
+  for (const char* name : {"Tool.app", "Flow.workflow", "tool", "group-only", "run.command", "a.terminal", "link.txt", "n.fileloc", "n.webloc", "n.inetloc", "n.py",
+                           "n.jar", "n.desktop", "n.sh"}) {
+    CheckProgramPath(world, name);
+  }
+  for (const char* name : {"plain", "notes.txt", "doc.command"}) CheckDocumentPath(world, name);
+
+  const CommandPathFacts folder = world.Look("Tool.app");
+  const CommandPathFacts linked = world.Look("link.txt");
+  Check(folder.folder && !linked.folder && linked.real == base::MakeAbsoluteFilePath(world.At("tool")), "the path that is opened is the one that was looked at, links followed");
+  const CommandPathFacts missing = world.Look("gone");
+  Check(!missing.exists && crescent::CommandPathRefusal(world.At("gone"), missing, false, On()) == world.At("gone").value() + " is not there", "a path with nothing there says so");
+}
+
+#if BUILDFLAG(IS_MAC)
+// A Finder alias at `alias` that points at `target`, written as the Finder writes one. False when the system would not.
+bool WriteFinderAlias(const base::FilePath& target, const base::FilePath& alias) {
+  const auto url_of = [](const base::FilePath& path) {
+    return base::apple::ScopedCFTypeRef<CFURLRef>(CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, reinterpret_cast<const UInt8*>(path.value().data()), static_cast<CFIndex>(path.value().size()), false));
+  };
+  const auto target_url = url_of(target);
+  const auto alias_url = url_of(alias);
+  if (!target_url || !alias_url) return false;
+  const base::apple::ScopedCFTypeRef<CFDataRef> bookmark(
+      CFURLCreateBookmarkData(kCFAllocatorDefault, target_url.get(), kCFURLBookmarkCreationSuitableForBookmarkFile, nullptr, nullptr, nullptr));
+  return bookmark && CFURLWriteBookmarkDataToFile(bookmark.get(), alias_url.get(), 0, nullptr);
+}
+#endif
+
+// What the system knows of a file that its name and mode do not say.
+void WhatMacOSSaysAFileIsCounts() {
+#if BUILDFLAG(IS_MAC)
+  PathWorld world;
+  for (const char* name : {"notes.txt", "server.ftploc", "tool.php", "tool.exe"}) world.File(name, 0644);
+  CheckProgramPath(world, "server.ftploc");  // com.apple.internet-location
+  CheckProgramPath(world, "tool.php");       // public.script
+  CheckProgramPath(world, "tool.exe");       // public.executable
+  if (!WriteFinderAlias(world.At("notes.txt"), world.At("notes alias"))) {
+    printf("note: skipped the Finder alias: the system would not write one here\n");
+    return;
+  }
+  CheckProgramPath(world, "notes alias");  // whatever it points at
+#endif
+}
+
+void AProgramPathKeepsToTheOwnershipRules() {
+  PathWorld world;
+  // A folder another user can write, as /Users/Shared would be without its sticky bit: whoever can write there can put another file in this one's place.
+  world.Folder("shared", 0777);
+  world.File("shared/x.command", 0755);
+  world.File("shared/notes.txt", 0644);
+  world.File("w.command", 0666);
+  world.File("safe.command", 0755);
+  world.Folder("Open.app", 0777);
+  Check(base::CreateSymbolicLink(world.At("safe.command"), world.At("shared/link.command")), "a link in the shared folder");
+  const auto refusal = [&world](const std::string& name) { return crescent::CommandPathRefusal(world.At(name), world.Look(name), false, On()); };
+  const auto did_not_run = [&world](const std::string& name, const std::string& why) { return world.At(name).value() + " did not run: " + why; };
+
+  Check(refusal("safe.command").empty(), "a program in folders only this user writes opens: " + refusal("safe.command"));
+  const std::string real_shared = base::MakeAbsoluteFilePath(world.At("shared")).value();
+  Check(refusal("shared/x.command") == did_not_run("shared/x.command", "others can write to the folder " + real_shared + " (chmod go-w)"),
+        "your own file in a folder another user can write: " + refusal("shared/x.command"));
+  Check(refusal("shared/link.command") == did_not_run("shared/link.command", "others can write to the folder " + world.At("shared").value() + " (chmod go-w)"),
+        "a link to a safe program from such a folder: " + refusal("shared/link.command"));
+  Check(refusal("w.command") == did_not_run("w.command", "others can write to it (chmod go-w)"), "a file others can write: " + refusal("w.command"));
+  Check(refusal("Open.app").starts_with(world.At("Open.app").value() + " did not run: others can write to "), "a bundle others can write: " + refusal("Open.app"));
+  CheckDocumentPath(world, "shared/notes.txt");
+  // The switch is said first, as for a run.
+  Check(crescent::CommandPathRefusal(world.At("w.command"), world.Look("w.command"), false, Off()) == world.At("w.command").value() + " opens a program: turn on Run my programs",
+        "with the switch off, the switch is what is said");
+
+#if BUILDFLAG(IS_MAC)
+  world.Folder("Listed.app", 0755);
+  int code = -1;
+  const std::vector<std::string> argv = {"/bin/chmod", "+a", "everyone allow add_file,delete_child", world.At("Listed.app").value()};
+  Check(base::LaunchProcess(argv, base::LaunchOptions()).WaitForExit(&code) && code == 0, "an access list is written");
+  Check(refusal("Listed.app") == did_not_run("Listed.app", "an access list lets others write to it (ls -le)"), "an access list on a bundle counts: " + refusal("Listed.app"));
+#endif
+
+  // The file that declares the entry, as for a run: who can change it decides what is opened.
+  const std::string declaring = "commands.jsonc can be changed by other users of this computer, so its programs do not run";
+  Check(base::SetPosixFilePermissions(world.Declared(), 0666), "commands.jsonc others can write");
+  Check(refusal("safe.command") == did_not_run("safe.command", declaring), "…then nothing it declares runs: " + refusal("safe.command"));
+  Check(base::SetPosixFilePermissions(world.Declared(), 0644) && base::SetPosixFilePermissions(world.At("config"), 0777), "a config folder others can write");
+  Check(refusal("safe.command") == did_not_run("safe.command", declaring), "…nor when they can change its folder: " + refusal("safe.command"));
+  world.File("plain.txt", 0644);
+  CheckDocumentPath(world, "plain.txt");
+}
+
+// ---- A chain that opens a path ----
+
+void AChainWithAProgramPathIsRefusedBeforeItsFirstStep(base::test::TaskEnvironment& env) {
+  PathWorld world;
+  world.File("tool", 0755);
+  world.File("notes.txt", 0644);
+  world.Folder("shared", 0777);
+  world.File("shared/x.command", 0755);
+  const std::string tool = world.At("tool").value();
+  CommandActions actions;
+  const std::string entries = R"({"commands": [
+    {"id": "user.tool", "title": "Tool", "open": {"path": "{path:here}/tool"}},
+    {"id": "user.chain", "title": "Chain", "steps": ["split.create", {"open": {"path": "{path:here}/tool"}}]},
+    {"id": "user.quiet", "title": "Quiet", "notify": "never", "steps": ["split.create", {"open": {"path": "{path:here}/tool"}, "optional": true}]},
+    {"id": "user.names", "title": "Names", "steps": ["split.create", "user.tool"]},
+    {"id": "user.shared", "title": "Shared", "steps": ["split.create", {"open": {"path": "{path:here}/notes.txt"}}, {"open": {"path": "{path:here}/shared/x.command"}}]},
+    {"id": "user.docs", "title": "Docs", "steps": ["split.create", {"open": {"path": "{path:here}/notes.txt"}}, {"open": {"path": "{path:here}/gone"}}]}]})";
+  const auto host_for = [&](const std::string& programs, bool private_window) {
+    auto host = HostWith(entries);
+    host->places.paths = {{"here", world.dir.GetPath().value()}};
+    host->declared_in = world.Declared();
+    host->programs_refusal = programs;
+    host->facts.private_window = private_window;
+    return host;
+  };
+  CommandRunOutcome outcome;
+  bool ended = false;
+  const auto run = [&](const std::shared_ptr<FakeHost>& host, const std::string& id) {
+    outcome = CommandRunOutcome();
+    ended = false;
+    Check(Start(actions, host, id, &outcome, &ended).empty(), id + " is taken up");
+    env.FastForwardBy(base::Seconds(1));
+  };
+
+  // The switch off: nothing of the chain happens, and it says why with the step's notice.
+  for (const auto& [id, title] : std::vector<std::pair<std::string, std::string>>{{"user.chain", "Chain"}, {"user.quiet", "Quiet"}, {"user.names", "Names"}}) {
+    auto host = host_for(Off(), false);
+    run(host, id);
+    const std::string said = title + " stopped at step 2: " + tool + " opens a program: turn on Run my programs";
+    Check(ended && !outcome.ok && outcome.step == 2 && host->log.empty(), id + " does not start: " + Joined(host->log));
+    Check(host->notices == std::vector<std::string>{said}, id + " says why: " + Joined(host->notices));
+  }
+  // A private window, and the ownership rules.
+  auto host = host_for(On(), /*private_window=*/true);
+  run(host, "user.chain");
+  Check(host->log.empty() && host->notices == std::vector<std::string>{"Chain stopped at step 2: " + tool + " opens a program, which a private window does not do"},
+        "nor in a private window: " + Joined(host->notices) + " / " + Joined(host->log));
+  host = host_for(On(), false);
+  run(host, "user.shared");
+  Check(host->log.empty() && ended && outcome.step == 3 && host->notices.size() == 1 &&
+            host->notices[0].starts_with("Shared stopped at step 3: " + world.At("shared/x.command").value() + " did not run: others can write to the folder "),
+        "a program another user could swap refuses the chain: " + Joined(host->notices) + " / " + Joined(host->log));
+  Check(host->looked.size() == 1 && host->looked[0].size() == 2, "every path of the chain is looked at, in one look");
+
+  // What may open does: with the switch on a program, and whatever the switch says a document. A path that is not there is left to its step.
+  host = host_for(On(), false);
+  run(host, "user.chain");
+  Check(ended && outcome.ok && Joined(host->log) == "command split.create | open " + tool + " in=tab after_command", "with the switch on the chain runs: " + Joined(host->log));
+  host = host_for(Off(), false);
+  run(host, "user.docs");
+  Check(ended && outcome.ok && Joined(host->log).find("notes.txt") != std::string::npos && Joined(host->log).find("gone") != std::string::npos,
+        "documents do not need the switch, and a path that is not there is left to its step: " + Joined(host->log));
+
+  // While the look is out, the chain is running; a window that closes then, or a look that never answers, starts nothing.
+  host = host_for(On(), false);
+  host->hold_looks = true;
+  ended = false;
+  Check(Start(actions, host, "user.chain", &outcome, &ended).empty(), "a chain whose look takes a while");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->log.empty() && !ended && Start(actions, host, "user.docs") == "Chain is still running", "…has not begun, and counts as running: " + Joined(host->log));
+  host->notices.clear();
+  host->facts.alive = false;
+  std::move(host->held_looks.front()).Run();
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && !outcome.ok && host->log.empty() && host->notices.empty(), "a window closed meanwhile is told nothing: " + Joined(host->notices));
+  host = host_for(On(), false);
+  host->hold_looks = true;
+  ended = false;
+  Check(Start(actions, host, "user.chain", &outcome, &ended).empty(), "a chain whose look does not answer");
+  env.FastForwardBy(base::Seconds(121));
+  Check(ended && !outcome.ok && host->notices == std::vector<std::string>{"Chain stopped at step 1: it ran past 120 seconds"}, "…ends at the time limit: " + Joined(host->notices));
+  std::move(host->held_looks.front()).Run();
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->log.empty() && actions.running_for_testing() == 0, "…and a late answer starts nothing");
+}
+
+#endif  // BUILDFLAG(IS_POSIX)
 
 // ---- An open follows a command ----
 
@@ -922,7 +1142,12 @@ int main(int argc, char** argv) {
   SitesHoldForAProgramAndAChain(env);
   AChainStepWithNoTextDoesNotStartTheProgram(env);
   APageAStepNeedsAndDoesNotHaveIsSaid(env);
+#if BUILDFLAG(IS_POSIX)
   AnOpenPathThatWouldStartAProgramNeedsTheSwitch();
+  WhatMacOSSaysAFileIsCounts();
+  AProgramPathKeepsToTheOwnershipRules();
+  AChainWithAProgramPathIsRefusedBeforeItsFirstStep(env);
+#endif
   CancelAllEndsEverything(env);
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

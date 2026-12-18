@@ -288,6 +288,12 @@
     "command_file_entries.h": {
       "provenance": "crescent"
     },
+    "command_path_mac.h": {
+      "provenance": "crescent"
+    },
+    "command_path_mac.mm": {
+      "provenance": "crescent"
+    },
     "command_registry.h": {
       "provenance": "crescent"
     },

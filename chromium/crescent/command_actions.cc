@@ -15,8 +15,17 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/program_files.h"
 #include <native/core/config/command_registry.h>
 #include <native/core/config/program_rules.h>
+
+#if BUILDFLAG(IS_MAC)
+#include "crescent/command_path_mac.h"
+#endif
+
+#if BUILDFLAG(IS_POSIX)
+#include <unistd.h>
+#endif
 
 namespace crescent {
 
@@ -57,6 +66,26 @@ config::CommandNotify NotifyOf(const config::CommandEntry& entry) {
   return has_notify ? entry.notify : config::CommandNotify::kFailure;
 }
 
+// Why a path that would start a program must not, whatever the switch says: what CheckProgram holds a `run` to (crescent/script_runner.cc), without the rules about
+// executing a file. `real` is `path` with every link followed, the file that is opened.
+std::string OpenedProgramRefusal(const base::FilePath& path, const base::FilePath& real, const base::FilePath& declared_in) {
+#if BUILDFLAG(IS_POSIX)
+  const uint32_t user = geteuid();
+  if (declared_in.empty()) return "the file that declares this program is not known";
+  const std::string declaring = DeclaringFileName(declared_in.DirName(), declared_in);
+  if (std::string refusal = config::DeclaringFileRefusal(declaring, GatherFileFactsWithFolders(declared_in), user); !refusal.empty()) return refusal;
+  config::HookFileFacts facts = GatherFileFactsWithFolders(real);
+  // Whoever can write a folder on the written way can point it at another of the person's files.
+  if (path != real) {
+    AddFolderChain(path.DirName(), &facts.folders);
+    facts.link = base::IsLink(path);
+  }
+  return config::OpenedProgramSkipReason(facts, user);
+#else
+  return config::kProgramsPlatformMessage;
+#endif
+}
+
 // The end of a program a chain did not wait for.
 void DetachedDone(std::shared_ptr<CommandActionsHost> host, std::string title, config::CommandNotify notify, std::string label, ScriptResult result) {
   if (result.ok()) return;
@@ -79,7 +108,7 @@ std::string CommandNotOfferedText(const std::string& title) {
   return base::StrCat({title, " is not offered in a private window"});
 }
 
-CommandPathFacts LookAtCommandPath(const base::FilePath& path) {
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {
   CommandPathFacts facts;
   facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there
   base::File::Info info;
@@ -94,6 +123,17 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path) {
   }
 #endif
   facts.program = config::OpensAsProgram(facts.real.BaseName().AsUTF8Unsafe(), facts.folder, executable);
+#if BUILDFLAG(IS_MAC)
+  facts.program = facts.program || MacOpenStartsAProgram(facts.real);
+#endif
+  if (facts.program) facts.skipped = OpenedProgramRefusal(path, facts.real, declared_in);
+  return facts;
+}
+
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in) {
+  std::vector<CommandPathFacts> facts;
+  facts.reserve(paths.size());
+  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in));
   return facts;
 }
 
@@ -102,7 +142,7 @@ std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFact
   if (!facts.exists) return shown + " is not there";
   if (!facts.program) return std::string();
   if (private_window) return shown + " opens a program, which a private window does not do";
-  if (programs_refusal.empty()) return std::string();
+  if (programs_refusal.empty()) return facts.skipped.empty() ? std::string() : base::StrCat({shown, " did not run: ", facts.skipped});
   const std::string_view why = programs_refusal == config::kProgramsSwitchMessage ? std::string_view("turn on Run my programs") : std::string_view(programs_refusal);
   return base::StrCat({shown, " opens a program: ", why});
 }
@@ -247,12 +287,55 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   job.done = std::move(done);
   const uint64_t id = job.id;
   const bool chain = job.chain;
+  // A chain's `open` paths, each with its step's number: all are looked at before the first step, so a chain that would be refused at one does nothing at all.
+  std::vector<size_t> numbers;
+  std::vector<base::FilePath> paths;
+  if (chain) {
+    for (size_t i = 0; i < job.steps.size(); ++i) {
+      const Step& step = job.steps[i];
+      if (step.kind != Step::Kind::kOpen || step.open.path.empty()) continue;
+      const config::FilledPath path = config::FillOpenPath(step.open.path, job.host->Places());
+      if (!path.ok) continue;  // the step says why
+      numbers.push_back(i + 1);
+      paths.push_back(base::FilePath::FromUTF8Unsafe(path.path));
+    }
+  }
+  const std::shared_ptr<CommandActionsHost> window = job.host;
   jobs_.emplace(id, std::move(job));
   if (chain) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CommandActions::Deadline, weak_.GetWeakPtr(), id), kCommandChainLimit);
   }
-  Next(id);
+  if (paths.empty()) {
+    Next(id);
+  } else {
+    std::vector<base::FilePath> asked = paths;
+    window->LookAtPaths(std::move(asked), base::BindOnce(&CommandActions::PathsLooked, weak_.GetWeakPtr(), id, std::move(numbers), std::move(paths)));
+  }
   return std::string();
+}
+
+void CommandActions::PathsLooked(uint64_t id, std::vector<size_t> numbers, std::vector<base::FilePath> paths, std::vector<CommandPathFacts> facts) {
+  // On a task of its own, as every answer a chain waits for is.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&CommandActions::PathsChecked, weak_.GetWeakPtr(), id, std::move(numbers), std::move(paths), std::move(facts)));
+}
+
+void CommandActions::PathsChecked(uint64_t id, std::vector<size_t> numbers, std::vector<base::FilePath> paths, std::vector<CommandPathFacts> facts) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Job* job = Find(id);
+  if (!job) return;
+  const CommandWindowFacts window = job->host->Facts();
+  if (window.alive) {
+    const std::string programs = job->host->ProgramsRefusal();
+    for (size_t i = 0; i < facts.size() && i < paths.size() && i < numbers.size(); ++i) {
+      if (!facts[i].exists) continue;  // not a program yet; an earlier step's program may make it, and its own step looks again
+      std::string why = CommandPathRefusal(paths[i], facts[i], window.private_window, programs);
+      if (why.empty()) continue;
+      Finish(id, {false, numbers[i], std::move(why)}, /*refused=*/true);
+      return;
+    }
+  }
+  Next(id);
 }
 
 CommandActions::Job* CommandActions::Find(uint64_t id) {
@@ -401,7 +484,7 @@ void CommandActions::Deadline(uint64_t id) {
   if (program) host->CancelProgram(program);
 }
 
-void CommandActions::Finish(uint64_t id, CommandRunOutcome outcome) {
+void CommandActions::Finish(uint64_t id, CommandRunOutcome outcome, bool refused) {
   const auto found = jobs_.find(id);
   if (found == jobs_.end()) return;
   Job job = std::move(found->second);
@@ -412,7 +495,7 @@ void CommandActions::Finish(uint64_t id, CommandRunOutcome outcome) {
   if (!outcome.ok) {
     const std::string text = job.chain ? CommandStoppedText(job.entry.title, outcome.step, outcome.reason) : CommandFailedText(job.entry.title, outcome.reason);
     LOG(WARNING) << "Crescent commands: " << text;
-    if (tell && notify != config::CommandNotify::kNever) job.host->ShowNotice(ToUtf16(text));
+    if (tell && (refused || notify != config::CommandNotify::kNever)) job.host->ShowNotice(ToUtf16(text));
   } else if (tell && notify == config::CommandNotify::kAlways) {
     job.host->ShowNotice(ToUtf16(CommandFailedText(job.entry.title, "done")));
   }

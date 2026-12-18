@@ -11,6 +11,13 @@ std::string_view BaseName(std::string_view name) {
   return name.starts_with(kPrefix) ? name.substr(kPrefix.size()) : name;
 }
 
+// Who besides its owner can change the file, in the words every refusal of it uses. Empty when nobody can.
+std::string OthersWriteReason(const HookFileFacts& facts) {
+  if ((facts.mode & 0022) != 0) return "others can write to it (chmod go-w)";
+  if (facts.acl_writable) return "an access list lets others write to it (ls -le)";
+  return std::string();
+}
+
 bool OwnershipFails(const HookFileFacts& facts, uint32_t user) {
   if (facts.type != HookFileType::kRegular) return true;
   if (facts.owner != user && facts.owner != 0) return true;
@@ -101,12 +108,29 @@ std::string ProgramSkipReason(const ProgramFacts& facts, uint32_t user) {
     return file.link ? "it is a link to a file that belongs to another user" : "it is not owned by you";
   }
   if ((file.mode & (file.owner == user ? 0100 : 0001)) == 0) return "it is not executable (chmod +x)";
-  if ((file.mode & 0022) != 0) return "others can write to it (chmod go-w)";
-  if (file.acl_writable) return "an access list lets others write to it (ls -le)";
+  if (std::string by_others = OthersWriteReason(file); !by_others.empty()) return by_others;
   const std::string by_folder = HookFolderSkipReason(file.folders, user);
   if (!by_folder.empty()) return by_folder;
   if (!file.readable) return "it can't be read";
   if (!LooksLikeProgram(file.head)) return "it does not start with #! and is not a program";
+  return std::string();
+}
+
+std::string OpenedProgramSkipReason(const HookFileFacts& facts, uint32_t user) {
+  switch (facts.type) {
+    case HookFileType::kRegular: break;
+    case HookFileType::kFolder: break;  // an app or an installer is a folder
+    case HookFileType::kOther: return "it is not a regular file";
+    case HookFileType::kBrokenLink: return "it is a link to nothing";
+    case HookFileType::kUnreadable: return "it cannot be looked at";
+  }
+  if (facts.owner != user && facts.owner != 0) {
+    return facts.link ? "it is a link to a file that belongs to another user" : "it is not owned by you";
+  }
+  if (std::string by_others = OthersWriteReason(facts); !by_others.empty()) return by_others;
+  const std::string by_folder = HookFolderSkipReason(facts.folders, user);
+  if (!by_folder.empty()) return by_folder;
+  if (facts.type == HookFileType::kRegular && !facts.readable) return "it can't be read";
   return std::string();
 }
 
@@ -128,8 +152,19 @@ bool OpensAsProgram(std::string_view name, bool folder, bool executable) {
     }
     return true;
   };
-  if (folder) return ends(".app") || ends(".pkg") || ends(".mpkg");
-  return executable || ends(".command") || ends(".tool") || ends(".terminal") || ends(".pkg") || ends(".mpkg");
+  // Bundles the system runs or installs are folders on macOS.
+  for (std::string_view suffix : {".app", ".pkg", ".mpkg", ".workflow", ".action"}) {
+    if (folder && ends(suffix)) return true;
+  }
+  if (folder) return false;
+  if (executable) return true;
+  // Files that run, or that send the system to something that runs, whatever their mode: Terminal's and the installer's own, location files, and scripts that an
+  // interpreter or a launcher takes on open.
+  for (std::string_view suffix : {".command", ".tool", ".terminal", ".pkg", ".mpkg", ".webloc", ".fileloc", ".inetloc", ".jar", ".desktop", ".py", ".sh", ".zsh",
+                                  ".bash", ".pl", ".rb", ".applescript", ".scpt", ".workflow", ".action"}) {
+    if (ends(suffix)) return true;
+  }
+  return false;
 }
 
 bool DeclaresPrograms(std::string_view file_name) {

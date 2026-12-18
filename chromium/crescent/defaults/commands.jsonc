@@ -67,8 +67,8 @@
 // words "turn on Run my programs". {query}, {url}, {host} and {title} are text you do not control: quote them in a script, and never pass them to a shell.
 //
 // "sites" holds for every kind, and is checked again when the entry runs, whether a row, a key or a step asked. An "open" path that would start a program (an app or an
-// installer, a file with an execute bit, a .command, .tool, .terminal, .pkg or .mpkg file) opens only while Run my programs is on, in a normal window. A "run" argument
-// that starts with ~/ is given to the program as the full path.
+// installer, a file with an execute bit, a script, a location file such as .webloc, on macOS also a Finder alias) opens only while Run my programs is on, in a normal
+// window, and only when nobody else could have changed it or this file. A "run" argument that starts with ~/ is given to the program as the full path.
 //
 // A private or guest window does not offer a "run" entry that uses {url}, {host} or {title}, or a chain with such a "run" step or a step that names such an entry. "url"
 // and "open" entries and "open" steps work there as in a normal window.

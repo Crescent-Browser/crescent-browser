@@ -144,8 +144,9 @@ config::HookFileFacts GatherFileFacts(const base::FilePath& path, const std::vec
   facts.type = S_ISREG(info.st_mode) ? config::HookFileType::kRegular : S_ISDIR(info.st_mode) ? config::HookFileType::kFolder : config::HookFileType::kOther;
   facts.owner = info.st_uid;
   facts.mode = static_cast<uint32_t>(info.st_mode & 07777);
-  if (facts.type != config::HookFileType::kRegular) return facts;  // a pipe is never opened: it could wait for ever
+  if (facts.type == config::HookFileType::kOther) return facts;  // a pipe is never opened: it could wait for ever
   facts.acl_writable = facts.acl_writable || AclLetsOthersWrite(path, facts.owner, /*link=*/false);
+  if (facts.type != config::HookFileType::kRegular) return facts;  // a folder has no first bytes; its access list counts (a bundle an `open` path starts)
   base::ScopedFD fd(HANDLE_EINTR(open(path.value().c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)));
   facts.readable = fd.is_valid();
   char head[4];

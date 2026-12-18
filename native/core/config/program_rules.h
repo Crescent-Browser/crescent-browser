@@ -64,10 +64,17 @@ bool DeclaresPrograms(std::string_view file_name);
 // Windows refuses even when the switch is on. Elsewhere the switch refuses while it is off. Empty when a program may start.
 std::string ProgramStartRefusal(Os os, bool allowed);
 
-// Whether asking the system to open this path (`open.path`) would start a program: a folder named `.app`, `.pkg` or `.mpkg` (an app and an installer are folders on
-// macOS), or a file with any execute bit set or named `.command`, `.tool`, `.terminal`, `.pkg` or `.mpkg`. `name` is the file's own name with every link followed;
-// its letters are compared without case. Such a path opens only while Run my programs is on, in a normal window.
+// Whether asking the system to open this path (`open.path`) would start a program, as far as its name and mode say: a folder named `.app`, `.pkg`, `.mpkg`,
+// `.workflow` or `.action` (bundles are folders on macOS), or a file with any execute bit set or named `.command`, `.tool`, `.terminal`, `.pkg`, `.mpkg`, `.webloc`,
+// `.fileloc`, `.inetloc`, `.jar`, `.desktop`, `.py`, `.sh`, `.zsh`, `.bash`, `.pl`, `.rb`, `.applescript`, `.scpt`, `.workflow` or `.action`. `name` is the file's own
+// name with every link followed; its letters are compared without case. On macOS the browser also asks the system what the file is (crescent/command_path_mac.h).
+// Such a path opens only while Run my programs is on, in a normal window, and only when OpenedProgramSkipReason allows it.
 bool OpensAsProgram(std::string_view name, bool folder, bool executable);
+
+// Why a file or folder that an `open` path would start must not be started, or empty when it may: ProgramSkipReason's ownership rules and words (the owner, who can
+// write to it, every folder above it), without the ones about what a `run` executes (no execute bit, no first bytes, and a folder is allowed). The file that declares
+// the entry is held to DeclaringFileRefusal, as for a `run`.
+std::string OpenedProgramSkipReason(const HookFileFacts& facts, uint32_t user);
 
 // What a program is given (0.5, "The start"): HookEnvironment's list, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT. A name the browser does not have is
 // not made up. `id` ends at its first NUL.

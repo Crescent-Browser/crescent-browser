@@ -54,13 +54,22 @@ A `{path:name}` that `local/paths.toml` does not have is kept. The entry waits, 
 
 ### A path that starts a program
 
-Asking the system to open some files starts them. Such a path opens only while **Run my programs** is on (Settings > Advanced), and only in a normal window:
+Asking the system to open some files starts them, or sends the system on to something that starts. Such a path opens only while **Run my programs** is on (Settings > Advanced), and only in a normal window:
 
-* a folder whose name ends in `.app`, `.pkg` or `.mpkg`;
+* a folder whose name ends in `.app`, `.pkg`, `.mpkg`, `.workflow` or `.action`;
 * a file with any execute bit set (some network and USB disks set it on every file);
-* a file whose name ends in `.command`, `.tool`, `.terminal`, `.pkg` or `.mpkg`.
+* a file whose name ends in `.command`, `.tool`, `.terminal`, `.pkg` or `.mpkg`;
+* a location file (`.webloc`, `.fileloc`, `.inetloc`), which points at something else to open;
+* a script or a launcher file: `.jar`, `.desktop`, `.py`, `.sh`, `.zsh`, `.bash`, `.pl`, `.rb`, `.applescript`, `.scpt`, `.workflow`, `.action`;
+* on macOS, also whatever the system itself calls a Finder alias (whatever it points at), a program, an app, a script or a location file. This takes in files such as `.js` and `.php`.
 
-Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "<path> opens a program: turn on Run my programs". Other folders and documents open as usual. The check knows these names and the execute bit only. A file of another kind that tells the system to start something, such as a Finder alias to an app, is opened as a document.
+Names are compared without case. Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "<path> opens a program: turn on Run my programs". Other folders and documents open as usual.
+
+With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "<path> did not run: it is not owned by you". On a Mac the group of administrators can write `/Applications`, so an app there does not open from an entry. Safari does not either, because of the system folder it really lives in. The apps in `/System/Applications` do.
+
+A `steps` entry that opens paths has all of them looked at before its first step. If one would be refused, none of the steps runs, and the notice names that step.
+
+The check goes by the name, the execute bit and, on macOS, what the system says the file is. It does not read what is inside a document, and it does not look at which app you have chosen to open one file with.
 
 ## steps
 

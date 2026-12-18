@@ -352,6 +352,10 @@ class RecordingWindow final : public crescent::CommandActionsHost {
     log.push_back("open " + (request.path.empty() ? request.url.spec() : request.path));
     std::move(done).Run(std::string());
   }
+  // No path of these entries is there.
+  void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<crescent::CommandPathFacts>)> done) override {
+    std::move(done).Run(std::vector<crescent::CommandPathFacts>(paths.size()));
+  }
   uint64_t RunProgram(crescent::ScriptRequest request, base::OnceCallback<void(crescent::ScriptResult)> done) override {
     std::string line = "run";
     for (const std::string& argument : request.argv) line += " " + argument;

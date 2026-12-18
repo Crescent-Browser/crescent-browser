@@ -21,6 +21,8 @@ A program starts only if all of these hold:
 
 Crescent looks again just before each start, so a file you fix or break takes effect the next time the program is asked to run.
 
+An `open` path of `commands.jsonc` that would start a program is held to the switch and to the rules above about who can change the file that names it, the file itself and the folders above it ([which paths](commands.md#a-path-that-starts-a-program)).
+
 ## How a program runs
 
 * Directly, with no shell. Each argument is its own text, byte for byte. Never paste an argument into `sh -c`.
