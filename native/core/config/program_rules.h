@@ -108,6 +108,8 @@ std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user);
 // A location file is checked as a file, but the system opens what it names. A .fileloc names a file or folder, so it is never opened: kFileLocationRefusal says why.
 // Every other location file (.webloc, .inetloc and the rest of what macOS calls one) may name a web page or a mail address, and nothing else.
 inline constexpr char kFileLocationRefusal[] = "it points at another file; name that file in the entry";
+// An alias is followed one step: the program it names must be the program itself or a link to it, never another alias, whose folders could be anyone's.
+inline constexpr char kAliasOfAliasRefusal[] = "it is an alias to another alias; name the file it ends at in the entry";
 bool IsFileLocation(std::string_view name);      // .fileloc, in any case
 bool IsAddressLocation(std::string_view name);   // .webloc or .inetloc, in any case
 // Why a location file that holds `address` (its URL key; none when it cannot be read) is not opened, or empty when it may: an http, https or mailto address.

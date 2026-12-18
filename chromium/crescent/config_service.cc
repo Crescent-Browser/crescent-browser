@@ -851,6 +851,8 @@ class ConfigService::Worker {
     for (config::ProgramEntry& program : programs) {
       if (program.kind == kind) next.push_back(std::move(program));
     }
+    // Always in the order of their kinds, so that telling one kind again changes nothing.
+    std::ranges::stable_sort(next, {}, &config::ProgramEntry::kind);
     if (next == declared_programs_) return;
     declared_programs_ = std::move(next);
     if (status_written_) WriteStatusFile();

@@ -13,7 +13,6 @@ namespace crescent {
 namespace {
 
 // An alias that leads to an alias that leads to an alias: past this many it is taken to lead nowhere.
-constexpr int kAliasHops = 8;
 // A location file is a few hundred bytes.
 constexpr size_t kLocationFileBytes = 64 * 1024;
 
@@ -46,19 +45,13 @@ bool MacIsAliasFile(const base::FilePath& path) {
   }
 }
 
-base::FilePath MacAliasTarget(const base::FilePath& alias) {
-  base::FilePath at = alias;
-  for (int hop = 0; hop < kAliasHops; ++hop) {
-    @autoreleasepool {
-      NSURL* target = [NSURL URLByResolvingAliasFileAtURL:base::apple::FilePathToNSURL(at)
-                                                  options:NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting
-                                                    error:nil];
-      if (!target) return base::FilePath();
-      at = base::MakeAbsoluteFilePath(base::apple::NSURLToFilePath(target));
-    }
-    if (at.empty() || !MacIsAliasFile(at)) return at;
+base::FilePath MacAliasHop(const base::FilePath& alias) {
+  @autoreleasepool {
+    NSURL* target = [NSURL URLByResolvingAliasFileAtURL:base::apple::FilePathToNSURL(alias)
+                                                options:NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting
+                                                  error:nil];
+    return target ? base::apple::NSURLToFilePath(target) : base::FilePath();
   }
-  return base::FilePath();
 }
 
 bool MacIsLocationFile(const base::FilePath& path) {

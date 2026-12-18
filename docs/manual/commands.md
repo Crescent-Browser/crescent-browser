@@ -85,7 +85,7 @@ A difference in capital letters, or a `.` in the path, changes nothing: `/applic
 
 Some files only point at something else. What they point at is what has to pass.
 
-* A **Finder alias** to a program is held to the same rules as a symbolic link to it: the program and its folders, and the folders of the alias. The program is what is opened. An alias whose target cannot be found, or would need a disk to be connected, is not opened. An alias to a document or a plain folder opens as before, with the switch on.
+* A **Finder alias** to a program is held to the same rules as a symbolic link to it: the program and its folders, and the folders of the alias. The program is what is opened. An alias is followed one step: an alias to another alias is not opened (name the file it ends at), and when the alias leads to a symbolic link, the link's folders are held to the same rules. An alias whose target cannot be found, or would need a disk to be connected, is not opened. An alias to a document or a plain folder opens as before, with the switch on.
 * A **`.fileloc`** is not opened: "it points at another file; name that file in the entry". Write the path of that file in `open`.
 * A **`.webloc`** or **`.inetloc`** (and any other location file of macOS) opens when the address in it starts with `http:`, `https:` or `mailto:`. Any other address, `file:` included, is refused, and so is a file whose address cannot be read. To open a page, you can write its address in `open` instead.
 

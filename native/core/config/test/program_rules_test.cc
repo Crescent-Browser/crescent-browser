@@ -464,6 +464,7 @@ void PointedAt() {
   Check(refused.size() == said.size(), "each with its words");
   CheckEq(PointedAtReason("it is an alias whose target cannot be found", "/t/a"), "it points at /t/a and that is an alias whose target cannot be found", "a link to a broken alias");
   CheckEq(PointedAtReason(crescent::config::kFileLocationRefusal, "/t/n.fileloc"), "it points at /t/n.fileloc and that points at another file; name that file in the entry", "a .fileloc");
+  CheckEq(PointedAtReason(crescent::config::kAliasOfAliasRefusal, "/t/a"), "it points at /t/a and that is an alias to another alias; name the file it ends at in the entry", "an alias of an alias");
   CheckEq(PointedAtReason(LocationAddressRefusal(std::nullopt), "/t/n.webloc"), "it points at /t/n.webloc and the address in that location file cannot be read", "an address that cannot be read");
   CheckEq(PointedAtReason(LocationAddressRefusal(std::string("file:///x")), "/t/n.webloc"), "it points at /t/n.webloc and that location file does not point at a web page or a mail address",
           "another kind of address");

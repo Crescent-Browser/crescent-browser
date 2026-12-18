@@ -73,6 +73,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/scoped_cftyperef.h"
+#include "crescent/command_path_mac.h"
 #endif
 
 namespace {
@@ -966,7 +967,7 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
       {"mine/Tool.app", "mine/app"}, {"shared/Tool.app", "mine/shared app"}, {"mine/Open.app", "mine/open app"}, {"mine/tool", "mine/tool alias"},
       {"mine/Tool.app", "shared/app"}, {"mine/notes.txt", "mine/notes"}, {"shared/notes.txt", "mine/shared notes"}, {"mine/app", "mine/app again"},
       {"shared/Tool.app", "mine/shared once"}, {"mine/shared once", "mine/shared twice"}, {"mine/gone", "mine/broken"}, {"mine/n.fileloc", "mine/fileloc alias"},
-      {"mine/file.webloc", "mine/webloc alias"}, {"mine/loose", "mine/loose alias"}};
+      {"mine/file.webloc", "mine/webloc alias"}, {"mine/loose", "mine/loose alias"}, {"mine/Tool.app", "shared/mid"}, {"shared/mid", "mine/via shared"}};
   for (const auto& [target, alias] : aliases) {
     if (!WriteFinderAlias(world.At(target), world.At(alias))) {
       printf("note: skipped the Finder aliases: the system would not write one here\n");
@@ -976,7 +977,7 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
   Check(base::DeleteFile(world.At("mine/gone")), "the target of one alias goes");
 
   // A sound target: it opens, and what is opened is what was looked at.
-  for (const auto& [alias, target] : std::vector<std::pair<std::string, std::string>>{{"mine/app", "mine/Tool.app"}, {"mine/app again", "mine/Tool.app"}, {"mine/tool alias", "mine/tool"}}) {
+  for (const auto& [alias, target] : std::vector<std::pair<std::string, std::string>>{{"mine/app", "mine/Tool.app"}, {"mine/tool alias", "mine/tool"}}) {
     CheckProgramPath(world, alias);
     Check(world.Look(alias).real == base::MakeAbsoluteFilePath(world.At(target)) && world.Look(alias).folder == base::DirectoryExists(world.At(target)), alias + " opens its target");
   }
@@ -984,8 +985,23 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
   const std::string shared = base::MakeAbsoluteFilePath(world.At("shared")).value();
   const std::string by_shared = "others can write to the folder " + shared + " (chmod go-w)";
   Check(base::CreateSymbolicLink(world.At("shared/Tool.app"), world.At("mine/link")), "a symbolic link to the same target");
-  for (const char* name : {"mine/link", "mine/shared app", "mine/shared once", "mine/shared twice"}) {
+  for (const char* name : {"mine/link", "mine/shared app", "mine/shared once"}) {
     Check(world.Refusal(name) == world.Refused(name, by_shared), std::string(name) + " does not open: " + world.Refusal(name));
+  }
+  // An alias is followed one step: an alias of an alias is refused, wherever the one in the middle is (another user could point it at any of the person's programs).
+  for (const char* name : {"mine/app again", "mine/shared twice", "mine/via shared"}) {
+    Check(world.Refusal(name) == world.Refused(name, config::kAliasOfAliasRefusal), std::string(name) + " is an alias of an alias: " + world.Refusal(name));
+  }
+  // An alias to a symbolic link in a folder others can write: the link could be pointed at another program. When the system names the link, its folder counts.
+  Check(base::CreateSymbolicLink(world.At("mine/tool"), world.At("shared/tool link")), "a link to a program in the shared folder");
+  if (WriteFinderAlias(world.At("shared/tool link"), world.At("mine/to shared link"))) {
+    const base::FilePath hop = crescent::MacAliasHop(world.At("mine/to shared link"));
+    if (base::IsLink(hop)) {
+      Check(world.Refusal("mine/to shared link").starts_with("not opened, others can write to the folder "),
+            "an alias to a link in a folder others can write: " + world.Refusal("mine/to shared link"));
+    } else {
+      Check(hop == base::MakeAbsoluteFilePath(world.At("mine/tool")), "the system took the alias straight to the program: " + hop.value());
+    }
   }
   Check(world.Refusal("mine/open app") == world.RefusedFor("mine/open app", "mine/Open.app", "others can write to that (chmod go-w)"),
         "an alias to a bundle others can write: " + world.Refusal("mine/open app"));

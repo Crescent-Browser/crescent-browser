@@ -217,6 +217,7 @@ std::string PointedAtReason(std::string_view reason, std::string_view target) {
       {"it can't be read", "that can't be read"},
       {"it is an alias whose target cannot be found", "that is an alias whose target cannot be found"},
       {kFileLocationRefusal, "that points at another file; name that file in the entry"},
+      {kAliasOfAliasRefusal, "that is an alias to another alias; name the file it ends at in the entry"},
       {"the address in this location file cannot be read", "the address in that location file cannot be read"},
       {"this location file does not point at a web page or a mail address", "that location file does not point at a web page or a mail address"},
   });

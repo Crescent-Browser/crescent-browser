@@ -162,14 +162,25 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
 #if BUILDFLAG(IS_MAC)
   // An alias hides what the system would open. A program it points at is checked as a link's target is, and is then what is opened: what was looked at.
   if (MacIsAliasFile(facts.real)) {
-    const base::FilePath target = MacAliasTarget(facts.real);
+    const base::FilePath hop = MacAliasHop(facts.real);
+    const base::FilePath target = hop.empty() ? base::FilePath() : base::MakeAbsoluteFilePath(hop);
     base::File::Info pointed;
     if (target.empty() || !base::GetFileInfo(target, &pointed)) {
       facts.skipped = "it is an alias whose target cannot be found";
       return facts;
     }
+    // Followed once: an alias of an alias could sit in a folder anyone can write, and point the chain at another of the person's programs.
+    if (MacIsAliasFile(target)) {
+      facts.skipped = config::kAliasOfAliasRefusal;
+      return facts;
+    }
     if (!StartsAProgram(target, pointed.is_directory)) return facts;  // a document or a folder: the alias itself is opened
     facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, declared_in, &facts.pointed);
+    // The way from the alias to the program is held to a written path's rule: a link on it, in a folder others can write, could be pointed elsewhere.
+    if (facts.skipped.empty()) {
+      bool through_link = false;
+      facts.skipped = OpenedProgramRefusal(hop, target, /*alias=*/false, declared_in, &through_link);
+    }
     facts.real = target;
     facts.folder = pointed.is_directory;
     if (!facts.skipped.empty() || facts.folder) return facts;

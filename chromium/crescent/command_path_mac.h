@@ -19,9 +19,9 @@ bool MacOpenStartsAProgram(const base::FilePath& path);
 // Whether `path` is a Finder alias file. A symbolic link is not one.
 bool MacIsAliasFile(const base::FilePath& path);
 
-// What the alias at `alias` points at, through an alias of an alias too, with every link followed. Nothing is asked of the person and no volume is mounted. Empty when
-// it cannot be resolved that way.
-base::FilePath MacAliasTarget(const base::FilePath& alias);
+// What the alias at `alias` points at, one step and as the system names it (links on the way are not followed). Nothing is asked of the person and no volume is
+// mounted. Empty when it cannot be resolved that way.
+base::FilePath MacAliasHop(const base::FilePath& alias);
 
 // Whether the system calls `path` a location file: its content type conforms to com.apple.internet-location or com.apple.web-internet-location.
 bool MacIsLocationFile(const base::FilePath& path);
