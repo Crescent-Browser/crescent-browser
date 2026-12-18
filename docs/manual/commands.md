@@ -65,7 +65,18 @@ Asking the system to open some files starts them, or sends the system on to some
 
 Names are compared without case. Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "<path> opens a program: turn on Run my programs". Other folders and documents open as usual.
 
-With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "<path> did not run: it is not owned by you". On a Mac the group of administrators can write `/Applications`, so an app there does not open from an entry. Safari does not either, because of the system folder it really lives in. The apps in `/System/Applications` do.
+With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "<path> did not run: it is not owned by you".
+
+Apps in the app folders are held to less. An app (a folder ending in `.app`) opens with the switch on when it really is inside one of these:
+
+* `/Applications`
+* `/System/Applications`
+* `/System/Volumes/Preboot/Cryptexes/App/System/Applications`, where Safari really lives
+* `~/Applications`
+
+The app itself must be owned by you or by root, not writable by group or others, with no access list that lets someone else write to it. A folder between the app folder and the app, such as `/Applications/Utilities`, must pass the same. The app folder and the folders above it are not looked at: on a Mac the group of administrators can write `/Applications`, so an administrator of this computer can change what is there. A link to an app in these folders, from somewhere else, also needs the folders of the link to pass the `run` rules.
+
+This is for apps only. A script, a program, a location file or a `.pkg` keeps the full rules, also inside an app folder. So does an app anywhere else.
 
 A `steps` entry that opens paths has all of them looked at before its first step. If one would be refused, none of the steps runs, and the notice names that step.
 

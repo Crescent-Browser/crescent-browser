@@ -3,11 +3,14 @@
 #include <cctype>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "native/core/config/hooks.h"
 #include "native/core/config/program_rules.h"
 
 using crescent::config::DeclaringFileRefusal;
+using crescent::config::AppFolders;
+using crescent::config::OpenedPath;
 using crescent::config::OpenedProgramSkipReason;
 using crescent::config::DeclaresPrograms;
 using crescent::config::HookFileFacts;
@@ -185,50 +188,186 @@ void OpenPaths() {
   for (const char* name : {"notes.txt", "command", "a.commands", "tool", "a.app", "py", "a.pyc.txt", "a.shx", "a.pkg.txt", ""}) Check(!OpensAsProgram(name, false, false), std::string("a document: ") + name);
 }
 
+// A path with no link on it, outside every app folder.
+std::string Skipped(const HookFileFacts& facts) {
+  OpenedPath opened;
+  opened.written = opened.real = "/f/thing.app";
+  opened.file = facts;
+  return OpenedProgramSkipReason(opened, 501, "/home/me");
+}
+
 // What an `open` path may start, once it counts as a program: a run's ownership rules, without the ones about executing it.
 void Opened() {
   HookFileFacts facts = Good();
   facts.mode = 0644;
   facts.head = "text";
-  CheckEq(OpenedProgramSkipReason(facts, 501), "", "a file you own needs no execute bit and no first bytes");
+  CheckEq(Skipped(facts), "", "a file you own needs no execute bit and no first bytes");
   facts.owner = 0;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "", "root may own it");
+  CheckEq(Skipped(facts), "", "root may own it");
   facts.owner = 502;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it is not owned by you", "another user's file");
+  CheckEq(Skipped(facts), "it is not owned by you", "another user's file");
   facts.link = true;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it is a link to a file that belongs to another user", "a link to another user's file");
+  CheckEq(Skipped(facts), "it is a link to a file that belongs to another user", "a link to another user's file");
   facts = Good();
   facts.mode = 0664;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "the group can write it");
+  CheckEq(Skipped(facts), "others can write to it (chmod go-w)", "the group can write it");
   facts.mode = 0646;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "anyone can write it");
+  CheckEq(Skipped(facts), "others can write to it (chmod go-w)", "anyone can write it");
   facts = Good();
   facts.acl_writable = true;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "an access list lets others write to it (ls -le)", "an access list");
+  CheckEq(Skipped(facts), "an access list lets others write to it (ls -le)", "an access list");
   facts = Good();
   facts.folders = {{.path = "/shared", .owner = 501, .mode = 0777}};
-  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to the folder /shared (chmod go-w)", "your own file in a folder others can write");
+  CheckEq(Skipped(facts), "others can write to the folder /shared (chmod go-w)", "your own file in a folder others can write");
   facts.folders = {{.path = "/theirs", .owner = 502, .mode = 0755}};
-  CheckEq(OpenedProgramSkipReason(facts, 501), "the folder /theirs belongs to another user", "a folder of another user");
+  CheckEq(Skipped(facts), "the folder /theirs belongs to another user", "a folder of another user");
   facts = Good();
   facts.readable = false;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it can't be read", "a file that cannot be read");
+  CheckEq(Skipped(facts), "it can't be read", "a file that cannot be read");
   // A bundle is a folder, and nothing opens it to read it.
   facts.type = HookFileType::kFolder;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "", "an app is a folder");
+  CheckEq(Skipped(facts), "", "an app is a folder");
   facts.mode = 0775;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "others can write to it (chmod go-w)", "a bundle others can write");
+  CheckEq(Skipped(facts), "others can write to it (chmod go-w)", "a bundle others can write");
   facts.type = HookFileType::kOther;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it is not a regular file", "a pipe");
+  CheckEq(Skipped(facts), "it is not a regular file", "a pipe");
   facts.type = HookFileType::kBrokenLink;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it is a link to nothing", "a broken link");
+  CheckEq(Skipped(facts), "it is a link to nothing", "a broken link");
   facts.type = HookFileType::kUnreadable;
-  CheckEq(OpenedProgramSkipReason(facts, 501), "it cannot be looked at", "what cannot be looked at");
+  CheckEq(Skipped(facts), "it cannot be looked at", "what cannot be looked at");
+}
+
+// The folders above `path` as a Mac has them, the nearest first: /Applications is the admin group's, and Cryptexes can be written by anyone.
+std::vector<HookFolderFacts> FoldersAbove(std::string path) {
+  std::vector<HookFolderFacts> folders;
+  while (path.size() > 1) {
+    const size_t slash = path.rfind('/');
+    path = slash == 0 ? "/" : path.substr(0, slash);
+    uint32_t mode = 0755;
+    if (path == "/Applications") mode = 0775;
+    if (path == "/System/Volumes/Preboot/Cryptexes") mode = 0777;
+    folders.push_back(Folder(0, mode, false, path));
+  }
+  return folders;
+}
+
+// An app bundle root owns, with no link on the way.
+OpenedPath App(const std::string& path) {
+  OpenedPath opened;
+  opened.written = opened.real = path;
+  opened.file.type = HookFileType::kFolder;
+  opened.file.owner = 0;
+  opened.file.mode = 0755;
+  opened.file.folders = FoldersAbove(path);
+  return opened;
+}
+
+std::string Why(const OpenedPath& opened, const std::string& home = "/home/me") { return OpenedProgramSkipReason(opened, 501, home); }
+
+// `opened` with the folder `path` changed, wherever it stands in either chain.
+OpenedPath With(OpenedPath opened, const std::string& path, uint32_t owner, uint32_t mode, bool acl = false) {
+  bool found = false;
+  for (auto* chain : {&opened.file.folders, &opened.written_folders}) {
+    for (HookFolderFacts& folder : *chain) {
+      if (folder.path != path) continue;
+      folder = Folder(owner, mode, acl, path);
+      found = true;
+    }
+  }
+  Check(found, "the test changes a folder that is in the chain: " + path);
+  return opened;
+}
+
+void AppBundles() {
+  const std::vector<std::string> folders = {"/Applications", "/System/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications", "/home/me/Applications"};
+  Check(AppFolders("/home/me") == folders && AppFolders("/home/me/") == folders, "the system's app folders, and ~/Applications");
+  Check(AppFolders("").size() == 3 && AppFolders("/").size() == 3 && AppFolders("me").size() == 3, "with no home there is no ~/Applications");
+
+  // In each app folder, the folders above the bundle are not looked at, whoever owns them and whoever can write them.
+  for (const std::string& folder : folders) {
+    OpenedPath opened = App(folder + "/Tool.app");
+    for (HookFolderFacts& above : opened.file.folders) above = Folder(502, 0777, true, above.path);
+    CheckEq(Why(opened), "", "an app in " + folder);
+  }
+  CheckEq(Why(App("/Applications/Tool.APP")), "", "the ending in any case");
+  CheckEq(Why(App("/home/me/Applications/Tool.app"), ""), "", "a sound chain needs no home");
+  CheckEq(Why(With(App("/home/me/Applications/Tool.app"), "/home/me/Applications", 501, 0775), ""), "others can write to the folder /home/me/Applications (chmod go-w)",
+          "with no home, ~/Applications is a folder like any other");
+
+  // The bundle itself keeps every rule.
+  OpenedPath opened = App("/Applications/Tool.app");
+  opened.file.owner = 501;
+  CheckEq(Why(opened), "", "your own app");
+  opened.file.owner = 502;
+  CheckEq(Why(opened), "it is not owned by you", "an app another user owns");
+  opened = App("/Applications/Tool.app");
+  opened.file.mode = 0775;
+  CheckEq(Why(opened), "others can write to it (chmod go-w)", "a group-writable bundle");
+  opened.file.mode = 01757;
+  CheckEq(Why(opened), "others can write to it (chmod go-w)", "a bundle anyone can write, sticky or not");
+  opened = App("/Applications/Tool.app");
+  opened.file.acl_writable = true;
+  CheckEq(Why(opened), "an access list lets others write to it (ls -le)", "an access list on the bundle");
+
+  // Folders between the app folder and the bundle are held to the bundle's rules.
+  opened = App("/Applications/Utilities/Tool.app");
+  CheckEq(Why(opened), "", "an app in /Applications/Utilities");
+  const std::string utilities = "/Applications/Utilities";
+  CheckEq(Why(With(opened, utilities, 0, 0775)), "others can write to the folder /Applications/Utilities (chmod go-w)", "a group-writable folder between");
+  CheckEq(Why(With(opened, utilities, 502, 0755)), "the folder /Applications/Utilities belongs to another user", "another user's folder between");
+  CheckEq(Why(With(opened, utilities, 0, 0755, true)), "an access list lets others write to the folder /Applications/Utilities (ls -lde)", "an access list between");
+  CheckEq(Why(With(opened, utilities, 0, 01777)), "others can write to the folder /Applications/Utilities (chmod go-w)", "a sticky bit does not excuse a folder between");
+  CheckEq(Why(With(App("/Applications/A/B/Tool.app"), "/Applications/A", 0, 0775)), "others can write to the folder /Applications/A (chmod go-w)", "every folder between");
+
+  // Only an app bundle has this: a script, a program or a launcher inside an app folder keeps the whole chain.
+  const std::string by_applications = "others can write to the folder /Applications (chmod go-w)";
+  for (const char* name : {"/Applications/run.command", "/Applications/tool", "/Applications/n.webloc", "/Applications/Tool.app", "/Applications/Tool.app/Contents/MacOS/tool"}) {
+    opened = App(name);
+    opened.file.type = HookFileType::kRegular;
+    CheckEq(Why(opened), by_applications, std::string("a file, not a bundle: ") + name);
+  }
+  for (const char* name : {"/Applications/setup.pkg", "/Applications/Flow.workflow", "/Applications/Do.action", "/Applications/Tool.app.pkg"}) {
+    CheckEq(Why(App(name)), by_applications, std::string("another bundle: ") + name);
+  }
+
+  // A folder that only looks like an app folder is not one.
+  CheckEq(Why(With(App("/Applications2/Tool.app"), "/Applications2", 0, 0775)), "others can write to the folder /Applications2 (chmod go-w)", "/Applications2");
+  opened = With(App("/tmp/Applications/Tool.app"), "/tmp", 0, 01777);
+  CheckEq(Why(With(opened, "/tmp/Applications", 501, 0775)), "others can write to the folder /tmp/Applications (chmod go-w)", "/tmp/Applications");
+  CheckEq(Why(With(App("/home/other/Applications/Tool.app"), "/home/other/Applications", 501, 0775)), "others can write to the folder /home/other/Applications (chmod go-w)",
+          "another home's Applications");
+
+  // Safari: a link in /Applications to a folder under one anyone can write. Neither chain counts above its app folder.
+  opened = App("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app");
+  opened.written = "/Applications/Safari.app";
+  opened.written_folders = FoldersAbove(opened.written);
+  CheckEq(Why(opened), "", "Safari");
+  // A link from a folder of your own to an app is as good as its folders, and one from a folder others can write is not.
+  opened = App("/Applications/Tool.app");
+  opened.written = "/home/me/bin/Tool.app";
+  opened.written_folders = FoldersAbove(opened.written);
+  CheckEq(Why(opened), "", "a link from your own folder");
+  CheckEq(Why(With(opened, "/home/me/bin", 501, 0777)), "others can write to the folder /home/me/bin (chmod go-w)", "a link from a folder others can write");
+  // A link under an app folder that goes through a folder inside it: that folder is held to the bundle's rules.
+  opened.written = "/Applications/Links/Tool.app";
+  opened.written_folders = FoldersAbove(opened.written);
+  CheckEq(Why(With(opened, "/Applications/Links", 0, 01777)), "others can write to the folder /Applications/Links (chmod go-w)", "a link in a folder between");
+  // A link under an app folder to a folder whose path only begins like it: that one is checked.
+  opened = App("/home/me/Applications/Links/Tool.app");
+  opened.written_folders = FoldersAbove(opened.written);
+  opened.written_folders.push_back(Folder(501, 0777, false, "/home/me/App"));
+  CheckEq(Why(opened), "others can write to the folder /home/me/App (chmod go-w)", "a folder is above an app folder only by whole names");
+  // A link out of the app folders is an app like any other.
+  opened = App("/opt/Tool.app");
+  opened.written = "/Applications/Tool.app";
+  opened.written_folders = FoldersAbove(opened.written);
+  CheckEq(Why(opened), by_applications, "a link in /Applications to an app that is elsewhere");
 }
 
 int main() {
   Skip();
   Opened();
+  AppBundles();
   Declaring();
   StartAndLimits();
   OpenPaths();

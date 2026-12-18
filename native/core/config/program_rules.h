@@ -14,6 +14,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "native/core/config/hooks.h"
 #include "native/core/config/loader.h"
@@ -71,10 +72,27 @@ std::string ProgramStartRefusal(Os os, bool allowed);
 // Such a path opens only while Run my programs is on, in a normal window, and only when OpenedProgramSkipReason allows it.
 bool OpensAsProgram(std::string_view name, bool folder, bool executable);
 
+// The system's app folders, where the folders above an app bundle are not looked at (OpenedProgramSkipReason): /Applications, which the admin group can write,
+// /System/Applications, the folder Safari really lives in, and ~/Applications when `home` is a full path other than /.
+std::vector<std::string> AppFolders(std::string_view home);
+
+// What an `open` path would start, as the disk has it.
+struct OpenedPath {
+  std::string written;  // the full path as the entry names it
+  std::string real;     // the same with every link followed: what is opened, and what `file` describes
+  HookFileFacts file;   // `file.folders` are the folders above `real`
+  std::vector<HookFolderFacts> written_folders;  // the folders above `written`, when a link is on the way to it; empty otherwise
+};
+
 // Why a file or folder that an `open` path would start must not be started, or empty when it may: ProgramSkipReason's ownership rules and words (the owner, who can
 // write to it, every folder above it), without the ones about what a `run` executes (no execute bit, no first bytes, and a folder is allowed). The file that declares
 // the entry is held to DeclaringFileRefusal, as for a `run`.
-std::string OpenedProgramSkipReason(const HookFileFacts& facts, uint32_t user);
+//
+// One kind of path has fewer folders looked at: an app bundle (a folder named `.app`) whose `real` path is inside one of AppFolders(home). The bundle itself is held
+// to the rules above. A folder between the app folder and the bundle (/Applications/Utilities) is held to the bundle's own rules, so a sticky bit does not excuse one
+// others can write. The app folder and what is above it are not looked at. The same holds for `written_folders` when `written` is inside an app folder
+// (/Applications/Safari.app is a link); every other folder on the way keeps the rules of a `run`.
+std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user, std::string_view home);
 
 // What a program is given (0.5, "The start"): HookEnvironment's list, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT. A name the browser does not have is
 // not made up. `id` ends at its first NUL.

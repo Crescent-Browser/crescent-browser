@@ -14,6 +14,7 @@
 //   * a window that has gone or is closing ends its chain with no notice, while a program or a path is waited for;
 //   * an `open` path that would start a program (by its name, its mode, or on macOS what the system says it is) needs Run my programs, a normal window, and the
 //     ownership rules of a program, for it and for the file that declares it;
+//   * an app in a system app folder or ~/Applications opens without the folders above it being looked at (Calculator and Safari are looked at for real, not opened);
 //   * a chain with such a path is refused before its first step;
 //   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
@@ -185,7 +186,7 @@ class FakeHost final : public CommandActionsHost {
 
   void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
     looked.push_back(paths);
-    base::OnceClosure answer = base::BindOnce(std::move(done), crescent::LookAtCommandPaths(paths, declared_in));
+    base::OnceClosure answer = base::BindOnce(std::move(done), crescent::LookAtCommandPaths(paths, declared_in, places.home));
     if (hold_looks) {
       held_looks.push_back(std::move(answer));
       return;
@@ -802,7 +803,7 @@ struct PathWorld {
   void Folder(const std::string& name, int mode) const {
     Check(base::CreateDirectory(At(name)) && base::SetPosixFilePermissions(At(name), mode), "making " + name);
   }
-  CommandPathFacts Look(const std::string& name) const { return crescent::LookAtCommandPath(At(name), Declared()); }
+  CommandPathFacts Look(const std::string& name) const { return crescent::LookAtCommandPath(At(name), Declared(), /*home=*/std::string()); }
   base::ScopedTempDir dir;
 };
 
@@ -927,6 +928,84 @@ void AProgramPathKeepsToTheOwnershipRules() {
   Check(refusal("safe.command") == did_not_run("safe.command", declaring), "…nor when they can change its folder: " + refusal("safe.command"));
   world.File("plain.txt", 0644);
   CheckDocumentPath(world, "plain.txt");
+}
+
+// ---- Apps in the app folders ----
+
+// ~/Applications, under a home in a temporary folder. It is the group's to write here, as /Applications is on every Mac.
+void AnAppInTheHomesApplicationsFolderOpens() {
+  PathWorld world;
+  world.Folder("home", 0755);
+  world.Folder("home/Applications", 0775);
+  world.Folder("home/Applications/Mine.app", 0755);
+  world.Folder("home/Applications/Open.app", 0775);
+  world.Folder("home/Applications/Sub", 0775);
+  world.Folder("home/Applications/Sub/Mine.app", 0755);
+  world.File("home/Applications/run.command", 0755);
+  // The paths as they really are, and a home that is named through a link: ~/Applications is where the link leads.
+  const base::FilePath root = base::MakeAbsoluteFilePath(world.dir.GetPath());
+  Check(base::CreateSymbolicLink(world.At("home"), world.At("homelink")), "a link to the home");
+  const std::string home = world.At("homelink").value();
+  const auto refusal = [&](const std::string& name, const std::string& home_folder) {
+    const base::FilePath path = root.AppendASCII(name);
+    return crescent::CommandPathRefusal(path, crescent::LookAtCommandPath(path, world.Declared(), home_folder), false, On());
+  };
+  const auto others_write = [&](const std::string& name, const std::string& folder) {
+    return root.AppendASCII(name).value() + " did not run: others can write to the folder " + root.AppendASCII(folder).value() + " (chmod go-w)";
+  };
+  const std::string mine = "home/Applications/Mine.app";
+  Check(refusal(mine, home).empty(), "an app in ~/Applications opens, whoever can write the folders above it: " + refusal(mine, home));
+  Check(refusal(mine, std::string()) == others_write(mine, "home/Applications"), "…and only because that is ~/Applications: " + refusal(mine, std::string()));
+  Check(refusal("home/Applications/Open.app", home) == root.AppendASCII("home/Applications/Open.app").value() + " did not run: others can write to it (chmod go-w)",
+        "a bundle others can write does not: " + refusal("home/Applications/Open.app", home));
+  Check(refusal("home/Applications/Sub/Mine.app", home) == others_write("home/Applications/Sub/Mine.app", "home/Applications/Sub"),
+        "nor one in a folder there that others can write: " + refusal("home/Applications/Sub/Mine.app", home));
+  Check(refusal("home/Applications/run.command", home) == others_write("home/Applications/run.command", "home/Applications"),
+        "a script there keeps to the whole chain: " + refusal("home/Applications/run.command", home));
+}
+
+// The apps the system ships, looked at for real. Nothing is opened: the fake window records what it was asked to open.
+void AnAppOfTheSystemOpensWithTheSwitchOn(base::test::TaskEnvironment& env) {
+#if BUILDFLAG(IS_MAC)
+  PathWorld world;
+  const std::string calculator = "/System/Applications/Calculator.app";
+  CommandActions actions;
+  const auto host_for = [&](const std::string& programs) {
+    auto host = HostWith(R"({"commands": [{"id": "user.calc", "title": "Calculator", "steps": [{"open": {"path": "/System/Applications/Calculator.app"}}]}]})");
+    host->declared_in = world.Declared();
+    host->programs_refusal = programs;
+    return host;
+  };
+  CommandRunOutcome outcome;
+  bool ended = false;
+  auto host = host_for(On());
+  Check(Start(actions, host, "user.calc", &outcome, &ended).empty(), "a chain that opens Calculator starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && outcome.ok && host->looked.size() == 1 && Joined(host->log) == "open " + calculator + " in=tab" && host->notices.empty(),
+        "with the switch on it is asked to open: " + Joined(host->log) + " / " + Joined(host->notices));
+  host = host_for(Off());
+  ended = false;
+  Check(Start(actions, host, "user.calc", &outcome, &ended).empty(), "the same with the switch off");
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && !outcome.ok && host->log.empty() && host->notices == std::vector<std::string>{"Calculator stopped at step 1: " + calculator + " opens a program: turn on Run my programs"},
+        "…and it is not: " + Joined(host->log) + " / " + Joined(host->notices));
+
+  // Safari is a link in /Applications, which the admin group can write, to a folder under one anyone can write.
+  const base::FilePath safari("/Applications/Safari.app");
+  if (base::PathExists(safari)) {
+    const CommandPathFacts facts = crescent::LookAtCommandPath(safari, world.Declared(), std::string());
+    Check(facts.program && crescent::CommandPathRefusal(safari, facts, false, On()).empty(), "Safari opens: " + facts.skipped);
+  }
+
+  // A link to an app is as good as the folders it stands in.
+  world.Folder("mine", 0755);
+  world.Folder("shared", 0777);
+  Check(base::CreateSymbolicLink(base::FilePath(calculator), world.At("mine/Calc.app")) && base::CreateSymbolicLink(base::FilePath(calculator), world.At("shared/Calc.app")), "two links to Calculator");
+  const auto refusal = [&world](const std::string& name) { return crescent::CommandPathRefusal(world.At(name), world.Look(name), false, On()); };
+  Check(refusal("mine/Calc.app").empty(), "a link from your own folder opens: " + refusal("mine/Calc.app"));
+  Check(refusal("shared/Calc.app") == world.At("shared/Calc.app").value() + " did not run: others can write to the folder " + world.At("shared").value() + " (chmod go-w)",
+        "a link from a folder others can write does not: " + refusal("shared/Calc.app"));
+#endif
 }
 
 // ---- A chain that opens a path ----
@@ -1146,6 +1225,8 @@ int main(int argc, char** argv) {
   AnOpenPathThatWouldStartAProgramNeedsTheSwitch();
   WhatMacOSSaysAFileIsCounts();
   AProgramPathKeepsToTheOwnershipRules();
+  AnAppInTheHomesApplicationsFolderOpens();
+  AnAppOfTheSystemOpensWithTheSwitchOn(env);
   AChainWithAProgramPathIsRefusedBeforeItsFirstStep(env);
 #endif
   CancelAllEndsEverything(env);

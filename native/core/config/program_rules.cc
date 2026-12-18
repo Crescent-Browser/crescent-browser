@@ -27,6 +27,46 @@ bool OwnershipFails(const HookFileFacts& facts, uint32_t user) {
   return !HookFolderSkipReason(facts.folders, user).empty();
 }
 
+// A name the system reads by its end, whatever the case it was written in. `suffix` is written in small letters.
+bool EndsInAnyCase(std::string_view name, std::string_view suffix) {
+  if (name.size() < suffix.size()) return false;
+  const std::string_view tail = name.substr(name.size() - suffix.size());
+  for (size_t i = 0; i < suffix.size(); ++i) {
+    const char c = tail[i] >= 'A' && tail[i] <= 'Z' ? static_cast<char>(tail[i] - 'A' + 'a') : tail[i];
+    if (c != suffix[i]) return false;
+  }
+  return true;
+}
+
+// Whether `path` is somewhere under `folder`: whole names only, so /Applications2 is not under /Applications.
+bool IsUnder(std::string_view path, std::string_view folder) {
+  if (folder == "/") return path.size() > 1 && path.starts_with('/');
+  return path.size() > folder.size() + 1 && path.starts_with(folder) && path[folder.size()] == '/';
+}
+
+// The app folder `path` is under, or empty.
+std::string AppFolderOf(std::string_view path, std::string_view home) {
+  for (std::string& folder : AppFolders(home)) {
+    if (IsUnder(path, folder)) return std::move(folder);
+  }
+  return std::string();
+}
+
+// The folders above one path of an app bundle. Under an app folder, that folder and what is above it are not looked at, and what is between it and the bundle is held
+// to the bundle's rules, which know no sticky bit. Every folder outside is held to HookFolderSkipReason.
+std::string AppBundleFolderSkipReason(const std::vector<HookFolderFacts>& folders, std::string_view path, uint32_t user, std::string_view home) {
+  const std::string app_folder = AppFolderOf(path, home);
+  for (const HookFolderFacts& folder : folders) {
+    HookFolderFacts held = folder;
+    if (!app_folder.empty()) {
+      if (folder.path == app_folder || IsUnder(app_folder, folder.path)) continue;
+      if (IsUnder(folder.path, app_folder)) held.mode &= ~01000u;
+    }
+    if (std::string why = HookFolderSkipReason({held}, user); !why.empty()) return why;
+  }
+  return std::string();
+}
+
 }  // namespace
 
 const char* ScriptKindName(ScriptKind kind) {
@@ -116,7 +156,15 @@ std::string ProgramSkipReason(const ProgramFacts& facts, uint32_t user) {
   return std::string();
 }
 
-std::string OpenedProgramSkipReason(const HookFileFacts& facts, uint32_t user) {
+std::vector<std::string> AppFolders(std::string_view home) {
+  std::vector<std::string> folders = {"/Applications", "/System/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"};
+  while (home.size() > 1 && home.ends_with('/')) home.remove_suffix(1);
+  if (home.size() > 1 && home.starts_with('/')) folders.push_back(std::string(home) + "/Applications");
+  return folders;
+}
+
+std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user, std::string_view home) {
+  const HookFileFacts& facts = opened.file;
   switch (facts.type) {
     case HookFileType::kRegular: break;
     case HookFileType::kFolder: break;  // an app or an installer is a folder
@@ -128,8 +176,12 @@ std::string OpenedProgramSkipReason(const HookFileFacts& facts, uint32_t user) {
     return facts.link ? "it is a link to a file that belongs to another user" : "it is not owned by you";
   }
   if (std::string by_others = OthersWriteReason(facts); !by_others.empty()) return by_others;
-  const std::string by_folder = HookFolderSkipReason(facts.folders, user);
-  if (!by_folder.empty()) return by_folder;
+  if (facts.type == HookFileType::kFolder && EndsInAnyCase(opened.real, ".app") && !AppFolderOf(opened.real, home).empty()) {
+    if (std::string why = AppBundleFolderSkipReason(facts.folders, opened.real, user, home); !why.empty()) return why;
+    return AppBundleFolderSkipReason(opened.written_folders, opened.written, user, home);
+  }
+  if (std::string why = HookFolderSkipReason(facts.folders, user); !why.empty()) return why;
+  if (std::string why = HookFolderSkipReason(opened.written_folders, user); !why.empty()) return why;
   if (facts.type == HookFileType::kRegular && !facts.readable) return "it can't be read";
   return std::string();
 }
@@ -142,16 +194,7 @@ std::string DeclaringFileRefusal(std::string_view file_name, const HookFileFacts
 }
 
 bool OpensAsProgram(std::string_view name, bool folder, bool executable) {
-  // A name the system reads by its end, whatever the case it was written in.
-  const auto ends = [name](std::string_view suffix) {
-    if (name.size() < suffix.size()) return false;
-    const std::string_view tail = name.substr(name.size() - suffix.size());
-    for (size_t i = 0; i < suffix.size(); ++i) {
-      const char c = tail[i] >= 'A' && tail[i] <= 'Z' ? static_cast<char>(tail[i] - 'A' + 'a') : tail[i];
-      if (c != suffix[i]) return false;
-    }
-    return true;
-  };
+  const auto ends = [name](std::string_view suffix) { return EndsInAnyCase(name, suffix); };
   // Bundles the system runs or installs are folders on macOS.
   for (std::string_view suffix : {".app", ".pkg", ".mpkg", ".workflow", ".action"}) {
     if (folder && ends(suffix)) return true;

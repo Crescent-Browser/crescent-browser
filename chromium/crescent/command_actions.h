@@ -9,7 +9,8 @@
 // An entry is run as a list of steps (a `url`, `open` or `run` entry is a list of one):
 //   * a registry command or an action (split.add_left, welcome.open, guide.open): the host runs it;
 //   * an `open`: a page (the host opens it as `in` and `space` say) or a path (FillOpenPath, then the system opens it; a path that would start a program, LookAtCommandPath,
-//     only while Run my programs is on, in a normal window, and when the ownership rules of a program hold for it and for the file that declared it). A chain's paths are
+//     only while Run my programs is on, in a normal window, and when the ownership rules of a program hold for it (config::OpenedProgramSkipReason, which looks at fewer
+//     folders for an app in a system app folder) and for the file that declared it). A chain's paths are
 //     all looked at before its first step: one that would be refused refuses the chain, so nothing of it has run;
 //   * a `run`: ScriptRunner starts the program. The arguments are filled and checked (config::FillRunArguments) when the step runs, against the tab as it is then, and the
 //     time limit is the entry's `timeout` (a run step has the command's own);
@@ -85,9 +86,9 @@ struct CommandPathFacts {
   // the file and the folders above it); empty when it may.
   std::string skipped;
 };
-// `declared_in` is the file that declares the entry (commands.jsonc). Both block.
-CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in);
-std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in);
+// `declared_in` is the file that declares the entry (commands.jsonc), and `home` the folder `~/` means (config::CommandContext::home), for ~/Applications. Both block.
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in, const std::string& home);
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in, const std::string& home);
 // Why the system is not asked to open `path` (as the entry resolves it), or empty. `programs_refusal` is config::ProgramStartRefusal as it is now.
 std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal);
 
@@ -112,7 +113,7 @@ class CommandActionsHost {
   // that is on a disk that sleeps), so the answer may come later; a page is opened and answered at once. With `after_command` the host fills the tab the last command made,
   // when there is one and it is still empty, and opens a new tab only when there is not: after split.create the pane that command made is the page's place.
   virtual void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) = 0;
-  // LookAtCommandPaths off this thread, with DeclaredIn(): the facts, in the order of the paths. Asked once, before the first step of a chain that opens paths.
+  // LookAtCommandPaths off this thread, with DeclaredIn() and Places().home: the facts, in the order of the paths. Asked once, before the first step of a chain that opens paths.
   virtual void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) = 0;
   // Starts a program and tells how it ended, as ScriptRunner::Run does; returns its number for CancelProgram.
   virtual uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;

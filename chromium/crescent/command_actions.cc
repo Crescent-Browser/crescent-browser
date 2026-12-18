@@ -68,19 +68,24 @@ config::CommandNotify NotifyOf(const config::CommandEntry& entry) {
 
 // Why a path that would start a program must not, whatever the switch says: what CheckProgram holds a `run` to (crescent/script_runner.cc), without the rules about
 // executing a file. `real` is `path` with every link followed, the file that is opened.
-std::string OpenedProgramRefusal(const base::FilePath& path, const base::FilePath& real, const base::FilePath& declared_in) {
+std::string OpenedProgramRefusal(const base::FilePath& path, const base::FilePath& real, const base::FilePath& declared_in, const std::string& home) {
 #if BUILDFLAG(IS_POSIX)
   const uint32_t user = geteuid();
   if (declared_in.empty()) return "the file that declares this program is not known";
   const std::string declaring = DeclaringFileName(declared_in.DirName(), declared_in);
   if (std::string refusal = config::DeclaringFileRefusal(declaring, GatherFileFactsWithFolders(declared_in), user); !refusal.empty()) return refusal;
-  config::HookFileFacts facts = GatherFileFactsWithFolders(real);
+  config::OpenedPath opened;
+  opened.written = HookPathText(path);
+  opened.real = HookPathText(real);
+  opened.file = GatherFileFactsWithFolders(real);
   // Whoever can write a folder on the written way can point it at another of the person's files.
   if (path != real) {
-    AddFolderChain(path.DirName(), &facts.folders);
-    facts.link = base::IsLink(path);
+    AddFolderChain(path.DirName(), &opened.written_folders);
+    opened.file.link = base::IsLink(path);
   }
-  return config::OpenedProgramSkipReason(facts, user);
+  // ~/Applications is compared with paths whose links are followed, so home is followed too; a home that is not there names no app folder.
+  const base::FilePath real_home = base::MakeAbsoluteFilePath(base::FilePath::FromUTF8Unsafe(home));
+  return config::OpenedProgramSkipReason(opened, user, HookPathText(real_home));
 #else
   return config::kProgramsPlatformMessage;
 #endif
@@ -108,7 +113,7 @@ std::string CommandNotOfferedText(const std::string& title) {
   return base::StrCat({title, " is not offered in a private window"});
 }
 
-CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in, const std::string& home) {
   CommandPathFacts facts;
   facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there
   base::File::Info info;
@@ -126,14 +131,14 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
 #if BUILDFLAG(IS_MAC)
   facts.program = facts.program || MacOpenStartsAProgram(facts.real);
 #endif
-  if (facts.program) facts.skipped = OpenedProgramRefusal(path, facts.real, declared_in);
+  if (facts.program) facts.skipped = OpenedProgramRefusal(path, facts.real, declared_in, home);
   return facts;
 }
 
-std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in) {
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in, const std::string& home) {
   std::vector<CommandPathFacts> facts;
   facts.reserve(paths.size());
-  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in));
+  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in, home));
   return facts;
 }
 
