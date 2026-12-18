@@ -1987,16 +1987,26 @@ class SpaceCard : public views::View, public views::ContextMenuController {
   for(const auto& row:rows) if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
   return ids;
  }
+ // Whether the Space's Profile shows Prism in colour or mono (Prism's facets are painted in it).
+ void SetMode(AppearanceMode mode) {
+  if(mode_==mode) return;
+  mode_=mode;
+  SchedulePaint();
+ }
  void OnPaintBackground(gfx::Canvas* canvas) override {
-  cc::PaintFlags flags;flags.setAntiAlias(true);
-  const SkPoint points[2]={{0,0},{float(width())*.3f,float(height())}};
-  const bool three=themecolor::A(tokens_.sidebar_middle)!=0;
-  const SkColor4f colors[3]={SkColor4f::FromColor(tokens_.sidebar_top),SkColor4f::FromColor(three?tokens_.sidebar_middle:tokens_.sidebar_bottom),SkColor4f::FromColor(tokens_.sidebar_bottom)};
-  const SkScalar stops[3]={0,three?.5f:1.f,1};
-  flags.setShader(cc::PaintShader::MakeLinearGradient(points,colors,stops,three?3:2,SkTileMode::kClamp));
-  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
+  // The Space's sidebar as it paints: its fill and glow, facets, texture and grain (PaintSidebarBackdrop), drawn once for a look and a size and
+  // kept, as a row repaints the card under it. The card's layer rounds its corners.
+  const float scale=canvas->image_scale();
+  if(backdrop_.isNull() || !(backdrop_tokens_==tokens_) || backdrop_mode_!=mode_ || backdrop_size_!=size() || backdrop_scale_!=scale) {
+   gfx::Canvas layer(size(),scale,/*is_opaque=*/false);
+   layer.DrawColor(SK_ColorTRANSPARENT,SkBlendMode::kSrc);
+   PaintSidebarBackdrop(&layer,gfx::RectF(gfx::SizeF(size())),tokens_,mode_);
+   backdrop_=gfx::ImageSkia::CreateFromBitmap(layer.GetBitmap(),scale);
+   backdrop_tokens_=tokens_;backdrop_mode_=mode_;backdrop_size_=size();backdrop_scale_=scale;
+  }
+  canvas->DrawImageInt(backdrop_,0,0);
   // A card reads as a card on a theme whose gradient is the page's own colour: a faint fill and a hairline in the text's colour.
-  flags.setShader(nullptr);
+  cc::PaintFlags flags;flags.setAntiAlias(true);
   flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?24:12));
   canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
   flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(1);
@@ -2005,6 +2015,8 @@ class SpaceCard : public views::View, public views::ContextMenuController {
   canvas->DrawRoundRect(edge,13.5f,flags);
  }
  private: ThemeTokens tokens_;std::string key_;
+ AppearanceMode mode_=AppearanceMode::kSpectrum;
+ gfx::ImageSkia backdrop_;ThemeTokens backdrop_tokens_;AppearanceMode backdrop_mode_=AppearanceMode::kSpectrum;gfx::Size backdrop_size_;float backdrop_scale_=0;
  base::RepeatingCallback<void(views::View*,const gfx::Point&)> show_;
  raw_ptr<views::ScrollView> list_=nullptr;raw_ptr<SidebarRowList> rows_=nullptr;
  std::vector<base::RepeatingCallback<void(const ThemeTokens&)>> restyle_;
@@ -2233,6 +2245,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
    if(!profile) continue;
    const ThemeTokens tokens=SpaceThemeTokens(profile,slot.entry.space);
    if(tokens!=slot.card->tokens()) slot.card->SetTokens(tokens);
+   slot.card->SetMode(ReadThemeSettings(profile->GetOriginalProfile()->GetPrefs()).prism_mode);
   }
  }
  // A control a rebuilt page gives the keyboard back to, by a key that names it.
@@ -3130,6 +3143,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   const auto tokens=SpaceThemeTokens(profile,id);
   auto owned=std::make_unique<SpaceCard>(tokens,key);
   auto* card=at?board->AddChildViewAt(std::move(owned),*at):board->AddChildView(std::move(owned));
+  card->SetMode(ReadThemeSettings(profile->GetOriginalProfile()->GetPrefs()).prism_mode);
   card->SetPreferredSize(gfx::Size(kSpacesCardMax,1));
   card->SetPaintToLayer();card->layer()->SetFillsBoundsOpaquely(false);
   card->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(14));card->layer()->SetMasksToBounds(true);
