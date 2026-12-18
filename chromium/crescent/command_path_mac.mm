@@ -12,7 +12,6 @@ namespace crescent {
 
 namespace {
 
-// An alias that leads to an alias that leads to an alias: past this many it is taken to lead nowhere.
 // A location file is a few hundred bytes.
 constexpr size_t kLocationFileBytes = 64 * 1024;
 
@@ -47,9 +46,16 @@ bool MacIsAliasFile(const base::FilePath& path) {
 
 base::FilePath MacAliasHop(const base::FilePath& alias) {
   @autoreleasepool {
-    NSURL* target = [NSURL URLByResolvingAliasFileAtURL:base::apple::FilePathToNSURL(alias)
-                                                options:NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting
-                                                  error:nil];
+    // The alias file's own bookmark, resolved: what it names, alias or not. (Resolving the alias file itself would follow a chain of aliases to its end, past
+    // any in the middle.)
+    NSData* bookmark = [NSURL bookmarkDataWithContentsOfURL:base::apple::FilePathToNSURL(alias) error:nil];
+    if (!bookmark) return base::FilePath();
+    BOOL stale = NO;
+    NSURL* target = [NSURL URLByResolvingBookmarkData:bookmark
+                                              options:NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting
+                                        relativeToURL:nil
+                                  bookmarkDataIsStale:&stale
+                                                error:nil];
     return target ? base::apple::NSURLToFilePath(target) : base::FilePath();
   }
 }
