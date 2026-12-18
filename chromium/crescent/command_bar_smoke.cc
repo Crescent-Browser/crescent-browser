@@ -94,6 +94,30 @@ int main() {
     CHECK((CommandBarMergeOrder(found, 8) == std::vector<size_t>{2, 3, 4, 0, 1}));
     CHECK((CommandBarMergeOrder(found, 2) == std::vector<size_t>{2, 3}));
   }
+  // The bar's own merge (CommandBarMergeOrderLed): the best action and the best Space keep a row of their own, but never one of a provider's, however short the list is.
+  {
+    // An action and a Space (reserved), two suggestions, then six rows of a provider.
+    std::vector<int> found = {1240, 1240, 1300, 1290};
+    std::vector<size_t> leading;
+    for (int row = 0; row < 6; ++row) {
+      leading.push_back(found.size());
+      found.push_back(kCommandBarProviderScore - row);
+    }
+    CHECK((CommandBarMergeOrderLed(found, 3, {0, 1}, leading) == std::vector<size_t>{4, 5, 6}));
+    CHECK((CommandBarMergeOrderLed(found, 6, {0, 1}, leading) == std::vector<size_t>{4, 5, 6, 7, 8, 9}));
+    CHECK((CommandBarMergeOrderLed(found, 8, {0, 1}, leading) == std::vector<size_t>{4, 5, 6, 7, 8, 9, 0, 1}));
+    // With two rows of a provider and room for three, the reserved action takes the place of a suggestion and the Space is left out.
+    CHECK((CommandBarMergeOrderLed({1240, 1240, 1300, 1290, 1500, 1499}, 3, {0, 1}, {4, 5}) == std::vector<size_t>{4, 5, 0}));
+  }
+  // The row that says why a provider cannot run leads in the same way: over a template that shares its alias, a typed address and a suggestion, but not over the entry a
+  // key was bound to.
+  {
+    const int bound = std::numeric_limits<int>::max();
+    const std::vector<int> found = {kCommandBarProviderScore, 2000, kCommandBarProviderScore, kCommandBarNameStartScore + 50, 1300};
+    CHECK((CommandBarMergeOrderLed(found, 8, {0}, {2}) == std::vector<size_t>{2, 0, 1, 3, 4}));
+    CHECK((CommandBarMergeOrderLed({bound, 2000, kCommandBarProviderScore}, 8, {0}, {2}) == std::vector<size_t>{0, 2, 1}));
+    CHECK((CommandBarMergeOrderLed(found, 8, {0}, {}) == CommandBarMergeOrder(found, 8)));
+  }
 
   // Catalog commands also match by the initials of their name.
   CHECK(CommandBarInitials(u"Show / Hide Sidebar") == u"shs");

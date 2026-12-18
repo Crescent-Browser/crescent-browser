@@ -278,6 +278,7 @@ struct Row {
   std::string user_id;       // kAction from commands.jsonc: the entry's id
   std::u16string user_text;  // ... and, for a template, the text typed after its alias
   bool runnable = true;      // ... false: Return does nothing (a template with no text yet)
+  bool leads = false;        // a provider's row, or the row that says why it cannot run: it leads the list (CommandBarMergeOrderLed)
   // A row of a provider's list (kProviderRowAction): `user_id` is its entry, `user_text` the query its program was asked, and these the row's own two fields.
   std::string provider_value;
   std::string provider_label;
@@ -654,6 +655,7 @@ Row ProviderResultRow(const ProviderBarRow& found, const std::string& entry_id) 
   row.provider_value = found.choice.value;
   row.provider_label = found.choice.label;
   row.runnable = found.runnable;
+  row.leads = true;
   return row;
 }
 
@@ -1582,17 +1584,14 @@ void CommandBar::UpdateProviderQuery() {
   CommandMatchOptions options = EntryMatchOptions(browser_.get());
   options.provider_rows = ShowsProviderRows() && !IsZeroState();
   auto* active = browser_->GetTabStripModel()->GetActiveTab();
-  const config::MenusResolved* menus = &MenuFileEntries::Get().resolved();
-  std::u16string query;
-  const config::CommandEntry* entry = CommandProviderAsked(CommandFileEntries::Get().entries(), user_text_, CommandPageURL(active ? PageURL(active) : GURL()), menus,
-                                                           options, &query);
-  const std::u16string title = entry ? MenuShownName(MenuOverride(menus, entry->id), base::UTF8ToUTF16(entry->title)) : std::u16string();
   ProviderContext context;
-  context.places = CommandPlaces(browser_.get());
+  context.places = base::BindRepeating(
+      [](base::WeakPtr<CommandBar> bar) { return bar && bar->browser_ ? CommandPlaces(bar->browser_.get()) : config::CommandContext(); }, weak_.GetWeakPtr());
   context.private_window = options.off_the_record;
   // No program starts while an input method composes text in the field.
   context.composing = base::BindRepeating([](base::WeakPtr<CommandBar> bar) { return bar && bar->field_ && bar->field_->IsIMEComposing(); }, weak_.GetWeakPtr());
-  provider_session_.Update(entry, title, query, std::move(context), base::BindRepeating(&CommandBar::OnProviderRows, weak_.GetWeakPtr()));
+  provider_session_.Ask(CommandFileEntries::Get().entries(), user_text_, CommandPageURL(active ? PageURL(active) : GURL()), &MenuFileEntries::Get().resolved(), options,
+                        std::move(context), base::BindRepeating(&CommandBar::OnProviderRows, weak_.GetWeakPtr()));
 }
 
 void CommandBar::OnProviderRows() {
@@ -1960,6 +1959,7 @@ void CommandBar::AppendUserCommandRows(std::u16string_view query, std::vector<Ro
     row.user_id = std::move(match.id);
     row.user_text = std::move(match.text);
     row.runnable = match.runnable;
+    row.leads = match.leads;
     row.title = std::move(match.title);
     row.icon = Icon(match.is_template ? vector_icons::kSearchIcon : kOpenInNewIcon);
     rows->push_back(std::move(row));
@@ -2277,14 +2277,17 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     candidates.push_back(std::move(places[i]));
     scores.push_back(place_scores[i]);
   }
-  // A provider's rows, in its program's order, lead; the bar's own results fill the list below them.
+  // A provider's rows, in its program's order, lead; the bar's own results fill the list below them. So does the row that says why a provider cannot run.
   const std::vector<ProviderBarRow> provided = ShowsProviderRows() ? provider_session_.Rows() : std::vector<ProviderBarRow>();
-  for (int& score : scores) score = CommandBarScoreBelowProvider(score, provided.size());
   for (const ProviderBarRow& found : provided) {
     candidates.push_back(ProviderResultRow(found, provider_session_.entry_id()));
     scores.push_back(found.score);
   }
-  for (size_t index : CommandBarMergeOrderKeeping(scores, max_rows_, reserved))
+  std::vector<size_t> leading;
+  for (size_t i = 0; i < candidates.size(); ++i) {
+    if (candidates[i].leads) leading.push_back(i);
+  }
+  for (size_t index : CommandBarMergeOrderLed(std::move(scores), max_rows_, reserved, leading))
     rows->push_back(std::move(candidates[index]));
 }
 
@@ -2677,8 +2680,10 @@ void CommandBar::OnMenusChanged() {
     BuildRows();
     return;
   }
-  // An alias a group has now, or has lost, changes the hint that says Tab enters it.
+  // An alias a group has now, or has lost, changes the hint that says Tab enters it. A provider's alias may have come or gone too: the query that waits for one that has
+  // gone is dropped before it starts, and its rows with it.
   UpdateKeywordHint();
+  UpdateProviderQuery();
   BuildRows();
 }
 

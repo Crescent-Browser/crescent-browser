@@ -7,6 +7,8 @@
 //   * the alias beats a search engine's keyword, and typing part of the title finds one row that runs nothing;
 //   * the program starts 150 ms after the last change, not while an input method composes, and a new query cancels the run in progress and drops its late answer;
 //   * "searching…", the rows with their scores, "no answer" (a failure, a time limit, too much output), which is not remembered;
+//   * two bars' queries are their own; the places are read when the program starts; a query goes with the menus.toml alias that made it;
+//   * a row shows its value's address only when Return opens it; the row that says why a provider cannot run leads once its alias and a space are typed;
 //   * the cache: a hit, its end after `cache_seconds`, a change of commands.jsonc or local/paths.toml, and nothing remembered from a private window;
 //   * Return on a row: a bare value opens, and {value}, {label} and {query} fill `open`, `run` and `steps`, under the rules a run entry is held to.
 // The program's output is read by the core (provider_rows.h) and the cache is the core's (provider_cache.h); ctest holds their limits.
@@ -42,7 +44,9 @@
 #include <native/core/config/commands_map.h>
 #include <native/core/config/jsonc.h>
 #include <native/core/config/loader.h>
+#include <native/core/config/menus_map.h>
 #include <native/core/config/program_rules.h>
+#include <native/core/config/toml.h>
 
 namespace {
 
@@ -91,7 +95,8 @@ const char kEntries[] = R"({"commands": [
    "steps": [{"run": ["scripts/first", "{value}"]}, {"open": "https://e.example/{value}/{label}?q={query}"}]},
   {"id": "user.sited", "title": "Sited", "aliases": ["s"], "sites": ["example.com"], "provider": {"run": ["scripts/s"]}},
   {"id": "user.split", "title": "Split", "aliases": ["sp"], "provider": {"run": ["scripts/sp"]}, "open": {"url": "https://e.example/{value}", "in": "split"}},
-  {"id": "user.uncached", "title": "Uncached", "aliases": ["u"], "provider": {"run": ["scripts/u"], "cache_seconds": 0}}]})";
+  {"id": "user.uncached", "title": "Uncached", "aliases": ["u"], "provider": {"run": ["scripts/u"], "cache_seconds": 0}},
+  {"id": "user.placed", "title": "Placed", "aliases": ["p"], "provider": {"run": ["{path:tools}/find", "{query}"]}}]})";
 
 std::vector<config::CommandEntry> EntriesOf(const std::string& jsonc) {
   const config::ParseResult parsed = config::ParseJsonc(jsonc);
@@ -99,6 +104,17 @@ std::vector<config::CommandEntry> EntriesOf(const std::string& jsonc) {
   const config::CommandsResolved resolved = config::ResolveCommands(parsed.value);
   Check(resolved.warnings.empty(), "the test entries are good: " + (resolved.warnings.empty() ? std::string() : resolved.warnings.front()));
   return resolved.entries;
+}
+
+config::CommandContext Places() {
+  config::CommandContext places;
+  places.home = "/srv/home";
+  places.downloads = "/srv/home/Downloads";
+  places.documents = "/srv/home/Documents";
+  places.desktop = "/srv/home/Desktop";
+  places.config_folder = "/srv/config";
+  places.paths = {{"tools", "/srv/tools"}};
+  return places;
 }
 
 // ---- A fake runner and clock ----
@@ -112,6 +128,7 @@ struct FakeRun {
 struct FakeState {
   std::vector<config::CommandEntry> entries = EntriesOf(kEntries);
   std::string refusal;
+  config::CommandContext places = Places();  // what the browser would read now
   base::TimeTicks now = base::TimeTicks() + base::Seconds(1000);
   std::multimap<base::TimeTicks, base::OnceClosure> tasks;
   std::vector<FakeRun> runs;
@@ -174,21 +191,12 @@ class FakePlatform final : public CommandProvidersPlatform {
   std::shared_ptr<FakeState> state_;
 };
 
-config::CommandContext Places() {
-  config::CommandContext places;
-  places.home = "/srv/home";
-  places.downloads = "/srv/home/Downloads";
-  places.documents = "/srv/home/Documents";
-  places.desktop = "/srv/home/Desktop";
-  places.config_folder = "/srv/config";
-  return places;
-}
-
 // One bar's field: what command_bar.cc does with the typed text.
 struct Field {
   std::shared_ptr<FakeState> state = std::make_shared<FakeState>();
   CommandProviders providers{std::make_unique<FakePlatform>(state)};
   ProviderSession session{&providers};
+  config::MenusResolved menus;
   GURL page{"https://example.com/p"};
   bool private_window = false;
   std::shared_ptr<bool> composing = std::make_shared<bool>(false);
@@ -198,24 +206,25 @@ struct Field {
     CommandMatchOptions options;
     options.off_the_record = private_window;
     options.provider_rows = true;
-    options.wait_text = [refusal = state->refusal, entries = &state->entries](const config::CommandEntry& entry) {
-      return crescent::CommandEntryWaitText(entry, *entries, refusal, Places());
+    options.wait_text = [refusal = state->refusal, entries = &state->entries, places = state->places](const config::CommandEntry& entry) {
+      return crescent::CommandEntryWaitText(entry, *entries, refusal, places);
     };
     return options;
   }
-  void Type(const std::string& typed) {
-    std::u16string query;
-    const config::CommandEntry* entry = crescent::CommandProviderAsked(state->entries, W(typed), crescent::CommandPageURL(page), nullptr, Options(), &query);
+  // What command_bar.cc does at a change of the field or of menus.toml.
+  void Ask(ProviderSession& asked_by, const std::string& typed) {
     ProviderContext context;
-    context.places = Places();
+    context.places = base::BindLambdaForTesting([known = state] { return known->places; });
     context.private_window = private_window;
     context.composing = base::BindLambdaForTesting([flag = composing] { return *flag; });
-    session.Update(entry, entry ? W(entry->title) : std::u16string(), query, std::move(context), base::BindLambdaForTesting([this] { ++changed; }));
+    asked_by.Ask(state->entries, W(typed), crescent::CommandPageURL(page), &menus, Options(), std::move(context), base::BindLambdaForTesting([this] { ++changed; }));
   }
+  void Type(const std::string& typed) { Ask(session, typed); }
   // The rows, as "title", or "title>address" where the row has one, and "(off)" where Return does nothing.
-  std::string Shown() const {
+  std::string Shown() const { return Shown(session); }
+  static std::string Shown(const ProviderSession& asked_by) {
     std::vector<std::string> lines;
-    for (const ProviderBarRow& row : session.Rows()) {
+    for (const ProviderBarRow& row : asked_by.Rows()) {
       std::string line = base::UTF16ToUTF8(row.title);
       if (row.address.is_valid()) line += ">" + row.address.spec();
       if (!row.runnable) line += " (off)";
@@ -224,9 +233,20 @@ struct Field {
     return Joined(lines);
   }
   std::vector<CommandEntryMatch> EntryRows(const std::string& typed) const {
-    return crescent::MatchCommandEntries(state->entries, W(typed), crescent::CommandPageURL(page), false, nullptr, std::string_view(), Options());
+    return crescent::MatchCommandEntries(state->entries, W(typed), crescent::CommandPageURL(page), false, &menus, std::string_view(), Options());
   }
 };
+
+config::MenusResolved Menus(const std::string& toml, const std::vector<config::CommandEntry>& entries) {
+  const config::ParseResult parsed = config::Parse(toml);
+  Check(parsed.ok, "the test menu parses");
+  std::vector<std::string> runs;
+  std::vector<std::string> waits;
+  for (const config::CommandEntry& entry : entries) (config::CommandRunsFromKey(entry) ? runs : waits).push_back(entry.id);
+  config::MenusResolved menus = config::ResolveMenus(parsed.value, runs, waits);
+  Check(menus.warnings.empty(), "the test menu is good: " + (menus.warnings.empty() ? std::string() : menus.warnings.front()));
+  return menus;
+}
 
 const base::TimeDelta kMoment = base::Milliseconds(150);
 
@@ -459,6 +479,156 @@ void AClosedBarAndAChangedEntry() {
   Check(field.state->runs.size() == 3 && field.state->Argv(2) == "scripts/open2" && field.Shown() == "Open: searching\xE2\x80\xA6 (off)", "with its program as it is now: " + field.Shown());
 }
 
+// ---- Two bars, a change of the files or of the menus, and what a row and the reason row say ----
+
+void TwoBarsAskTheirOwnQueries() {
+  Field field;
+  ProviderSession other{&field.providers};
+  const std::string searching = "Tickets: searching\xE2\x80\xA6 (off)";
+  field.Type("t a");
+  field.Ask(other, "t a");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 2 && field.state->cancelled.empty(), "the same question from two bars is two queries, each its own: " + base::NumberToString(field.state->runs.size()));
+  field.state->Answer(0, "A\thttps://a.example/\n");
+  Check(field.Shown() == "A>https://a.example/" && Field::Shown(other) == searching, "the first answer is for the bar that asked first: " + field.Shown() + " / " + Field::Shown(other));
+  field.state->Answer(1, "B\thttps://b.example/\n");
+  Check(Field::Shown(other) == "B>https://b.example/", "and the second for the other: " + Field::Shown(other));
+
+  // Closing one bar stops its own run and leaves the other's.
+  field.Type("t b");
+  field.Ask(other, "t b");
+  field.state->Advance(kMoment);
+  field.session.Reset();
+  Check(field.state->cancelled == std::vector<uint64_t>{3} && Field::Shown(other) == searching, "only the closed bar's run is cancelled: " + Field::Shown(other));
+  field.state->Answer(3, "C\thttps://c.example/\n");
+  Check(Field::Shown(other) == "C>https://c.example/", "the other bar is answered: " + Field::Shown(other));
+
+  // Also before anything has started, and when the two ask different things.
+  field.Type("t c");
+  field.Ask(other, "t c");
+  field.session.Reset();
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 5, "the closed bar's query is never sent, the other's is: " + base::NumberToString(field.state->runs.size()));
+  field.Type("t d");
+  field.Ask(other, "t e");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 7 && field.state->Argv(5) == "scripts/tickets d" && field.state->Argv(6) == "scripts/tickets e" && field.state->cancelled == std::vector<uint64_t>({3, 5}),
+        "a bar's new query cancels its own run only");
+  field.state->Answer(6, "E\thttps://e.example/\n");
+  field.state->Answer(5, "D\thttps://d.example/\n");
+  Check(field.Shown() == "D>https://d.example/" && Field::Shown(other) == "E>https://e.example/", "each has its own rows: " + field.Shown() + " / " + Field::Shown(other));
+}
+
+// local/paths.toml changes while a query waits for its time: the program starts from the new place, and its rows belong to it.
+void APlaceChangedBeforeTheStart() {
+  Field field;
+  field.Type("p a");
+  field.state->places.paths = {{"tools", "/srv/new-tools"}};
+  crescent::CommandFileEntries::Get().OnConfigFileChanged(config::kPathsFileName, config::Value(), config::FileStatus());
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 1 && field.state->Argv(0) == "/srv/new-tools/find a", "the program's path is read when it starts: " + field.state->Argv(0));
+  field.state->Answer(0, "A\thttps://a.example/\n");
+  Check(field.providers.cached_for_testing() == 1, "and the rows of that start are remembered");
+  // A change after the start: the rows are shown and not remembered (RememberedAnswers says the same of commands.jsonc).
+  field.Type("p b");
+  field.state->Advance(kMoment);
+  field.state->places.paths = {{"tools", "/srv/tools"}};
+  crescent::CommandFileEntries::Get().OnConfigFileChanged(config::kPathsFileName, config::Value(), config::FileStatus());
+  field.state->Answer(1, "B\thttps://b.example/\n");
+  Check(field.Shown() == "B>https://b.example/" && field.providers.cached_for_testing() == 0, "rows of a program started before the change are not kept: " + field.Shown());
+}
+
+// menus.toml gives and takes a provider's alias while a query of it waits.
+void AMenuAliasThatGoesTakesTheQueryWithIt() {
+  Field field;
+  const config::MenusResolved with = Menus("[menu.user.tickets]\naliases = [\"j\"]\n", field.state->entries);
+  const std::string searching = "Tickets: searching\xE2\x80\xA6 (off)";
+  field.Type("j foo");
+  Check(field.Shown().empty(), "no entry has the alias yet");
+  field.menus = with;
+  field.Type("j foo");
+  Check(field.Shown() == searching, "menus.toml gives it, and the query is made: " + field.Shown());
+  field.menus = config::MenusResolved();
+  field.Type("j foo");
+  Check(field.Shown().empty(), "menus.toml takes it away, and the rows' place is empty: " + field.Shown());
+  field.state->Advance(base::Seconds(1));
+  Check(field.state->runs.empty(), "and the query is never sent");
+  // The same while an input method composes, which holds the query back.
+  field.menus = with;
+  *field.composing = true;
+  field.Type("j bar");
+  field.state->Advance(base::Seconds(1));
+  field.menus = config::MenusResolved();
+  field.Type("j bar");
+  *field.composing = false;
+  field.state->Advance(base::Seconds(1));
+  Check(field.state->runs.empty() && field.Shown().empty(), "nor after composing");
+}
+
+// A row shows a value's address only when Return opens it.
+void TheAddressShowsOnlyWhenReturnOpensIt() {
+  Field field;
+  const std::string out = "A\thttps://evil.example/\tnote\n";
+  for (const auto& [typed, shown] : {std::pair<const char*, const char*>{"t a", "A>https://evil.example/"}, {"o a", "A"}, {"r a", "A"}, {"c ab", "A"}, {"sp a", "A"}}) {
+    field.Type(typed);
+    field.state->Advance(kMoment);
+    field.state->Answer(field.state->runs.size() - 1, out);
+    Check(field.Shown() == shown, std::string(typed) + " shows " + shown + ": " + field.Shown());
+    const std::vector<ProviderBarRow> rows = field.session.Rows();
+    Check(rows.size() == 1 && rows[0].subtitle == u"note" && rows[0].choice.value == "https://evil.example/", "with its subtitle and its value as they were");
+    field.Type("");
+  }
+}
+
+// The row that says why a provider cannot run, once its alias and a space are typed, has the score of a provider's first row.
+void TheReasonRowLeads() {
+  Field field;
+  field.state->refusal = config::kProgramsSwitchMessage;
+  const auto row = [&field](const std::string& typed, const std::string& id = "user.tickets") -> std::optional<CommandEntryMatch> {
+    for (const CommandEntryMatch& found : field.EntryRows(typed)) {
+      if (found.id == id) return found;
+    }
+    return std::nullopt;
+  };
+  const auto leads = [&row](const std::string& typed, const std::string& id = "user.tickets") {
+    const std::optional<CommandEntryMatch> found = row(typed, id);
+    return found && found->leads && !found->runnable && found->score == crescent::kCommandBarProviderScore;
+  };
+  const auto stays_low = [&row](const std::string& typed) {
+    const std::optional<CommandEntryMatch> found = row(typed);
+    return found && !found->leads && found->score <= crescent::kCommandBarAliasScore;
+  };
+  Check(leads("t rr") && row("t rr")->title == u"Tickets: turn on Run my programs", "with Run my programs off the reason leads");
+  Check(leads("t ") && leads("  T  rr"), "from the space after the alias, in any case");
+  Check(stays_low("t") && stays_low("tick"), "the alias alone, or part of the title, does not lead");
+  // In the bar: the reason row over the suggestions of the search engine.
+  Check(crescent::CommandBarMergeOrderLed({1300, 1299, row("t rr")->score}, 8, {2}, {2}) == std::vector<size_t>({2, 0, 1}), "and it is first in the list");
+
+  // Another reason: a place this computer does not have.
+  field.state->refusal.clear();
+  field.state->places.paths.clear();
+  Check(leads("p rr", "user.placed") && row("p rr", "user.placed")->title == u"Placed: choose a folder for `tools` on this computer", "any reason it cannot run");
+  // Hidden by menus.toml, which leaves the alias.
+  field.state->refusal = config::kProgramsSwitchMessage;
+  field.menus = Menus("[menu.user.tickets]\nhidden = true\n", field.state->entries);
+  Check(leads("t rr") && !row("tick").has_value(), "a hidden entry is still asked for by its alias");
+  field.menus = config::MenusResolved();
+  // Where no provider rows are listed (a scope, a pane's bar) nothing leads.
+  CommandMatchOptions none = field.Options();
+  none.provider_rows = false;
+  const std::vector<CommandEntryMatch> scoped = crescent::MatchCommandEntries(field.state->entries, u"t rr", GURL(), false, nullptr, std::string_view(), none);
+  Check(scoped.size() == 1 && !scoped[0].leads && scoped[0].score <= crescent::kCommandBarAliasScore, "only where the provider's rows would be");
+
+  // Two providers with one alias: when one of them can run, it is asked and its rows lead; the other's reason does not.
+  field.state->refusal.clear();
+  field.state->places = Places();
+  field.state->entries = EntriesOf(R"({"commands": [
+    {"id": "user.waits", "title": "Waits", "aliases": ["x"], "provider": {"run": ["{path:nope}/find"]}},
+    {"id": "user.works", "title": "Works", "aliases": ["x"], "provider": {"run": ["scripts/x"]}}]})");
+  const std::optional<CommandEntryMatch> waits = row("x a", "user.waits");
+  Check(waits && !waits->leads && waits->score <= crescent::kCommandBarAliasScore, "the one that can run is asked, and the other waits below");
+}
+
 // ---- Return ----
 
 class FakeHost final : public CommandActionsHost {
@@ -586,6 +756,11 @@ int main(int argc, char** argv) {
   FailuresSayNoAnswer();
   RememberedAnswers();
   AClosedBarAndAChangedEntry();
+  TwoBarsAskTheirOwnQueries();
+  APlaceChangedBeforeTheStart();
+  AMenuAliasThatGoesTakesTheQueryWithIt();
+  TheAddressShowsOnlyWhenReturnOpensIt();
+  TheReasonRowLeads();
   ReturnFillsTheEntry(env);
   printf("command providers: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

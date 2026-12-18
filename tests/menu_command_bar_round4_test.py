@@ -58,7 +58,8 @@ class BoundEntryLeadsTheListTest(unittest.TestCase):
         self.assertRegex(typed, r"auto actions = scoped \? std::vector<Row>\(\) : ActionRows\(query, 3, &action_scores\);")
         self.assertRegex(typed, r"scores\.push_back\(action_scores\[i\]\);")
         self.assertNotRegex(typed, r"action_scores\[[^\]]*\]\s*=[^=]|std::min\(action_scores|std::max\(action_scores", "a score of an action is changed before the merge")
-        self.assertIn("CommandBarMergeOrderKeeping(scores, max_rows_, reserved)", typed)
+        # The merge holds the other scores below the rows the person asked for by name (a provider's), and keeps the highest score there is (command_bar_smoke).
+        self.assertIn("CommandBarMergeOrderLed(std::move(scores), max_rows_, reserved, leading)", typed)
         # The best action keeps a row: it is the bound entry when there is one, and it is put first by its score.
         self.assertRegex(typed, r"if \(!actions\.empty\(\)\) reserved\.push_back\(candidates\.size\(\)\);")
         # @actions lists the actions on their own, by score.

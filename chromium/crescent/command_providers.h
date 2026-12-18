@@ -5,10 +5,11 @@
 //
 // CommandProviders, one for the browser, asks the program:
 //   * the program starts 150 ms after the last change of the query, and not while an input method is composing text;
-//   * a new query for a provider cancels the run in progress for it, and a late answer is dropped;
+//   * a new query of a field cancels the one that field had asked and the run in progress for it, and a late answer is dropped. Each field's query is its own, also when two
+//     ask the same: the runner runs one at a time for each provider, so the second waits for the first;
 //   * an answer is remembered for `cache_seconds` (config::ProviderCache), in memory only, by the entry's id and content and the exact query. A change of commands.jsonc
 //     or local/paths.toml drops every answer. An answer asked for in a private or guest window is not remembered;
-//   * the program is filled and checked as a `run` is (config::FillRunArguments), started by ScriptRunner as ScriptKind::kProvider (one run for each provider, two in all),
+//   * the program is filled, with the places as they are when it starts, and checked as a `run` is (config::FillRunArguments), started by ScriptRunner as ScriptKind::kProvider (one run for each provider, two in all),
 //     and its output read by config::ParseProviderRows.
 // It starts nothing while programs cannot run (Run my programs off, or a system programs do not run on).
 //
@@ -23,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -37,10 +39,13 @@
 #include "crescent/script_runner.h"
 #include "url/gurl.h"
 #include <native/core/config/commands_map.h>
+#include <native/core/config/menus_map.h>
 #include <native/core/config/provider_cache.h>
 #include <native/core/config/provider_rows.h>
 
 namespace crescent {
+
+struct CommandMatchOptions;  // command_file_entries.h
 
 // How long after the last change of the query the program starts.
 inline constexpr base::TimeDelta kProviderDebounce = base::Milliseconds(150);
@@ -78,7 +83,8 @@ class CommandProvidersPlatform {
 
 // What the asking window gives with a query.
 struct ProviderContext {
-  config::CommandContext places;  // what the program's path is filled with
+  // What the program's path is filled with, read when the program starts (local/paths.toml may change while the query waits). Null: no places.
+  base::RepeatingCallback<config::CommandContext()> places;
   bool private_window = false;    // a private or guest window: its answers are not remembered
   // Whether an input method is composing text in the field now: no program starts while it is. Null: never.
   base::RepeatingCallback<bool()> composing;
@@ -94,9 +100,9 @@ class CommandProviders {
   ~CommandProviders();
 
   // Asks the provider `entry_id` for `query`. Returns what can be shown now: the remembered rows, kSearching, or kNone when nothing is asked. After kSearching, `done` is
-  // run once with the answer, unless another query for the same provider or Cancel comes first.
+  // run once with the answer, unless Cancel with the answer's ticket comes first (or the entry changes before the program starts, when the asker asks again).
   ProviderAnswer Query(const std::string& entry_id, const std::string& query, ProviderContext context, base::OnceCallback<void(ProviderAnswer)> done);
-  // Drops the query with this ticket, if it is still the one asked: its program is cancelled and its `done` is not run.
+  // Drops the query with this ticket, if it has not been answered: its program is cancelled and its `done` is not run. No other query is touched.
   void Cancel(uint64_t ticket);
   // commands.jsonc or local/paths.toml changed: every remembered answer is dropped.
   void FileChanged();
@@ -104,17 +110,17 @@ class CommandProviders {
   size_t cached_for_testing() const { return cache_.Size(); }
 
  private:
-  // The one query of a provider that waits for its time or for its program.
+  // One query that waits for its time or for its program.
   struct Flight {
     Flight();
     Flight(Flight&&);
     Flight& operator=(Flight&&);
     ~Flight();
+    std::string entry_id;
     std::string content;  // config::ProviderCacheContent of the entry that was asked
     std::string query;
-    uint64_t ticket = 0;
     uint64_t run = 0;  // 0 until the program is asked for
-    uint64_t epoch = 0;
+    uint64_t epoch = 0;  // taken with the places, when the program starts
     int cache_seconds = 0;
     config::ProviderRowLimits limits;
     ProviderContext context;
@@ -122,13 +128,12 @@ class CommandProviders {
   };
 
   int64_t NowMs();
-  void Drop(const std::string& entry_id);
-  void Send(const std::string& entry_id, uint64_t ticket);
-  void Ended(const std::string& entry_id, uint64_t ticket, ScriptResult result);
-  void Finish(const std::string& entry_id, ProviderAnswer answer);
+  void Send(uint64_t ticket);
+  void Ended(uint64_t ticket, ScriptResult result);
+  void Finish(uint64_t ticket, ProviderAnswer answer);
 
   std::unique_ptr<CommandProvidersPlatform> platform_;
-  std::map<std::string, Flight> flights_;  // by entry id
+  std::map<uint64_t, Flight> flights_;  // by ticket
   config::ProviderCache cache_;
   uint64_t last_ticket_ = 0;
   uint64_t epoch_ = 0;  // moves at each FileChanged: a program started before it is not remembered
@@ -141,7 +146,7 @@ class CommandProviders {
 struct ProviderBarRow {
   std::u16string title;     // the row's label, or "<title>: searching…" and "<title>: no answer"
   std::u16string subtitle;  // the program's own third field
-  GURL address;             // the row's value when it is a web address: the row's detail shows it
+  GURL address;             // the row's value when it is a web address and Return opens it (no open, run or steps): the row's detail shows it
   int score = 0;
   bool runnable = false;         // false: Return does nothing
   config::ProviderChoice choice;  // when runnable
@@ -154,6 +159,10 @@ class ProviderSession {
   ProviderSession& operator=(const ProviderSession&) = delete;
   ~ProviderSession();
 
+  // What the bar does at each change of its field, of commands.jsonc and of menus.toml: asks the provider `typed` names on `page` (CommandProviderAsked; `page` as
+  // CommandPageURL gives it), with the title `menus` gives it, or drops the query when the text names none.
+  void Ask(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, const config::MenusResolved* menus,
+           const CommandMatchOptions& options, ProviderContext context, base::RepeatingClosure changed);
   // The provider the field's text asks now (null: none), its title as the bar shows it, and the query. It is asked only when the entry or the query is not what is asked
   // already. `changed` is run when a later answer to it comes in.
   void Update(const config::CommandEntry* entry, const std::u16string& title, const std::u16string& query, ProviderContext context, base::RepeatingClosure changed);
@@ -173,6 +182,7 @@ class ProviderSession {
   std::string content_;
   std::u16string title_;
   std::u16string query_;
+  bool opens_value_ = false;  // the entry has no open, run or steps: Return opens a row's value
   ProviderAnswer answer_;
   uint64_t generation_ = 0;  // moves at each new query and at Reset: an answer to an older one is dropped
   base::WeakPtrFactory<ProviderSession> weak_{this};

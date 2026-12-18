@@ -177,6 +177,7 @@ struct CommandEntryMatch {
   bool runnable = true;  // false: a template with no text yet, or an entry that cannot run now (`waits`); Return does nothing
   bool is_template = false;  // the entry's URL has {query}
   std::string waits;     // why the entry cannot run now ("turn on Run my programs"); empty when it can. The title then ends with it
+  bool leads = false;    // a provider that was asked for by its alias and a space and cannot run: this row says why, in the place of its rows
   int score = 0;
 };
 
@@ -315,6 +316,15 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
   // The entry a key opened the bar for leads: whatever else the word finds, and whatever else the bar lists.
   const auto led = [bound_id](const config::CommandEntry& entry, int score) { return !bound_id.empty() && entry.id == bound_id ? kCommandBarBoundEntryScore : score; };
   const config::CommandEntry* asked = CommandProviderAsked(entries, typed, page, menus, options, nullptr);
+  // A provider that cannot run, asked for by its alias and a space where its rows would be listed (and no other provider is asked): the row that says why has the score of
+  // a provider's first row, unless a key's entry is ahead of it (CommandBarMergeOrderLed holds the other results below it).
+  const auto explain = [&](const config::CommandEntry& entry, CommandEntryMatch& row) {
+    if (asked || !options.provider_rows || entry.kind != config::CommandKind::kProvider || row.waits.empty() || lead_word.empty()) return;
+    const std::vector<std::u16string> selectors = CommandEntrySelectors(entry, MenuOverride(menus, entry.id));
+    if (std::find(selectors.begin(), selectors.end(), lead_word) == selectors.end()) return;
+    row.leads = true;
+    row.score = std::max(row.score, kCommandBarProviderScore);
+  };
   for (const config::CommandEntry& entry : entries) {
     if (&entry == asked || !CommandOfferedHere(entry, entries, page, options.off_the_record)) continue;
     // A provider takes text as a template does, and unlike one it is never run from this row.
@@ -352,6 +362,7 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
       }
       settle(match);
       if (!match.runnable) match.score = std::min(match.score, kCommandBarAliasScore);
+      explain(entry, match);
       match.score = led(entry, match.score);
       found.push_back(std::move(match));
       continue;
@@ -392,6 +403,7 @@ inline std::vector<CommandEntryMatch> MatchCommandEntries(const std::vector<conf
     settle(match);
     if (!match.runnable) score = std::min(score, kCommandBarAliasScore);
     match.score = led(entry, score);
+    explain(entry, match);
     found.push_back(std::move(match));
   }
   return found;

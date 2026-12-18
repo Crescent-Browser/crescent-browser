@@ -195,8 +195,8 @@ Type `issues`, a space, and what to look for. The first word must be the alias, 
 * While the program runs, one row says "Issues: searching…". Return on it does nothing. The bar never waits for your program: you can go on typing, or pick another row.
 * When the program fails, takes too long or prints too much, the row says "Issues: no answer". It is not remembered, so the program is asked again the next time.
 * When the program prints no rows, nothing is shown for it.
-* Each row shows its subtitle, and its address when the value is one. Return runs what the entry says for that row (below).
-* With **Run my programs** off, or on a system where programs do not run, no program starts, and the entry's row says why: "Issues: turn on Run my programs".
+* Each row shows its subtitle. With no `open`, `run` or `steps`, it also shows its address, because that is what Return opens. With one of them it shows no address, even when the value is one. Return runs what the entry says for that row (below).
+* With **Run my programs** off, or on a system where programs do not run, no program starts, and the entry's row says why: "Issues: turn on Run my programs". Once you have typed the alias and a space, that row leads the list, where the program's rows would be. Return on it does nothing. The same goes for any other reason the program cannot run, such as a folder this computer does not have.
 * A provider with `sites` shows nothing on other pages.
 * No program starts while an input method is still composing what you type.
 * The rows show in the command bar itself, not in the bar of a new Split View pane and not inside `@tabs`, `@spaces` or `@actions`.
@@ -235,7 +235,7 @@ The subtitle is optional. A line with no TAB is a row whose value is its label. 
 | label or value | not empty, and not only spaces | the line is dropped |
 | value, when there is no `open`, `run` or `steps` | an `http` or `https` address with `//` after the scheme, a host (a name, or an IPv6 address in brackets), an optional `:port`, no user name or password, no space | the line is dropped |
 
-A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, one run at a time for each provider and two in all. It is stopped when you type again, or after `timeout_ms`. A program that ignores the stop is ended 5 seconds later, and counts against the two until then. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: any change to `commands.jsonc` or `local/paths.toml` makes them be asked for again. A private or guest window remembers nothing. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
+A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, one run at a time for each provider and two in all. It is stopped when you type again, or after `timeout_ms`, and the next query does not wait for it. A stopped run still counts as one of the two while any process it started is running. A program that ignores the stop is ended 5 seconds later, so while two such runs are left, the next query waits. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: any change to `commands.jsonc` or `local/paths.toml` makes them be asked for again. A private or guest window remembers nothing. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
 
 **An example program.** Save it as `scripts/issues` in your config folder, and run `chmod +x scripts/issues`.
 

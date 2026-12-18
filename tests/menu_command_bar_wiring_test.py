@@ -172,6 +172,12 @@ class WiringTest(unittest.TestCase):
             self.assertIn(needle, labels)
         self.assertIn("ShowMenuLabels()", body_of(self.bar, "CommandBar::ShowMenuScope"))
 
+    # A provider's alias may come from menus.toml: the query that waits for one that has gone is dropped before the list is made again (command_providers_smoke tests Ask).
+    def test_a_change_of_the_menus_updates_the_providers_query(self):
+        changed = body_of(self.bar, "CommandBar::OnMenusChanged")
+        self.assertRegex(changed, r"UpdateKeywordHint\(\);\s*UpdateProviderQuery\(\);\s*BuildRows\(\);")
+        self.assertIn("provider_session_.Ask(", body_of(self.bar, "CommandBar::UpdateProviderQuery"))
+
     # ---- what a row of a group is filtered by ----
     def test_a_row_is_offered_by_the_rule_of_the_ordinary_lists(self):
         for name in ("CommandBar::ActionRows", "CommandBar::CommandOfferedHere"):

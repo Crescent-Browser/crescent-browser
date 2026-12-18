@@ -2,7 +2,6 @@
 // The rows of a provider entry: see command_providers.h.
 #include "crescent/command_providers.h"
 
-#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -61,39 +60,30 @@ int64_t CommandProviders::NowMs() {
 ProviderAnswer CommandProviders::Query(const std::string& entry_id, const std::string& query, ProviderContext context, base::OnceCallback<void(ProviderAnswer)> done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const config::CommandEntry* entry = platform_->FindEntry(entry_id);
-  if (!entry || entry->kind != config::CommandKind::kProvider || !platform_->ProgramsRefusal().empty()) {
-    Drop(entry_id);
-    return ProviderAnswer();
-  }
+  if (!entry || entry->kind != config::CommandKind::kProvider || !platform_->ProgramsRefusal().empty()) return ProviderAnswer();
   const std::string content = config::ProviderCacheContent(*entry);
-  // The same question again: the run that is on its way answers it, and tells the one who asked last.
-  if (const auto found = flights_.find(entry_id); found != flights_.end() && found->second.content == content && found->second.query == query) {
-    found->second.context = std::move(context);
-    found->second.done = std::move(done);
-    return {ProviderAnswer::State::kSearching, {}, found->second.ticket};
-  }
-  Drop(entry_id);
   if (std::optional<std::vector<config::ProviderRow>> rows = cache_.Get(entry_id, content, query, NowMs())) {
     return {ProviderAnswer::State::kRows, std::move(*rows), 0};
   }
   Flight flight;
+  flight.entry_id = entry_id;
   flight.content = content;
   flight.query = query;
-  flight.ticket = ++last_ticket_;
   flight.context = std::move(context);
   flight.done = std::move(done);
-  const uint64_t ticket = flight.ticket;
-  flights_[entry_id] = std::move(flight);
-  platform_->After(kProviderDebounce, base::BindOnce(&CommandProviders::Send, weak_.GetWeakPtr(), entry_id, ticket));
+  const uint64_t ticket = ++last_ticket_;
+  flights_[ticket] = std::move(flight);
+  platform_->After(kProviderDebounce, base::BindOnce(&CommandProviders::Send, weak_.GetWeakPtr(), ticket));
   return {ProviderAnswer::State::kSearching, {}, ticket};
 }
 
 void CommandProviders::Cancel(uint64_t ticket) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const auto found = std::ranges::find_if(flights_, [ticket](const auto& pair) { return pair.second.ticket == ticket; });
+  const auto found = flights_.find(ticket);
   if (found == flights_.end()) return;
-  const std::string entry_id = found->first;
-  Drop(entry_id);
+  const uint64_t run = found->second.run;
+  flights_.erase(found);
+  if (run) platform_->Cancel(run);
 }
 
 void CommandProviders::FileChanged() {
@@ -102,71 +92,65 @@ void CommandProviders::FileChanged() {
   ++epoch_;
 }
 
-void CommandProviders::Drop(const std::string& entry_id) {
-  const auto found = flights_.find(entry_id);
-  if (found == flights_.end()) return;
-  const uint64_t run = found->second.run;
-  flights_.erase(found);
-  if (run) platform_->Cancel(run);
-}
-
-void CommandProviders::Send(const std::string& entry_id, uint64_t ticket) {
+void CommandProviders::Send(uint64_t ticket) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const auto found = flights_.find(entry_id);
-  if (found == flights_.end() || found->second.ticket != ticket) return;  // a newer query, or cancelled: this one is never sent
+  const auto found = flights_.find(ticket);
+  if (found == flights_.end()) return;  // cancelled: this one is never sent
   Flight& flight = found->second;
   if (flight.context.composing && flight.context.composing.Run()) {
-    platform_->After(kProviderDebounce, base::BindOnce(&CommandProviders::Send, weak_.GetWeakPtr(), entry_id, ticket));
+    platform_->After(kProviderDebounce, base::BindOnce(&CommandProviders::Send, weak_.GetWeakPtr(), ticket));
     return;
   }
-  const config::CommandEntry* entry = platform_->FindEntry(entry_id);
+  const config::CommandEntry* entry = platform_->FindEntry(flight.entry_id);
   if (!entry || config::ProviderCacheContent(*entry) != flight.content) {
     flights_.erase(found);  // the file changed meanwhile: the bar asks again for the entry as it is now
     return;
   }
   config::RunTexts texts;
   texts.query = flight.query;
-  const config::FilledRun filled = config::FillRunArguments(entry->provider.argv, texts, flight.context.places);
+  // The places and the epoch are taken at the same moment, so that rows are never remembered under an epoch their program's path did not belong to.
+  const config::CommandContext places = flight.context.places ? flight.context.places.Run() : config::CommandContext();
+  flight.epoch = epoch_;
+  const config::FilledRun filled = config::FillRunArguments(entry->provider.argv, texts, places);
   if (!filled.ok) {
     LOG(WARNING) << "Crescent commands: " << entry->title << ": " << filled.problem;
-    Finish(entry_id, {ProviderAnswer::State::kNoAnswer, {}, 0});
+    Finish(ticket, {ProviderAnswer::State::kNoAnswer, {}, 0});
     return;
   }
   flight.cache_seconds = entry->provider.cache_seconds;
   flight.limits = config::ProviderRowLimitsFor(*entry);
-  flight.epoch = epoch_;
   ScriptRequest request;
   request.kind = ScriptKind::kProvider;
-  request.id = entry_id;
+  request.id = flight.entry_id;
   request.declared_in = platform_->DeclaredIn();
   request.argv = filled.argv;
   request.timeout = base::Milliseconds(entry->provider.timeout_ms);
-  flight.run = platform_->Run(std::move(request), base::BindOnce(&CommandProviders::Ended, weak_.GetWeakPtr(), entry_id, ticket));
+  flight.run = platform_->Run(std::move(request), base::BindOnce(&CommandProviders::Ended, weak_.GetWeakPtr(), ticket));
 }
 
-void CommandProviders::Ended(const std::string& entry_id, uint64_t ticket, ScriptResult result) {
+void CommandProviders::Ended(uint64_t ticket, ScriptResult result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const auto found = flights_.find(entry_id);
-  if (found == flights_.end() || found->second.ticket != ticket) return;  // late: the query it answers is not asked any more
+  const auto found = flights_.find(ticket);
+  if (found == flights_.end()) return;  // late: the query it answers is not asked any more
   const Flight& flight = found->second;
   ProviderAnswer answer;
   answer.state = ProviderAnswer::State::kNoAnswer;
   if (result.ok()) {
     config::ProviderRows parsed = config::ParseProviderRows(result.out, flight.limits);
     if (!parsed.over_limit) {
-      if (parsed.dropped) VLOG(1) << "Crescent commands: " << entry_id << ": " << parsed.dropped << " lines were not rows";
+      if (parsed.dropped) VLOG(1) << "Crescent commands: " << flight.entry_id << ": " << parsed.dropped << " lines were not rows";
       answer.state = ProviderAnswer::State::kRows;
       answer.rows = std::move(parsed.rows);
       if (!flight.context.private_window && flight.epoch == epoch_) {
-        cache_.Put(entry_id, flight.content, flight.query, answer.rows, flight.cache_seconds, NowMs());
+        cache_.Put(flight.entry_id, flight.content, flight.query, answer.rows, flight.cache_seconds, NowMs());
       }
     }
   }
-  Finish(entry_id, std::move(answer));
+  Finish(ticket, std::move(answer));
 }
 
-void CommandProviders::Finish(const std::string& entry_id, ProviderAnswer answer) {
-  const auto found = flights_.find(entry_id);
+void CommandProviders::Finish(uint64_t ticket, ProviderAnswer answer) {
+  const auto found = flights_.find(ticket);
   if (found == flights_.end()) return;
   base::OnceCallback<void(ProviderAnswer)> done = std::move(found->second.done);
   flights_.erase(found);
@@ -177,6 +161,14 @@ ProviderSession::ProviderSession(CommandProviders* providers) : providers_(provi
 
 ProviderSession::~ProviderSession() {
   Reset();
+}
+
+void ProviderSession::Ask(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, const config::MenusResolved* menus,
+                          const CommandMatchOptions& options, ProviderContext context, base::RepeatingClosure changed) {
+  std::u16string query;
+  const config::CommandEntry* entry = CommandProviderAsked(entries, typed, page, menus, options, &query);
+  const std::u16string title = entry ? MenuShownName(MenuOverride(menus, entry->id), base::UTF8ToUTF16(entry->title)) : std::u16string();
+  Update(entry, title, query, std::move(context), std::move(changed));
 }
 
 void ProviderSession::Update(const config::CommandEntry* entry, const std::u16string& title, const std::u16string& query, ProviderContext context,
@@ -193,6 +185,7 @@ void ProviderSession::Update(const config::CommandEntry* entry, const std::u16st
   content_ = content;
   title_ = title;
   query_ = query;
+  opens_value_ = entry->provider.action == config::ProviderAction::kOpenAddress;
   answer_ = providers_->Query(id_, base::UTF16ToUTF8(query_), std::move(context),
                               base::BindOnce(&ProviderSession::Answered, weak_.GetWeakPtr(), generation_, std::move(changed)));
 }
@@ -232,7 +225,8 @@ std::vector<ProviderBarRow> ProviderSession::Rows() const {
         ProviderBarRow row;
         row.title = base::UTF8ToUTF16(found.label);
         row.subtitle = base::UTF8ToUTF16(found.subtitle);
-        if (config::IsPlainWebAddress(found.value)) row.address = GURL(found.value);
+        // An entry with its own open, run or steps does something else with the value, so the row does not show it as where Return goes.
+        if (opens_value_ && config::IsPlainWebAddress(found.value)) row.address = GURL(found.value);
         row.score = kCommandBarProviderScore - at++;
         row.runnable = true;
         row.choice = {found.value, found.label, query};

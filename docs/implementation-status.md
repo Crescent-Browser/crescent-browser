@@ -5650,10 +5650,22 @@ Checked by `keychain_retry_smoke` (the rule, no Chromium: `tools/check-policy-sm
 - **Return.** `PlanCommandEntryRun` with the row (`CommandPlanFacts::row`): a bare value opens; `open`, `run` and `steps` are filled with `{value}`, `{label}` and `{query}` and run as `ProviderReturnEntry` through `CommandActions`, so the rules for those kinds apply.
 - **Status.** Each provider's program is declared in `config-status.json` with kind `provider`, and its runs are reported by the runner. A query the runner was told to stop is not reported.
 - **Core.** `CommandRunsInBrowser` is now `CommandRunsFromKey` (false for a provider). `FillRunArguments` takes `{value}` and `{label}`; `ProviderReturnEntry` and `ProviderChoice` are new; `CommandPlaceProblem`, `CommandRunsProgram` and `CommandGivesPageTextToProgram` answer for a provider. A key or a `menus.toml` row for a provider stays inert and says it runs only after its alias.
-- **Runner.** A provider run that was told to stop and has ended gives its queue place back at once, so the next query does not wait the 5 seconds until the group is killed. Its group is still killed then, and a program that ignores `TERM` counts until it ends.
+- **Runner.** A provider run that was told to stop and whose first process has ended is released (`ProgramQueue::Release`): the next query of that provider does not wait the 5 seconds until the group is killed. It stays one of the two providers that run at once while another process of its group runs (`HookProcess::OthersInGroup`), or until the group is killed. The group is killed at the same time as before.
+
+**Round 2** (fixes from a review and a test in a test copy):
+
+* A stopped provider run no longer leaves the count of two at once. Before, a helper that ignored `TERM` let each keystroke start one more group.
+* A change of `menus.toml` updates the pending query, so a query made by an alias that is gone is not sent (`ProviderSession::Ask`, which the bar calls).
+* The places of `local/paths.toml` and the cache's epoch are read together, when the program starts.
+* Two bars' queries are their own: cancelling one does not stop the other, and neither is left on "searching…".
+* A row shows its value's address only when Return opens it (no `open`, `run` or `steps`).
+* The row that says why a provider cannot run leads once its alias and a space are typed (`CommandEntryMatch::leads`, `CommandBarMergeOrderLed`). Before, searches ranked above it.
+* In a short window the best action and the best Space no longer take the places of a provider's rows (`CommandBarMergeOrderLed`).
 
 **Where the design text says less or differs:**
 
+* A row's address shows only when Return opens it. The design says the detail shows the address when the value is one.
+* Each field's query runs on its own, also when two ask the same. The runner's one run for each provider makes the second wait.
 * `Query` returns what can be shown at once and calls back later, and takes the window's places, privacy and composing state with it.
 * The design drops late answers by the bar's `generation_`; each field counts its own queries instead, because the bar's number moves on every rebuild of the list.
 * Answers asked for in a private or guest window are not remembered.
@@ -5661,6 +5673,8 @@ Checked by `keychain_retry_smoke` (the rule, no Chromium: `tools/check-policy-sm
 * A value or query that starts with `/` or `~/` is not passed to a program as a whole argument (the rule that a placeholder may not make a path); for a query this shows "no answer".
 * With **Run my programs** turned off after rows are on screen, Return on a row that only opens a page still opens it; no program starts.
 
-**Checked.** ctest (`commands_map_test`, `keybindings_map_test`, `menus_map_test`, `cli_test`). Chromium smokes written or extended: `command_providers_smoke` (new: fake runner and clock), `command_actions_smoke`, `commands_file_smoke`, `command_bar_smoke`, `script_runner_smoke`, `file_keybindings_smoke`, `menus_file_smoke`.
+**Checked.** ctest (`program_queue_test`, `commands_map_test`, `keybindings_map_test`, `menus_map_test`, `cli_test`). Chromium smokes written or extended: `command_providers_smoke` (new: fake runner and clock), `command_actions_smoke`, `commands_file_smoke`, `command_bar_smoke`, `script_runner_smoke`, `file_keybindings_smoke`, `menus_file_smoke`.
 
-**Not done / not run:** the Chromium code and its smokes are not built or run yet. Nothing has been tried in a running browser: the rows, the selection when rows arrive, composing, and the icons. Windows runs no programs.
+**Run for round 1:** the Chromium code was built and its smokes passed, and a test copy showed the rows, the pause before the program starts, Return, `min_chars` 0, a slow provider, the cache, closing the bar during a run, and the switch off.
+
+**Not done / not run for round 2:** its Chromium code and smokes are not built or run yet. The call from `CommandBar::OnMenusChanged` has no smoke: a source check covers it (`tests/menu_command_bar_wiring_test.py`), and it needs a test by hand. The check that a process group is empty was run on macOS on its own, not on Linux. Composing and the selection when rows arrive have not been tried by hand. Windows runs no programs.
