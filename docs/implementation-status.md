@@ -5665,7 +5665,7 @@ Checked by `keychain_retry_smoke` (the rule, no Chromium: `tools/check-policy-sm
 **Where the design text says less or differs:**
 
 * A row's address shows only when Return opens it. The design says the detail shows the address when the value is one.
-* Each field's query runs on its own, also when two ask the same. The runner's one run for each provider makes the second wait.
+* Each field's query runs on its own, also when two ask the same. The runner runs one at a time for each provider and keeps one waiting, by provider: while one field's query runs, a newer query of any field for that provider replaces the one waiting, and the field whose query was replaced shows "no answer". Only one bar is open at a time (it closes when it loses focus), so this does not come up in use.
 * `Query` returns what can be shown at once and calls back later, and takes the window's places, privacy and composing state with it.
 * The design drops late answers by the bar's `generation_`; each field counts its own queries instead, because the bar's number moves on every rebuild of the list.
 * Answers asked for in a private or guest window are not remembered.

@@ -6,7 +6,8 @@
 // CommandProviders, one for the browser, asks the program:
 //   * the program starts 150 ms after the last change of the query, and not while an input method is composing text;
 //   * a new query of a field cancels the one that field had asked and the run in progress for it, and a late answer is dropped. Each field's query is its own, also when two
-//     ask the same: the runner runs one at a time for each provider, so the second waits for the first;
+//     ask the same. The runner runs one at a time for each provider and keeps one waiting, so while one field's query runs, a newer query of any field for that provider
+//     replaces the one waiting, and the field whose query was replaced shows "no answer";
 //   * an answer is remembered for `cache_seconds` (config::ProviderCache), in memory only, by the entry's id and content and the exact query. A change of commands.jsonc
 //     or local/paths.toml drops every answer. An answer asked for in a private or guest window is not remembered;
 //   * the program is filled, with the places as they are when it starts, and checked as a `run` is (config::FillRunArguments), started by ScriptRunner as ScriptKind::kProvider (one run for each provider, two in all),
