@@ -3,7 +3,9 @@
 
 0001 (vertical tabs/pin key) and 0002 (bundle branding) are fixed. This tool
 rewrites:
-  0003-crescent-product-strings.patch  product-name string files, from upstream
+  0003-crescent-product-strings.patch  product-name string files: upstream to the rule's result
+                                        (tools/generate_product_strings.py); an area patch that also
+                                        edits one of them is stacked on the rule's result
   0005-crescent-prism-brand-assets.patch
                                         branding assets under chrome/app/theme
                                         (Prism icons/logos), as git binary
@@ -33,6 +35,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import generate_product_strings  # noqa: E402
 import patch_stream
 
 root = Path(__file__).resolve().parents[1]
@@ -65,10 +68,7 @@ AREAS = [
       'components/os_crypt/', 'components/safe_browsing/', 'components/contextual_tasks/',
       'components/component_updater/', 'components/performance_manager/'), ()),
 ]
-STRINGS = ['chrome/app/chromium_strings.grd',
-           'chrome/app/settings_chromium_strings.grdp',
-           'components/components_chromium_strings.grd',
-           'components/security_interstitials_strings.grdp']
+STRINGS = list(generate_product_strings.FILES)
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--check', action='store_true', help='Report differences without writing patches')
 args = parser.parse_args()
@@ -123,6 +123,29 @@ def stacked_diff(path):
         return text.replace(f'a{base}', f'a/{path}').replace(f'b{source / path}', f'b/{path}')
 
 
+def text_diff(path, old, new):
+    """The diff of `path` from text `old` to text `new`, made in a scratch folder (the checkout's file is not read)."""
+    with tempfile.TemporaryDirectory() as directory:
+        a, b = Path(directory) / 'a' / path, Path(directory) / 'b' / path
+        for file, text in ((a, old), (b, new)):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        result = subprocess.run(['git', 'diff', '--no-index', '--', str(a), str(b)], cwd=source,
+                                capture_output=True, text=True)
+        return result.stdout.replace(f'a{a}', f'a/{path}').replace(f'b{b}', f'b/{path}')
+
+
+def strings_diffs(path):
+    """(0003's diff of the string file `path`, upstream to the rule's result; and the rest, the rule's result to the
+    checkout, for the area patch that also edits the file, or '')."""
+    upstream = git('show', f'HEAD:{path}')
+    rule = generate_product_strings.transform(upstream)
+    current = (source / path).read_text()
+    if current == rule:
+        return diff_from_head([path]), ''
+    return text_diff(path, upstream, rule), text_diff(path, rule, current)
+
+
 def patch_for(path):
     for name, prefixes, suffixes in AREAS:
         if path.startswith(prefixes) or (suffixes and path.endswith(suffixes)):
@@ -134,8 +157,14 @@ fixed_only = {f for f in fixed_files if f in modified}
 parts = {name: [] for name, _, _ in AREAS}
 parts[MAIN] = []
 brand = []
-for path in sorted(set(modified + untracked) - set(STRINGS)):
-    if path.startswith(BRAND_PREFIX) and path not in fixed_files:
+strings = []
+for path in sorted(set(modified + untracked)):
+    if path in STRINGS and path in modified:
+        rule_part, rest = strings_diffs(path)
+        strings.append(rule_part)
+        if rest:
+            parts[patch_for(path)].append(rest)
+    elif path.startswith(BRAND_PREFIX) and path not in fixed_files:
         brand.append(new_file_diff(path) if path in untracked else diff_from_head([path]))
     elif path in untracked:
         parts[patch_for(path)].append(new_file_diff(path))
@@ -146,7 +175,7 @@ for path in sorted(set(modified + untracked) - set(STRINGS)):
     else:
         parts[patch_for(path)].append(diff_from_head([path]))
 outputs = {
-    '0003-crescent-product-strings.patch': diff_from_head([p for p in STRINGS if p in modified]),
+    '0003-crescent-product-strings.patch': ''.join(strings),
     BRAND_ASSETS: ''.join(brand),
 }
 outputs.update({name: ''.join(texts) for name, texts in parts.items()})

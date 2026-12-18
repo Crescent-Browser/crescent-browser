@@ -212,6 +212,60 @@ class Phrases(unittest.TestCase):
         self.assertEqual(gen.transform('\n'.join(out)), '\n'.join(out))
 
 
+BROWSER = """<grit>
+  <!-- Strings for Chrome's menus. -->
+  <messages>
+    <message name="IDS_RELAUNCH" desc="Asks to relaunch Chrome.">
+      Relaunch Chrome to finish updating Chrome's settings
+    </message>
+    <message name="IDS_STORE" desc="d">
+      Open Chrome Web Store, or import from Google Chrome. Chrome Apps and Chrome apps stay, so do Chrome Remote Desktop and Chrome Enterprise Core.
+    </message>
+    <message name="IDS_OTHER_WORDS" desc="d">
+      ChromeOS, ChromeVox, chrome://settings and <ph name="NAME">$1<ex>Chrome</ex></ph> are not the name
+    </message>
+    <message name="IDS_HELP" desc="d">
+      See the &lt;a href="https://support.google.com/chrome/answer/1"&gt;Chrome help center&lt;/a&gt;, or <ph name="BEGIN">&lt;a&gt;</ph>Google Chrome help<ph name="END">&lt;/a&gt;</ph>
+    </message>
+  </messages>
+  <part file="Chrome_extra.grdp" />
+</grit>"""
+
+
+class Browser(unittest.TestCase):
+    """"Chrome" for the browser becomes Crescent in a message's text; other products keep their names."""
+
+    def setUp(self):
+        self.out = gen.transform(BROWSER).split('\n')
+
+    def test_the_browser_is_crescent_in_a_message_s_text(self):
+        self.assertEqual(self.out[4], "      Relaunch Crescent to finish updating Crescent's settings")
+
+    def test_notes_and_lines_outside_messages_are_left_alone(self):
+        source = BROWSER.split('\n')
+        for number in (1, 3, 16):  # the comment, the tag with its desc, and the <part> line
+            self.assertEqual(self.out[number], source[number])
+
+    def test_other_products_keep_their_names(self):
+        self.assertEqual(self.out[7], BROWSER.split('\n')[7])
+
+    def test_words_that_only_start_with_chrome_and_examples_are_left_alone(self):
+        self.assertEqual(self.out[10], BROWSER.split('\n')[10])
+
+    def test_help_links_name_google_s_help_where_they_go(self):
+        self.assertEqual(self.out[13], '      See the &lt;a href="https://support.google.com/chrome/answer/1"&gt;'
+                                       "Google's help center&lt;/a&gt;, or <ph name=\"BEGIN\">&lt;a&gt;</ph>"
+                                       "Google's help pages<ph name=\"END\">&lt;/a&gt;</ph>")
+
+    def test_the_rule_is_idempotent(self):
+        self.assertEqual(gen.transform('\n'.join(self.out)), '\n'.join(self.out))
+
+    def test_review_lists_a_new_message_that_says_chrome_but_not_one_that_names_another_product(self):
+        new = ('<message name="IDS_A">\n  Update Chrome\n</message>\n'
+               '<message name="IDS_B">\n  Visit the Chrome Web Store\n</message>\n')
+        self.assertEqual(gen.new_messages_to_review('', new), [('IDS_A', 'changed')])
+
+
 class Review(unittest.TestCase):
     OLD = '<message name="IDS_OLD">\n  Chromium\n</message>\n'
     NEW = (OLD + '<message name="IDS_NEW_BODY" desc="d">\n  Sign in to Chromium\n</message>\n'

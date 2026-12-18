@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Make Crescent's product-name string files from upstream's, by rule, instead of by hand-merged patch.
 
-Patch 0003 changes four Chromium string files: every user-visible "Chromium" becomes "Crescent" (and the Safe Browsing
-warning pages, which say "Chrome" outright, are reworded: REWORDED). Done once by hand, it
+Patch 0003 changes Chromium's string files: every user-visible "Chromium" becomes "Crescent", and so does every "Chrome"
+that means the browser (Chromium's own strings say "Chrome" outright in hundreds of places; the Safe Browsing warning
+pages are reworded: REWORDED). Done once by hand, it
 conflicts on nearly every Chromium milestone (49 conflict blocks in two files at 160), because upstream edits the strings
 around those lines all the time. The change is mechanical, so this tool makes it by rule and the rebase tool regenerates
 those files from the new upstream instead of merging them.
@@ -19,6 +20,10 @@ The rule, per line of a string file (.grd / .grdp):
     type);
   - elsewhere `Chromium` becomes `Crescent` (also inside `ChromiumOS`), except inside `<ex>...</ex>` examples and in "The
     Chromium Authors" (the copyright line);
+  - inside a message, the word `Chrome` becomes `Crescent` too (not inside `ChromeOS`, `ChromeVox` or `chrome://`), except
+    inside `<ex>...</ex>` examples and in OTHER_PRODUCTS, the names of things that are not this browser and keep their
+    name (Google Chrome, the Chrome Web Store, Chrome Remote Desktop, Chrome Apps, ...); BROWSER_PHRASES first rewords
+    the few places where the plain swap would be untrue;
   - a message named in REWORDED, whose upstream words are untrue in Crescent, gets those words once, in the place of its whole
     body, however upstream lays the message out: on the line of its opening tag, on one body line, or wrapped over several
     (the further body lines are dropped, so such a message may have fewer lines than upstream's);
@@ -37,7 +42,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ('chrome/app/chromium_strings.grd', 'chrome/app/settings_chromium_strings.grdp',
-         'components/components_chromium_strings.grd', 'components/security_interstitials_strings.grdp')
+         'components/components_chromium_strings.grd', 'components/security_interstitials_strings.grdp',
+         # Strings that say "Chrome" for the browser. Only Google-branded builds use the google_chrome_* files, and the
+         # Chrome OS, Android, iOS, Remote Desktop and Windows sign-in strings are not in a Mac browser, so none is here.
+         # Two are also edited by another patch (0004), which is stacked on this rule's result.
+         'chrome/app/access_code_cast_strings.grdp', 'chrome/app/actor_strings.grdp',
+         'chrome/app/app_management_strings.grdp', 'chrome/app/certificate_manager.grdp',
+         'chrome/app/extensions_strings.grdp', 'chrome/app/generated_resources.grd', 'chrome/app/glic_strings.grdp',
+         'chrome/app/media_router_strings.grdp', 'chrome/app/password_manager_ui_strings.grdp',
+         'chrome/app/profiles_strings.grdp', 'chrome/app/settings_strings.grdp', 'chrome/app/shared_settings_strings.grdp',
+         'chrome/app/skills_strings.grdp', 'chrome/app/support_tool_strings.grdp',
+         'components/autofill_payments_strings.grdp', 'components/autofill_strings.grdp',
+         'components/browsing_data_strings.grdp', 'components/collaboration_strings.grdp',
+         'components/commerce_strings.grdp', 'components/contextual_cueing_strings.grdp',
+         'components/contextual_tasks_strings.grdp', 'components/enterprise_strings.grdp',
+         'components/error_page_strings.grdp', 'components/facilitated_payments_strings.grdp',
+         'components/heavy_ad_intervention_strings.grdp', 'components/history_strings.grdp',
+         'components/management_strings.grdp', 'components/new_or_sad_tab_strings.grdp',
+         'components/omnibox_pedal_ui_strings.grdp', 'components/omnibox_strings.grdp',
+         'components/page_info_strings.grdp', 'components/password_manager_strings.grdp',
+         'components/payments_strings.grdp', 'components/permissions_strings.grdp',
+         'components/personal_context_strings.grdp', 'components/policy_strings.grdp',
+         'components/privacy_sandbox_strings.grd', 'components/reset_password_strings.grdp',
+         'components/search_engine_choice_strings.grdp', 'components/send_tab_to_self_strings.grdp',
+         'components/smart_tab_sharing.grdp', 'components/ssl_errors_strings.grdp',
+         'extensions/strings/extensions_strings.grd')
 KEEP_MESSAGES = frozenset({'IDS_CHROMIUM_SHORCUT_DESCRIPTION'})
 REWORDED = {
     # Safe Browsing's download checks are not built in: nobody turned them off.
@@ -63,6 +92,13 @@ REWORDED = {
 }
 PHRASES = {'in Mac menu bar': 'in the menu bar'}
 NAME = re.compile(r'Chromium(?! Authors)')
+# Products that are not this browser, named as their owners name them: they keep "Chrome".
+OTHER_PRODUCTS = (r'Google Chrome', r'Chrome Web ?[Ss]tore', r'Chrome Webstore', r'Chrome Remote Desktop',
+                  r'Chrome Enterprise', r'Chrome Browser Cloud', r'Chrome Root (?:Store|Program)', r'Chrome [Aa]pps?\b',
+                  r'Chrome for Testing')
+# Where "Chrome" names Google's help pages (where their links go), not the browser.
+BROWSER_PHRASES = {'Chrome help center': "Google's help center", 'Google Chrome help<': "Google's help pages<"}
+BROWSER = re.compile(r'\b(?:' + '|'.join(OTHER_PRODUCTS) + r')|\bChrome\b')
 EXAMPLE = re.compile(r'(<ex>.*?</ex>)')  # an example for translators, kept as it is
 ATTRIBUTION = re.compile(r'made possible by')
 MESSAGE = re.compile(r'<message\s+name="([^"]+)"')
@@ -113,13 +149,21 @@ def walk(text):
     return found
 
 
-def replace_name(line):
-    """`line` with the product name, and each of PHRASES, replaced everywhere except inside `<ex>...</ex>` examples."""
+def replace_browser(text):
+    """`text` with each "Chrome" that means the browser replaced (see OTHER_PRODUCTS and BROWSER_PHRASES)."""
+    for old, new in BROWSER_PHRASES.items():
+        text = text.replace(old, new)
+    return BROWSER.sub(lambda found: 'Crescent' if found.group(0) == 'Chrome' else found.group(0), text)
+
+
+def replace_name(line, in_message=True):
+    """`line` with the product name, and each of PHRASES, replaced everywhere except inside `<ex>...</ex>` examples; the
+    browser's other name ("Chrome") only in a message's text."""
     def one(part):
         part = NAME.sub('Crescent', part)
         for old, new in PHRASES.items():
             part = part.replace(old, new)
-        return part
+        return replace_browser(part) if in_message else part
     parts = EXAMPLE.split(line)
     return ''.join(part if index % 2 else one(part) for index, part in enumerate(parts))
 
@@ -130,7 +174,7 @@ def transform(text):
     def convert(line, message, kind):
         indent = line[:len(line) - len(line.lstrip())]
         if kind == 'replace':
-            return replace_name(line)
+            return replace_name(line, message is not None)
         if kind == 'reword':
             return indent + REWORDED[message]
         if kind == 'reword_close':  # the first body line also closes the message: what follows the closing tag stays
@@ -160,11 +204,16 @@ def new_messages_to_review(old_text, new_text):
             decided[message] = 'changed'  # the rule replaced its whole body with its own words
             continue
         text = OPENING_TAG.match(line).group(2) if kind in ('tail', 'rule', 'reword_tail') and OPENING_TAG.match(line) else line
-        if message and message not in known and kind != 'note' and NAME.search(EXAMPLE.sub('', text)):
+        if message and message not in known and kind != 'note' and names_the_browser(EXAMPLE.sub('', text)):
             decided[message] = 'changed' if kind in ('replace', 'tail') else decided.get(message, 'kept')
             if kind in ('replace', 'tail'):
                 decided[message] = 'changed'
     return sorted(decided.items())
+
+
+def names_the_browser(text):
+    """Whether `text` says "Chromium", or "Chrome" for the browser (a name the rule replaces)."""
+    return bool(NAME.search(text)) or any(found.group(0) == 'Chrome' for found in BROWSER.finditer(text))
 
 
 def git_text(repo, rev, path):

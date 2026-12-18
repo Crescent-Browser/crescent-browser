@@ -42,7 +42,7 @@ index 4765f10..9174c09 100644
  </dict>
  </plist>
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index fb791c67e0..0cf3048b9f 100644
+index 91ce212631..0acb38854c 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
 @@ -5968,7 +5968,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
@@ -127,7 +127,7 @@ index fb791c67e0..0cf3048b9f 100644
        </if>
        <if expr="not is_macosx">
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index 58b7213..70f8677 100644
+index b9794d979a..cf232f87fe 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -1599,6 +1599,12 @@
