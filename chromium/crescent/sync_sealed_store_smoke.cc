@@ -15,6 +15,7 @@
 #include "base/files/file_path.h"
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/keychain_test_encryptors.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
 #include <native/core/sync/providers/openssl_crypto.h>
@@ -245,6 +246,54 @@ void ASpaceThatJoins() {
         "a new store is only marked: no data key is made for nothing");
 }
 
+// The Keychain that refuses and then allows (what Try again makes happen on a Mac whose prompt was closed). A refused Keychain is not an empty one: Chromium keeps its provider in the key
+// ring with no key, so the data key row can be seen but not opened, and nothing can be sealed. Each start is a new store over the same file, as a restart or a second try makes.
+void AKeychainThatRefusesThenAllows() {
+  using crescent::keychain_testing::AllowedEncryptor;
+  using crescent::keychain_testing::RefusedEncryptor;
+  Fixture f;
+  const crescent_store* raw = f.file.table();
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    auto refused = f.Another(RefusedEncryptor());
+    Check(!Commit(refused->table(), "secret", "k", "must not be stored in the clear"), "try " + std::to_string(attempt) + ": a secret is refused when the Keychain refused");
+    Check(Commit(refused->table(), "open", "k", "fine") && Get(raw, "open", "k").value == "fine", "an unsealed space is still written");
+    Check(!Get(raw, "secret", "k").present && !Get(raw, "host.dek", "v1").present, "and no secret and no data key reached the file");
+  }
+  auto allowed = f.Another(AllowedEncryptor());
+  Check(Commit(allowed->table(), "secret", "k", "the vault key"), "the next try, with the Keychain allowed, seals it");
+  const std::string dek = Get(raw, "host.dek", "v1").value, value = Get(raw, "secret", "k").value;
+  Check(!dek.empty() && !value.empty() && static_cast<uint8_t>(value[0]) == 0x02, "sealed on disk");
+
+  // Refused again, on a later start: what is stored is a failed read, never an empty one, and nothing is replaced or added.
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    auto refused = f.Another(RefusedEncryptor());
+    const Read read = Get(refused->table(), "secret", "k");
+    Check(read.rv != 0 && !read.present, "try " + std::to_string(attempt) + " after: a failed read, not an empty one");
+    Check(!Commit(refused->table(), "secret", "k", "another key") && !Commit(refused->table(), "secret", "k2", "x"), "nothing is written over it, nothing new is sealed");
+    Rows rows;
+    Check(refused->table()->scan(refused->table()->user, "secret", B(""), 0, &Collect, &rows) != 0, "a scan fails rather than shows nothing");
+  }
+  Check(Get(raw, "host.dek", "v1").value == dek && Get(raw, "secret", "k").value == value, "the data key and the value are byte for byte what they were");
+  auto another_keychain = f.Another(AllowedEncryptor("other"));
+  Check(Get(another_keychain->table(), "secret", "k").rv != 0 && !Commit(another_keychain->table(), "secret", "k2", "x") && Get(raw, "host.dek", "v1").value == dek,
+        "another Keychain's key cannot open them either, and replaces nothing");
+  Check(Get(f.Another(AllowedEncryptor())->table(), "secret", "k").value == "the vault key", "the Keychain that allowed it before opens it, from a new ask");
+
+  // Rows an earlier build left in the clear are sealed only once the Keychain allows, whole or not at all.
+  Fixture earlier;
+  const crescent_store* old_rows = earlier.file.table();
+  const std::string tree = "{\"v\":2,\"nodes\":[]}";
+  Check(Commit(old_rows, "secret", "confirmed", tree), "a row from an earlier build");
+  {
+    auto refused = earlier.Another(RefusedEncryptor());
+    Check(!refused->SealExisting({"secret"}) && Get(old_rows, "secret", "confirmed").value == tree && !Get(old_rows, "host.sealed", "secret").present && !Get(old_rows, "host.dek", "v1").present,
+          "with the Keychain refused nothing is sealed and nothing is changed");
+  }
+  auto allowed_later = earlier.Another(AllowedEncryptor());
+  Check(allowed_later->SealExisting({"secret"}) && Get(allowed_later->table(), "secret", "confirmed").value == tree && static_cast<uint8_t>(Get(old_rows, "secret", "confirmed").value[0]) == 0x02,
+        "and it is sealed at the next try that is allowed");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -255,6 +304,7 @@ int main(int argc, char** argv) {
   TheDataKeyFollowsTheTransaction();
   WhatCannotBeSealed();
   ASpaceThatJoins();
+  AKeychainThatRefusesThenAllows();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

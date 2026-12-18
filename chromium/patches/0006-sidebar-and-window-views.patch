@@ -361,7 +361,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
 +    "//crescent:phone_sync_collect",
 +    "//crescent:profile_delete_policy",
 +    "//crescent:sync_hub_service",
-+    "//crescent:keychain_namespace",
++    "//crescent:keychain_namespace", "//crescent:keychain_retry",
 +    "//components/os_crypt/async/browser",
 +    "//services/network/public/cpp",
 +    "//components/zoom",

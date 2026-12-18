@@ -36,6 +36,7 @@
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_move_worker.h"
 #include "crescent/hub_move_files.h"
+#include "crescent/keychain_retry.h"
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/phone_sync.h"
@@ -427,7 +428,7 @@ void HostedMove::Call(Wish wish) {
     Schedule(kHoldWait);
     return;
   }
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(&HostedMove::OnEncryptor, weak_.GetWeakPtr(), wish));
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce(&HostedMove::OnEncryptor, weak_.GetWeakPtr(), wish));
 }
 
 void HostedMove::OnEncryptor(Wish wish, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
@@ -676,7 +677,7 @@ void HostedMove::Swap() {
 }
 
 void HostedMove::WriteRecords() {
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<HostedMove> self, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
         if (!self) return;
         auto input = std::make_unique<StepInput>();
@@ -791,7 +792,7 @@ void HostedMove::FinishRole() {
     for (const auto& [id, account] : SignedIn()) {
       if (id == Str("account")) account->ForgetHostedChoice();
     }
-    phone_sync::PhoneSync::Get()->TurnOn();
+    phone_sync::PhoneSync::Get()->TurnOnQuietly();  // a step of the move, not a click: a refusal is asked about again only when the person chooses Try again
     hub_start_ticks_ = 0;
     hub_start_watch_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&HostedMove::AfterHubStart, base::Unretained(this)));
   }
