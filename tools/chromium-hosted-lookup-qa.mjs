@@ -113,7 +113,7 @@ async function run(cloudLibrary) {
         'The hosted route must be asked only after hub-setup says the library is on Cloud');
       console.log('PASS an account on Crescent Cloud is taken to the hosted route with an installation proof, and a refusal is said plainly');
     } else {
-      await waitFor(() => evaluate("window.crescentWelcome?.step === 9 && !document.getElementById('setup-host').disabled"), 'the choice of where the library lives');
+      await waitFor(() => evaluate("window.crescentWelcome?.step === 9 && !document.getElementById('use-local').disabled && !document.getElementById('plan-go-free').disabled"), 'the choice of how to use Crescent (page 2)');
       assert.ok(requests.includes('hub-setup'), 'The browser never asked hub-setup');
       assert.ok(!requests.includes('hosted-hub'), 'An account with no library was asked about Crescent Cloud before any choice');
       console.log('PASS a fresh Profile is offered the choice after one hub-setup lookup with an installation proof');

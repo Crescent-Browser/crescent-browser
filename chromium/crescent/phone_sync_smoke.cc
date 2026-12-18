@@ -13,6 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/phone_sync_qa.h"
+#include "crescent/recovery_kit_name.h"
 
 namespace {
 
@@ -371,6 +372,29 @@ void Qr() {
 
 }  // namespace
 
+// BEGIN recovery-kit-name-smoke
+// The Recovery Kit file "Download Recovery Kit" writes to the download folder is named so that no earlier file is ever replaced: the first name, then numbered ones.
+void KitDownloadNames() {
+  using crescent::phone_sync::kKitDownloadAttempts;
+  using crescent::phone_sync::KitDownloadName;
+  Check(KitDownloadName(1) == "Crescent Recovery Kit.txt", "the first name is plain");
+  Check(KitDownloadName(2) == "Crescent Recovery Kit (2).txt", "the next is numbered from 2, not 1");
+  Check(KitDownloadName(3) == "Crescent Recovery Kit (3).txt" && KitDownloadName(12) == "Crescent Recovery Kit (12).txt", "and counts up");
+  Check(KitDownloadName(0) == KitDownloadName(1) && KitDownloadName(-5) == KitDownloadName(1), "a number below one is the first name");
+  std::set<std::string> seen;
+  bool clean = true;
+  for (int attempt = 1; attempt <= kKitDownloadAttempts; ++attempt) {
+    const std::string name = KitDownloadName(attempt);
+    seen.insert(name);
+    // A file name on every system this browser runs on: no folder separators or colons, always the .txt the Save panel used to offer.
+    clean = clean && name.find('/') == std::string::npos && name.find('\\') == std::string::npos && name.find(':') == std::string::npos &&
+            name.size() > 4 && name.compare(name.size() - 4, 4, ".txt") == 0;
+  }
+  Check(static_cast<int>(seen.size()) == kKitDownloadAttempts, "every attempt has a name of its own, so a name already taken is always passed over");
+  Check(clean, "every name is an ordinary .txt file name");
+}
+// END recovery-kit-name-smoke
+
 int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
@@ -383,6 +407,7 @@ int main(int argc, char** argv) {
   RememberedPorts();
   Words();
   Qr();
+  KitDownloadNames();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

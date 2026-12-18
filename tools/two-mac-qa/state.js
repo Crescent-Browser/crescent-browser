@@ -12,8 +12,15 @@
     message: (step?.querySelector('[role=status]')?.textContent || '').slice(0, 140),
     hostLabel: document.getElementById('setup-host-label')?.textContent,
     hubUndo: visibility('hub-undo'),
+    // The Recovery Kit step: Download Recovery Kit, where the file went (Show in Finder), and "I changed my mind — just use this Mac (no sync)".
+    kitSave: visibility('kit-save'),
+    kitSaved: visibility('kit-saved'),
+    kitUndo: visibility('kit-undo'),
     hubLocal: visibility('hub-local'),
-    otherMac: visibility('setup-other'),
+    // Page 2 (How will you use Crescent?): the two ways, and Self-host (free)'s button.
+    useLocal: visibility('use-local'),
+    useDevices: visibility('use-devices'),
+    continueFree: visibility('plan-go-free'),
     clientContinue: visibility('client-continue'),
     clientSignOut: visibility('client-signout'),
     clientRetry: visibility('client-retry'),

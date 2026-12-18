@@ -2,6 +2,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
+#include "crescent/recovery_kit_name.h"
 
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
@@ -3069,6 +3070,54 @@ void SaveRecoveryKitFile(content::WebContents* contents, gfx::NativeWindow paren
         std::move(done).Run(result);
       }, std::move(done)));
   saver->Show(parent);
+}
+
+namespace {
+// The kit written into `folder` under the first name nothing has (recovery_kit_name.h). The name is reserved first by creating the file exclusively (it fails when anything is there, a
+// symbolic link included, so no file of the person's is ever replaced), then the kit takes the reserved file's place whole through the temporary file of crescent::SaveToUserPath, which
+// makes it owner-only. On any failure the empty file this call reserved is removed again. Empty when nothing was written (the folder is not there or cannot be written to).
+base::FilePath WriteKitToFolder(const base::FilePath& folder, const std::string& kit) {
+  for (int attempt = 1; attempt <= kKitDownloadAttempts; ++attempt) {
+    const base::FilePath path = folder.AppendASCII(KitDownloadName(attempt));
+    base::File reserved(path, base::File::FLAG_CREATE | base::File::FLAG_WRITE);
+    if (!reserved.IsValid()) {
+      if (reserved.error_details() == base::File::FILE_ERROR_EXISTS) continue;
+      return base::FilePath();
+    }
+    reserved.Close();
+    if (crescent::SaveToUserPath(path, kit)) return path;
+    base::DeleteFile(path);
+    return base::FilePath();
+  }
+  return base::FilePath();
+}
+}  // namespace
+
+void DownloadRecoveryKitFile(content::WebContents* contents,
+                             base::OnceCallback<bool()> still_authorized,
+                             base::OnceCallback<void(KitFileResult, base::FilePath)> done) {
+  DownloadRecoveryKitFile(contents, base::BindRepeating([]() {
+    auto host = PhoneSync::Get()->view();
+    return host.kind == View::Kind::kOn ? std::move(host.kit) : std::string();
+  }), std::move(still_authorized), std::move(done));
+}
+
+void DownloadRecoveryKitFile(content::WebContents* contents,
+                             base::RepeatingCallback<std::string()> read_kit,
+                             base::OnceCallback<bool()> still_authorized,
+                             base::OnceCallback<void(KitFileResult, base::FilePath)> done) {
+  std::string kit = read_kit.Run();
+  if (!contents || kit.empty() || !std::move(still_authorized).Run()) {
+    std::move(done).Run(KitFileResult::kFailed, base::FilePath());
+    return;
+  }
+  const base::FilePath folder = DownloadPrefs::FromBrowserContext(contents->GetBrowserContext())->DownloadPath();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+      base::BindOnce(&WriteKitToFolder, folder, std::move(kit)),
+      base::BindOnce([](base::OnceCallback<void(KitFileResult, base::FilePath)> done, base::FilePath path) {
+        std::move(done).Run(path.empty() ? KitFileResult::kFailed : KitFileResult::kSaved, path);
+      }, std::move(done)));
 }
 
 void PhoneSync::ConfirmKit() {

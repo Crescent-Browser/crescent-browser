@@ -62,6 +62,8 @@ run_block plan-end-smoke "$crescent/plan_end_smoke.cc" "plan_end_engine.h plan_e
   "chromium/crescent/plan_end_engine.cc native/core/sync/json.cc"
 run_block plan-end-text-smoke "$crescent/plan_end_text_smoke.cc" "plan_end_text.h" \
   "TextPanelCases TextList TextSettingsCases TextConfirm TextCodes TextSidebar TextQaCases TextEverything" ""
+run_block recovery-kit-name-smoke "$crescent/phone_sync_smoke.cc" "recovery_kit_name.h" \
+  "KitDownloadNames" ""
 run_block hub-chip-smoke "$crescent/hub_chip_smoke.cc" "hub_presence_policy.h sync_status_policy.h" \
   "ChipNothing ChipClient ChipHub ChipNeeds PresenceCounts ChipRoom" ""
 run_block theme-popover-smoke "$crescent/theme_popover_smoke.cc" "theme_popover_policy.h scroll_hint_policy.h" \
