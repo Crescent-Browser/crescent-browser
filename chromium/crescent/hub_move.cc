@@ -44,6 +44,7 @@
 #include "crescent/desktop_sync_join.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_move_files.h"
+#include "crescent/keychain_retry.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_files.h"
@@ -960,7 +961,7 @@ void HubMove::DoDemoteStep(DemoteStep step) {
     AfterDemoteStep(false);  // the new Hub left no address this computer can use
     return;
   }
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<HubMove> self, DemoteStep step, std::string host, int port, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
         if (!self) return;
         DemoteFileInput input;
@@ -1632,7 +1633,7 @@ void HubMove::FinishSwap() {
   Save();
   mac_sync::MacSync::Get()->PauseForMove(false);
   finishing_ = true;
-  phone_sync::PhoneSync::Get()->TurnOn();  // the Hub opens on the promoted stores and listens on the port this computer reserved
+  phone_sync::PhoneSync::Get()->TurnOnQuietly();  // the Hub opens on the promoted stores and listens on the port this computer reserved (a step of the move: a refusal of the Keychain is asked about again only when the person chooses Try again)
   // Done once the Hub has either started or said why it did not (it then shows its own error card with Try again, and starts with the browser as any Hub does).
   const auto wait = base::BindRepeating(&HubMove::AfterHubStart, base::Unretained(this));
   hub_start_watch_.Start(FROM_HERE, base::Seconds(1), wait);

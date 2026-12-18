@@ -26,6 +26,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/hosted_follow_policy.h"
+#include "crescent/keychain_retry.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include "build/build_config.h"
@@ -575,9 +576,9 @@ void DesktopSyncJoin::Pair(std::string code) {
 #if BUILDFLAG(IS_MAC)
   // The Hub Mac's device list names this Mac as the person does ("MacBook Pro"), so that removing the right one is not a guess.
   std::string name = mac_sync::HubMacName(ComputerName());
-  Act(Request{.action = Action::kPair, .code = std::move(code), .device_name = std::move(name)});
+  Act(Request{.action = Action::kPair, .code = std::move(code), .device_name = std::move(name), .ask = keychain_retry::Ask::kAgain});
 #else
-  Act(Request{.action = Action::kPair, .code = std::move(code)});
+  Act(Request{.action = Action::kPair, .code = std::move(code), .ask = keychain_retry::Ask::kAgain});
 #endif
 }
 
@@ -617,12 +618,12 @@ void DesktopSyncJoin::VerifyRoute(std::string endpoint) {
     view_.route_error.clear();
     return;
   }
-  Act(Request{.action = Action::kRoute, .host = endpoint.substr(0, colon), .port = port});
+  Act(Request{.action = Action::kRoute, .host = endpoint.substr(0, colon), .port = port, .ask = keychain_retry::Ask::kAgain});
 }
 void DesktopSyncJoin::RunWaitingRoute() {
   if (!route_waiting_ || view_.busy) return;
   route_waiting_ = false;
-  Act(Request{.action = Action::kRoute, .host = std::move(route_waiting_host_), .port = route_waiting_port_});
+  Act(Request{.action = Action::kRoute, .host = std::move(route_waiting_host_), .port = route_waiting_port_, .ask = keychain_retry::Ask::kAgain});
   route_waiting_host_.clear();
 }
 void DesktopSyncJoin::AdoptRoute(std::string host, int port, uint32_t interface_index, std::function<bool(const std::function<void()>&)> guard, base::OnceCallback<void(std::string)> done) {
@@ -665,7 +666,7 @@ void DesktopSyncJoin::ClearVpn() {
 void DesktopSyncJoin::RunWaitingClear() {
   if (vpn::ClearDue(view_.busy, &vpn_clear_waiting_)) Act(Request{.action = Action::kVpnClear});
 }
-void DesktopSyncJoin::Resume() { Act(Request{.action = Action::kOpen}); }
+void DesktopSyncJoin::Resume() { Act(Request{.action = Action::kOpen, .ask = keychain_retry::Ask::kAgain}); }
 
 void DesktopSyncJoin::BindQaProfile(std::string local_profile, std::string remote_profile) {
   Act(Request{.action = Action::kBind, .local_profile = std::move(local_profile),
@@ -693,12 +694,14 @@ void DesktopSyncJoin::Act(Request request) {
     view_.error.clear();
   }
   callbacks_.Notify();
-  if (worker_) {
+  if (worker_ && worker_can_seal_) {
     OnEncryptor(std::move(request), nullptr);
     return;
   }
-  g_browser_process->os_crypt_async()->GetInstance(
-      base::BindOnce(&DesktopSyncJoin::OnEncryptor, weak_.GetWeakPtr(), std::move(request)));
+  // No worker yet, or one made when the Keychain had refused: an Encryptor is asked for (again, if a person asked for this step), and a worker made without a key is made again with one that has it.
+  const keychain_retry::Ask ask = request.ask;
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), ask,
+                               base::BindOnce(&DesktopSyncJoin::OnEncryptor, weak_.GetWeakPtr(), std::move(request)));
 }
 
 void DesktopSyncJoin::OnEncryptor(Request request,
@@ -709,9 +712,17 @@ void DesktopSyncJoin::OnEncryptor(Request request,
     return;
   }
   const auto dir = root.AppendASCII(folder_);
-  if (!worker_) {
+  // A worker made while the Keychain had refused cannot seal or open anything sealed: once an Encryptor with a key is there (the person allowed it since), it is replaced. Nothing runs on it now
+  // (view_.busy is ours), and its store is closed on the runner before the new one opens.
+  const bool better = worker_ && encryptor && !worker_can_seal_ && keychain_retry::CanSeal(encryptor.get());
+  if (!worker_ || better) {
+    if (better) {
+      if (cancelled_) *cancelled_ = true;
+      worker_.reset();
+    }
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
     WarnBeforeFolderUse(dir);
+    worker_can_seal_ = keychain_retry::CanSeal(encryptor.get());
     worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_));
   }
   const Action action = request.action;
