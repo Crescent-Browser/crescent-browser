@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**Commands and Live Folders use this today.** A `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)) and a Live Folder that a program fills ([Live Folders](live-folders.md)) start a program under these rules. An `open` path that would start a program needs the same switch. Providers and widgets come later.
+**So far two things use this: commands and Live Folders filled by a program.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). Providers and widgets come later.
 
 ## Run my programs
 

@@ -1,6 +1,6 @@
 # Programs that Crescent runs
 
-Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Only commands and Live Folders ask for one so far**: a `run` entry of `commands.jsonc` and a `run` step of a `steps` entry ([commands.md](commands.md)), and a Live Folder that a program fills ([live-folders.md](live-folders.md)). An `open` path that would start a program needs the same switch. Providers and widgets come later: do not write one that you say will run.
+Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **So far two things use the switch**: commands (a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry, and an `open` path that would start a program; [commands.md](commands.md)) and Live Folders filled by a program ([live-folders.md](live-folders.md)). Providers and widgets come later: do not write one that you say will run.
 
 This page is for what you may tell the person, and what you must never do.
 
