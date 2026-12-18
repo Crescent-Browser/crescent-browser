@@ -35,6 +35,8 @@ test('both drag paths ask one resolver, and a row of Today takes the drop before
 test('the dragged views are no rows to drop beside, in Today or among the pins', () => {
   assert.match(folders, /AppendTodayRows\(today, rows, dragging\);/);
   assert.match(folders, /OutlineRows rows = CollectOutlineRows\(container, dragging\);/);
+  assert.match(folders, /AppendTodayRows\(today, rows, dragging\);\n\s+SortTodayRows\(rows\);/, 'rows are found in the order of their views, which a moved tab\'s is not: they are put top to bottom first');
+  assert.match(folders, /for \(const size_t i : RowOrderByTop\(rects\)\) sorted\.push_back\(rows\[i\]\);/);
   assert.match(folders, /if \(!child->GetVisible\(\) \|\| IsSpaceViewHidden\(child\) \|\| dragging\(\*child\)\) continue;/);
 });
 
@@ -86,4 +88,7 @@ test('the line\'s rules are unit-tested', () => {
   assert.match(smoke, /InsertionLineFor\(today, 40\)/);
   assert.match(smoke, /PlacementOrder\(3, \/\*first=\*\/true\) == std::vector<size_t>\{2, 1, 0\}/);
   assert.match(smoke, /CHECK\(ids\(now\) == "acbd"\)/);
+  // The report: a pin dragged from a folder into Today landed before the row whose view came first, 3 rows below its line.
+  assert.match(smoke, /view_order\[InsertionSlotAt\(in_view_order, between_t3_and_split\)\] == "t0"/);
+  assert.match(smoke, /sorted_names\[InsertionSlotAt\(top_down_rects, between_t3_and_split\)\] == "t7\|t9"/);
 });

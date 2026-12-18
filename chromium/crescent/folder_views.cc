@@ -4236,6 +4236,16 @@ void AppendTodayRows(views::View* view, std::vector<TodayRow>& out, base::Functi
   }
 }
 
+// The rows as they show, top to bottom: a walk of the views finds the rows in the order of their views, which is not the order they show in once a
+// tab has been moved (RowOrderByTop).
+void SortTodayRows(std::vector<TodayRow>& rows) {
+  std::vector<gfx::Rect> rects;
+  for (const TodayRow& row : rows) rects.push_back(row.rect);
+  std::vector<TodayRow> sorted;
+  for (const size_t i : RowOrderByTop(rects)) sorted.push_back(rows[i]);
+  rows = std::move(sorted);
+}
+
 views::View* FindToday(views::View* view) {
   if (views::IsViewClass<UnpinnedTabContainerView>(view)) return view;
   for (views::View* child : view->children())
@@ -4627,6 +4637,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
     views::ScrollView* const list = ScrollAncestor(today);
     std::vector<TodayRow> rows;
     AppendTodayRows(today, rows, dragging);
+    SortTodayRows(rows);
     bool hidden_below = false;
     if (list) {
       const gfx::Rect shown = list->GetBoundsInScreen();
@@ -5168,6 +5179,7 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
     if (!today) return;
     std::vector<TodayRow> rows;
     AppendTodayRows(today, rows, [](const views::View&) { return false; });
+    SortTodayRows(rows);
     const gfx::Rect area = today->GetBoundsInScreen();
     const gfx::Rect first = rows.empty() ? gfx::Rect(area.x() + 8, area.y() + 4, std::max(0, area.width() - 16), 0)
                                          : rows.front().rect;
