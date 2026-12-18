@@ -688,6 +688,9 @@
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },
+    "hub_chip_smoke.cc": {
+      "provenance": "crescent"
+    },
     "hub_link_policy.h": {
       "provenance": "crescent"
     },
@@ -713,6 +716,15 @@
       "provenance": "crescent"
     },
     "hub_move_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_presence.h": {
+      "provenance": "crescent"
+    },
+    "hub_presence_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_presence_read.h": {
       "provenance": "crescent"
     },
     "hub_rediscovery.cc": {
@@ -1446,6 +1458,9 @@
     "saved_profile_icon.h": {
       "provenance": "crescent"
     },
+    "scroll_hint_policy.h": {
+      "provenance": "crescent"
+    },
     "settings_actions.h": {
       "provenance": "crescent"
     },
@@ -1982,6 +1997,12 @@
       "provenance": "crescent"
     },
     "theme_oracle_values.h": {
+      "provenance": "crescent"
+    },
+    "theme_popover_policy.h": {
+      "provenance": "crescent"
+    },
+    "theme_popover_smoke.cc": {
       "provenance": "crescent"
     },
     "theme_save.h": {
