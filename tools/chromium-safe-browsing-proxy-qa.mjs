@@ -86,6 +86,7 @@ await new Promise(r => proxy.listen(0, '127.0.0.1', r));
 const proxyPrefix = `http://127.0.0.1:${proxy.address().port}/v4`;
 
 const BODY = Buffer.alloc(4096, 'crescent download fixture\n');
+const FILES = ['bad.dmg', 'good.dmg'];
 const site = createServer((req, res) => {
   const {pathname} = new URL(req.url, 'http://x');
   if (pathname.endsWith('.dmg')) {
@@ -93,10 +94,11 @@ const site = createServer((req, res) => {
     return res.end(BODY);
   }
   const query = new URL(req.url, 'http://x').searchParams;
-  const link = query.get('link');
+  // Only the fixture's own files: the page never repeats what the request says.
+  const link = FILES.find(file => query.get('link') === `/${file}`);
   res.writeHead(200, {'content-type': 'text/html'});
   res.end(link
-    ? `<!doctype html><title>page</title><a id="get" href="${link}"${query.has('attribute') ? ' download' : ''} style="position:absolute;left:40px;top:40px;width:200px;height:60px;background:#ddd">Download</a>`
+    ? `<!doctype html><title>page</title><a id="get" href="/${link}"${query.has('attribute') ? ' download' : ''} style="position:absolute;left:40px;top:40px;width:200px;height:60px;background:#ddd">Download</a>`
     : '<!doctype html><title>ordinary page</title><p>Nothing here.</p>');
 });
 await new Promise(r => site.listen(0, '127.0.0.1', r));
