@@ -9,6 +9,7 @@
 #pragma once
 
 #include <algorithm>
+#include <string_view>
 
 namespace crescent {
 
@@ -84,5 +85,17 @@ constexpr ClearLineBand ClearLineBandFor(int divider_top, int divider_height) {
 constexpr bool TodayClearShown(bool hovered, bool today_has_tabs, int band_width) {
   return hovered && today_has_tabs && band_width >= kTodayClearMinWidth;
 }
+
+// The Snoozed section's header is a line of its own, as Today's is: the "Snoozed N" fold button at its start, the line after it and, at its
+// right end, "Wake All". It shows by the same rule as "↓ Clear": while the pointer or the keyboard is on the row, and there is something to
+// wake. The row has to be wide enough for the label, the line and the button: under that width (a narrow sidebar) it is not shown.
+inline constexpr int kWakeAllMinWidth = 150;
+constexpr bool WakeAllShown(bool hovered, bool keyboard_on_row, int snoozed_count, int row_width) {
+  return (hovered || keyboard_on_row) && snoozed_count > 0 && row_width >= kWakeAllMinWidth;
+}
+
+// What a drag over the Snoozed section says (a short refusal on the dragged row's copy): nothing can be dropped there, because a tab is
+// snoozed by its menu and a time, never by where it was put. The section takes no insertion line either.
+inline constexpr std::u16string_view kSnoozedDropRefusal = u"Can't snooze by dragging";
 
 }  // namespace crescent

@@ -6510,6 +6510,17 @@ void PinnedDividerPolicy() {
     CHECK(!TodayClearShown(true, true, kTodayClearMinWidth - 1));  // a collapsed sidebar
     CHECK(TodayClearShown(true, true, kTodayClearMinWidth));
   }
+  // The Snoozed section's "Wake All" follows the same rule: the pointer or the keyboard on the row, something asleep, room for the label,
+  // the line and the button.
+  {
+    CHECK(WakeAllShown(true, false, 2, 240));
+    CHECK(WakeAllShown(false, true, 2, 240));    // the keyboard on the header or on the button
+    CHECK(WakeAllShown(true, true, 1, kWakeAllMinWidth));
+    CHECK(!WakeAllShown(false, false, 2, 240));  // not hovered, no focus: hidden
+    CHECK(!WakeAllShown(true, true, 0, 240));    // nothing asleep (the section is gone then, too)
+    CHECK(!WakeAllShown(true, true, 2, kWakeAllMinWidth - 1));  // a narrow sidebar
+    CHECK_EQ(std::u16string(kSnoozedDropRefusal), std::u16string(u"Can't snooze by dragging"));
+  }
   std::cout << "PINNED_DIVIDER_POLICY_PASS\n";
 }
 
