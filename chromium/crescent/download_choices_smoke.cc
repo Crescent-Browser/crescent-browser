@@ -852,6 +852,41 @@ TEST_F(DownloadChoicesTest, AHeldFileTypeNeverOffersSafeBrowsing) {
   }
 }
 
+// Crescent's Safe Browsing proxy is chosen only among its own addresses (or one
+// on this computer, for tests), never by default until it is live, and with it
+// Chromium's Google-only services stay off.
+TEST(SafeBrowsingProxyTest, OnlyCrescentsProxiesOrOneOnThisComputer) {
+  for (const char* good : {"https://safebrowsing.crescentbrowser.com/v4",
+                           "https://safebrowsing-dev.crescentbrowser.com/v4",
+                           "http://localhost:8123/v4", "http://127.0.0.1:9/v4",
+                           "https://localhost/v4"}) {
+    EXPECT_EQ(ParseSafeBrowsingProxy(good), good);
+  }
+  for (const char* bad : {"", "off", "https://safebrowsing.crescentbrowser.com",
+                          "https://safebrowsing.crescentbrowser.com/v4/",
+                          "https://safebrowsing.crescentbrowser.com:8443/v4",
+                          "http://safebrowsing.crescentbrowser.com/v4",
+                          "https://safebrowsing.googleapis.com/v4",
+                          "https://evil.example/v4", "https://localhost.evil.example/v4",
+                          "https://user:pw@safebrowsing.crescentbrowser.com/v4",
+                          "https://safebrowsing.crescentbrowser.com/v4?key=1",
+                          "ftp://localhost/v4", "http://192.168.1.2/v4"}) {
+    EXPECT_EQ(ParseSafeBrowsingProxy(bad), "") << bad;
+  }
+  base::CommandLine none(base::CommandLine::NO_PROGRAM);
+  EXPECT_EQ(SafeBrowsingProxyFor(none),
+            kSafeBrowsingProxyLive ? kProductionSafeBrowsingProxy : "");
+  base::CommandLine dev(base::CommandLine::NO_PROGRAM);
+  dev.AppendSwitchASCII(kSafeBrowsingProxySwitch, kDevelopmentSafeBrowsingProxy);
+  EXPECT_EQ(SafeBrowsingProxyFor(dev), kDevelopmentSafeBrowsingProxy);
+  base::CommandLine off(base::CommandLine::NO_PROGRAM);
+  off.AppendSwitchASCII(kSafeBrowsingProxySwitch, "off");
+  EXPECT_EQ(SafeBrowsingProxyFor(off), "");
+  // This test binary runs with neither a proxy nor a key.
+  EXPECT_FALSE(SafeBrowsingProxyConfigured());
+  EXPECT_FALSE(GoogleSafeBrowsingServicesAvailable());
+}
+
 // Chromium's popup's protection on the list's choices: a press too soon after
 // they appear or move, in a burst, a held key's repeats, or while a floating
 // window lies over them, does nothing.

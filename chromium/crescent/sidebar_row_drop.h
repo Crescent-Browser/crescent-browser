@@ -375,6 +375,15 @@ inline gfx::Rect InsertionLineFor(const std::vector<gfx::Rect>& rows, size_t slo
   return gfx::Rect(rows.back().x(), rows.back().bottom() - 3, rows.back().width(), 8);
 }
 
+// The line a drag shows in a Today with no row that stays: just under Today's divider, where the first row would be, drawn as InsertionLineFor
+// draws a line above a first row (the same 8 px hit box, 5 px above the top of `today`, inset 8 px at each side as the pinned list's end
+// line is). `today` is Today's own bounds (its top is the first row's place), not what shows of it: an empty Today may be no taller than that.
+// The sidebar's drags (ResolveRowDragTarget, ShowSectionDrop) draw it; the Spaces page's empty Today draws the same line under its divider
+// (TodayInsertionLine).
+inline gfx::Rect EmptyTodayLine(const gfx::Rect& today) {
+  return gfx::Rect(today.x() + 8, today.y() - 5, std::max(0, today.width() - 16), 8);
+}
+
 // The order of rows top to bottom as they show, from their rects in whatever order the views were found: a view's place among its siblings is not
 // where it shows (a tab moved to another place in Today keeps its view at the end of the container's children, and the layout puts it by the tab
 // strip's order), so a walk of the views finds the rows out of order and the places above (InsertionSlotAt) need them sorted. Returns the indexes

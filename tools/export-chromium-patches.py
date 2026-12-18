@@ -67,7 +67,8 @@ AREAS = [
 ]
 STRINGS = ['chrome/app/chromium_strings.grd',
            'chrome/app/settings_chromium_strings.grdp',
-           'components/components_chromium_strings.grd']
+           'components/components_chromium_strings.grd',
+           'components/security_interstitials_strings.grdp']
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--check', action='store_true', help='Report differences without writing patches')
 args = parser.parse_args()

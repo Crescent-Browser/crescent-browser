@@ -47,8 +47,10 @@ export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
 // The config folder (settings.toml and the other files of ~/.config/crescent) belongs to the person, not to a data directory, and a test with its own
 // --user-data-dir would otherwise read and write the real one. So a test browser gets a folder of its own, made new and removed when the browser is stopped,
 // unless the caller names one (--crescent-config-dir, or CRESCENT_CONFIG_DIR in the environment it passes).
+// `options.backgroundNetworking`: leave out --disable-background-networking, which also stops Safe Browsing's list updates (for a test of them;
+// its host rules must still keep the browser on this computer).
 export function launchTestBrowser(app, dataDirectory, extension, profile = 'Default', extraArguments = [],
-    addresses = ['about:blank'], childEnvironment = process.env) {
+    addresses = ['about:blank'], childEnvironment = process.env, options = {}) {
   extraArguments = withoutSystemNotifications(extraArguments);
   let ownConfigDirectory = null;
   if (!extraArguments.some(a => a.startsWith('--crescent-config-dir=')) && childEnvironment.CRESCENT_CONFIG_DIR === undefined) {
@@ -60,7 +62,8 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
     `--user-data-dir=${dataDirectory}`, `--profile-directory=${profile}`,
     ...(extension ? [`--load-extension=${extension}`] : []), '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1', '--use-mock-keychain',
-    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', ...extraArguments, ...addresses,
+    '--no-first-run', '--no-default-browser-check', ...(options.backgroundNetworking ? [] : ['--disable-background-networking']),
+    ...extraArguments, ...addresses,
   ], {detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
   let output = '';
   const collect = data => { output = (output + data.toString()).slice(-1000000); };
