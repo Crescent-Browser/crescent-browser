@@ -54,10 +54,12 @@ config::RunTexts TextsOf(const std::u16string& typed, const CommandWindowFacts& 
   return texts;
 }
 
-// "scripts/standup-notes exited with 1", or "scripts/standup-notes did not run: turn on Run my programs in Settings > Advanced".
+// "scripts/standup-notes exited with 1", or for a program that was not started "did not run, it is not executable (chmod +x): scripts/standup-notes". A notice has one
+// line, so the reason comes before the program's name, and long paths are shortened.
 std::string ProgramReason(const std::string& label, const ScriptResult& result) {
-  const std::string why = result.FailureText(ScriptKind::kCommand);
-  return result.started ? base::StrCat({label, " ", why}) : base::StrCat({label, " did not run: ", why});
+  const std::string why = config::WithShortFolder(result.FailureText(ScriptKind::kCommand));
+  const std::string named = config::ShortenedPath(label);
+  return result.started ? base::StrCat({named, " ", why}) : base::StrCat({"did not run, ", why, ": ", named});
 }
 
 // `notify` as it applies to the entry: only a run and a chain have one; any other entry says when it could not open.
@@ -66,29 +68,60 @@ config::CommandNotify NotifyOf(const config::CommandEntry& entry) {
   return has_notify ? entry.notify : config::CommandNotify::kFailure;
 }
 
+// Whether asking the system to open `real` would start something: by its name, its mode, or on macOS what the system says it is. `real` has every link followed.
+bool StartsAProgram(const base::FilePath& real, bool folder) {
+  bool executable = false;
+#if BUILDFLAG(IS_POSIX)
+  int mode = 0;
+  if (!folder && base::GetPosixFilePermissions(real, &mode)) {
+    executable = (mode & (base::FILE_PERMISSION_EXECUTE_BY_USER | base::FILE_PERMISSION_EXECUTE_BY_GROUP | base::FILE_PERMISSION_EXECUTE_BY_OTHERS)) != 0;
+  }
+#endif
+  bool program = config::OpensAsProgram(real.BaseName().AsUTF8Unsafe(), folder, executable);
+#if BUILDFLAG(IS_MAC)
+  program = program || MacOpenStartsAProgram(real);
+#endif
+  return program;
+}
+
 // Why a path that would start a program must not, whatever the switch says: what CheckProgram holds a `run` to (crescent/script_runner.cc), without the rules about
-// executing a file. `real` is `path` with every link followed, the file that is opened.
-std::string OpenedProgramRefusal(const base::FilePath& path, const base::FilePath& real, const base::FilePath& declared_in, const std::string& home) {
+// executing a file. `real` is the file that is opened, and `written` leads to it: the path as the entry writes it, with links on the way or not, or, when `alias`, the
+// Finder alias that points at it.
+std::string OpenedProgramRefusal(const base::FilePath& written, const base::FilePath& real, bool alias, const base::FilePath& declared_in) {
 #if BUILDFLAG(IS_POSIX)
   const uint32_t user = geteuid();
   if (declared_in.empty()) return "the file that declares this program is not known";
   const std::string declaring = DeclaringFileName(declared_in.DirName(), declared_in);
   if (std::string refusal = config::DeclaringFileRefusal(declaring, GatherFileFactsWithFolders(declared_in), user); !refusal.empty()) return refusal;
   config::OpenedPath opened;
-  opened.written = HookPathText(path);
   opened.real = HookPathText(real);
   opened.file = GatherFileFactsWithFolders(real);
-  // Whoever can write a folder on the written way can point it at another of the person's files.
-  if (path != real) {
-    AddFolderChain(path.DirName(), &opened.written_folders);
-    opened.file.link = base::IsLink(path);
+  // Each part of the written way is looked at (lstat): a difference in case or a "." from the real path is not a link.
+  const config::WrittenPath way = config::WalkWrittenPath(
+      HookPathText(written), [](const std::string& part) { return base::IsLink(base::FilePath(part)); },
+      [](const std::string& part) { return HookPathText(base::MakeAbsoluteFilePath(base::FilePath(part))); });
+  opened.written = way.path;
+  // Whoever can write a folder on the way can point the link or the alias at another of the person's files.
+  if (way.link || alias) {
+    const base::FilePath named(way.path);
+    AddFolderChain(named.DirName(), &opened.written_folders);
+    opened.file.link = alias || base::IsLink(named);
   }
-  // ~/Applications is compared with paths whose links are followed, so home is followed too; a home that is not there names no app folder.
-  const base::FilePath real_home = base::MakeAbsoluteFilePath(base::FilePath::FromUTF8Unsafe(home));
-  return config::OpenedProgramSkipReason(opened, user, HookPathText(real_home));
+  return config::OpenedProgramSkipReason(opened, user);
 #else
   return config::kProgramsPlatformMessage;
 #endif
+}
+
+// A location file is checked as a file, and the system then opens what it names. Why `real` is not opened for that, or empty when it is none or names only a web page
+// or a mail address. Only macOS follows one that holds an address.
+std::string LocationRefusal(const base::FilePath& real) {
+  const std::string name = real.BaseName().AsUTF8Unsafe();
+  if (config::IsFileLocation(name)) return config::kFileLocationRefusal;
+#if BUILDFLAG(IS_MAC)
+  if (config::IsAddressLocation(name) || MacIsLocationFile(real)) return config::LocationAddressRefusal(MacLocationAddress(real));
+#endif
+  return std::string();
 }
 
 // The end of a program a chain did not wait for.
@@ -113,43 +146,62 @@ std::string CommandNotOfferedText(const std::string& title) {
   return base::StrCat({title, " is not offered in a private window"});
 }
 
-CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in, const std::string& home) {
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {
   CommandPathFacts facts;
   facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there
   base::File::Info info;
   if (facts.real.empty() || !base::GetFileInfo(facts.real, &info)) return facts;
   facts.exists = true;
   facts.folder = info.is_directory;
-  bool executable = false;
-#if BUILDFLAG(IS_POSIX)
-  int mode = 0;
-  if (!facts.folder && base::GetPosixFilePermissions(facts.real, &mode)) {
-    executable = (mode & (base::FILE_PERMISSION_EXECUTE_BY_USER | base::FILE_PERMISSION_EXECUTE_BY_GROUP | base::FILE_PERMISSION_EXECUTE_BY_OTHERS)) != 0;
+  facts.program = StartsAProgram(facts.real, facts.folder);
+  if (!facts.program) return facts;
+  facts.skipped = OpenedProgramRefusal(path, facts.real, /*alias=*/false, declared_in);
+  // What follows reads the file to see what it points at, so only a file that passed is looked into.
+  if (!facts.skipped.empty() || facts.folder) return facts;
+#if BUILDFLAG(IS_MAC)
+  // An alias hides what the system would open. A program it points at is checked as a link's target is, and is then what is opened: what was looked at.
+  if (MacIsAliasFile(facts.real)) {
+    const base::FilePath target = MacAliasTarget(facts.real);
+    base::File::Info pointed;
+    if (target.empty() || !base::GetFileInfo(target, &pointed)) {
+      facts.skipped = "it is an alias whose target cannot be found";
+      return facts;
+    }
+    if (!StartsAProgram(target, pointed.is_directory)) return facts;  // a document or a folder: the alias itself is opened
+    facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, declared_in);
+    facts.real = target;
+    facts.folder = pointed.is_directory;
+    if (!facts.skipped.empty() || facts.folder) return facts;
   }
 #endif
-  facts.program = config::OpensAsProgram(facts.real.BaseName().AsUTF8Unsafe(), facts.folder, executable);
-#if BUILDFLAG(IS_MAC)
-  facts.program = facts.program || MacOpenStartsAProgram(facts.real);
-#endif
-  if (facts.program) facts.skipped = OpenedProgramRefusal(path, facts.real, declared_in, home);
+  facts.skipped = LocationRefusal(facts.real);
   return facts;
 }
 
-std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in, const std::string& home) {
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in) {
   std::vector<CommandPathFacts> facts;
   facts.reserve(paths.size());
-  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in, home));
+  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in));
   return facts;
 }
 
 std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal) {
-  const std::string shown = path.AsUTF8Unsafe();
+  // A notice has one line: the reason comes first, and long paths are shortened.
+  const std::string shown = config::ShortenedPath(path.AsUTF8Unsafe());
   if (!facts.exists) return shown + " is not there";
   if (!facts.program) return std::string();
-  if (private_window) return shown + " opens a program, which a private window does not do";
-  if (programs_refusal.empty()) return facts.skipped.empty() ? std::string() : base::StrCat({shown, " did not run: ", facts.skipped});
-  const std::string_view why = programs_refusal == config::kProgramsSwitchMessage ? std::string_view("turn on Run my programs") : std::string_view(programs_refusal);
-  return base::StrCat({shown, " opens a program: ", why});
+  std::string why;
+  if (private_window) {
+    why = "a private window does not open a program";
+  } else if (!programs_refusal.empty()) {
+    why = programs_refusal == config::kProgramsSwitchMessage ? std::string("turn on Run my programs") : programs_refusal;
+  } else if (!facts.skipped.empty()) {
+    LOG(WARNING) << "Crescent commands: not opened: " << path.AsUTF8Unsafe() << ": " << facts.skipped;  // whole, for the log
+    why = config::WithShortFolder(facts.skipped);
+  } else {
+    return std::string();
+  }
+  return base::StrCat({"not opened, ", why, ": ", shown});
 }
 
 CommandActions& CommandActions::Get() {

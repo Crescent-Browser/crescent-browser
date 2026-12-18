@@ -11,7 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,26 +75,49 @@ std::string ProgramStartRefusal(Os os, bool allowed);
 bool OpensAsProgram(std::string_view name, bool folder, bool executable);
 
 // The system's app folders, where the folders above an app bundle are not looked at (OpenedProgramSkipReason): /Applications, which the admin group can write,
-// /System/Applications, the folder Safari really lives in, and ~/Applications when `home` is a full path other than /.
-std::vector<std::string> AppFolders(std::string_view home);
+// /System/Applications and the folder Safari really lives in. ~/Applications is not one of them: it and the folders above it are looked at like any others.
+std::vector<std::string> AppFolders();
 
 // What an `open` path would start, as the disk has it.
 struct OpenedPath {
-  std::string written;  // the full path as the entry names it
-  std::string real;     // the same with every link followed: what is opened, and what `file` describes
+  std::string written;  // the path that leads to `real`: WalkWrittenPath's, or the alias file that points at it
+  std::string real;     // what is opened, and what `file` describes: every link followed
   HookFileFacts file;   // `file.folders` are the folders above `real`
-  std::vector<HookFolderFacts> written_folders;  // the folders above `written`, when a link is on the way to it; empty otherwise
+  std::vector<HookFolderFacts> written_folders;  // the folders above `written`, when a symbolic link or an alias is on the way; empty otherwise
 };
+
+// The path of an `open` as an entry writes it, walked part by part.
+struct WrittenPath {
+  bool link = false;  // some part of it is a symbolic link
+  std::string path;   // without "." parts and extra slashes; spelled as the disk spells it up to the first link, and as written from there
+};
+// `written` is a full path. `is_link` says whether one path, taken as it is (lstat), is a symbolic link; `on_disk` gives a path that has no link on it as the disk
+// spells it (realpath), or empty when it cannot. A link is on the way only when `is_link` says so for some part: a difference in case or a "." is none.
+WrittenPath WalkWrittenPath(std::string_view written, const std::function<bool(const std::string&)>& is_link, const std::function<std::string(const std::string&)>& on_disk);
 
 // Why a file or folder that an `open` path would start must not be started, or empty when it may: ProgramSkipReason's ownership rules and words (the owner, who can
 // write to it, every folder above it), without the ones about what a `run` executes (no execute bit, no first bytes, and a folder is allowed). The file that declares
 // the entry is held to DeclaringFileRefusal, as for a `run`.
 //
-// One kind of path has fewer folders looked at: an app bundle (a folder named `.app`) whose `real` path is inside one of AppFolders(home). The bundle itself is held
+// One kind of path has fewer folders looked at: an app bundle (a folder named `.app`) whose `real` path is inside one of AppFolders(). The bundle itself is held
 // to the rules above. A folder between the app folder and the bundle (/Applications/Utilities) is held to the bundle's own rules, so a sticky bit does not excuse one
 // others can write. The app folder and what is above it are not looked at. The same holds for `written_folders` when `written` is inside an app folder
 // (/Applications/Safari.app is a link); every other folder on the way keeps the rules of a `run`.
-std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user, std::string_view home);
+std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user);
+
+// A location file is checked as a file, but the system opens what it names. A .fileloc names a file or folder, so it is never opened: kFileLocationRefusal says why.
+// Every other location file (.webloc, .inetloc and the rest of what macOS calls one) may name a web page or a mail address, and nothing else.
+inline constexpr char kFileLocationRefusal[] = "it points at another file; name that file in the entry";
+bool IsFileLocation(std::string_view name);      // .fileloc, in any case
+bool IsAddressLocation(std::string_view name);   // .webloc or .inetloc, in any case
+// Why a location file that holds `address` (its URL key; none when it cannot be read) is not opened, or empty when it may: an http, https or mailto address.
+std::string LocationAddressRefusal(const std::optional<std::string>& address);
+
+// A notice has one line, so a long path in it is cut in the middle: the start and the end are kept, with "…" between, `limit` characters in all.
+inline constexpr size_t kNoticePathLimit = 40;
+std::string ShortenedPath(std::string_view path, size_t limit = kNoticePathLimit);
+// A folder rule's reason ("others can write to the folder <path> (chmod go-w)") with its path shortened the same way; any other reason as it is.
+std::string WithShortFolder(std::string_view reason);
 
 // What a program is given (0.5, "The start"): HookEnvironment's list, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT. A name the browser does not have is
 // not made up. `id` ends at its first NUL.

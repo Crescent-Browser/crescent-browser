@@ -3493,13 +3493,13 @@ class WindowCommandHost final : public CommandActionsHost {
     }
     // What the path is is looked at off this thread, and the system, which can take a while, opens it: the answer comes when it has.
     const base::FilePath file = base::FilePath::FromUTF8Unsafe(request.path);
-    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&LookAtCommandPath, file, DeclaredIn(), Places().home),
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&LookAtCommandPath, file, DeclaredIn()),
                                                  base::BindOnce(&WindowCommandHost::OpenKnownPath, browser_, file, std::move(done)));
   }
 
   void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-                                                 base::BindOnce(&LookAtCommandPaths, std::move(paths), DeclaredIn(), Places().home), std::move(done));
+                                                 base::BindOnce(&LookAtCommandPaths, std::move(paths), DeclaredIn()), std::move(done));
   }
 
   uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override { return ScriptRunner::Get().Run(std::move(request), std::move(done)); }

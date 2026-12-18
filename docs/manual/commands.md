@@ -63,20 +63,35 @@ Asking the system to open some files starts them, or sends the system on to some
 * a script or a launcher file: `.jar`, `.desktop`, `.py`, `.sh`, `.zsh`, `.bash`, `.pl`, `.rb`, `.applescript`, `.scpt`, `.workflow`, `.action`;
 * on macOS, also whatever the system itself calls a Finder alias (whatever it points at), a program, an app, a script or a location file. This takes in files such as `.js` and `.php`.
 
-Names are compared without case. Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "<path> opens a program: turn on Run my programs". Other folders and documents open as usual.
+Names are compared without case. Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "not opened, turn on Run my programs: <path>". Other folders and documents open as usual.
 
-With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "<path> did not run: it is not owned by you".
+With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "not opened, it is not owned by you: <path>".
 
-Apps in the app folders are held to less. An app (a folder ending in `.app`) opens with the switch on when it really is inside one of these:
+Apps in the system's app folders are held to less. An app (a folder ending in `.app`) opens with the switch on when it really is inside one of these:
 
 * `/Applications`
 * `/System/Applications`
 * `/System/Volumes/Preboot/Cryptexes/App/System/Applications`, where Safari really lives
-* `~/Applications`
 
 The app itself must be owned by you or by root, not writable by group or others, with no access list that lets someone else write to it. A folder between the app folder and the app, such as `/Applications/Utilities`, must pass the same. The app folder and the folders above it are not looked at: on a Mac the group of administrators can write `/Applications`, so an administrator of this computer can change what is there. A link to an app in these folders, from somewhere else, also needs the folders of the link to pass the `run` rules.
 
 This is for apps only. A script, a program, a location file or a `.pkg` keeps the full rules, also inside an app folder. So does an app anywhere else.
+
+`~/Applications` is an ordinary folder here. An app in it opens when it, your home folder and the folders above are owned by you or by root and nobody else can write to them, as they are on a Mac as it is set up. If the group or others can write `~/Applications`, the app does not open (`chmod go-w ~/Applications`).
+
+A difference in capital letters, or a `.` in the path, changes nothing: `/applications/safari.app` is Safari. The folders of the path you wrote are checked on their own only when a part of it really is a link.
+
+### Aliases and location files
+
+Some files only point at something else. What they point at is what has to pass.
+
+* A **Finder alias** to a program is held to the same rules as a symbolic link to it: the program and its folders, and the folders of the alias. The program is what is opened. An alias whose target cannot be found, or would need a disk to be connected, is not opened. An alias to a document or a plain folder opens as before, with the switch on.
+* A **`.fileloc`** is not opened: "it points at another file; name that file in the entry". Write the path of that file in `open`.
+* A **`.webloc`** or **`.inetloc`** (and any other location file of macOS) opens when the address in it starts with `http:`, `https:` or `mailto:`. Any other address, `file:` included, is refused, and so is a file whose address cannot be read. To open a page, you can write its address in `open` instead.
+
+### What the notice says
+
+A refusal gives the reason first and the path after it: "not opened, others can write to it (chmod go-w): /opt/tools/…/bin/Tool.app". A long path is cut in the middle. `crescent config check` does not look at the disk for this; the notice is where the reason shows.
 
 A `steps` entry that opens paths has all of them looked at before its first step. If one would be refused, none of the steps runs, and the notice names that step.
 
@@ -138,7 +153,7 @@ A value may start with `-`. **`{title}`, `{query}`, `{url}` and `{host}` are tex
 * The entry runs only while **Run my programs** is on (Settings > Advanced > Programs) and the program meets the rules in [Programs Crescent runs](programs.md). While it is off, the entry is shown with "turn on Run my programs", and a key that names it shows a notice, "Add Page to Notes: Turn on Run my programs in Settings > Advanced".
 * The arguments are filled in when the program starts, from the tab in front at that moment. An argument that is a path is checked then: it may not contain `..`.
 * A program that needs `{query}` and gets no text, or `{url}` or `{host}` while the tab shows no web page, or `{title}` with no tab, does not start. The notice says what was missing: "Note: it needs the tab to show a web page".
-* It is stopped after `timeout` seconds (30 if you leave it out). The notice is "Add Page to Notes: scripts/add-note exited with 1", "… timed out", or "… did not run: <why>".
+* It is stopped after `timeout` seconds (30 if you leave it out). The notice is "Add Page to Notes: scripts/add-note exited with 1" or "… timed out". For a program that was not started it gives the reason first: "Add Page to Notes: did not run, it is not executable (chmod +x): scripts/add-note". A long path is cut in the middle.
 * The program runs in your config folder with nothing on its input. What it prints is not shown in a notice.
 
 ```jsonc

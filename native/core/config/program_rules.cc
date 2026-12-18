@@ -45,8 +45,8 @@ bool IsUnder(std::string_view path, std::string_view folder) {
 }
 
 // The app folder `path` is under, or empty.
-std::string AppFolderOf(std::string_view path, std::string_view home) {
-  for (std::string& folder : AppFolders(home)) {
+std::string AppFolderOf(std::string_view path) {
+  for (std::string& folder : AppFolders()) {
     if (IsUnder(path, folder)) return std::move(folder);
   }
   return std::string();
@@ -54,8 +54,8 @@ std::string AppFolderOf(std::string_view path, std::string_view home) {
 
 // The folders above one path of an app bundle. Under an app folder, that folder and what is above it are not looked at, and what is between it and the bundle is held
 // to the bundle's rules, which know no sticky bit. Every folder outside is held to HookFolderSkipReason.
-std::string AppBundleFolderSkipReason(const std::vector<HookFolderFacts>& folders, std::string_view path, uint32_t user, std::string_view home) {
-  const std::string app_folder = AppFolderOf(path, home);
+std::string AppBundleFolderSkipReason(const std::vector<HookFolderFacts>& folders, std::string_view path, uint32_t user) {
+  const std::string app_folder = AppFolderOf(path);
   for (const HookFolderFacts& folder : folders) {
     HookFolderFacts held = folder;
     if (!app_folder.empty()) {
@@ -156,14 +156,82 @@ std::string ProgramSkipReason(const ProgramFacts& facts, uint32_t user) {
   return std::string();
 }
 
-std::vector<std::string> AppFolders(std::string_view home) {
-  std::vector<std::string> folders = {"/Applications", "/System/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"};
-  while (home.size() > 1 && home.ends_with('/')) home.remove_suffix(1);
-  if (home.size() > 1 && home.starts_with('/')) folders.push_back(std::string(home) + "/Applications");
-  return folders;
+std::vector<std::string> AppFolders() {
+  return {"/Applications", "/System/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"};
 }
 
-std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user, std::string_view home) {
+WrittenPath WalkWrittenPath(std::string_view written, const std::function<bool(const std::string&)>& is_link, const std::function<std::string(const std::string&)>& on_disk) {
+  WrittenPath walked;
+  walked.path = "/";
+  size_t at = 0;
+  while (at < written.size()) {
+    size_t slash = written.find('/', at);
+    if (slash == std::string_view::npos) slash = written.size();
+    const std::string_view part = written.substr(at, slash - at);
+    at = slash + 1;
+    if (part.empty() || part == ".") continue;
+    if (walked.path.back() != '/') walked.path += '/';
+    walked.path += part;
+    if (walked.link) continue;
+    if (is_link(walked.path)) {
+      walked.link = true;
+    } else if (std::string spelled = on_disk(walked.path); !spelled.empty()) {
+      walked.path = std::move(spelled);
+    }
+  }
+  return walked;
+}
+
+bool IsFileLocation(std::string_view name) {
+  return EndsInAnyCase(name, ".fileloc");
+}
+
+bool IsAddressLocation(std::string_view name) {
+  return EndsInAnyCase(name, ".webloc") || EndsInAnyCase(name, ".inetloc");
+}
+
+std::string LocationAddressRefusal(const std::optional<std::string>& address) {
+  if (!address) return "the address in this location file cannot be read";
+  const size_t colon = address->find(':');
+  std::string scheme = address->substr(0, colon == std::string::npos ? 0 : colon);
+  for (char& c : scheme) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  if (scheme == "http" || scheme == "https" || scheme == "mailto") return std::string();
+  return "this location file does not point at a web page or a mail address";
+}
+
+std::string ShortenedPath(std::string_view path, size_t limit) {
+  std::vector<size_t> starts;  // where each character begins, so none is cut in two
+  for (size_t i = 0; i < path.size(); ++i) {
+    if ((static_cast<unsigned char>(path[i]) & 0xC0) != 0x80) starts.push_back(i);
+  }
+  if (starts.size() <= limit || limit < 4) return std::string(path);
+  const size_t head = (limit - 1) / 3;
+  const size_t tail = limit - 1 - head;
+  std::string shortened(path.substr(0, starts[head]));
+  shortened += "\xE2\x80\xA6";  // …
+  shortened += path.substr(starts[starts.size() - tail]);
+  return shortened;
+}
+
+std::string WithShortFolder(std::string_view reason) {
+  constexpr std::string_view kBefore = "the folder /";
+  const size_t found = reason.find(kBefore);
+  if (found == std::string_view::npos) return std::string(reason);
+  const size_t start = found + kBefore.size() - 1;
+  // HookFolderSkipReason's three endings. A folder's own name can hold " (", so the whole ending is matched.
+  for (std::string_view ending : {" belongs to another user", " (chmod go-w)", " (ls -lde)"}) {
+    if (!reason.ends_with(ending) || reason.size() - ending.size() < start) continue;
+    std::string shortened(reason.substr(0, start));
+    shortened += ShortenedPath(reason.substr(start, reason.size() - ending.size() - start));
+    shortened += ending;
+    return shortened;
+  }
+  return std::string(reason);
+}
+
+std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user) {
   const HookFileFacts& facts = opened.file;
   switch (facts.type) {
     case HookFileType::kRegular: break;
@@ -176,9 +244,9 @@ std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user, std
     return facts.link ? "it is a link to a file that belongs to another user" : "it is not owned by you";
   }
   if (std::string by_others = OthersWriteReason(facts); !by_others.empty()) return by_others;
-  if (facts.type == HookFileType::kFolder && EndsInAnyCase(opened.real, ".app") && !AppFolderOf(opened.real, home).empty()) {
-    if (std::string why = AppBundleFolderSkipReason(facts.folders, opened.real, user, home); !why.empty()) return why;
-    return AppBundleFolderSkipReason(opened.written_folders, opened.written, user, home);
+  if (facts.type == HookFileType::kFolder && EndsInAnyCase(opened.real, ".app") && !AppFolderOf(opened.real).empty()) {
+    if (std::string why = AppBundleFolderSkipReason(facts.folders, opened.real, user); !why.empty()) return why;
+    return AppBundleFolderSkipReason(opened.written_folders, opened.written, user);
   }
   if (std::string why = HookFolderSkipReason(facts.folders, user); !why.empty()) return why;
   if (std::string why = HookFolderSkipReason(opened.written_folders, user); !why.empty()) return why;
