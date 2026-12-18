@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include <iterator>
 #include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
@@ -11,6 +12,14 @@
 #include "crescent/page_bar.h"
 #include "crescent/download_names.h"
 #include "crescent/download_warning_views.h"
+#include "crescent/download_filter_policy.h"
+#include "crescent/archive_policy.h"
+#include "base/strings/string_util.h"
+#include "crescent/library_profile_observer.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "net/base/mime_util.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/workspace_commands.h"
@@ -18,10 +27,13 @@
 #include "crescent/tab_appearance.h"
 #include "crescent/library_profile_observer.h"
 #include "crescent/workspace_prefs.h"
+#include "crescent/snooze_icon.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/space_row.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
+#include "crescent/spaces_today_policy.h"
 #include "crescent/split_close.h"
 #include "crescent/profile_delete.h"
 #include "ui/views/view_tracker.h"
@@ -200,7 +212,8 @@ constexpr gfx::VectorIcon kLibraryIcon(kLibraryReps, 1, "CrescentLibrary");
 // The move cross on a Space card's footer (Arc's drag handle): an arrow up, down, left and right from the centre.
 constexpr gfx::PathElement kMoveCrossPath[] = {
     gfx::CANVAS_DIMENSIONS, 20,
-    gfx::STROKE, 1.5f,
+    // (a stroke as heavy as the "⋯" beside it is dark: thinner, it read as a disabled control on a dark card)
+    gfx::STROKE, 2.2f,
     // The two lines through the centre,
     gfx::MOVE_TO, 10, 3, gfx::LINE_TO, 10, 17,
     gfx::MOVE_TO, 3, 10, gfx::LINE_TO, 17, 10,
@@ -220,10 +233,27 @@ constexpr gfx::PathElement kArchiveBoxPath[] = {
     gfx::V_LINE_TO, 8, gfx::MOVE_TO, 10, 12, gfx::H_LINE_TO, 14};
 constexpr gfx::VectorIconRep kArchiveBoxReps[] = {{kArchiveBoxPath}};
 constexpr gfx::VectorIcon kArchiveBoxIcon(kArchiveBoxReps, 1, "CrescentArchiveBox");
-// The download with `guid` in the window's own Profile: a private window's
-// downloads are its own.
-Item* FindDownload(Window window, const std::string& guid) {
-  return window ? FindListedDownload(window->GetProfile(), guid) : nullptr;
+// Where a download lives: `profile`, whose manager holds it, and `window`, the window whose list shows it (its dialogs and pages open there). The
+// Downloads page lists every loaded Profile's downloads, so the two can be of different Profiles.
+struct DownloadOwner {
+  Window window;
+  base::WeakPtr<Profile> profile;
+};
+// The download with `guid` in its owner's Profile (a private window's downloads are its own).
+Item* FindDownload(const DownloadOwner& owner, const std::string& guid) {
+  return owner.window && owner.profile ? FindListedDownload(owner.profile.get(), guid) : nullptr;
+}
+// The window that answers a held download's choices (Chromium's popup of that window does): the list's own window for its own Profile's
+// downloads, else the Profile's most recently used window; none when that Profile has no window (the download's choices cannot be pressed).
+Window ChoiceWindow(const DownloadOwner& owner) {
+  if (!owner.window || !owner.profile) return Window();
+  if (owner.window->GetProfile() == owner.profile.get()) return owner.window;
+  Window found;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (window->GetProfile() == owner.profile.get() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL) found = window->GetWeakPtr();
+    return !found;
+  });
+  return found;
 }
 bool HasSafeFile(Item* item) {
   return item && item->GetState() == Item::COMPLETE && !item->IsDangerous() &&
@@ -241,17 +271,26 @@ ListedDownload ReadListed(Item* item) {
   listed.plan = PlanDownloadRow(listed.reading.facts);
   return listed;
 }
+// The file a download's type is read from.
+base::FilePath TypedPath(Item* item) {
+  base::FilePath path = item->GetTargetFilePath();
+  return path.empty() ? item->GetFileNameToReportUser() : path;
+}
 // What a download is, from its file's extension, not the type the server
 // declared (which can call a program an image): it picks the Media tiles and
 // the type filters.
 std::string FileType(Item* item) {
-  base::FilePath path = item->GetTargetFilePath();
-  if (path.empty()) path = item->GetFileNameToReportUser();
   std::string type;
-  return net::GetWellKnownMimeTypeFromFile(path, &type) ? type : std::string();
+  return net::GetWellKnownMimeTypeFromFile(TypedPath(item), &type) ? type : std::string();
 }
-void ConfirmDelete(Window window, std::string guid) {
-  auto* item = FindDownload(window, guid);
+// Its file's extension, lower case, without the dot (the types with no well-known one, as the archives').
+std::string FileExtension(Item* item) {
+  std::string extension = base::ToLowerASCII(base::FilePath(TypedPath(item).FinalExtension()).AsUTF8Unsafe());
+  if (!extension.empty()) extension.erase(0, 1);
+  return extension;
+}
+void ConfirmDelete(DownloadOwner owner, std::string guid) {
+  auto* item = FindDownload(owner, guid);
   if (!HasSafeFile(item)) return;
   const auto path = item->GetFullPath();
   auto dialog = std::make_unique<views::DialogDelegate>();
@@ -265,8 +304,8 @@ void ConfirmDelete(Window window, std::string guid) {
   text->SetMaximumWidth(380);
   text->SetSubpixelRenderingEnabled(false);
   dialog->SetContentsView(std::move(text));
-  dialog->SetAcceptCallback(base::BindOnce([](Window window, std::string guid, base::FilePath path) {
-    auto* current = FindDownload(window, guid);
+  dialog->SetAcceptCallback(base::BindOnce([](DownloadOwner owner, std::string guid, base::FilePath path) {
+    auto* current = FindDownload(owner, guid);
     if (!HasSafeFile(current) || current->GetFullPath() != path) return;
     current->DeleteFile(base::BindOnce([](Window window, bool success) {
       if (success || !window) return;
@@ -277,17 +316,17 @@ void ConfirmDelete(Window window, std::string guid) {
       error->SetContentsView(std::make_unique<views::Label>(u"The file may have moved or its permissions changed."));
       constrained_window::CreateBrowserModalDialogViews(std::move(error),
           window->GetWindow()->GetNativeWindow())->Show();
-    }, window));
-  }, window, guid, path));
+    }, owner.window));
+  }, owner, guid, path));
   constrained_window::CreateBrowserModalDialogViews(std::move(dialog),
-      window->GetWindow()->GetNativeWindow())->Show();
+      owner.window->GetWindow()->GetNativeWindow())->Show();
 }
 // A row's click and its menu's commands, except the warning's choices
 // (crescent/download_warning_views.h).
-void DownloadAction(Window window, std::string guid, int command) {
-  auto* item = FindDownload(window, guid);
+void DownloadAction(DownloadOwner owner, std::string guid, int command) {
+  auto* item = FindDownload(owner, guid);
   if (!item) return;
-  if (command == kDeleteFile) { ConfirmDelete(window, guid); return; }
+  if (command == kDeleteFile) { ConfirmDelete(owner, guid); return; }
   if (command == kRemoveHistory) {
     if (item->GetState() != Item::IN_PROGRESS) item->Remove();
     return;
@@ -336,9 +375,9 @@ void DecodeDownloadImage(base::FilePath path, gfx::Size size, base::OnceCallback
 // at the moment. A held file is only thrown away here.
 class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
  public:
-  DownloadRowMenu(Window window, std::string guid) : window_(window), guid_(std::move(guid)), menu_(this) {}
+  DownloadRowMenu(DownloadOwner owner, std::string guid) : owner_(std::move(owner)), guid_(std::move(guid)), menu_(this) {}
   bool IsCommandIdEnabled(int command) const override {
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (!item) return false;
     if (command == kDeleteFile) return HasSafeFile(item);
     if (command == kRemoveHistory) return item->GetState() != Item::IN_PROGRESS;
@@ -353,21 +392,21 @@ class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMe
   }
   void ExecuteCommand(int command, int) override {
     // Neither a download pointer nor the menu anchor survives this dispatch.
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (command == DownloadCommands::DISCARD && item) {
       const auto listed = ReadListed(item);
       const bool row = listed.plan.row_button && listed.plan.row_button->command == DownloadCommands::DISCARD;
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-          base::BindOnce(&RunDownloadChoice, window_, guid_, listed.reading.facts, DownloadCommands::DISCARD, !row));
+          base::BindOnce(&RunDownloadChoice, ChoiceWindow(owner_), guid_, listed.reading.facts, DownloadCommands::DISCARD, !row));
       return;
     }
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce(&DownloadAction, window_, guid_, command));
+        base::BindOnce(&DownloadAction, owner_, guid_, command));
   }
   void ShowContextMenuForViewImpl(views::View* source_view, const gfx::Point& point,
                                   ui::mojom::MenuSourceType source) override {
     menu_.Clear();
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (!item) return;
     const ListedDownload listed = ReadListed(item);
     const DownloadMenu shown = PlanDownloadMenu(listed.reading.facts, listed.plan);
@@ -403,7 +442,7 @@ class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMe
   }
 
  private:
-  Window window_;
+  DownloadOwner owner_;
   const std::string guid_;
   ui::SimpleMenuModel menu_;
   std::unique_ptr<views::MenuRunner> runner_;
@@ -429,8 +468,8 @@ constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 6 - 10 -
 class RecentDownloadRow : public views::Button {
   METADATA_HEADER(RecentDownloadRow, views::Button)
  public:
-  RecentDownloadRow(Window window, Item* item, const ListedDownload& listed, bool expanded, PressedCallback pressed)
-      : views::Button(std::move(pressed)), menu_(window, item->GetGuid()), name_(DisplayName(item)),
+  RecentDownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool expanded, PressedCallback pressed)
+      : views::Button(std::move(pressed)), menu_(owner, item->GetGuid()), name_(DisplayName(item)),
         held_(listed.plan.held),
         warns_(listed.plan.click == DownloadRowClick::kShowWarning) {
     set_context_menu_controller(&menu_);
@@ -588,10 +627,10 @@ END_METADATA
 class DownloadRow : public LibraryTextButton {
   METADATA_HEADER(DownloadRow, LibraryTextButton)
  public:
-  DownloadRow(Window window, Item* item, const ListedDownload& listed, bool tile, bool expanded,
+  DownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool tile, bool expanded,
               PressedCallback pressed)
       : LibraryTextButton(std::move(pressed), DisplayName(item)),
-        tile_(tile), menu_(window, item->GetGuid()) {
+        tile_(tile), menu_(owner, item->GetGuid()) {
     set_context_menu_controller(&menu_);
     SetFocusBehavior(FocusBehavior::ALWAYS);
     KeepFocusRingInside(this);
@@ -672,9 +711,9 @@ class DownloadEntry : public views::View {
   enum class Kind { kRecent, kLibrary, kTile };
   // The row's click: the download, and what its row showed (crescent/download_choices.h ClickToRun).
   using Clicked = base::RepeatingCallback<void(const std::string& guid, DownloadRowClick shown)>;
-  DownloadEntry(Window window, Item* item, const ListedDownload& listed, Kind kind, bool expanded, Clicked clicked,
+  DownloadEntry(const DownloadOwner& owner, Item* item, const ListedDownload& listed, Kind kind, bool expanded, Clicked clicked,
                 base::RepeatingClosure close_list)
-      : window_(window), guid_(item->GetGuid()), clicked_(std::move(clicked)),
+      : owner_(owner), guid_(item->GetGuid()), clicked_(std::move(clicked)),
         state_(StateOf(item, listed, expanded)) {
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical))
         ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
@@ -683,10 +722,10 @@ class DownloadEntry : public views::View {
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     const auto pressed = base::BindRepeating(&DownloadEntry::Click, base::Unretained(this));
     if (kind == Kind::kRecent) {
-      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(window, item, listed, expanded, pressed));
+      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(owner, item, listed, expanded, pressed));
       row_ = recent_;
     } else {
-      library_ = line->AddChildView(std::make_unique<DownloadRow>(window, item, listed, kind == Kind::kTile,
+      library_ = line->AddChildView(std::make_unique<DownloadRow>(owner, item, listed, kind == Kind::kTile,
                                                                   expanded, pressed));
       row_ = library_;
     }
@@ -699,17 +738,20 @@ class DownloadEntry : public views::View {
       cancel_->SetTooltipText(u"Cancel Download");
     }
     if (kind == Kind::kTile) return;
+    // The choices of a held download go through its own Profile's popup.
+    const Window choices = ChoiceWindow(owner);
     if (listed.plan.row_button) {
-      choices_.push_back(AddChildView(CreateDownloadRowButton(window, guid_, listed.reading, listed.plan)));
+      choices_.push_back(AddChildView(CreateDownloadRowButton(choices, guid_, listed.reading, listed.plan)));
     }
     if (expanded && listed.plan.click == DownloadRowClick::kShowWarning) {
-      warning_ = AddChildView(CreateDownloadWarning(window, guid_, DisplayName(item), listed.reading, listed.plan,
+      warning_ = AddChildView(CreateDownloadWarning(choices, guid_, DisplayName(item), listed.reading, listed.plan,
                                                     std::move(close_list)));
       choices_.push_back(warning_.get());
     }
   }
   void AddedToWidget() override { guard_.Restart(); }
   const std::string& guid() const { return guid_; }
+  const DownloadOwner& owner() const { return owner_; }
   const DownloadEntryState& state() const { return state_; }
   views::View* row() { return row_; }
   views::View* warning() { return warning_; }
@@ -738,9 +780,9 @@ class DownloadEntry : public views::View {
   void Cancel(const ui::Event& event) {
     if (guard_.Ignores(event)) return;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce(&DownloadAction, window_, guid_, int(DownloadCommands::CANCEL)));
+        base::BindOnce(&DownloadAction, owner_, guid_, int(DownloadCommands::CANCEL)));
   }
-  Window window_;
+  const DownloadOwner owner_;
   const std::string guid_;
   const Clicked clicked_;
   const DownloadEntryState state_;
@@ -769,9 +811,72 @@ void ShowAllDownloads(Window window) {
     chrome::ShowDownloads(window.get());  // Not the command, which may open this list.
 }
 
+// One Profile whose downloads a list shows: its manager, and the history the manager's saved downloads come from.
+class ProfileDownloads : public DownloadHistory::Observer {
+ public:
+  explicit ProfileDownloads(Profile* profile)
+      : profile_(profile->GetWeakPtr()), manager_(profile->GetDownloadManager()), key_(profile->GetPath().AsUTF8Unsafe()) {}
+  ~ProfileDownloads() override {
+    if (history_) history_->RemoveObserver(this);
+  }
+  Profile* profile() const { return profile_.get(); }
+  content::DownloadManager* manager() const { return manager_; }
+  // The Profile's directory: what the filter's Profile chips are kept by.
+  const std::string& key() const { return key_; }
+  void Watch(DownloadHistory* history) {
+    history_ = history;
+    if (history_) history_->AddObserver(this);
+  }
+  void OnHistoryQueryComplete() override {
+    // Deleted/moved files aren't persisted as removed in download history.
+    // Recheck only after its items exist, as Chromium's downloads page does.
+    if (manager_) manager_->CheckForHistoryFilesRemoval();
+  }
+  void OnDownloadHistoryDestroyed() override {
+    if (history_) history_->RemoveObserver(this);
+    history_ = nullptr;
+  }
+
+ private:
+  base::WeakPtr<Profile> profile_;
+  raw_ptr<content::DownloadManager> manager_;
+  raw_ptr<DownloadHistory> history_ = nullptr;
+  const std::string key_;
+};
+// The Profiles whose downloads the Downloads page lists: the window's own, and unless that is a private window (whose downloads are its own),
+// every other loaded Profile that is a regular one and not hidden (an import in progress, or one being removed), in the order of the Profile list.
+std::vector<Profile*> DownloadProfiles(Profile* own) {
+  std::vector<Profile*> profiles{own};
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || own->IsOffTheRecord()) return profiles;
+  for (auto* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributesSortedForDisplay()) {
+    Profile* loaded = entry->IsOmitted() ? nullptr : manager->GetProfileByPath(entry->GetPath());
+    if (loaded && loaded != own && loaded->IsRegularProfile()) profiles.push_back(loaded);
+  }
+  return profiles;
+}
+// A Profile's chip in the filter, as the Spaces page's Profile chip shows it: its emoji, then its name (cut when long); `name` is the whole name.
+struct DownloadProfileChip {
+  std::string key;
+  std::u16string text, name;
+  bool operator==(const DownloadProfileChip&) const = default;
+};
+DownloadProfileChip ProfileChipOf(const ProfileDownloads& source) {
+  Profile* profile = source.profile();
+  const std::u16string emoji = base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
+  const std::u16string name = LocalProfileDisplayName(profile);
+  return {source.key(), (emoji.empty() ? u"" : emoji + u" ") + ShortProfileName(name), name};
+}
+class DownloadsView;
+// The Downloads pages alive now: a Library page that is built again in place (the page you are on, chosen again) makes the new view while the old one
+// is still shown, and the new one starts with the filters the old one had.
+std::vector<DownloadsView*>& LiveDownloadPages() {
+  static base::NoDestructor<std::vector<DownloadsView*>> pages;
+  return *pages;
+}
+
 class DownloadsView : public views::View, public views::TextfieldController,
     public content::DownloadManager::Observer, public Item::Observer,
-    public DownloadHistory::Observer, public ui::SimpleMenuModel::Delegate,
     public PictureInPictureOcclusionObserver {
   METADATA_HEADER(DownloadsView, views::View)
  public:
@@ -781,10 +886,19 @@ class DownloadsView : public views::View, public views::TextfieldController,
   DownloadsView(BrowserWindowInterface* browser, bool compact,
                 base::RepeatingClosure entered = {}, base::RepeatingClosure exited = {}, bool media = false,
                 bool newest_last = false, base::RepeatingClosure pin = {}, base::RepeatingClosure close = {})
-      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), newest_last_(newest_last),
-        entered_(entered), exited_(exited), pin_(pin), close_(close),
-        manager_(browser->GetProfile()->GetDownloadManager()), filters_(this) {
+      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), newest_last_(newest_last), page_(!compact && !media),
+        entered_(entered), exited_(exited), pin_(pin), close_(close) {
     SetNotifyEnterExitOnChild(true);
+    if (page_) {
+      // The filters (and whether their panel is open) of the page this one replaces in place stay.
+      for (DownloadsView* old : LiveDownloadPages()) {
+        if (old->window_.get() != browser) continue;
+        filter_ = old->filter_;
+        filters_open_ = old->filters_open_;
+      }
+      LiveDownloadPages().push_back(this);
+      keyboard_ = std::make_unique<LibraryKeyboardWatch>(this);
+    }
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 6));
     layout_ = layout;
@@ -794,7 +908,10 @@ class DownloadsView : public views::View, public views::TextfieldController,
       search_ = header->AddChildView(std::make_unique<LibrarySearchField>());
       header_layout->SetFlexForView(search_,1);
       if(!media_) {
-        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ShowFilters,weak_.GetWeakPtr()),u"Filter",true));
+        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
+        // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
+        filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+        UseLibraryRing(filter_button_,10,keyboard_->GetWeakPtr());
         filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
       }
       search_->GetViewAccessibility().SetName(media_ ? u"Search Media" : u"Search Downloads");
@@ -817,7 +934,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
     auto rows = std::make_unique<views::View>();
     rows->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
-    rows_ = scroll->SetContents(std::move(rows));
+    if (page_) {
+      // The filter panel and the rows share the one scroller.
+      auto content = std::make_unique<views::View>();
+      content->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
+      BuildFilterPanel(content.get());
+      rows_ = content->AddChildView(std::move(rows));
+      scroll->SetContents(std::move(content));
+    } else {
+      rows_ = scroll->SetContents(std::move(rows));
+    }
     scroll_ = AddChildView(std::move(scroll));
     layout->SetFlexForView(scroll_, 1);
     // A warning scrolled into view starts its clock then.
@@ -832,24 +958,31 @@ class DownloadsView : public views::View, public views::TextfieldController,
       // As tall as its rows (the bubble follows them).
       layout->set_minimum_cross_axis_size(kRecentWidth);
     }
-    manager_->AddObserver(this);
-    download::SimpleDownloadManager::DownloadVector items;
-    manager_->GetAllDownloads(&items);
-    for (const auto& item : items) Observe(item.get());
-    // Chromium loads persisted downloads lazily. Subscribe before requesting
-    // history so asynchronous creation notifications populate either surface.
-    if (auto* service = DownloadCoreServiceFactory::GetForBrowserContext(browser->GetProfile())) {
-      service->InitializeHistory(compact ? DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble
-                                         : DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadsPage);
-      history_ = service->GetDownloadHistory();
-      if (history_) history_->AddObserver(this);
+    AddSource(browser->GetProfile());
+    if (page_) {
+      // The Downloads page lists every loaded Profile's downloads: one loaded or unloaded while it is open comes or goes.
+      SyncSources();
+      profile_changes_ = std::make_unique<LibraryProfileObserver>(base::BindRepeating(&DownloadsView::ProfilesChanged, weak_.GetWeakPtr()));
     }
     Rebuild();
   }
   ~DownloadsView() override {
-    if (history_) history_->RemoveObserver(this);
-    for (const auto& item : observed_) item->RemoveObserver(this);
-    if (manager_) manager_->RemoveObserver(this);
+    std::erase(LiveDownloadPages(), this);
+    for (const auto& [item, source] : observed_) item->RemoveObserver(this);
+    for (const auto& source : sources_)
+      if (source->manager()) source->manager()->RemoveObserver(this);
+  }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    if (panel_) panel_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 16), 12));
+  }
+  // Esc folds an open filter panel (before the Library sees it).
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    if (event.key_code() == ui::VKEY_ESCAPE && filters_open_) {
+      SetFiltersOpen(false);
+      return true;
+    }
+    return views::View::OnKeyPressed(event);
   }
   void AddedToWidget() override {
     views::View::AddedToWidget();
@@ -905,20 +1038,15 @@ class DownloadsView : public views::View, public views::TextfieldController,
   void OnMouseEntered(const ui::MouseEvent&) override { if (entered_) entered_.Run(); }
   void OnMouseExited(const ui::MouseEvent&) override { if (exited_) exited_.Run(); }
   void ContentsChanged(views::Textfield*, const std::u16string&) override { Schedule(); }
-  void OnDownloadCreated(content::DownloadManager*, Item* item) override { Observe(item); Schedule(); }
+  void OnDownloadCreated(content::DownloadManager* manager, Item* item) override {
+    if (ProfileDownloads* source = SourceOfManager(manager)) Observe(item, source);
+    Schedule();
+  }
   void OnManagerInitialized() override { Schedule(); }
-  void OnHistoryQueryComplete() override {
-    // Deleted/moved files aren't persisted as removed in download history.
-    // Recheck only after its items exist, as Chromium's downloads page does.
-    if (manager_) manager_->CheckForHistoryFilesRemoval();
-  }
-  void OnDownloadHistoryDestroyed() override {
-    if (history_) history_->RemoveObserver(this);
-    history_ = nullptr;
-  }
-  void ManagerGoingDown(content::DownloadManager*) override {
-    for (const auto& item : observed_) item->RemoveObserver(this);
-    observed_.clear(); manager_ = nullptr; Schedule();
+  // A Profile's manager is shut down with the Profile: its downloads and its chip leave the list.
+  void ManagerGoingDown(content::DownloadManager* manager) override {
+    if (ProfileDownloads* source = SourceOfManager(manager)) RemoveSource(source);
+    Schedule();
   }
   void OnDownloadUpdated(Item* item) override {
     // Keep the accessible row and Cancel button stable during progress events.
@@ -937,19 +1065,75 @@ class DownloadsView : public views::View, public views::TextfieldController,
     observed_.erase(item); item->RemoveObserver(this); Schedule();
   }
   void OnDownloadDestroyed(Item* item) override { observed_.erase(item); Schedule(); }
-  bool IsCommandIdChecked(int command) const override {return filter_==command;}
-  void ExecuteCommand(int command,int) override {filter_=command;Schedule();}
+
  private:
-  void ShowFilters() {
-    if(!GetWidget() || !filter_button_ || (filter_menu_ && filter_menu_->IsRunning())) return;
-    filters_.Clear();
-    const std::array<const char16_t*,5> names={u"All Downloads",u"Images",u"Videos",u"Documents",u"In Progress"};
-    for(int i=0;i<5;++i) filters_.AddCheckItem(i,names[i]);
-    filter_menu_=std::make_unique<views::MenuRunner>(&filters_,views::MenuRunner::CONTEXT_MENU);
-    base::AutoReset<int> menu_scope(&download_menu_depth,download_menu_depth+1);
-    filter_menu_->RunMenuAt(GetWidget(),nullptr,filter_button_->GetBoundsInScreen(),views::MenuAnchorPosition::kTopRight,ui::mojom::MenuSourceType::kMouse);
+  // Starts listing `profile`'s downloads. Chromium loads persisted downloads lazily: subscribe before requesting history so asynchronous
+  // creation notifications populate either surface.
+  void AddSource(Profile* profile) {
+    auto source = std::make_unique<ProfileDownloads>(profile);
+    content::DownloadManager* manager = source->manager();
+    manager->AddObserver(this);
+    download::SimpleDownloadManager::DownloadVector items;
+    manager->GetAllDownloads(&items);
+    for (const auto& item : items) Observe(item.get(), source.get());
+    if (auto* service = DownloadCoreServiceFactory::GetForBrowserContext(profile)) {
+      service->InitializeHistory(compact_ ? DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble
+                                          : DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadsPage);
+      source->Watch(service->GetDownloadHistory());
+    }
+    sources_.push_back(std::move(source));
   }
-  void Observe(Item* item) { if (observed_.insert(item).second) item->AddObserver(this); }
+  // Stops listing a Profile's downloads (its manager is going down, or the Profile is not listed any more).
+  void RemoveSource(ProfileDownloads* source) {
+    std::erase_if(observed_, [&](const auto& entry) {
+      if (entry.second != source) return false;
+      entry.first->RemoveObserver(this);
+      return true;
+    });
+    if (source->manager()) source->manager()->RemoveObserver(this);
+    std::erase_if(sources_, [source](const auto& other) { return other.get() == source; });
+  }
+  ProfileDownloads* SourceOfManager(content::DownloadManager* manager) const {
+    for (const auto& source : sources_)
+      if (source->manager() == manager) return source.get();
+    return nullptr;
+  }
+  // The sources follow the Profiles the page lists (DownloadProfiles); the window's own stays.
+  void SyncSources() {
+    if (!page_ || !window_) return;
+    const std::vector<Profile*> wanted = DownloadProfiles(window_->GetProfile());
+    std::vector<ProfileDownloads*> gone;
+    for (const auto& source : sources_)
+      if (source->profile() != window_->GetProfile() && (!source->profile() || std::ranges::find(wanted, source->profile()) == wanted.end())) gone.push_back(source.get());
+    for (ProfileDownloads* source : gone) RemoveSource(source);
+    for (Profile* profile : wanted) {
+      if (!std::ranges::any_of(sources_, [profile](const auto& source) { return source->profile() == profile; })) AddSource(profile);
+    }
+  }
+  // A Profile came, went or changed (its name, its emoji): the sources and the chips follow, once the change is over.
+  void ProfilesChanged() {
+    if (profiles_queued_) return;
+    profiles_queued_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&DownloadsView::RefreshProfiles, weak_.GetWeakPtr()));
+  }
+  void RefreshProfiles() {
+    profiles_queued_ = false;
+    SyncSources();
+    Schedule();
+  }
+  void Observe(Item* item, ProfileDownloads* source) { if (observed_.emplace(item, source).second) item->AddObserver(this); }
+  // Whether `item` is held for a choice that cannot be pressed here: it is of another Profile that has no window, and its choices go through
+  // that Profile's popup. It is not listed (it is again when the Profile has a window).
+  bool ChoicesOutOfReach(Item* item) const {
+    const DownloadOwner owner = OwnerFor(item);
+    return window_ && owner.profile.get() != window_->GetProfile() && ReadListed(item).plan.held && !ChoiceWindow(owner);
+  }
+  // Who holds `item`: the window of this list and the Profile the download is of.
+  DownloadOwner OwnerFor(Item* item) const {
+    auto it = observed_.find(item);
+    Profile* profile = it != observed_.end() ? it->second->profile() : nullptr;
+    return {window_, profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>()};
+  }
   // Holds back what a floating window lies over (crescent/download_choices.h).
   void Protect() {
     for (auto& [guid, entry] : entries_) {
@@ -961,11 +1145,130 @@ class DownloadsView : public views::View, public views::TextfieldController,
   bool Matches(Item* item) const {
     const auto mime=FileType(item);
     if (media_ && (!HasSafeFile(item) || !(mime.starts_with("image/") || mime.starts_with("video/")))) return false;
-    if((filter_==1 && !mime.starts_with("image/")) || (filter_==2 && !mime.starts_with("video/")) ||
-       (filter_==3 && !(mime.starts_with("text/") || mime=="application/pdf")) ||
-       (filter_==4 && item->GetState()!=Item::IN_PROGRESS)) return false;
+    if (page_) {
+      auto source = observed_.find(item);
+      if (!DownloadFilterKeeps(filter_, source != observed_.end() ? source->second->key() : std::string(), mime, FileExtension(item),
+                               item->GetState() == Item::IN_PROGRESS))
+        return false;
+    }
     return !search_ || base::i18n::ToLower(DisplayName(item)).find(base::i18n::ToLower(search_->GetText())) !=
                            std::u16string::npos;
+  }
+  // The panel that unfolds under the search field (Filter, Done, Esc), as the Archived Tabs page has: a title with Done, and a row of chips
+  // for each question. The chips of "Profiles" follow the Profiles that have downloads (RefreshProfileChips).
+  void BuildFilterPanel(views::View* parent) {
+    panel_ = parent->AddChildView(std::make_unique<views::View>());
+    panel_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(10, 12), 8));
+    panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    panel_->GetViewAccessibility().SetName(u"Filter Downloads");
+    AddLibraryFilterTitle(panel_, u"Filter Downloads", base::BindRepeating(&DownloadsView::FoldFilters, weak_.GetWeakPtr()), keyboard_->GetWeakPtr());
+    profiles_chips_ = AddLibraryFilterSection(panel_, u"Profiles");
+    SetLibraryFilterSectionVisible(profiles_chips_, false);
+    auto* types = AddLibraryFilterSection(panel_, u"File Types");
+    const std::pair<DownloadFileType, const char16_t*> kinds[] = {
+        {DownloadFileType::kImages, u"Images"}, {DownloadFileType::kVideos, u"Videos"}, {DownloadFileType::kAudio, u"Audio"},
+        {DownloadFileType::kDocuments, u"Documents"}, {DownloadFileType::kArchives, u"Archives"}};
+    for (const auto& [type, name] : kinds) {
+      auto* chip = types->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), name, name, filter_.types.contains(type),
+          base::BindRepeating(&DownloadsView::SetTypeChip, weak_.GetWeakPtr(), type)));
+      if (!first_type_chip_) first_type_chip_ = chip;
+    }
+    AddLibraryFilterSection(panel_, u"Status")->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), u"In Progress", u"In Progress", filter_.in_progress,
+        base::BindRepeating(&DownloadsView::SetInProgressChip, weak_.GetWeakPtr())));
+    panel_->SetVisible(filters_open_);
+    UpdateFilterButton();
+  }
+  // The chips of "Profiles": a Profile each (its emoji, then its name), for the Profiles that have downloads among `shown` (which no filter has
+  // taken any from). A chip that stays keeps its view (and the keyboard focus on it) while its name changes; a Profile that came gets a chip, one
+  // that went loses it and leaves the filter. With fewer than two Profiles the row is not there (and no Profile is filtered).
+  void RefreshProfileChips(const std::vector<Item*>& shown) {
+    std::vector<DownloadProfileChip> chips;
+    for (const auto& source : sources_) {
+      if (!source->profile() || !std::ranges::any_of(shown, [&](Item* item) { auto it = observed_.find(item); return it != observed_.end() && it->second == source.get(); })) continue;
+      chips.push_back(ProfileChipOf(*source));
+    }
+    if (chips.size() < 2) chips.clear();
+    std::erase_if(filter_.profiles, [&](const std::string& key) { return !std::ranges::any_of(chips, [&](const DownloadProfileChip& chip) { return chip.key == key; }); });
+    if (chips == profile_chips_) {
+      UpdateFilterButton();
+      return;
+    }
+    profile_chips_ = std::move(chips);
+    views::View* row = profiles_chips_;
+    // The chips of Profiles that are gone go; if one had the keyboard, a control that stays gets it.
+    bool lost_focus = false;
+    for (auto it = profile_views_.begin(); it != profile_views_.end();) {
+      if (std::ranges::any_of(profile_chips_, [&](const DownloadProfileChip& chip) { return chip.key == it->first; })) {
+        ++it;
+        continue;
+      }
+      lost_focus = lost_focus || it->second->HasFocus();
+      // The chip goes when this owner does, after the list stops pointing at it.
+      std::unique_ptr<LibraryFilterChip> gone = row->RemoveChildViewT(it->second.get());
+      it = profile_views_.erase(it);
+    }
+    for (size_t i = 0; i < profile_chips_.size(); ++i) {
+      const DownloadProfileChip& profile = profile_chips_[i];
+      auto found = std::ranges::find(profile_views_, profile.key, &std::pair<std::string, raw_ptr<LibraryFilterChip>>::first);
+      LibraryFilterChip* chip;
+      if (found != profile_views_.end()) {
+        chip = found->second;
+        chip->SetLook(profile.text, profile.name);
+      } else {
+        chip = row->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), profile.text, profile.name, filter_.profiles.contains(profile.key),
+            base::BindRepeating(&DownloadsView::SetProfileChip, weak_.GetWeakPtr(), profile.key)));
+        profile_views_.emplace_back(profile.key, chip);
+      }
+      row->ReorderChildView(chip, i);
+    }
+    SetLibraryFilterSectionVisible(profiles_chips_, !profile_chips_.empty());
+    if (lost_focus && first_type_chip_) first_type_chip_->RequestFocus();
+    UpdateFilterButton();
+  }
+  // The chip the keyboard goes to when the panel opens: the first of the rows shown.
+  views::View* FirstChip() {
+    if (profile_views_.empty() || !profiles_chips_->GetVisible()) return first_type_chip_.get();
+    return profiles_chips_->children().front().get();
+  }
+  void SetProfileChip(std::string key, bool on) {
+    if (on) filter_.profiles.insert(key);
+    else filter_.profiles.erase(key);
+    FilterChanged();
+  }
+  void SetTypeChip(DownloadFileType type, bool on) {
+    if (on) filter_.types.insert(type);
+    else filter_.types.erase(type);
+    FilterChanged();
+  }
+  void SetInProgressChip(bool on) {
+    filter_.in_progress = on;
+    FilterChanged();
+  }
+  void FilterChanged() {
+    UpdateFilterButton();
+    Schedule();
+  }
+  // The Filter button shows the panel (selected while it is open) and, folded, that chips are on (selected, with their number).
+  void UpdateFilterButton() {
+    if (!filter_button_) return;
+    const size_t on = filter_.count();
+    filter_button_->SetText(ArchiveFilterButtonText(on));
+    filter_button_->SetSelected(filters_open_ || on > 0);
+    filter_button_->GetViewAccessibility().SetName(on ? u"Filter Downloads, " + base::NumberToString16(on) + u" on" : u"Filter Downloads");
+    if (filters_open_) filter_button_->GetViewAccessibility().SetIsExpanded();
+    else filter_button_->GetViewAccessibility().SetIsCollapsed();
+  }
+  void ToggleFilters() { SetFiltersOpen(!filters_open_); }
+  void FoldFilters() { SetFiltersOpen(false); }
+  void SetFiltersOpen(bool open) {
+    if (open == filters_open_) return;
+    filters_open_ = open;
+    panel_->SetVisible(open);
+    UpdateFilterButton();
+    InvalidateLayout();
+    // Opened, the keyboard goes into the panel (so Esc reaches this view, also after a click with the mouse); folded, back to the Filter button.
+    if (open) FirstChip()->RequestFocus();
+    else filter_button_->RequestFocus();
   }
   void Schedule() {
     if (queued_) return;
@@ -980,7 +1283,11 @@ class DownloadsView : public views::View, public views::TextfieldController,
         base::BindOnce(&DownloadsView::Clicked, weak_.GetWeakPtr(), guid, shown));
   }
   void Clicked(const std::string& guid, DownloadRowClick shown) {
-    Item* item = FindDownload(window_, guid);
+    // The download's own Profile (the row may have been made again since the click, with the same owner).
+    auto entry = entries_.find(guid);
+    if (entry == entries_.end()) return;
+    const DownloadOwner owner = entry->second->owner();
+    Item* item = FindDownload(owner, guid);
     if (!item) return;
     const ListedDownload listed = ReadListed(item);
     // What the row showed when it was pressed, and only that (the row may be up to a refresh behind the download).
@@ -990,7 +1297,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
       return;
     }
     if (listed.plan.click == DownloadRowClick::kOpen) {
-      DownloadAction(window_, guid, int(DownloadCommands::OPEN_WHEN_COMPLETE));
+      DownloadAction(owner, guid, int(DownloadCommands::OPEN_WHEN_COMPLETE));
       return;
     }
     if (listed.plan.click == DownloadRowClick::kShowDownloadsPage) {
@@ -1023,23 +1330,29 @@ class DownloadsView : public views::View, public views::TextfieldController,
       if (focus && entry->Contains(focus)) focused = guid;
     }
     std::vector<Item*> listed;
-    if (manager_ && window_) {
-      std::vector<Item*> items(observed_.begin(), observed_.end());
+    if (window_) {
+      std::vector<Item*> items;
+      for (const auto& [item, source] : observed_) items.push_back(item);
       std::sort(items.begin(), items.end(), [](Item* a, Item* b) {
         return a->GetStartTime() > b->GetStartTime();
       });
+      std::vector<Item*> shown;
       for (auto* item : items) {
         if (item->IsTransient()) continue;
         if (item->GetState() == Item::CANCELLED) {
           base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-            base::BindOnce([](Window w,std::string guid) {
-              auto* item=FindDownload(w,guid); if(item && item->GetState()==Item::CANCELLED) item->Remove();
-            },window_,item->GetGuid()));
+            base::BindOnce([](DownloadOwner owner,std::string guid) {
+              auto* item=FindDownload(owner,guid); if(item && item->GetState()==Item::CANCELLED) item->Remove();
+            },OwnerFor(item),item->GetGuid()));
           continue;
         }
-        if (!Matches(item)) continue;
-        listed.push_back(item);
+        if (ChoicesOutOfReach(item)) continue;
+        shown.push_back(item);
       }
+      // The Profile chips follow the Profiles that have downloads (before the filter takes some of them).
+      if (page_) RefreshProfileChips(shown);
+      for (auto* item : shown)
+        if (Matches(item)) listed.push_back(item);
     }
     // The hover list: the newest, with every unfinished download
     // (crescent/download_indicator_policy.h).
@@ -1089,7 +1402,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
         entry = it->second;
         rows_->ReorderChildView(entry, position++);
       } else {
-        auto made = std::make_unique<DownloadEntry>(window_, item, read, kind, expanded,
+        auto made = std::make_unique<DownloadEntry>(OwnerFor(item), item, read, kind, expanded,
             base::BindRepeating(&DownloadsView::ClickRow, base::Unretained(this)), close_);
         if (media_) {
           if(count%2==0) {
@@ -1173,19 +1486,23 @@ class DownloadsView : public views::View, public views::TextfieldController,
       if (!WarningClockStarts(entry->state().plan.held, entry->state().facts.offered, entry->GetVisibleBounds().height()) ||
           !shown_warnings_.insert(guid).second)
         continue;
-      if (Item* item = FindDownload(window_, guid)) NoteDownloadWarningShownIn(window_.get(), item);
+      // In front of the person in a window of the Profile the download is of (its popup's clock).
+      if (Item* item = FindDownload(entry->owner(), guid))
+        if (Window popup = ChoiceWindow(entry->owner())) NoteDownloadWarningShownIn(popup.get(), item);
     }
   }
   // A list in a bubble of its own: the hover list, unless it is in the sidebar.
   bool OwnWindow() const { return compact_ && !in_window_; }
   Window window_;
   const bool compact_, media_, newest_last_;
+  const bool page_;  // The Library's Downloads page: no hover list, no Media.
   bool in_window_ = false;  // The hover list shown in the sidebar (ShowInSidebar).
   raw_ptr<views::BoxLayout> layout_ = nullptr;
   base::RepeatingClosure entered_, exited_, pin_, close_;
-  raw_ptr<content::DownloadManager> manager_;
-  raw_ptr<DownloadHistory> history_ = nullptr;
-  std::set<raw_ptr<Item>> observed_;
+  std::vector<std::unique_ptr<ProfileDownloads>> sources_;  // the Profiles listed; the window's own first
+  std::map<raw_ptr<Item>, raw_ptr<ProfileDownloads>> observed_;  // every download listed, and the Profile it is of
+  std::unique_ptr<LibraryProfileObserver> profile_changes_;
+  bool profiles_queued_ = false;
   std::map<std::string,raw_ptr<DownloadEntry>> entries_;
   std::set<std::string> expanded_;        // Rows whose warning is open.
   std::set<std::string> shown_warnings_;  // Held rows already shown.
@@ -1197,10 +1514,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
   raw_ptr<views::View> rows_;
   raw_ptr<views::ScrollView> scroll_ = nullptr;
   base::CallbackListSubscription scrolled_;
-  int filter_=0;
+  // The filter panel: what is on, whether it is unfolded, and its views.
+  DownloadFilter filter_;
+  bool filters_open_ = false;
   raw_ptr<LibraryTextButton> filter_button_=nullptr;
-  ui::SimpleMenuModel filters_;
-  std::unique_ptr<views::MenuRunner> filter_menu_;
+  raw_ptr<views::View> panel_ = nullptr;
+  raw_ptr<LibraryChipWrap> profiles_chips_ = nullptr;         // "Profiles", while more than one Profile has downloads
+  std::vector<DownloadProfileChip> profile_chips_;            // the chips of the Profiles shown
+  std::vector<std::pair<std::string, raw_ptr<LibraryFilterChip>>> profile_views_;
+  raw_ptr<LibraryFilterChip> first_type_chip_ = nullptr;
+  std::unique_ptr<LibraryKeyboardWatch> keyboard_;  // Keys and clicks anywhere in the page: the rings of the filter panel's controls
   bool queued_ = false;
   base::OneShotTimer refresh_, expiry_;
   base::RepeatingTimer coverage_;
@@ -1946,7 +2269,8 @@ END_METADATA
 // A Space's card on the Spaces page. A right-click on its header opens the Space's menu (Arc's: rename, Set Profile, Delete Space, ...), the one
 // the "⋯" in the card's footer (SpaceCardHandle's neighbour) and a right-click on the Space's icon in the sidebar open. The card is painted with the look
 // its Space has (SpaceThemeTokens: the Space's own look, or its Profile's theme), shown or not, previewed or saved.
-// Its list is the Space's pinned section as the sidebar draws it: folders (shut until opened here) and pins in one outline (SpaceOutline).
+// Its list is the Space's pinned section as the sidebar draws it: folders (shut until opened here) and pins in one outline (SpaceOutline), then, when the Space has snoozed pins, its Snoozed section
+// (SpaceSnoozedOutline), then the line with "↓ Clear" at its end and the Space's Today tabs under it (SpaceTodayOutline), all in one scroll.
 class SpaceCard : public views::View, public views::ContextMenuController {
  METADATA_HEADER(SpaceCard,views::View)
  public:
@@ -1984,7 +2308,11 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  }
  std::set<std::string> OpenIds(const std::vector<SpaceOutlineRow>& rows,const std::set<std::string>& open) const {
   std::set<std::string> ids;
-  for(const auto& row:rows) if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
+  for(const auto& row:rows) {
+   if(row.kind==SpaceOutlineRow::Kind::kFolder && open.contains(FolderKey(row.id))) ids.insert(row.id);
+   // The Snoozed section starts open, as the sidebar's does: its key in the set means it was folded here (spaces_snoozed_policy.h).
+   if(row.kind==SpaceOutlineRow::Kind::kSnoozeHeader && SnoozedSectionOpen(open.contains(FolderKey(row.id)))) ids.insert(row.id);
+  }
   return ids;
  }
  // Whether the Space's Profile shows Prism in colour or mono (Prism's facets are painted in it).
@@ -2033,7 +2361,7 @@ struct SpacesPageState {
  float scroll_x=0;
  std::string focus;
  std::map<std::string,float> card_scroll;  // Each card's list, up and down, by (Profile, Space).
- std::set<std::string> open_folders;  // The folders opened on the cards (SpaceCard::FolderKey); not saved: a folder is shut again when the page is opened afresh.
+ std::set<std::string> open_folders;  // The folders opened on the cards (SpaceCard::FolderKey), and the Snoozed sections folded (their key is in it too); not saved: a folder is shut again when the page is opened afresh.
 };
 // A soft shadow under the lifted card, on a layer of its own (the card's layer clips to its rounded corners, so it cannot cast one).
 class SpaceCardShadow : public views::View {
@@ -2137,11 +2465,12 @@ class BoardDropMark : public views::View {
 };
 BEGIN_METADATA(BoardDropMark)
 END_METADATA
-// The tab strips of the open windows, watched for the changes that show on a card's rows without the rows changing: the page in front, and a pin's title or icon (the page
-// repaints those rows; nothing is built again). Which pins and folders there are comes from the pokes the page has always had (preferences, windows, Profiles).
+// The tab strips of the open windows, watched for the changes that show on a card's rows without the rows changing: the page in front, and a pin's or a Today tab's title or icon (the
+// page repaints those rows; nothing is built again). Which pins and folders there are comes from the pokes the page has always had (preferences, windows, Profiles); which Today tabs
+// there are comes from here: a tab that came, went, moved, was replaced or changed section in a strip is told to `today_changed` with that strip.
 class SpacesTabFeed : public TabStripModelObserver {
  public:
-  explicit SpacesTabFeed(base::RepeatingCallback<void(DirtyKind)> changed):changed_(std::move(changed)) {}
+  SpacesTabFeed(base::RepeatingCallback<void(DirtyKind)> changed,base::RepeatingCallback<void(TabStripModel*)> today_changed):changed_(std::move(changed)),today_changed_(std::move(today_changed)) {}
   // Watches every normal window's tab strip that is not watched yet.
   void Sync() {
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
@@ -2154,40 +2483,55 @@ class SpacesTabFeed : public TabStripModelObserver {
   }
   // TabStripModelObserver:
   void OnTabStripModelChanged(TabStripModel* model,const TabStripModelChange& change,const TabStripSelectionChange& selection) override {
-   // Only a change that touches the pinned tabs changes which rows there are: the number of pinned tabs differs, or a pinned tab was moved or replaced. A Today tab that came, went or moved
-   // changes no row; one that came or went may open or close a pin's page in this window (its "-" or "x"), which repaints rows.
+   // A change that touches the pinned tabs changes which pinned rows there are: the number of pinned tabs differs, or a pinned tab was moved or replaced. A Today tab that came, went or
+   // moved changes the Today rows of the cards of this strip's window (today_changed); one that came or went may also open or close a pin's page in this window (its "-" or "x"), which
+   // repaints rows.
    const int pinned=model->IndexOfFirstNonPinnedTab();
    const auto seen=observed_.find(model);
    bool structure=seen!=observed_.end() && seen->second!=pinned;
+   bool today=structure;
    if(seen!=observed_.end()) seen->second=pinned;
    switch(change.type()) {
     case TabStripModelChange::kMoved:
      structure=structure || change.GetMove()->from_index<pinned || change.GetMove()->to_index<pinned;
+     // (a move among the pinned tabs only leaves Today as it was)
+     today=today || change.GetMove()->from_index>=pinned || change.GetMove()->to_index>=pinned;
      break;
     case TabStripModelChange::kReplaced:
      structure=structure || change.GetReplace()->index<pinned;
+     today=today || change.GetReplace()->index>=pinned;
+     break;
+    case TabStripModelChange::kInserted:
+    case TabStripModelChange::kRemoved:
+     today=true;
      break;
     default:
      break;
    }
    if(structure) changed_.Run(DirtyKindOf(OutlineEvent::kTabMoved));
    else if(change.type()==TabStripModelChange::kInserted || change.type()==TabStripModelChange::kRemoved) changed_.Run(DirtyKindOf(OutlineEvent::kTabLoading));
+   if(today && today_changed_) today_changed_.Run(model);
    if(selection.active_tab_changed()) changed_.Run(DirtyKindOf(OutlineEvent::kSelection));
   }
   // A tab pinned or unpinned: its row comes or goes.
   // (Pinning the first Today tab or unpinning the last pin moves nothing, so the strips' counts are read again here, or a later change would be compared with a stale one.)
   void OnTabPinnedStateChanged(tabs::TabHandle) override {
-   for(auto& [strip,count]:observed_) count=strip->IndexOfFirstNonPinnedTab();
+   for(auto& [strip,count]:observed_) {
+    count=strip->IndexOfFirstNonPinnedTab();
+    // (the tab joined Today or left it, in some strip)
+    if(today_changed_) today_changed_.Run(strip.get());
+   }
    changed_.Run(DirtyKindOf(OutlineEvent::kTabPinnedChanged));
   }
   void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
-   // A page loading changes nothing a row says; a Today tab has no row here.
-   if(type==TabChangeType::kLoadingOnly || !tab || !tab->IsPinned()) return;
+   // A page loading changes nothing a row says. A pin's or a Today tab's title and icon repaint its row (the rows are not built again).
+   if(type==TabChangeType::kLoadingOnly || !tab) return;
    changed_.Run(DirtyKindOf(OutlineEvent::kTabTitle));
   }
   void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
  private:
   base::RepeatingCallback<void(DirtyKind)> changed_;
+  base::RepeatingCallback<void(TabStripModel*)> today_changed_;
   std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
 };
 // The lifted card is about 3% larger than its place.
@@ -2198,8 +2542,10 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  public:
  explicit SpacesPage(BrowserWindowInterface* browser):window_(browser->GetWeakPtr()) {
   profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::PrefsChanged,weak_.GetWeakPtr()));
-  feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()));
+  feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()),base::BindRepeating(&SpacesPage::TodayChanged,weak_.GetWeakPtr()));
   feed_->Sync();
+  // The time left on the snoozed rows counts down, and a pin comes due while the page is open: looked at as slowly as the sidebar's own Snoozed section is (CheckSnoozed).
+  snooze_tick_.Start(FROM_HERE,base::Seconds(20),this,&SpacesPage::CheckSnoozed);
   auto scroll=std::make_unique<views::ScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
   // A bar that stays: the sideways scroll must be seen. The cards' own lists scroll up and down.
@@ -2268,9 +2614,30 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  // Another part of the browser (a sync, a pref, a Profile) wants the page built again: not while a card is held (a drag would lose its handle), but
  // once the press is over (Queue). RebuildLibrarySpaces is the one that rebuilds.
  void RequestRefresh() { Queue(); }
+ // The cards' snoozed rows looked at: the time left on each is read again (a repaint of the rows that changed), and a card whose Space's sleeping pins differ from the ones its list shows (one was
+ // snoozed, woke, came due or moved to another Space) is built again, that card alone (its stamp has a count of these). Called by the slow tick, by the browser when a pin's state changed
+ // (RefreshSpacesSnoozed), and after the page itself woke something.
+ void CheckSnoozed() {
+  TRACE_EVENT0("views","Crescent.Library.CheckSnoozed");
+  bool changed=false;
+  for(const auto& slot:cards_) {
+   SidebarRowList* list=slot.card->row_list();
+   Profile* profile=list?list->profile().get():nullptr;
+   if(!list || !profile || !slot.window) continue;
+   list->RefreshSnoozed();
+   std::vector<SnoozedPinFact> shown,now;
+   for(const auto& row:list->rows()) if(row.kind==SpaceOutlineRow::Kind::kSnoozed) shown.push_back({row.id,row.snooze_until_ms});
+   for(const auto& row:SpaceSnoozedOutline(profile,slot.window.get(),slot.entry.space)) if(row.kind==SpaceOutlineRow::Kind::kSnoozed) now.push_back({row.id,row.snooze_until_ms});
+   if(SnoozedSignature(shown)==SnoozedSignature(now)) continue;
+   ++snooze_epochs_[slot.key];
+   changed=true;
+  }
+  if(changed) Dirty(DirtyKind::kStructure);
+ }
  // What a card's rows are built from, as it is now: the Space's folders and the registry (preferences), the tabs (an epoch that counts the changes that touched the pinned tabs, and every
- // refresh asked for from outside), and the window the card acts through. A refresh builds again only the cards whose stamp differs from the one they were built with.
- std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space) const {
+ // refresh asked for from outside; and, for Today, one for each window's tab strip that counts its unpinned tabs coming, going and moving), and the window the card acts through. A refresh
+ // builds again only the cards whose stamp differs from the one they were built with; a title, an icon or the page in front is not in it (RefreshFacts repaints those rows).
+ std::string InputsStamp(Profile* profile,BrowserWindowInterface* target,const std::string& space,const std::string& card_key) const {
   auto* prefs=profile->GetPrefs();
   std::string out;
   if(const auto* folders=prefs->GetDict(kSidebarFoldersPref).FindList("folders"))
@@ -2282,7 +2649,12 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   if(const auto json=base::WriteJson(prefs->GetDict(kWorkspaceRegistryPref))) out+=*json;
   // (whether the records as a whole are valid decides whether the Space's folders show at all)
   out+=IsValidSidebarFolders(prefs->GetDict(kSidebarFoldersPref),prefs->GetDict(kWorkspaceRegistryPref))?"|v":"|x";
-  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id()):"|n");
+  // (a Space's Today is its window's: the card is built again when that window's unpinned tabs came, went or moved, not for another window's)
+  const auto today=target?today_epochs_.find(target->GetTabStripModel()):today_epochs_.end();
+  // (its snoozed pins are this card's own: CheckSnoozed counts a change in them for this card alone)
+  const auto snoozed=snooze_epochs_.find(card_key);
+  return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id())+"|t"+std::to_string(today!=today_epochs_.end()?today->second:0):"|n")+
+    "|z"+std::to_string(snoozed!=snooze_epochs_.end()?snoozed->second:0);
  }
  void SetInputs(const std::string& card_key,std::string stamp) { inputs_[card_key]=std::move(stamp); }
  bool CardsCompact() const { return SpaceCardChipCompact(card_width_); }
@@ -2411,6 +2783,11 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  private:
  // Asked for by the rest of the browser, or after a drop: the tabs may have changed too.
  void Queue() { ++tabs_epoch_;Dirty(DirtyKind::kStructure); }
+ // Unpinned tabs of a strip came, went, moved or changed section (SpacesTabFeed): the Today rows of the cards of that strip's window are built again, no other card is.
+ void TodayChanged(TabStripModel* strip) {
+  ++today_epochs_[strip];
+  Dirty(DirtyKind::kStructure);
+ }
  // A preference, a window or a Profile changed (LibraryProfileObserver): the tabs did not.
  void PrefsChanged() { Dirty(DirtyKind::kStructure); }
  // The tab strips changed (SpacesTabFeed): a change that touched the pinned tabs is a new epoch of the tabs.
@@ -2446,9 +2823,11 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  struct BoardTarget {
   bool valid=false;               // the pointer is on a place of a card's list
   size_t card=0;
-  std::string list,before;bool first=false;  // the place, in that card's Space
+  std::string list,before;bool first=false;  // the place among the Space's pinned rows, in that card's Space
   BoardReach reach=BoardReach::kSameSpace;
   std::u16string refusal;         // not empty: it cannot be dropped here
+  bool today=false;               // the place is in the card's Today: `list` and `before` are empty, and it goes before `today_before`, or after `today_after` (neither: Today has no other row)
+  base::WeakPtr<tabs::TabInterface> today_before,today_after;
   std::optional<gfx::Rect> line,outline;  // on screen
  };
  struct RowDrag {
@@ -2637,6 +3016,9 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   }
  }
  uint64_t tabs_epoch_=0;std::map<std::string,std::string> inputs_;
+ std::map<raw_ptr<TabStripModel>,uint64_t> today_epochs_;  // by tab strip
+ std::map<std::string,uint64_t> snooze_epochs_;             // by card: how many times its Space's snoozed pins were found changed (CheckSnoozed)
+ base::RepeatingTimer snooze_tick_;
  Window window_;std::unique_ptr<LibraryProfileObserver> profiles_;std::unique_ptr<SpacesTabFeed> feed_;bool queued_=false;DirtyKind dirty_=DirtyKind::kNone;
  raw_ptr<views::ScrollView> scroller_=nullptr;raw_ptr<views::View> strip_=nullptr,add_=nullptr;
  std::vector<std::pair<std::string,raw_ptr<views::View>>> tracked_;
@@ -2770,7 +3152,7 @@ bool SpacesPage::ReleaseRow(views::View* view,const ui::MouseEvent& event) {
 bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press) {
  auto* button=views::AsViewClass<SidebarRowView>(view);
  const auto index=IndexOf(card);
- if(!window_ || !GetWidget() || !button || !index || !cards_[*index].window || button->row().kind==SpaceOutlineRow::Kind::kPending) return false;
+ if(!window_ || !GetWidget() || !button || !index || !cards_[*index].window || button->row().kind==SpaceOutlineRow::Kind::kPending || button->row().kind==SpaceOutlineRow::Kind::kDivider || button->row().kind==SpaceOutlineRow::Kind::kSnoozeHeader) return false;
  RowDrag drag;
  drag.from=*index;
  drag.row=button->row();
@@ -2850,7 +3232,9 @@ void SpacesPage::RowScrollTick() {
  if(!moved) return;
  FollowRow(row_drag_->last);
 }
-// What the pointer is over: a place in a card's list, as the sidebar resolves its own (ResolveRowDrop and RowDropPlace), and whether the row may go there.
+// What the pointer is over: a place in a card's list, as the sidebar resolves its own (ResolveRowDrop and RowDropPlace for the pinned rows; InsertionSlotAt and InsertionLineFor for Today's), and
+// whether the row may go there. A card's list is the pinned rows, the Snoozed section, the divider and Today's rows: the pointer's section is spaces_today_policy.h's CardZoneAt (a snoozed row is
+// dragged out like a pin; nothing is dropped into the Snoozed section).
 SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
  BoardTarget out;
  if(!row_drag_) return out;
@@ -2869,10 +3253,27 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   // The rows as shown (a folder shut hides what is in it), top to bottom: where each is comes from the list's geometry, not from views (most rows have none).
   SidebarRowList* row_list=card->row_list();
   if(!row_list) return out;
-  std::vector<SidebarRow> rows;
+  const SpaceOutlineRow& dragged=row_drag_->row;
+  const bool same_card=i==row_drag_->from;
+  std::vector<SidebarRow> rows;           // the pinned rows
   std::vector<gfx::Rect> blocks;
+  std::vector<gfx::Rect> today_rects;     // Today's rows that stay (the dragged one is not among them)
+  std::vector<base::WeakPtr<tabs::TabInterface>> today_tabs;
+  std::optional<gfx::Rect> divider;
+  std::optional<gfx::Rect> snoozed;       // the Snoozed section: its header and the rows under it (just the header while it is folded)
+  std::optional<size_t> own_place;        // the dragged Today row's place among the others: how many of them are above it
   for(const auto& shown:row_list->ShownRows()) {
    const SpaceOutlineRow& listed=row_list->rows()[shown.index];
+   if(listed.kind==SpaceOutlineRow::Kind::kDivider) {divider=shown.screen;continue;}
+   if(listed.kind==SpaceOutlineRow::Kind::kSnoozeHeader || listed.kind==SpaceOutlineRow::Kind::kSnoozed) {
+    if(snoozed) snoozed->Union(shown.screen); else snoozed=shown.screen;
+    continue;
+   }
+   if(listed.kind==SpaceOutlineRow::Kind::kToday) {
+    if(same_card && dragged.kind==SpaceOutlineRow::Kind::kToday && listed.id==dragged.id) {own_place=today_rects.size();continue;}
+    today_rects.push_back(shown.screen);today_tabs.push_back(listed.tab);
+    continue;
+   }
    SidebarRow row;
    row.rect=shown.screen;
    row.folder=listed.kind==SpaceOutlineRow::Kind::kFolder;
@@ -2886,17 +3287,39 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
    for(size_t next=r+1;rows[r].folder && next<rows.size() && rows[next].depth>rows[r].depth;++next) block.Union(rows[next].rect);
    blocks.push_back(block);
   }
-  const RowDrop drop=ResolveRowDrop(rows,point,area);
-  if(drop.kind==RowDropKind::kNone) return out;
-  const SpaceOutlineRow& dragged=row_drag_->row;
-  const bool same_card=i==row_drag_->from;
-  // Over its own row: it stays where it is.
-  if(drop.kind!=RowDropKind::kEnd && same_card && rows[drop.row].id==dragged.id) return out;
-  const auto place=RowDropPlace(rows,drop);
-  if(!place) return out;
-  // Just after the row before it: the slot it already holds.
-  if(same_card && place->list==dragged.list && place->before==dragged.id) return out;
-  out.valid=true;out.card=i;out.list=place->list;out.before=place->before;out.first=place->first;
+  RowDrop drop;
+  const CardZone zone=CardZoneAt(snoozed,divider,point.y());
+  if(zone==CardZone::kSnoozed) {
+   // Nothing goes into the Snoozed section: no line, and the copy says why; the release does nothing.
+   BoardDropFacts refused;
+   refused.to_snoozed=true;
+   out.valid=true;out.card=i;
+   out.refusal=BoardDropRefusal(refused);
+   return out;
+  }
+  if(zone==CardZone::kPinned) {
+   drop=ResolveRowDrop(rows,point,area);
+   if(drop.kind==RowDropKind::kNone) return out;
+   // Over its own row: it stays where it is.
+   if(drop.kind!=RowDropKind::kEnd && same_card && rows[drop.row].id==dragged.id) return out;
+   const auto place=RowDropPlace(rows,drop);
+   if(!place) return out;
+   // Just after the row before it: the slot it already holds.
+   if(same_card && place->list==dragged.list && place->before==dragged.id) return out;
+   out.valid=true;out.card=i;out.list=place->list;out.before=place->before;out.first=place->first;
+  } else {
+   // Today: before the first row whose middle is below the pointer, else after the last (what the sidebar's Today does), and the line where it would land.
+   const TodaySlot at=TodaySlotAt(today_rects,point.y());
+   // Just where it is: its own place among the others.
+   if(own_place && TodaySlotIsOwnPlace(at.slot,*own_place)) return out;
+   const TodayNeighbours neighbours=TodayNeighboursOf(at);
+   out.valid=true;out.card=i;out.today=true;
+   if(neighbours.before) out.today_before=today_tabs[*neighbours.before];
+   if(neighbours.after) out.today_after=today_tabs[*neighbours.after];
+   gfx::Rect line=TodayInsertionLine(at.sorted,at.slot,*divider);
+   line.Intersect(area);
+   out.line=line;
+  }
   const CardSlot& from=cards_[row_drag_->from];
   const CardSlot& to=cards_[i];
   out.reach=same_card?BoardReach::kSameSpace:(from.entry.profile==to.entry.profile?BoardReach::kOtherSpace:BoardReach::kOtherProfile);
@@ -2904,6 +3327,9 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   BoardDropFacts facts;
   facts.folder=dragged.kind==SpaceOutlineRow::Kind::kFolder;
   facts.split=!facts.folder && dragged.split;
+  facts.from_today=dragged.kind==SpaceOutlineRow::Kind::kToday;
+  facts.to_today=out.today;
+  facts.grouped=facts.from_today && dragged.tab && dragged.tab->GetGroup().has_value();
   facts.reach=out.reach;
   facts.holds_snapshot=row_drag_->holds_snapshot;
   facts.target_window=!!to.window;
@@ -2911,11 +3337,12 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   Profile* target_profile=manager?manager->GetProfileByPath(to.entry.profile):nullptr;
   if(!source_profile || !target_profile) {out.valid=false;return out;}
   facts.target_unwritable=!HasWritableSidebarFolders(target_profile->GetPrefs()) || !HasWritableWorkspaceRegistry(target_profile->GetPrefs());
-  if(facts.folder) {
+  if(facts.folder && !out.today) {
    std::vector<BoardRowRef> refs;
    std::map<std::string,std::string> parents;
    if(auto* from_list=cards_[row_drag_->from].card->row_list())
     for(const auto& listed:from_list->rows()) {
+     if(listed.kind!=SpaceOutlineRow::Kind::kFolder && listed.kind!=SpaceOutlineRow::Kind::kPin && listed.kind!=SpaceOutlineRow::Kind::kPending) continue;
      refs.push_back({listed.id,listed.list,listed.kind==SpaceOutlineRow::Kind::kFolder,listed.split});
      if(listed.kind==SpaceOutlineRow::Kind::kFolder) parents[listed.id]=listed.list;
     }
@@ -2931,6 +3358,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   if(same_card && !out.list.empty() && out.list==dragged.list)
    if(const auto* ruled_folder=row_list->FindFolder(out.list);ruled_folder && ruled_folder->ruled) facts.rule_blocks=true;
   out.refusal=BoardDropRefusal(facts);
+  if(out.today) return out;
   // Where it would land, as the sidebar's drop shows it: a line between rows, or an outline round the folder it goes into.
   const auto line=[&](const gfx::Rect& row,int y,int indent) {
    // (the indent is at the row's start: its right edge in a right-to-left window)
@@ -3008,6 +3436,8 @@ struct RowMove {
  std::string from_space,to_space;
  Window from_window,to_window;
  std::string list,before;bool first=false;
+ bool to_today=false;   // it lands in the Space's Today: before `today_before`, or after `today_after`
+ base::WeakPtr<tabs::TabInterface> today_before,today_after;
  std::string open_key;  // the folder it went into, opened afterwards
 };
 }  // namespace
@@ -3032,26 +3462,56 @@ void SpacesPage::FinishRow(bool drop) {
  move.from_space=from.entry.space;move.to_space=to.entry.space;
  move.from_window=from.window;move.to_window=to.window;
  move.list=target.list;move.before=target.before;move.first=target.first;
+ move.to_today=target.today;move.today_before=target.today_before;move.today_after=target.today_after;
  if(!target.list.empty()) move.open_key=to.card->FolderKey(target.list);
  // Once this event is over: the move changes the rows this release came from.
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> self,Window shown,RowMove move) {
   const bool folder=move.row.kind==SpaceOutlineRow::Kind::kFolder;
+  const bool from_today=move.row.kind==SpaceOutlineRow::Kind::kToday;
   std::u16string note;
-  if(!move.from_window) {
+  // A snoozed row is dragged out of its section: its pin wakes (the same state change as its wake button, the function the sidebar's uses), and goes where the line showed as a pin does.
+  if(move.row.kind==SpaceOutlineRow::Kind::kSnoozed && move.from_window) {
+   tabs::TabInterface* tab=move.row.tab.get();
+   if(!tab || tab->GetBrowserWindowInterface()!=move.from_window.get() || move.from_window->GetTabStripModel()->GetIndexOfTab(tab)==TabStripModel::kNoTab) {
+    note=u"That tab is not there any more.";
+   } else {
+    if(IsTabAsleep(tab)) WakeTab(tab);
+    // (it kept its folder while it slept: that is the list it comes from)
+    move.row.list=TabFolder(tab->GetContents());
+   }
+  }
+  if(!note.empty()) {
+   // (nothing is moved)
+  } else if(!move.from_window) {
    note=u"Open a window of this Profile first.";
   } else if(move.from_profile==move.to_profile) {
-   if(move.from_space==move.to_space) {
-    // The same Space: reordered, nested or taken out of a folder, as a drag in the sidebar does it.
-    PlaceSpaceRow(move.from_window.get(),move.from_space,move.row.tab.get(),folder?move.row.id:std::string(),move.row.list,move.list,move.before,move.first);
-   } else if(folder) {
-    note=MoveFolderToSpaceAt(move.from_window.get(),move.row.id,move.to_space,move.list,move.before,move.first);
-   } else {
-    note=MovePinToSpaceAt(move.from_window.get(),move.row.tab.get(),move.to_space,move.list,move.before,move.first);
+   // What the move is (CardMoveFor): the same Space's rows as the sidebar's drop moves them, another Space's as Move to Space does, Today's as the sidebar's drop on Today does.
+   switch(CardMoveFor(from_today,move.to_today,/*same_profile=*/true,move.from_space==move.to_space)) {
+    case CardMove::kToToday:
+    case CardMove::kTodayToToday:
+     // A pin is unpinned, a tab of another Space changes Space; neither is closed or archived.
+     note=MoveTabToTodayAt(move.from_window.get(),move.row.tab.get(),move.to_space,move.today_before.get(),move.today_after.get());
+     break;
+    case CardMove::kTodayToPinned:
+     note=PinTodayTabAt(move.from_window.get(),move.row.tab.get(),move.to_space,move.list,move.before,move.first);
+     break;
+    case CardMove::kPinnedPlace:
+     // The same Space: reordered, nested or taken out of a folder, as a drag in the sidebar does it.
+     PlaceSpaceRow(move.from_window.get(),move.from_space,move.row.tab.get(),folder?move.row.id:std::string(),move.row.list,move.list,move.before,move.first);
+     break;
+    case CardMove::kPinnedToSpace:
+     note=folder?MoveFolderToSpaceAt(move.from_window.get(),move.row.id,move.to_space,move.list,move.before,move.first)
+                :MovePinToSpaceAt(move.from_window.get(),move.row.tab.get(),move.to_space,move.list,move.before,move.first);
+     break;
+    case CardMove::kAcrossProfiles:
+     break;
    }
   } else if(!move.to_window) {
    note=u"Open a window of that Profile first.";
   } else {
-   note=MoveRowToOtherProfile(move.from_window.get(),folder,move.row.id,move.row.tab,move.to_window.get(),move.to_space,move.list,move.before,move.first,shown);
+   TodayPlace into_today;
+   into_today.today=move.to_today;into_today.before=move.today_before;into_today.after=move.today_after;
+   note=MoveRowToOtherProfile(move.from_window.get(),folder,move.row.id,move.row.tab,move.to_window.get(),move.to_space,move.list,move.before,move.first,shown,into_today);
   }
   if(self && !move.open_key.empty() && note.empty()) self->open_.insert(move.open_key);  // dropped into a folder: it opens, to show where it went
   if(!note.empty() && shown && shown->GetWindow()) ShowProfileNote(shown->GetWindow()->GetNativeWindow(),u"Nothing was moved",note);
@@ -3096,14 +3556,40 @@ void ShowPinOfCard(Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::
   if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
  },s,w,tab,id));
 }
+// The divider's "↓ Clear": the Space's Today tabs close into the Archive as the sidebar's Clear Today does (ClearSpaceToday), the tabs of the card's window.
+void ClearTodayOfCard(Window w,std::string id) {
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,std::string id){
+  if(w) ClearSpaceToday(w.get(),id);
+ },w,id));
+}
+// A card's rows: the Space's pinned section, then its Snoozed section when it has sleeping pins (where the sidebar has it: under the pinned rows, over Today), then, when its Profile has a
+// window, the divider and the Space's Today tabs in that window (SpaceTodayOutline). A card whose Profile has no window shows no Snoozed section and no Today at all (its tabs are in windows), no
+// divider either.
+std::vector<SpaceOutlineRow> CardRows(Profile* profile,BrowserWindowInterface* target,const std::string& space) {
+ auto rows=SpaceOutline(profile,target,space);
+ auto snoozed=SpaceSnoozedOutline(profile,target,space);
+ rows.insert(rows.end(),std::make_move_iterator(snoozed.begin()),std::make_move_iterator(snoozed.end()));
+ auto today=SpaceTodayOutline(profile,target,space);
+ rows.insert(rows.end(),std::make_move_iterator(today.begin()),std::make_move_iterator(today.end()));
+ for(auto& row:rows) ReadOutlineFacts(row);
+ return rows;
+}
 // What a card's list calls when a row is clicked (or Return is pressed on it).
 void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::FilePath path,std::string id,base::RepeatingClosure show_space,const SpaceOutlineRow& row) {
  switch(row.kind) {
   case SpaceOutlineRow::Kind::kFolder:
+  case SpaceOutlineRow::Kind::kSnoozeHeader:
+   // (the Snoozed section folds as a folder opens, per card and not saved)
    page->ToggleFolder(card,row.id);
    break;
   case SpaceOutlineRow::Kind::kPin:
+  case SpaceOutlineRow::Kind::kToday:
+  case SpaceOutlineRow::Kind::kSnoozed:
+   // (opening a snoozed pin wakes it, as a click on its row in the sidebar does)
    ShowPinOfCard(s,w,row.tab,id);
+   break;
+  case SpaceOutlineRow::Kind::kDivider:
+   ClearTodayOfCard(w,id);
    break;
   case SpaceOutlineRow::Kind::kPending:
    if(row.list.empty()) show_space.Run(); else ShowFolderOfCard(s,w,path,id,row.list);
@@ -3244,6 +3730,26 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
    if(draggable) page->Press(); else page->EndPress();
   },base::Unretained(page));
   hooks.press_ended=base::BindRepeating(&SpacesPage::EndPress,base::Unretained(page));
+  // The "x" on a Today row closes its page into the Archive, once this press is over.
+  hooks.close_row=base::BindRepeating([](const SpaceOutlineRow& row) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
+    if(tab) CloseTodayRow(tab.get());
+   },row.tab));
+  });
+  // The slashed alarm clock on a snoozed row wakes its pin; "Wake All" on the Snoozed header wakes the card's Space's sleeping pins in the card's window (whichever Space that window shows), once this
+  // press is over. The card is looked at again at once (the sidebar's own refresh follows a moment later).
+  hooks.wake_row=base::BindRepeating([](SpacesPage* page,const SpaceOutlineRow& row) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,base::WeakPtr<tabs::TabInterface> tab) {
+    if(tab && IsTabAsleep(tab.get())) WakeTab(tab.get());
+    if(page) page->CheckSnoozed();
+   },page->GetWeak(),row.tab));
+  },base::Unretained(page));
+  hooks.wake_all=base::BindRepeating([](SpacesPage* page,Window w,std::string id) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,Window w,std::string id) {
+    if(w) WakeSpaceSnoozed(w.get(),id);
+    if(page) page->CheckSnoozed();
+   },page->GetWeak(),w,id));
+  },base::Unretained(page),window,id);
   hooks.dragged=base::BindRepeating([](SpacesPage* page,SpaceCard* card,views::View* row,const SpaceOutlineRow&,const gfx::Point& press,const ui::MouseEvent& event) {
    return page->DragRow(row,card,press,event);
   },base::Unretained(page),base::Unretained(card));
@@ -3252,8 +3758,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   },base::Unretained(page));
   auto list=std::make_unique<SidebarRowList>(tokens,profile->GetWeakPtr(),std::move(hooks));
   SidebarRowList* row_list=list.get();
-  auto outline=SpaceOutline(profile,target,id);
-  for(auto& outline_row:outline) ReadOutlineFacts(outline_row);
+  auto outline=CardRows(profile,target,id);
   auto* items_view=items.get();
   items->SetContents(std::move(list));card_layout->SetFlexForView(card->AddChildView(std::move(items)),1);
   card->SetList(items_view,row_list);
@@ -3281,8 +3786,18 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false,base::RepeatingClosure(),SpaceMenuPlacement::kAboveBack);
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
+  // The footer's two icons are drawn in the card's own text colour, as its rows are: they read on a dark Space and on a light one alike (the
+  // window's toolbar colour follows the window's look, not the card's).
+  const auto footer_icons=[](views::LabelButton* handle,views::LabelButton* more,const ThemeTokens& tokens) {
+   const SkColor ink=SkColor(tokens.text),faint=SkColorSetA(tokens.text,90);
+   handle->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,ink,18));
+   handle->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,faint,18));
+   more->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(views::kMoreHorizIcon,ink,16));
+  };
+  footer_icons(handle,more,tokens);
+  card->OnRestyle(base::BindRepeating(footer_icons,base::Unretained(static_cast<views::LabelButton*>(handle)),base::Unretained(static_cast<views::LabelButton*>(more))));
   page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
-  page->SetInputs(key,page->InputsStamp(profile,target,id));
+  page->SetInputs(key,page->InputsStamp(profile,target,id,key));
   return card;
 }
 // Every Space's column, in the order of the footer's row; the + after them. `kept`: what the page this one replaces had (the folders it opened).
@@ -3330,7 +3845,7 @@ bool SpacesPage::RefreshCards() {
   SidebarRowList* list=cards_[index].card->row_list();
   if(!list) continue;
   // What this card's rows are built from has not changed since they were: nothing is walked, built or compared.
-  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space);
+  const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space,cards_[index].key);
   if(inputs_[cards_[index].key]==stamp) {
    // (what its rows are built from is as it was; what they say may not be: a title, the page in front, a button)
    list->RefreshFacts();
@@ -3338,8 +3853,7 @@ bool SpacesPage::RefreshCards() {
   }
   inputs_[cards_[index].key]=stamp;
   TRACE_EVENT0("views","Crescent.Library.CardRows");
-  auto outline=SpaceOutline(now[index].profile,now[index].target,now[index].slot.space);
-  for(auto& row:outline) ReadOutlineFacts(row);
+  auto outline=CardRows(now[index].profile,now[index].target,now[index].slot.space);
   cards_[index].card->SetRows(std::move(outline),open_);
  }
  return true;
@@ -3399,6 +3913,13 @@ void RefreshLibrarySpaces(BrowserWindowInterface* browser) {
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->RequestRefresh();
 }
+void RefreshSpacesSnoozed() {
+ ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {
+  auto* view=BrowserView::GetBrowserViewForBrowser(browser);
+  if(auto* page=view?FindLibraryControl<SpacesPage>(view->crescent_sidebar()):nullptr) page->CheckSnoozed();
+  return true;
+ });
+}
 void RefreshAllLibrarySpaces() {
  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {
   auto* view=BrowserView::GetBrowserViewForBrowser(browser);
@@ -3429,12 +3950,14 @@ void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page) {
  auto* rail=panel->AddChildView(std::make_unique<views::View>());
  rail->SetPreferredSize(gfx::Size(112,600));
  rail->SetBackground(views::CreateSolidBackground(SkColorSetA(SK_ColorGRAY,12)));
- auto* navigation=rail->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets::VH(8,6),22));
+ // Six page buttons and the back button share the rail: the gap between them is what lets them all fit in the panel's least height.
+ auto* navigation=rail->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets::VH(8,6),10));
  auto* top=rail->AddChildView(std::make_unique<views::View>());top->SetPreferredSize(gfx::Size(1,50));navigation->SetFlexForView(top,1);
  struct Section {LibraryPage page;const char16_t* label;raw_ptr<const gfx::VectorIcon> icon;};
  const Section sections[]={{LibraryPage::kMedia,u"Media",&vector_icons::kPhotoIcon},{LibraryPage::kDownloads,u"Downloads",&vector_icons::kDownloadIcon},
  {LibraryPage::kSpaces,u"Spaces",&kTabIcon},
- {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon}};
+ {LibraryPage::kBoosts,u"Boosts",&vector_icons::kEditIcon},{LibraryPage::kArchive,u"Archived Tabs",&kArchiveBoxIcon},
+ {LibraryPage::kSnoozed,u"Snoozed",&kAlarmIcon}};
  for(const auto& section:sections) {
   rail->AddChildView(std::make_unique<LibraryNavButton>(base::BindRepeating([](Window w,LibraryPage page){
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,LibraryPage page){if(w) ShowLibraryPage(w.get(),page);},w,page));

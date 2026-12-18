@@ -2,6 +2,7 @@
 // Collapsed-folder visibility, hover intent, the floating sidebar, the
 // pinned outline order and the accessibility theme adjustment: pure policies,
 // checked without a browser.
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -22,6 +23,7 @@
 #include "build/build_config.h"
 #include "crescent/bulk_tabs.h"
 #include "crescent/collapsed_folder_policy.h"
+#include "crescent/download_filter_policy.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/download_names.h"
 #include "crescent/floating_sidebar_policy.h"
@@ -40,6 +42,7 @@
 #include "crescent/sidebar_keys.h"
 #include "crescent/space_create_policy.h"
 #include "crescent/space_delete_policy.h"
+#include "crescent/hub_presence_read.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/split_row_policy.h"
 #include "crescent/sidebar_outline.h"
@@ -67,6 +70,8 @@
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
+#include "crescent/spaces_today_policy.h"
 #include "base/uuid.h"
 #include "crescent/tab_switcher_policy.h"
 #include "crescent/tabs_left_tip_policy.h"
@@ -856,6 +861,138 @@ void SpacesBoardRows() {
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 99), 0);
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 400), 0);
   std::cout << "SPACES_BOARD_PASS\n";
+}
+
+// A card's Today on the Spaces page (spaces_today_policy.h): which section the pointer is in, where in Today a drop lands (the sidebar's own slot and line rules, over the rows that stay, sorted by
+// where they show), what the line looks like in an empty Today, and which move a drop is.
+void SpacesTodayCard() {
+  using crescent::CardMove;
+  using crescent::CardZone;
+  // The divider is 24 tall at y 300; Today's rows (28 tall, 2 apart) follow it: 330, 360, 390.
+  const gfx::Rect divider(10, 300, 240, 24);
+  const std::optional<gfx::Rect> line_at = divider;
+  const std::vector<gfx::Rect> today = {gfx::Rect(10, 330, 240, 28), gfx::Rect(10, 360, 240, 28), gfx::Rect(10, 390, 240, 28)};
+  // The pinned rows are above the divider's middle, Today's below it; with no divider (no window) every point is the pinned rows'.
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 250) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 311) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 312) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(std::nullopt, line_at, 500) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(std::nullopt, std::nullopt, 500) == CardZone::kPinned);
+  // The slot: before the first row whose middle is below the pointer, else after the last.
+  CHECK_EQ(crescent::TodaySlotAt(today, 335).slot, size_t(0));
+  CHECK_EQ(crescent::TodaySlotAt(today, 345).slot, size_t(1));  // the first row's middle is 344
+  CHECK_EQ(crescent::TodaySlotAt(today, 375).slot, size_t(2));
+  CHECK_EQ(crescent::TodaySlotAt(today, 405).slot, size_t(3));
+  CHECK_EQ(crescent::TodaySlotAt(today, 900).slot, size_t(3));
+  CHECK_EQ(crescent::TodaySlotAt({}, 400).slot, size_t(0));
+  // Rows found out of order (a moved tab's view is last among its siblings) are sorted by where they show: the slot and the neighbours name the row at that place.
+  const std::vector<gfx::Rect> shuffled = {today[2], today[0], today[1]};
+  const crescent::TodaySlot between = crescent::TodaySlotAt(shuffled, 375);
+  CHECK_EQ(between.slot, size_t(2));
+  CHECK(between.sorted == today);
+  const crescent::TodayNeighbours inside = crescent::TodayNeighboursOf(between);
+  CHECK(inside.before.has_value() && !inside.after.has_value());
+  CHECK_EQ(*inside.before, size_t(0));  // the row at the third place is shuffled[0]
+  const crescent::TodayNeighbours at_end = crescent::TodayNeighboursOf(crescent::TodaySlotAt(shuffled, 900));
+  CHECK(!at_end.before.has_value() && at_end.after.has_value());
+  CHECK_EQ(*at_end.after, size_t(0));   // the last row is shuffled[0] too
+  const crescent::TodayNeighbours at_top = crescent::TodayNeighboursOf(crescent::TodaySlotAt(shuffled, 320));
+  CHECK(at_top.before.has_value());
+  CHECK_EQ(*at_top.before, size_t(1));  // the first row is shuffled[1]
+  CHECK(!crescent::TodayNeighboursOf(crescent::TodaySlotAt({}, 320)).before.has_value());
+  CHECK(!crescent::TodayNeighboursOf(crescent::TodaySlotAt({}, 320)).after.has_value());
+  // The line is 3 px high, at the slot's edge of the rows' x and width: just above a row, just under the last, just under the divider in an empty Today.
+  const crescent::TodaySlot first = crescent::TodaySlotAt(today, 335);
+  const gfx::Rect above = crescent::TodayInsertionLine(first.sorted, first.slot, divider);
+  CHECK_EQ(above.height(), 3);
+  CHECK_EQ(above.x(), 10);
+  CHECK_EQ(above.width(), 240);
+  CHECK(above.CenterPoint().y() >= 325 && above.CenterPoint().y() <= 330);
+  const crescent::TodaySlot last = crescent::TodaySlotAt(today, 900);
+  const gfx::Rect under = crescent::TodayInsertionLine(last.sorted, last.slot, divider);
+  CHECK_EQ(under.height(), 3);
+  CHECK(under.y() >= 415 && under.y() <= 418);
+  const gfx::Rect empty = crescent::TodayInsertionLine({}, 0, divider);
+  CHECK_EQ(empty.height(), 3);
+  CHECK(empty.y() >= divider.bottom() - 2 && empty.y() <= divider.bottom());
+  CHECK(empty.x() > divider.x() && empty.right() < divider.right());
+  // A Today row dropped where it already is does nothing: its place among the others is the slot.
+  CHECK(crescent::TodaySlotIsOwnPlace(1, 1));
+  CHECK(!crescent::TodaySlotIsOwnPlace(2, 1));
+  // The moves: another Profile's is its own; within a Profile Today and pinned say what it is, and the same Space or another matters for pins only.
+  CHECK(crescent::CardMoveFor(false, false, true, true) == CardMove::kPinnedPlace);
+  CHECK(crescent::CardMoveFor(false, false, true, false) == CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(true, false, true, true) == CardMove::kTodayToPinned);
+  CHECK(crescent::CardMoveFor(true, false, true, false) == CardMove::kTodayToPinned);
+  CHECK(crescent::CardMoveFor(true, true, true, true) == CardMove::kTodayToToday);
+  CHECK(crescent::CardMoveFor(true, true, true, false) == CardMove::kTodayToToday);
+  CHECK(crescent::CardMoveFor(false, true, true, true) == CardMove::kToToday);
+  CHECK(crescent::CardMoveFor(false, true, true, false) == CardMove::kToToday);
+  for (const bool from_today : {false, true})
+    for (const bool to_today : {false, true})
+      for (const bool same_space : {false, true}) CHECK(crescent::CardMoveFor(from_today, to_today, false, same_space) == CardMove::kAcrossProfiles);
+  // What is refused: a folder in Today, a tab of a group anywhere, a split view into another Space or between Today and the pins; the rest goes.
+  using crescent::BoardReach;
+  CHECK(crescent::BoardDropRefusal({.folder = true, .to_today = true}) == u"A folder can't go to Today");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .grouped = true}) == u"A tab in a tab group can't be moved here yet");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = false}) == u"Split views stay in their section");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = false, .to_today = true}) == u"Split views stay in their section");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = true}).empty());  // reordered within Today
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = true, .reach = BoardReach::kOtherSpace}).empty());
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = true, .reach = BoardReach::kOtherProfile, .target_window = false}) == u"Open a window of that Profile first");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_today = false, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.to_today = true, .holds_snapshot = true, .reach = BoardReach::kOtherProfile}) == u"Saved pages (snapshots) can't move to another Profile yet");
+  std::cout << "SPACES_TODAY_PASS\n";
+}
+
+// A card's Snoozed section on the Spaces page (spaces_snoozed_policy.h): its words, which snoozed pins a refresh builds again, how its fold is kept, the zone it is in the pointer's eyes, and what a drop
+// on it says.
+void SpacesSnoozedCard() {
+  using crescent::CardZone;
+  // The header's words, as the sidebar's: the fold's glyph and the count.
+  CHECK(crescent::SnoozedHeaderText(3, true) == u"\u25BE Snoozed  3");
+  CHECK(crescent::SnoozedHeaderText(12, false) == u"\u25B8 Snoozed  12");
+  CHECK(std::u16string(crescent::kWakeAllLabel) == u"Wake All");
+  // The fold: the section starts open; its key in the page's set means it was folded.
+  CHECK(crescent::SnoozedSectionOpen(false));
+  CHECK(!crescent::SnoozedSectionOpen(true));
+  // What a refresh compares: identity and wake time in order. The same pins are the same; a pin more or less, a new time, or another order is a change; a title is not in it.
+  const std::vector<crescent::SnoozedPinFact> two = {{"a", 100}, {"b", 200}};
+  CHECK(crescent::SnoozedSignature(two) == crescent::SnoozedSignature({{"a", 100}, {"b", 200}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 100}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 100}, {"b", 300}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"b", 200}, {"a", 100}}));
+  CHECK(crescent::SnoozedSignature(two) != crescent::SnoozedSignature({{"a", 1001}, {"b", 200}}));  // the id and the time do not run together
+  CHECK(crescent::SnoozedSignature({}).empty());
+  // The pointer: the section (its header's top to its last row's bottom) is its own zone; above it the pinned rows, and below it the divider's halves decide as before.
+  const gfx::Rect snoozed(10, 220, 240, 84);  // the header, two rows
+  const gfx::Rect divider(10, 306, 240, 24);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 200) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 219) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 220) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 260) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 303) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 304) == CardZone::kPinned);  // the gap under the last row, over the divider's middle (318)
+  CHECK(crescent::CardZoneAt(snoozed, divider, 317) == CardZone::kPinned);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 318) == CardZone::kToday);
+  CHECK(crescent::CardZoneAt(snoozed, divider, 500) == CardZone::kToday);
+  // A card with no window has no divider, and may still list nothing under it: the section alone.
+  CHECK(crescent::CardZoneAt(snoozed, std::nullopt, 260) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(snoozed, std::nullopt, 400) == CardZone::kPinned);
+  // A folded section is its header alone.
+  CHECK(crescent::CardZoneAt(gfx::Rect(10, 220, 240, 24), divider, 230) == CardZone::kSnoozed);
+  CHECK(crescent::CardZoneAt(gfx::Rect(10, 220, 240, 24), divider, 250) == CardZone::kPinned);
+  // What a drop on the section says, whatever else is true of the row (a snoozed pin dragged over its own section, a folder, a Today tab, another Profile's row).
+  CHECK(crescent::BoardDropRefusal({.to_snoozed = true}) == u"Can't snooze by dragging");
+  CHECK(crescent::BoardDropRefusal({.folder = true, .to_snoozed = true}) == u"Can't snooze by dragging");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .to_snoozed = true, .reach = crescent::BoardReach::kOtherProfile}) == u"Can't snooze by dragging");
+  // A snoozed row dragged out lands as a pin does: the same moves, with nothing special for where it started.
+  CHECK(crescent::CardMoveFor(false, false, true, true) == crescent::CardMove::kPinnedPlace);
+  CHECK(crescent::CardMoveFor(false, false, true, false) == crescent::CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(false, true, true, true) == crescent::CardMove::kToToday);
+  CHECK(crescent::BoardDropRefusal({.reach = crescent::BoardReach::kOtherProfile}).empty());
+  std::cout << "SPACES_SNOOZED_PASS\n";
 }
 
 void SpacePictures() {
@@ -1856,6 +1993,161 @@ void RowJoins() {
   CHECK(crescent::RowSlotAt({gfx::Rect(0, 0, 60, 68)}, 10, true) == 0u);
   CHECK(crescent::RowSlotAt({gfx::Rect(0, 0, 60, 68)}, 60, true) == 1u);
   std::cout << "ROW_JOIN_PASS\n";
+}
+
+// The place a page dropped on a row's middle takes in it (sidebar_row_drop.h): n + 1 equal segments of the whole row, the one under the pointer,
+// counted from the right in a right-to-left window, with a margin that keeps the place shown at a boundary; and the index the page is moved to.
+void JoinPlaces() {
+  using crescent::JoinMoveIndex;
+  using crescent::JoinSegmentEdge;
+  using crescent::JoinSlotAt;
+  const gfx::Rect row(10, 100, 240, 34);  // x 10..249
+  const auto slot = [&](int pages, int x, bool rtl = false, std::optional<int> previous = std::nullopt) {
+    return JoinSlotAt(row, pages, x, rtl, previous);
+  };
+  // A single page: two places, left and right half.
+  CHECK_EQ(slot(1, 10), 0);
+  CHECK_EQ(slot(1, 129), 0);
+  CHECK_EQ(slot(1, 130), 1);
+  CHECK_EQ(slot(1, 249), 1);
+  // A split of two: thirds (80 px).
+  CHECK_EQ(slot(2, 10), 0);
+  CHECK_EQ(slot(2, 89), 0);
+  CHECK_EQ(slot(2, 90), 1);
+  CHECK_EQ(slot(2, 169), 1);
+  CHECK_EQ(slot(2, 170), 2);
+  CHECK_EQ(slot(2, 249), 2);
+  // A split of three: quarters (60 px), every segment.
+  CHECK_EQ(slot(3, 10), 0);
+  CHECK_EQ(slot(3, 69), 0);
+  CHECK_EQ(slot(3, 70), 1);
+  CHECK_EQ(slot(3, 129), 1);
+  CHECK_EQ(slot(3, 130), 2);
+  CHECK_EQ(slot(3, 189), 2);
+  CHECK_EQ(slot(3, 190), 3);
+  CHECK_EQ(slot(3, 249), 3);
+  // Outside the row it is the nearest end: the pointer may be left of it or right of it (the area around a row is the row's).
+  for (int pages = 1; pages <= 3; ++pages) {
+    CHECK_EQ(slot(pages, -500), 0);
+    CHECK_EQ(slot(pages, 9), 0);
+    CHECK_EQ(slot(pages, 250), pages);
+    CHECK_EQ(slot(pages, 5000), pages);
+    CHECK_EQ(slot(pages, 5000, /*rtl=*/true), 0);
+    CHECK_EQ(slot(pages, -500, /*rtl=*/true), pages);
+  }
+  // No width, or no pages: the end, as a join always was.
+  CHECK_EQ(JoinSlotAt(gfx::Rect(10, 100, 0, 34), 2, 20, false, std::nullopt), 2);
+  CHECK_EQ(slot(0, 100), 0);
+  // A right-to-left window counts from the right: the mirror of the same row.
+  for (int pages = 1; pages <= 3; ++pages)
+    for (int x = 10; x < 250; ++x) CHECK_EQ(slot(pages, x, /*rtl=*/true), slot(pages, 10 + 249 - x, /*rtl=*/false));
+  CHECK_EQ(slot(2, 249, true), 0);
+  CHECK_EQ(slot(2, 170, true), 0);
+  CHECK_EQ(slot(2, 169, true), 1);
+  CHECK_EQ(slot(2, 10, true), 2);
+  // Every pixel has a place, they come in order and every place is reached.
+  for (int pages = 1; pages <= 3; ++pages) {
+    int last = 0;
+    std::set<int> seen;
+    for (int x = 10; x < 250; ++x) {
+      const int place = slot(pages, x);
+      CHECK(place >= last && place <= pages);
+      last = place;
+      seen.insert(place);
+    }
+    CHECK_EQ(seen.size(), static_cast<size_t>(pages + 1));
+  }
+  // The segments the preview is drawn in: equal, covering the row, in step with the places.
+  CHECK_EQ(JoinSegmentEdge(240, 3, 0), 0);
+  CHECK_EQ(JoinSegmentEdge(240, 3, 1), 80);
+  CHECK_EQ(JoinSegmentEdge(240, 3, 3), 240);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 1), 34);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 2), 67);
+  CHECK_EQ(JoinSegmentEdge(100, 3, 3), 100);
+  for (int width : {55, 100, 187, 240})
+    for (int count = 2; count <= 4; ++count)
+      for (int x = 0; x < width; ++x) {
+        const int place = JoinSlotAt(gfx::Rect(0, 0, width, 34), count - 1, x, false, std::nullopt);
+        CHECK(x >= JoinSegmentEdge(width, count, place) && x < JoinSegmentEdge(width, count, place + 1));
+      }
+  // Hysteresis: next to the boundary between the shown place and the next, the shown place stays (min(6 px, a sixth of a segment)).
+  CHECK_EQ(slot(2, 90, false, 0), 0);   // at the boundary: still 0
+  CHECK_EQ(slot(2, 95, false, 0), 0);   // 5 px past it
+  CHECK_EQ(slot(2, 96, false, 0), 1);   // 6 px: it moves
+  CHECK_EQ(slot(2, 89, false, 1), 1);   // before the boundary: stays 1 within 6 px
+  CHECK_EQ(slot(2, 84, false, 1), 1);
+  CHECK_EQ(slot(2, 83, false, 1), 0);
+  CHECK_EQ(slot(2, 170, false, 1), 1);  // and at the next boundary
+  CHECK_EQ(slot(2, 175, false, 1), 1);
+  CHECK_EQ(slot(2, 176, false, 1), 2);
+  CHECK_EQ(slot(2, 169, false, 2), 2);
+  CHECK_EQ(slot(2, 164, false, 2), 2);
+  CHECK_EQ(slot(2, 163, false, 2), 1);
+  // A jump past the neighbour is not held, and a place that is not one of this row's is ignored.
+  CHECK_EQ(slot(2, 240, false, 0), 2);
+  CHECK_EQ(slot(2, 15, false, 2), 0);
+  CHECK_EQ(slot(2, 96, false, 7), 1);
+  CHECK_EQ(slot(2, 96, false, -1), 1);
+  // The same on the mirrored row.
+  CHECK_EQ(slot(2, 249 - 90 + 10, true, 0), 0);
+  CHECK_EQ(slot(2, 249 - 96 + 10, true, 0), 1);
+  // The row's ends keep their place when the pointer is outside it.
+  CHECK_EQ(slot(2, 5, false, 0), 0);
+  CHECK_EQ(slot(2, 255, false, 2), 2);
+  CHECK_EQ(slot(2, 255, false, 0), 2);
+  // A narrow row (a collapsed sidebar) has little to hold: a sixth of its segments (60 px, three pages: 15 px, 2 px).
+  {
+    const gfx::Rect narrow(0, 0, 60, 34);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 16, false, 0), 0);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 17, false, 0), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 14, false, 1), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 13, false, 1), 1);
+    CHECK_EQ(JoinSlotAt(narrow, 3, 12, false, 1), 0);
+    // So small a segment holds nothing.
+    CHECK_EQ(JoinSlotAt(gfx::Rect(0, 0, 20, 34), 3, 5, false, 0), 1);
+    CHECK_EQ(JoinSlotAt(gfx::Rect(0, 0, 20, 34), 3, 4, false, 0), 0);
+  }
+
+  // The index the page is moved to, for a row of pages at 4..(3 + n), the page at every index outside it: just before the anchor page, or after the
+  // last, found by doing the move on a list.
+  for (int n = 1; n <= 3; ++n) {
+    const int first = 4;
+    const int last = first + n - 1;
+    for (int from = 0; from < 10 + n; ++from) {
+      if (from >= first && from <= last) continue;
+      for (int place = 0; place <= n; ++place) {
+        // The strip: the row's pages "r0".. at first.., the page "x" at `from`, other tabs "o<index>".
+        std::vector<std::string> strip;
+        for (int i = 0; i < 10 + n; ++i)
+          strip.push_back(i == from ? "x" : i >= first && i <= last ? "r" + std::to_string(i - first) : "o" + std::to_string(i));
+        const int row_first = first;
+        const int row_last = last;
+        CHECK_EQ(strip[static_cast<size_t>(from)], "x");
+        const std::optional<int> anchor = place < n ? std::optional<int>(row_first + place) : std::nullopt;
+        const int to = JoinMoveIndex(from, anchor, row_last);
+        CHECK(to >= 0 && to < static_cast<int>(strip.size()));
+        strip.erase(strip.begin() + from);
+        strip.insert(strip.begin() + to, "x");
+        const size_t at = static_cast<size_t>(std::ranges::find(strip, "x") - strip.begin());
+        CHECK_EQ(static_cast<int>(at), to);
+        // Just before r<place>, just after r<place - 1>, and the row's own order is unchanged.
+        if (place < n) CHECK_EQ(strip[at + 1], "r" + std::to_string(place));
+        if (place > 0) CHECK_EQ(strip[at - 1], "r" + std::to_string(place - 1));
+        if (place == 0) CHECK(at == 0 || strip[at - 1].rfind("r", 0) != 0);
+        if (place == n) CHECK(at + 1 == strip.size() || strip[at + 1].rfind("r", 0) != 0);
+      }
+    }
+  }
+  // A few by number: the row at 3..5, the page at 0 before it or at 8 after it.
+  CHECK_EQ(JoinMoveIndex(0, 3, 5), 2);
+  CHECK_EQ(JoinMoveIndex(0, 4, 5), 3);
+  CHECK_EQ(JoinMoveIndex(0, 5, 5), 4);
+  CHECK_EQ(JoinMoveIndex(0, std::nullopt, 5), 5);
+  CHECK_EQ(JoinMoveIndex(8, 3, 5), 3);
+  CHECK_EQ(JoinMoveIndex(8, 4, 5), 4);
+  CHECK_EQ(JoinMoveIndex(8, 5, 5), 5);
+  CHECK_EQ(JoinMoveIndex(8, std::nullopt, 5), 6);
+  std::cout << "JOIN_PLACES_PASS\n";
 }
 
 // Where a split view's pinned row goes when it moves beside another row, over
@@ -3184,6 +3476,56 @@ void UserFileSave() {
   std::cout << "USER_FILE_SAVE_PASS\n";
 }
 
+// The Downloads page's filter: no chip on in a row does not filter, chips of a row are "or", rows are "and"; the file types by type or extension.
+void DownloadFilterPolicy() {
+  using crescent::DownloadFileType;
+  using crescent::DownloadFilter;
+  using crescent::DownloadFilterKeeps;
+  using crescent::IsDownloadOfType;
+  DownloadFilter none;
+  CHECK_EQ(none.count(), size_t(0));
+  CHECK(DownloadFilterKeeps(none, "/p/one", "", "", false));  // every download stays
+  CHECK(IsDownloadOfType(DownloadFileType::kImages, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kImages, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kVideos, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kAudio, "audio/mpeg", "mp3"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kAudio, "video/mp4", "mp4"));
+  // The Documents the old menu had (text and PDF), and the usual office files.
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "text/plain", "txt"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/pdf", "pdf"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/msword", "doc"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.oasis.opendocument.text", "odt"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kDocuments, "application/zip", "zip"));
+  // Archives: by type, or by extension for the ones with no well-known type (dmg, pkg, 7z, rar).
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/zip", "zip"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/gzip", "gz"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "dmg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "pkg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "7z"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "rar"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "", ""));
+  // A row with chips on keeps what matches any of them; the rows together keep what matches all.
+  DownloadFilter filter;
+  filter.types = {DownloadFileType::kImages, DownloadFileType::kVideos};
+  CHECK_EQ(filter.count(), size_t(2));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "video/mp4", "mp4", false));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "application/pdf", "pdf", false));
+  filter.in_progress = true;
+  CHECK_EQ(filter.count(), size_t(3));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  filter.profiles = {"/p/two"};
+  CHECK_EQ(filter.count(), size_t(4));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(DownloadFilterKeeps(filter, "/p/two", "image/png", "png", true));
+  filter.profiles = {"/p/one", "/p/two"};
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(!DownloadFilterKeeps(filter, "/p/three", "image/png", "png", true));
+}
+
 void DownloadNames() {
   using crescent::DownloadDisplayName;
   // A right-to-left override makes "invoice‮fdp.exe" look like a PDF;
@@ -3830,6 +4172,100 @@ void WindowPins() {
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/false), 560);
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/true), 400);
     CHECK_EQ(crescent::TodayDropBottom(400, 380, false), 400);
+    // The line a drag shows among Today's rows (the dragged rows left out): one place for every y, before the first row whose middle is below the
+    // pointer, so a drop lands between any two rows of a long list and not only at its end.
+    {
+      using crescent::InsertionLineFor;
+      using crescent::InsertionSlotAt;
+      std::vector<gfx::Rect> today;
+      for (int i = 0; i < 40; ++i) today.push_back(gfx::Rect(10, 100 + i * 32, 200, 28));  // a long list: 40 rows, 4 px apart
+      CHECK_EQ(InsertionSlotAt(today, 0), 0u);                      // above the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 13), 0u);               // in the top half of the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 14), 1u);               // in its bottom half: before the second
+      CHECK_EQ(InsertionSlotAt(today, 100 + 30), 1u);               // in the gap under it
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 5), 20u);     // in the middle of a long list
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 20), 21u);
+      CHECK_EQ(InsertionSlotAt(today, 100 + 39 * 32 + 20), 40u);    // under the last row's middle: the end
+      CHECK_EQ(InsertionSlotAt(today, 5000), 40u);
+      // Every y has one slot, and the slots only grow as the pointer goes down.
+      size_t last = 0;
+      for (int y = 0; y < 1500; ++y) {
+        const size_t slot = InsertionSlotAt(today, y);
+        CHECK(slot >= last && slot <= today.size());
+        last = slot;
+      }
+      // The line lies just above the row the drop goes before, or just under the last row, with that row's x and width.
+      CHECK((InsertionLineFor(today, 0) == gfx::Rect(10, 95, 200, 8)));
+      CHECK((InsertionLineFor(today, 20) == gfx::Rect(10, 100 + 20 * 32 - 5, 200, 8)));
+      CHECK((InsertionLineFor(today, 40) == gfx::Rect(10, 100 + 39 * 32 + 28 - 3, 200, 8)));
+      CHECK((InsertionLineFor({}, 0) == gfx::Rect()));
+      // Left out the rows being dragged, a gap of their size is between two rows: the drop goes before the row after it.
+      std::vector<gfx::Rect> without = today;
+      without.erase(without.begin() + 5);
+      CHECK_EQ(InsertionSlotAt(without, 100 + 5 * 32 + 10), 5u);
+    }
+    // The rows are found in the order of their views, which is not the order they show in once a tab has been moved (its view stays at the end of the
+    // container's children: a pin dragged out of a folder into Today landed 3 rows below its line, before the row whose view came first). They are put
+    // top to bottom first. Today shows t1 t8 t3 [t7|t9: a split view, two tabs tall] p2 t0; its views are in the order t0 t1 t3 t7|t9 t8 p2.
+    {
+      using crescent::InsertionSlotAt;
+      using crescent::RowOrderByTop;
+      const std::vector<std::string> visual = {"t1", "t8", "t3", "t7|t9", "p2", "t0"};
+      const std::vector<int> heights = {28, 28, 28, 60, 28, 28};
+      std::map<std::string, gfx::Rect> placed;
+      int y_top = 100;
+      for (size_t i = 0; i < visual.size(); ++i) {
+        placed[visual[i]] = gfx::Rect(10, y_top, 200, heights[i]);
+        y_top += heights[i] + 4;
+      }
+      const std::vector<std::string> view_order = {"t0", "t1", "t3", "t7|t9", "t8", "p2"};
+      std::vector<gfx::Rect> in_view_order;
+      for (const std::string& name : view_order) in_view_order.push_back(placed.at(name));
+      const int between_t3_and_split = placed.at("t3").bottom() + 2;
+      // In the order of the views the first row whose middle is below the pointer is t0, which shows last: the drop went before it.
+      CHECK(view_order[InsertionSlotAt(in_view_order, between_t3_and_split)] == "t0");
+      std::vector<gfx::Rect> top_down_rects;
+      std::vector<std::string> sorted_names;
+      for (const size_t which : RowOrderByTop(in_view_order)) {
+        top_down_rects.push_back(in_view_order[which]);
+        sorted_names.push_back(view_order[which]);
+      }
+      CHECK((sorted_names == visual));
+      CHECK(sorted_names[InsertionSlotAt(top_down_rects, between_t3_and_split)] == "t7|t9");
+      CHECK(InsertionSlotAt(top_down_rects, placed.at("t0").bottom() + 10) == visual.size());  // under the last: the end
+      CHECK(RowOrderByTop({}).empty());
+      // Rows with one top keep the order they were found in.
+      CHECK((RowOrderByTop({gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 0, 10, 10)}) == std::vector<size_t>{2, 0, 1}));
+    }
+    // Several rows dragged to one place keep their order: each goes before the same row (or one after another at the end), the first first; to the start
+    // of a list each goes to the very front, so the last first.
+    {
+      using crescent::PlacementOrder;
+      CHECK((PlacementOrder(3, /*first=*/false) == std::vector<size_t>{0, 1, 2}));
+      CHECK((PlacementOrder(3, /*first=*/true) == std::vector<size_t>{2, 1, 0}));
+      CHECK((PlacementOrder(1, true) == std::vector<size_t>{0}));
+      CHECK(PlacementOrder(0, false).empty());
+      // As the list takes them (MoveInOrder puts the item before `place.before`, or at the front): a, c taken out of a b c d to before d, and to the front.
+      using crescent::MoveInOrder;
+      using crescent::RowPlace;
+      using crescent::SourceItem;
+      const auto ids = [](const std::vector<SourceItem>& order) {
+        std::string out;
+        for (const SourceItem& item : order) out += item.id;
+        return out;
+      };
+      const std::vector<SourceItem> list = {{"a", false}, {"b", false}, {"c", false}, {"d", false}};
+      std::vector<SourceItem> now = list;
+      const std::vector<SourceItem> taken = {{"a", false}, {"c", false}};
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "d", false});
+      CHECK(ids(now) == "bacd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), true)) now = MoveInOrder(now, taken[at], RowPlace{"", "", true});
+      CHECK(ids(now) == "acbd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "", false});
+      CHECK(ids(now) == "bdac");
+    }
     // A split torn out from between folders and loose pins: the Space shows Welcome, Research, [Left|Right], p1, p2. The folders are placed before the split's
     // first pane. While the row is dragged the folders leave it (anchored to the pin after it, p1: slot 0); when the pins come back at the head of the
     // window they would then show ABOVE the folders. A drag that took the pins to another window leaves the folders as they were.
@@ -4978,6 +5414,34 @@ void MoveToPolicy() {
   CHECK((crescent::MoveRecentFor(kept, live) == std::vector<std::string>{"invoices", "reading", "clients"}));
   CHECK((crescent::MoveRecentFor(kept, live, "invoices") == std::vector<std::string>{"reading", "clients", "tools"}));
   CHECK(crescent::MoveRecentFor({}, live).empty());
+  // The Move To submenu's Space entries. A pin in Work's Clients folder:
+  crescent::MoveFacts pin;
+  pin.space = "work";
+  pin.folder = "clients";
+  pin.any_pinned = pin.all_pinned = true;
+  CHECK(crescent::MovePinTopEnabled(pin, "work", false));       // in a folder: the top level of its Space is a move
+  CHECK(crescent::MovePinTopEnabled(pin, "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(pin, "home", false));     // a pin never goes back to Today
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "work"), std::string("clients"));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "home"), std::string());
+  // A pin already at the top level of Work: nothing to move, unless it is to be reminded.
+  crescent::MoveFacts top = pin;
+  top.folder.clear();
+  CHECK(!crescent::MovePinTopEnabled(top, "work", false));
+  CHECK(crescent::MovePinTopEnabled(top, "work", true));
+  CHECK(crescent::MovePinTopEnabled(top, "home", false));
+  // A Today tab: "Keep in Today" in another Space only, and not with a reminder (a reminder pins).
+  crescent::MoveFacts today;
+  today.space = "work";
+  CHECK(!crescent::MoveKeepTodayShown(today, "work", false));
+  CHECK(crescent::MoveKeepTodayShown(today, "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "home", true));
+  CHECK(crescent::MovePinTopEnabled(today, "work", false));
+  // Tabs pinned in different places have no current folder.
+  crescent::MoveFacts mixed = pin;
+  mixed.uniform = false;
+  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "work"), std::string());
+  CHECK(crescent::MovePinTopEnabled(mixed, "work", false));
   std::cout << "MOVE_TO_PASS\n";
 }
 
@@ -5187,10 +5651,12 @@ void SyncStatusPolicy() {
     return f;
   };
   const auto none = [](SyncStatusFacts&) {};
-  // Sync that was never set up on this Mac shows nothing; the Hub Mac and a paused connection show even with no phase.
+  // Sync that was never set up on this Mac shows nothing; a paused connection shows even with no phase. The Mac that is the Hub shows the Hub indicator, never a sync status, whatever its own sync phase
+  // says (hub_chip_smoke has the whole table).
   CHECK(SyncStatusOf(SyncStatusFacts{}).kind == SyncStatusKind::kHidden && SyncStatusOf(SyncStatusFacts{}).word.empty());
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, none)).kind == SyncStatusKind::kHidden);
-  CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.hub_mac = true; })).word == u"Synced");
+  CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.hub_mac = true; f.hub_service = HubService::kOn; f.hub_devices = 3; })).word == u"Hub · 3 devices");
+  CHECK(SyncStatusOf(facts(SyncStatusPhase::kUpToDate, [](SyncStatusFacts& f) { f.hub_service = HubService::kOn; })).kind == SyncStatusKind::kHub);
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.paused = true; })).word == u"Paused");
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kUpToDate, [](SyncStatusFacts& f) { f.paused = true; })).kind == SyncStatusKind::kPaused);
   // A joined Mac: the words follow MacSync's phase.
@@ -5238,6 +5704,30 @@ void SyncStatusPolicy() {
     CHECK(SyncStatusOf(moved).word == u"Not syncing");
   }
   std::cout << "SYNC_STATUS_PASS\n";
+}
+
+// The Hub's "devices" answer as the Hub indicator reads it (crescent/hub_presence_read.h): the shape DesktopHub::Call("devices") makes (keys in the canonical order, "seen" a millisecond clock beyond 32 bits).
+// What is done with it (how many count as connected) is in hub_chip_smoke.
+void HubPresenceRead() {
+  using namespace crescent::hub_presence;
+  const auto answer = ReadDevices(R"({"devices":[{"acked":12,"device":"hub","role":"member","seen":1800000000123},{"acked":12,"device":"phone","role":"member","seen":1800000010000},)"
+                                  R"({"acked":0,"device":"kit","role":"recovery","seen":0}],"head":12,"ok":true,"self":"hub"})");
+  CHECK(answer && answer->self == "hub" && answer->devices.size() == 3);
+  CHECK(answer->devices[0].id == "hub" && answer->devices[0].seen_ms == 1800000000123);
+  CHECK(answer->devices[1].id == "phone" && answer->devices[1].role == "member" && answer->devices[1].seen_ms == 1800000010000);
+  CHECK(answer->devices[2].role == "recovery" && answer->devices[2].seen_ms == 0);
+  // The Hub's own device and the Recovery Kit's key are no one's connection; the phone is, for half a minute after its last call.
+  CHECK(ConnectedNow(*answer, 1800000020000) == 1);
+  CHECK(ConnectedNow(*answer, 1800000040000) == 1);
+  CHECK(ConnectedNow(*answer, 1800000040001) == 0);
+  const auto empty = ReadDevices(R"({"devices":[],"head":0,"ok":true,"self":"hub"})");
+  CHECK(empty && empty->devices.empty() && ConnectedNow(*empty, 1800000000000) == 0);
+  // What is not an answer is not read as "no devices": the caller keeps the number it had.
+  for (const char* other : {"", "[]", "{}", R"({"ok":false,"error":"NOT_READY"})", R"({"error":"NOT_RUNNING","ok":false})", R"({"ok":true,"self":"hub"})", R"({"ok":true,"devices":[]})",
+                            R"({"ok":true,"self":"hub","devices":[{"device":"a","role":"member"}]})", R"({"ok":true,"self":"hub","devices":[7]})"}) {
+    CHECK(!ReadDevices(other));
+  }
+  std::cout << "HUB_PRESENCE_READ_PASS\n";
 }
 
 // A Profile with no Space has no icon in the bottom row; a draft is never a destination and a draft with no panel is an orphan (crescent/space_create_policy.h).
@@ -6097,6 +6587,17 @@ void PinnedDividerPolicy() {
     CHECK(!TodayClearShown(true, true, kTodayClearMinWidth - 1));  // a collapsed sidebar
     CHECK(TodayClearShown(true, true, kTodayClearMinWidth));
   }
+  // The Snoozed section's "Wake All" follows the same rule: the pointer or the keyboard on the row, something asleep, room for the label,
+  // the line and the button.
+  {
+    CHECK(WakeAllShown(true, false, 2, 240));
+    CHECK(WakeAllShown(false, true, 2, 240));    // the keyboard on the header or on the button
+    CHECK(WakeAllShown(true, true, 1, kWakeAllMinWidth));
+    CHECK(!WakeAllShown(false, false, 2, 240));  // not hovered, no focus: hidden
+    CHECK(!WakeAllShown(true, true, 0, 240));    // nothing asleep (the section is gone then, too)
+    CHECK(!WakeAllShown(true, true, 2, kWakeAllMinWidth - 1));  // a narrow sidebar
+    CHECK(kSnoozedDropRefusal == std::u16string_view(u"Can't snooze by dragging"));
+  }
   std::cout << "PINNED_DIVIDER_POLICY_PASS\n";
 }
 
@@ -6310,12 +6811,15 @@ int main() {
   SpaceDrag();
   SpaceCardFooter();
   SpacesBoardRows();
+  SpacesTodayCard();
+  SpacesSnoozedCard();
   SpaceRowOrder();
   SpacesPageWidth();
   SidebarRefreshPolicy();
   SpaceSlide();
   DropZones();
   RowJoins();
+  JoinPlaces();
   RowDrops();
   SplitRowMoves();
   SplitCloses();
@@ -6336,6 +6840,7 @@ int main() {
   PageCapture();
   UserFileSave();
   DownloadNames();
+  DownloadFilterPolicy();
   WindowPins();
   WindowPinsSync();
   PeekSizeAndDim();
@@ -6351,6 +6856,7 @@ int main() {
   ProfileRowAndDraftPolicy();
   SpaceDeletePolicy();
   SyncStatusPolicy();
+  HubPresenceRead();
   SplitRowTextPolicy();
   DownloadIndicator();
   DownloadWarningMarks();

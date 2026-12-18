@@ -413,6 +413,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   base::DictValue AccountSetupResult(std::string state) {
     base::DictValue result;
+    // The Recovery Kit file just written: its name and the folder's name, to say where it went. (Never the path.)
+    if (state == "kitDownloaded" && !kit_download_path_.empty()) {
+      result.Set("kitFile", kit_download_path_.BaseName().AsUTF8Unsafe());
+      result.Set("kitFolder", kit_download_path_.DirName().BaseName().AsUTF8Unsafe());
+    }
     result.Set("state", std::move(state));
 #if BUILDFLAG(IS_MAC)
     auto* account = SyncAccount();
@@ -436,7 +441,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     if (result.FindString("state") && *result.FindString("state") == "conflict") {
       result.Set("conflict", account->SetupConflictReason());
     }
-    // Whether the account is known to have no Hub yet (only then may a refusal go on without multi-device sync), and whether this Mac hosts the account's Hub (it is never offered Sign out).
+    // Whether the account is known to have no Hub yet (only then may a refusal go on with just this Mac), and whether this Mac hosts the account's Hub (it is never offered Sign out).
     result.Set("accountHasNoHub", account->AccountHasNoHub());
     result.Set("hostsHub", account->HostsHubHere());
     // Whether Sign out is actually refused here (the last Profile signed in to the Hub's account; a second Profile of the same account may sign out, and then Welcome shows the button).
@@ -453,6 +458,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       result.Set("recoveryKitSaved", host.recovery_kit_saved);
       if (!host.message.empty()) result.Set("message", host.message);
       else if (!host.error.empty()) result.Set("message", phone_sync::ErrorText(host.error));
+      // The code itself, so the Hub start page can say what to do about the ones it knows (SECRETS_UNAVAILABLE: macOS refused the Keychain; the page words it).
+      if (!host.error.empty()) result.Set("hubError", host.error);
     } else if (account->HasAccountReplica()) {
       const auto replica = DesktopSyncJoin::Get()->view();
       result.Set("role", "client");
@@ -719,6 +726,22 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(std::move(reply)));
   }
 
+  // "Download Recovery Kit" on the Recovery Kit step: the kit goes into the download folder with no panel (phone_sync::DownloadRecoveryKitFile). It confirms nothing: only Continue does, with
+  // 'confirmKit'. `read_kit` is empty for this Mac's own Hub (its own kit); the hosted kit passes its reader.
+  void DownloadKit(content::WebContents* contents, base::RepeatingCallback<std::string()> read_kit,
+                   base::OnceCallback<bool()> still_authorized, cloud::CloudAccount::SetupReply reply) {
+    auto done = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, cloud::CloudAccount::SetupReply reply,
+                                  phone_sync::KitFileResult result, base::FilePath path) {
+      if (self && result == phone_sync::KitFileResult::kSaved) self->kit_download_path_ = path;
+      std::move(reply).Run(result == phone_sync::KitFileResult::kSaved ? "kitDownloaded" : "kitFileError");
+    }, weak_.GetWeakPtr(), std::move(reply));
+    if (read_kit) {
+      phone_sync::DownloadRecoveryKitFile(contents, std::move(read_kit), std::move(still_authorized), std::move(done));
+    } else {
+      phone_sync::DownloadRecoveryKitFile(contents, std::move(still_authorized), std::move(done));
+    }
+  }
+
   void AccountSetup(const base::ListValue& args) {
     AllowJavascript();
     auto reply = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id,
@@ -734,7 +757,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     account->Refresh();
     const std::string& action = args[1].GetString();
-    const bool kit_action = action == "copyKit" || action == "confirmKit" || action == "saveKit";
+    // Reveals the file this window wrote (never a path the page names).
+    if (action == "showKit") {
+      if (!kit_download_path_.empty() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL()))
+        platform_util::ShowItemInFolder(profile(), kit_download_path_);
+      std::move(reply).Run("kitDownloaded");
+      return;
+    }
+    const bool kit_action = action == "copyKit" || action == "confirmKit" || action == "saveKit" || action == "downloadKit";
     if (action == "cloud" || (kit_action && account->UsesHostedSync())) {
       auto* contents = web_ui()->GetWebContents();
       if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
@@ -748,6 +778,17 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         writer.MarkAsConfidential();
         writer.WriteText(base::UTF8ToUTF16(account->HostedKit()));
         std::move(reply).Run("kitCopied");
+      } else if (action == "downloadKit" && !account->HostedKit().empty()) {
+        DownloadKit(contents,
+            base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
+              if (!self) return {};
+              auto* account = self->SyncAccount();
+              return account ? account->HostedKit() : std::string();
+            }, weak_.GetWeakPtr()),
+            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
+              return self && IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
+            }, weak_.GetWeakPtr()),
+            std::move(reply));
       } else if (action == "saveKit") {
         phone_sync::SaveRecoveryKitFile(contents, contents->GetTopLevelNativeWindow(),
             base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
@@ -767,13 +808,28 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       }
       return;
     }
-    if (action == "copyKit" || action == "confirmKit" || action == "saveKit") {
+    if (action == "copyKit" || action == "confirmKit" || action == "saveKit" || action == "downloadKit") {
       if (!account->IsOnboardingHost()) {
         std::move(reply).Run("unavailable");
         return;
       }
       auto* hub = phone_sync::PhoneSync::Get();
-      if (action == "saveKit") {
+      if (action == "downloadKit") {
+        auto* contents = web_ui()->GetWebContents();
+        if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
+          std::move(reply).Run("unavailable");
+          return;
+        }
+        // The same authority as the Save panel's: this account's Hub on this Mac is still the one starting up, and the page is still Welcome.
+        DownloadKit(contents, base::RepeatingCallback<std::string()>(),
+            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
+              if (!self) return false;
+              auto* account = cloud::CloudAccount::ForProfile(self->profile());
+              return account && account->IsOnboardingHost() &&
+                     IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
+            }, weak_.GetWeakPtr()),
+            std::move(reply));
+      } else if (action == "saveKit") {
         auto* contents = web_ui()->GetWebContents();
         if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
           std::move(reply).Run("unavailable");
@@ -1637,6 +1693,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       return;
     }
 #endif
+    // Already the default, and no trial to end: there is nothing to ask macOS (Welcome's Finish sends this when its Privacy switch is on, whatever it last saw).
+    if (mode == DefaultBrowserMode::kAlways && DefaultBrowser().check() == DefaultBrowserCheck::kDefault && !Trial()) {
+      Resolve(args[0], base::Value(DefaultBrowserInfo()));
+      return;
+    }
     // "Always" ends any trial that was running.
     if (g_browser_process) ClearDefaultBrowserTrial(g_browser_process->local_state());
     DefaultBrowser().MakeDefault();
@@ -1838,6 +1899,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   base::OneShotTimer parse_timeout_;
   std::unique_ptr<DefaultBrowserStatus> default_browser_;
   std::vector<base::Value> default_browser_waiting_;
+  // The Recovery Kit file that "Download Recovery Kit" wrote to the download folder in this window. Only the file's name and folder's name reach the page; "Show in Finder" reveals this path.
+  base::FilePath kit_download_path_;
 #if BUILDFLAG(IS_MAC)
   bool social_auth_active_ = false;
   std::vector<std::string> social_providers_;

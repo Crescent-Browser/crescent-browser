@@ -4,6 +4,8 @@
 #include "crescent/sidebar_bench.h"
 #include "crescent/sidebar_refresh_policy.h"
 #include <limits>
+#include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include "crescent/boost_views.h"
@@ -30,8 +32,11 @@
 #include "crescent/sidebar_keys.h"
 #include "crescent/residency.h"
 #include "crescent/snooze_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/snooze_icon.h"
 #include "crescent/all_snoozed_policy.h"
+#include "crescent/pinned_divider_policy.h"
+#include "ui/views/controls/separator.h"
 #include "crescent/snooze_row_indicator.h"
 #include "ui/views/controls/button/image_button.h"
 #include "base/timer/timer.h"
@@ -125,6 +130,8 @@
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/split_close.h"
+#include "crescent/clear_today.h"
+#include "crescent/command_bar.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "crescent/shortcut_tooltip.h"
 #include "ui/views/animation/ink_drop.h"
@@ -1253,7 +1260,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     return views::LabelButton::OnMousePressed(event);
   }
   bool OnMouseDragged(const ui::MouseEvent& event) override {
-    if (!in_snoozed_ && tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) {
+    // A snoozed row is dragged out like any pinned row (its drop wakes it, ApplyRowDrop); nothing is dropped into the section.
+    if (tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) {
       UnmarkPress();
       return true;
     }
@@ -1913,6 +1921,116 @@ class FavoritesHint : public views::View {
 };
 BEGIN_METADATA(FavoritesHint)
 END_METADATA
+
+// The Snoozed section's header, a line like the one between the pinned tabs and Today (crescent/tab_strip_buttons.cc, TodayClearLine): the
+// "Snoozed N" fold button at the start, the line after it, and "Wake All" at the right end while the pointer or the keyboard is on the row (the
+// same rule as "↓ Clear": crescent/pinned_divider_policy.h, WakeAllShown). The label takes the place the line's start has on Today's, so the
+// section costs one row and not two. "Wake All" is hidden, and so out of the keyboard's order, until the pointer comes or the header has the
+// focus: Tab then reaches it.
+class SnoozedHeaderBar : public views::View, public views::ViewObserver {
+  METADATA_HEADER(SnoozedHeaderBar, views::View)
+
+ public:
+  SnoozedHeaderBar(views::Button::PressedCallback fold, const std::u16string& label, const std::u16string& fold_name, size_t count,
+                   base::RepeatingClosure wake_all)
+      : count_(static_cast<int>(count)), wake_all_pressed_(std::move(wake_all)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    // The pointer moving from the row onto the button is still on the row.
+    SetNotifyEnterExitOnChild(true);
+    fold_ = AddChildView(std::make_unique<views::LabelButton>(std::move(fold), label));
+    fold_->SetTextSubpixelRenderingEnabled(false);
+    fold_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    fold_->SetMinSize(gfx::Size(0, 28));
+    fold_->GetViewAccessibility().SetName(fold_name);
+    // The line is the tab strip's own (the same colour, one pixel), between the label and the button.
+    line_ = AddChildView(std::make_unique<views::Separator>());
+    line_->SetColorId(kColorTabDividerFrameActive);
+    line_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 2, 0, 4));
+    layout->SetFlexForView(line_, 1);
+    wake_all_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SnoozedHeaderBar::WakeAllPressed, base::Unretained(this)), u"Wake All"));
+    wake_all_->SetTextSubpixelRenderingEnabled(false);
+    wake_all_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    wake_all_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 6)));
+    wake_all_->SetEnabledTextColors(ui::ColorVariant(kColorTabForegroundInactiveFrameActive));
+    wake_all_->GetViewAccessibility().SetName(u"Wake all snoozed tabs");
+    wake_all_->SetTooltipText(u"Wake all snoozed tabs");
+    wake_all_->SetVisible(false);
+    fold_->AddObserver(this);
+    wake_all_->AddObserver(this);
+  }
+  ~SnoozedHeaderBar() override {
+    if (fold_) fold_->RemoveObserver(this);
+    if (wake_all_) wake_all_->RemoveObserver(this);
+  }
+  views::LabelButton* fold() const { return fold_; }
+  views::LabelButton* wake_all() const { return wake_all_; }
+
+  void OnMouseEntered(const ui::MouseEvent& event) override {
+    views::View::OnMouseEntered(event);
+    hovered_ = true;
+    Update();
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    views::View::OnMouseExited(event);
+    hovered_ = false;
+    Update();
+  }
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    views::View::OnBoundsChanged(previous_bounds);
+    // The room for the button comes and goes with the width.
+    if (previous_bounds.width() != width()) Update();
+  }
+  // views::ViewObserver: the keyboard on the header or on the button counts as on the row. After the focus change has settled: the
+  // button is focused as the header is blurred.
+  void OnViewFocused(views::View*) override { Update(); }
+  void OnViewBlurred(views::View*) override {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&SnoozedHeaderBar::Update, weak_.GetWeakPtr()));
+  }
+  void OnViewIsDeleting(views::View* observed_view) override {
+    observed_view->RemoveObserver(this);
+    if (observed_view == fold_) fold_ = nullptr;
+    if (observed_view == wake_all_) wake_all_ = nullptr;
+  }
+
+ private:
+  void Update() {
+    if (!fold_ || !wake_all_) return;
+    const bool keyboard = fold_->HasFocus() || wake_all_->HasFocus();
+    const bool shown = WakeAllShown(hovered_, keyboard, count_, width());
+    if (wake_all_->GetVisible() != shown) wake_all_->SetVisible(shown);
+  }
+  void WakeAllPressed(const ui::Event&) {
+    if (wake_all_pressed_) wake_all_pressed_.Run();
+  }
+
+  const int count_;
+  base::RepeatingClosure wake_all_pressed_;
+  raw_ptr<views::LabelButton> fold_ = nullptr;
+  raw_ptr<views::Separator> line_ = nullptr;
+  raw_ptr<views::LabelButton> wake_all_ = nullptr;
+  bool hovered_ = false;
+  base::WeakPtrFactory<SnoozedHeaderBar> weak_{this};
+};
+BEGIN_METADATA(SnoozedHeaderBar)
+END_METADATA
+
+// Wake All: every pin of the window's shown Space that is asleep wakes by the same call each row's own wake uses (WakeTab), and goes back to
+// the pinned rows (its folder) where a wake puts it. The sidebar is rebuilt once.
+void WakeAllSnoozed(base::WeakPtr<BrowserWindowInterface> window) {
+  if (!window) return;
+  std::vector<base::WeakPtr<tabs::TabInterface>> asleep;
+  for (auto* tab : *window->GetTabStripModel())
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && IsTabInActiveSpace(window.get(), tab) && IsTabAsleep(tab))
+      asleep.push_back(tab->GetWeakPtr());
+  PauseSpaceRefresh(true);
+  for (const auto& weak : asleep)
+    if (weak && IsTabAsleep(weak.get())) WakeTab(weak.get());
+  PauseSpaceRefresh(false);
+  RefreshSpaces(window.get(), false);
+}
 
 class CrescentFolderPanel : public views::View, public views::ViewObserver, public TabStripModelObserver {
   METADATA_HEADER(CrescentFolderPanel, views::View)
@@ -2580,32 +2698,13 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       block->SetVisible(false);
       return true;
     }
-    // The header folds the section; the alarm at its right opens All Snoozed (crescent/all_snoozed_policy.h), the Library's list of every pin
-    // asleep, in every Space.
-    auto* bar = block->AddChildView(std::make_unique<views::View>());
-    auto* bar_layout = bar->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
-    bar_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-    auto* header = bar->AddChildView(std::make_unique<views::LabelButton>(
+    // The header folds the section and is a line like Today's with "Wake All" at its right end (SnoozedHeaderBar). All Snoozed, the Library's
+    // list of every pin asleep in every Space, is opened from the Library, the command bar and the Space menu, not from here.
+    block->AddChildView(std::make_unique<SnoozedHeaderBar>(
         base::BindRepeating(&CrescentFolderPanel::ToggleSnoozedSection, weak_.GetWeakPtr()),
-        (snoozed_collapsed_ ? u"▸ Snoozed  " : u"▾ Snoozed  ") + base::NumberToString16(order.size())));
-    header->SetTextSubpixelRenderingEnabled(false);
-    header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    header->SetMinSize(gfx::Size(0, 28));
-    header->GetViewAccessibility().SetName(u"Snoozed tabs, " + base::NumberToString16(order.size()));
-    bar_layout->SetFlexForView(header, 1);
-    auto* all = bar->AddChildView(std::make_unique<views::ImageButton>(base::BindRepeating(
-        [](base::WeakPtr<BrowserWindowInterface> window) {
-          // After the click has returned: opening the panel replaces the sidebar's content, this button with it.
-          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-              FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) { if (window) ShowAllSnoozed(window.get()); }, window));
-        },
-        browser->GetWeakPtr())));
-    all->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(kAlarmIcon, kColorTabForegroundInactiveFrameActive, 16));
-    all->SetPreferredSize(gfx::Size(28, 28));
-    all->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-    all->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
-    all->GetViewAccessibility().SetName(u"All Snoozed");
-    all->SetTooltipText(u"All Snoozed");
+        (snoozed_collapsed_ ? u"▸ Snoozed  " : u"▾ Snoozed  ") + base::NumberToString16(order.size()),
+        u"Snoozed tabs, " + base::NumberToString16(order.size()), order.size(),
+        base::BindRepeating(&WakeAllSnoozed, browser->GetWeakPtr())));
     if (!snoozed_collapsed_) {
       for (const auto& item : order) {
         auto* tab = by_id[item.id];
@@ -3616,11 +3715,34 @@ bool MoveTabsToCreatedSpace(const std::vector<tabs::TabInterface*>& tabs, std::s
 namespace {
 inline constexpr int kSidebarDropIndicatorViewId = 2195;
 
+// A page of a row, as the join preview shows it.
+struct JoinPreviewPage {
+  int32_t handle = 0;
+  std::u16string name;
+  ui::ImageModel icon;
+};
+
+// What the join preview shows of a row and the page dropped on it, read once when the pointer enters the row (names and icons are taken from what
+// the views already show, never looked up during the drag).
+struct JoinPreview {
+  int32_t row = 0;      // The row's first page.
+  int32_t dragged = 0;  // The dragged page.
+  std::vector<JoinPreviewPage> pages;  // The row's pages, in order.
+  JoinPreviewPage dropped;
+  std::u16string row_name;  // The row's names one after another (a full split view shows them).
+};
+
+// The preview of a row with the place the dragged page would take in it.
+struct JoinMark {
+  std::shared_ptr<const JoinPreview> preview;
+  int place = 0;
+};
+
 // The highlight on what a dragged row would do: an outline on the folder or
 // Space icon it would drop into, a line where it would go, or, over a row's
-// middle, the row as the drop would leave it (the row's pages, then the
-// dragged page beside them in a split view) or that the split view there is
-// full.
+// middle, the row as the drop would leave it (its pages in n + 1 equal
+// segments, the dragged page's at the place the pointer is over, in a split
+// view) or that the split view there is full.
 class SidebarDropIndicator : public views::View {
   METADATA_HEADER(SidebarDropIndicator, views::View)
 
@@ -3644,15 +3766,36 @@ class SidebarDropIndicator : public views::View {
     style_ = style;
     SchedulePaint();
   }
-  void SetNames(const std::u16string& row, const std::u16string& page) {
-    if (row_name_ == row && page_name_ == page) return;
+  void SetRowName(const std::u16string& row) {
+    if (row_name_ == row) return;
     row_name_ = row;
-    page_name_ = page;
     SchedulePaint();
   }
+  // The row the pointer is over, with its preview and the place shown (kJoin), drawn over `row`: the whole row in this view's coordinates (this
+  // view covers only what shows of it). It repaints when the row or the place changes, not on every move.
+  void SetJoin(const JoinMark& mark, const gfx::Rect& row) {
+    if (join_.preview == mark.preview && join_.place == mark.place && row_ == row) return;
+    join_ = mark;
+    row_ = row;
+    SchedulePaint();
+  }
+  // The row and place shown, kept for the drag (the previous place, for the hysteresis, and the names and icons).
+  const JoinMark& join() const { return join_; }
+  void ClearJoin() {
+    join_ = JoinMark();
+    row_ = gfx::Rect();
+  }
+  void Hide() {
+    SetVisible(false);
+    ClearJoin();
+  }
   void OnPaint(gfx::Canvas* canvas) override {
-    if (style_ == Style::kJoin || style_ == Style::kFull) {
-      PaintRow(canvas);
+    if (style_ == Style::kJoin) {
+      PaintJoin(canvas);
+      return;
+    }
+    if (style_ == Style::kFull) {
+      PaintFull(canvas);
       return;
     }
     if (style_ == Style::kLine) {
@@ -3679,26 +3822,36 @@ class SidebarDropIndicator : public views::View {
   }
 
  private:
-  // Over a row's middle. The dragged row covers the one under it, so this
-  // draws what the drop would make of that row: its name, and beside it the
-  // dragged page's, on the accent that means "join". A split view of four
-  // keeps its name and says it is full. A row too narrow for names shows the
-  // split view's picture and "Split" or "Full", or the picture alone.
-  void PaintRow(gfx::Canvas* canvas) {
-    const auto* colors = GetColorProvider();
-    if (!colors) return;
-    const bool full = style_ == Style::kFull;
-    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
-    const SkColor ground = SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255);
-    const SkColor mark = full ? ink : color_;
-    gfx::RectF bounds(GetLocalBounds());
+  // The row's background and the accent outline round it.
+  void PaintRowGround(gfx::Canvas* canvas, const gfx::Rect& row, SkColor ground) {
+    gfx::RectF bounds(row);
     bounds.Inset(1);
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
     flags.setColor(ground);
     canvas->DrawRoundRect(bounds, 8, flags);
+  }
+  void PaintRowOutline(gfx::Canvas* canvas, const gfx::Rect& row, SkColor mark) {
+    gfx::RectF bounds(row);
+    bounds.Inset(1);
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(2);
+    flags.setColor(mark);
+    canvas->DrawRoundRect(bounds, 8, flags);
+  }
+
+  // Over the middle of a split view of four: it keeps its name and says it is
+  // full. A row too narrow for the name shows the picture of two panes struck
+  // through and "Full", or the picture alone.
+  void PaintFull(gfx::Canvas* canvas) {
+    const auto* colors = GetColorProvider();
+    if (!colors) return;
+    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
+    PaintRowGround(canvas, GetLocalBounds(), SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255));
     const auto glyph = [&](float x, SkColor color) {
-      // Two pages side by side; struck through where nothing more fits.
+      // Two pages side by side, struck through: nothing more fits.
       cc::PaintFlags line;
       line.setAntiAlias(true);
       line.setStyle(cc::PaintFlags::kStroke_Style);
@@ -3707,12 +3860,11 @@ class SidebarDropIndicator : public views::View {
       const float top = (height() - 10) / 2.f;
       canvas->DrawRoundRect(gfx::RectF(x + 0.75f, top, 4.5f, 10), 1.5f, line);
       canvas->DrawRoundRect(gfx::RectF(x + 6.75f, top, 4.5f, 10), 1.5f, line);
-      if (full) canvas->DrawLine(gfx::PointF(x, top + 10), gfx::PointF(x + 12, top), line);
+      canvas->DrawLine(gfx::PointF(x, top + 10), gfx::PointF(x + 12, top), line);
     };
-    const bool narrow = width() < 110;
-    if (narrow) {
-      const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
-      const std::u16string word = full ? u"Full" : u"Split";
+    const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
+    if (width() < 110) {
+      const std::u16string word = u"Full";
       const int words = gfx::GetStringWidth(word, font);
       const bool fits = 12 + 5 + words <= width() - 8;
       const int x = (width() - (fits ? 12 + 5 + words : 12)) / 2;
@@ -3720,8 +3872,7 @@ class SidebarDropIndicator : public views::View {
       if (fits)
         canvas->DrawStringRectWithFlags(word, font, ink, gfx::Rect(x + 17, 0, words + 2, height()),
                                         gfx::Canvas::TEXT_ALIGN_LEFT);
-    } else if (full) {
-      const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
+    } else {
       const std::u16string words = u"Split is full";
       const int chip_width = gfx::GetStringWidth(words, font) + 14 + 17;
       const gfx::Rect chip(width() - chip_width - 5, (height() - 20) / 2, chip_width, 20);
@@ -3736,36 +3887,100 @@ class SidebarDropIndicator : public views::View {
       canvas->DrawStringRectWithFlags(words, font, color_utils::GetColorWithMaxContrast(ink),
                                       gfx::Rect(chip.x() + 24, chip.y(), chip.width() - 31, chip.height()),
                                       gfx::Canvas::TEXT_ALIGN_LEFT);
-    } else {
-      // The dragged page's half, at the end of the row. Marked in the row's
-      // text colour: a theme's accent can be the row's own colour.
-      gfx::RectF half(bounds);
-      half.Inset(gfx::InsetsF::TLBR(3, bounds.width() / 2, 3, 3));
-      cc::PaintFlags fill;
-      fill.setAntiAlias(true);
-      fill.setColor(SkColorSetA(ink, 44));
-      canvas->DrawRoundRect(half, 6, fill);
-      fill.setStyle(cc::PaintFlags::kStroke_Style);
-      fill.setStrokeWidth(1);
-      fill.setColor(SkColorSetA(ink, 150));
-      canvas->DrawRoundRect(half, 6, fill);
-      const int mid = static_cast<int>(half.x());
-      canvas->DrawStringRectWithFlags(row_name_, gfx::FontList(), ink, gfx::Rect(12, 0, std::max(0, mid - 18), height()),
-                                      gfx::Canvas::TEXT_ALIGN_LEFT);
-      glyph(mid + 6, ink);
-      canvas->DrawStringRectWithFlags(page_name_, gfx::FontList(), ink,
-                                      gfx::Rect(mid + 23, 0, std::max(0, width() - mid - 30), height()),
-                                      gfx::Canvas::TEXT_ALIGN_LEFT);
     }
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(2);
-    flags.setColor(SkColorSetA(mark, full ? 150 : 255));
-    canvas->DrawRoundRect(bounds, 8, flags);
+    PaintRowOutline(canvas, GetLocalBounds(), SkColorSetA(ink, 150));
+  }
+
+  // Over a row's middle. The dragged row covers the one under it, so this draws what the drop would make of that row: n + 1 equal segments
+  // (n pages, and one more for the dragged page), the row's pages in order with their icons and, where the segment has room, their names, and
+  // the dragged page's segment at the place the pointer is over, on the accent that means "join". The place is the segment under the pointer
+  // (JoinSlotAt), so what is drawn is what decides. A row too narrow for that, or one stacked, shows n + 1 small boxes, one at the middle of
+  // each segment, the chosen one filled. The row is laid out from the whole row (`row_`), which a scrolled list may show only part of.
+  void PaintJoin(gfx::Canvas* canvas) {
+    const auto* colors = GetColorProvider();
+    if (!colors || !join_.preview) return;
+    const JoinPreview& preview = *join_.preview;
+    const gfx::Rect row = row_.IsEmpty() ? GetLocalBounds() : row_;
+    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
+    const int count = static_cast<int>(preview.pages.size()) + 1;
+    const int place = std::clamp(join_.place, 0, count - 1);
+    const bool rtl = base::i18n::IsRTL();
+    PaintRowGround(canvas, row, SkColorSetA(colors->GetColor(kColorTabBackgroundActiveFrameActive), 255));
+    // Segment `index` of the row, in page order; the first is at the right in a right-to-left window.
+    const auto segment = [&](int index) {
+      const int from = JoinSegmentEdge(row.width(), count, index);
+      const int to = JoinSegmentEdge(row.width(), count, index + 1);
+      return gfx::Rect(rtl ? row.right() - to : row.x() + from, row.y(), to - from, row.height());
+    };
+    const bool boxes = row.width() < 110 || row.height() >= RowHeight() * 3 / 2;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    if (boxes) {
+      for (int i = 0; i < count; ++i) {
+        const gfx::Rect cell = segment(i);
+        const int box_width = std::clamp(cell.width() - 6, 4, 14);
+        const int box_height = std::min(10, std::max(4, row.height() - 8));
+        const gfx::RectF box(cell.CenterPoint().x() - box_width / 2.f, row.CenterPoint().y() - box_height / 2.f, box_width, box_height);
+        if (i == place) {
+          flags.setStyle(cc::PaintFlags::kFill_Style);
+          flags.setColor(ink);
+        } else {
+          flags.setStyle(cc::PaintFlags::kStroke_Style);
+          flags.setStrokeWidth(1.5f);
+          flags.setColor(SkColorSetA(ink, 150));
+        }
+        canvas->DrawRoundRect(box, 1.5f, flags);
+      }
+      PaintRowOutline(canvas, row, color_);
+      return;
+    }
+    const gfx::FontList font;
+    for (int i = 0; i < count; ++i) {
+      const gfx::Rect cell = segment(i);
+      const JoinPreviewPage& page = i == place ? preview.dropped : preview.pages[static_cast<size_t>(i < place ? i : i - 1)];
+      if (i == place) {
+        // Marked in the row's text colour: a theme's accent can be the row's own colour.
+        gfx::RectF mark(cell);
+        mark.Inset(gfx::InsetsF::VH(3, 2));
+        flags.setStyle(cc::PaintFlags::kFill_Style);
+        flags.setColor(SkColorSetA(ink, 44));
+        canvas->DrawRoundRect(mark, 6, flags);
+        flags.setStyle(cc::PaintFlags::kStroke_Style);
+        flags.setStrokeWidth(1);
+        flags.setColor(SkColorSetA(ink, 150));
+        canvas->DrawRoundRect(mark, 6, flags);
+      } else if (i > 0 && i != place + 1) {
+        // A divider on the segment's start edge (the highlight has its own outline).
+        const int x = rtl ? cell.right() : cell.x();
+        flags.setStyle(cc::PaintFlags::kStroke_Style);
+        flags.setStrokeWidth(1);
+        flags.setColor(SkColorSetA(ink, 60));
+        canvas->DrawLine(gfx::PointF(x, row.y() + 8), gfx::PointF(x, row.bottom() - 8), flags);
+      }
+      // The icon, and the name where the segment has room (the icon alone, centred, under ~56 px).
+      const bool named = cell.width() >= 56;
+      const int icon_x = named ? (rtl ? cell.right() - 8 - 16 : cell.x() + 8) : cell.x() + (cell.width() - 16) / 2;
+      const int icon_y = row.y() + (row.height() - 16) / 2;
+      if (!page.icon.IsEmpty()) {
+        const gfx::ImageSkia icon = page.icon.Rasterize(colors);
+        if (!icon.isNull())
+          canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), icon_x, icon_y, 16, 16, /*filter=*/true);
+      }
+      if (named) {
+        const gfx::Rect text = rtl ? gfx::Rect(cell.x() + 6, row.y(), std::max(0, icon_x - 6 - (cell.x() + 6)), row.height())
+                                    : gfx::Rect(icon_x + 16 + 6, row.y(), std::max(0, cell.right() - 6 - (icon_x + 16 + 6)), row.height());
+        canvas->DrawStringRectWithFlags(page.name, font, ink, text,
+                                        rtl ? gfx::Canvas::TEXT_ALIGN_RIGHT : gfx::Canvas::TEXT_ALIGN_LEFT);
+      }
+    }
+    PaintRowOutline(canvas, row, color_);
   }
 
   SkColor color_ = SK_ColorWHITE;
   Style style_ = Style::kOutline;
-  std::u16string row_name_, page_name_;
+  std::u16string row_name_;
+  JoinMark join_;
+  gfx::Rect row_;  // The whole row, in this view's coordinates (kJoin).
 };
 BEGIN_METADATA(SidebarDropIndicator)
 END_METADATA
@@ -3773,6 +3988,71 @@ END_METADATA
 views::ViewTracker& ShownDropIndicator() {
   static base::NoDestructor<views::ViewTracker> tracker;
   return *tracker;
+}
+
+// The dragged row's own preview and the join preview (kJoin, kFull) are never shown together: over a row's middle the row is drawn as the drop would
+// leave it, with the dragged page in it, so a copy of the dragged row under the pointer would only show a sliver of itself round the preview. A tab
+// drag draws the strip's own views, dragged, under the pointer: while the join preview shows they are made transparent (their layer's opacity, which
+// no layout reads) and made as they were when the pointer leaves the join zone, at the drop and when the drag is cancelled (EndSidebarDrop). Which
+// views they are is read once per drag, the first time it joins. The switch follows the preview's own, so it flaps as little as the preview does.
+struct HeldDragPreview {
+  explicit HeldDragPreview(views::View* view) { tracker.SetView(view); }
+  views::ViewTracker tracker;
+  float opacity = 1.f;
+  bool hidden_by_us = false;
+};
+struct DragPreviews {
+  bool collected = false;
+  std::vector<std::unique_ptr<HeldDragPreview>> views;
+};
+DragPreviews& HeldDragPreviews() {
+  static base::NoDestructor<DragPreviews> previews;
+  return *previews;
+}
+
+// The dragged views under `view` (a row holds none: it is not searched).
+void CollectDraggedViews(views::View* view, base::FunctionRef<bool(const views::View&)> dragging, std::vector<views::View*>& out) {
+  for (views::View* child : view->children()) {
+    if (dragging(*child)) {
+      out.push_back(child);
+      continue;
+    }
+    if (views::IsViewClass<TabView>(child) || views::IsViewClass<FolderPinButton>(child) || views::IsViewClass<SidebarDropIndicator>(child)) continue;
+    CollectDraggedViews(child, dragging, out);
+  }
+}
+
+// Shows or hides the views a tab drag draws under the pointer, without any change of layout.
+void SetDraggedPreviewHidden(views::View* region, base::FunctionRef<bool(const views::View&)> dragging, bool hidden) {
+  DragPreviews& previews = HeldDragPreviews();
+  if (!hidden && previews.views.empty()) return;
+  if (hidden && !previews.collected && region) {
+    previews.collected = true;
+    std::vector<views::View*> found;
+    CollectDraggedViews(region, dragging, found);
+    for (views::View* view : found) previews.views.push_back(std::make_unique<HeldDragPreview>(view));
+  }
+  for (const auto& held : previews.views) {
+    views::View* view = held->tracker.view();
+    ui::Layer* layer = view ? view->layer() : nullptr;
+    if (!layer) continue;
+    if (hidden && layer->opacity() > 0.f) {
+      held->opacity = layer->opacity();
+      held->hidden_by_us = true;
+      layer->SetOpacity(0.f);
+    } else if (!hidden && held->hidden_by_us) {
+      held->hidden_by_us = false;
+      layer->SetOpacity(held->opacity);
+    }
+  }
+}
+
+// The drag is over (dropped or cancelled): the views are as they were, and the next drag reads them again.
+void ReleaseDraggedPreviews() {
+  SetDraggedPreviewHidden(nullptr, [](const views::View&) { return false; }, /*hidden=*/false);
+  DragPreviews& previews = HeldDragPreviews();
+  previews.views.clear();
+  previews.collected = false;
 }
 
 // A folder's group: its header row holds the folder's title.
@@ -3809,14 +4089,17 @@ void AppendFolderDropZones(views::View* root, views::View* view, std::vector<Sid
   }
 }
 
-void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, BrowserWindowInterface* browser) {
+// Shows `zone` as the drop's mark. Over a row's middle (kJoin, kFull), `join` is the row's preview and the place the dragged page would take in it:
+// the indicator keeps it for the drag, and repaints only when the row or the place changes.
+void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, BrowserWindowInterface* browser,
+                       const JoinMark* join = nullptr) {
   auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view());
   if (indicator && indicator->parent() != region) {
-    indicator->SetVisible(false);
+    indicator->Hide();
     indicator = nullptr;
   }
   if (!zone) {
-    if (indicator) indicator->SetVisible(false);
+    if (indicator) indicator->Hide();
     return;
   }
   if (!indicator) {
@@ -3836,8 +4119,17 @@ void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, Browser
   indicator->SetStyle(zone->kind == SidebarDropKind::kJoin ? Style::kJoin
                       : zone->kind == SidebarDropKind::kFull ? Style::kFull
                                                              : Style::kOutline);
-  indicator->SetNames(zone->row_name, zone->page_name);
+  indicator->SetRowName(zone->row_name);
   indicator->SetBoundsRect(bounds);
+  if (join && join->preview && (zone->kind == SidebarDropKind::kJoin || zone->kind == SidebarDropKind::kFull)) {
+    // The whole row in the indicator's coordinates: the indicator covers only what shows of it.
+    gfx::Rect row = zone->row.IsEmpty() ? zone->rect : zone->row;
+    gfx::Point row_origin = row.origin();
+    views::View::ConvertPointFromScreen(region, &row_origin);
+    indicator->SetJoin(*join, gfx::Rect(row_origin.x() - bounds.x(), row_origin.y() - bounds.y(), row.width(), row.height()));
+  } else {
+    indicator->ClearJoin();
+  }
   indicator->SetColor(SkColor(CurrentThemeTokens(browser->GetProfile()).accent));
   indicator->SetVisible(true);
 }
@@ -3868,21 +4160,85 @@ std::optional<SidebarFolderBlock> FolderBlockOf(const views::View& view) {
   return block;
 }
 
-// What a row is called in the join indicator: each page's name and emoji as its
-// row shows them, else its title, a split view's pages one after another.
-std::u16string RowName(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
-  std::vector<tabs::TabInterface*> pages = {tab};
-  if (const auto split = tab->GetSplit()) pages = browser->GetTabStripModel()->GetSplitData(*split)->ListTabs();
-  std::u16string name;
-  for (tabs::TabInterface* page : pages) {
-    content::WebContents* contents = page->GetContents();
-    std::u16string one = PinName(contents);
-    if (one.empty()) one = contents->GetTitle();
-    if (const auto emoji = PinEmoji(contents); !emoji.empty()) one = emoji + u" " + one;
-    name += (name.empty() ? u"" : u" | ") + one;
-  }
+namespace {
+// What a page is called in the join indicator: its name and emoji as its row shows them, else its title.
+std::u16string PageName(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab->GetContents();
+  std::u16string name = PinName(contents);
+  if (name.empty()) name = contents->GetTitle();
+  if (const auto emoji = PinEmoji(contents); !emoji.empty()) name = emoji + u" " + name;
   return name;
 }
+
+// The pages of the row `tab` is in, in order.
+std::vector<tabs::TabInterface*> JoinRowPages(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (const auto split = tab->GetSplit()) return browser->GetTabStripModel()->GetSplitData(*split)->ListTabs();
+  return {tab};
+}
+
+// The image a pin's row already shows for `tab`, if any (an unloaded pin's icon is loaded by its row, asynchronously).
+ui::ImageModel RowImageOf(views::View* view, const tabs::TabInterface* tab) {
+  for (views::View* child : view->children()) {
+    if (auto* pin = views::AsViewClass<FolderPinButton>(child)) {
+      if (pin->tab() == tab) {
+        const auto& image = pin->GetImageModel(views::Button::STATE_NORMAL);
+        if (image && !image->IsEmpty()) return *image;
+      }
+      continue;
+    }
+    if (ui::ImageModel found = RowImageOf(child, tab); !found.IsEmpty()) return found;
+  }
+  return ui::ImageModel();
+}
+
+// The icon a page shows now: its own once it has loaded, else what its pin row shows, else a globe. Never a lookup of its own.
+ui::ImageModel IconOfPage(views::View* region, tabs::TabInterface* tab) {
+  auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents());
+  if (driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty()) return ui::ImageModel::FromImage(driver->GetFavicon());
+  if (region) {
+    if (ui::ImageModel found = RowImageOf(region, tab); !found.IsEmpty()) return found;
+  }
+  return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 16);
+}
+
+// The preview of the row `row` is in with `dragged` dropped on it, and the place shown for it on the last move: the indicator's, while the pointer
+// stays in that row (it is read once per row entered, not on every move: the names and icons are cached on the indicator). `region`: where the
+// views that show the icons are.
+struct JoinContext {
+  std::shared_ptr<const JoinPreview> preview;
+  std::optional<int> previous;
+};
+JoinContext JoinContextFor(BrowserWindowInterface* browser, views::View* region, tabs::TabInterface* row, tabs::TabInterface* dragged) {
+  const std::vector<tabs::TabInterface*> pages = JoinRowPages(browser, row);
+  if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) {
+    const JoinMark& shown = indicator->join();
+    if (shown.preview && shown.preview->row == pages.front()->GetHandle().raw_value() &&
+        shown.preview->dragged == dragged->GetHandle().raw_value())
+      return {shown.preview, shown.place};
+  }
+  auto preview = std::make_shared<JoinPreview>();
+  preview->row = pages.front()->GetHandle().raw_value();
+  preview->dragged = dragged->GetHandle().raw_value();
+  for (tabs::TabInterface* page : pages) {
+    preview->pages.push_back({page->GetHandle().raw_value(), PageName(page), IconOfPage(region, page)});
+    preview->row_name += (preview->row_name.empty() ? u"" : u" | ") + preview->pages.back().name;
+  }
+  preview->dropped = {dragged->GetHandle().raw_value(), PageName(dragged), IconOfPage(region, dragged)};
+  return {std::move(preview), std::nullopt};
+}
+
+// The place a dragged page would take in the row `preview` is of, with the pointer at `x` over the whole row `row` (screen coordinates).
+int JoinPlaceAt(const JoinContext& context, const gfx::Rect& row, int x) {
+  TRACE_EVENT0("views", "Crescent.JoinSlot");
+  return JoinSlotAt(row, static_cast<int>(context.preview->pages.size()), x, base::i18n::IsRTL(), context.previous);
+}
+
+// The page of the row the dragged page goes before at `place`; none at the end.
+tabs::TabInterface* JoinAnchorAt(const JoinPreview& preview, int place) {
+  if (place < 0 || static_cast<size_t>(place) >= preview.pages.size()) return nullptr;
+  return tabs::TabHandle(preview.pages[static_cast<size_t>(place)].handle).Get();
+}
+}  // namespace
 
 // The rows a dragged page can join by a drop onto their middle: loose rows,
 // rows in folders and Today's, single pages and split views, as far as they
@@ -3918,7 +4274,8 @@ void AppendRowDropZones(views::View* root, views::View* view, const std::vector<
     if (!tab || !row->IsDrawn()) continue;
     const RowJoin answer = RowJoinFor(dragged, tab);
     if (answer == RowJoin::kNo) continue;
-    gfx::Rect rect = row->GetBoundsInScreen();
+    const gfx::Rect whole = row->GetBoundsInScreen();
+    gfx::Rect rect = whole;
     int depth = 0;
     for (views::View* up = row->parent(); up && up != root; up = up->parent()) {
       if (IsFolderGroup(up)) ++depth;
@@ -3929,21 +4286,12 @@ void AppendRowDropZones(views::View* root, views::View* view, const std::vector<
       }
     }
     if (rect.IsEmpty()) continue;
-    zones.push_back({answer == RowJoin::kFull ? SidebarDropKind::kFull : SidebarDropKind::kJoin, rect, depth,
-                     SidebarDropEdge(rect.height()), base::NumberToString(tab->GetHandle().raw_value())});
-  }
-}
-
-// The names the indicator shows for a row's zone (AppendRowDropZones): read for
-// the zone under the pointer alone, not for every row on every drag move.
-void NameRowDropZone(BrowserWindowInterface* browser, tabs::TabInterface* dragged, SidebarDropZone& zone) {
-  int handle = 0;
-  if ((zone.kind != SidebarDropKind::kJoin && zone.kind != SidebarDropKind::kFull) ||
-      !base::StringToInt(zone.id, &handle))
-    return;
-  if (tabs::TabInterface* row = tabs::TabHandle(handle).Get()) {
-    zone.row_name = RowName(browser, row);
-    zone.page_name = RowName(browser, dragged);
+    zones.push_back({.kind = answer == RowJoin::kFull ? SidebarDropKind::kFull : SidebarDropKind::kJoin,
+                     .rect = rect,
+                     .depth = depth,
+                     .edge = SidebarDropEdge(rect.height()),
+                     .id = base::NumberToString(tab->GetHandle().raw_value()),
+                     .row = whole});
   }
 }
 
@@ -4003,8 +4351,24 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
   // pointer, so that what it can drop onto stays under it.
   target.by_pointer = target.joins || split_row;
   const auto chosen = ResolveSidebarDrop(zones, point_in_screen);
-  if (chosen && target.joins) NameRowDropZone(browser, dragged.front(), zones[*chosen]);
-  ShowDropIndicator(region, chosen ? &zones[*chosen] : nullptr, browser);
+  // Over a row: its preview (names and icons cached on the indicator while the pointer stays in it) and the place the dragged page would take.
+  JoinMark mark;
+  if (chosen && target.joins && (zones[*chosen].kind == SidebarDropKind::kJoin || zones[*chosen].kind == SidebarDropKind::kFull)) {
+    int handle = 0;
+    tabs::TabInterface* row = base::StringToInt(zones[*chosen].id, &handle) ? tabs::TabHandle(handle).Get() : nullptr;
+    if (row) {
+      const JoinContext context = JoinContextFor(browser, region, row, dragged.front());
+      mark.preview = context.preview;
+      zones[*chosen].row_name = context.preview->row_name;
+      if (zones[*chosen].kind == SidebarDropKind::kJoin) {
+        mark.place = JoinPlaceAt(context, zones[*chosen].row, point_in_screen.x());
+        if (tabs::TabInterface* before = JoinAnchorAt(*context.preview, mark.place))
+          target.join_before = base::NumberToString(before->GetHandle().raw_value());
+      }
+    }
+  }
+  ShowDropIndicator(region, chosen ? &zones[*chosen] : nullptr, browser, &mark);
+  SetDraggedPreviewHidden(region, dragging, chosen.has_value() && (zones[*chosen].kind == SidebarDropKind::kJoin || zones[*chosen].kind == SidebarDropKind::kFull));
   if (!chosen) return target;
   const SidebarDropZone& zone = zones[*chosen];
   switch (zone.kind) {
@@ -4018,8 +4382,9 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 }
 
 void EndSidebarDrop() {
-  if (views::View* indicator = ShownDropIndicator().view()) indicator->SetVisible(false);
+  if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
   ShownDropIndicator().SetView(nullptr);
+  ReleaseDraggedPreviews();
 }
 
 // Row drags (study D1, part 2): a folder's pin or a folder itself, lifted
@@ -4039,7 +4404,7 @@ class SidebarRowGhost : public views::View {
   SidebarRowGhost(const ui::ImageModel& icon, const std::u16string& text) {
     SetPaintToLayer();
     layer()->SetFillsBoundsOpaquely(false);
-    layer()->SetOpacity(0.94f);
+    layer()->SetOpacity(kShownOpacity);
     SetCanProcessEventsWithinSubtree(false);
     SetProperty(views::kViewIgnoredByLayoutKey, true);
     GetViewAccessibility().SetIsIgnored(true);
@@ -4065,6 +4430,8 @@ class SidebarRowGhost : public views::View {
     SchedulePaint();
     return resized;
   }
+  // The copy is not shown while the join preview shows the row with the dragged page in it (over the row's middle); it is as it was after.
+  void SetPreviewHidden(bool hidden) { layer()->SetOpacity(hidden ? 0.f : kShownOpacity); }
   int GetCardHeight() const {
     return RowHeight() + (reason_->GetVisible() ? kRowDragReasonHeight - 2 : 0);
   }
@@ -4093,6 +4460,7 @@ class SidebarRowGhost : public views::View {
   }
 
  private:
+  static constexpr float kShownOpacity = 0.94f;
   raw_ptr<views::ImageView> icon_;
   raw_ptr<views::Label> label_;
   raw_ptr<views::Label> reason_;
@@ -4106,6 +4474,8 @@ struct RowDragTarget {
   Kind kind = Kind::kNone;
   RowPlace place;                                    // kPlace.
   base::WeakPtr<tabs::TabInterface> join;            // kJoin: a page of the row to join.
+  base::WeakPtr<tabs::TabInterface> join_before;     // kJoin: the row's page the dragged page goes before; none: after the last.
+  JoinMark join_mark;                                // kJoin: the row's preview and the place shown.
   base::WeakPtr<tabs::TabInterface> before, after;   // kToday: the neighbours, if any.
   std::string space;                                 // kSpace.
   std::u16string refusal;                            // Why it can't drop here.
@@ -4189,11 +4559,12 @@ void AppendFolderRows(views::View* group, const std::string& list, int depth, Ou
   out.rows[at].expanded = !title->collapsed();
 }
 
-OutlineRows CollectOutlineRows(views::View* container) {
+// `dragging`: whether a view is a dragged one (a tab drag's): it is no row to drop on or beside.
+OutlineRows CollectOutlineRows(views::View* container, base::FunctionRef<bool(const views::View&)> dragging) {
   OutlineRows out;
   std::vector<views::View*> children;
   for (views::View* child : container->children())
-    if (child->GetVisible() && !child->bounds().IsEmpty()) children.push_back(child);
+    if (child->GetVisible() && !child->bounds().IsEmpty() && !dragging(*child)) children.push_back(child);
   std::ranges::stable_sort(children, {}, [](views::View* view) { return view->y(); });
   for (views::View* child : children) {
     if (!child->children().empty() && IsFolderGroup(child->children().front())) {
@@ -4216,23 +4587,35 @@ struct TodayRow {
   gfx::Rect rect;
   raw_ptr<tabs::TabInterface> first = nullptr;
   raw_ptr<tabs::TabInterface> last = nullptr;
+  gfx::Rect whole;  // `rect` before it is clipped to what shows of the list.
 };
-void AppendTodayRows(views::View* view, std::vector<TodayRow>& out) {
+void AppendTodayRows(views::View* view, std::vector<TodayRow>& out, base::FunctionRef<bool(const views::View&)> dragging) {
   for (views::View* child : view->children()) {
-    if (!child->GetVisible() || IsSpaceViewHidden(child)) continue;
+    if (!child->GetVisible() || IsSpaceViewHidden(child) || dragging(*child)) continue;
     if (auto* tab_view = views::AsViewClass<TabView>(child)) {
       auto* tab = const_cast<tabs::TabInterface*>(tab_view->GetTabInterface());
       if (!tab || tab->IsPinned()) continue;
       if (!out.empty() && tab->GetSplit() && out.back().last->GetSplit() == tab->GetSplit()) {
         out.back().rect.Union(child->GetBoundsInScreen());
+        out.back().whole = out.back().rect;
         out.back().last = tab;
         continue;
       }
-      out.push_back({child->GetBoundsInScreen(), tab, tab});
+      out.push_back({child->GetBoundsInScreen(), tab, tab, child->GetBoundsInScreen()});
       continue;
     }
-    AppendTodayRows(child, out);
+    AppendTodayRows(child, out, dragging);
   }
+}
+
+// The rows as they show, top to bottom: a walk of the views finds the rows in the order of their views, which is not the order they show in once a
+// tab has been moved (RowOrderByTop).
+void SortTodayRows(std::vector<TodayRow>& rows) {
+  std::vector<gfx::Rect> rects;
+  for (const TodayRow& row : rows) rects.push_back(row.rect);
+  std::vector<TodayRow> sorted;
+  for (const size_t i : RowOrderByTop(rects)) sorted.push_back(rows[i]);
+  rows = std::move(sorted);
 }
 
 views::View* FindToday(views::View* view) {
@@ -4342,7 +4725,7 @@ void MoveTabBeside(TabStripModel* model, tabs::TabInterface* tab, tabs::TabInter
 
 // The same for a pinned row: a split view moves whole.
 void MoveRowBeside(TabStripModel* model, tabs::TabInterface* tab, tabs::TabInterface* before,
-                   tabs::TabInterface* after) {
+                   tabs::TabInterface* after, bool pinned = true) {
   const auto split = tab->GetSplit();
   if (!split) {
     MoveTabBeside(model, tab, before, after);
@@ -4358,7 +4741,7 @@ void MoveRowBeside(TabStripModel* model, tabs::TabInterface* tab, tabs::TabInter
   const int last = model->GetIndexOfTab(neighbours.back());
   if (first == TabStripModel::kNoTab || last == TabStripModel::kNoTab) return;
   const int to = SplitRowTargetIndex(from, size, first, last, /*before=*/before != nullptr);
-  if (to != from) model->MoveSplitTo(*split, to, /*pinned=*/true, std::nullopt);
+  if (to != from) model->MoveSplitTo(*split, to, pinned, std::nullopt);
 }
 
 // "Keep This Order": the order the rule shows becomes the folder's own (Manual): the pins move in the tab strip
@@ -4500,6 +4883,8 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
   // A split view moves as one row among the pinned rows, and nowhere else.
   if (tab && tab->IsSplit() && target.kind != RowDragTarget::Kind::kPlace) return;
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  // A snoozed row dragged out wakes where it is dropped: the same change as its own wake (a due pin loses its label too, as opening it does).
+  if (contents && SnoozeUntil(contents) != 0) WakeTab(tab);
   switch (target.kind) {
     case RowDragTarget::Kind::kNone:
       return;
@@ -4515,7 +4900,7 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
       if (tab) ToggleFavorite(browser, tab);
       return;
     case RowDragTarget::Kind::kJoin:
-      if (tab && target.join) JoinRow(tab, target.join.get());
+      if (tab && target.join) JoinRow(tab, target.join.get(), target.join_before.get());
       return;
     case RowDragTarget::Kind::kToday: {
       if (!tab) return;
@@ -4550,6 +4935,250 @@ void ShowDropLine(views::View* region, const gfx::Rect& line, BrowserWindowInter
     indicator->SetStyle(SidebarDropIndicator::Style::kLine);
     indicator->SetBoundsRect(bounds);
   }
+}
+
+// A drop onto the middle of `page`'s row: the dragged page joins it, at the place of the row's n + 1 equal segments the pointer (`point`, over the
+// whole `row`) is in, or the split view of four there says it is full. `area`: what shows of the list; `region`: the sidebar.
+RowDragTarget JoinDragTarget(BrowserWindowInterface* browser, views::View* region, tabs::TabInterface* dragged,
+                             tabs::TabInterface* page, const gfx::Rect& row, const gfx::Rect& area, RowJoin answer,
+                             const gfx::Point& point) {
+  RowDragTarget target;
+  target.kind = RowDragTarget::Kind::kJoin;
+  target.join = page->GetWeakPtr();
+  gfx::Rect shown = row;
+  shown.Intersect(area);
+  const bool full = answer == RowJoin::kFull;
+  const JoinContext context = JoinContextFor(browser, region, page, dragged);
+  target.outline = SidebarDropZone{.kind = full ? SidebarDropKind::kFull : SidebarDropKind::kJoin,
+                                   .rect = shown,
+                                   .id = "row",
+                                   .row_name = context.preview->row_name,
+                                   .row = row};
+  target.join_mark.preview = context.preview;
+  if (full) {
+    target.refusal = u"Split is full";
+    return target;
+  }
+  target.join_mark.place = JoinPlaceAt(context, row, point.x());
+  if (tabs::TabInterface* before = JoinAnchorAt(*context.preview, target.join_mark.place))
+    target.join_before = before->GetWeakPtr();
+  return target;
+}
+
+// What a drag of sidebar rows is, for the places it can go (ResolveRowDragTarget).
+struct RowDragSubject {
+  std::vector<tabs::TabInterface*> pages;  // The pages of the dragged row (a split view's), or the tabs of a tab drag; none for a folder.
+  std::string folder;                     // The dragged folder; else empty.
+  std::string from_list;                  // The list a dragged row of the pinned section came from ("" the top level).
+  std::set<std::string> ids;              // The dragged rows' ids in their lists (a pin's identity, or a folder's id): a drop on one stays still.
+  bool follows_favorites = false;         // A row drag settles the Favorites area by the pointer; a tab drag has done so already.
+};
+
+// Where the rows `subject` drags would land with the pointer at `point` (screen): the Space icon, the Favorites, a row of Today, or a place among
+// the pinned rows or a folder, with the line or outline that shows it. `dragging`: whether a view is a dragged one, which is no place at all
+// (a tab drag lifts its own views, which keep their slots in the list but are drawn under the pointer). `region`: the sidebar, which holds the
+// footer's Space icons and `panel`, the folders' panel. The rows stay where they are for any of it.
+RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View* region, views::View* panel,
+                                   const RowDragSubject& subject,
+                                   base::FunctionRef<bool(const views::View&)> dragging, const gfx::Point& point) {
+  RowDragTarget target;
+  if (!browser || !region || !panel || !region->GetWidget()) return target;
+  const bool folder = !subject.folder.empty();
+  tabs::TabInterface* dragged = subject.pages.empty() ? nullptr : subject.pages.front();
+  const bool split = std::ranges::any_of(subject.pages, [](tabs::TabInterface* tab) { return tab && tab->IsSplit(); });
+  // Rows of Today stay in Today: a split view moves among its own section's rows only.
+  const bool from_today = dragged && !dragged->IsPinned();
+  // A single page's row can join the row under the pointer (a split view, a folder, or several rows, can't).
+  const bool joins = dragged && CanDragJoin(browser, subject.pages);
+  views::View* container = panel->parent();
+  auto* pinned = views::AsViewClass<PinnedTabContainerView>(container);
+  // The Favorites area follows a page's row: it settles its size once and
+  // keeps it while the pointer is in it.
+  if (pinned && subject.follows_favorites && dragged && !split) pinned->CrescentFollowFavoritesDrag(point, {dragged});
+  // A Space icon in the footer.
+  auto spaces = SpaceDropZones(region->GetWidget()->GetRootView(), browser);
+  if (const auto hit = ResolveSidebarDrop(spaces, point)) {
+    target.kind = RowDragTarget::Kind::kSpace;
+    target.space = spaces[*hit].id;
+    target.outline = spaces[*hit];
+    if (folder) target.refusal = u"Folders can't move to another Space yet";
+    if (split) target.refusal = u"Split views can't move to another Space yet";
+    return target;
+  }
+  // The Favorites grid (or its empty card).
+  if (pinned && pinned->CrescentIsOverFavorites(point)) {
+    target.kind = RowDragTarget::Kind::kFavorites;
+    const gfx::Rect grid = FavoritesOutline(container);
+    if (!grid.IsEmpty()) target.outline = SidebarDropZone{SidebarDropKind::kFolder, grid, 0, 0, "favorites"};
+    if (folder) target.refusal = u"Folders can't be Favorites";
+    if (split) target.refusal = u"Split views can't be Favorites";
+    return target;
+  }
+  // Today: its rows, and the empty space below them down to the footer.
+  views::View* today = FindToday(region);
+  const auto today_target = [&](bool rows_only) -> std::optional<RowDragTarget> {
+    if (!today) return std::nullopt;
+    gfx::Rect area = today->GetBoundsInScreen();
+    // Only what shows of Today: its rows run on below the footer when the list is scrolled, and a row hidden there takes no drop.
+    views::ScrollView* const list = ScrollAncestor(today);
+    std::vector<TodayRow> rows;
+    AppendTodayRows(today, rows, dragging);
+    SortTodayRows(rows);
+    bool hidden_below = false;
+    if (list) {
+      const gfx::Rect shown = list->GetBoundsInScreen();
+      area.Intersect(shown);
+      std::vector<TodayRow> visible;
+      for (TodayRow& row : rows) {
+        hidden_below = hidden_below || row.rect.bottom() > shown.bottom();
+        row.rect.Intersect(shown);
+        if (!row.rect.IsEmpty()) visible.push_back(std::move(row));
+      }
+      rows = std::move(visible);
+    }
+    if (!rows_only) {
+      if (list) area = list->GetBoundsInScreen();
+      int footer_top = region->GetBoundsInScreen().bottom();
+      for (const auto& zone : spaces) footer_top = std::min(footer_top, zone.rect.y() - 8);
+      // The empty space under the rows only when the rows end there: with some hidden below, the footer's background is not "after the last row".
+      const int bottom = TodayDropBottom(area.bottom(), footer_top, hidden_below);
+      if (bottom > area.bottom()) area.set_height(bottom - area.y());
+    }
+    area.Intersect(region->GetBoundsInScreen());
+    if (!area.Contains(point)) return std::nullopt;
+    RowDragTarget found;
+    found.kind = RowDragTarget::Kind::kToday;
+    if (folder) found.refusal = u"Folders stay with the pinned tabs";
+    if (split && !from_today) found.refusal = u"Split views stay with the pinned tabs";
+    // Where it would go: before the first row whose middle is below the pointer. On a row a page can join, its middle half joins it and its
+    // quarters place.
+    std::vector<gfx::Rect> rects;
+    for (const TodayRow& row : rows) rects.push_back(row.rect);
+    size_t slot = InsertionSlotAt(rects, point.y());
+    for (size_t i = 0; joins && i < rows.size(); ++i) {
+      const gfx::Rect& row = rows[i].rect;
+      if (point.y() < row.y() || point.y() >= row.bottom()) continue;
+      if (const RowJoin answer = RowJoinFor({dragged}, rows[i].first); answer != RowJoin::kNo) {
+        const RowBand band = RowBandAt(row, point.y());
+        if (band == RowBand::kMiddle) return JoinDragTarget(browser, region, dragged, rows[i].first, rows[i].whole, area, answer, point);
+        slot = band == RowBand::kTop ? i : i + 1;
+      }
+      break;
+    }
+    if (slot < rows.size()) found.before = rows[slot].first->GetWeakPtr();
+    else if (!rows.empty()) found.after = rows.back().last->GetWeakPtr();
+    if (!rows.empty()) found.line = InsertionLineFor(rects, slot);
+    return found;
+  };
+  // Today's rows win where the pinned list's bounds reach over them.
+  if (auto found = today_target(/*rows_only=*/true)) return *found;
+  // The Snoozed section takes no drop: a tab sleeps by its menu and a time, never by where it was put. No line shows over it and a release there
+  // does nothing (the ghost says why).
+  if (views::View* snoozed = SnoozedPinsBlock(panel); snoozed && snoozed->IsDrawn() && ShownInScreen(snoozed).Contains(point)) {
+    target.refusal = std::u16string(kSnoozedDropRefusal);
+    return target;
+  }
+  // The pinned outline.
+  if (container) {
+    const gfx::Rect area = ShownInScreen(container);
+    if (area.Contains(point)) {
+      OutlineRows rows = CollectOutlineRows(container, dragging);
+      // What the row under the pointer says to a join.
+      for (size_t i = 0; joins && i < rows.rows.size(); ++i)
+        if (rows.pages[i] && point.y() >= rows.rows[i].rect.y() && point.y() < rows.rows[i].rect.bottom())
+          rows.rows[i].join = RowJoinFor({dragged}, rows.pages[i]);
+      const RowDrop drop = ResolveRowDrop(rows.rows, point, area);
+      // Over its own row: it stays where it is.
+      if (drop.kind == RowDropKind::kNone ||
+          (drop.kind != RowDropKind::kEnd && subject.ids.contains(rows.rows[drop.row].id))) return target;
+      if (drop.kind == RowDropKind::kJoin || drop.kind == RowDropKind::kFull)
+        return JoinDragTarget(browser, region, dragged, rows.pages[drop.row], rows.rows[drop.row].rect, area, rows.rows[drop.row].join, point);
+      target.kind = RowDragTarget::Kind::kPlace;
+      target.place = *RowDropPlace(rows.rows, drop);
+      // Just after the row before it: the slot it already holds.
+      if (target.place.list == subject.from_list && subject.ids.contains(target.place.before)) return RowDragTarget();
+      // A split view of Today stays among Today's rows.
+      if (split && from_today) target.refusal = u"Split views stay in Today";
+      // A folder in a rule's order can't be rearranged by hand; the tab can still be dropped in from elsewhere.
+      if (const FolderSort rule = target.place.list.empty() ? FolderSort::kManual : FolderSortOf(browser, target.place.list);
+          rule != FolderSort::kManual && target.place.list == subject.from_list)
+        // One short line: the ghost shows it beside the dragged row. The rule is in the folder's Sort menu.
+        target.refusal = u"Choose Manual to reorder";
+      if (folder) {
+        auto* prefs = browser->GetProfile()->GetPrefs();
+        const auto& data = prefs->GetDict(kSidebarFoldersPref);
+        if (IsWithinFolder(FolderParents(data), target.place.list, subject.folder)) {
+          target.refusal = u"A folder can't go inside itself";
+        } else if (target.place.list != subject.from_list &&
+                   std::ranges::none_of(SidebarFolderParentChoices(data, prefs->GetDict(kWorkspaceRegistryPref), subject.folder),
+                                        [&](const auto& choice) { return choice.first == target.place.list; })) {
+          target.refusal = u"Folders can't nest that deep";
+        }
+      }
+      const auto line = [](const gfx::Rect& row, int y) {
+        return gfx::Rect(row.x(), y - 4, row.width(), 8);
+      };
+      switch (drop.kind) {
+        case RowDropKind::kInto: {
+          gfx::Rect block = rows.blocks[drop.row];
+          block.Intersect(area);
+          target.outline = SidebarDropZone{SidebarDropKind::kFolder, block, 0, 0, rows.rows[drop.row].id};
+          break;
+        }
+        case RowDropKind::kBefore:
+          target.line = line(rows.rows[drop.row].rect, rows.rows[drop.row].rect.y() - 1);
+          break;
+        case RowDropKind::kAfter:
+          target.line = line(rows.rows[drop.row].rect, rows.blocks[drop.row].bottom() + 1);
+          break;
+        case RowDropKind::kFirstIn: {
+          gfx::Rect child_row = rows.rows[drop.row].rect;
+          const gfx::Insets insets = FolderChildRowInsets(rows.rows[drop.row].depth + 1);
+          child_row.Inset(base::i18n::IsRTL()
+                              ? gfx::Insets::TLBR(0, insets.right(), 0, insets.left())
+                              : insets);
+          target.line = line(child_row, child_row.bottom() + 1);
+          break;
+        }
+        case RowDropKind::kEnd: {
+          int bottom = area.y();
+          for (const auto& block : rows.blocks) bottom = std::max(bottom, block.bottom());
+          if (rows.blocks.empty()) bottom = panel->GetBoundsInScreen().bottom();
+          target.line = gfx::Rect(area.x() + 8, bottom + 1 - 4, std::max(0, area.width() - 16), 8);
+          break;
+        }
+        case RowDropKind::kNone:
+        case RowDropKind::kJoin:  // Handled above.
+        case RowDropKind::kFull:
+          break;
+      }
+      // Into a folder that a rule orders, from another list: it lands where the rule puts it (a folder joins
+      // the end of the subfolders), so the whole folder is outlined instead of a gap.
+      if (target.refusal.empty() && !target.place.list.empty() && target.place.list != subject.from_list &&
+          FolderSortOf(browser, target.place.list) != FolderSort::kManual) {
+        for (size_t i = 0; i < rows.rows.size(); ++i) {
+          if (!rows.rows[i].folder || rows.rows[i].id != target.place.list) continue;
+          gfx::Rect block = rows.blocks[i];
+          block.Intersect(area);
+          target.line.reset();
+          target.outline = SidebarDropZone{SidebarDropKind::kFolder, block, 0, 0, rows.rows[i].id};
+          break;
+        }
+      }
+      return target;
+    }
+  }
+  if (auto found = today_target(/*rows_only=*/false)) return *found;
+  return target;
+}
+
+// The mark a drop target gets: the outline of what it goes into (a full split view says so too, in its own outline), else the line where it goes;
+// nothing for a drop that can't happen.
+void ShowRowDragTarget(views::View* region, const RowDragTarget& target, BrowserWindowInterface* browser) {
+  const bool full = target.outline && target.outline->kind == SidebarDropKind::kFull;
+  if ((target.refusal.empty() || full) && target.outline) ShowDropIndicator(region, &*target.outline, browser, &target.join_mark);
+  else if (target.refusal.empty() && target.line) ShowDropLine(region, *target.line, browser);
+  else ShowDropIndicator(region, nullptr, browser);
 }
 
 class SidebarRowDrag : public ui::EventObserver {
@@ -4679,209 +5308,15 @@ class SidebarRowDrag : public ui::EventObserver {
   }
 
   RowDragTarget Resolve(const gfx::Point& point) {
-    RowDragTarget target;
-    auto* browser = window_.get();
-    views::View* region = region_.view();
-    views::View* panel = panel_.view();
-    if (!browser || !region || !panel || !region->GetWidget()) return target;
-    const bool folder = !folder_.empty();
-    tabs::TabInterface* dragged = tab_.get();
-    const bool split = dragged && dragged->IsSplit();
-    // A single page's row can join the row under the pointer (a split view, or a folder, can't).
-    const bool joins = dragged && CanDragJoin(browser, {dragged});
-    views::View* container = panel->parent();
-    auto* pinned = views::AsViewClass<PinnedTabContainerView>(container);
-    // The Favorites area follows a page's row: it settles its size once and
-    // keeps it while the pointer is in it.
-    if (pinned && dragged && !split) pinned->CrescentFollowFavoritesDrag(point, {dragged});
-    // A Space icon in the footer.
-    auto spaces = SpaceDropZones(region->GetWidget()->GetRootView(), browser);
-    if (const auto hit = ResolveSidebarDrop(spaces, point)) {
-      target.kind = RowDragTarget::Kind::kSpace;
-      target.space = spaces[*hit].id;
-      target.outline = spaces[*hit];
-      if (folder) target.refusal = u"Folders can't move to another Space yet";
-      if (split) target.refusal = u"Split views can't move to another Space yet";
-      return target;
-    }
-    // The Favorites grid (or its empty card).
-    if (pinned && pinned->CrescentIsOverFavorites(point)) {
-      target.kind = RowDragTarget::Kind::kFavorites;
-      const gfx::Rect grid = FavoritesOutline(container);
-      if (!grid.IsEmpty()) target.outline = SidebarDropZone{SidebarDropKind::kFolder, grid, 0, 0, "favorites"};
-      if (folder) target.refusal = u"Folders can't be Favorites";
-      if (split) target.refusal = u"Split views can't be Favorites";
-      return target;
-    }
-    // Today: its rows, and the empty space below them down to the footer.
-    views::View* today = FindToday(region);
-    const auto today_target = [&](bool rows_only) -> std::optional<RowDragTarget> {
-      if (!today) return std::nullopt;
-      gfx::Rect area = today->GetBoundsInScreen();
-      // Only what shows of Today: its rows run on below the footer when the list is scrolled, and a row hidden there takes no drop.
-      views::ScrollView* const list = ScrollAncestor(today);
-      std::vector<TodayRow> rows;
-      AppendTodayRows(today, rows);
-      bool hidden_below = false;
-      if (list) {
-        const gfx::Rect shown = list->GetBoundsInScreen();
-        area.Intersect(shown);
-        std::vector<TodayRow> visible;
-        for (TodayRow& row : rows) {
-          hidden_below = hidden_below || row.rect.bottom() > shown.bottom();
-          row.rect.Intersect(shown);
-          if (!row.rect.IsEmpty()) visible.push_back(std::move(row));
-        }
-        rows = std::move(visible);
-      }
-      if (!rows_only) {
-        if (list) area = list->GetBoundsInScreen();
-        int footer_top = region->GetBoundsInScreen().bottom();
-        for (const auto& zone : spaces) footer_top = std::min(footer_top, zone.rect.y() - 8);
-        // The empty space under the rows only when the rows end there: with some hidden below, the footer's background is not "after the last row".
-        const int bottom = TodayDropBottom(area.bottom(), footer_top, hidden_below);
-        if (bottom > area.bottom()) area.set_height(bottom - area.y());
-      }
-      area.Intersect(region->GetBoundsInScreen());
-      if (!area.Contains(point)) return std::nullopt;
-      RowDragTarget found;
-      found.kind = RowDragTarget::Kind::kToday;
-      if (folder) found.refusal = u"Folders stay with the pinned tabs";
-      if (split) found.refusal = u"Split views stay with the pinned tabs";
-      // Where it would go: before the first row below the pointer. On a row a
-      // page can join, its middle half joins it and its quarters place.
-      size_t slot = rows.size();
-      for (size_t i = 0; i < rows.size(); ++i) {
-        const gfx::Rect& row = rows[i].rect;
-        if (joins && point.y() >= row.y() && point.y() < row.bottom()) {
-          if (const RowJoin answer = RowJoinFor({dragged}, rows[i].first); answer != RowJoin::kNo) {
-            const RowBand band = RowBandAt(row, point.y());
-            if (band == RowBand::kMiddle) return JoinTarget(dragged, rows[i].first, row, area, answer);
-            slot = band == RowBand::kTop ? i : i + 1;
-            break;
-          }
-        }
-        if (point.y() >= row.CenterPoint().y()) continue;
-        slot = i;
-        break;
-      }
-      if (slot < rows.size()) {
-        found.before = rows[slot].first->GetWeakPtr();
-        found.line = gfx::Rect(rows[slot].rect.x(), rows[slot].rect.y() - 5, rows[slot].rect.width(), 8);
-      } else if (!rows.empty()) {
-        found.after = rows.back().last->GetWeakPtr();
-        found.line = gfx::Rect(rows.back().rect.x(), rows.back().rect.bottom() - 3, rows.back().rect.width(), 8);
-      }
-      return found;
-    };
-    // Today's rows win where the pinned list's bounds reach over them.
-    if (auto found = today_target(/*rows_only=*/true)) return *found;
-    // The pinned outline.
-    if (container) {
-      const gfx::Rect area = ShownInScreen(container);
-      if (area.Contains(point)) {
-        OutlineRows rows = CollectOutlineRows(container);
-        // What the row under the pointer says to a join.
-        for (size_t i = 0; joins && i < rows.rows.size(); ++i)
-          if (rows.pages[i] && point.y() >= rows.rows[i].rect.y() && point.y() < rows.rows[i].rect.bottom())
-            rows.rows[i].join = RowJoinFor({dragged}, rows.pages[i]);
-        const RowDrop drop = ResolveRowDrop(rows.rows, point, area);
-        // Over its own row: it stays where it is.
-        if (drop.kind == RowDropKind::kNone ||
-            (drop.kind != RowDropKind::kEnd && rows.rows[drop.row].id == id_)) return target;
-        if (drop.kind == RowDropKind::kJoin || drop.kind == RowDropKind::kFull)
-          return JoinTarget(dragged, rows.pages[drop.row], rows.rows[drop.row].rect, area, rows.rows[drop.row].join);
-        target.kind = RowDragTarget::Kind::kPlace;
-        target.place = *RowDropPlace(rows.rows, drop);
-        // Just after the row before it: the slot it already holds.
-        if (target.place.list == from_list_ && target.place.before == id_) return RowDragTarget();
-        // A folder in a rule's order can't be rearranged by hand; the tab can still be dropped in from elsewhere.
-        if (const FolderSort rule = target.place.list.empty() ? FolderSort::kManual : FolderSortOf(browser, target.place.list);
-            rule != FolderSort::kManual && target.place.list == from_list_)
-          // One short line: the ghost shows it beside the dragged row. The rule is in the folder's Sort menu.
-          target.refusal = u"Choose Manual to reorder";
-        if (folder) {
-          auto* prefs = browser->GetProfile()->GetPrefs();
-          const auto& data = prefs->GetDict(kSidebarFoldersPref);
-          if (IsWithinFolder(FolderParents(data), target.place.list, folder_)) {
-            target.refusal = u"A folder can't go inside itself";
-          } else if (target.place.list != from_list_ &&
-                     std::ranges::none_of(SidebarFolderParentChoices(data, prefs->GetDict(kWorkspaceRegistryPref), folder_),
-                                          [&](const auto& choice) { return choice.first == target.place.list; })) {
-            target.refusal = u"Folders can't nest that deep";
-          }
-        }
-        const auto line = [](const gfx::Rect& row, int y) {
-          return gfx::Rect(row.x(), y - 4, row.width(), 8);
-        };
-        switch (drop.kind) {
-          case RowDropKind::kInto: {
-            gfx::Rect block = rows.blocks[drop.row];
-            block.Intersect(area);
-            target.outline = SidebarDropZone{SidebarDropKind::kFolder, block, 0, 0, rows.rows[drop.row].id};
-            break;
-          }
-          case RowDropKind::kBefore:
-            target.line = line(rows.rows[drop.row].rect, rows.rows[drop.row].rect.y() - 1);
-            break;
-          case RowDropKind::kAfter:
-            target.line = line(rows.rows[drop.row].rect, rows.blocks[drop.row].bottom() + 1);
-            break;
-          case RowDropKind::kFirstIn: {
-            gfx::Rect child_row = rows.rows[drop.row].rect;
-            const gfx::Insets insets = FolderChildRowInsets(rows.rows[drop.row].depth + 1);
-            child_row.Inset(base::i18n::IsRTL()
-                                ? gfx::Insets::TLBR(0, insets.right(), 0, insets.left())
-                                : insets);
-            target.line = line(child_row, child_row.bottom() + 1);
-            break;
-          }
-          case RowDropKind::kEnd: {
-            int bottom = area.y();
-            for (const auto& block : rows.blocks) bottom = std::max(bottom, block.bottom());
-            if (rows.blocks.empty()) bottom = panel->GetBoundsInScreen().bottom();
-            target.line = gfx::Rect(area.x() + 8, bottom + 1 - 4, std::max(0, area.width() - 16), 8);
-            break;
-          }
-          case RowDropKind::kNone:
-          case RowDropKind::kJoin:  // Handled above.
-          case RowDropKind::kFull:
-            break;
-        }
-        // Into a folder that a rule orders, from another list: it lands where the rule puts it (a folder joins
-        // the end of the subfolders), so the whole folder is outlined instead of a gap.
-        if (target.refusal.empty() && !target.place.list.empty() && target.place.list != from_list_ &&
-            FolderSortOf(browser, target.place.list) != FolderSort::kManual) {
-          for (size_t i = 0; i < rows.rows.size(); ++i) {
-            if (!rows.rows[i].folder || rows.rows[i].id != target.place.list) continue;
-            gfx::Rect block = rows.blocks[i];
-            block.Intersect(area);
-            target.line.reset();
-            target.outline = SidebarDropZone{SidebarDropKind::kFolder, block, 0, 0, rows.rows[i].id};
-            break;
-          }
-        }
-        return target;
-      }
-    }
-    if (auto found = today_target(/*rows_only=*/false)) return *found;
-    return target;
-  }
-
-  // A drop onto the middle of `page`'s row: the dragged page joins it, or the
-  // split view of four there says it is full.
-  static RowDragTarget JoinTarget(tabs::TabInterface* dragged, tabs::TabInterface* page, gfx::Rect row,
-                                  const gfx::Rect& area, RowJoin answer) {
-    RowDragTarget target;
-    target.kind = RowDragTarget::Kind::kJoin;
-    target.join = page->GetWeakPtr();
-    row.Intersect(area);
-    const bool full = answer == RowJoin::kFull;
-    BrowserWindowInterface* browser = page->GetBrowserWindowInterface();
-    target.outline = SidebarDropZone{full ? SidebarDropKind::kFull : SidebarDropKind::kJoin, row, 0, 0, "row",
-                                     RowName(browser, page), RowName(browser, dragged)};
-    if (full) target.refusal = u"Split is full";
-    return target;
+    RowDragSubject subject;
+    if (tab_) subject.pages.push_back(tab_.get());
+    subject.folder = folder_;
+    subject.from_list = from_list_;
+    subject.ids = {id_};
+    subject.follows_favorites = true;
+    // (every row but the dragged one takes a drop; the dragged one stays where it is)
+    return ResolveRowDragTarget(window_.get(), region_.view(), panel_.view(), subject,
+                                [](const views::View&) { return false; }, point);
   }
 
   void Show() {
@@ -4893,9 +5328,9 @@ class SidebarRowDrag : public ui::EventObserver {
     // in the indicator, not on the copy too.
     const bool full = target_.outline && target_.outline->kind == SidebarDropKind::kFull;
     if (ghost->SetReason(full ? std::u16string() : target_.refusal)) MoveGhost();
-    if ((target_.refusal.empty() || full) && target_.outline) ShowDropIndicator(region, &*target_.outline, browser);
-    else if (target_.refusal.empty() && target_.line) ShowDropLine(region, *target_.line, browser);
-    else ShowDropIndicator(region, nullptr, browser);
+    // Over a row's middle the join preview shows the row with the dragged page in it: the copy is not shown with it.
+    ghost->SetPreviewHidden(target_.kind == RowDragTarget::Kind::kJoin && target_.outline.has_value());
+    ShowRowDragTarget(region, target_, browser);
   }
 
   // Near the top or bottom of the pinned rows or Today, the list scrolls.
@@ -5137,7 +5572,8 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
     views::View* today = FindToday(region);
     if (!today) return;
     std::vector<TodayRow> rows;
-    AppendTodayRows(today, rows);
+    AppendTodayRows(today, rows, [](const views::View&) { return false; });
+    SortTodayRows(rows);
     const gfx::Rect area = today->GetBoundsInScreen();
     const gfx::Rect first = rows.empty() ? gfx::Rect(area.x() + 8, area.y() + 4, std::max(0, area.width() - 16), 0)
                                          : rows.front().rect;
@@ -5158,7 +5594,7 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
   const auto order = OutlineOrder(browser, browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), "", nullptr,
                                   {}, next);
   const auto at = std::ranges::find_if(order, [&next](const SourceItem& item) { return !item.folder && item.id == next; });
-  const OutlineRows rows = CollectOutlineRows(container);
+  const OutlineRows rows = CollectOutlineRows(container, [](const views::View&) { return false; });
   std::optional<gfx::Rect> above;
   if (at != order.end() && at != order.begin()) {
     const SourceItem& before = *(at - 1);
@@ -5186,6 +5622,141 @@ void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder) {
   target.place = RowPlace{folder, "", false};
   ApplyRowDrop(browser->GetWeakPtr(), first->GetWeakPtr(), std::string(), TabFolder(first->GetContents()),
                std::move(target));
+}
+
+// ---- Tab drags by the line: the tabs of the strip (loose pins, Today's, split views, a selection of them) show where they land with the
+// one insertion line, as a pin dragged out of a folder does (SidebarRowDrag), and move there when they are dropped. Nothing moves meanwhile:
+// Chromium's own drag moves the tabs in the strip as the pointer goes, which shuffles the rows under it.
+
+// Where a drop of tabs goes: among Today's rows (before `before`, or after `after`; neither in an empty Today) or at `place` among the pins.
+struct TabsDropPlan {
+  bool today = false;
+  RowPlace place;
+  base::WeakPtr<tabs::TabInterface> before, after;
+};
+
+bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged) {
+  if (dragged.empty() || !dragged.front()) return false;
+  BrowserWindowInterface* browser = dragged.front()->GetBrowserWindowInterface();
+  if (!CanUseFolders(browser)) return false;
+  for (tabs::TabInterface* tab : dragged)
+    if (!tab || tab->GetBrowserWindowInterface() != browser || tab->GetGroup() || IsFavorite(tab->GetContents()) ||
+        !IsTabInActiveSpace(browser, tab))
+      return false;
+  return true;
+}
+
+SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in_screen,
+                                 const std::vector<tabs::TabInterface*>& dragged,
+                                 base::FunctionRef<bool(const views::View&)> dragging) {
+  SidebarDropTarget out;
+  views::Widget* widget = region ? region->GetWidget() : nullptr;
+  BrowserView* browser_view = widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow()) : nullptr;
+  BrowserWindowInterface* browser = browser_view ? browser_view->browser() : nullptr;
+  views::View* sidebar = browser_view ? browser_view->crescent_sidebar() : nullptr;
+  views::View* panel = sidebar ? sidebar->GetViewByID(kFoldersPanelID) : nullptr;
+  if (!browser || !panel) {
+    ShowDropIndicator(region, nullptr, browser);
+    SetDraggedPreviewHidden(region, dragging, false);
+    return out;
+  }
+  RowDragSubject subject;
+  subject.pages = dragged;
+  const RowDragTarget target = ResolveRowDragTarget(browser, sidebar, panel, subject, dragging, point_in_screen);
+  ShowRowDragTarget(region, target, browser);
+  // Over a row's middle the join preview shows the row with the dragged page in it: the tabs drawn under the pointer are not shown with it.
+  SetDraggedPreviewHidden(region, dragging, target.kind == RowDragTarget::Kind::kJoin && target.outline.has_value());
+  using Kind = RowDragTarget::Kind;
+  switch (target.kind) {
+    case Kind::kSpace:
+      // A Space icon, a row and a full split view are the drop targets a tab drag has always had (ApplyCrescentDrop).
+      if (target.refusal.empty() && target.outline) {
+        out.space = target.space;
+        out.zone = target.outline->rect;
+      }
+      break;
+    case Kind::kJoin:
+      if (target.join && target.outline) {
+        out.zone = target.outline->rect;
+        if (target.outline->kind == SidebarDropKind::kFull) out.full = true;
+        else {
+          out.join = base::NumberToString(target.join->GetHandle().raw_value());
+          if (target.join_before) out.join_before = base::NumberToString(target.join_before->GetHandle().raw_value());
+        }
+      }
+      break;
+    case Kind::kPlace:
+    case Kind::kToday:
+      if (target.refusal.empty()) {
+        auto plan = std::make_shared<TabsDropPlan>();
+        plan->today = target.kind == Kind::kToday;
+        plan->place = target.place;
+        plan->before = target.before;
+        plan->after = target.after;
+        out.plan = std::move(plan);
+        out.zone = sidebar->GetBoundsInScreen();
+      }
+      break;
+    case Kind::kFavorites:  // The Favorites area is the strip's own (UpdateSidebarDrop's section).
+    case Kind::kNone:
+      break;
+  }
+  return out;
+}
+
+void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> weak_tabs, std::shared_ptr<const TabsDropPlan> plan) {
+  if (!plan) return;
+  std::vector<tabs::TabInterface*> tabs;
+  for (const auto& weak : weak_tabs)
+    if (weak) tabs.push_back(weak.get());
+  // The drag may have changed what the tabs are since the line was shown: all must still be here, in one Space, and plain.
+  if (tabs.empty() || tabs.size() != weak_tabs.size() || !DropsByLine(tabs)) return;
+  BrowserWindowInterface* browser = tabs.front()->GetBrowserWindowInterface();
+  auto* model = browser->GetTabStripModel();
+  for (tabs::TabInterface* tab : tabs)
+    if (model->GetIndexOfTab(tab) == TabStripModel::kNoTab) return;
+  // In the order they have in the strip; a split view is one row, its first page standing for it.
+  std::ranges::sort(tabs, {}, [model](tabs::TabInterface* tab) { return model->GetIndexOfTab(tab); });
+  std::vector<tabs::TabInterface*> rows;
+  for (tabs::TabInterface* tab : tabs) {
+    tabs::TabInterface* first = RowTabs(model, tab).front();
+    if (std::ranges::find(rows, first) == rows.end()) rows.push_back(first);
+  }
+  // A split view stays in the section it is in.
+  for (tabs::TabInterface* row : rows)
+    if (row->IsSplit() && row->IsPinned() == plan->today) return;
+  if (plan->today) {
+    const auto usable = [&](tabs::TabInterface* other) {
+      return other && std::ranges::find(rows, other) == rows.end() && other->GetBrowserWindowInterface() == browser &&
+             !other->IsPinned() && model->GetIndexOfTab(other) != TabStripModel::kNoTab;
+    };
+    tabs::TabInterface* before = usable(plan->before.get()) ? plan->before.get() : nullptr;
+    tabs::TabInterface* after = usable(plan->after.get()) ? plan->after.get() : nullptr;
+    tabs::TabInterface* previous = nullptr;
+    for (tabs::TabInterface* row : rows) {
+      if (row->IsPinned()) {
+        SetTabFolder(row->GetContents(), "");
+        model->SetTabPinned(model->GetIndexOfTab(row), false);
+      }
+      // Each goes before the same row, one after another; at the end, each after the one before it.
+      tabs::TabInterface* beside = before ? nullptr : (previous ? previous : after);
+      if (row->IsSplit()) MoveRowBeside(model, row, before, beside, /*pinned=*/false);
+      else MoveTabBeside(model, row, before, beside);
+      previous = RowTabs(model, row).back();
+    }
+    RefreshSpaces(browser, false);
+    return;
+  }
+  const std::string active = ActiveSpace(browser);
+  for (const size_t i : PlacementOrder(rows.size(), plan->place.first)) {
+    tabs::TabInterface* row = rows[i];
+    if (!row->IsPinned()) {
+      SetTabFolder(row->GetContents(), "");
+      model->SetTabPinned(model->GetIndexOfTab(row), true);
+    }
+    PlaceRowInSpace(browser, active, row, std::string(), TabFolder(row->GetContents()), plan->place);
+  }
+  RefreshSpaces(browser, false);
 }
 
 
@@ -5390,6 +5961,265 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
       tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
       if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
     }
+  RefreshSpaces(window, /*follow_active=*/false);
+  return std::u16string();
+}
+
+// ---- A Space's Today on its card of the Spaces page: the divider and the Today rows, Clear, and the moves of a row to and from Today.
+
+namespace {
+// What a Today tab's row says: its page's title, else its address's site, else "New Tab".
+std::u16string TodayLabel(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return u"New Tab";
+  std::u16string label = contents->GetTitle();
+  if (label.empty()) {
+    const GURL url = contents->GetVisibleURL();
+    label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
+  }
+  return label.empty() ? std::u16string(u"New Tab") : label;
+}
+}  // namespace
+
+std::u16string SpaceTodayRowTitle(tabs::TabInterface* first) {
+  if (!first) return std::u16string();
+  std::vector<std::u16string> titles;
+  auto* window = first->GetBrowserWindowInterface();
+  // A split view is one row: its pages' text joined, as a pinned one's is (SpaceOutlinePinTitle).
+  if (const auto split = first->GetSplit(); split && window && window->GetTabStripModel()->ContainsSplit(*split))
+    for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) titles.push_back(TodayLabel(page));
+  if (titles.empty()) titles.push_back(TodayLabel(first));
+  return JoinSplitTitles(titles);
+}
+
+std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || !window || space_id.empty() || profile->IsOffTheRecord() || window->GetProfile() != profile || !CanUseFolders(window)) return out;
+  if (!HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), space_id)) return out;
+  // As the sidebar's Snoozed section lists them: the sleeping pins of the Space, not Favorites, soonest first.
+  std::vector<SnoozedTab> order;
+  std::map<std::string, tabs::TabInterface*> by_id;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || !IsTabAsleep(tab) || SpaceForTab(window, tab) != space_id) continue;
+    const std::string id = TabArchiveIdentity(tab->GetContents());
+    by_id[id] = tab;
+    order.push_back({id, PinLabel(tab), SnoozeUntil(tab->GetContents())});
+  }
+  if (order.empty()) return out;
+  SortSnoozed(order);
+  SpaceOutlineRow header;
+  header.kind = SpaceOutlineRow::Kind::kSnoozeHeader;
+  header.id = kSnoozedSectionId;
+  header.title = u"Snoozed";
+  header.snoozed_count = static_cast<int>(order.size());
+  out.push_back(std::move(header));
+  const int64_t now = NowMs();
+  for (const SnoozedTab& item : order) {
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kSnoozed;
+    row.id = item.id;
+    row.title = item.title;
+    row.tab = by_id[item.id]->GetWeakPtr();
+    row.snooze_until_ms = item.until_ms;
+    row.chip = SnoozeChipText(item.until_ms, now);
+    out.push_back(std::move(row));
+  }
+  return out;
+}
+
+bool RefreshSnoozedRow(SpaceOutlineRow& row) {
+  if (row.kind != SpaceOutlineRow::Kind::kSnoozed || !row.tab || !IsTabAsleep(row.tab.get())) return false;
+  const int64_t until = SnoozeUntil(row.tab->GetContents());
+  const std::u16string chip = SnoozeChipText(until, NowMs());
+  std::u16string title = PinLabel(row.tab.get());
+  bool changed = false;
+  if (until != row.snooze_until_ms) {
+    row.snooze_until_ms = until;
+    changed = true;
+  }
+  if (chip != row.chip) {
+    row.chip = chip;
+    changed = true;
+  }
+  if (!title.empty() && title != row.title) {
+    row.title = std::move(title);
+    changed = true;
+  }
+  return changed;
+}
+
+size_t WakeSpaceSnoozed(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || space_id.empty() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return 0;
+  // Captured first: each wake refreshes the Spaces, and the strip is not walked while it changes.
+  std::vector<base::WeakPtr<tabs::TabInterface>> sleeping;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel())
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && IsTabAsleep(tab) && SpaceForTab(window, tab) == space_id) sleeping.push_back(tab->GetWeakPtr());
+  size_t woke = 0;
+  for (const auto& tab : sleeping) {
+    // As the sidebar's wake button does it (it looks again right before: another window may have woken the pin).
+    if (!tab || !IsTabAsleep(tab.get())) continue;
+    WakeTab(tab.get());
+    ++woke;
+  }
+  return woke;
+}
+
+std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || !window || space_id.empty() || profile->IsOffTheRecord() || window->GetProfile() != profile) return out;
+  if (!HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), space_id)) return out;
+  SpaceOutlineRow divider;
+  divider.kind = SpaceOutlineRow::Kind::kDivider;
+  divider.id = "today";
+  out.push_back(std::move(divider));
+  int rows = 0;
+  std::optional<split_tabs::SplitTabId> last_split;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    // The Space's empty state (its hidden Start Page) shows no row, as in the sidebar.
+    if (tab->IsPinned() || SpaceForTab(window, tab) != space_id || IsSpaceFiller(tab)) {
+      last_split.reset();
+      continue;
+    }
+    if (const auto split = tab->GetSplit()) {
+      // Another page of the row above (a split view's pages are next to each other).
+      if (last_split == split) continue;
+      last_split = split;
+    } else {
+      last_split.reset();
+    }
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kToday;
+    row.id = "h" + base::NumberToString(tab->GetHandle().raw_value());
+    row.split = tab->IsSplit();
+    row.tab = tab->GetWeakPtr();
+    row.title = SpaceTodayRowTitle(tab);
+    out.push_back(std::move(row));
+    ++rows;
+  }
+  out.front().today_count = rows;
+  return out;
+}
+
+void CloseTodayRow(tabs::TabInterface* first) {
+  BrowserWindowInterface* window = first ? first->GetBrowserWindowInterface() : nullptr;
+  if (!window || first->IsPinned() || window->GetTabStripModel()->GetIndexOfTab(first) == TabStripModel::kNoTab) return;
+  // A split view goes to the Archive as one; any other tab closes as the sidebar's own close does (the row's pages may ask before they leave).
+  if (first->IsSplit()) {
+    CloseSplitView(first, SplitClose::kArchive);
+    return;
+  }
+  window->GetTabStripModel()->CloseWebContents(first->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+}
+
+bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || space_id.empty() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return false;
+  // The Space the window shows: the sidebar's own command (it also keeps the window's blank tab).
+  if (ActiveSpace(window) == space_id) {
+    if (!chrome::IsCommandEnabled(window, kClearTodayCommand)) return false;
+    chrome::ExecuteCommand(window, kClearTodayCommand);
+    return true;
+  }
+  const base::WeakPtr<BrowserWindowInterface> weak = window->GetWeakPtr();
+  std::vector<base::WeakPtr<tabs::TabInterface>> targets;
+  size_t closed = 0;
+  // As the command does it: identities are captured once and each is looked at again right before it closes, as an earlier close can move, pin or destroy a later one.
+  const auto eligible = [&](const base::WeakPtr<tabs::TabInterface>& tab) {
+    return weak && tab && !tab->IsPinned() && SpaceForTab(weak.get(), tab.get()) == space_id &&
+           weak->GetTabStripModel()->GetIndexOfTab(tab.get()) != TabStripModel::kNoTab;
+  };
+  ClearTodayTabs(
+      [&] {
+        for (tabs::TabInterface* tab : *window->GetTabStripModel())
+          if (eligible(tab->GetWeakPtr())) targets.push_back(tab->GetWeakPtr());
+        return targets;
+      },
+      [&] { return !!weak; }, eligible,
+      [&](const base::WeakPtr<tabs::TabInterface>& tab) {
+        if (!eligible(tab)) return;
+        ++closed;
+        // (a split view closes as one; its other pages are asked for again and passed over while it closes)
+        if (tab->IsSplit()) {
+          CloseSplitView(tab.get(), SplitClose::kArchive);
+          return;
+        }
+        weak->GetTabStripModel()->CloseWebContents(tab->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+      });
+  return closed > 0;
+}
+
+bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs::TabInterface* before, tabs::TabInterface* after) {
+  if (!window || !tab || tab->GetBrowserWindowInterface() != window || tab->IsPinned()) return false;
+  auto* model = window->GetTabStripModel();
+  if (model->GetIndexOfTab(tab) == TabStripModel::kNoTab) return false;
+  const std::string space = SpaceForTab(window, tab);
+  // A row that went meanwhile, was pinned, is in another Space or is the dragged row's own split view is passed over, as the sidebar's Today drop does.
+  const auto usable = [&](tabs::TabInterface* other) {
+    return other && other != tab && other->GetBrowserWindowInterface() == window && !other->IsPinned() && model->GetIndexOfTab(other) != TabStripModel::kNoTab &&
+           SpaceForTab(window, other) == space && !(other->IsSplit() && other->GetSplit() == tab->GetSplit());
+  };
+  MoveRowBeside(model, tab, usable(before) ? before : nullptr, usable(after) ? after : nullptr, /*pinned=*/false);
+  return true;
+}
+
+std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* model = window->GetTabStripModel();
+  const auto& spaces = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+  if (!tab || tab->GetBrowserWindowInterface() != window || IsFavorite(tab->GetContents()) || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+  if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  const std::string from_space = SpaceForTab(window, tab);
+  const bool was_pinned = tab->IsPinned();
+  const bool cross = from_space != to_space;
+  // A split view moves as one row, within Today.
+  if (tab->IsSplit() && (was_pinned || cross)) return u"A split view stays where it is.";
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  PauseSpaceRefresh(true);
+  // As the sidebar's drop on Today does it for a pin (it leaves its folder and the pins), and as Move to Space does for another Space (the tab's own record of its Space).
+  if (was_pinned) SetTabFolder(tab->GetContents(), "");
+  if (cross) SetTabSpace(tab->GetContents(), to_space);
+  if (was_pinned) model->SetTabPinned(model->GetIndexOfTab(tab), false);
+  PauseSpaceRefresh(false);
+  PlaceTodayTab(window, tab, before, after);
+  // A window that showed the Space the tab left, with it in front, shows another tab of that Space; the window is not moved to the other Space.
+  if (cross)
+    for (auto* browser : GetAllBrowserWindowInterfaces())
+      if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
+        tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+        if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
+      }
+  RefreshSpaces(window, /*follow_active=*/false);
+  return std::u16string();
+}
+
+std::u16string PinTodayTabAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
+                             const std::string& before, bool first) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  auto* model = window->GetTabStripModel();
+  auto* prefs = window->GetProfile()->GetPrefs();
+  const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+  if (!tab || tab->GetBrowserWindowInterface() != window || tab->IsPinned() || IsFavorite(tab->GetContents()) || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  if (tab->IsSplit()) return u"A split view stays in Today.";
+  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+  if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  if (!list.empty() && !IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), spaces, list, to_space)) return u"That folder is not there any more.";
+  const bool cross = SpaceForTab(window, tab) != to_space;
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  PauseSpaceRefresh(true);
+  SetTabFolder(tab->GetContents(), "");
+  if (cross) SetTabSpace(tab->GetContents(), to_space);
+  model->SetTabPinned(model->GetIndexOfTab(tab), true);
+  PauseSpaceRefresh(false);
+  // Then its place among the Space's pins, as the sidebar's drop of a Today tab among them puts it.
+  PlaceRowInSpace(window, to_space, tab, std::string(), std::string(), RowPlace{list, before, first});
+  if (cross)
+    for (auto* browser : GetAllBrowserWindowInterfaces())
+      if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
+        tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();
+        if (active && TabArchiveIdentity(active->GetContents()) == identity) KeepSpaceTabInFront(browser, {active});
+      }
   RefreshSpaces(window, /*follow_active=*/false);
   return std::u16string();
 }

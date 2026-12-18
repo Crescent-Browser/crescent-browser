@@ -32,9 +32,7 @@
     <!-- Simple outline icons drawn for Crescent's sync checklist. -->
     <defs>
       <symbol id="ck-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M17.7 6.6a8 8 0 1 1-11.4 0"/></symbol>
-      <symbol id="ck-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15Z"/><path d="M10 21a2 2 0 0 0 4 0"/></symbol>
       <symbol id="ck-cloud" viewBox="0 0 24 24"><path d="M6 19a4.5 4.5 0 0 1-.7-8.9 6.5 6.5 0 0 1 12.4-1.6A5 5 0 0 1 17.5 19Z"/></symbol>
-      <symbol id="ck-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></symbol>
     </defs>
   </svg>
 <p class="sr-only" id="announce" role="status" aria-live="polite"></p>
@@ -93,15 +91,9 @@
           </div>
         </fieldset>
       </form>
-      <div class="notice" id="source-notice" hidden>
-        <b id="source-notice-title"></b>
-        <p>You can review what to bring over before importing.</p>
-      </div>
       <div class="foot">
         <button type="button" class="btn btn-quiet" id="setup-retry" data-action="retry" hidden>Check again</button>
         <button type="button" class="btn btn-quiet" id="setup-signout" data-action="sign-out" hidden>Sign out of this account</button>
-        <p class="local-hint small muted" id="setup-continue-hint">Your Spaces, pins and Today tabs stay on this Mac. You can set up sync later in Settings.</p>
-        <button type="button" class="btn btn-quiet" id="setup-continue" aria-describedby="setup-continue-hint" data-action="browse-local" hidden>Use without multi-device sync</button>
       </div>
     </section>
 
@@ -110,7 +102,8 @@
       <div class="eyebrow">Import</div>
       <h2 id="title-2" tabindex="-1">Bring your browser with you.</h2>
       <p class="note" id="hub-reused-note" role="status" hidden>Your earlier Personal Hub on this Mac is connected to your account again. Its Recovery Kit and paired phones are unchanged.</p>
-      <p class="lede" id="import-lede">Choose a local browser. You’ll review its Profiles before importing.</p>
+      <p class="lede" id="import-lede">Crescent looks for other browsers on this Mac. Choose the ones to bring over; you’ll review their Profiles before anything is imported.</p>
+      <p class="small muted" id="sources-status" role="status">Looking for browsers on this Mac…</p>
       <div class="sources" id="sources" role="group" aria-labelledby="title-2"></div>
       <p class="note" id="import-unavailable" hidden>Import is a preview that is turned off in this build. You can start it later from Settings → General once it is enabled.</p>
       <div class="foot">
@@ -196,6 +189,11 @@
       <div class="eyebrow">Privacy</div>
       <h2 id="title-7" tabindex="-1">Choose your protections.</h2>
       <div class="rules">
+        <!-- ON by default; Finish asks macOS (its own confirmation) unless Crescent is the default already. Hidden where this browser cannot offer it. -->
+        <div class="rule" id="default-rule" hidden>
+          <span id="default-label">Make Crescent your default browser<span class="sub" id="default-sub">Links from Mail, Slack and Messages open in your Spaces. macOS asks you to confirm.</span></span>
+          <button class="toggle" role="switch" aria-checked="true" aria-labelledby="default-label" aria-describedby="default-sub" id="default-browser"></button>
+        </div>
         <div class="rule" id="ads-rule" hidden>
           <span id="ads-label">Block third-party ads and trackers<span class="sub">Reduce tracking as pages load.</span></span>
           <button class="toggle" role="switch" aria-checked="false" aria-labelledby="ads-label" id="ads"></button>
@@ -206,51 +204,47 @@
           <button class="toggle" role="switch" aria-checked="false" aria-labelledby="cookies-label" id="cookies"></button>
         </div>
       </div>
-      <div class="foot">
-        <button class="btn btn-quiet" data-action="back">Back</button>
-        <button class="btn btn-primary cut grow" data-action="next" data-primary>Next <span class="kbd" aria-hidden="true">↵</span></button>
-      </div>
-    </section>
-
-    <section class="step" data-step="8" aria-labelledby="title-8" hidden>
-      <div class="eyebrow">Mac settings</div>
-      <h2 id="title-8" tabindex="-1">Settle in on this Mac.</h2>
-      <p class="small muted" id="dock-help" hidden>To keep Crescent Browser in your Dock, Control-click its icon and choose Options → Keep in Dock.</p>
-      <div class="notice" id="sync-summary" hidden>
-        <b>Sync Hub</b>
-        <p id="sync-summary-detail"></p>
-      </div>
-      <p class="small muted" id="summary-next">The Welcome guide shows how to use Spaces, Favorites and shortcuts.</p>
       <p class="small error" id="setup-finish-error" role="alert" hidden></p>
       <div class="foot">
         <button class="btn btn-quiet" data-action="back">Back</button>
-        <button class="btn btn-primary grow" data-action="finish" data-primary>Get started</button>
+        <button class="btn btn-primary cut grow" data-action="finish" data-primary>Finish <span class="kbd" aria-hidden="true">↵</span></button>
       </div>
     </section>
 
     <section class="step" data-step="9" aria-labelledby="title-9" hidden>
       <div class="eyebrow">Sync</div>
-      <h2 id="title-9" tabindex="-1">Where should your Hub live?</h2>
-      <p class="lede" id="hub-lede">Your Hub connects the devices that sync your Spaces, folders, pins and Today tabs.</p>
-      <div class="hub-choices">
-        <button class="btn btn-ghost hub-choice" id="setup-host" aria-labelledby="setup-host-label" aria-describedby="setup-host-tag setup-host-line setup-host-detail" disabled>
-          <span class="hub-title"><span id="setup-host-label">Use this Mac as my Hub</span><span class="hub-tag hub-tag-free" id="setup-host-tag">Free</span></span>
-          <span class="hub-line" id="setup-host-line">Runs on your own Mac · end-to-end encrypted · no subscription</span>
-          <span class="muted" id="setup-host-detail">Keep Crescent Browser open on this Mac to sync on the same Wi-Fi or through a personal VPN such as Tailscale.</span>
+      <h2 id="title-9" tabindex="-1">How will you use Crescent?</h2>
+      <!-- The first choice. "Just this Mac" goes straight on; "On several devices" opens the slider and the plans that fit it. Built by welcome.js (renderPlanCards). -->
+      <div class="use-choices" id="use-choices">
+        <button type="button" class="btn btn-ghost use-choice" id="use-local" data-action="browse-local" aria-describedby="use-local-detail">
+          <span class="use-title"><span class="choice-icon" data-icon="laptop" aria-hidden="true"></span>Just this Mac</span>
+          <span class="muted" id="use-local-detail">Everything stays on this computer. You can add devices later in Settings.</span>
         </button>
-        <button class="btn btn-ghost hub-choice" id="setup-other" data-action="wait-for-hub" aria-labelledby="setup-other-label" aria-describedby="setup-other-tag setup-other-line setup-other-detail" hidden>
-          <span class="hub-title"><span id="setup-other-label">Use another Mac as my Hub</span><span class="hub-tag hub-tag-free" id="setup-other-tag">Free</span></span>
-          <span class="hub-line" id="setup-other-line">Runs on your own Mac · end-to-end encrypted · no subscription</span>
-          <span class="muted" id="setup-other-detail">Set up a free Personal Hub on your other Mac, then connect this one.</span>
+        <button type="button" class="btn btn-ghost use-choice" id="use-devices" aria-expanded="false" aria-controls="devices-panel" aria-describedby="use-devices-detail">
+          <span class="use-title"><span class="choice-icon" data-icon="devices" aria-hidden="true"></span>On several devices — sync pages and pins</span>
+          <span class="muted" id="use-devices-detail">Keep your Spaces, pins and Today tabs the same on your Mac, iPhone and other computers.</span>
         </button>
-        <div id="hub-cloud-preview">
-          <button type="button" class="btn btn-ghost hub-choice hub-cloud" id="setup-cloud" aria-expanded="false" aria-controls="cloud-pricing" aria-labelledby="setup-cloud-label" aria-describedby="setup-cloud-tag setup-cloud-soon setup-cloud-line setup-cloud-cta setup-cloud-note">
-            <span class="hub-title"><span id="setup-cloud-label">Crescent Cloud</span><span class="hub-tag hub-tag-paid" id="setup-cloud-tag">Paid</span><span class="hub-tag hub-tag-soon" id="setup-cloud-soon" hidden>Coming soon</span></span>
-            <span class="hub-line" id="setup-cloud-line">We host your Hub</span>
-            <span class="hub-cta" id="setup-cloud-cta" hidden></span>
-            <span class="hub-cloud-note" id="setup-cloud-note" hidden>Crescent Cloud comes to Crescent Browser in a later update.</span>
-          </button>
+        <div class="devices-panel" id="devices-panel" hidden>
+          <div class="devices-slider">
+            <div class="devices-head">
+              <label for="device-count" id="device-count-label">How many devices? (computers, tablets and phones)</label>
+              <output id="device-count-text" for="device-count">2 devices</output>
+            </div>
+            <input type="range" id="device-count" min="2" max="10" step="1" value="2" aria-valuetext="2 devices">
+            <div class="devices-scale" aria-hidden="true"><span>2</span><span>10+</span></div>
+          </div>
+          <div class="plan-area" id="plan-area">
+            <div class="plan-cards" id="plan-cards" role="group" aria-label="Plans for this many devices"></div>
+            <p class="small muted" id="plan-limit" hidden></p>
+          </div>
+          <p class="sr-only" id="plan-status" role="status"></p>
         </div>
+      </div>
+      <!-- This Mac already holds the Hub reservation (it was claimed here, or Back came from the Recovery Kit). -->
+      <div class="hub-resume" id="hub-resume" hidden>
+        <button type="button" class="btn btn-primary hub-choice" id="setup-host" aria-labelledby="setup-host-label" disabled>
+          <span class="hub-title"><span id="setup-host-label">Start my Personal Hub</span></span>
+        </button>
       </div>
       <div class="notice" id="old-hub" hidden>
         <b>This Mac hosted a Hub before.</b>
@@ -264,32 +258,30 @@
       </div>
       <p class="small muted" id="hub-status" role="status"></p>
       <div class="foot">
-        <button type="button" class="btn btn-ghost" id="hub-undo" data-action="release-hub" title="Free the reservation so another Mac can host" hidden>Undo Hub setup</button>
-        <p class="local-hint small muted" id="hub-local-hint">Your Spaces, pins and Today tabs stay on this Mac. You can set up sync later in Settings.</p>
-        <button class="btn btn-quiet" id="hub-local" aria-describedby="hub-local-hint" data-action="browse-local">Use without multi-device sync</button>
+        <button type="button" class="btn btn-ghost" id="hub-undo" data-action="release-hub" data-release-first="true" title="Give the Hub setup back and carry on with just this Mac" hidden>I changed my mind — just use this Mac (no sync)</button>
+        <p class="local-hint small muted" id="hub-local-hint">Your Spaces, pins and Today tabs stay on this Mac. You can add devices later in Settings.</p>
+        <button class="btn btn-quiet" id="hub-local" aria-describedby="hub-local-hint" data-action="browse-local" hidden>Use just this Mac</button>
         <button class="btn btn-ghost" id="hub-retry" data-action="retry" hidden>Check again</button>
+        <button type="button" class="btn btn-quiet" id="hub-signout" data-action="sign-out" hidden>Sign out of this account</button>
       </div>
     </section>
 
     <section class="step" data-step="10" aria-labelledby="title-10" hidden>
-      <div class="eyebrow">Sync recovery</div>
-      <h2 id="title-10" tabindex="-1">Keep a recovery copy.</h2>
-      <p class="lede">Save the Recovery Kit somewhere private. It restores access to your Hub if you lose every paired device.</p>
-      <div class="notice">
-        <b>Recovery Kit · Personal Hub</b>
-        <p>Save the text file somewhere private, or copy the kit into your password manager.</p>
-      </div>
+      <div class="eyebrow">Sync</div>
+      <h2 id="title-10" tabindex="-1">Choose how your other devices sync securely.</h2>
+      <p class="lede">Download your Recovery Kit and keep the file somewhere private. It restores access to your Hub if you lose every paired device.</p>
       <div class="route-panel" id="route-panel-host" data-role="host" hidden></div>
       <p class="small muted" id="kit-status" role="status"></p>
+      <p class="small kit-saved" id="kit-saved" hidden>
+        <span id="kit-saved-text"></span>
+        <button type="button" class="link-button" id="kit-show">Show in Finder</button>
+      </p>
       <div class="foot">
-        <button type="button" class="btn btn-quiet" id="kit-back" data-action="back" aria-label="Back to Hub setup"><span aria-hidden="true">←</span> Back</button>
-        <button type="button" class="btn btn-quiet" id="kit-undo" data-action="release-hub" title="Free the reservation so another Mac can host" hidden>Undo Hub setup</button>
-        <button class="btn btn-ghost" id="kit-copy">Copy Recovery Kit</button>
-        <button type="button" class="btn btn-ghost" id="kit-save" aria-label="Download Recovery Kit" title="Download Recovery Kit">
-          <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-        </button>
+        <button type="button" class="btn btn-quiet" id="kit-back" data-action="back" aria-label="Back to How will you use Crescent?"><span aria-hidden="true">←</span> Back</button>
+        <button type="button" class="btn btn-quiet" id="kit-undo" data-action="release-hub" data-release-first="true" title="Give the Hub setup back and carry on with just this Mac" hidden>I changed my mind — just use this Mac (no sync)</button>
+        <button type="button" class="btn btn-ghost" id="kit-save">Download Recovery Kit</button>
         <button class="btn btn-ghost" id="kit-retry" data-action="retry" hidden>Check again</button>
-        <button class="btn btn-primary grow" id="kit-continue" data-primary>I've saved it</button>
+        <button class="btn btn-primary grow" id="kit-continue" data-primary>Continue</button>
       </div>
     </section>
 
@@ -334,23 +326,6 @@
       </div>
     </section>
 
-    <section class="step" data-step="12" aria-labelledby="title-12" hidden>
-      <div class="eyebrow">Sync</div>
-      <h2 id="title-12" tabindex="-1">Set up your other Mac</h2>
-      <ol class="hub-instructions">
-        <li>Open Crescent Browser on your other Mac and sign in with the same account.</li>
-        <li>Choose <b>Use this Mac as my Hub</b> and save its Recovery Kit.</li>
-        <li>Keep Crescent Browser open there. Connect both Macs to the same Wi-Fi or your personal Tailscale tailnet.</li>
-      </ol>
-      <div class="notice">
-        <p id="other-hub-status" role="status" aria-atomic="true"></p>
-      </div>
-      <button class="btn btn-ghost" id="other-hub-renew" data-action="renew-other-hub-invitation" hidden>Request a new invitation</button>
-      <div class="foot" id="other-hub-footer">
-        <button class="btn btn-quiet" id="other-hub-back" data-action="back">Back to Hub choices</button>
-        <button class="btn btn-ghost" id="other-hub-check" data-action="check-other-hub" data-primary>Check now</button>
-      </div>
-    </section>
     <section class="step" data-step="15" aria-labelledby="title-15" hidden>
       <div class="eyebrow">Crescent Cloud</div>
       <h2 id="title-15" tabindex="-1">Checking Crescent Cloud.</h2>
@@ -414,21 +389,17 @@
       <div class="hub-loader" id="hub-loader" aria-hidden="true"></div>
       <h2 id="title-13" tabindex="-1">Starting your Personal Hub…</h2>
       <p class="small muted" id="hub-start-note" role="status" hidden></p>
+      <p class="small muted" id="hub-start-tried" hidden></p>
       <div class="foot" id="hub-start-actions" hidden>
         <button type="button" class="btn btn-ghost" id="hub-start-retry" data-action="hub-start-retry" data-primary>Try again</button>
-        <button type="button" class="btn btn-quiet" id="hub-start-local" data-action="hub-start-local" data-release-first="true" title="Undo the unfinished Hub setup on this Mac, then continue without sync">Use without multi-device sync</button>
+        <button type="button" class="btn btn-quiet" id="hub-start-local" data-action="hub-start-local" title="Give back the unfinished Hub setup on this Mac and carry on with just this Mac">Use just this Mac</button>
       </div>
     </section>
   </div>
   <div class="right">
     <div class="orbit" aria-hidden="true"></div>
     <canvas class="obmark" id="mark" aria-hidden="true"></canvas>
-    <section class="sync-tour" id="sync-tour" aria-label="Sync options preview" aria-roledescription="carousel" hidden>
-      <div class="tour-choices" role="group" aria-label="Preview a sync option">
-        <button type="button" data-slide="single">This Mac only</button>
-        <button type="button" data-slide="personal">Personal Hub</button>
-        <button type="button" data-slide="cloud">Cloud</button>
-      </div>
+    <section class="sync-tour" id="sync-tour" aria-label="How your devices sync" hidden>
       <figure>
         <div class="tour-picture" aria-hidden="true">
           <div class="tour-laptop" id="tour-laptop"><div id="tour-screen"></div></div>
@@ -444,39 +415,12 @@
             <g id="tour-edges"></g><g id="tour-devices"></g>
           </svg>
         </div>
-        <figcaption><h3 id="tour-title"></h3><p id="tour-copy"></p></figcaption>
+        <figcaption aria-live="off"><h3 id="tour-title"></h3><p id="tour-copy"></p></figcaption>
       </figure>
     </section>
     <!-- Step 16 only: what each setting gives in daily use; follows the row that is hovered or focused (built from CSS and SVG, no scripts of its own). -->
     <section class="showcase" id="showcase" aria-label="What these settings give you" hidden>
       <div class="scene-stage" aria-hidden="true">
-        <svg class="scene" data-scene="defaultBrowser" viewBox="0 0 340 220">
-          <rect class="s-card" x="140" y="20" width="186" height="180" rx="14"/>
-          <rect class="s-side" x="141" y="21" width="52" height="178" rx="13"/>
-          <circle class="s-dot s-teal" cx="157" cy="46" r="5"/><rect class="s-muted-bar" x="167" y="43" width="20" height="6" rx="3"/>
-          <circle class="s-dot s-violet" cx="157" cy="70" r="5"/><rect class="s-muted-bar" x="167" y="67" width="20" height="6" rx="3"/>
-          <rect class="s-row-on" x="203" y="36" width="112" height="22" rx="7"/><rect class="s-muted-bar" x="212" y="44" width="60" height="6" rx="3"/>
-          <g class="tab-in" style="--d:0s"><rect class="s-row-new" x="203" y="82" width="112" height="22" rx="7"/><circle class="s-dot s-teal" cx="215" cy="93" r="4"/><rect class="s-ink-bar" x="225" y="90" width="64" height="6" rx="3"/></g>
-          <g class="tab-in" style="--d:1.4s"><rect class="s-row-new" x="203" y="110" width="112" height="22" rx="7"/><circle class="s-dot s-violet" cx="215" cy="121" r="4"/><rect class="s-ink-bar" x="225" y="118" width="52" height="6" rx="3"/></g>
-          <g class="tab-in" style="--d:2.8s"><rect class="s-row-new" x="203" y="138" width="112" height="22" rx="7"/><circle class="s-dot s-peach" cx="215" cy="149" r="4"/><rect class="s-ink-bar" x="225" y="146" width="70" height="6" rx="3"/></g>
-          <rect class="s-tile s-teal" x="18" y="26" width="46" height="46" rx="13"/><path class="s-glyph" d="M29 41h24v14H29zM29 41l12 9 12-9"/>
-          <rect class="s-tile s-violet" x="18" y="86" width="46" height="46" rx="13"/><path class="s-glyph" d="M37 97l-3 24M49 97l-3 24M31 105h22M30 113h22"/>
-          <rect class="s-tile s-peach" x="18" y="146" width="46" height="46" rx="13"/><path class="s-glyph" d="M41 157c-8 0-12 5-12 11 0 4 2 7 5 9l-1 6 7-4c7 1 14-3 14-11 0-6-5-11-13-11z"/>
-          <circle class="fly" cx="41" cy="49" r="6" style="--dx:174px;--dy:44px;--d:0s"/>
-          <circle class="fly" cx="41" cy="109" r="6" style="--dx:174px;--dy:12px;--d:1.4s"/>
-          <circle class="fly" cx="41" cy="169" r="6" style="--dx:174px;--dy:-20px;--d:2.8s"/>
-        </svg>
-        <svg class="scene" data-scene="localNetwork" viewBox="0 0 340 220">
-          <rect class="s-card" x="18" y="56" width="132" height="92" rx="10"/><rect class="s-bar" x="4" y="150" width="160" height="8" rx="4"/>
-          <rect class="s-row-on" x="30" y="70" width="108" height="16" rx="6"/><rect class="s-muted-bar" x="38" y="76" width="56" height="5" rx="2.5"/>
-          <rect class="s-row-on" x="30" y="92" width="108" height="16" rx="6"/><rect class="s-muted-bar" x="38" y="98" width="70" height="5" rx="2.5"/>
-          <g class="lan-in"><rect class="s-row-new" x="30" y="114" width="108" height="16" rx="6"/><rect class="s-ink-bar" x="38" y="120" width="60" height="5" rx="2.5"/></g>
-          <rect class="s-card" x="262" y="40" width="58" height="124" rx="12"/>
-          <rect class="s-row-on" x="270" y="62" width="42" height="14" rx="5"/><rect class="s-row-on" x="270" y="82" width="42" height="14" rx="5"/>
-          <g class="phone-pin"><rect class="s-row-new" x="270" y="102" width="42" height="14" rx="5"/><path class="s-pin" d="M291 106l1.6 3.2 3.4.5-2.5 2.4.6 3.4-3.1-1.6-3.1 1.6.6-3.4-2.5-2.4 3.4-.5z"/></g>
-          <path class="s-wave w1" d="M186 84a30 30 0 0 1 0 52"/><path class="s-wave w2" d="M198 74a46 46 0 0 1 0 72"/><path class="s-wave w3" d="M210 64a62 62 0 0 1 0 92"/>
-          <circle class="fly lan-fly" cx="262" cy="109" r="5" style="--dx:-118px;--dy:6px;--d:0s"/>
-        </svg>
         <svg class="scene" data-scene="login" viewBox="0 0 340 220">
           <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6a4a86"/><stop offset=".55" stop-color="#c98a9a"/><stop offset="1" stop-color="#efc5a1"/></linearGradient></defs>
           <rect x="2" y="6" width="336" height="190" rx="16" fill="url(#sky)"/>
@@ -487,12 +431,6 @@
           <rect class="s-row-on" x="140" y="126" width="148" height="18" rx="6"/><circle class="s-dot s-violet" cx="152" cy="135" r="4"/><rect class="s-ink-bar" x="162" y="132" width="50" height="6" rx="3"/>
           <rect class="s-row-on" x="140" y="150" width="148" height="18" rx="6"/><circle class="s-dot s-peach" cx="152" cy="159" r="4"/><rect class="s-ink-bar" x="162" y="156" width="84" height="6" rx="3"/>
           <rect class="s-pill" x="212" y="62" width="104" height="26" rx="13"/><circle class="awake" cx="228" cy="75" r="5"/><text class="s-text" x="240" y="79">Hub · awake</text>
-        </svg>
-        <svg class="scene" data-scene="notifications" viewBox="0 0 340 220">
-          <g class="note-in" style="--d:0s"><rect class="s-card" x="30" y="34" width="280" height="68" rx="16"/><rect class="s-tile s-teal" x="44" y="48" width="40" height="40" rx="11"/><use href="#tour-notebook" x="49" y="53" width="30" height="30"/>
-            <text class="s-text s-strong" x="98" y="64">MacBook Pro joined your Hub</text><text class="s-text s-soft" x="98" y="84">Just now</text></g>
-          <g class="note-in" style="--d:.9s"><rect class="s-card" x="30" y="118" width="280" height="68" rx="16"/><rect class="s-tile s-peach" x="44" y="132" width="40" height="40" rx="11"/><path class="s-glyph" d="M64 142v14M64 162v.01"/>
-            <text class="s-text s-strong" x="98" y="148">Sync needs your attention</text><text class="s-text s-soft" x="98" y="168">Open Crescent to take a look</text></g>
         </svg>
         <svg class="scene" data-scene="cloudHub" viewBox="0 0 340 220">
           <path class="s-wire dim" d="M62 170L170 62"/><path class="s-wire" d="M170 62L214 170"/><path class="s-wire" d="M170 62L292 170"/>
@@ -505,7 +443,7 @@
       </div>
       <div class="scene-copy"><h3 id="showcase-title"></h3><p id="showcase-line"></p></div>
     </section>
-    <!-- Steps 9 and 15: the Crescent Cloud plans, over the cloud picture. Built by welcome.js from CLOUD_PRICING. -->
+    <!-- Step 15 only: the Crescent Cloud plans (and the Monthly/Yearly switch), over the cloud picture. Built by welcome.js from CLOUD_PRICING. -->
     <section class="cloud-pricing" id="cloud-pricing" aria-labelledby="pricing-title" hidden>
       <div class="pricing-head">
         <h3 id="pricing-title">Crescent Cloud plans</h3>
@@ -651,6 +589,14 @@
     </div>
   </div>
 </main>
+<!-- The last thing Welcome shows: a short "You're all set." with a little confetti, then the window closes (welcome.js playAllSet). -->
+<div class="all-set" id="all-set" role="status" hidden>
+  <div class="all-set-confetti" id="all-set-confetti" aria-hidden="true"></div>
+  <div class="all-set-body">
+    <img class="all-set-mark" id="all-set-mark" alt="" width="96" height="96">
+    <p class="all-set-title" id="all-set-title" tabindex="-1">You’re all set.</p>
+  </div>
+</div>
 <script src="prism-engine.js"></script>
 <script src="pull.js"></script>
 <script src="welcome.js"></script>

@@ -50,6 +50,162 @@ test('the theme editor opens from a card without moving the window and keeps its
   assert.match(editor, /anchor->GetWidget\(\)->GetTopLevelWidget\(\)/, 'kept inside the anchor\'s window');
 });
 
+// Welcome's "Sidebar appearance": a popover over the left half of the window, with one header row (the placement and the header's fit are theme_popover_policy.h's, checked by
+// theme_popover_smoke, which tools/check-policy-smokes.sh builds without Chromium; these read the browser source that cannot be built here).
+test('Welcome\'s Sidebar appearance is a popover that the policy header places over the left half, not a sheet over the whole window', () => {
+  const editor = read('space_theme_editor.cc');
+  const show = editor.slice(editor.indexOf('void ShowProfileThemeEditor('), editor.indexOf('void ShowProfileColourPopover('));
+  assert.doesNotMatch(show, /CreateBrowserModalDialogViews|ModalType|DialogDelegate>|SetButtonLabel/, 'no window-modal sheet and no dialog footer');
+  assert.match(show, /std::make_unique<ThemePopover>\(anchor\)/);
+  assert.match(show, /views::Widget::GetWidgetForNativeWindow\(parent\)/, 'the window it was opened from, whatever the tab');
+  assert.match(show, /if \(!anchor \|\| !profile \|\| !ThemePrefsWritable\(profile->GetPrefs\(\)\)\) \{\s*if \(on_closed\) std::move\(on_closed\)\.Run\(\);\s*return;/, 'Welcome is told at once when there is nothing to open');
+  assert.match(show, /theme_popover::BodyMax\(work_area\.height\(\)\)/);
+  assert.match(show, /editor->FitHeader\(frame\.width\(\)\)/);
+  assert.match(show, /if \(closing\) closing->Flush\(\);\s*if \(closed\) std::move\(closed\)\.Run\(\)/, 'closing by any way saves the look, then Welcome reads it again');
+  // Only Welcome's call changed: the caller is as it was.
+  assert.match(read('onboarding_ui.cc'), /ShowProfileThemeEditor\(profile\(\), web_ui\(\)->GetWebContents\(\)->GetTopLevelNativeWindow\(\),\s*base::BindOnce\(&WelcomeHandler::GetState/);
+  const popover = editor.slice(editor.indexOf('class ThemePopover'), editor.indexOf('// The editor in a bubble.'));
+  assert.match(popover, /theme_popover::LeftHalfPlacement\(ToBox\(window\), ToBox\(work_area\), bounds\.width\(\), bounds\.height\(\)\)/);
+  assert.match(popover, /anchor_widget\(\)->GetWindowBoundsInScreen\(\)/, 'the window it is over, so it follows the window');
+  assert.match(popover, /display::Screen::Get\(\)->GetDisplayMatching\(window\)\.work_area\(\)/, 'inside the screen less the menu bar and the Dock');
+  assert.match(popover, /SetButtons\(static_cast<int>\(ui::mojom::DialogButton::kNone\)\)/);
+  assert.match(popover, /SetShowCloseButton\(false\)/, 'Done is the close button');
+  assert.match(popover, /set_close_on_deactivate\(true\)/);
+  assert.doesNotMatch(popover, /set_close_on_deactivate\(false\)/);
+});
+
+test('Sidebar appearance has one header row: title, the light / dark / system switch, Shuffle, Undo, Done; the rest scrolls under it', () => {
+  const editor = read('space_theme_editor.cc');
+  const header = editor.slice(editor.indexOf('  void BuildHeader() {'), editor.indexOf('  // A row came or went'));
+  // In the order Tab and VoiceOver go.
+  const order = [/kPopoverTitle/, /BuildModes\(\)/, /SpaceThemeEditorView::Shuffle/, /SpaceThemeEditorView::Undo/, /SpaceThemeEditorView::Done/];
+  let at = 0;
+  for (const part of order) {
+    const found = header.slice(at).search(part);
+    assert.ok(found >= 0, `${part} follows the previous part in the header`);
+    at += found + 1;
+  }
+  assert.match(header, /GetViewAccessibility\(\)\.SetName\(u"Shuffle"\)/);
+  assert.match(header, /GetViewAccessibility\(\)\.SetName\(u"Undo"\)/);
+  assert.match(header, /shuffle_->SetTooltipText\(u"Suggest a new look"\)/);
+  assert.match(header, /SetShortcutTooltip\(undo_/, 'Undo keeps its shortcut tooltip');
+  assert.match(header, /SetPreferredSize\(gfx::Size\(theme_popover::kDoneButtonWidth, theme_popover::kDoneButtonHeight\)\)/);
+  assert.match(editor, /widget->CloseWithReason\(views::Widget::ClosedReason::kAcceptButtonClicked\)/, 'Done closes the popover as a dialog\'s button would');
+  // No row of its own for Shuffle and Undo, none for the switch, no Done footer: the popover's editor has none of them as rows.
+  assert.match(editor, /if \(popover_\) \{\s*BuildHeader\(\);/);
+  assert.match(editor, /std::make_unique<HintedScroll>\(SkColor\(tokens_\.panel\), SkColor\(tokens_\.panel_text\), popover_body\)/);
+  assert.match(editor, /scroll_->ClipHeightTo\(rows_shown, rows_shown\)/, 'a fixed height, so the popover keeps its place as rows come and go');
+  assert.match(editor, /if \(!popover_\) modes_ = field_box_->AddChildView\(BuildModes\(\)\)/, 'the switch is in the colour field\'s box only outside the popover');
+  // The bubbles beside the sidebar keep their layout: Shuffle and Undo row first, the switch in the field's box.
+  assert.match(editor, /OpenEditor[\s\S]*std::make_unique<SpaceThemeEditorView>\(window->GetProfile\(\), window, space\)/);
+  // Too narrow for one row: the switch goes to the − / + row, never to a row of its own.
+  assert.match(editor, /theme_popover::HeaderFits\(window_width, header_->GetPreferredSize\(\{\}\)\.width\(\)\)/);
+  assert.match(editor, /steps_->AddChildViewAt\(header_->RemoveChildViewT\(modes_\.get\(\)\), 0\)/);
+  // The Undo button keeps its enabled state and the title and Done follow the look's colours.
+  assert.match(editor, /undo_->SetEnabled\(history_\.CanUndo\(\)\)/);
+  assert.match(editor, /if \(popover_\) \{\s*StyleLabel\(title_, text\);\s*done_->SetEnabledTextColors\(text\)/);
+});
+
+// The scroll hint of that popover (scroll_hint_policy.h has the rules and theme_popover_smoke checks them without Chromium; these read the view that cannot be built here).
+test('the popover shows a chevron and a fade while there is more below, and nothing otherwise, on the policy\'s rule', () => {
+  const editor = read('space_theme_editor.cc');
+  const hinted = editor.slice(editor.indexOf('class HintedScroll'), editor.indexOf('BEGIN_METADATA(HintedScroll)'));
+  assert.ok(hinted.length > 1000, 'the view is there');
+  // The rows go in the hinted scroll under the header, as the body.
+  assert.match(editor, /scroll->SetBody\(std::move\(body\)\)/);
+  // The rule is the policy's: how much there is, how much shows and how far down it is scrolled.
+  assert.match(hinted, /scroll_hint::HintVisible\(static_cast<float>\(rows->height\(\)\), static_cast<float>\(scroll_->GetVisibleRect\(\)\.height\(\)\), scroll_->CurrentOffset\(\)\.y\(\)\)/);
+  assert.match(hinted, /hint_visible_ = more;\s*fade_->SetVisible\(more\);\s*chevron_->SetVisible\(more\);/, 'both come and go with it');
+  // It is worked out again when the rows are laid out again, when the view is, and when something scrolls them.
+  assert.match(hinted, /void OnViewBoundsChanged\(views::View\*\) override \{ Update\(\); \}/);
+  assert.match(hinted, /void Layout\(PassKey\) override \{[\s\S]*?Update\(\);\s*\}/);
+  assert.match(hinted, /scrolled_ = scroll_->AddContentsScrolledCallback\(base::BindRepeating\(&HintedScroll::Scrolled/);
+  assert.match(hinted, /offset_ = offset;\s*Update\(\);/);
+  // The fade takes no events (the rows under it stay in reach), and VoiceOver skips it; the chevron is a button called "Show more" that takes no Tab stop of its own.
+  const fade = editor.slice(editor.indexOf('class ScrollFade'), editor.indexOf('BEGIN_METADATA(ScrollFade)'));
+  assert.match(fade, /SetCanProcessEventsWithinSubtree\(false\)/);
+  assert.match(fade, /GetViewAccessibility\(\)\.SetIsIgnored\(true\)/);
+  assert.match(fade, /SkColorSetA\(panel_, 0\)[\s\S]*SkColorSetA\(panel_, 0xFF\)/, 'the popover\'s own background, from nothing to opaque');
+  const chevron = editor.slice(editor.indexOf('class ScrollChevron'), editor.indexOf('BEGIN_METADATA(ScrollChevron)'));
+  assert.match(chevron, /GetViewAccessibility\(\)\.SetRole\(ax::mojom::Role::kButton\)/);
+  assert.match(chevron, /GetViewAccessibility\(\)\.SetName\(u"Show more"\)/);
+  assert.match(chevron, /SetFocusBehavior\(FocusBehavior::ACCESSIBLE_ONLY\)/);
+  // Measures come from the policy.
+  assert.match(hinted, /std::min\(height\(\), scroll_hint::kFadeHeight\)/);
+  assert.match(hinted, /scroll_hint::kChevronInset/);
+  // No schedule or distance of its own in the view.
+  assert.ok(!/\b(3000|4000|600|260)\b/.test(hinted), 'the times are the policy\'s');
+});
+
+test('the chevron bounces up to three times on the policy\'s schedule, stops for good when the person scrolls, and never moves with Reduce Motion', () => {
+  const editor = read('space_theme_editor.cc');
+  const hinted = editor.slice(editor.indexOf('class HintedScroll'), editor.indexOf('BEGIN_METADATA(HintedScroll)'));
+  // The first bounce is due from the moment the popover is in a window; each next one from the end of the one before.
+  assert.match(hinted, /void AddedToWidget\(\) override \{ ScheduleNudge\(\); \}/);
+  assert.match(hinted, /scroll_hint::NudgeDelayMs\(nudges_, engaged_, gfx::Animation::PrefersReducedMotion\(\)\)/);
+  assert.match(hinted, /if \(delay < 0\) return;\s*nudge_\.Start\(FROM_HERE, base::Milliseconds\(delay\)/);
+  assert.match(hinted, /if \(animation != &bounce_\) return;\s*PlaceChevron\(0\);\s*ScheduleNudge\(\);/);
+  // A bounce that is due goes only while the hint shows and the person has not scrolled; otherwise none follows.
+  assert.match(hinted, /if \(!scroll_hint::NudgeGoes\(hint_visible_, engaged_\) \|\| gfx::Animation::PrefersReducedMotion\(\)\) \{\s*nudges_ = scroll_hint::kNudges;[^\n]*\s*return;/);
+  assert.match(hinted, /\+\+nudges_;[\s\S]*?bounce_\.SetSlideDuration\(base::Milliseconds\(scroll_hint::kNudgeMs\)\)/);
+  // The move is the policy's half wave, on the chevron's own layer.
+  assert.match(hinted, /PlaceChevron\(scroll_hint::NudgeOffset\(static_cast<float>\(bounce_\.GetCurrentValue\(\)\)\)\)/);
+  assert.match(hinted, /chevron_->layer\(\)->SetTransform\(move\)/);
+  // Scrolling by the person, or a click on the chevron, ends it for good: the timer stops, a bounce in progress stops, and nothing is scheduled again.
+  assert.match(hinted, /if \(scroll_hint::ScrolledByUser\(offset_, offset, by_hint_\)\) Engage\(\);/);
+  assert.match(hinted, /void Engage\(\) \{\s*engaged_ = true;\s*nudge_\.Stop\(\);\s*StopBounce\(\);\s*\}/);
+  assert.match(hinted, /void ScrollDown\(\) \{[\s\S]*?Engage\(\);/);
+  assert.ok(!/^\s+engaged_ = false/m.test(hinted), 'it is never switched back on');
+  // The chevron's own glide is not the person scrolling.
+  assert.match(hinted, /void Glide\(float offset\) \{\s*by_hint_ = true;\s*scroll_->ScrollToOffset\(gfx::PointF\(0, offset\)\);\s*by_hint_ = false;\s*\}/);
+  // Hiding the hint stops a bounce in progress.
+  assert.match(hinted, /if \(!more\) StopBounce\(\);/);
+});
+
+test('a click on the chevron scrolls about a page, with a glide unless Reduce Motion is on', () => {
+  const editor = read('space_theme_editor.cc');
+  const hinted = editor.slice(editor.indexOf('class HintedScroll'), editor.indexOf('BEGIN_METADATA(HintedScroll)'));
+  assert.match(hinted, /ScrollChevron>\(base::BindRepeating\(&HintedScroll::ScrollDown, base::Unretained\(this\)\), ink\)/);
+  assert.match(hinted, /glide_to_ = scroll_hint::PageDownTarget\(glide_from_, static_cast<float>\(scroll_->GetVisibleRect\(\)\.height\(\)\), static_cast<float>\(rows->height\(\)\)\)/);
+  assert.match(hinted, /const int ms = scroll_hint::ScrollDurationMs\(gfx::Animation::PrefersReducedMotion\(\)\);/);
+  // No time, or nowhere to go: at once, with no animation.
+  assert.match(hinted, /if \(ms == 0 \|\| glide_to_ == glide_from_\) \{\s*Glide\(glide_to_\);\s*return;\s*\}/);
+  assert.match(hinted, /glide_\.SetSlideDuration\(base::Milliseconds\(ms\)\);\s*glide_\.Show\(\);/);
+  assert.match(hinted, /Glide\(gfx::Tween::FloatValueBetween\(glide_\.GetCurrentValue\(\), glide_from_, glide_to_\)\)/);
+  // The wheel over the chevron scrolls the rows.
+  assert.match(hinted, /bool OnMouseWheel\(const ui::MouseWheelEvent& event\) override \{ return scroll_->OnMouseWheel\(event\); \}/);
+});
+
+test('scroll_hint_policy.h is built into the popover smoke, the browser and the provenance list, and the smoke runs its checks', () => {
+  const build = read('BUILD.gn');
+  assert.match(build, /"theme_popover_policy\.h", "scroll_hint_policy\.h", "split_row_policy\.h"/, 'public to the browser sources that include it');
+  assert.match(build, /sources = \[ "theme_popover_smoke\.cc", "theme_popover_policy\.h", "scroll_hint_policy\.h" \]/);
+  assert.match(read('PROVENANCE.json'), /"scroll_hint_policy\.h"/);
+  assert.match(read('space_theme_editor.cc'), /#include "crescent\/scroll_hint_policy\.h"/);
+  const script = readFileSync(resolve(root, 'tools/check-policy-smokes.sh'), 'utf8');
+  assert.match(script, /run_block theme-popover-smoke "\$crescent\/theme_popover_smoke\.cc" "theme_popover_policy\.h scroll_hint_policy\.h"/);
+  // Every check the smoke's main makes is one the script runs.
+  const smoke = read('theme_popover_smoke.cc');
+  const calls = [...smoke.slice(smoke.indexOf('int main()')).matchAll(/^  (\w+)\(\);$/gm)].map(m => m[1]);
+  for (const name of ['HintShows', 'HintPage', 'HintNudge', 'HintMeasures']) assert.ok(calls.includes(name), `${name} is called`);
+  for (const name of calls) assert.ok(script.includes(name), `${name} is run by check-policy-smokes.sh`);
+  // The policy stays free of browser types, so that it builds anywhere.
+  assert.ok(!/#include "(base|crescent|ui|chrome)\//.test(read('scroll_hint_policy.h')));
+});
+
+test('the popover policy header is built into its smoke, the browser and the provenance list, and the smoke runs without Chromium', () => {
+  const build = read('BUILD.gn');
+  assert.match(build, /"theme_popover_policy\.h", "scroll_hint_policy\.h", "split_row_policy\.h"/, 'public to the browser sources that include it');
+  assert.match(build, /executable\("theme_popover_smoke"\)[\s\S]*?sources = \[ "theme_popover_smoke\.cc", "theme_popover_policy\.h", "scroll_hint_policy\.h" \]/);
+  assert.match(build, /":hub_chip_smoke",\s*":theme_popover_smoke",/);
+  assert.match(read('PROVENANCE.json'), /"theme_popover_policy\.h"/);
+  assert.match(read('PROVENANCE.json'), /"theme_popover_smoke\.cc"/);
+  const script = readFileSync(resolve(root, 'tools/check-policy-smokes.sh'), 'utf8');
+  assert.match(script, /run_block theme-popover-smoke "\$crescent\/theme_popover_smoke\.cc" "theme_popover_policy\.h scroll_hint_policy\.h"/);
+  assert.match(readFileSync(resolve(root, 'tools/chromium-sync-core-smoke.py'), 'utf8'), /'theme_popover_smoke'/);
+  assert.match(read('theme_popover_smoke.cc'), /\/\/ BEGIN theme-popover-smoke[\s\S]*\/\/ END theme-popover-smoke/);
+});
+
 test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(board, /const auto tokens=SpaceThemeTokens\(profile,id\)/);
   assert.doesNotMatch(board, /CurrentThemeTokens\(profile\)/);
@@ -66,7 +222,8 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
 });
 
 test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
-  assert.match(board, /SpaceOutline\(profile,target,id\)/);
+  assert.match(board, /CardRows\(profile,target,id\)/);
+  assert.match(views.slice(views.indexOf('std::vector<SpaceOutlineRow> CardRows(')), /SpaceOutline\(profile,target,space\)/, 'the card\'s rows start with the Space\'s outline');
   assert.match(views, /card->SetRows\(std::move\(outline\),page->open_folders\(\)\)/, 'every folder starts shut (unless opened on the page this one replaces)');
   assert.match(views, /std::set<std::string> open_folders;/, 'the open folders are kept in the page\'s state');
   assert.match(views, /SpacesBoard\(browser,kept\?&\*kept:nullptr\)/, 'and carried over a rebuild');
@@ -89,7 +246,8 @@ test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s
   assert.match(rowList, /PressPinRowButton\(row\(\)\.tab\.get\(\), event, button_\)/);
   assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
   assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
-  assert.match(rowList, /UniformRowGeometry\(shown_\.size\(\), row_height_, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics');
+  assert.match(rowList, /BuildRowGeometry\(heights, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics (the divider has its own height)');
+  assert.match(rowList, /heights\.push_back\(rows_\[index\]\.kind == SpaceOutlineRow::Kind::kDivider \|\| rows_\[index\]\.kind == SpaceOutlineRow::Kind::kSnoozeHeader \? kDividerHeight : row_height_\)/);
   assert.match(rowList, /row_height_ = SidebarRowHeight\(\);/);
   assert.match(rowList, /SplitRowHoverAlpha\(tokens\.increase_contrast\)/);
 });

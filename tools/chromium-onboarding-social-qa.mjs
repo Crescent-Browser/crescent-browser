@@ -129,9 +129,12 @@ try {
     await until(() => code, 'the selected browser to request the authorization URL');
     authorizationReady.resolve(true);
   }
-  await until(() => evaluate("document.body.dataset.step === '9'"), 'return to the Hub chooser');
+  // Signing in is the only thing page 1 does; with no library yet the next page is page 2, "How will you use Crescent?" (Just this Mac, or On several devices).
+  await until(() => evaluate("document.body.dataset.step === '9'"), 'return to page 2 (How will you use Crescent?)');
   assert.ok(exchanged && checked && hubLookups > 0, 'Expected a redeemed and verified native session and a Hub lookup');
-  assert.equal(await evaluate('document.activeElement.id'), 'title-9', 'Expected focus on the Hub chooser');
+  assert.equal(await evaluate('document.activeElement.id'), 'title-9', 'Expected focus on page 2');
+  assert.equal(await evaluate("document.getElementById('title-9').textContent"), 'How will you use Crescent?');
+  assert.equal(await evaluate("!!document.getElementById('setup-continue')"), false, 'Page 1 still has a way on without the account');
   if (expectedRoute === 'little-crescent') {
     await until(async () => (await cdp.send('Target.getTargets')).targetInfos.every(
       t => !t.url.startsWith(origin + '/api/auth/native/authorize') &&

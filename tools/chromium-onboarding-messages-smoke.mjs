@@ -1,6 +1,6 @@
 // Live regression check: a welcome-page message sent without its callback id is ignored, never a browser crash.
 // Headless, a throwaway Profile and an empty import source root, so nothing of the person's is read.
-// setDefaultBrowser is left out: it asks the system before it answers, and every message goes through the same check. localNetworkStatus and
+// setDefaultBrowser and openCloudCheckout are left out: the first asks the system before it answers, the second opens a payment page, and every message goes through the same check. localNetworkStatus and
 // openLocalNetworkSettings are in: without a callback id they do nothing (no probe, no System Settings window).
 //   node tools/chromium-onboarding-messages-smoke.mjs [browser binary] [report]
 import assert from 'node:assert/strict';
@@ -14,13 +14,18 @@ const reportPath = process.argv[3] || 'build/chromium-onboarding-messages-result
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const messages = ['accountSetup', 'hubRoutes', 'emailAuth', 'socialAuth', 'cancelSocialAuth', 'refreshSocialProviders', 'seedFavorites', 'setAdsAndTrackers', 'setOpenAtLogin', 'openLoginSettings', 'getState', 'getAppearance', 'getGuide', 'getLiveFacts', 'addSpaces', 'setMode', 'setLayout', 'setTheme', 'editTheme', 'detectSources',
   'previewSources', 'openImport', 'getImportProgress', 'getImportedSources', 'importSheetOpen', 'importRuns', 'setNotifications', 'setThirdPartyCookies', 'getDefaultBrowser',
-  'defaultBrowserReturned', 'localNetworkStatus', 'openLocalNetworkSettings', 'finish'];
+  'defaultBrowserReturned', 'localNetworkStatus', 'openLocalNetworkSettings', 'finish',
+  // The messages of the Crescent Cloud and first-pull steps (cloudEntitlement and pullFacts only read; the pull ones answer only to a callback id). openCloudCheckout is left out as well as
+  // setDefaultBrowser: it opens a payment page in the person's browser.
+  'macSyncChoice', 'pullFacts', 'cloudEntitlement', 'pullTryAgain', 'pullOpenNow'];
 const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'crescent-welcome-messages-')));
 await mkdir(resolve(directory, 'sources'));
 await mkdir(resolve(directory, 'Default'));
 await writeFile(resolve(directory, 'Default/Preferences'), JSON.stringify({
   download: {default_directory: resolve(directory, 'downloads'), prompt_for_download: false}}));
-const running = launchTestBrowser(browser, directory, null, 'Default', ['--headless=new', '--force-renderer-accessibility',
+// Welcome is driven from a tab here (the page-level QA way): the app moves such a tab to the setup window, which would end this page's debugger session, so the guard is turned off
+// with --crescent-allow-welcome-tab (see chromium-standalone-onboarding-qa.mjs for the guard itself).
+const running = launchTestBrowser(browser, directory, null, 'Default', ['--headless=new', '--force-renderer-accessibility', '--crescent-allow-welcome-tab',
   '--disable-features=MacAppCodeSignClone', `--crescent-import-source-root=${resolve(directory, 'sources')}`]);
 const report = {pass: false, sent: []};
 let socket;

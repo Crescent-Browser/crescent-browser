@@ -13,6 +13,7 @@
 
 #include "base/i18n/icu_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/settings_shortcut_catalog.h"
 #include "crescent/sidebar_commands.h"
@@ -554,6 +555,105 @@ void WakeIcon() {
   Check(crescent::AllSnoozedWakeName() == u"Wake now", "the wake button is named 'Wake now', as the menu's item says it");
 }
 
+// The page's search, its Wakes buckets, and what the chips of its filter panel keep (crescent/all_snoozed_policy.h).
+void SearchAndFilter() {
+  using crescent::AllSnoozedFilter;
+  using crescent::AllSnoozedWake;
+  // Search: the title or the address, compared without case; nothing typed keeps everything.
+  Check(crescent::AllSnoozedSearchKeeps(u"", u"Tax form", u"example.com/a"), "nothing typed keeps every pin");
+  Check(crescent::AllSnoozedSearchKeeps(u"   ", u"Tax form", u"example.com/a"), "only spaces typed keeps every pin");
+  Check(crescent::AllSnoozedSearchKeeps(u"TAX", u"Tax form", u"example.com/a"), "the search finds a title without regard to case");
+  Check(crescent::AllSnoozedSearchKeeps(u"example", u"Tax form", u"www.Example.com/a"), "the search finds an address");
+  Check(crescent::AllSnoozedSearchKeeps(u" tax ", u"Tax form", u""), "spaces around the words typed are not searched for");
+  Check(!crescent::AllSnoozedSearchKeeps(u"recipe", u"Tax form", u"example.com/a"), "a word in neither the title nor the address keeps no pin");
+
+  // Wake buckets, against fixed midnights: today ends 5h after now, tomorrow ends a day after that.
+  const crescent::AllSnoozedDayEdges edges{kNow + 5 * kMsPerHour, kNow + 5 * kMsPerHour + kMsPerDay};
+  const auto bucket = [&](int64_t after) { return crescent::AllSnoozedWakeOf(kNow + after, kNow, edges); };
+  Check(bucket(kMsPerMinute) == AllSnoozedWake::kWithinHour, "a pin that wakes in a minute is within the hour");
+  Check(bucket(kMsPerHour) == AllSnoozedWake::kWithinHour, "a pin that wakes in exactly an hour is within the hour");
+  Check(bucket(kMsPerHour + 1) == AllSnoozedWake::kToday, "a pin that wakes just after the hour, before midnight, is today");
+  Check(bucket(5 * kMsPerHour - 1) == AllSnoozedWake::kToday, "the last moment before midnight is today");
+  Check(bucket(5 * kMsPerHour) == AllSnoozedWake::kTomorrow, "midnight itself is tomorrow");
+  Check(bucket(5 * kMsPerHour + kMsPerDay - 1) == AllSnoozedWake::kTomorrow, "the last moment of tomorrow is tomorrow");
+  Check(bucket(5 * kMsPerHour + kMsPerDay) == AllSnoozedWake::kLater, "the midnight that ends tomorrow is later");
+  Check(bucket(30 * kMsPerDay) == AllSnoozedWake::kLater, "a pin that wakes in a month is later");
+  // The hour wins over the day: 20 minutes to the wake, a minute to midnight, is still "Within an Hour".
+  const crescent::AllSnoozedDayEdges soon{kNow + kMsPerMinute, kNow + kMsPerMinute + kMsPerDay};
+  Check(crescent::AllSnoozedWakeOf(kNow + 20 * kMsPerMinute, kNow, soon) == AllSnoozedWake::kWithinHour, "the first hour is its own bucket even across midnight");
+  // Every pin is in exactly one bucket, in order of time.
+  int64_t last = -1;
+  bool in_order = true;
+  for (int64_t after = kMsPerMinute; after < 40 * kMsPerDay; after += 7 * kMsPerMinute) {
+    const int64_t at = static_cast<int64_t>(bucket(after));
+    in_order = in_order && at >= last;
+    last = at;
+  }
+  Check(in_order, "the buckets run Within an Hour, Today, Tomorrow, Later as the time grows");
+  Check(crescent::AllSnoozedWakeWords(AllSnoozedWake::kWithinHour) == u"Within an Hour" && crescent::AllSnoozedWakeWords(AllSnoozedWake::kToday) == u"Today" &&
+        crescent::AllSnoozedWakeWords(AllSnoozedWake::kTomorrow) == u"Tomorrow" && crescent::AllSnoozedWakeWords(AllSnoozedWake::kLater) == u"Later",
+        "the chips of the Wakes row say Within an Hour, Today, Tomorrow, Later");
+  // The real midnights: after now, a day apart (give or take a clock change), and each at local 00:00.
+  const crescent::AllSnoozedDayEdges real = crescent::AllSnoozedEdgesAt(kNow);
+  Check(real.today_end_ms > kNow && real.today_end_ms - kNow <= 25 * kMsPerHour, "tonight's midnight is within the next 25 hours");
+  Check(real.tomorrow_end_ms - real.today_end_ms >= 23 * kMsPerHour && real.tomorrow_end_ms - real.today_end_ms <= 25 * kMsPerHour, "the next midnight is a day on");
+  base::Time::Exploded local;
+  base::Time::FromMillisecondsSinceUnixEpoch(real.today_end_ms).LocalExplode(&local);
+  Check(local.hour == 0 && local.minute == 0, "the day ends at local midnight");
+
+  // Filter: OR within a row, AND across rows, a row with nothing on filters nothing.
+  AllSnoozedPin a = Pin("work", "a", u"A", kNow + kMsPerHour, u"Home");
+  a.space_id = "s1";
+  AllSnoozedPin b = Pin("home", "b", u"B", kNow + kMsPerHour, u"Home");
+  b.space_id = "s1";  // the same id as a's Space, in another Profile
+  AllSnoozedFilter filter;
+  Check(crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) && filter.count() == 0, "no chip on keeps every pin");
+  filter.profiles = {"work"};
+  Check(crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) && !crescent::AllSnoozedFilterKeeps(filter, b, AllSnoozedWake::kToday), "a Profile chip keeps that Profile's pins");
+  filter.profiles = {"work", "home"};
+  Check(crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) && crescent::AllSnoozedFilterKeeps(filter, b, AllSnoozedWake::kToday), "two Profile chips are alternatives");
+  filter = {};
+  filter.spaces = {crescent::AllSnoozedPinKey("work", "s1")};
+  Check(crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) && !crescent::AllSnoozedFilterKeeps(filter, b, AllSnoozedWake::kToday),
+        "a Space chip is one Space of one Profile: another Profile's Space of the same id is not kept");
+  filter = {};
+  filter.wakes = {AllSnoozedWake::kTomorrow, AllSnoozedWake::kLater};
+  Check(!crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) && crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kTomorrow) &&
+        crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kLater), "Wakes chips are alternatives");
+  filter.profiles = {"work"};
+  filter.spaces = {crescent::AllSnoozedPinKey("work", "s1")};
+  Check(crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kLater) && !crescent::AllSnoozedFilterKeeps(filter, a, AllSnoozedWake::kToday) &&
+        !crescent::AllSnoozedFilterKeeps(filter, b, AllSnoozedWake::kLater), "the rows are all required: Profile and Space and Wake");
+  Check(filter.count() == 4, "the Filter button counts every chip on");
+  // A chip that is gone leaves the filter.
+  crescent::AllSnoozedPruneFilter(filter, {"home"}, {crescent::AllSnoozedPinKey("work", "s1")});
+  Check(filter.profiles.empty() && filter.spaces.size() == 1 && filter.wakes.size() == 2, "a Profile or Space that is no longer offered leaves the filter, the other chips stay");
+  Check(!crescent::AllSnoozedShowsProfileRow(0) && !crescent::AllSnoozedShowsProfileRow(1) && crescent::AllSnoozedShowsProfileRow(2), "the Profiles row shows only with more than one Profile listed");
+  Check(crescent::AllSnoozedKeptSignature({true, false, true}) == "101" && crescent::AllSnoozedKeptSignature({true, true}) != crescent::AllSnoozedKeptSignature({true, false}),
+        "which rows stay is part of what the page compares");
+
+  // The Space's icon is in front of its name in the row, and only when it has one.
+  AllSnoozedPin with_icon = Pin("p", "i", u"T", kNow + kMsPerHour, u"Home", {u"Reading"});
+  with_icon.space_icon = u"🏠";
+  Check(crescent::AllSnoozedPlace(with_icon, 1) == u"🏠 Home › Reading", "a Space's icon comes before its name in the row's place");
+  Check(crescent::AllSnoozedPlace(with_icon, 2) == u"p · 🏠 Home › Reading", "with several Profiles the Profile still comes first");
+  with_icon.space_icon.clear();
+  Check(crescent::AllSnoozedPlace(with_icon, 1) == u"Home › Reading", "a Space with no icon is its name alone");
+  with_icon.space_icon = u"🏠";
+  Check(crescent::AllSnoozedValue(with_icon, u"45m", 1) == u"snoozed, 45m left, in Home", "a screen reader hears the Space's name, not its icon");
+
+  // The Spaces chips: icon and name; two Profiles with a Space of one name also name their Profile.
+  std::vector<crescent::AllSnoozedSpaceOption> options = {
+      {"work", "s1", u"Work", u"Home", u"🏠"}, {"work", "s2", u"Work", u"Plans", u""}, {"home", "s1", u"Personal", u"Home", u"🌎"}};
+  auto chips = crescent::AllSnoozedSpaceChips(options, 2);
+  Check(chips.size() == 3 && chips[0].text == u"🏠 Home · Work" && chips[0].name == u"Home, Work Profile" && chips[2].text == u"🌎 Home · Personal",
+        "Spaces of one name in two Profiles say which Profile they are in");
+  Check(chips[1].text == u"Plans" && chips[1].name == u"Plans", "a Space with no icon and a name of its own is its name alone");
+  Check(chips[0].key == crescent::AllSnoozedPinKey("work", "s1") && chips[0].key != chips[2].key, "the chips' keys tell two Profiles' Spaces of one id apart");
+  chips = crescent::AllSnoozedSpaceChips(options, 1);
+  Check(chips[0].text == u"🏠 Home", "with one Profile the chips do not name it");
+}
+
 int main() {
   // Case folding needs ICU's data.
   if (!base::i18n::InitializeICU()) {
@@ -573,6 +673,7 @@ int main() {
   KeyAndDedupe();
   Signature();
   Looking();
+  SearchAndFilter();
   std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
   if (g_failures) return 1;
   std::cout << "ALL_SNOOZED_POLICY_PASS (" << g_checks << " checks)" << std::endl;
