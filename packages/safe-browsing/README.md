@@ -1,0 +1,81 @@
+# Crescent Safe Browsing proxy
+
+A Cloudflare Worker that gives Crescent Safe Browsing's threat lists from
+[Google Cloud Web Risk](https://cloud.google.com/web-risk/docs/update-api), in
+the v4 protocol Chromium already speaks. Crescent points Safe Browsing's list
+updates and hash lookups here (`crescent/safe_browsing_availability.h`); the
+browser carries no Google key.
+
+| Chromium asks | The proxy does |
+| --- | --- |
+| `GET /v4/threatListUpdates:fetch?$req=…` | One `threatLists.computeDiff` per list it serves (free), answered as a v4 `FetchThreatListUpdatesResponse`. |
+| `GET /v4/fullHashes:find?$req=…` | `hashes.search` (billed) for each prefix no cache answers, answered as a v4 `FindFullHashesResponse`. |
+
+`POST` with the message as the body works too. Anything else is 404.
+
+## Lists
+
+Web Risk has three lists. Chromium's URL lists map onto them:
+
+| Chromium list (v4 threat type) | Web Risk list |
+| --- | --- |
+| Malware (`MALWARE_THREAT`) | `MALWARE` |
+| Binary malware, for download addresses (`MALICIOUS_BINARY`) | `MALWARE` |
+| Phishing (`SOCIAL_ENGINEERING_PUBLIC`, `SOCIAL_ENGINEERING`) | `SOCIAL_ENGINEERING` |
+| Unwanted software (`UNWANTED_SOFTWARE`) | `UNWANTED_SOFTWARE` |
+
+Every other list Chromium asks for (billing, allowlists, extensions, subresource
+filter, suspicious sites) is answered as a full update with no entries, under
+the fixed state `~crescent-empty-list`, so its store is valid and matches
+nothing. Lists come uncompressed (`RAW`): Web Risk's hashes go to the browser
+exactly as sent, with Web Risk's checksum.
+
+## Cost and caching
+
+Only `hashes.search` costs money ($50 per 1,000 calls at list price). It runs
+when a page's address matches a 4-byte prefix in the browser's local list and
+no cache has a current answer:
+
+1. the browser's own cache (Chromium, by the durations the proxy passes on);
+2. this location's cache (Cloudflare Cache API);
+3. the global ledger (`SafeBrowsingLedger`, one Durable Object).
+
+An answer is shared by every browser until Web Risk's expiry for it: the found
+hashes' `expireTime` (typically minutes) and the prefix's `negativeExpireTime`
+(typically an hour). So a prefix costs at most about one call per expiry period,
+however many people visit the page. List diffs are cached per list and version
+until Web Risk's `recommendedNextDiff`, which also keeps the project under Web
+Risk's 600 `computeDiff` requests a minute.
+
+The ledger also counts billed calls per UTC day against
+`DAILY_HASH_SEARCH_BUDGET` (1,000 in production, at most $50 a day; 100 for
+dev). Past it, and past the per-address limit (60 uncached lookups a minute,
+`HASH_LOOKUPS`), lookups are refused with 503 or 429: Chromium backs off and
+treats the page as safe meanwhile, so browsing goes on unprotected rather than
+stopping. Web Risk's own errors are answered the same way.
+
+## Privacy
+
+- Google sees the proxy's requests, never a person's address, and gets only
+  hash prefixes, as with Google's own Safe Browsing.
+- The proxy reads the client address only for the per-address limit. It logs
+  nothing (`observability` is off) and stores only the shared, per-prefix
+  answers, which name no person.
+- The Web Risk key is a Worker secret and never appears in an answer or error.
+
+## Deploy
+
+Not deployed yet; see [docs/plans/safe-browsing.md](../../docs/plans/safe-browsing.md).
+
+```sh
+npx wrangler secret put WEB_RISK_API_KEY --env dev   # a key limited to the Web Risk API
+npx wrangler deploy --env dev
+```
+
+## Tests
+
+`npm test` here (or the repository's `npm test`) runs `test/proxy.test.mjs`
+with a made-up Web Risk. `tools/chromium-safe-browsing-proxy-qa.mjs` runs the
+proxy on this computer against a Crescent build: the browser must fetch its
+lists from it, show the warning for a listed page, block a download from a
+listed address, and send nothing to Google's Safe Browsing hosts.
