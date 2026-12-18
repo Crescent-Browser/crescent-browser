@@ -183,6 +183,7 @@ struct BoardDropFacts {
   bool split = false;         // a split view's row (pinned, or in Today)
   bool from_today = false;    // the dragged row is a Today tab
   bool to_today = false;      // it would land in a Space's Today
+  bool to_snoozed = false;    // the pointer is over a card's Snoozed section (its header or a snoozed row): nothing is dropped there
   bool grouped = false;       // the dragged tab is in a tab group
   bool holds_split = false;   // a folder with a split view inside it
   bool holds_snapshot = false;  // a saved page (snapshot) among the pages: a file in this Profile's own folder, which cannot go to another Profile
@@ -196,6 +197,8 @@ struct BoardDropFacts {
 
 // Why a row cannot be dropped there: one short line the dragged copy shows (the sidebar's own words where it has them); empty when it can.
 inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
+  // A pin sleeps through its menu or the Snooze command, which ask for a time; a drop has none to give.
+  if (facts.to_snoozed) return u"Can't snooze by dragging";
   if (facts.to_today && facts.folder) return u"A folder can't go to Today";
   // A tab in a group keeps its group where it is (the sidebar's own line takes no tab of a group either).
   if (facts.grouped) return u"A tab in a tab group can't be moved here yet";

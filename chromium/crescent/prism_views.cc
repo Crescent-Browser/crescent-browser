@@ -42,7 +42,9 @@
 #include "crescent/hosted_follow.h"
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
+#include "crescent/hub_presence.h"
 #include "crescent/mac_sync.h"
+#include "crescent/phone_sync.h"
 #include "crescent/plan_end.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/workspace_commands.h"
@@ -87,6 +89,19 @@
 #include "ui/views/view_tracker.h"
 
 namespace crescent {
+
+namespace hub_presence {
+// hub_presence.h: its one instance, constructor and destructor live here, beside the indicator that uses them.
+HubPresence* HubPresence::Get() {
+  static base::NoDestructor<HubPresence> instance;
+  return instance.get();
+}
+HubPresence::HubPresence() {
+  phone_sync_ = phone_sync::PhoneSync::Get()->Subscribe(base::BindRepeating(&HubPresence::Follow, base::Unretained(this)));
+}
+HubPresence::~HubPresence() = default;
+}  // namespace hub_presence
+
 namespace {
 
 // Registers the theme prefs (and Prism's colour mode) on a registrar.
@@ -548,8 +563,10 @@ bool ReleaseHiddenBackdrops() {
 
 // The sidebar's header, beside the traffic lights: the button that hides it.
 // Back, forward, reload and the address are in the page bars.
-// The sync status: a cloud and one short word beside the sidebar toggle, quieter than the toggle (the secondary text colour, small, no fill but a faint hover). From the Profile's real state: this Mac's connection to the Hub
-// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends, waits for the person (HostedMove, PlanEnd). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
+// The sync chip beside the sidebar toggle, quieter than the toggle (the secondary text colour, small, no fill but a faint hover): nothing on a browser that does not sync, the sync status (a cloud and one short word)
+// on a Mac that syncs through a Hub elsewhere, and on the Mac that is the Hub the Hub indicator (a Hub icon and "Hub · 3 devices"). From the Profile's real state: this Mac's connection to the Hub (MacSync, DesktopSyncJoin),
+// whether the Hub is on this Mac (CloudAccount, PhoneSync) and how many other devices are connected to it now (HubPresence), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends,
+// waits for the person (HostedMove, PlanEnd). What shows, and the words, are decided in crescent/sync_status_policy.h; a click opens Settings > Account, and the tooltip and the accessible name say it in a sentence.
 SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   using Phase = mac_sync::View::Phase;
   switch (phase) {
@@ -583,6 +600,15 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
   Profile* account_profile = sync->AccountProfile();
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
+  // The Hub that runs on this Mac, whoever started it (the account's, or phone sync turned on here), and the devices connected to it now.
+  using HubKind = phone_sync::View::Kind;
+  switch (phone_sync::PhoneSync::Get()->view().kind) {
+    case HubKind::kOff: facts.hub_service = HubService::kOff; break;
+    case HubKind::kStarting: facts.hub_service = HubService::kStarting; break;
+    case HubKind::kOn: facts.hub_service = HubService::kOn; break;
+    case HubKind::kError: facts.hub_service = HubService::kError; break;
+  }
+  facts.hub_devices = hub_presence::HubPresence::Get()->connected();
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
   facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
@@ -626,6 +652,37 @@ class CloudIcon : public gfx::CanvasImageSource {
   SyncStatusKind kind_;
 };
 
+// The Hub: a centre joined to three devices round it; dimmed, with a dot, while the Hub is not running.
+class HubIcon : public gfx::CanvasImageSource {
+ public:
+  HubIcon(SkColor ink, SyncStatusKind kind) : gfx::CanvasImageSource(gfx::Size(16, 16)), ink_(ink), kind_(kind) {}
+  void Draw(gfx::Canvas* canvas) override {
+    const bool down = kind_ == SyncStatusKind::kHubDown;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(ink_, down ? 0x7A : 0xFF));
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1.3f);
+    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
+    const gfx::PointF centre(8, 8.5f);
+    const gfx::PointF devices[] = {gfx::PointF(3, 4), gfx::PointF(13, 4), gfx::PointF(8, 14)};
+    for (const gfx::PointF& device : devices) canvas->DrawLine(centre, device, flags);
+    flags.setStyle(cc::PaintFlags::kFill_Style);
+    canvas->DrawCircle(centre, 3.0f, flags);
+    for (const gfx::PointF& device : devices) canvas->DrawCircle(device, 1.9f, flags);
+    if (down) {
+      cc::PaintFlags dot;
+      dot.setAntiAlias(true);
+      dot.setColor(SkColorSetRGB(0xE5, 0x6B, 0x5D));
+      canvas->DrawCircle(gfx::PointF(13, 12.5f), 2.4f, dot);
+    }
+  }
+
+ private:
+  SkColor ink_;
+  SyncStatusKind kind_;
+};
+
 class SyncStatusButton : public views::Button {
   METADATA_HEADER(SyncStatusButton, views::Button)
 
@@ -646,6 +703,8 @@ class SyncStatusButton : public views::Button {
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
     plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
     follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
+    hub_subscription_ = phone_sync::PhoneSync::Get()->Subscribe(changed);               // the Hub on this Mac starting, running, stopped
+    presence_subscription_ = hub_presence::HubPresence::Get()->Subscribe(changed);     // and the devices connected to it
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
     Update();
@@ -653,7 +712,14 @@ class SyncStatusButton : public views::Button {
 
   gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
     if (status_.kind == SyncStatusKind::kHidden) return gfx::Size();
-    return gfx::Size(kPad + kIcon + kGap + gfx::GetStringWidth(status_.word, Font()) + kPad, 26);
+    return gfx::Size(WidthFor(Word()), 26);
+  }
+  // The width from this chip's left edge to the sidebar's edge, which the header that holds it works out (SidebarNavigationControls::FitChip), 0 until it is laid out. The chip takes what its words need of it;
+  // when even that is not enough for the full word it shows the short one (ChipIsCompact, ChipWord in sync_status_policy.h). Independent of the chip's own size, so that it cannot flip back and forth.
+  void SetRoom(int room) {
+    if (room == room_) return;
+    room_ = room;
+    Fit();
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
     if (status_.kind == SyncStatusKind::kHidden) return;
@@ -664,8 +730,10 @@ class SyncStatusButton : public views::Button {
       flags.setColor(SkColorSetA(ink, GetState() == STATE_PRESSED ? 0x26 : 0x18));
       canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 6, flags);
     }
-    canvas->DrawImageInt(gfx::CanvasImageSource::MakeImageSkia<CloudIcon>(ink, status_.kind), kPad, (height() - kIcon) / 2);
-    canvas->DrawStringRectWithFlags(status_.word, Font(), SkColorSetA(ink, 0xE0),
+    const bool hub = status_.kind == SyncStatusKind::kHub || status_.kind == SyncStatusKind::kHubDown;
+    canvas->DrawImageInt(hub ? gfx::CanvasImageSource::MakeImageSkia<HubIcon>(ink, status_.kind) : gfx::CanvasImageSource::MakeImageSkia<CloudIcon>(ink, status_.kind), kPad,
+                         (height() - kIcon) / 2);
+    canvas->DrawStringRectWithFlags(Word(), Font(), SkColorSetA(ink, 0xE0),
                                     gfx::Rect(kPad + kIcon + kGap, 0, std::max(0, width() - kPad - kIcon - kGap - kPad), height()),
                                     gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
   }
@@ -678,6 +746,17 @@ class SyncStatusButton : public views::Button {
  private:
   static constexpr int kPad = 6, kIcon = 16, kGap = 3;
   static gfx::FontList Font() { return gfx::FontList().DeriveWithSizeDelta(-1); }
+  static int WidthFor(const std::u16string& word) { return kPad + kIcon + kGap + gfx::GetStringWidth(word, Font()) + kPad; }
+  // What the chip writes: the status's word, or the short form of it while the header has no room for the whole word. The tooltip and the accessible name are the sentence either way.
+  const std::u16string& Word() const { return compact_ ? short_word_ : status_.word; }
+  // Whether the full word fits in the room; true if it does not. Called when the room or the word changes.
+  void Fit() {
+    const bool compact = ChipIsCompact(room_, WidthFor(status_.word));
+    if (compact == compact_) return;
+    compact_ = compact;
+    PreferredSizeChanged();
+    SchedulePaint();
+  }
   // The secondary text colour of the sidebar's theme: quieter than the toggle's icon.
   SkColor Ink() const {
     if (browser_) return SkColor(CurrentThemeTokens(browser_->GetProfile()).text_dim);
@@ -693,9 +772,12 @@ class SyncStatusButton : public views::Button {
   void Update() {
     queued_ = false;
     if (!browser_) return;
-    const SyncStatus next = SyncStatusOf(SyncStatusFactsFor(browser_->GetProfile()));
+    const SyncStatusFacts facts = SyncStatusFactsFor(browser_->GetProfile());
+    const SyncStatus next = SyncStatusOf(facts);
     if (next.kind == status_.kind && next.sentence == status_.sentence) return;
     status_ = next;
+    short_word_ = ChipWord(facts, status_, /*compact=*/true);
+    compact_ = ChipIsCompact(room_, WidthFor(status_.word));
     SetVisible(status_.kind != SyncStatusKind::kHidden);
     SetTooltipText(status_.sentence);
     GetViewAccessibility().SetName(status_.sentence.empty() ? u"Sync status" : status_.sentence);
@@ -705,8 +787,11 @@ class SyncStatusButton : public views::Button {
 
   base::WeakPtr<BrowserWindowInterface> browser_;
   SyncStatus status_;
+  std::u16string short_word_;  // status_.word in its short form (ChipWord), for when the header has no room
+  int room_ = 0;
+  bool compact_ = false;
   bool queued_ = false;
-  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, plan_subscription_, follow_subscription_;
+  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, plan_subscription_, follow_subscription_, hub_subscription_, presence_subscription_;
   base::WeakPtrFactory<SyncStatusButton> weak_{this};
 };
 BEGIN_METADATA(SyncStatusButton)
@@ -718,7 +803,7 @@ class SidebarNavigationControls : public views::View {
   explicit SidebarNavigationControls(BrowserWindowInterface* browser)
       : browser_(browser->GetWeakPtr()) {
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 2));
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), kSpacing));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     auto button = views::CreateVectorImageButtonWithNativeTheme(
         base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
@@ -727,14 +812,15 @@ class SidebarNavigationControls : public views::View {
         kColorToolbarButtonIcon, kColorToolbarButtonIconInactive, kColorToolbarButtonIconHovered);
     button->SetTooltipText(u"Hide Sidebar");
     button->GetViewAccessibility().SetName(u"Hide Sidebar");
-    button->SetPreferredSize(gfx::Size(26, 28));
+    button->SetPreferredSize(gfx::Size(kToggleWidth, 28));
     button_ = AddChildView(std::move(button));
     SetShortcutTooltip(button_, browser, u"Hide Sidebar", kToggleSidebarCommand);
     // The sync status, right of the toggle (not in a window without one: Incognito, Guest).
-    AddChildView(std::make_unique<SyncStatusButton>(browser));
+    chip_ = AddChildView(std::make_unique<SyncStatusButton>(browser));
   }
-  // The sidebar may have moved to the window's other side.
+  // The header is as wide as the sidebar less the window buttons (VerticalTabStripTopContainer lays these controls out to the sidebar's edge). The sidebar may have moved to the window's other side.
   void OnBoundsChanged(const gfx::Rect&) override {
+    FitChip();
     if (on_right_ == SidebarIsOnRight()) return;
     on_right_ = SidebarIsOnRight();
     views::SetImageFromVectorIconWithColor(
@@ -742,8 +828,14 @@ class SidebarNavigationControls : public views::View {
         views::IconColors(kColorToolbarButtonIcon, kColorToolbarButtonIconInactive, kColorToolbarButtonIconHovered));
   }
  private:
+  static constexpr int kSpacing = 2, kToggleWidth = 26;
+  // The chip may use everything right of the toggle up to the sidebar's edge, and only when the full word does not fit there does it show the short one (ChipIsCompact in sync_status_policy.h). From this
+  // view's own width and the toggle's, never from the chip's: its size follows its words, so it cannot say how much room there is.
+  void FitChip() { chip_->SetRoom(std::max(0, width() - kToggleWidth - kSpacing)); }
+
   base::WeakPtr<BrowserWindowInterface> browser_;
   raw_ptr<views::ImageButton> button_ = nullptr;
+  raw_ptr<SyncStatusButton> chip_ = nullptr;
   bool on_right_ = SidebarIsOnRight();
 };
 BEGIN_METADATA(SidebarNavigationControls)

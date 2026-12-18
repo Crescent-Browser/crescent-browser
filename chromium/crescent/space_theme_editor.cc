@@ -46,6 +46,8 @@
 #include "crescent/look_history.h"
 #include "crescent/profile_look.h"
 #include "crescent/theme_choices.h"
+#include "crescent/scroll_hint_policy.h"
+#include "crescent/theme_popover_policy.h"
 #include "crescent/theme_save.h"
 #include "crescent/theme_slots.h"
 #include "ui/gfx/text_utils.h"
@@ -72,6 +74,12 @@
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_delegate.h"
+#include "ui/gfx/animation/slide_animation.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/views/controls/button/button.h"
 #include "ui/events/event.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/image/image_skia.h"
@@ -612,14 +620,238 @@ void ShowSaveThemeDialog(gfx::NativeWindow parent, const ThemeSettings& look,
 
 // --------------------------------------------------------------- Editor --
 
+// The popover's title, as the header row shows it and VoiceOver names the popover.
+constexpr const char16_t* kPopoverTitle = u"Sidebar appearance";
+
+// ------------------------------------------------------ The scroll hint --
+
+// The faint end of the popover's body: its background, fading in from nothing over the lowest rows, so that the chevron has a ground to stand on. It takes no events: the rows under it stay in reach.
+class ScrollFade : public views::View {
+  METADATA_HEADER(ScrollFade, views::View)
+
+ public:
+  explicit ScrollFade(SkColor panel) : panel_(panel) {
+    SetCanProcessEventsWithinSubtree(false);
+    GetViewAccessibility().SetIsIgnored(true);
+    SetPaintToLayer();  // above the scrolling rows, which may be on a layer of their own
+    layer()->SetFillsBoundsOpaquely(false);
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    const SkPoint points[2] = {{0, 0}, {0, static_cast<float>(height())}};
+    const SkColor4f colors[2] = {SkColor4f::FromColor(SkColorSetA(panel_, 0)), SkColor4f::FromColor(SkColorSetA(panel_, 0xFF))};
+    const SkScalar stops[2] = {0, 1};
+    cc::PaintFlags flags;
+    flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, stops, 2, SkTileMode::kClamp));
+    canvas->DrawRect(gfx::RectF(GetLocalBounds()), flags);
+  }
+
+ private:
+  SkColor panel_;
+};
+BEGIN_METADATA(ScrollFade)
+END_METADATA
+
+// The down chevron: a button ("Show more") that scrolls a page. VoiceOver reaches it while it shows; it takes no Tab stop of its own (the keys scroll the panel as they move the focus).
+class ScrollChevron : public views::Button {
+  METADATA_HEADER(ScrollChevron, views::Button)
+
+ public:
+  ScrollChevron(PressedCallback callback, SkColor ink) : views::Button(std::move(callback)), ink_(ink) {
+    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+    SetTooltipText(u"Show more");
+    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
+    GetViewAccessibility().SetName(u"Show more");
+    SetPaintToLayer();  // the nudge moves the layer
+    layer()->SetFillsBoundsOpaquely(false);
+  }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      cc::PaintFlags hover;
+      hover.setAntiAlias(true);
+      hover.setColor(SkColorSetA(ink_, GetState() == STATE_PRESSED ? 0x26 : 0x18));
+      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), height() / 2.f, hover);
+    }
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1.8f);
+    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
+    flags.setColor(SkColorSetA(ink_, 0xC0));
+    const gfx::PointF centre(width() / 2.f, height() / 2.f);
+    canvas->DrawLine(gfx::PointF(centre.x() - 5, centre.y() - 2.5f), gfx::PointF(centre.x(), centre.y() + 2.5f), flags);
+    canvas->DrawLine(gfx::PointF(centre.x(), centre.y() + 2.5f), gfx::PointF(centre.x() + 5, centre.y() - 2.5f), flags);
+  }
+  void StateChanged(ButtonState) override { SchedulePaint(); }
+
+ private:
+  SkColor ink_;
+};
+BEGIN_METADATA(ScrollChevron)
+END_METADATA
+
+// The body of the "Sidebar appearance" popover: its scroll view, and over the scroll view's lowest rows the hint that there is more below (crescent/scroll_hint_policy.h, which has every rule): the fade and the
+// chevron, shown only while there is more below. A few seconds after the popover opens the chevron bounces, up to three times, until the person scrolls; a click on it scrolls about a page, with a glide
+// unless Reduce Motion is on, which also keeps the chevron still.
+class HintedScroll : public views::View, public gfx::AnimationDelegate, public views::ViewObserver {
+  METADATA_HEADER(HintedScroll, views::View)
+
+ public:
+  // `panel` is the popover's background, `ink` its text colour, `rows_shown` the height of what shows of the rows.
+  HintedScroll(SkColor panel, SkColor ink, int rows_shown) {
+    scroll_ = AddChildView(std::make_unique<views::ScrollView>());
+    crescent::UseSubtleScrollBars(scroll_, ink);
+    scroll_->SetBackgroundColor(panel);
+    // A fixed height, so that the popover keeps its size (and so its place) as the rows come and go.
+    scroll_->ClipHeightTo(rows_shown, rows_shown);
+    fade_ = AddChildView(std::make_unique<ScrollFade>(panel));
+    chevron_ = AddChildView(std::make_unique<ScrollChevron>(base::BindRepeating(&HintedScroll::ScrollDown, base::Unretained(this)), ink));
+    fade_->SetVisible(false);
+    chevron_->SetVisible(false);
+    bounce_.SetTweenType(gfx::Tween::LINEAR);
+    glide_.SetTweenType(gfx::Tween::EASE_OUT);
+    scrolled_ = scroll_->AddContentsScrolledCallback(base::BindRepeating(&HintedScroll::Scrolled, base::Unretained(this)));
+  }
+
+  // The rows, which scroll.
+  void SetBody(std::unique_ptr<views::View> body) {
+    views::View* rows = body.get();
+    scroll_->SetContents(std::move(body));
+    contents_observation_.Observe(rows);
+  }
+
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override { return scroll_->GetPreferredSize(available); }
+  void Layout(PassKey) override {
+    scroll_->SetBoundsRect(GetLocalBounds());
+    const int fade = std::min(height(), scroll_hint::kFadeHeight);
+    fade_->SetBoundsRect(gfx::Rect(0, height() - fade, width(), fade));
+    const int chevron_height = std::min(height(), scroll_hint::kChevronHeight);
+    const int chevron_width = std::min(width(), scroll_hint::kChevronWidth);
+    chevron_->SetBoundsRect(gfx::Rect((width() - chevron_width) / 2, std::max(0, height() - chevron_height - scroll_hint::kChevronInset), chevron_width, chevron_height));
+    Update();
+  }
+  // The popover is in a window: the first bounce is due a few seconds from now.
+  void AddedToWidget() override { ScheduleNudge(); }
+  // The wheel over the chevron scrolls the rows, as it does anywhere else in the body.
+  bool OnMouseWheel(const ui::MouseWheelEvent& event) override { return scroll_->OnMouseWheel(event); }
+
+  // views::ViewObserver: the rows were laid out again, or moved by a scroll.
+  void OnViewBoundsChanged(views::View*) override { Update(); }
+
+  // gfx::AnimationDelegate:
+  void AnimationProgressed(const gfx::Animation* animation) override {
+    if (animation == &glide_) Glide(gfx::Tween::FloatValueBetween(glide_.GetCurrentValue(), glide_from_, glide_to_));
+    else if (animation == &bounce_) PlaceChevron(scroll_hint::NudgeOffset(static_cast<float>(bounce_.GetCurrentValue())));
+  }
+  void AnimationEnded(const gfx::Animation* animation) override {
+    if (animation != &bounce_) return;
+    PlaceChevron(0);
+    ScheduleNudge();  // none if all went, or the person has scrolled
+  }
+  void AnimationCanceled(const gfx::Animation* animation) override {
+    if (animation == &bounce_) PlaceChevron(0);
+  }
+
+ private:
+  // More below than shows (scroll_hint::HintVisible): the fade and the chevron come and go with it.
+  void Update() {
+    views::View* rows = scroll_->contents();
+    const bool more = rows && scroll_hint::HintVisible(static_cast<float>(rows->height()), static_cast<float>(scroll_->GetVisibleRect().height()), scroll_->CurrentOffset().y());
+    if (more == hint_visible_) return;
+    hint_visible_ = more;
+    fade_->SetVisible(more);
+    chevron_->SetVisible(more);
+    if (!more) StopBounce();
+  }
+  // Something scrolled the rows: the person (wheel, trackpad, bar, a key moving the focus), or this hint's own glide.
+  void Scrolled() {
+    const float offset = scroll_->CurrentOffset().y();
+    if (scroll_hint::ScrolledByUser(offset_, offset, by_hint_)) Engage();
+    offset_ = offset;
+    Update();
+  }
+  // The person has used the panel, or the chevron: no more nudges, ever.
+  void Engage() {
+    engaged_ = true;
+    nudge_.Stop();
+    StopBounce();
+  }
+  void ScrollDown() {
+    views::View* rows = scroll_->contents();
+    if (!rows) return;
+    Engage();
+    glide_from_ = scroll_->CurrentOffset().y();
+    glide_to_ = scroll_hint::PageDownTarget(glide_from_, static_cast<float>(scroll_->GetVisibleRect().height()), static_cast<float>(rows->height()));
+    const int ms = scroll_hint::ScrollDurationMs(gfx::Animation::PrefersReducedMotion());
+    glide_.Reset(0);
+    if (ms == 0 || glide_to_ == glide_from_) {
+      Glide(glide_to_);
+      return;
+    }
+    glide_.SetSlideDuration(base::Milliseconds(ms));
+    glide_.Show();
+  }
+  void Glide(float offset) {
+    by_hint_ = true;
+    scroll_->ScrollToOffset(gfx::PointF(0, offset));
+    by_hint_ = false;
+  }
+  // The nudge: wait for the next bounce (scroll_hint::NudgeDelayMs), then bounce if it is still needed (NudgeGoes).
+  void ScheduleNudge() {
+    const int delay = scroll_hint::NudgeDelayMs(nudges_, engaged_, gfx::Animation::PrefersReducedMotion());
+    if (delay < 0) return;
+    nudge_.Start(FROM_HERE, base::Milliseconds(delay), base::BindOnce(&HintedScroll::NudgeDue, base::Unretained(this)));
+  }
+  void NudgeDue() {
+    if (!scroll_hint::NudgeGoes(hint_visible_, engaged_) || gfx::Animation::PrefersReducedMotion()) {
+      nudges_ = scroll_hint::kNudges;  // no longer needed: no later one either
+      return;
+    }
+    ++nudges_;
+    bounce_.Reset(0);
+    bounce_.SetSlideDuration(base::Milliseconds(scroll_hint::kNudgeMs));
+    bounce_.Show();
+  }
+  void StopBounce() {
+    bounce_.Reset(0);
+    PlaceChevron(0);
+  }
+  void PlaceChevron(float down) {
+    gfx::Transform move;
+    move.Translate(0, down);
+    chevron_->layer()->SetTransform(move);
+  }
+
+  raw_ptr<views::ScrollView> scroll_ = nullptr;
+  raw_ptr<ScrollFade> fade_ = nullptr;
+  raw_ptr<ScrollChevron> chevron_ = nullptr;
+  bool hint_visible_ = false;
+  bool engaged_ = false;  // the person scrolled or used the chevron
+  bool by_hint_ = false;  // the scroll in progress is the chevron's own
+  int nudges_ = 0;
+  float offset_ = 0;
+  float glide_from_ = 0, glide_to_ = 0;
+  base::OneShotTimer nudge_;
+  gfx::SlideAnimation bounce_{this};
+  gfx::SlideAnimation glide_{this};
+  base::CallbackListSubscription scrolled_;
+  base::ScopedObservation<views::View, views::ViewObserver> contents_observation_{this};
+};
+BEGIN_METADATA(HintedScroll)
+END_METADATA
+
+
 class SpaceThemeEditorView : public LookHost, public views::View {
   METADATA_HEADER(SpaceThemeEditorView, views::View)
 
  public:
   static constexpr size_t kSwatchesPerPage = 5;
 
-  SpaceThemeEditorView(Profile* profile, BrowserWindowInterface* window, std::string space)
-      : window_(window ? window->GetWeakPtr() : nullptr),
+  // `popover_body` > 0: the editor of Welcome's "Sidebar appearance" popover (ShowProfileThemeEditor, crescent/theme_popover_policy.h): one header row (the title; the
+  // light / dark / system switch, Shuffle, Undo; Done) above the rest, which scrolls in a view `popover_body` high. With 0, as in the bubbles beside the sidebar,
+  // Shuffle and Undo are a row at the top, the switch is in the colour field's box and everything is in one column.
+  SpaceThemeEditorView(Profile* profile, BrowserWindowInterface* window, std::string space, int popover_body = 0)
+      : popover_(popover_body > 0),
+        window_(window ? window->GetWeakPtr() : nullptr),
         profile_target_(window ? nullptr : profile->GetWeakPtr()),
         profile_path_(profile->GetOriginalProfile()->GetPath()),
         space_(std::move(space)),
@@ -632,56 +864,56 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       if (IsChosen(settings_, choices_[i])) page_ = i / kSwatchesPerPage;
 
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(), popover_ ? theme_popover::kRowGap : 10));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
 
-    // Shuffle and Undo (crescent/look_history.h).
-    auto* tools = AddChildView(std::make_unique<views::View>());
-    auto* tools_layout = tools->SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
-    tools_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
-    shuffle_ = tools->AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&SpaceThemeEditorView::Shuffle, base::Unretained(this)), u"Shuffle"));
-    shuffle_->SetTooltipText(u"Suggest a new look");
-    undo_ = tools->AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&SpaceThemeEditorView::Undo, base::Unretained(this)), u"Undo"));
-    // The editor's own key (AcceleratorPressed), written for the platform.
-    SetShortcutTooltip(undo_, base::BindRepeating([]() -> std::optional<ShortcutTip> {
-      return ShortcutTip{.name = u"Undo", .shortcut = ui::Accelerator(ui::VKEY_Z, ui::EF_PLATFORM_ACCELERATOR)};
-    }));
-    for (auto* button : {shuffle_.get(), undo_.get()}) {
-      button->SetTextSubpixelRenderingEnabled(false);
-      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    // Every row below is added to `host_`: this view, or in the popover the body that scrolls under the header.
+    host_ = this;
+    if (popover_) {
+      BuildHeader();
+      // The rows scroll under the header, in a view of a fixed height (so that the popover keeps its size, and so its place, as rows come and go), with a hint at the bottom while there is more below.
+      auto* scroll = AddChildView(std::make_unique<HintedScroll>(SkColor(tokens_.panel), SkColor(tokens_.panel_text), popover_body));
+      auto body = std::make_unique<views::View>();
+      auto* body_layout = body->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(2, 2), 10));
+      body_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+      host_ = body.get();
+      scroll->SetBody(std::move(body));
+    } else {
+      // Shuffle and Undo (crescent/look_history.h).
+      auto* tools = host_->AddChildView(std::make_unique<views::View>());
+      auto* tools_layout = tools->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
+      tools_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+      shuffle_ = tools->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&SpaceThemeEditorView::Shuffle, base::Unretained(this)), u"Shuffle"));
+      shuffle_->SetTooltipText(u"Suggest a new look");
+      undo_ = tools->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&SpaceThemeEditorView::Undo, base::Unretained(this)), u"Undo"));
+      // The editor's own key (AcceleratorPressed), written for the platform.
+      SetShortcutTooltip(undo_, base::BindRepeating([]() -> std::optional<ShortcutTip> {
+        return ShortcutTip{.name = u"Undo", .shortcut = ui::Accelerator(ui::VKEY_Z, ui::EF_PLATFORM_ACCELERATOR)};
+      }));
+      for (auto* button : {shuffle_.get(), undo_.get()}) {
+        button->SetTextSubpixelRenderingEnabled(false);
+        button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+      }
     }
 
     // The dotted field: mode toggles, the colour handles, −/+.
-    field_box_ = AddChildView(std::make_unique<views::View>());
+    field_box_ = host_->AddChildView(std::make_unique<views::View>());
     auto* box_layout = field_box_->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 4));
     box_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
-    auto* modes = field_box_->AddChildView(std::make_unique<views::View>());
-    auto* modes_layout = modes->SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
-    modes_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
-    const std::pair<ThemeScheme, const char16_t*> kModes[] = {
-        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀"}, {ThemeScheme::kDark, u"☾"}};
-    for (const auto& [scheme, glyph] : kModes) {
-      auto* button = modes->AddChildView(std::make_unique<views::LabelButton>(
-          base::BindRepeating(&SpaceThemeEditorView::SetScheme, base::Unretained(this), scheme), glyph));
-      button->SetPreferredSize(gfx::Size(34, 30));
-      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
-      button->SetTextSubpixelRenderingEnabled(false);
-      button->GetViewAccessibility().SetName(scheme == ThemeScheme::kAuto    ? u"Match the system"
-                                             : scheme == ThemeScheme::kLight ? u"Light"
-                                                                             : u"Dark");
-      mode_buttons_.push_back({scheme, button});
-    }
+    if (!popover_) modes_ = field_box_->AddChildView(BuildModes());
     field_ = field_box_->AddChildView(std::make_unique<ColorField>(this));
     field_->SetPreferredSize(gfx::Size(300, 190));
-    auto* steps = field_box_->AddChildView(std::make_unique<views::View>());
+    steps_ = field_box_->AddChildView(std::make_unique<views::View>());
+    auto* steps = steps_.get();
     auto* steps_layout = steps->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 18));
     steps_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    steps_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     remove_ = steps->AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&SpaceThemeEditorView::StepColors, base::Unretained(this), false), u"−"));
     add_ = steps->AddChildView(std::make_unique<views::LabelButton>(
@@ -695,7 +927,7 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     }
 
     // Preset themes, paged.
-    auto* presets = AddChildView(std::make_unique<views::View>());
+    auto* presets = host_->AddChildView(std::make_unique<views::View>());
     auto* presets_layout = presets->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
     presets_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
@@ -713,13 +945,13 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       button->SetTextSubpixelRenderingEnabled(false);
       button->SetPreferredSize(gfx::Size(22, 30));
     }
-    preset_name_ = AddChildView(std::make_unique<views::Label>());
+    preset_name_ = host_->AddChildView(std::make_unique<views::Label>());
     preset_name_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
     // Shown while the look names a theme this computer does not have.
-    missing_note_ = AddChildView(std::make_unique<views::Label>());
+    missing_note_ = host_->AddChildView(std::make_unique<views::Label>());
     // Shown while a theme listed here is standing in with its last good version.
-    kept_note_ = AddChildView(std::make_unique<views::Label>());
-    themes_note_ = AddChildView(std::make_unique<views::Label>(u"Your own themes come from the config folder's themes folder."));
+    kept_note_ = host_->AddChildView(std::make_unique<views::Label>());
+    themes_note_ = host_->AddChildView(std::make_unique<views::Label>(u"Your own themes come from the config folder's themes folder."));
     for (auto* note : {missing_note_.get(), kept_note_.get(), themes_note_.get()}) {
       note->SetHorizontalAlignment(gfx::ALIGN_CENTER);
       note->SetMultiLine(true);
@@ -729,20 +961,20 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     kept_note_->SetVisible(false);
 
     // The colours of this look, named by what they paint.
-    slots_label_ = AddChildView(std::make_unique<views::Label>(u"Colours in this look"));
+    slots_label_ = host_->AddChildView(std::make_unique<views::Label>(u"Colours in this look"));
     slots_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    slots_ = AddChildView(std::make_unique<views::View>());
+    slots_ = host_->AddChildView(std::make_unique<views::View>());
     slots_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
                                                                 gfx::Insets(), 4));
     // One line, always there (empty until a chip is pressed), so the editor
     // keeps its size.
-    slot_note_ = AddChildView(std::make_unique<views::Label>());
+    slot_note_ = host_->AddChildView(std::make_unique<views::Label>());
     slot_note_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     slot_note_->SetElideBehavior(gfx::ELIDE_TAIL);
     slot_note_->SetPreferredSize(gfx::Size(300, 16));
 
     // An exact colour, and the way back to the Profile's theme.
-    exact_ = AddChildView(std::make_unique<ExactColourRow>(
+    exact_ = host_->AddChildView(std::make_unique<ExactColourRow>(
         base::BindRepeating(&SpaceThemeEditorView::ApplyColour, base::Unretained(this))));
     use_profile_ = exact_->AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&SpaceThemeEditorView::UseProfileTheme, base::Unretained(this)), u"Use Profile theme"));
@@ -750,7 +982,7 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     use_profile_->SetEnabledTextColors(SkColor(tokens_.panel_text));
     use_profile_->GetViewAccessibility().SetDescription(u"Stop this Space keeping its own look");
     // This look as a theme of one's own, in the config folder.
-    auto* keep = AddChildView(std::make_unique<views::View>());
+    auto* keep = host_->AddChildView(std::make_unique<views::View>());
     auto* keep_layout = keep->SetLayoutManager(
         std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
     keep_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
@@ -760,7 +992,7 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     keep->SetVisible(!profile_target_);
 
     // Intensity (glow) and grain.
-    auto* sliders = AddChildView(std::make_unique<views::View>());
+    auto* sliders = host_->AddChildView(std::make_unique<views::View>());
     auto* sliders_layout = sliders->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 12));
     sliders_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
@@ -771,9 +1003,9 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     dial_->SetPreferredSize(gfx::Size(76, 76));
 
     // Crescent's texture panel: the sidebar surface, with live tiles.
-    texture_label_ = AddChildView(std::make_unique<views::Label>(u"Texture"));
+    texture_label_ = host_->AddChildView(std::make_unique<views::Label>(u"Texture"));
     texture_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    auto* textures = AddChildView(std::make_unique<views::View>());
+    auto* textures = host_->AddChildView(std::make_unique<views::View>());
     textures_layout_ = textures->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,
                                                                                      gfx::Insets(), 8));
     texture_tiles_.push_back(textures->AddChildView(std::make_unique<TextureTile>(this, std::nullopt)));
@@ -878,8 +1110,87 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     EndPreview();
   }
   base::WeakPtr<SpaceThemeEditorView> GetWeakPtr() { return weak_.GetWeakPtr(); }
+  // What the popover focuses when it opens: the colour field.
+  views::View* first_focus() { return field_; }
+  // The popover's header is one row when it fits in the left half of a window `window_width` wide (theme_popover::HeaderFits, on its measured width). When it does
+  // not, the light / dark / system switch moves from the header to the row of − and + under the colour field, so that the header never grows a second row. Call
+  // before the popover shows.
+  void FitHeader(int window_width) {
+    if (!popover_ || compact_ || !modes_ || !header_) return;
+    if (theme_popover::HeaderFits(window_width, header_->GetPreferredSize({}).width())) return;
+    compact_ = true;
+    steps_->AddChildViewAt(header_->RemoveChildViewT(modes_.get()), 0);
+    host_->InvalidateLayout();
+    header_->InvalidateLayout();
+  }
 
  private:
+  // The light / dark / match-the-system switch: three buttons in a row, each named for VoiceOver (Sync keeps its names, tooltips and colours).
+  std::unique_ptr<views::View> BuildModes() {
+    auto modes = std::make_unique<views::View>();
+    auto* modes_layout = modes->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), popover_ ? 2 : 6));
+    modes_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    const std::pair<ThemeScheme, const char16_t*> kModes[] = {
+        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀"}, {ThemeScheme::kDark, u"☾"}};
+    for (const auto& [scheme, glyph] : kModes) {
+      auto* button = modes->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&SpaceThemeEditorView::SetScheme, base::Unretained(this), scheme), glyph));
+      button->SetPreferredSize(popover_ ? gfx::Size(theme_popover::kModeButtonWidth, theme_popover::kModeButtonHeight) : gfx::Size(34, 30));
+      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+      button->SetTextSubpixelRenderingEnabled(false);
+      button->GetViewAccessibility().SetName(scheme == ThemeScheme::kAuto    ? u"Match the system"
+                                             : scheme == ThemeScheme::kLight ? u"Light"
+                                                                             : u"Dark");
+      mode_buttons_.push_back({scheme, button});
+    }
+    return modes;
+  }
+  // The popover's header row, kHeaderHeight high, in the order VoiceOver and Tab go: the title; the light / dark / system switch; Shuffle and Undo (icon buttons
+  // with a tooltip and a name); Done, which closes the popover as Escape does (the look is saved as the popover goes).
+  void BuildHeader() {
+    header_ = AddChildView(std::make_unique<views::View>());
+    auto* layout = header_->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kHorizontal,
+        gfx::Insets::VH((theme_popover::kHeaderHeight - theme_popover::kToolButtonHeight) / 2, 0), 6));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    title_ = header_->AddChildView(std::make_unique<views::Label>(kPopoverTitle));
+    title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    title_->SetFontList(title_->font_list().Derive(1, gfx::Font::NORMAL, gfx::Font::Weight::SEMIBOLD));
+    title_->SetElideBehavior(gfx::ELIDE_TAIL);
+    layout->SetFlexForView(title_, 1);
+    modes_ = header_->AddChildView(BuildModes());
+    shuffle_ = header_->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SpaceThemeEditorView::Shuffle, base::Unretained(this)), u"⇄"));
+    shuffle_->SetTooltipText(u"Suggest a new look");
+    shuffle_->GetViewAccessibility().SetName(u"Shuffle");
+    undo_ = header_->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SpaceThemeEditorView::Undo, base::Unretained(this)), u"↶"));
+    undo_->GetViewAccessibility().SetName(u"Undo");
+    // The editor's own key (AcceleratorPressed), written for the platform.
+    SetShortcutTooltip(undo_, base::BindRepeating([]() -> std::optional<ShortcutTip> {
+      return ShortcutTip{.name = u"Undo", .shortcut = ui::Accelerator(ui::VKEY_Z, ui::EF_PLATFORM_ACCELERATOR)};
+    }));
+    for (auto* button : {shuffle_.get(), undo_.get()}) {
+      button->SetTextSubpixelRenderingEnabled(false);
+      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+      button->SetPreferredSize(gfx::Size(theme_popover::kToolButtonWidth, theme_popover::kToolButtonHeight));
+    }
+    done_ = header_->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SpaceThemeEditorView::Done, base::Unretained(this)), u"Done"));
+    done_->SetTextSubpixelRenderingEnabled(false);
+    done_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    done_->SetPreferredSize(gfx::Size(theme_popover::kDoneButtonWidth, theme_popover::kDoneButtonHeight));
+  }
+  // A row came or went: the size of this view, or in the popover of the body that scrolls (whose view keeps its height).
+  void RowsChanged() {
+    if (host_.get() == static_cast<views::View*>(this)) PreferredSizeChanged();
+    else host_->InvalidateLayout();
+  }
+  // Done: close the popover (the window-closing callback saves the look and tells Welcome).
+  void Done() {
+    if (views::Widget* widget = GetWidget()) widget->CloseWithReason(views::Widget::ClosedReason::kAcceptButtonClicked);
+  }
   // Ends this editor's preview and applies the saved look; another editor's preview of the Space stays.
   void EndPreview() { EndSpaceLookPreview(profile_path_, space_, preview_owner_); }
   void Save() {
@@ -1076,10 +1387,13 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       button->SetEnabled(schemes);
       button->SetEnabledTextColors(selected ? text : dim);
       button->SetBackground(selected ? views::CreateRoundedRectBackground(SkColorSetA(text, 0x22), 8) : nullptr);
-      button->SetTooltipText(schemes ? std::u16string() : u"This theme has one look");
       // A palette's "auto" is the mode it is written in.
-      if (scheme == ThemeScheme::kAuto)
-        button->GetViewAccessibility().SetName(settings_.theme.rules == Theme::kPalette ? u"The theme's own" : u"Match the system");
+      std::u16string name = scheme == ThemeScheme::kAuto    ? (settings_.theme.rules == Theme::kPalette ? u"The theme's own" : u"Match the system")
+                            : scheme == ThemeScheme::kLight ? u"Light"
+                                                            : u"Dark";
+      // The popover's switch is small glyphs: each says what it is (the bubbles beside the sidebar show a tooltip only where it explains a disabled switch).
+      button->SetTooltipText(!schemes ? u"This theme has one look" : popover_ ? name : std::u16string());
+      if (scheme == ThemeScheme::kAuto) button->GetViewAccessibility().SetName(name);
     }
     const bool two = SecondaryColor(settings_).has_value();
     remove_->SetEnabled(two);
@@ -1091,6 +1405,11 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       button->SetEnabledTextColors(text);
     undo_->SetEnabled(history_.CanUndo());
     undo_->SetTextColor(views::Button::STATE_DISABLED, dim);
+    if (popover_) {
+      StyleLabel(title_, text);
+      done_->SetEnabledTextColors(text);
+      done_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(text, 0x22), 8));
+    }
     use_profile_->SetVisible(!profile_target_);
     use_profile_->SetEnabled(own_);
     use_profile_->SetTextColor(views::Button::STATE_DISABLED, dim);
@@ -1114,14 +1433,14 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     if (missing) missing_note_->SetText(ThemeName(settings_.theme) + u" isn't on this computer");
     if (missing_note_->GetVisible() != missing) {
       missing_note_->SetVisible(missing);
-      PreferredSizeChanged();
+      RowsChanged();
     }
     StyleLabel(missing_note_, dim);
     const std::u16string kept = KeptLine();
     kept_note_->SetText(kept);
     if (kept_note_->GetVisible() != !kept.empty()) {
       kept_note_->SetVisible(!kept.empty());
-      PreferredSizeChanged();
+      RowsChanged();
     }
     StyleLabel(kept_note_, dim);
     StyleLabel(themes_note_, dim);
@@ -1170,6 +1489,7 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       }
       StyleLabel(slot_note_, dim);
     }
+    host_->InvalidateLayout();
     InvalidateLayout();
     SchedulePaint();
     for (views::View* view : {static_cast<views::View*>(field_.get()), static_cast<views::View*>(wave_.get()),
@@ -1178,6 +1498,16 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     }
   }
 
+  const bool popover_;
+  // Welcome's popover: the switch is in the row of − and + (FitHeader), because the header did not fit one row.
+  bool compact_ = false;
+  // Where the rows go: this view, or in the popover the body under the header (which scrolls).
+  raw_ptr<views::View> host_ = nullptr;
+  raw_ptr<views::View> header_ = nullptr;
+  raw_ptr<views::Label> title_ = nullptr;
+  raw_ptr<views::LabelButton> done_ = nullptr;
+  raw_ptr<views::View> modes_ = nullptr;
+  raw_ptr<views::View> steps_ = nullptr;
   Window window_;
   base::WeakPtr<Profile> profile_target_;
   // Which preview is this editor's, and where: by number and Profile path, never by window (crescent/preview_look_policy.h).
@@ -1712,6 +2042,37 @@ views::Widget* ShowOwnedBubble(std::unique_ptr<EditorBubble> bubble) {
   widget->Show();
   return widget;
 }
+
+theme_popover::Box ToBox(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
+gfx::Rect ToRect(const theme_popover::Box& box) { return gfx::Rect(box.x, box.y, box.width, box.height); }
+
+// Welcome's "Sidebar appearance" popover: a bubble with no arrow, over the LEFT half of the window that opened it, vertically centred on that window and inside the
+// screen (theme_popover::LeftHalfPlacement). Welcome's right half is a live mock-up of what the popover edits, so the popover never covers it. It is not modal: the look
+// shows on the mock-up as it changes, and, like the other editor bubbles, a click elsewhere closes it (saving the look); Done and Escape close it too.
+class ThemePopover : public views::BubbleDialogDelegate {
+ public:
+  explicit ThemePopover(views::View* anchor) : views::BubbleDialogDelegate(anchor, views::BubbleBorder::FLOAT) {
+    SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+    set_margins(gfx::Insets(theme_popover::kMargin));
+    SetShowCloseButton(false);
+    SetShowTitle(false);  // the header row has the title
+    SetTitle(kPopoverTitle);
+    SetAccessibleTitle(kPopoverTitle);
+    set_adjust_if_offscreen(false);  // GetBubbleBounds keeps it on the screen
+    set_highlight_button_when_shown(false);
+    set_focus_traversable_from_anchor_view(false);
+    set_close_on_deactivate(true);
+  }
+
+  // The window moving or resizing reaches here through OnAnchorBoundsChanged, so the popover follows the window.
+  gfx::Rect GetBubbleBounds() override {
+    const gfx::Rect bounds = views::BubbleDialogDelegate::GetBubbleBounds();
+    if (!anchor_widget()) return bounds;
+    const gfx::Rect window = anchor_widget()->GetWindowBoundsInScreen();
+    const gfx::Rect work_area = display::Screen::Get()->GetDisplayMatching(window).work_area();
+    return ToRect(theme_popover::LeftHalfPlacement(ToBox(window), ToBox(work_area), bounds.width(), bounds.height()));
+  }
+};
 
 // The editor in a bubble.
 // `fixed_anchor`: the bubble points at where `anchor` is now, not at the view (a page that is built again while the editor is open, as the Spaces page is for every
@@ -2706,30 +3067,32 @@ END_METADATA
 }  // namespace
 
 void ShowProfileThemeEditor(Profile* profile, gfx::NativeWindow parent, base::OnceClosure on_closed) {
-  if (!parent || !profile || !ThemePrefsWritable(profile->GetPrefs())) {
+  views::Widget* window = parent ? views::Widget::GetWidgetForNativeWindow(parent) : nullptr;
+  views::View* anchor = window ? window->GetContentsView() : nullptr;
+  if (!anchor || !profile || !ThemePrefsWritable(profile->GetPrefs())) {
     if (on_closed) std::move(on_closed).Run();
     return;
   }
-  auto dialog = std::make_unique<views::DialogDelegate>();
-  dialog->SetTitle(u"Sidebar appearance");
-  dialog->SetModalType(ui::mojom::ModalType::kWindow);
-  dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
-  dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Done");
-  auto editor = std::make_unique<SpaceThemeEditorView>(profile, nullptr, std::string());
-  auto weak = editor->GetWeakPtr();
-  auto scroll = std::make_unique<views::ScrollView>();
-  crescent::UseSubtleScrollBars(scroll.get(), SkColor(editor->tokens().panel_text));
-  scroll->SetBackgroundColor(SkColor(editor->tokens().panel));
-  scroll->ClipHeightTo(180, 480);
-  editor->SetBorder(views::CreateEmptyBorder(gfx::Insets(14)));
-  scroll->SetContents(std::move(editor));
-  dialog->SetContentsView(std::move(scroll));
-  dialog->RegisterWindowClosingCallback(base::BindOnce(
-      [](base::WeakPtr<SpaceThemeEditorView> view, base::OnceClosure closed) {
-        if (view) view->Flush();
+  const gfx::Rect frame = window->GetWindowBoundsInScreen();
+  const gfx::Rect work_area = display::Screen::Get()->GetDisplayMatching(frame).work_area();
+  auto bubble = std::make_unique<EditorBubble>();
+  bubble->delegate = std::make_unique<ThemePopover>(anchor);
+  auto* delegate = bubble->delegate.get();
+  // The body scrolls in a view of a fixed height (the most the screen allows), so the popover keeps its size and so its place.
+  auto editor = std::make_unique<SpaceThemeEditorView>(profile, nullptr, std::string(), theme_popover::BodyMax(work_area.height()));
+  editor->FitHeader(frame.width());
+  const base::WeakPtr<SpaceThemeEditorView> weak = editor->GetWeakPtr();
+  delegate->SetBackgroundColor(SkColor(editor->tokens().panel));
+  delegate->SetInitiallyFocusedView(editor->first_focus());
+  delegate->RegisterWindowClosingCallback(base::BindOnce(
+      [](base::WeakPtr<SpaceThemeEditorView> closing, base::OnceClosure closed) {
+        // Closing (Done, Escape, a click elsewhere) saves what was picked; then Welcome reads the Profile's look again.
+        if (closing) closing->Flush();
         if (closed) std::move(closed).Run();
-      }, weak, std::move(on_closed)));
-  constrained_window::CreateBrowserModalDialogViews(std::move(dialog), parent)->Show();
+      },
+      weak, std::move(on_closed)));
+  delegate->SetContentsView(std::move(editor));
+  ShowOwnedBubble(std::move(bubble));
 }
 
 void ShowProfileColourPopover(Profile* profile, views::Widget* settings_window, const gfx::Rect& anchor, bool custom_card,

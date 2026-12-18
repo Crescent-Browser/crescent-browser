@@ -2,7 +2,9 @@
 // First-run branding check: launch a fresh synthetic profile WITHOUT
 // --no-first-run, read every first-run WebUI page (chrome://crescent-welcome
 // since the Prism onboarding replaced chrome://intro) through the loopback debugger, and fail if any visible text
-// still says "Chromium". Usage: node tools/chromium-first-run-strings-qa.mjs [browser-binary]
+// still says "Chromium". Usage: node tools/chromium-first-run-strings-qa.mjs [browser-binary] [--headless]
+// --headless runs the browser without a window (--headless=new --force-first-run), for a machine where nothing may open on the screen; the first-run page is read the same way.
+// Welcome's first page (2026-12-18) only signs in, so these are its strings; the later pages are read by tools/chromium-standalone-onboarding-qa.mjs.
 import {spawn} from 'node:child_process';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -12,8 +14,10 @@ import {findTestBrowser} from './chromium-test-process.mjs';
 
 const app = await findTestBrowser(process.argv[2]);
 const dir = await mkdtemp(join(tmpdir(), 'crescent-fre-'));
+const headless = process.argv.includes('--headless');
 const child = spawn(app, [`--user-data-dir=${dir}`, '--use-mock-keychain', '--remote-debugging-port=0',
-  '--remote-debugging-address=127.0.0.1', '--disable-features=SystemNotifications'], {stdio: 'ignore', detached: true});
+  '--remote-debugging-address=127.0.0.1', '--disable-features=SystemNotifications',
+  ...(headless ? ['--headless=new', '--force-first-run', '--no-default-browser-check', '--disable-background-networking'] : [])], {stdio: 'ignore', detached: true});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const result = {pass: false, pages: []};
 try {

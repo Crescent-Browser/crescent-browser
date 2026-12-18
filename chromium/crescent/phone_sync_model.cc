@@ -153,7 +153,7 @@ std::u16string ErrorText(std::string_view code) {
   };
   static const Entry kEntries[] = {
       {"SECRETS_UNREADABLE", u"This computer’s Keychain key for Crescent changed or is locked, so the sync keys can’t be opened. Nothing was deleted. Unlock the Keychain or restore the key, then try again."},
-      {"SECRETS_UNAVAILABLE", u"The Keychain wouldn’t protect the sync keys right now, so nothing was started or saved. Try again in a moment."},
+      {"SECRETS_UNAVAILABLE", u"macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow."},
       {"KEY_LOST", u"This computer’s sync key is missing while its sync data is still here. Crescent won’t make a new one over it. Your phone’s data and your Recovery Kit are the way back."},
       {"STORE_UNAVAILABLE", u"The sync data can’t be opened: another copy of Crescent is using it, or it is damaged or the disk is full."},
       {"HUB_MISMATCH", u"The sync journal on this computer doesn’t match the rest of the sync data (it was deleted, replaced or restored from an older backup). Nothing was changed. Restore it, or ask for help before starting over."},

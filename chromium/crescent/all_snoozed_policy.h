@@ -10,19 +10,28 @@
 // - nothing asleep: "Nothing is snoozed", and what a snooze is for;
 // - a look at the pins that finds the list already shown (the same signature: the same words in the same order) leaves the rows as they are, and gives them the pins it found now: which window
 //   held the copy that won the tie may differ from the last pass (a window of the same Profile closed), and a row acts on the pin of the pass it was last looked at, never on one from before.
+// - the page's search field keeps the pins whose title or address has the words typed (compared without case), and its filter panel keeps the pins a chip row allows: Profiles (only with more than
+//   one Profile listed), Spaces, and Wakes. Within a row the chips are alternatives (any one matches), between rows all must match, and a row with no chip on filters nothing;
+// - a Wakes chip is one of four buckets of the time left that do not overlap: "Within an Hour" (an hour or less from now), "Today" (more than an hour from now, before tonight's midnight),
+//   "Tomorrow" (after midnight, before the midnight that ends tomorrow) and "Later" (after that);
+// - a row names its Space with the Space's icon in front ("🏠 Home") when the Space has one.
 // Nothing leaves the computer for any of this, and nothing is recorded.
 #pragma once
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "base/i18n/case_conversion.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
 #include "crescent/all_snoozed_title.h"
 #include "crescent/snooze_policy.h"
 
@@ -38,6 +47,9 @@ struct AllSnoozedPin {
   std::u16string title;
   int64_t until_ms = 0;
   std::u16string space;
+  // The Space's id in its Profile (with `profile`, which Space the filter's chip means) and its icon as the Space bar draws it (an emoji); empty for a Space with none.
+  std::string space_id;
+  std::u16string space_icon;
   // The folders it is in, outermost first; none for a pin at the top level of its Space.
   std::vector<std::u16string> folders;
 };
@@ -69,7 +81,7 @@ inline std::u16string AllSnoozedProfileWords(const AllSnoozedPin& pin, size_t pr
   return name;
 }
 
-// "Space › Folder › Subfolder", with "Profile · " in front when there is more than one Profile.
+// "🏠 Space › Folder › Subfolder" (the Space's icon first, when it has one), with "Profile · " in front when there is more than one Profile.
 inline std::u16string AllSnoozedPlace(const AllSnoozedPin& pin, size_t profiles) {
   std::u16string path;
   const auto add = [&path](const std::u16string& part) {
@@ -77,7 +89,7 @@ inline std::u16string AllSnoozedPlace(const AllSnoozedPin& pin, size_t profiles)
     if (!path.empty()) path += u" › ";
     path += part;
   };
-  add(pin.space);
+  if (!pin.space.empty()) add(pin.space_icon.empty() ? pin.space : pin.space_icon + u" " + pin.space);
   for (const auto& folder : pin.folders) add(folder);
   const std::u16string profile = AllSnoozedProfileWords(pin, profiles);
   return profile.empty() ? path : profile + u" · " + path;
@@ -188,6 +200,121 @@ inline bool AllSnoozedUnpins(bool still_pinned) { return still_pinned; }
 inline std::u16string AllSnoozedNote(size_t profiles, size_t listed) {
   if (listed >= profiles) return {};
   return u"Profiles with no window open on this computer are not listed.";
+}
+
+// ---- The page's search and filter ----
+
+// When a pin wakes, as a chip of the Wakes row says it. Every pin asleep is in exactly one.
+enum class AllSnoozedWake { kWithinHour, kToday, kTomorrow, kLater };
+inline std::u16string AllSnoozedWakeWords(AllSnoozedWake wake) {
+  switch (wake) {
+    case AllSnoozedWake::kWithinHour: return u"Within an Hour";
+    case AllSnoozedWake::kToday: return u"Today";
+    case AllSnoozedWake::kTomorrow: return u"Tomorrow";
+    case AllSnoozedWake::kLater: return u"Later";
+  }
+  return {};
+}
+inline constexpr AllSnoozedWake kAllSnoozedWakes[] = {AllSnoozedWake::kWithinHour, AllSnoozedWake::kToday, AllSnoozedWake::kTomorrow, AllSnoozedWake::kLater};
+
+// The two midnights the buckets are cut at: the one that ends today and the one that ends tomorrow, in the person's time zone.
+struct AllSnoozedDayEdges {
+  int64_t today_end_ms = 0;
+  int64_t tomorrow_end_ms = 0;
+};
+// Midnight is found from a point well inside the next day (36 hours on), so that a day of 23 or 25 hours (a clock change) still ends at midnight.
+inline AllSnoozedDayEdges AllSnoozedEdgesAt(int64_t now_ms) {
+  const base::Time now = base::Time::FromMillisecondsSinceUnixEpoch(now_ms);
+  const base::Time today_end = (now.LocalMidnight() + base::Hours(36)).LocalMidnight();
+  const base::Time tomorrow_end = (today_end + base::Hours(36)).LocalMidnight();
+  return {today_end.InMillisecondsSinceUnixEpoch(), tomorrow_end.InMillisecondsSinceUnixEpoch()};
+}
+// The bucket a pin that wakes at `until_ms` is in. The first hour comes first, so a pin that wakes in 20 minutes at 23:50 is "Within an Hour", not "Today" or "Tomorrow".
+inline AllSnoozedWake AllSnoozedWakeOf(int64_t until_ms, int64_t now_ms, const AllSnoozedDayEdges& edges) {
+  if (until_ms - now_ms <= kMsPerHour) return AllSnoozedWake::kWithinHour;
+  if (until_ms < edges.today_end_ms) return AllSnoozedWake::kToday;
+  if (until_ms < edges.tomorrow_end_ms) return AllSnoozedWake::kTomorrow;
+  return AllSnoozedWake::kLater;
+}
+
+// What the panel's chips have on. Profiles and Spaces are keys (a Profile's key; AllSnoozedPinKey of the Profile's key and the Space's id: two Profiles may each have a Space of one id).
+struct AllSnoozedFilter {
+  std::set<std::string> profiles;
+  std::set<std::string> spaces;
+  std::set<AllSnoozedWake> wakes;
+  bool profiles_on() const { return !profiles.empty(); }
+  bool spaces_on() const { return !spaces.empty(); }
+  bool wakes_on() const { return !wakes.empty(); }
+  // How many chips are on: what the Filter button shows while the panel is folded.
+  size_t count() const { return profiles.size() + spaces.size() + wakes.size(); }
+  bool operator==(const AllSnoozedFilter&) const = default;
+};
+inline std::string AllSnoozedSpaceKey(const AllSnoozedPin& pin) { return AllSnoozedPinKey(pin.profile, pin.space_id); }
+// Whether a pin that wakes in `wake` stays in the list: all rows that have a chip on must allow it.
+inline bool AllSnoozedFilterKeeps(const AllSnoozedFilter& filter, const AllSnoozedPin& pin, AllSnoozedWake wake) {
+  if (filter.profiles_on() && !filter.profiles.contains(pin.profile)) return false;
+  if (filter.spaces_on() && !filter.spaces.contains(AllSnoozedSpaceKey(pin))) return false;
+  if (filter.wakes_on() && !filter.wakes.contains(wake)) return false;
+  return true;
+}
+// Whether the words typed are in the pin's title or its address (`address` as the row shows it, without a password in it). Nothing typed keeps every pin.
+inline bool AllSnoozedSearchKeeps(std::u16string_view query, std::u16string_view title, std::u16string_view address) {
+  std::u16string needle;
+  base::TrimWhitespace(base::i18n::ToLower(query), base::TRIM_ALL, &needle);
+  if (needle.empty()) return true;
+  return base::i18n::ToLower(title).find(needle) != std::u16string::npos || base::i18n::ToLower(address).find(needle) != std::u16string::npos;
+}
+// Which rows stay, as one string that two lists with the same rows standing share: the page looks again at a list that is the same, and this tells it a filter, a search or the clock changed what stays.
+inline std::string AllSnoozedKeptSignature(const std::vector<bool>& kept) {
+  std::string out;
+  for (const bool one : kept) out += one ? '1' : '0';
+  return out;
+}
+inline std::u16string AllSnoozedFilterName() { return u"Filter Snoozed"; }
+inline std::u16string AllSnoozedSearchName() { return u"Search Snoozed"; }
+inline std::u16string AllSnoozedSearchPlaceholder() { return u"Search Snoozed…"; }
+// What the list says when pins are asleep but the search and the chips keep none of them.
+inline std::u16string AllSnoozedNoMatch() { return u"No matching snoozed tabs."; }
+
+// One Space of a listed Profile, as the Spaces row of the panel offers it.
+struct AllSnoozedSpaceOption {
+  std::string profile, id;
+  std::u16string profile_name, name, icon;
+};
+// A chip of the panel: the key the filter holds, the words on it, and the name a screen reader says.
+struct AllSnoozedChip {
+  std::string key;
+  std::u16string text, name;
+  bool operator==(const AllSnoozedChip&) const = default;
+};
+// The Spaces chips: the Space's icon, then its name. When two Profiles each have a Space of one name, the chip also says its Profile ("Home · Work"), so that they can be told apart; a screen reader
+// hears "Home, Work Profile". `profiles` is how many Profiles the person has (with one there is nothing to tell apart).
+inline std::vector<AllSnoozedChip> AllSnoozedSpaceChips(const std::vector<AllSnoozedSpaceOption>& options, size_t profiles) {
+  std::vector<AllSnoozedChip> chips;
+  for (const AllSnoozedSpaceOption& option : options) {
+    bool clash = false;
+    if (profiles > 1)
+      for (const AllSnoozedSpaceOption& other : options) clash = clash || (other.profile != option.profile && other.name == option.name);
+    std::u16string text = option.icon.empty() ? option.name : option.icon + u" " + option.name;
+    std::u16string name = option.name;
+    if (clash) {
+      std::u16string profile;
+      base::TrimWhitespace(option.profile_name, base::TRIM_ALL, &profile);
+      if (!profile.empty()) {
+        text += u" · " + profile;
+        name += u", " + profile + u" Profile";
+      }
+    }
+    chips.push_back({AllSnoozedPinKey(option.profile, option.id), std::move(text), std::move(name)});
+  }
+  return chips;
+}
+// The Profiles row is there only when more than one Profile is listed (has a window open on this computer).
+inline bool AllSnoozedShowsProfileRow(size_t listed) { return listed > 1; }
+// Chips of the filter that no longer exist (a Space deleted, a Profile whose window closed) go, so that nothing is filtered by a chip that is not shown.
+inline void AllSnoozedPruneFilter(AllSnoozedFilter& filter, const std::set<std::string>& profile_keys, const std::set<std::string>& space_keys) {
+  std::erase_if(filter.profiles, [&](const std::string& key) { return !profile_keys.contains(key); });
+  std::erase_if(filter.spaces, [&](const std::string& key) { return !space_keys.contains(key); });
 }
 
 }  // namespace crescent

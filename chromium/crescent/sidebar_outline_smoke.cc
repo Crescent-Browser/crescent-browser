@@ -308,6 +308,67 @@ void Refresh() {
 }
 }  // namespace
 
+OutlineEntry SnoozeHeader(int count) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kSnoozeHeader;
+  row.id = "snoozed:section";
+  row.data.count = count;
+  return row;
+}
+OutlineEntry Snoozed(const std::string& id, const std::u16string& title, const std::u16string& chip) {
+  OutlineEntry row;
+  row.kind = OutlineKind::kSnoozed;
+  row.id = id;
+  row.list = "snoozed:section";  // as a pin is in a folder: the fold hides it
+  row.data.title = title;
+  row.data.chip = chip;
+  row.data.address = "https://example.test/" + id;
+  return row;
+}
+
+// A card's Snoozed section (the header, then the sleeping pins): keys of their own, the header folds the rows like a folder, a pin that woke is a remove and one that was snoozed an insert, a time left
+// that counted down only a repaint of its row, and a new count on the header only a repaint of it.
+void SnoozedRows() {
+  std::vector<OutlineEntry> rows = Sample();
+  const size_t pinned = rows.size();
+  rows.push_back(SnoozeHeader(2));
+  rows.push_back(Snoozed("a", u"Alpha", u"2h"));
+  rows.push_back(Snoozed("b", u"Beta", u"15h"));
+  rows.push_back(Divider(1));
+  rows.push_back(Today("h1", u"One"));
+  const auto keys = crescent::OutlineKeys(rows);
+  Check(keys[pinned] == "z:snoozed:section#0" && keys[pinned + 1] == "s:a#0" && keys[pinned + 2] == "s:b#0", "the header's key and a snoozed row's");
+  // Open (the section starts open): the header, its rows, the divider and Today all show.
+  const auto open = crescent::FlattenOutline(rows, {"snoozed:section"});
+  Check(std::find(open.begin(), open.end(), pinned + 1) != open.end() && std::find(open.begin(), open.end(), pinned + 2) != open.end(), "an open section shows its rows");
+  // Folded: the header stays, its rows go, and what follows (the divider, Today) stays.
+  const auto folded = crescent::FlattenOutline(rows, {});
+  Check(std::find(folded.begin(), folded.end(), pinned) != folded.end(), "a folded section keeps its header");
+  Check(std::find(folded.begin(), folded.end(), pinned + 1) == folded.end() && std::find(folded.begin(), folded.end(), pinned + 2) == folded.end(), "a folded section hides its rows");
+  Check(std::find(folded.begin(), folded.end(), pinned + 3) != folded.end() && std::find(folded.begin(), folded.end(), pinned + 4) != folded.end(), "the divider and Today show whichever way it is");
+  // A pin woke: one remove, the other keeps its place, the count is one repaint.
+  std::vector<OutlineEntry> woke = rows;
+  woke.erase(woke.begin() + static_cast<std::ptrdiff_t>(pinned) + 1);
+  woke[pinned].data.count = 1;
+  const auto woken = crescent::DiffOutline(rows, woke);
+  Check(woken.count(OutlineOpType::kRemove) == 1 && woken.count(OutlineOpType::kMove) == 0 && woken.count(OutlineOpType::kInsert) == 0 && woken.count(OutlineOpType::kUpdate) == 1, "a pin that woke");
+  // A pin was snoozed: an insert (at its place by wake time) and the count.
+  std::vector<OutlineEntry> more = rows;
+  more.insert(more.begin() + static_cast<std::ptrdiff_t>(pinned) + 2, Snoozed("c", u"Gamma", u"5h"));
+  more[pinned].data.count = 3;
+  const auto added = crescent::DiffOutline(rows, more);
+  Check(added.count(OutlineOpType::kInsert) == 1 && added.count(OutlineOpType::kMove) == 0 && added.count(OutlineOpType::kRemove) == 0, "a pin that was snoozed");
+  // The time left counted down: a repaint of that row, nothing moved.
+  std::vector<OutlineEntry> later = rows;
+  later[pinned + 1].data.chip = u"1h";
+  const auto counted = crescent::DiffOutline(rows, later);
+  Check(counted.count(OutlineOpType::kUpdate) == 1 && !counted.structural(), "the time left is a repaint");
+  // A pin of one identity that is a snoozed row and a pin of the card's pinned rows: two rows with keys of their own.
+  std::vector<OutlineEntry> both = {Pin("x", "", 0, u"Pin"), Snoozed("x", u"Sleeping", u"1h")};
+  const auto both_keys = crescent::OutlineKeys(both);
+  Check(both_keys[0] != both_keys[1], "a pin's key and a snoozed row's differ");
+}
+
 // A card's Today (the divider, then the Space's unpinned tabs under it): keys of their own, always shown, a tab that came is an insert and one that went a remove, a reordered tab a move, and a new count
 // on the divider only a repaint of it.
 void TodayRows() {
@@ -352,6 +413,7 @@ void TodayRows() {
 
 int main() {
   Keys();
+  SnoozedRows();
   TodayRows();
   Flatten();
   Diff();

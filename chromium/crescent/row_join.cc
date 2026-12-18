@@ -38,14 +38,16 @@ std::vector<tabs::TabInterface*> RowPages(TabStripModel* model, tabs::TabInterfa
   return {tab};
 }
 
-JoinPage PageFacts(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+// `dragged`: the page is the one being dragged. A snoozed row can be dragged out of the Snoozed section and joined to a row: its drop wakes it
+// first (ApplyRowDrop), so a sleeping page is not "closing" as a dragged page, only as a page of the row it would join.
+JoinPage PageFacts(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool dragged = false) {
   content::WebContents* contents = tab->GetContents();
   return {.identity = TabArchiveIdentity(contents),
           .favorite = IsFavorite(contents),
           .grouped = tab->GetGroup().has_value(),
           .in_space = IsTabInActiveSpace(browser, tab),
           // A sleeping pin has no row of its own in the lists, either.
-          .closing = IsPinClosing(contents) || IsTabAsleep(tab),
+          .closing = IsPinClosing(contents) || (!dragged && IsTabAsleep(tab)),
           .split = tab->IsSplit()};
 }
 
@@ -62,7 +64,7 @@ std::vector<JoinPage> DraggedFacts(BrowserWindowInterface* browser,
     return pages;
   for (tabs::TabInterface* tab : dragged) {
     if (!tab || tab->GetBrowserWindowInterface() != browser || !IsIn(browser->GetTabStripModel(), tab)) return {};
-    pages.push_back(PageFacts(browser, tab));
+    pages.push_back(PageFacts(browser, tab, /*dragged=*/true));
   }
   return pages;
 }

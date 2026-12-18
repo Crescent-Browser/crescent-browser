@@ -29,6 +29,7 @@
 #include "build/build_config.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/cloud_session_store.h"
+#include "crescent/keychain_retry_policy.h"
 #include "url/gurl.h"
 
 class Profile;
@@ -236,8 +237,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   enum class Phase { kNotLoaded, kLoading, kSignedOut, kSignedIn, kSigningOut };
   using ResponseCallback = base::OnceCallback<void(int status, std::string body)>;
 
-  void WithEncryptor(base::OnceCallback<void(const os_crypt_async::Encryptor&)> task);
-  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
+  // `task` runs with the Encryptor that seals the session, when it is there (not at all if the account is gone). kAgain: a person is waiting, so a Keychain that refused the browser is asked again
+  // (keychain_retry.h); kQuietly: what the browser has, or what an earlier ask got, and no prompt.
+  void WithEncryptor(keychain_retry::Ask ask, base::OnceCallback<void(const os_crypt_async::Encryptor&)> task);
   void OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed);
   void OnLoaded(std::optional<StoredSession> saved);
   void CheckSession();
@@ -256,7 +258,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   void RevokeSession(bool removed);  // the sign-out request itself
   void FarewellDone();               // this computer's leaving the account's list was answered, or waited for long enough
   void OnSignedOut(bool removed, int status, std::string body);
-  void Store();
+  // Seals the session and writes it. A session that could not be sealed stays in memory only, with its message, and is tried again (quietly) at each session check and when the Keychain gives a
+  // key later in this run (a Try again of the Hub, OnUsableEncryptor), so that the person is not signed out at the next launch only because the first prompt was refused.
+  void Store(keychain_retry::Ask ask = keychain_retry::Ask::kQuietly);
+  void RetryUnsavedSession();
   void Forget();
   void Send(const char* method,
             std::string_view path,
@@ -375,9 +380,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   const base::FilePath file_;
   scoped_refptr<base::SequencedTaskRunner> file_runner_;
 
-  scoped_refptr<os_crypt_async::Encryptor> encryptor_;
-  bool encryptor_requested_ = false;
-  std::vector<base::OnceClosure> waiting_for_encryptor_;
+  bool session_unsaved_ = false;  // the session is held in memory only: Store could not seal it
+  base::CallbackListSubscription usable_encryptor_subscription_;
 
   Phase phase_ = Phase::kNotLoaded;
   std::optional<StoredSession> session_;

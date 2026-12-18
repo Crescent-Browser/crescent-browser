@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -136,6 +136,10 @@ async function launch(name) {
   const root = join(dir, name);
   const profile = join(root, 'profile');
   await mkdir(join(root, 'sources'), {recursive: true});
+  // The Recovery Kit step downloads the kit into the Profile's download folder (no panel): this computer's own folder, set before the Profile exists, so nothing lands in a real Downloads folder.
+  await mkdir(join(root, 'downloads'), {recursive: true});
+  await mkdir(join(profile, 'Default'), {recursive: true});
+  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({download: {default_directory: join(root, 'downloads'), prompt_for_download: false}}), {flag: 'wx'}).catch(() => {});
   const active = join(profile, 'DevToolsActivePort');
   await rm(active, {force: true});
   const computer = computers[name] ??= {name, root, profile, command: join(root, 'move-command'), trace: join(root, 'move-command.trace')};
@@ -181,15 +185,18 @@ try {
   const a = await launch('a');
   await signIn(a);
   await until(async () => (await step(a)) === 9, 'A: the Hub choices');
-  await until(() => page(a, "document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'A: the claim button');
-  await page(a, "document.getElementById('setup-host').click()");
+  // Page 2: this Mac becomes the Hub through "On several devices" and the Free plan's "Continue free".
+  await until(() => page(a, "!!document.getElementById('plan-go-free') && !document.getElementById('plan-go-free').disabled"), 'A: the Continue free button');
+  await page(a, "document.getElementById('devices-panel').hidden && document.getElementById('use-devices').click()");
+  await page(a, "document.getElementById('plan-go-free').click()");
   await until(async () => (await step(a)) === 10, 'A: the Recovery Kit');
-  await until(() => page(a, "!document.getElementById('kit-copy').disabled"), 'A: the Kit');
-  await page(a, "document.getElementById('kit-copy').click()");
-  await until(() => page(a, "!document.getElementById('kit-continue').disabled"), 'A: the Kit can be confirmed');
+  await until(() => page(a, "!document.getElementById('kit-save').disabled && !document.getElementById('kit-continue').disabled"), 'A: the Kit');
+  // One click: Continue downloads the kit (no panel), confirms it, and goes on to Import.
   await page(a, "document.getElementById('kit-continue').click()");
-  await until(() => page(a, "document.getElementById('kit-continue').dataset.saved === 'true'"), 'A: the Kit saved');
-  await page(a, "document.getElementById('kit-continue').click()");
+  await until(async () => (await step(a)) === 2, 'A: Continue downloaded and confirmed the Kit and went on to Import');
+  const kitFiles = (await readdir(join(a.root, 'downloads'))).filter(name => /^Crescent Recovery Kit.*\.txt$/.test(name));
+  assert.deepEqual(kitFiles, ['Crescent Recovery Kit.txt'], 'A: the Recovery Kit is in the download folder, once');
+  assert.equal((await stat(join(a.root, 'downloads', kitFiles[0]))).mode & 0o777, 0o600, 'A: the Recovery Kit file is private to its owner');
   await until(() => row.ready, 'the account service to hear that the Hub is ready');
   row.initialized = true;  // (the onboarding's last step, which this test does not walk)
   // The Hub publishes what a window of its browser shows: Welcome's own window shows nothing, so one is opened, and the Hub has its Profile before the other computer is asked to join.

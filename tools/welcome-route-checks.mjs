@@ -188,12 +188,30 @@ export async function checkImportPreview(h) {
     await h.page("getComputedStyle(document.querySelector('#sources [data-source=firefox]')).backgroundColor"), 'A focused option has no state');
   await h.page('document.activeElement.blur()');
   await h.until(async () => await preview() === '', 'Losing focus kept the preview');
-  // Selecting still works as before.
-  await h.click('#sources [data-source=arc]');
-  h.assert.equal(await h.page("document.querySelector('#sources [data-source=arc]').getAttribute('aria-checked')"), 'true');
+  // A browser that is not on this Mac stays in the list, greyed out and labelled: it takes no hover preview, no focus and no choice (every other browser here is found, so the harness
+  // marks one as missing; a machine with nothing missing has nothing to check).
+  const missing = await h.page("[...document.querySelectorAll('#sources [data-source][data-found=false]')].map(c => c.dataset.source)");
+  for (const id of missing) {
+    const selector = `#sources [data-source=${id}]`;
+    h.assert.equal(await h.page(`document.querySelector(${JSON.stringify(selector)}).disabled`), true, id + ' is not on this Mac, so it cannot be chosen');
+    h.assert.equal(await text(h, selector + ' .badge-missing'), 'Not on this Mac');
+    h.assert.equal(await h.page(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-checked')`), 'false');
+    h.assert.equal(await h.page(`document.querySelector('#import-previews [data-source=${id}]') === null`), true, id + ' has a preview though it is not on this Mac');
+    point = await center(h, selector);
+    await h.mouse(point.x, point.y);
+    await h.pause(300);
+    h.assert.equal(await preview(), '', 'Hovering ' + id + ' (not on this Mac) previewed it');
+    await h.mouse(4, 35);
+  }
+  // Browsers found on this Mac start chosen (Review import is ready at once); a click clears one and another click chooses it again.
+  const arcChosen = () => h.page("document.querySelector('#sources [data-source=arc]').getAttribute('aria-checked')");
+  h.assert.equal(await arcChosen(), 'true', 'A browser found on this Mac should start chosen');
   h.assert.equal(await h.page("document.getElementById('sources-continue').disabled"), false);
   await h.click('#sources [data-source=arc]');
-  h.assert.equal(await h.page("document.querySelector('#sources [data-source=arc]').getAttribute('aria-checked')"), 'false');
+  h.assert.equal(await arcChosen(), 'false');
+  await h.click('#sources [data-source=arc]');
+  h.assert.equal(await arcChosen(), 'true');
+  h.assert.equal(await h.page("document.getElementById('sources-continue').disabled"), false);
   // Each option is described for a screen reader by what it brings.
   h.assert.equal(await h.page("document.getElementById(document.querySelector('#sources [data-source=firefox]').getAttribute('aria-describedby')).textContent"), IMPORT_LINES.firefox);
 }
@@ -276,7 +294,7 @@ export async function checkRouteRows(h) {
   await h.until(() => visible(h, '#route-panel-host .route-row[data-route=lan]'), 'The Hub Mac’s route rows did not appear');
   h.assert.match((await rowOf(h, 'lan')).sub, /^192\.168\.18\.142 · this Mac hosts your Hub$/);
   h.assert.equal(await text(h, '#route-switch-host'), 'Reach this Hub away from home');
-  h.assert.ok(await visible(h, '#kit-copy') && await visible(h, '#kit-continue'), 'The Recovery Kit controls moved');
+  h.assert.ok(await visible(h, '#kit-save') && await visible(h, '#kit-continue'), 'The Recovery Kit controls moved');
   h.assert.equal(await h.page("document.getElementById('route-stage').hidden"), true, 'The kit step keeps its own picture until the switch is on');
   h.assert.ok(await visible(h, '#scene-note'));
   await h.shot('route-host-off');
@@ -413,7 +431,7 @@ export async function checkRouteGuide(h) {
   await h.click('#route-check');
   await h.until(async () => (await text(h, '#route-result')).includes('isn’t on Tailscale yet'), 'A missing VPN address was not explained');
   h.assert.equal((await rowOf(h, 'vpn')).pill, 'Set up');
-  await h.page("document.getElementById('kit-copy').disabled = false");
+  await h.page("document.getElementById('kit-save').disabled = false");
   h.assert.equal(await h.page("document.getElementById('kit-continue').closest('[hidden]') === null"), true, 'The VPN part must never hide Continue');
   // The Hub is not running: not claimed to be ready.
   await h.page("qaRoute.next = {pill: 'unreachable', detail: 'hubOff'}");
@@ -651,7 +669,7 @@ export async function checkRouteWifiName(h) {
   await h.until(async () => (await rowOf(h, 'lan')).name === 'Same network', 'A wired network was not labelled');
 }
 
-// Steps 11 and 12 keep their own right half until a Hub is here and a route can be shown.
+// Step 11 keeps its own right half until a Hub is here and a route can be shown.
 export async function checkRouteStepRules(h) {
   await fake(h, ROUTE_FAKE);
   await h.page("qaRoute.role = 'client'; qaRoute.vpn = {saved: false, provider: '', needsTyped: false, pill: 'setUp', detail: 'none'}");
@@ -659,7 +677,7 @@ export async function checkRouteStepRules(h) {
   await h.until(() => h.page("document.getElementById('title-11').textContent === 'Connecting to your Hub.'"), 'The connecting state did not show');
   h.assert.ok(!await visible(h, '#route-panel-client') && !await visible(h, '#route-stage'), 'The route panel must wait for a Hub');
   h.assert.ok(await visible(h, '#sync-tour'), 'Step 11 keeps the sync picture while it connects');
-  h.assert.equal(await h.page("document.querySelector('#sync-tour .tour-choices').hidden"), true, 'Step 11 has no sync switch');
+  h.assert.equal(await h.page("document.querySelectorAll('#sync-tour button, #sync-tour .tour-choices, #sync-tour [data-slide]').length"), 0, 'Step 11 has no sync switch (the picture has no tabs any more)');
 }
 
 // F9: a route verified earlier is history, not an answer. While the Hub does not answer the rows say "Not answering" with when it last did, the guide says the Hub did not answer just now
@@ -688,7 +706,7 @@ export async function checkRouteStopsAnswering(h) {
     h.assert.ok(!/verified/.test(row.sub), kind + ' still said verified: ' + row.sub);
     h.assert.match(row.sub, new RegExp(' · last reached ' + expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), kind + ' did not say when the Hub last answered: ' + row.sub);
   }
-  h.assert.match(await text(h, '#route-result'), /^Your Hub didn’t answer just now \(this Mac last reached it at 100\.113\.139\.44, .+\)\. Check connection to try again; this Mac asks again by itself\.$/);
+  h.assert.match(await text(h, '#route-result'), /^Your Hub didn’t answer just now \(this Mac last reached it at 100\.101\.200\.7, .+\)\. Check connection to try again; this Mac asks again by itself\.$/);
   h.assert.ok(!await text(h, '#route-result').then(t => /reached your Hub at/.test(t)), 'The guide still said this Mac reached the Hub');
   h.assert.equal(await h.page("document.querySelector('#route-stage .rs-status').className"), 'rs-status rs-bad');
   h.assert.equal(await text(h, '#route-check'), 'Check connection');
