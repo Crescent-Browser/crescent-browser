@@ -14,7 +14,6 @@
 #include "crescent/download_filter_policy.h"
 #include "crescent/archive_policy.h"
 #include "base/strings/string_util.h"
-#include "base/containers/contains.h"
 #include "crescent/library_profile_observer.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -1100,7 +1099,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
     const std::vector<Profile*> wanted = DownloadProfiles(window_->GetProfile());
     std::vector<ProfileDownloads*> gone;
     for (const auto& source : sources_)
-      if (source->profile() != window_->GetProfile() && (!source->profile() || !base::Contains(wanted, source->profile()))) gone.push_back(source.get());
+      if (source->profile() != window_->GetProfile() && (!source->profile() || std::ranges::find(wanted, source->profile()) == wanted.end())) gone.push_back(source.get());
     for (ProfileDownloads* source : gone) RemoveSource(source);
     for (Profile* profile : wanted) {
       if (!std::ranges::any_of(sources_, [profile](const auto& source) { return source->profile() == profile; })) AddSource(profile);
@@ -1158,19 +1157,18 @@ class DownloadsView : public views::View, public views::TextfieldController,
     panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     panel_->GetViewAccessibility().SetName(u"Filter Downloads");
     AddLibraryFilterTitle(panel_, u"Filter Downloads", base::BindRepeating(&DownloadsView::FoldFilters, weak_.GetWeakPtr()), keyboard_->GetWeakPtr());
-    profiles_section_ = AddLibraryFilterSection(panel_, u"Profiles");
-    profiles_section_.SetVisible(false);
-    auto types = AddLibraryFilterSection(panel_, u"File Types");
+    profiles_chips_ = AddLibraryFilterSection(panel_, u"Profiles");
+    SetLibraryFilterSectionVisible(profiles_chips_, false);
+    auto* types = AddLibraryFilterSection(panel_, u"File Types");
     const std::pair<DownloadFileType, const char16_t*> kinds[] = {
         {DownloadFileType::kImages, u"Images"}, {DownloadFileType::kVideos, u"Videos"}, {DownloadFileType::kAudio, u"Audio"},
         {DownloadFileType::kDocuments, u"Documents"}, {DownloadFileType::kArchives, u"Archives"}};
     for (const auto& [type, name] : kinds) {
-      auto* chip = types.chips->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), name, name, filter_.types.contains(type),
+      auto* chip = types->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), name, name, filter_.types.contains(type),
           base::BindRepeating(&DownloadsView::SetTypeChip, weak_.GetWeakPtr(), type)));
       if (!first_type_chip_) first_type_chip_ = chip;
     }
-    auto status = AddLibraryFilterSection(panel_, u"Status");
-    status.chips->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), u"In Progress", u"In Progress", filter_.in_progress,
+    AddLibraryFilterSection(panel_, u"Status")->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), u"In Progress", u"In Progress", filter_.in_progress,
         base::BindRepeating(&DownloadsView::SetInProgressChip, weak_.GetWeakPtr())));
     panel_->SetVisible(filters_open_);
     UpdateFilterButton();
@@ -1191,7 +1189,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
       return;
     }
     profile_chips_ = std::move(chips);
-    views::View* row = profiles_section_.chips;
+    views::View* row = profiles_chips_;
     // The chips of Profiles that are gone go; if one had the keyboard, a control that stays gets it.
     bool lost_focus = false;
     for (auto it = profile_views_.begin(); it != profile_views_.end();) {
@@ -1218,14 +1216,14 @@ class DownloadsView : public views::View, public views::TextfieldController,
       }
       row->ReorderChildView(chip, i);
     }
-    profiles_section_.SetVisible(!profile_chips_.empty());
+    SetLibraryFilterSectionVisible(profiles_chips_, !profile_chips_.empty());
     if (lost_focus && first_type_chip_) first_type_chip_->RequestFocus();
     UpdateFilterButton();
   }
   // The chip the keyboard goes to when the panel opens: the first of the rows shown.
   views::View* FirstChip() {
-    if (profile_views_.empty() || !profiles_section_.chips->GetVisible()) return first_type_chip_.get();
-    return profiles_section_.chips->children().front().get();
+    if (profile_views_.empty() || !profiles_chips_->GetVisible()) return first_type_chip_.get();
+    return profiles_chips_->children().front().get();
   }
   void SetProfileChip(std::string key, bool on) {
     if (on) filter_.profiles.insert(key);
@@ -1516,7 +1514,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
   bool filters_open_ = false;
   raw_ptr<LibraryTextButton> filter_button_=nullptr;
   raw_ptr<views::View> panel_ = nullptr;
-  LibraryFilterSection profiles_section_;                    // "Profiles", while more than one Profile has downloads
+  raw_ptr<LibraryChipWrap> profiles_chips_ = nullptr;         // "Profiles", while more than one Profile has downloads
   std::vector<DownloadProfileChip> profile_chips_;            // the chips of the Profiles shown
   std::vector<std::pair<std::string, raw_ptr<LibraryFilterChip>>> profile_views_;
   raw_ptr<LibraryFilterChip> first_type_chip_ = nullptr;

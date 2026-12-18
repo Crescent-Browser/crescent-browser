@@ -7,7 +7,6 @@
 #include "base/memory/weak_ptr.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/controls/button/label_button.h"
-#include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/view_utils.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -105,14 +104,8 @@ class LibraryChipWrap : public views::View {
 };
 // The panel that unfolds under a page's search field (Filter, Done, Esc): `panel` gets its title row, `title` with a Done button that runs `done`...
 void AddLibraryFilterTitle(views::View* panel, const std::u16string& title, base::RepeatingClosure done, base::WeakPtr<const LibraryKeyboardWatch> watch);
-// ... and a labelled row of chips for each question (the label is kept for a row that can be left out).
-struct LibraryFilterSection {
-  raw_ptr<views::Label> label;
-  raw_ptr<LibraryChipWrap> chips;
-  void SetVisible(bool visible) {
-    label->SetVisible(visible);
-    chips->SetVisible(visible);
-  }
-};
-LibraryFilterSection AddLibraryFilterSection(views::View* panel, const std::u16string& question);
+// ... and a labelled row of chips for each question: the chips are returned (the label is the view before them, as SetLibraryFilterSectionVisible
+// leaves a row out with its label).
+LibraryChipWrap* AddLibraryFilterSection(views::View* panel, const std::u16string& question);
+void SetLibraryFilterSectionVisible(LibraryChipWrap* chips, bool visible);
 }

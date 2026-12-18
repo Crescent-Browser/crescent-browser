@@ -16,7 +16,9 @@
 #include "ui/base/models/image_model.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/box_layout.h"
@@ -205,7 +207,7 @@ void AddLibraryFilterTitle(views::View* panel, const std::u16string& title, base
   button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
   UseLibraryRing(button, 10, std::move(watch));
 }
-LibraryFilterSection AddLibraryFilterSection(views::View* panel, const std::u16string& question) {
+LibraryChipWrap* AddLibraryFilterSection(views::View* panel, const std::u16string& question) {
   auto* label = panel->AddChildView(std::make_unique<views::Label>(question));
   label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
   label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -214,6 +216,15 @@ LibraryFilterSection AddLibraryFilterSection(views::View* panel, const std::u16s
   auto* row = panel->AddChildView(std::make_unique<LibraryChipWrap>());
   row->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
   row->GetViewAccessibility().SetName(question);
-  return {label, row};
+  return row;
+}
+void SetLibraryFilterSectionVisible(LibraryChipWrap* chips, bool visible) {
+  views::View* before = nullptr;
+  for (views::View* child : chips->parent()->children()) {
+    if (child == chips) break;
+    before = child;
+  }
+  if (before) before->SetVisible(visible);
+  chips->SetVisible(visible);
 }
 }

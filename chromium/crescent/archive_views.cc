@@ -1408,7 +1408,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     panel_->GetViewAccessibility().SetName(u"Filter Archived Tabs");
     AddLibraryFilterTitle(panel_, u"Filter Archived Tabs", base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), keyboard_.GetWeakPtr());
-    const auto section = [this](const std::u16string& question) { return AddLibraryFilterSection(panel_, question).chips.get(); };
+    const auto section = [this](const std::u16string& question) { return AddLibraryFilterSection(panel_, question); };
     auto* reasons = section(u"How was the tab closed?");
     first_chip_ = reasons->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_.GetWeakPtr(), u"Auto-Closed", u"Auto-Closed", filter_.auto_closed,
         base::BindRepeating(&ArchiveView::SetReasonChip, weak_.GetWeakPtr(), true)));
