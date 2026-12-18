@@ -179,6 +179,7 @@ BlobStore& Hub::FilesFor(const std::string& device, const std::string& hash) con
 }
 
 Json Hub::PutBlob(const std::string& device, const std::string& hash, const Bytes& sealed, int64_t now) {
+  RefuseWhenHosting();
   RefuseWhenFrozen(device);
   BlobStore& files = FilesFor(device, hash);
   if (sealed.empty()) throw ProtocolError("BAD_REQUEST", "empty");
@@ -208,6 +209,7 @@ Json Hub::GetBlob(const std::string& device, const std::string& hash, int64_t, B
 }
 
 Json Hub::DeleteBlob(const std::string& device, const std::string& hash, int64_t) {
+  RefuseWhenHosting();
   RefuseWhenFrozen(device);
   BlobStore& files = FilesFor(device, hash);
   Json r = Ok();
@@ -271,8 +273,10 @@ BlobSweepPlan PlanBlobSweep(const std::map<std::string, BlobNote>& notes, const 
 }
 
 Json Hub::SweepBlobs(const std::set<std::string>& named, int64_t now_ms, int64_t grace_ms, int64_t max_step_ms) {
-  if (move_) throw ProtocolError("MOVING", "the Hub is being moved to another computer");
+  RefuseWhenHosting();  // the files of a move are exactly those its records commit to
+  if (LiveMove(now_ms)) throw ProtocolError("MOVING", "the Hub is being moved to another computer");
   if (!blobs_) throw ProtocolError("UNAVAILABLE", "this Hub keeps no files");
+  if (move_) ClearMove();  // a preparation that expired
   std::vector<std::string> stored;
   for (const auto& f : blobs_->List()) stored.push_back(f.first);
   const BlobSweepPlan plan = PlanBlobSweep(blob_notes_, stored, named, now_ms, last_sweep_ms_, max_step_ms, grace_ms);
@@ -366,6 +370,7 @@ int64_t Hub::StoreRecord(const Json& r) {
 }
 
 Json Hub::CreateVault(const Json& record, int64_t now) {
+  RefuseWhenHosting();
   if (chain_) throw ProtocolError("BAD_MEMBERSHIP", "vault exists");
   const Json* type = record.is_object() ? record.Get("type") : nullptr;
   if (!type || !type->is_string() || type->as_string() != "vault.create") throw ProtocolError("BAD_MEMBERSHIP", "first record must create the vault");
@@ -378,6 +383,7 @@ Json Hub::CreateVault(const Json& record, int64_t now) {
 }
 
 Json Hub::AppendMember(const Json& record, int64_t now) {
+  RefuseWhenHosting();
   RefuseWhenFrozen(record.is_object() && record.Get("signer") && record.Get("signer")->is_string() ? record.Get("signer")->as_string() : std::string());
   if (!chain_) throw ProtocolError("NOT_FOUND", "no vault");
   Chain next = ApplyRecord(*crypto_, &*chain_, record);
@@ -392,6 +398,7 @@ Json Hub::AppendMember(const Json& record, int64_t now) {
 }
 
 Json Hub::Append(const Json& envelope, int64_t now) {
+  RefuseWhenHosting();
   RefuseWhenFrozen(envelope.is_object() && envelope.Get("device") && envelope.Get("device")->is_string() ? envelope.Get("device")->as_string() : std::string());
   CheckEnvelope(envelope);
   if (!chain_) throw ProtocolError("NOT_FOUND", "no vault");
@@ -450,6 +457,7 @@ Json Hub::Pull(const std::string& device, int64_t after, int64_t limit, int64_t 
 }
 
 Json Hub::Ack(const std::string& device, const Json& seq, int64_t now) {
+  RefuseWhenHosting();
   MemberFor(device, false);
   if (!IsSafeInt(&seq) || seq.as_int() < 0 || seq.as_int() > head_) throw ProtocolError("BAD_REQUEST", "ack beyond head");
   int64_t& acked = acks_[device];
@@ -461,6 +469,7 @@ Json Hub::Ack(const std::string& device, const Json& seq, int64_t now) {
 }
 
 Json Hub::PutSnapshot(const Json& snapshot, int64_t now) {
+  RefuseWhenHosting();
   RefuseWhenFrozen(snapshot.is_object() && snapshot.Get("device") && snapshot.Get("device")->is_string() ? snapshot.Get("device")->as_string() : std::string());
   CheckSnapshot(snapshot);
   if (!chain_) throw ProtocolError("NOT_FOUND", "no vault");
@@ -513,6 +522,7 @@ Json Hub::PutSnapshot(const Json& snapshot, int64_t now) {
 }
 
 Json Hub::Compact(int64_t now) {
+  RefuseWhenHosting();
   if (!chain_) throw ProtocolError("NOT_FOUND", "no vault");
   std::vector<std::string> stale, fresh;
   for (const auto& kv : chain_->members) {
@@ -567,6 +577,11 @@ Json Hub::Bootstrap(const std::string& device, int64_t now) {
 }
 
 Json Hub::Seed(const Json& checkpoint, int64_t now) {
+  RefuseWhenHosting();
+  return SeedUnchecked(checkpoint, now);
+}
+
+Json Hub::SeedUnchecked(const Json& checkpoint, int64_t now) {
   if (chain_) throw ProtocolError("BAD_MEMBERSHIP", "vault exists");
   const Json* snapshot = checkpoint.is_object() ? checkpoint.Get("snapshot") : nullptr;
   const Json* membership = checkpoint.is_object() ? checkpoint.Get("membership") : nullptr;
@@ -598,6 +613,19 @@ Json Hub::Seed(const Json& checkpoint, int64_t now) {
   return r;
 }
 
+void Hub::ResetVault() {
+  for (size_t i = 0; i < records_.size(); ++i) changes_.push_back({"hub.records", NumberKey(static_cast<int64_t>(i + 1)), std::string(), true});
+  for (const auto& entry : journal_) changes_.push_back({"hub.journal", NumberKey(entry.first), std::string(), true});
+  for (const auto& note : blob_notes_) changes_.push_back({"hub.blobs", note.first, std::string(), true});
+  changes_.push_back({"hub.blobs", "_sweep", std::string(), true});
+  changes_.push_back({"hub.snapshot", "current", std::string(), true});
+  chain_.reset(); records_.clear(); member_seqs_.clear(); journal_.clear(); receipts_.clear(); command_index_.clear();
+  last_device_seq_.clear(); acks_.clear(); last_seen_.clear(); wraps_.clear(); follows_.clear(); blob_notes_.clear(); snapshot_.reset();
+  epoch_start_ = head_ = compacted_through_ = last_sweep_ms_ = 0;
+  snapshot_dirty_ = false;
+  meta_dirty_ = true;
+}
+
 }  // namespace crescent::sync
 
 namespace crescent::sync {
@@ -626,13 +654,42 @@ std::vector<HubChange> Hub::TakeChanges() {
     else out.push_back({"hub.move", "state", std::string(), true});
     move_dirty_ = false;
   }
-  if (meta_dirty_ || !out.empty()) out.push_back({"hub.meta", "state", CanonicalJson(MetaJson()), false});
+  // A Hub without the vault (one that only receives a move, or that dropped what it received) has no "hub.meta": there are no records to rebuild from.
+  if (meta_dirty_ || !out.empty()) {
+    if (chain_) out.push_back({"hub.meta", "state", CanonicalJson(MetaJson()), false});
+    else out.push_back({"hub.meta", "state", std::string(), true});
+  }
   meta_dirty_ = false;
   return out;
 }
 
 Hub Hub::FromStore(const Crypto* crypto, const Store& store) {
   Hub hub(crypto);
+  // What a Hub keeps with or without the vault.
+  if (const std::optional<Json> move = store.GetJson("hub.move", "state")) hub.move_ = *move;
+  for (const auto& kv : store.Scan("hub.moves")) hub.moves_.push_back(ParseJson(kv.second, ParseOptions{false, 64}));
+  for (const auto& kv : store.Scan("hub.blobs")) {
+    const Json note = ParseJson(kv.second);
+    if (kv.first == "_sweep") {
+      const Json* at = note.Get("at");
+      if (at && at->is_int()) hub.last_sweep_ms_ = at->as_int();
+      continue;
+    }
+    const Json* put = note.Get("put");
+    const Json* age = note.Get("age");
+    const Json* unnamed_ms = note.Get("unnamed");
+    const Json* seen = note.Get("seen");
+    if (put && put->is_int() && age && age->is_int() && unnamed_ms && unnamed_ms->is_int() && seen && seen->is_bool()) {
+      hub.blob_notes_[kv.first] = BlobNote{put->as_int(), age->as_int(), unnamed_ms->as_int(), seen->as_bool()};
+    }
+  }
+  for (const auto& kv : store.Scan("hub.hosting")) {
+    const Json value = ParseJson(kv.second, ParseOptions{false, 128});
+    if (kv.first == "state") hub.hosting_ = value;
+    else if (kv.first == "history") hub.hosted_history_ = true;
+    else if (kv.first.rfind("end:", 0) == 0) hub.hosting_ends_[kv.first.substr(4)] = value;
+    else if (kv.first.rfind("file:", 0) == 0) hub.staged_[kv.first.substr(5)] = value.is_bool() && value.as_bool();
+  }
   const std::optional<Json> meta = store.GetJson("hub.meta", "state");
   if (!meta) return hub;
   for (const auto& kv : store.Scan("hub.records")) {
@@ -665,23 +722,6 @@ Hub Hub::FromStore(const Crypto* crypto, const Store& store) {
   read_map(*meta->Get("acks"), &hub.acks_); read_map(*meta->Get("lastDeviceSeq"), &hub.last_device_seq_); read_map(*meta->Get("lastSeen"), &hub.last_seen_);
   if (const std::optional<Json> snap = store.GetJson("hub.snapshot", "current")) hub.snapshot_ = *snap;
   if (const Json* follows = meta->Get("follows")) if (follows->is_array()) for (const Json& d : follows->items()) if (d.is_string()) hub.follows_.insert(d.as_string());
-  if (const std::optional<Json> move = store.GetJson("hub.move", "state")) hub.move_ = *move;
-  for (const auto& kv : store.Scan("hub.moves")) hub.moves_.push_back(ParseJson(kv.second, ParseOptions{false, 64}));
-  for (const auto& kv : store.Scan("hub.blobs")) {
-    const Json note = ParseJson(kv.second);
-    if (kv.first == "_sweep") {
-      const Json* at = note.Get("at");
-      if (at && at->is_int()) hub.last_sweep_ms_ = at->as_int();
-      continue;
-    }
-    const Json* put = note.Get("put");
-    const Json* age = note.Get("age");
-    const Json* unnamed_ms = note.Get("unnamed");
-    const Json* seen = note.Get("seen");
-    if (put && put->is_int() && age && age->is_int() && unnamed_ms && unnamed_ms->is_int() && seen && seen->is_bool()) {
-      hub.blob_notes_[kv.first] = BlobNote{put->as_int(), age->as_int(), unnamed_ms->as_int(), seen->as_bool()};
-    }
-  }
   if (hub.member_seqs_.size() != hub.records_.size()) throw ProtocolError("STORAGE", "the Hub store is inconsistent");
   return hub;
 }
@@ -721,6 +761,33 @@ Json PersistentHub::SetMove(const Json& move) { hub_.SetMove(move); return Persi
 Json PersistentHub::ClearMove() { hub_.ClearMove(); return Persist(Ok()); }
 Json PersistentHub::AddMove(const Json& record) { hub_.AddMove(record); return Persist(Ok()); }
 Json PersistentHub::NoteFollows(const std::string& device) { hub_.NoteFollows(device); return Persist(Ok()); }
+
+Json PersistentHub::Hosting(const std::function<Json(Hub&)>& call) {
+  Json result;
+  try {
+    result = call(hub_);
+  } catch (const ProtocolError& e) {
+    result = Fail(e.code());
+    result.Set("message", std::string(e.what()));
+    if (hub_.dirty()) {  // a refused call changes nothing: what it had begun is forgotten
+      hub_ = Hub::FromStore(crypto_, store_);
+      hub_.set_blobs(blobs_);
+    }
+  }
+  const std::vector<std::string> doomed = hub_.TakeDoomedFiles();
+  const std::vector<std::string> added = hub_.TakeNewFiles();
+  const bool changed = hub_.dirty();
+  Json persisted = Persist(std::move(result));
+  // Files follow the store: those a step drops go only once it is kept, and those it added go when it is not. A stray file is harmless (the sweep finds it).
+  const Json* error = persisted.Get("error");
+  const bool lost = changed && error && error->is_string() && error->as_string() == "UNAVAILABLE";
+  if (blobs_) {
+    for (const std::string& hash : lost ? added : doomed) {
+      try { blobs_->Delete(hash); } catch (const ProtocolError&) {}
+    }
+  }
+  return persisted;
+}
 
 Json PersistentHub::PutBlob(const std::string& device, const std::string& hash, const Bytes& sealed, int64_t now_ms) {
   Json result;

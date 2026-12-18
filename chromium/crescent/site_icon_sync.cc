@@ -78,7 +78,6 @@ namespace {
 constexpr char kMemoryFileName[] = "Crescent Icon Sync.json";
 constexpr base::TimeDelta kFirstLook = base::Seconds(3);        // after the first window, a round or a window of a Profile: what the browser has settles first
 constexpr base::TimeDelta kLookAgain = base::Seconds(30);       // the least between two passes
-constexpr base::TimeDelta kPullIsRecent = base::Seconds(60);    // a joined computer plans from what it last pulled, so only while that is recent
 constexpr base::TimeDelta kDecodeTimeout = base::Seconds(30);
 constexpr size_t kIconsPerDecodeCall = 256;
 
@@ -98,7 +97,7 @@ Place WhereThisComputerStands() {
   if (mac_sync::MacSync::Get()->view().linked) {
     const mac_sync::View joined = mac_sync::MacSync::Get()->view();
     place.available = true;
-    place.held = mac_sync::MacSync::Get()->move_paused() || joined.last_synced.is_null() || base::Time::Now() - joined.last_synced > kPullIsRecent;
+    place.held = !mac_sync::MacSync::Get()->RecordsCurrent();
     return place;
   }
 #endif

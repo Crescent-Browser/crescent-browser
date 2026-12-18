@@ -142,6 +142,14 @@ source_set("onboarding_public") {
   public = [ "onboarding.h", "mac_notifications.h", "prism_views.h", "floating_sidebar.h" ]
   public_deps = [ "//base" ]
 }
+# The one place the browser process listens for memory pressure (docs/plans/memory.md, stage 1b); the owners of caches
+# register hooks with it. Base only: it knows nothing of views or Profiles. Its users are the browser view's sources (site
+# previews, Space pictures, sidebar backdrops), which name it in their deps (patch 0006, next to onboarding_public).
+source_set("memory_relief") {
+  sources = [ "memory_relief.cc" ]
+  public = [ "memory_relief.h", "memory_relief_policy.h" ]
+  public_deps = [ "//base" ]
+}
 # The Keep Loaded flag, read by the performance manager's policies.
 # Header-only; its users already depend on //base and //content. No public
 # deps, so adding it does not change their compile flags.
@@ -194,7 +202,7 @@ source_set("download_manager_signal") {
 # How many of a Profile's downloads run, and wait for a choice.
 source_set("download_count") {
   sources = [ "download_count.cc" ]
-  public = [ "download_count.h", "download_indicator_policy.h" ]
+  public = [ "download_count.h", "download_filter_policy.h", "download_indicator_policy.h" ]
   public_deps = [ ":themes", "//base", "//components/download/content/public", "//ui/gfx/geometry" ]
   deps = [
     ":download_choices",
@@ -232,6 +240,7 @@ executable("download_choices_smoke") {
     "//components/download/public/common:test_support",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/connectors/core",
+    "//google_apis",
     "//ui/events",
     "//ui/views",
     "//components/safe_browsing/core/common",
@@ -274,7 +283,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h" ]
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
@@ -425,7 +434,7 @@ executable("pin_state_smoke") {
 # Fail-closed policy for the browser's own requests to Google (PR 7); linked
 # into the network service.
 source_set("request_policy") {
-  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h" ]
+  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h", "updater/updater_endpoints.h" ]
   public_deps = [ "//base" ]
   deps = [ "//net", "//url" ]
 }
@@ -433,6 +442,32 @@ executable("request_policy_smoke") {
   testonly = true
   sources = [ "request_policy_smoke.cc" ]
   deps = [ ":request_policy", "//base", "//url" ]
+}
+# ---- The in-app updater (docs/plans/in-app-updater.md) ----
+# swap_app.sh, embedded: the browser writes it out and starts it when the person restarts to update.
+action("updater_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [ "updater/swap_app.sh" ]
+  outputs = [ "$target_gen_dir/updater_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=updater_resources" ] + rebase_path(inputs, root_build_dir)
+}
+# What other targets include: the service, its policy and the macOS half. The sources are compiled in //chrome/browser/ui/views/frame:browser_view
+# (they use the browser process), like crescent/cloud_account.cc.
+source_set("updater_public") {
+  public = [
+    "updater/updater_endpoints.h",
+    "updater/updater_install_mac.h",
+    "updater/updater_policy.h",
+    "updater/updater_prefs.h",
+    "updater/updater_row.h",
+    "updater/updater_service.h",
+  ]
+  public_deps = [ ":update_core", "//base", "//components/prefs", "//url" ]
+}
+executable("updater_smoke") {
+  testonly = true
+  sources = [ "updater/updater_smoke.cc" ]
+  deps = [ ":update_core", "//base", "//url" ]
 }
 executable("native_messaging_smoke") {
   testonly = true
@@ -517,7 +552,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -526,7 +561,7 @@ executable("sidebar_policy_smoke") {
 # network side (cloud_account.cc) is compiled into
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("cloud_account_policy") {
-  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h" ]
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
 source_set("cloud_session_store") {
@@ -589,6 +624,11 @@ executable("archive_sequence_smoke") {
 executable("residency_smoke") {
   testonly = true
   sources = [ "residency_policy.h", "residency_smoke.cc" ]
+  deps = [ "//base" ]
+}
+executable("memory_relief_smoke") {
+  testonly = true
+  sources = [ "memory_relief_policy.h", "memory_relief_smoke.cc" ]
   deps = [ "//base" ]
 }
 executable("keyboard_policy_smoke") {
@@ -706,7 +746,7 @@ source_set("prism") {
 }
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
-  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h" ]
+  public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
   public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
@@ -847,6 +887,37 @@ config("sync_include") {
 # The library sources are the list in sources.txt (CMake and the iOS package read it too) and the desktop-only list in desktop_sources.txt; the headers are listed here.
 sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "" ])
 sync_library_sources += filter_exclude(read_file("native/core/sync/desktop_sources.txt", "list lines"), [ "#*", "" ])
+# (In-app updater, after the portable_cpp template, which GN needs defined before use.)
+# The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
+# Ed25519 is the browser's BoringSSL, handed in by updater/updater_service.cc.
+portable_cpp("update_core") {
+  kind = "source_set"
+  sources = [
+    "native/core/update/json_value.cc",
+    "native/core/update/json_value.h",
+    "native/core/update/manifest.cc",
+    "native/core/update/manifest.h",
+    "native/core/update/offer.cc",
+    "native/core/update/offer.h",
+    "native/core/update/pinned_keys.h",
+    "native/core/update/pointer.cc",
+    "native/core/update/pointer.h",
+    "native/core/update/sha256.cc",
+    "native/core/update/sha256.h",
+    "native/core/update/updater.cc",
+    "native/core/update/updater.h",
+    "native/core/update/version.cc",
+    "native/core/update/version.h",
+  ]
+  public_configs = [ ":sync_include" ]
+}
+portable_cpp("update_logic_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/update/test/check.h", "native/core/update/test/logic_test.cc" ]
+  defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test") + "\"" ]
+  deps = [ ":update_core" ]
+}
 portable_cpp("sync_core") {
   kind = "source_set"
   sources = []
@@ -854,10 +925,11 @@ portable_cpp("sync_core") {
     sources += [ "native/core/sync/$name" ]
   }
   sources += [
-    "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/config_link.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h",
-    "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/dev_record.h", "native/core/sync/envelope.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/locate_budget.h", "native/core/sync/json.h",
-    "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
-    "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
+    "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/config_link.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h", "native/core/sync/desktop.h",
+    "native/core/sync/desktop_replica.h", "native/core/sync/dev_record.h", "native/core/sync/envelope.h", "native/core/sync/hosting_disk.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h",
+    "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/json.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h",
+    "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h",
+    "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   if (is_mac) {
@@ -941,6 +1013,47 @@ executable("hub_move_smoke") {
   sources = [ "hub_move_smoke.cc", "hub_move_policy.h", "mac_sync_policy.h", "held_folders.h", "hub_link_policy.h", "profile_node_name.h" ]
   deps = [ ":sync_core", "//base" ]  # (hub_link_policy.h reads the record: crescent::sync::Published)
 }
+# The handover and a vault that has been on Crescent Cloud (hub_move_policy.h), pure.
+executable("hub_move_hosted_smoke") {
+  testonly = true
+  sources = [ "hub_move_hosted_smoke.cc", "hub_move_policy.h" ]
+}
+# The move of the whole Hub to Crescent Cloud and back, the Mac's rules: what stands still, who the driver is made for, and the demote and the swap with a crash after every step
+# (hosted_move_policy.h), pure.
+executable("hosted_move_smoke") {
+  testonly = true
+  sources = [ "hosted_move_smoke.cc", "hosted_move_policy.h", "hub_move_policy.h" ]
+}
+# Following a library another computer moved: when to look, when not to follow, the steps and what is kept over a stop, and what the person reads (hosted_follow_policy.h), pure.
+executable("hosted_follow_smoke") {
+  testonly = true
+  sources = [ "hosted_follow_policy.h", "hosted_follow_smoke.cc" ]
+}
+# What this Mac does when a Crescent Cloud plan ends: the rules (plan_end_policy.h) and the service that keeps and acts on the account service's answer (plan_end_engine.h), with no
+# Chromium in them; the browser gives it its host (plan_end.h). The engine reads the answer with the core's JSON reader, which throws, hence portable_cpp.
+portable_cpp("plan_end_engine") {
+  kind = "source_set"
+  sources = [ "plan_end_engine.cc", "plan_end_engine.h", "plan_end_policy.h" ]
+  public_deps = [ ":sync_core" ]
+}
+# The same against a played account service, two computers that ask, a move that can fail and a crash after every write.
+portable_cpp("plan_end_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "plan_end_smoke.cc" ]
+  deps = [ ":plan_end_engine" ]
+}
+# What the screens say about that move, and which buttons they offer (hosted_move_text.h), pure.
+executable("hosted_move_text_smoke") {
+  testonly = true
+  sources = [ "hosted_move_text_smoke.cc", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
+}
+# What the screens say when a Crescent Cloud plan ends: the panel that covers the browser, the Settings card and the sidebar (plan_end_text.h), pure.
+executable("plan_end_text_smoke") {
+  testonly = true
+  sources = [ "plan_end_text_smoke.cc", "plan_end_text.h", "plan_end_policy.h", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
+  deps = [ ":sync_core" ]
+}
 # The Hub links a held Profile, and repairs an empty minted copy (hub_link_policy.h).
 executable("hub_link_smoke") {
   testonly = true
@@ -962,9 +1075,15 @@ executable("content_blocking_smoke") {
   sources = [ "content_blocking_smoke.cc" ]
   deps = [ ":content_blocking_policy", "//base", "//base:i18n", "//net", "//url" ]
 }
+# Boosts, per-site looks (boost_policy.h, boost_store.h): what a stored Boost may hold, the stylesheet and scripts it makes, and the preference round trip. No browser needed.
+executable("boost_smoke") {
+  testonly = true
+  sources = [ "boost_policy.h", "boost_store.h", "boost_smoke.cc" ]
+  deps = [ "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {
-  public = [ "content_blocking_prefs.h" ]
+  public = [ "content_blocking_prefs.h", "default_browser_trial_policy.h", "default_browser_trial_prefs.h" ]
   public_deps = [ ":content_blocking_policy", "//base", "//components/pref_registry", "//components/prefs" ]
 }
 source_set("content_blocking_history") {
@@ -1358,17 +1477,55 @@ source_set("sync_sealed_store") {
   deps = [ "//components/os_crypt/async/common" ]
 }
 # The Hub host's service: the core's DesktopHub on SQLite files with the keys sealed by OSCrypt, served by the listener.
+# The Hub's files in a folder (sync_blob_store.h). The core's blob interface reports a failed read by throwing, hence portable_cpp.
+portable_cpp("sync_blob_store") {
+  kind = "source_set"
+  sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
+  public_deps = [ ":sync_core", "//base" ]
+}
 source_set("sync_hub_service") {
-  sources = [ "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
+  sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
-  deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
 }
 if (is_mac) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
-    sources = [ "sync_hub_keys.h", "sync_replica_service.cc", "sync_replica_service.h" ]
-    public_deps = [ "//base" ]
-    deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+    sources = [
+      "hosted_watch_socket.h",
+      "hosted_watch_socket.mm",
+      "hub_move_policy.h",
+      "sync_hub_keys.h",
+      "sync_replica_service.cc",
+      "sync_replica_service.h",
+    ]
+    frameworks = [ "Foundation.framework" ]
+    public_deps = [ "//base", "//url" ]
+    deps = [
+      ":cloud_account_policy",
+      ":sync_crypto",
+      ":sync_sealed_store",
+      ":sync_sqlite_store",
+      "//components/os_crypt/async/common",
+      "//net",
+      "//services/network/public/cpp",
+      "//services/network/public/mojom",
+    ]
+  }
+  # The half of the move to and from Crescent Cloud that blocks (hosted_move_worker.h): the host of the core's driver.
+  portable_cpp("hosted_move_worker") {
+    kind = "source_set"
+    sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
+    frameworks = [ "CoreFoundation.framework" ]
+    public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
+    deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+  }
+  # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
+  portable_cpp("hosted_follow_core") {
+    kind = "source_set"
+    sources = [ "hosted_follow_core.cc", "hosted_follow_core.h", "hosted_follow_policy.h" ]
+    public_deps = [ ":sync_replica_service", "//base" ]
+    deps = [ ":sync_core", ":sync_crypto" ]
   }
 }
 portable_cpp("command_core") {
@@ -1556,6 +1713,27 @@ portable_cpp("sync_hub_move_smoke") {
   sources = [ "native/core/sync/test/hub_move_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# Moving the whole Hub to Crescent Cloud and back (native/core/sync/README.md): the signed records between a computer, Crescent Cloud played by the test, and a phone.
+portable_cpp("sync_hosting_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# The driver of that move (native/core/sync/hosting_move.h): every network call failed every way and a crash around every durable write.
+portable_cpp("sync_hosting_move_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/hosting_move_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# The hosted vault's sweep, reported (native/core/sync/sweep_report.h): hosted replicas and a phone against a played Crescent Cloud.
+portable_cpp("sync_sweep_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/sweep_report_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
 portable_cpp("sync_capi_smoke") {
   kind = "executable"
   testonly = true
@@ -1616,6 +1794,7 @@ if (is_posix) {
     testonly = true
     sources = [ "sync_hub_service_smoke.cc" ]
     deps = [
+      ":sync_blob_store",
       ":sync_crypto",
       ":sync_hub_service",
       ":sync_http",
@@ -1679,7 +1858,16 @@ group("sync_core_smokes") {
     ":theme_sync_smoke",
     ":site_icon_store_smoke",
     ":sync_hub_move_smoke",
+    ":sync_hosting_smoke",
+    ":sync_hosting_move_smoke",
+    ":sync_sweep_smoke",
     ":hub_move_smoke",
+    ":hub_move_hosted_smoke",
+    ":hosted_move_smoke",
+    ":hosted_follow_smoke",
+    ":plan_end_smoke",
+    ":plan_end_text_smoke",
+    ":hosted_move_text_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",
@@ -1694,6 +1882,8 @@ group("sync_core_smokes") {
     ":sync_network_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
+    ":update_logic_smoke",
+    ":updater_smoke",
   ]
   if (is_mac) {
     deps += [
@@ -1712,5 +1902,43 @@ group("sync_core_smokes") {
       ":sync_http_host_smoke",
       ":sync_store_smoke",
     ]
+  }
+}
+
+# The default-browser trial and the welcome page's Local Network check (docs/plans/onboarding-cloud-checkout.md): the rules are pure and tested by the
+# smoke; the rest is compiled into //chrome/browser/ui/startup (the trial-ended bar, which needs the friend slot 0012-onboarding-native.patch gives it).
+# Standard library only, so it builds like the portable smokes (Chromium's unsafe-buffer rules refuse plain fprintf).
+portable_cpp("default_browser_trial_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "default_browser_trial_policy.h" ]
+  sources += [ "default_browser_trial_smoke.cc" ]
+  include_dirs = [ "." ]
+}
+# The outline model, the row list's geometry and the refresh kinds of the sidebar's row layer (docs/sidebar-rows-design.md): which rows come, go, move or repaint
+# between two outlines, which rows of a long list are built, and where the scroll stays. Standard library only, so it builds like the portable smokes.
+portable_cpp("sidebar_outline_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "sidebar_outline_model.h", "sidebar_refresh_policy.h", "sidebar_row_list_policy.h" ]
+  sources += [ "sidebar_outline_smoke.cc" ]
+  include_dirs = [ "." ]
+}
+source_set("onboarding_native") {
+  sources = [ "default_browser_trial.cc", "default_browser_trial.h" ]
+  public_deps = [ ":content_blocking_prefs" ]
+  deps = [
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/infobars",
+    "//chrome/browser/profiles:profile",
+    "//components/infobars/content",
+    "//components/infobars/core",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+  if (is_mac) {
+    sources += [ "default_browser_trial_mac.mm" ]
+    frameworks = [ "AppKit.framework", "Foundation.framework", "Network.framework" ]
   }
 }

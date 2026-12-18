@@ -8,7 +8,7 @@ enum SyncRoute: Int, CaseIterable, Identifiable, Sendable {
     case wifi
     /// Free, set up by the person: their own private network (Tailscale is the example) joins the devices from anywhere.
     case vpn
-    /// Paid, hosted by us: the Hub is in Crescent Cloud, so nothing of theirs has to stay on and there is no VPN to set up.
+    /// Hosted by us: the Hub is in Crescent Cloud, so nothing of theirs has to stay on and there is no VPN to set up.
     case cloud
 
     var id: Int { rawValue }
@@ -39,7 +39,7 @@ enum SyncRoute: Int, CaseIterable, Identifiable, Sendable {
         switch self {
         case .wifi: "Free · you set it up"
         case .vpn: "Free · you set it up"
-        case .cloud: "Paid · we host it · coming soon"
+        case .cloud: "We host it · nothing to set up"
         }
     }
 
@@ -60,7 +60,7 @@ enum SyncRoute: Int, CaseIterable, Identifiable, Sendable {
         switch self {
         case .wifi: "Your laptop, phone and tablet are each connected, with a lock, to the Hub on your desktop computer, over the same Wi‑Fi."
         case .vpn: "Your laptop, phone and tablet are each connected, with a lock, to the Hub on your desktop computer, through your own private network such as Tailscale."
-        case .cloud: "Your desktop computer, laptop, phone and tablet are each connected, with a lock, to the Hub that Crescent Cloud hosts. Paid, and coming soon."
+        case .cloud: "Your desktop computer, laptop, phone and tablet are each connected, with a lock, to the Hub that Crescent Cloud hosts."
         }
     }
 

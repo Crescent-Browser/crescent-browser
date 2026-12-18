@@ -47,7 +47,7 @@ class Installer(unittest.TestCase):
         shutil.copy(ROOT / 'tools/install-qa-app.py', self.tree / 'tools/install-qa-app.py')
         (self.tree / 'build').mkdir()
         self.folder = self.home / 'Applications/Crescent QA'
-        self.target = self.folder / 'Crescent Browser.app'
+        self.target = self.folder / 'Crescent QA.app'
         self.candidate = self.app(self.root / 'candidate/Crescent Browser.app', 'candidate')
         self.app(self.target, 'installed')
 
@@ -129,7 +129,7 @@ class Installer(unittest.TestCase):
     def assertUntouched(self, code, calls):
         self.assertNotIn(code, (0, None))
         self.assertEqual(self.installed(), 'installed')
-        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent Browser.app'])  # no staged copy is left
+        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent QA.app'])  # no staged copy is left
         changes = [c for c in calls if c[0].endswith('/lsregister') and c[1] != '-dump']
         self.assertEqual(changes, [])
 
@@ -184,7 +184,7 @@ class Replacement(Installer):
         self.assertIn('--deep', command)
         self.assertIn('--strict', command)
         self.assertEqual(self.installed(), 'candidate')
-        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent Browser.app'])
+        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent QA.app'])
         self.assertEqual(calls[-1][1:], ['-f', str(self.target)])
 
     def test_a_copy_that_fails_leaves_the_installed_app(self):
@@ -212,7 +212,7 @@ class Replacement(Installer):
             real.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
 
             def renamex_np(source, destination, flags):
-                if Path(os.fsdecode(destination)) == self.target and Path(os.fsdecode(source)).name == 'Crescent Browser.app' \
+                if Path(os.fsdecode(destination)) == self.target and Path(os.fsdecode(source)).name == 'Crescent QA.app' \
                         and (Path(os.fsdecode(source)) / 'Contents/Resources/marker').read_text() == 'candidate':
                     if before:
                         before(Path(os.fsdecode(destination)))
@@ -238,7 +238,7 @@ class Replacement(Installer):
         with self.exclusive_rename_patch(fail=OSError(errno.ENOSPC, 'no room')), self.assertRaises(OSError):
             self.install()
         self.assertEqual(self.installed(), 'installed')
-        self.assertEqual([q.name for q in self.folder.iterdir()], ['Crescent Browser.app'])  # no staging folder is left
+        self.assertEqual([q.name for q in self.folder.iterdir()], ['Crescent QA.app'])  # no staging folder is left
 
     @unittest.skipUnless(sys.platform == 'darwin', 'only renamex_np with RENAME_EXCL can refuse a folder that appears after the '
                          'check; the existence check that stands in for it elsewhere cannot')
@@ -255,7 +255,7 @@ class Replacement(Installer):
         self.assertTrue(self.target.is_dir() and list(self.target.iterdir()) == [])  # theirs, untouched and still empty
         (staging,) = [q for q in self.folder.iterdir() if q.name.startswith('.installing-')]
         self.assertEqual((staging / 'replaced.app/Contents/Resources/marker').read_text(), 'installed')  # the old QA app, kept
-        self.assertEqual((staging / 'Crescent Browser.app/Contents/Resources/marker').read_text(), 'candidate')
+        self.assertEqual((staging / 'Crescent QA.app/Contents/Resources/marker').read_text(), 'candidate')
         self.assertEqual([c for c in calls if c[0].endswith('/lsregister') and c[1] != '-dump'], [])  # LS untouched
         self.assertFalse((self.home / '.Trash').exists())
 
@@ -277,7 +277,7 @@ class Replacement(Installer):
         self.assertIn('Nothing was changed', str(code))
         self.assertTrue(os.path.lexists(self.target), 'what was at the install path is gone')
         kept()
-        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent Browser.app'])  # no staged copy is left
+        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent QA.app'])  # no staged copy is left
         self.assertEqual([c for c in calls if c[0].endswith('/lsregister') and c[1] != '-dump'], [])
         self.assertFalse([c for c in calls if c[0] == 'cp'], 'the new build was copied beside it first')
 
@@ -406,7 +406,7 @@ class Replacement(Installer):
                 self.assertIn('changed during the copy', str(code))
                 self.assertIn('put back untouched', str(code))
                 kept()  # what was swapped in is exactly where it was, and intact
-                self.assertEqual([q.name for q in self.folder.iterdir()], ['Crescent Browser.app'])  # no staged copy is left
+                self.assertEqual([q.name for q in self.folder.iterdir()], ['Crescent QA.app'])  # no staged copy is left
                 self.assertEqual([c for c in calls if c[0].endswith('/lsregister') and c[1] != '-dump'], [])  # LS untouched
                 self.assertTrue((other_home / 'Crescent Browser.app').is_dir())  # --retire did not move the older folder
                 self.assertFalse((self.home / '.Trash').exists())
@@ -449,7 +449,7 @@ class Replacement(Installer):
         shutil.rmtree(self.folder)
         code, _ = self.install()
         self.assertEqual((code, self.installed()), (0, 'candidate'))
-        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent Browser.app'])
+        self.assertEqual([p.name for p in self.folder.iterdir()], ['Crescent QA.app'])
 
 
 @unittest.skipUnless(fixtures.is_macos() and fixtures.has_tools('codesign', 'clang'),

@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/boost_engine.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
@@ -38,6 +39,9 @@
 #include "chrome/browser/browser_process.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "crescent/hosted_move.h"
+#include "crescent/plan_end.h"
+#include "crescent/plan_end_cover.h"
 #include "crescent/hub_move.h"
 #include "crescent/import_in_place_gate.h"
 #endif
@@ -458,8 +462,29 @@ std::optional<ShortcutPriority> ChosenShortcutPriority(int command, const input:
 ui::Accelerator WithHeldFn(const ui::Accelerator& pressed, const input::NativeWebKeyboardEvent*) { return pressed; }
 std::optional<ui::Accelerator> KeyBeingHandled() { return std::nullopt; }
 #endif
+#if BUILDFLAG(IS_MAC)
+void ResumeLibraryMoves(Profile* profile) {
+  // A move of the Hub that was under way when the browser stopped is picked up (issue #274): before phone sync starts, so that a Hub that was frozen starts quiet.
+  static bool move_resumed = false;
+  if (!move_resumed) {
+    move_resumed = true;
+    crescent::hub_move::HubMove::Get()->Resume();
+    // So is a move to or from Crescent Cloud: what it holds still is held before phone sync and the joined computer's rounds start.
+    crescent::hosted_move::HostedMove::Get()->Resume();
+    // Then what a Crescent Cloud plan that ends asks of this computer (crescent/plan_end.h): the move it finds kept is looked at before any is started.
+    crescent::plan_end::PlanEnd::Get()->Start();
+    crescent::plan_end::StartCover();
+  }
+  if (!profile->IsOffTheRecord()) crescent::plan_end::PlanEnd::Get()->WindowOpened(profile);
+}
+#endif
 void EnsureSettingsServices(BrowserWindowInterface* browser) {
-  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
+  if (!browser) return;
+#if BUILDFLAG(IS_MAC)
+  // Every kind of window and a private one too: a plan that ended covers them all, from the first window of a start.
+  ResumeLibraryMoves(browser->GetProfile());
+#endif
+  if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
   // keybindings.toml (once for the browser).
   FollowFileKeybindings(ConfigService::Get());
   // Once for each start, until they have moved: the shortcuts Settings saved before it wrote that file.
@@ -471,6 +496,7 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   EnsureHooksBrowser(browser);
   ProgramsSwitchWatch::Ensure(g_browser_process->local_state());
   EnsureSharedQuotes(browser);
+  EnsureBoosts(browser);
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   if (view) {
     if (!view->GetProperty(kShortcutRegistration))
@@ -482,14 +508,6 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
       view->SetProperty(kPageFrameWatch, std::make_unique<CrescentPageFrameWatch>(browser));
     return;
   }
-#if BUILDFLAG(IS_MAC)
-  // A move of the Hub that was under way when the browser stopped is picked up (issue #274): before phone sync starts, so that a Hub that was frozen starts quiet.
-  static bool move_resumed = false;
-  if (!move_resumed) {
-    move_resumed = true;
-    crescent::hub_move::HubMove::Get()->Resume();
-  }
-#endif
   // Phone sync starts with the browser when the person turned it on (a no-op otherwise, and after the first call).
   phone_sync::PhoneSync::Get()->StartIfEnabled();
   // Theme sync looks at its switch and the Hub from the first window on (crescent/theme_sync_browser.h).

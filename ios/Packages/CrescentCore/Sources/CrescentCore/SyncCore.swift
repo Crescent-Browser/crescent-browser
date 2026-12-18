@@ -177,6 +177,19 @@ public actor SyncCore {
     /// The Hub's answer to the request or to a status poll.
     public func pairingAccept(response: String) throws -> JSON { try callText(response) { crescent_pairing_accept($0, $1, $2) } }
 
+    /// The first enrolment in a vault on Crescent Cloud. `HubClient.joinHosted` checks the service's signed bootstrap before this is called.
+    func acceptHostedMembership(_ enrollment: JSON) throws -> JSON {
+        try callText(enrollment.text) { crescent_core_accept_hosted_membership($0, $1, $2) }
+    }
+
+    /// The signed receipts of the library's moves, checked against the Hub key this device pinned (`crescent_core_accept_hosting_move`); an empty
+    /// `membership` is the chain this device knows. The new pin, the chain and where the Hub is are written in one transaction, or nothing is.
+    /// `HubClient.follow` is the way in.
+    func acceptHostingMove(receipts: [JSON], membership: [JSON]) throws -> JSON {
+        let (receipts, membership) = (try checked(JSON.array(receipts).text), try checked(JSON.array(membership).text))
+        return try call { core, out in receipts.withCString { r in membership.withCString { m in crescent_core_accept_hosting_move(core, r, m, out) } } }
+    }
+
     public func restoreWithKit(kit: String, backup: String) throws -> JSON {
         let (kit, backup) = (try checked(kit), try checked(backup))
         return try call { core, out in kit.withCString { k in backup.withCString { b in crescent_core_restore_with_kit(core, k, b, out) } } }

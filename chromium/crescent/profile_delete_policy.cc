@@ -608,6 +608,16 @@ bool NoteProfilesPresent(std::set<std::string>* present, const std::map<std::str
   return changed;
 }
 
+KnownProfiles KnownFromLinks(const std::vector<std::pair<std::string, std::string>>& links, const std::set<std::string>& gone) {
+  KnownProfiles known;
+  for (const auto& [folder, id] : links) {
+    if (gone.count(folder)) continue;
+    known.folders[id] = folder;
+    known.present.insert(id);
+  }
+  return known;
+}
+
 StartDelete MayStartDelete(bool list_written, bool content_unchanged) {
   if (!list_written) return StartDelete::kListNotSaved;
   return content_unchanged ? StartDelete::kYes : StartDelete::kSomethingArrived;

@@ -347,6 +347,22 @@ index 19df8f3d34..a252259385 100644
    // WebContentsObserver implementation
    void WebContentsDestroyed() override;
    void RenderFrameDeleted(RenderFrameHost* rfh) override;
+diff --git a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
+index f111ed544a..03721306dc 100644
+--- a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
++++ b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
+@@ -33,8 +33,10 @@
+ namespace content {
+ 
+ // Enables killing spare renders when memory pressure signal is received.
++// Crescent: on by default, so the spare renderer is released when the Mac is
++// short of memory (docs/plans/memory.md, stage 1c).
+ BASE_FEATURE(kKillSpareRenderOnMemoryPressure,
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // If enabled, only the extra RPHs (controlled by the MultipleSpareRPHs
+ // experiment) are killed on memory pressure. Does nothing if
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
 index a698762d21..a7fd838506 100644
 --- a/content/child/runtime_features.cc

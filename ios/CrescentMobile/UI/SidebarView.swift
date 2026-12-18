@@ -169,6 +169,7 @@ struct SidebarView: View {
                 ZStack {
                     List {
                         if let space {
+                            planRow
                             searchRow
                             favoritesSection(space)
                             pinnedSection(space)
@@ -321,6 +322,17 @@ struct SidebarView: View {
         .background(Prism.void0.opacity(0.35).ignoresSafeArea(edges: .bottom))
     }
 
+    /// What is to be said about a Crescent Cloud plan that is ending, as the first row of the list (it scrolls away like the rest).
+    @ViewBuilder private var planRow: some View {
+        if let notice = environment.planNotice {
+            PlanBanner(notice: notice)
+                .padding(12)
+                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+    }
+
     // MARK: The column (iPad)
 
     private var column: some View {
@@ -331,6 +343,7 @@ struct SidebarView: View {
                 spaceStrip
                 List {
                     if let space {
+                        planRow
                         searchRow
                         favoritesSection(space)
                         pinnedSection(space)

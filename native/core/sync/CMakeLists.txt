@@ -138,6 +138,12 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_compile_options(crescent_sync_icon_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_icon COMMAND crescent_sync_icon_test)
 
+  # The reporter of the hosted vault's sweep (SPEC 8.8, sweep_report.h): hosted replicas and a phone against a played Crescent Cloud, every duty and random runs.
+  add_executable(crescent_sync_sweep_test test/sweep_report_test.cc)
+  target_link_libraries(crescent_sync_sweep_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_sweep_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_sweep COMMAND crescent_sync_sweep_test)
+
   add_executable(crescent_sync_capi_test test/capi_test.cc)
   target_link_libraries(crescent_sync_capi_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_capi_test PRIVATE ${CRESCENT_STRICT})
@@ -157,6 +163,7 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_desktop_replica_test PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_desktop_replica_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_desktop_replica COMMAND crescent_desktop_replica_test)
+    add_test(NAME crescent_hosted_desktop COMMAND crescent_desktop_replica_test --hosted-only)
 
     # Two desktops and a phone around one Hub (docs/design/mac-to-mac-sync.md): random edits, faults, and the three settle on one tree.
     add_executable(crescent_sync_two_desktop_test test/two_desktop_test.cc)
@@ -170,6 +177,22 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_compile_options(crescent_sync_hub_move_test PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_sync_hub_move COMMAND crescent_sync_hub_move_test)
 
+    # Moving the whole Hub to Crescent Cloud and back: the authority state, its rules against a move between computers, and the staging of both.
+    add_executable(crescent_sync_hosting_test test/hosting_test.cc)
+    target_link_libraries(crescent_sync_hosting_test PRIVATE crescent_sync_test_crypto)
+    target_compile_options(crescent_sync_hosting_test PRIVATE ${CRESCENT_STRICT})
+    add_test(NAME crescent_sync_hosting COMMAND crescent_sync_hosting_test)
+
+    # The driver of that move (hosting_move.h) against a played sync service and accounts service: every call failed every way, a crash around every durable write.
+    add_executable(crescent_sync_hosting_move_test test/hosting_move_test.cc)
+    target_link_libraries(crescent_sync_hosting_move_test PRIVATE crescent_sync_test_crypto)
+    target_compile_options(crescent_sync_hosting_move_test PRIVATE ${CRESCENT_STRICT})
+    add_test(NAME crescent_sync_hosting_move COMMAND crescent_sync_hosting_move_test)
+    # The same played services answer the browser's own calls for following such a move (chromium/crescent/hosted_follow_core.cc), built with stand-ins for what it takes of Chromium.
+    target_sources(crescent_sync_hosting_move_test PRIVATE ${CRESCENT_REPO_ROOT}/chromium/crescent/hosted_follow_core.cc)
+    target_include_directories(crescent_sync_hosting_move_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test/follow ${CRESCENT_REPO_ROOT}/chromium)
+    target_compile_definitions(crescent_sync_hosting_move_test PRIVATE CRESCENT_TEST_BROWSER_FOLLOW)
+
     # A phone for testing the desktop without one (see tools/fake_phone.cc): pairs with a code, syncs, can pin a page and check what arrived.
     add_executable(crescent_fake_phone tools/fake_phone.cc)
     target_link_libraries(crescent_fake_phone PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
@@ -180,6 +203,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
     target_link_libraries(crescent_dev_hub PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
     target_compile_options(crescent_dev_hub PRIVATE ${CRESCENT_STRICT})
     add_test(NAME crescent_dev_hub_self_test COMMAND crescent_dev_hub --self-test)
+
+    # Hosted desktop replicas over stdin and stdout, driven against the real sync Worker (tools/hosted_replica.cc; packages/cloud/worker/native-interop.test.mjs).
+    add_executable(crescent_hosted_replica tools/hosted_replica.cc)
+    target_link_libraries(crescent_hosted_replica PRIVATE crescent_sync_tools crescent_sync_test_crypto Threads::Threads)
+    target_compile_options(crescent_hosted_replica PRIVATE ${CRESCENT_STRICT})
   endif()
 else()
   message(STATUS "OpenSSL 3 not found (or Windows): the conformance vector tests are not built")

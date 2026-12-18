@@ -15,6 +15,7 @@ namespace {
 constexpr size_t kBodyLimit = 1024 * 1024;
 constexpr size_t kSnapshotBodyLimit = 48 * 1024 * 1024;
 constexpr size_t kBlobBodyLimit = 12 * 1024 * 1024;  // a sealed file, as raw bytes (SPEC 8.8)
+constexpr size_t kSweepBodyLimit = 4 * 1024 * 1024;  // a report to the hosted vault's sweep (SPEC 8.8); no desktop Hub serves it
 const char kBlobPrefix[] = "/v2/blob/";
 
 std::string Header(const HttpRequest& r, const char* name) {
@@ -22,6 +23,11 @@ std::string Header(const HttpRequest& r, const char* name) {
   return it == r.headers.end() ? std::string() : it->second;
 }
 bool IsOk(const Json& r) { const Json* v = r.Get("ok"); return v && v->is_bool() && v->as_bool(); }
+Json Refusal(const std::string& code, const std::string& message) {
+  Json r = Json::MakeObject();
+  r.Set("ok", false); r.Set("error", code); r.Set("message", message);
+  return r;
+}
 Json WithoutOk(Json r) { r.Erase("ok"); return r; }
 std::string StrOf(const Json& o, const char* key) { const Json* v = o.Get(key); return v && v->is_string() ? v->as_string() : std::string(); }
 int64_t IntOf(const Json& o, const char* key) { const Json* v = o.Get(key); return v && v->is_int() ? v->as_int() : 0; }
@@ -88,6 +94,7 @@ HttpResponse HubServer::Error(const std::string& code, const std::string& messag
 size_t RequestBodyLimit(const std::string& target) {
   const std::string path = ParseTarget(target).path;
   if (path.rfind(kBlobPrefix, 0) == 0) return kBlobBodyLimit;
+  if (path == "/v2/sweep") return kSweepBodyLimit;
   return path == "/v2/snapshot" || path == "/v2/bootstrap" ? kSnapshotBodyLimit : kBodyLimit;
 }
 
@@ -137,6 +144,7 @@ HttpResponse HubServer::Handle(const HttpRequest& request, int64_t now, bool con
   if (path == "/v2/locate" && request.method == "GET") return HandleLocate(QueryStr(target, "nonce"), request.peer, now);
   if (path == "/v2/pair/request" && request.method == "POST") {
     if (hub_->hub().frozen()) return Error("UNAVAILABLE", "the Hub is being moved to another computer", "", false);  // a new device would be lost in the move (SPEC 8.9)
+    if (const std::string fence = hub_->hub().HostingFence(); !fence.empty()) return Error(fence, "the vault is moving to or from Crescent Cloud", "", false);
     Json req;
     try { req = ParseJson(request.body); } catch (const ProtocolError&) { return Error("BAD_REQUEST", "not JSON", "", false); }
     const Json result = desktop_->PairingRequest(req, now);
@@ -310,7 +318,7 @@ HttpResponse HubServer::Handle(const HttpRequest& request, int64_t now, bool con
 
 // ---- moving the Hub (SPEC 8.9) ----
 namespace {
-constexpr int64_t kPreparedKeepMs = 30LL * 60 * 1000;  // a prepared move that is not frozen by then is dropped
+constexpr char kHostedMoveRefusal[] = "this vault has been on Crescent Cloud: it moves between computers only through it";
 bool IsUuid(const std::string& s) {
   if (s.size() != 36) return false;
   for (size_t i = 0; i < s.size(); ++i) {
@@ -353,15 +361,28 @@ HttpResponse HubServer::HandleMove(const HttpRequest& request, const std::string
   if (member->role != "member") return error("UNAUTHORIZED", "only an ordinary member moves the Hub");
   if (device == desktop_->device_id()) return error("BAD_REQUEST", "the Hub cannot move to itself");
   const std::string action = path.substr(std::string("/v2/hub/move/").size());
-  // A prepared move nobody went on with is dropped.
-  if (const auto& move = hub_->hub().move(); move && StrOf(*move, "state") == "prepared" && now - IntOf(*move, "at") > kPreparedKeepMs) {
+  const bool writes = request.method == "POST";
+  // A preparation nobody went on with counts as no move. Only a call that writes drops it: a status read changes nothing.
+  if (writes && hub_->hub().move() && !hub_->hub().LiveMove(now)) {
     hub_->ClearMove();
     if (events_.move_changed) events_.move_changed(Json());
   }
-  const std::optional<Json> move = hub_->hub().move();
+  const std::optional<Json> move = hub_->hub().LiveMove(now);
   Json body;
-  if (request.method == "POST") {
+  if (writes) {
     try { body = ParseJson(request.body); } catch (const ProtocolError&) { return error("BAD_REQUEST", "not JSON"); }
+  }
+  // A vault that has been on Crescent Cloud never moves between computers directly again: said before anything else is looked at (SPEC 8.9).
+  const bool hosted = hub_->hub().HostedHistory();
+  if (writes && (action == "begin" || action == "freeze" || action == "abort")) {
+    if (hosted) {
+      if (!DropPreparedMove()) return error("UNAVAILABLE", "the Hub could not write its store");
+      Json extra = Json::MakeObject();
+      extra.Set("reason", "hosted");
+      return error("NOT_READY", kHostedMoveRefusal, &extra);
+    }
+    // A move to or from Crescent Cloud that is under way keeps the Hub, and keeps its own fence.
+    if (action != "abort" && !hub_->hub().HostingFence().empty()) return error("MOVE_IN_PROGRESS", "the vault is moving to or from Crescent Cloud");
   }
   if (action == "begin" && request.method == "POST") {
     const std::string move_id = StrOf(body, "moveId"), installation = StrOf(body, "installation");
@@ -402,6 +423,7 @@ HttpResponse HubServer::HandleMove(const HttpRequest& request, const std::string
     Json r = Json::MakeObject();
     if (!move || StrOf(*move, "to") != device || id == query.end() || StrOf(*move, "moveId") != id->second) {
       r.Set("state", "aborted");
+      if (hosted) r.Set("reason", "hosted");
       return Respond(200, r, request_signature, true);
     }
     const std::string state = StrOf(*move, "state");
@@ -446,7 +468,23 @@ HttpResponse HubServer::HandleMove(const HttpRequest& request, const std::string
 // Called when the person's own move ended in this process (the host cleared it): nothing to keep here.
 void HubServer::MoveEnded() { if (events_.move_changed) events_.move_changed(Json()); }
 
+bool HubServer::DropPreparedMove() {
+  const std::optional<Json>& move = hub_->hub().move();
+  if (!move || StrOf(*move, "state") != "prepared") return true;
+  if (!IsOk(hub_->ClearMove())) return false;
+  if (events_.move_changed) events_.move_changed(Json());
+  return true;
+}
+
 Json HubServer::MoveFreeze(int64_t now) {
+  // Nothing is brought level, signed or cached for a vault that has been on Crescent Cloud, or while one of its moves there is under way.
+  if (hub_->hub().HostedHistory()) {
+    if (!DropPreparedMove()) return Refusal("UNAVAILABLE", "the Hub could not write its store");
+    Json r = Refusal("NOT_READY", kHostedMoveRefusal);
+    r.Set("reason", "hosted");
+    return r;
+  }
+  if (const std::string fence = hub_->hub().HostingFence(); !fence.empty()) return Refusal(fence, "the vault is moving to or from Crescent Cloud");
   const std::optional<Json> move = hub_->hub().move();
   if (!move || StrOf(*move, "state") != "frozen") { Json r = Json::MakeObject(); r.Set("ok", false); r.Set("error", "NOT_READY"); r.Set("message", "no move is frozen"); return r; }
   // Everything the Hub's own device holds goes to the journal, and its tree is level with it, then the checkpoint at the head: what the new Hub is seeded from.
@@ -468,6 +506,57 @@ Json HubServer::MoveFreeze(int64_t now) {
   Json r = Json::MakeObject();
   r.Set("ok", true); r.Set("record", *signed_record.Get("record"));
   return r;
+}
+
+// ---- moving the whole Hub to Crescent Cloud: this computer the source ----
+Json HubServer::HostingUploadIntent(const std::string& move_id, const Bytes& destination, int64_t now) {
+  // Read first, so that nothing is written or sent for an upload that cannot go ahead: a move to another computer that may have been offered, or another hosted move.
+  if (const std::string fence = hub_->hub().HostingFence(); !fence.empty()) return Refusal(fence, "the vault is already moving to or from Crescent Cloud");
+  if (const std::optional<Json> move = hub_->hub().LiveMove(now); move && StrOf(*move, "state") != "prepared")
+    return Refusal("MOVE_IN_PROGRESS", "the Hub is being moved to another computer");
+  if (const Json busy = NotWholeForUpload(); !busy.is_null()) return busy;
+  const Json checkpoint = Checkpoint(now);
+  if (!IsOk(checkpoint)) return checkpoint;
+  const KeyPair key{desktop_->key_handle(), desktop_->public_key()};
+  return hub_->hub().HostingUploadIntent(move_id, desktop_->device_id(), key, destination, now);
+}
+
+// The intent commits to the Hub as it stood: the Hub's own edits are all in the journal, and no membership work of its own is waiting.
+Json HubServer::NotWholeForUpload() {
+  const Json status = desktop_->Status();
+  const Json* kit = status.Get("kitUnconfirmed");
+  const Json* in_flight = status.Get("memberInFlight");
+  if ((kit && kit->is_bool() && kit->as_bool()) || (in_flight && in_flight->is_bool() && in_flight->as_bool())) {
+    Json r = Refusal("NOT_READY", "membership work is waiting");
+    r.Set("reason", "membership");
+    return r;
+  }
+  return Json();
+}
+
+Json HubServer::HostingFreeze(const Json& intent, const Bytes& destination, int64_t now) {
+  const bool frozen_before = !hub_->hub().HostingFence().empty();
+  if (!frozen_before) {
+    if (const Json busy = NotWholeForUpload(); !busy.is_null()) return busy;
+    // An edit still in the outbox is not in what the intent commits to: it is sent first, and the intent made again.
+    if (!desktop_->OutboxNext(1).Get("envelopes")->items().empty()) return Refusal("NOT_READY", "this computer has changes its Hub has not taken");
+  }
+  const bool prepared = hub_->hub().move() && StrOf(*hub_->hub().move(), "state") == "prepared";
+  const KeyPair key{desktop_->key_handle(), desktop_->public_key()};
+  const Json result = hub_->Hosting([&](Hub& hub) { return hub.HostingFreeze(intent, desktop_->device_id(), key, destination, now); });
+  if (!IsOk(result)) return result;
+  if (prepared && !hub_->hub().move() && events_.move_changed) events_.move_changed(Json());
+  if (!frozen_before) desktop_->PairingCancel();  // a code that is showing would add a device the move would lose
+  return result;
+}
+
+Json HubServer::HostingComplete(const Json& receipt, const Bytes& destination) {
+  const KeyPair key{desktop_->key_handle(), desktop_->public_key()};
+  return hub_->Hosting([&](Hub& hub) { return hub.HostingComplete(receipt, desktop_->device_id(), key, destination); });
+}
+
+Json HubServer::HostingAbort(const Json& refusal, const Bytes& destination) {
+  return hub_->Hosting([&](Hub& hub) { return hub.HostingAbort(refusal, desktop_->device_id(), destination); });
 }
 
 // ---- the desktop's own actions ----
@@ -648,7 +737,7 @@ Json HubServer::Resume(int64_t now) {
   const Json* record = pending.Get("record");
   Json r = Json::MakeObject();
   r.Set("ok", true);
-  if (record && !record->is_null()) {
+  if (record && !record->is_null() && hub_->hub().HostingFence().empty()) {  // a fenced Hub takes no record: it is kept, neither sent nor dropped
     if (StrOf(*record, "type") == "vault.create") {
       if (!hub_->hub().has_vault()) {
         const Json created = hub_->Call("createVault", Args({*record}), now);

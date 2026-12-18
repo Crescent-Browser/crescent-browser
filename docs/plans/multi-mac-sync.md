@@ -76,7 +76,7 @@ tools/multi-mac-hub-qa.sh launch
 In the QA host window choose **Settings → Account → Phone sync → Turn On**, save and confirm its disposable Kit, then take the pairing code from the dev Hub (`--code-file`, as `tools/chromium-mac-sync-qa.mjs` does), because Settings no longer shows **Show Pairing Code** (2026-12-07). On the MacBook with a component QA package built from this PR, run:
 
 ```sh
-tools/multi-mac-hub-qa.sh launch-client "/path/to/Crescent Browser.app"
+tools/multi-mac-hub-qa.sh launch-client "/path/to/Crescent Dev.app"
 ```
 
 Enter the invitation in **Settings → Account → Join a personal Hub (QA)**. Compare the two windows' check numbers privately, approve on the mini, and choose **Check approval** on the MacBook. Select the intended Hub Profile, confirm its preview revision, queue a test Favorite, and sync. Verify that the mini's Favorites and the MacBook preview contain the same tag. Reopen an existing test with its printed `--user-data-dir` and original role flags to exercise restart. Each new invocation of the launcher creates a separate fixture.

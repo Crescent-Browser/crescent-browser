@@ -130,6 +130,8 @@ jobs:
       - run: python3 -B tests/audit_test.py
       - run: python3 -B tests/check_args_preset_test.py
       - run: python3 -B tests/update_manifest_test.py
+      - run: python3 -B tests/update_swap_script_test.py
+      - run: python3 -B tools/update_pinned_keys_header.py --check
       - run: python3 -B tests/filter_list_manifest_test.py
       - run: python3 -B tests/filter_lists_dnr_test.py
       - run: python3 -B tests/notarize_test.py

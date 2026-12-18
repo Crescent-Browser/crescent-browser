@@ -243,6 +243,22 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual(self.inspect()['tag'], self.tag)
         with patch.dict(os.environ, {'MACOS_TEAM_ID': ''}), self.assertRaises(ValueError):
             verify.verify_platform(self.root, self.data, 'macos')
+    def test_the_release_app_needs_the_release_names_and_data_folder(self):
+        release = dict(verify.PRODUCTION_NAMES)
+        self.assertEqual(release, {'CrProductDirName': 'Crescent', 'CFBundleName': 'Crescent',
+                                   'CFBundleDisplayName': 'Crescent Browser'})
+        self.assertEqual(verify.production_name_problems(release), [])
+        for key in release:
+            for value in ('Crescent Dev', 'Crescent QA', None):
+                with self.subTest(key=key, value=value):
+                    info = dict(release)
+                    if value is None:
+                        del info[key]
+                    else:
+                        info[key] = value
+                    problems = verify.production_name_problems(info)
+                    self.assertEqual(len(problems), 1)
+                    self.assertTrue(problems[0].startswith(key))
     def test_rejects_component_and_development_builds(self):
         for field, value in [('componentBuild', True), ('buildType', 'qa'), ('buildType', 'development')]:
             with self.subTest(field=field, value=value):

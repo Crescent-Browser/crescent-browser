@@ -41,7 +41,7 @@ It does **not** cover phone sync or Crescent Cloud. Section J covers the Hub's d
 3. The **development account service** (`accounts-dev`) running **crescent-cloud `main` at `bfcad59` or later** (crescent-cloud PR #4: the service reports
    whether a Hub can still be released). Without it the Undo and "Hub gone" cases cannot pass. Never run this test against production.
 4. The **signed dev build** on both Macs (`com.crescentbrowser.macos.dev`; see `docs/signing.md`). Install it where you like, for example
-   `~/Applications/Crescent Dev/`, and check it with `codesign --verify --deep --strict`.
+   `~/Applications/Crescent Dev/` (package it with `--output 'build/dev/Crescent Dev.app'`: a test copy is never named `Crescent Browser.app`, which is the release's name), and check it with `codesign --verify --deep --strict`.
 5. Node 22+ on the Mac you run the scripts from, and ssh keys to the other Mac (`MINI_HOST`), if you want to drive both from one place.
 6. The test tools in [`tools/two-mac-qa/`](../../tools/two-mac-qa/README.md) at the same path on both Macs (clone or copy the folder).
 
@@ -51,7 +51,7 @@ Each Mac runs the app on a **disposable Profile directory** with a debugging por
 
 ```sh
 export CRESCENT_ACCOUNTS_ORIGIN=<the dev account service origin>      # refused unless its host contains "dev"
-export CRESCENT_APP="$HOME/Applications/Crescent Dev/Crescent Browser.app"   # optional
+export CRESCENT_APP="$HOME/Applications/Crescent Dev/Crescent Dev.app"   # optional
 tools/two-mac-qa/launch.sh --new "$TMPDIR/crescent-qa-run1/profile" 9347
 ```
 

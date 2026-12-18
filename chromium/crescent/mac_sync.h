@@ -33,6 +33,7 @@
 #include "net/base/network_change_notifier.h"
 #include "base/values.h"
 #include "crescent/first_pull_policy.h"
+#include "crescent/hosted_watch_socket.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/unplaced_policy.h"
@@ -118,6 +119,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void Start();
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
+  // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).
+  bool RecordsCurrent() const;
   // The person pressed Sync now (Settings): the same, and a Hub that does not answer is looked for on the local network again at once (hub_rediscovery.h).
   void SyncNowAsked();
   // Rediscovery (hub_rediscovery.h): the look began or ended (the line in Settings); the Hub answered at another address, which is saved: a round at once, whatever the back-off; and a trace line for QA.
@@ -137,6 +140,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // Moving the Hub to this Mac (issue #274; crescent/hub_move.h): while paused no new round starts (the one under way finishes), so that the replica holds still while it is turned into a Hub's
   // stores. Not saved: a restart is not paused, and HubMove pauses again when it resumes a move.
   void PauseForMove(bool pause);
+  // Whether `folder` is no Profile of this browser any more: deleted, or marked for deletion.
+  bool ProfileDeleted(const std::string& folder) const;
   bool move_paused() const { return move_paused_; }
   bool RoundUnderWay() const { return round_ != nullptr; }
   // QA enrollment only: its own Stop (no account stands behind it). A signed-in Mac has no Stop (2026-12-06): signing out of the account is the only way out, and it closes the pairing (PairingRetired).
@@ -211,9 +216,17 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void WakeFor(Wake wake);
   void StartWatch();
   void OnWatched(std::string answer);
+  // Crescent Cloud's socket: opened while a hosted replica is open and linked, and only ever a hint to pull.
+  void StopHostedWatch();
+  bool MaintainHostedWatch();  // true when the open replica is a hosted one
+  void OnHostedWatchPrepared(uint64_t generation, std::unique_ptr<sync::HostedWatchRequest> request);
+  void OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event event);
+  void PingHostedWatch(uint64_t generation);
+  void ArmHostedPing(uint64_t generation);
+  void RetryHostedWatch(uint64_t generation);
+  void QueueHostedTick();
   bool ReleaseGone(uint64_t round);
   void OnReleased(uint64_t round, std::string folder, std::string remote, bool hub_deleted, std::string name, bool ok);
-  bool ProfileDeleted(const std::string& folder) const;
   bool ProfileReadable(Profile* profile);
   void RollBackLinkId();
   // The round holding an unfinished link is going (EndRound, PairingClosed): the Profile's own id goes back unless the link was made (mac_sync_policy.h: LinkCutShort).
@@ -294,6 +307,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void SendStep(uint64_t round);
   void OnSent(uint64_t round, SendResult sent);
   void EndRound(uint64_t round, bool failed);
+  // Crescent Cloud's sweep of unused saved pages (mac_sync_policy.h: MaySweep).
+  void MaybeSweep(bool hosted);
+  void OnSwept(std::string answer);
   void SetPhase(View::Phase phase, const std::string& error = std::string());
   void Notify() { callbacks_.Notify(); }
   void Qa(base::DictValue event);
@@ -343,7 +359,19 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   bool qa_stopped_ = false;               // the QA enrollment's own Stop (it has no account to hold the pause)
   std::map<std::string, int> unplaced_rounds_;  // per Hub Profile: how many apply rounds in a row had something skipped that could not be placed (the line shows after two)
   bool watching_ = false;                 // a long poll is under way on the replica's sequence
+  bool sweeping_ = false;                 // a look at the sweep is
+  int64_t sweep_due_ms_ = 0;              // when the next one comes (wall clock)
   int64_t watch_started_ms_ = 0, watch_not_before_ms_ = 0;
+  std::unique_ptr<HostedWatchSocket> hosted_watch_;
+  std::string hosted_watch_key_;  // vault and Hub key of the replica the socket is for
+  uint64_t hosted_watch_generation_ = 0;
+  bool hosted_watch_starting_ = false;
+  bool hosted_watch_open_ = false;
+  bool hosted_pull_pending_ = false;
+  int hosted_watch_failures_ = 0;
+  int64_t hosted_watch_not_before_ms_ = 0;
+  base::OneShotTimer hosted_watch_timer_;
+  base::OneShotTimer hosted_tick_;
   int64_t next_look_ms_ = 0;              // the browser is not read again before this (mac_sync_policy.h: LookGapMs)
   mass_removal::Answers answers_;
   std::map<std::string, int64_t> refused_until_;          // Hub Profile id -> when it is sent again: a Profile whose send was refused rests, the others go on

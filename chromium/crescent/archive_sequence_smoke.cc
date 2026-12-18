@@ -1641,6 +1641,81 @@ void CheckArchiveRecordsOfAGoneSpace() {
   std::cout << "ARCHIVE_RECORDS_REPOINTED_PASS\n";
 }
 
+// The Archived Tabs filter panel (crescent/archive_policy.h ArchiveFilter): chips of one section are alternatives, the two
+// sections both have to match, and a section with nothing on filters nothing. A page a Quick Window closed is recorded as
+// one (crescent/archive_export.h) and still belongs to the Space it was filed under.
+void CheckArchiveFilter() {
+  using crescent::ArchiveFilter;
+  using crescent::ArchiveReason;
+  const auto keeps = [](const ArchiveFilter& f, ArchiveReason r, const char* space, bool quick = false) {
+    return crescent::ArchiveFilterKeeps(f, r, space, quick);
+  };
+  const ArchiveReason kAuto = ArchiveReason::kAutomatic, kManual = ArchiveReason::kManual, kNone = ArchiveReason::kUnknown;
+  // Nothing on: every page, a record with no reason too.
+  ArchiveFilter none;
+  CHECK(!none.reason_on() && !none.place_on() && none.count() == 0);
+  for (ArchiveReason r : {kAuto, kManual, kNone})
+    for (const char* space : {"work", "home", ""})
+      CHECK(keeps(none, r, space) && keeps(none, r, space, true));
+  // One reason chip: that reason only; both chips: either, but still not a record with no reason.
+  ArchiveFilter auto_only;
+  auto_only.auto_closed = true;
+  CHECK(keeps(auto_only, kAuto, "work") && !keeps(auto_only, kManual, "work") && !keeps(auto_only, kNone, "work"));
+  ArchiveFilter manual_only;
+  manual_only.manually_closed = true;
+  CHECK(!keeps(manual_only, kAuto, "work") && keeps(manual_only, kManual, "work") && !keeps(manual_only, kNone, "work"));
+  ArchiveFilter both_reasons;
+  both_reasons.auto_closed = both_reasons.manually_closed = true;
+  CHECK(keeps(both_reasons, kAuto, "x") && keeps(both_reasons, kManual, "x") && !keeps(both_reasons, kNone, "x"));
+  CHECK(both_reasons.count() == 2);
+  // Space chips: any of them; the reasons do not matter.
+  ArchiveFilter spaces;
+  spaces.spaces = {"work", "home"};
+  CHECK(keeps(spaces, kAuto, "work") && keeps(spaces, kNone, "home") && !keeps(spaces, kAuto, "school") && !keeps(spaces, kManual, ""));
+  // The Quick Window chip alone: only those pages; with a Space chip: those or that Space's.
+  ArchiveFilter quick;
+  quick.quick_window = true;
+  CHECK(keeps(quick, kAuto, "work", true) && !keeps(quick, kAuto, "work", false) && !keeps(quick, kAuto, "work"));
+  ArchiveFilter quick_or_home = quick;
+  quick_or_home.spaces = {"home"};
+  CHECK(keeps(quick_or_home, kAuto, "work", true) && keeps(quick_or_home, kManual, "home", false) && keeps(quick_or_home, kAuto, "home", true));
+  CHECK(!keeps(quick_or_home, kAuto, "work", false));
+  // A page a Quick Window closed matches its Space's chip too.
+  ArchiveFilter work;
+  work.spaces = {"work"};
+  CHECK(keeps(work, kAuto, "work", true) && !keeps(work, kAuto, "home", true));
+  // Across sections: both must match.
+  ArchiveFilter manual_in_home = manual_only;
+  manual_in_home.spaces = {"home"};
+  CHECK(keeps(manual_in_home, kManual, "home") && !keeps(manual_in_home, kAuto, "home") && !keeps(manual_in_home, kManual, "work"));
+  ArchiveFilter auto_quick = auto_only;
+  auto_quick.quick_window = true;
+  CHECK(keeps(auto_quick, kAuto, "work", true) && !keeps(auto_quick, kManual, "work", true) && !keeps(auto_quick, kAuto, "work", false));
+  CHECK(auto_quick.count() == 2 && manual_in_home.count() == 2 && spaces.count() == 2 && quick_or_home.count() == 2);
+  // A Space that is gone leaves the filter (no chip would show it).
+  ArchiveFilter stale;
+  stale.spaces = {"work", "gone"};
+  crescent::PruneArchiveFilterSpaces(stale, [](const std::string& id) { return id == "work"; });
+  CHECK(stale.spaces == std::set<std::string>{"work"});
+  // The Filter button says how many chips are on.
+  CHECK(crescent::ArchiveFilterButtonText(0) == u"Filter" && crescent::ArchiveFilterButtonText(3) == u"Filter · 3");
+  // A record of a page a Quick Window closed keeps that through its dictionary; one that was not says nothing.
+  crescent::ArchiveRecord record;
+  record.id = "00000000-0000-4000-8000-000000000009";
+  record.url = "https://a.test/";
+  record.space = "work";
+  record.reason = "auto";
+  CHECK(!record.quick_window && !crescent::ArchiveRecordToDict(record).Find("quickWindow"));
+  CHECK(!crescent::ArchiveRecordFromDict(crescent::ArchiveRecordToDict(record))->quick_window);
+  record.quick_window = true;
+  const auto kept = crescent::ArchiveRecordFromDict(crescent::ArchiveRecordToDict(record));
+  CHECK(kept && kept->quick_window && *kept == record);
+  base::DictValue odd = crescent::ArchiveRecordToDict(record);
+  odd.Set("quickWindow", "yes");  // not a boolean: not a Quick Window page
+  CHECK(!crescent::ArchiveRecordFromDict(odd)->quick_window);
+  std::cout << "ARCHIVE_FILTER_PASS\n";
+}
+
 void CheckInternalPinsInTheArchive() {
   using sessions::tab_restore::Tab;
   const std::string identity = "11111111-1111-4111-8111-111111111111";
@@ -1728,6 +1803,7 @@ int main(int argc, char** argv) {
       generated.AppendASCII("components/strings/components_strings_en-US.pak"));
   CheckInternalPinsInTheArchive();
   CheckArchiveRecordsOfAGoneSpace();
+  CheckArchiveFilter();
   base::test::TaskEnvironment tasks(base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   const std::unique_ptr<os_crypt_async::OSCryptAsync> crypt =
       os_crypt_async::GetTestOSCryptAsyncForTesting(/*is_sync_for_unittests=*/true);

@@ -33,10 +33,13 @@ protocol SnapshotWorld: AnyObject {
     func connect(refresh: Bool) async -> SnapshotHubConnection?
     /// As `connect`, and when none of the Hub's addresses answered, why (a Snapshot tab says it, rather than asking an address that is not there).
     func reach(refresh: Bool) async -> HubRoute
+    /// The library, and so its files, is on Crescent Cloud: the words name it, and a cellular connection reaches it.
+    var onCrescentCloud: Bool { get }
 }
 
 extension SnapshotWorld {
     func reach(refresh: Bool) async -> HubRoute { await connect(refresh: refresh).map { .connected($0) } ?? .unavailable }
+    var onCrescentCloud: Bool { false }
 }
 
 /// What looking for the computer found, for a Snapshot tab.
@@ -157,7 +160,8 @@ final class SnapshotLoader {
                 // (asked whenever there is a network: the system's "no network" for an address on this one can be the Local Network switch)
                 var access = LocalNetworkAccess.unknown
                 if case .unreachable(let why) = failure, why != .cancelled, why != .localNetworkDenied, world.network != .offline { access = await world.localNetworkAccess() }
-                let problem = Self.problem(for: failure, madeContact: contact.made, takenAt: capture.capturedAt, now: now(), network: world.network, access: access)
+                let problem = Self.problem(for: failure, madeContact: contact.made, takenAt: capture.capturedAt, now: now(), network: world.network, access: access,
+                                           onCloud: world.onCrescentCloud)
                 NetDiag.note("load \(capture.id.uuidString.prefix(6)): \(failure) network=\(world.network) access=\(access) -> \(problem)")
                 return .problem(problem)
             }
@@ -166,9 +170,11 @@ final class SnapshotLoader {
 
     /// Whether this phone is paired with a computer right now (a tab that was told it was not asks again when this changes).
     var syncState: SyncEngine.State { world.syncState }
+    var onCrescentCloud: Bool { world.onCrescentCloud }
 
     /// What a failed fetch means to the person (pure, so every row of the table can be tested).
-    static func problem(for failure: FileFailure, madeContact: Bool, takenAt: Date, now: Date, network: NetworkKind, access: LocalNetworkAccess) -> SnapshotProblem {
+    static func problem(for failure: FileFailure, madeContact: Bool, takenAt: Date, now: Date, network: NetworkKind, access: LocalNetworkAccess,
+                        onCloud: Bool = false) -> SnapshotProblem {
         switch failure {
         case .unreachable(let why):
             if why == .cancelled { return .stopped }
@@ -178,7 +184,7 @@ final class SnapshotLoader {
             // (before "offline": with the switch off, the system answers a request on this network as if there were no network at all)
             if why == .localNetworkDenied || access == .denied { return .localNetworkRefused }
             if why == .offline { return .offline }
-            if network == .cellularOnly { return .cellularOnly }
+            if network == .cellularOnly && !onCloud { return .cellularOnly }
             return .hubNotFound
         case .rejected: return .notAccepted
         case .revoked: return .revoked
@@ -318,7 +324,7 @@ final class SnapshotTabLoad {
                 await show(page, session)
                 return
             case .problem(let problem):
-                session.failSnapshot(problem)
+                session.failSnapshot(problem, onCloud: loader.onCrescentCloud)
                 guard problem.retriesItself, attempts < Self.maxAttempts else { return }
                 attempts += 1
                 quiet = true

@@ -46,12 +46,12 @@ limits parallel jobs and stops below 15 GiB free disk space. Applied UI patches
 are documented in `chromium/patches/README.md`.
 
 `python3 tools/package-macos-dev.py` assembles a self-contained, ad-hoc signed
-development app at `build/dev/Crescent Browser.app`. It refuses to overwrite an
-existing app; use `--output /another/new/Crescent\ Browser.app` for another package.
+development app at `build/dev/Crescent Dev.app`. It refuses to overwrite an
+existing app; use `--output /another/new/Crescent\ Dev.app` for another package.
 This is not a notarized release. Do not use source-browser profiles with it.
 
-The current QA package is [build/qa/Crescent Browser.app](build/qa/Crescent%20Browser.app),
-built with `--qa --output 'build/qa/Crescent Browser.app'`. The native window has
+The current QA package is [build/qa/Crescent QA.app](build/qa/Crescent%20QA.app),
+built with `--qa --output 'build/qa/Crescent QA.app'`. The native window has
 left-side tabs and Crescent menu/title labels; Cmd+D toggles native pinning.
 Single-pin close/discard/reopen and saved URLs across quit/session restore pass
 native Cua QA. See [the QA receipt](research/chromium/stash-native-qa-result.json).

@@ -1,3 +1,4 @@
+import CrescentCore
 import Foundation
 
 /// Crescent Cloud device sign-in (RFC 8628) for the phone, as specified by crescent-cloud's `docs/device-sign-in.md`: the accounts origin,
@@ -12,6 +13,45 @@ enum AccountRules {
     /// Responses are small JSON documents; anything larger is refused.
     static let maxResponseBytes = 64 * 1024
     static let productionOrigin = URL(string: "https://accounts.crescentbrowser.com")!
+    static let developmentOrigin = URL(string: "https://accounts-dev.crescentbrowser.com")!
+
+    /// Where the account's library is, and joining it when it is on Crescent Cloud.
+    static let hostedPath = "/api/hosted-hub"
+    static let enrollmentPath = "/api/hosted-hub/enroll"
+    /// The signed receipts of the library's moves, for a phone that follows it.
+    static let handoverPath = "/api/hosted-hub/handover"
+    /// A ready enrollment carries the vault's whole membership chain, so it may be as long as any other answer of SPEC 10.
+    static let maxEnrollmentBytes = 1 << 20
+
+    /// The Crescent Cloud that belongs to an accounts service; `nil` for a server on this computer, which has none. Never anything the service says.
+    static func hostedRealm(for origin: URL) -> HostedRealm? {
+        switch origin {
+        case productionOrigin: .production
+        case developmentOrigin: .development
+        default: nil
+        }
+    }
+
+    /// A request id as the service makes it (a lower-case version 4 UUID): it goes into a URL path.
+    static func isEnrollmentID(_ id: String) -> Bool {
+        guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else { return false }
+        return uuid.uuid.6 >> 4 == 4 && uuid.uuid.8 >> 6 == 2
+    }
+
+    /// A link request's id: it goes into a URL path.
+    static func isLinkID(_ id: String) -> Bool {
+        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") } && (16...64).contains(id.count)
+    }
+
+    /// The account's id at the service: printable ASCII, as the service writes it.
+    static func userID(_ value: Any?) -> String? {
+        guard let id = value as? String, (1...128).contains(id.utf8.count), id.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        return id
+    }
+
+    static func responseLimit(method: String, path: String) -> Int {
+        method == "GET" && path.hasPrefix(enrollmentPath + "/") ? maxEnrollmentBytes : maxResponseBytes
+    }
 
     /// The accounts origin for `text`, reduced to scheme, host and port; `nil` unless it is the production or dev service, or the local
     /// development server on this Mac (`npm run dev` in crescent-cloud, port 8790). Never a path, query, fragment or user info.
@@ -141,7 +181,8 @@ enum AccountRules {
         if value is NSNull { return .signedOut }
         guard let dict = value as? [String: Any], dict["session"] is [String: Any], let user = dict["user"] as? [String: Any],
               let email = user["email"] as? String, !email.isEmpty else { return .unknown }
-        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"])))
+        return .signedIn(AccountInfo(name: user["name"] as? String ?? "", email: email, plan: AccountPlan(user["plan"]), id: userID(user["id"]),
+                                     planEnd: PlanEnd(user["planEnd"])))
     }
 }
 
@@ -150,12 +191,21 @@ struct AccountInfo: Codable, Equatable, Sendable {
     var name: String
     var email: String
     var plan: AccountPlan = .free
+    /// The account at the service (`nil` in a session an earlier version saved, until the next check). The email is for showing: it can change.
+    var id: String? = nil
+    /// Where the end of a Crescent Cloud plan stands, as the service last said: kept with the session, so that a launch without network knows.
+    var planEnd: PlanEnd? = nil
+}
+
+/// Whose vault on Crescent Cloud this is: the account at the service, and which service. Saved with the vault, so it never opens for another.
+struct HostedOwner: Codable, Equatable, Sendable {
+    let account: String
+    let realm: HostedRealm
 }
 
 /// What the account's plan lets this phone sync over (DEC-SYNC-V1). Free: the same Wi-Fi, or the person's own tailnet (Tailscale) when the
-/// desktop offers a tailnet address; both are tried, the same network first, with no setting. Crescent Cloud is the paid route for syncing from
-/// anywhere, after December 1. The accounts service does not send a plan yet, so every account reads as free until Crescent Cloud ships and
-/// sends `user.plan: "cloud"`.
+/// desktop offers a tailnet address; both are tried, the same network first, with no setting. Crescent Cloud is the route for syncing from
+/// anywhere; the accounts service says `user.plan: "cloud"` for an account that has it. An answer with no plan this app knows reads as free.
 enum AccountPlan: String, Codable, Sendable {
     case free, cloud
 

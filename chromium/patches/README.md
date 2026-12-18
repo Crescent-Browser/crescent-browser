@@ -14,8 +14,8 @@ Upstream copyright/license headers remain in their source files. This patch does
 not replace branding, icons, licenses or the release/security/update pipeline.
 
 `0002-macos-crescent-brand-and-data-directory.patch` prepares the Crescent Browser
-product name, a development bundle ID and a separate `Crescent` application-data
-directory through Chromium's documented `CrProductDirName` key. It preserves the
+product name, a development bundle ID and a separate `Crescent Dev` application-data
+directory (the release's `Crescent` is set when it is built) through Chromium's documented `CrProductDirName` key. It preserves the
 upstream copyright fields. This patch is applied and compiled; the resulting
 bundle metadata matches those values. Icons, Windows/Linux identity, installed-Profile migration and
 production signing identifiers require further work.
@@ -77,7 +77,7 @@ Chromium can be done a part at a time and a part can be reviewed alone:
 | `0006-sidebar-and-window-views.patch` | `chrome/browser/ui/views` and `ui/views`: the vertical tab strip and pinned container, browser view and layout, split views, drag, toolbar. |
 | `0007-macos-shell-integration.patch` | Every macOS-only file wherever it lives (`.mm`, `*_mac.*`, Cocoa, remote_cocoa, `ui/views/cocoa`): menus, global shortcuts, app controller, native windows, notifications. Three of those sit under `ui/views` (`browser_native_widget_mac.mm`, `immersive_mode_controller_mac.mm`, `native_widget_mac_ns_window_host.mm`). |
 | `0008-browser-services-and-features.patch` | Extensions, search, performance, downloads, profiles and prefs, WebUI and component edits (omnibox, lens, safety check, Safe Browsing). |
-| `0009-engine-media-and-network.patch` | `content`, `services`, blink, media sessions and the quarantine service. |
+| `0009-engine-media-and-network.patch` | `content`, `services`, blink, media sessions and the quarantine service. Also turns `kKillSpareRenderOnMemoryPressure` on by default (`content/browser/renderer_host/spare_render_process_host_manager_impl.cc`), so the spare renderer is released under memory pressure; it is edited here because `crescent/feature_defaults.h` is chrome-layer code and cannot include that `content/browser` header. Its two parameters stay at upstream defaults (docs/plans/memory.md, stage 1c). |
 
 `0001` and `0002` stay fixed; where a file is also edited by them
 (`chrome/app/app-Info.plist`) its patch is stacked on them,
@@ -122,3 +122,20 @@ So a desktop key is changed in the registry, never in a patch.
 `tests/fixtures/chromium_default_keys.json` is a copy of Chromium's own keys; run
 `python3 tools/chromium_default_keys.py` after a move to a new Chromium, and answer
 each difference in the registry or in the `chrome` preset.
+
+## In-app updater (0011, hand-written, not compiled)
+
+`0011-in-app-updater.patch` (2026-12-16) is the Chromium side of `docs/plans/in-app-updater.md`: it starts the updater service from `chrome_browser_main.cc`, registers its Local State preferences, adds the sidebar's update row above the Space bar, replaces the Keystone `version_updater_mac.mm` of Settings > About, makes Relaunch there restart to update, and adds the app's own version to the About version line. Its code is in `chromium/crescent/updater/`. Unlike the area patches it was not exported from a checkout: it was written against the pinned tree's files as the other patches leave them, and `git apply --check` passes on them. It has not been compiled. After it builds, run `python3 tools/export-chromium-patches.py` so the hunks fold into the area patches (0004, 0006, 0007, 0008) and this file disappears.
+
+## Onboarding native side (0012)
+
+`0012-onboarding-native.patch` is written by hand, against the stack through `0010`. It
+holds the four small edits the welcome page's Local Network check and 7-day
+default-browser trial need outside `chromium/crescent/`: the friend slot the desktop
+infobar gate (`confirm_infobar_creation_allowlist.h`) requires for the "Keep Crescent as
+your default browser?" bar, the one call in `infobar_utils.cc` that runs once per
+launch, and two `deps +=` lines for `//crescent:onboarding_native`. The code is in
+`chromium/crescent/default_browser_trial*.{h,cc,mm}`; see
+`docs/plans/onboarding-cloud-checkout.md`. The exporter does not produce this file yet, so
+it needs adding to the exporter's areas (or the file keeping out of its removal) before the
+next export.

@@ -1,6 +1,7 @@
 // Live regression check: a welcome-page message sent without its callback id is ignored, never a browser crash.
 // Headless, a throwaway Profile and an empty import source root, so nothing of the person's is read.
-// setDefaultBrowser is left out: it asks the system before it answers, and every message goes through the same check.
+// setDefaultBrowser is left out: it asks the system before it answers, and every message goes through the same check. localNetworkStatus and
+// openLocalNetworkSettings are in: without a callback id they do nothing (no probe, no System Settings window).
 //   node tools/chromium-onboarding-messages-smoke.mjs [browser binary] [report]
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
@@ -13,7 +14,7 @@ const reportPath = process.argv[3] || 'build/chromium-onboarding-messages-result
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const messages = ['accountSetup', 'hubRoutes', 'emailAuth', 'socialAuth', 'cancelSocialAuth', 'refreshSocialProviders', 'seedFavorites', 'setAdsAndTrackers', 'setOpenAtLogin', 'openLoginSettings', 'getState', 'getAppearance', 'getGuide', 'getLiveFacts', 'addSpaces', 'setMode', 'setLayout', 'setTheme', 'editTheme', 'detectSources',
   'previewSources', 'openImport', 'getImportProgress', 'getImportedSources', 'importSheetOpen', 'importRuns', 'setNotifications', 'setThirdPartyCookies', 'getDefaultBrowser',
-  'defaultBrowserReturned', 'finish'];
+  'defaultBrowserReturned', 'localNetworkStatus', 'openLocalNetworkSettings', 'finish'];
 const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'crescent-welcome-messages-')));
 await mkdir(resolve(directory, 'sources'));
 await mkdir(resolve(directory, 'Default'));

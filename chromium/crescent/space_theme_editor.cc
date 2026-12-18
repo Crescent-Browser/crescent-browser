@@ -1714,12 +1714,21 @@ views::Widget* ShowOwnedBubble(std::unique_ptr<EditorBubble> bubble) {
 }
 
 // The editor in a bubble.
+// `fixed_anchor`: the bubble points at where `anchor` is now, not at the view (a page that is built again while the editor is open, as the Spaces page is for every
+// preview, would take its anchor from under it), in the window of the anchor.
 views::Widget* OpenEditor(BrowserWindowInterface* window, const std::string& space, views::View* anchor,
                           views::BubbleBorder::Arrow arrow, base::OnceClosure on_closed,
-                          base::WeakPtr<SpaceThemeEditorView>* view_out = nullptr) {
+                          base::WeakPtr<SpaceThemeEditorView>* view_out = nullptr, bool fixed_anchor = false) {
   auto bubble = std::make_unique<EditorBubble>();
-  bubble->delegate = std::make_unique<views::BubbleDialogDelegate>(anchor, arrow);
+  const gfx::Rect anchor_rect = anchor ? anchor->GetBoundsInScreen() : gfx::Rect();
+  views::Widget* anchor_widget = anchor ? anchor->GetWidget() : nullptr;
+  fixed_anchor = fixed_anchor && anchor_widget;
+  bubble->delegate = std::make_unique<views::BubbleDialogDelegate>(fixed_anchor ? nullptr : anchor, arrow);
   auto* delegate = bubble->delegate.get();
+  if (fixed_anchor) {
+    delegate->set_parent_window(anchor_widget->GetNativeView());
+    delegate->SetAnchorRect(anchor_rect);
+  }
   auto content = std::make_unique<SpaceThemeEditorView>(window->GetProfile(), window, space);
   if (view_out) *view_out = content->GetWeakPtr();
   delegate->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
@@ -1736,9 +1745,15 @@ views::Widget* OpenEditor(BrowserWindowInterface* window, const std::string& spa
   if (on_closed) delegate->RegisterWindowClosingCallback(std::move(on_closed));
   delegate->SetContentsView(std::move(content));
   views::Widget* widget = ShowOwnedBubble(std::move(bubble));
-  // Inside the window: a popover level with a row near the bottom of the sidebar would hang below it (crescent/space_create_policy.h ClampPopoverTop).
-  if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(window); browser_view && browser_view->GetWidget() && widget) {
-    const gfx::Rect frame = browser_view->GetWidget()->GetWindowBoundsInScreen();
+  // Inside the window it points at: a popover level with a row near the bottom of the sidebar would hang below it (crescent/space_create_policy.h ClampPopoverTop). The
+  // anchor may be in another window than `window` (a card of the Spaces page, in the window that shows the Library, for a Space of another Profile): that one's frame.
+  views::Widget* frame_widget = anchor && anchor->GetWidget() ? anchor->GetWidget()->GetTopLevelWidget() : nullptr;
+  if (!frame_widget) {
+    auto* browser_view = BrowserView::GetBrowserViewForBrowser(window);
+    frame_widget = browser_view ? browser_view->GetWidget() : nullptr;
+  }
+  if (frame_widget && widget) {
+    const gfx::Rect frame = frame_widget->GetWindowBoundsInScreen();
     gfx::Rect bounds = widget->GetWindowBoundsInScreen();
     const int top = ClampPopoverTop(bounds.y(), bounds.height(), frame.y(), frame.bottom());
     const int left = ClampPopoverLeft(bounds.x(), bounds.width(), frame.x(), frame.right());
@@ -2754,21 +2769,21 @@ std::unique_ptr<views::View> CreateProfileThemeLevel(Profile* profile, bool grai
 }
 
 void ShowSpaceThemeEditor(BrowserWindowInterface* window, const std::string& space_id, views::View* anchor,
-                          base::OnceClosure on_closed) {
+                          base::OnceClosure on_closed, bool show_space) {
   if (!window || !SpaceRecord(window->GetProfile()->GetPrefs(), space_id) ||
       !HasWritableWorkspaceRegistry(window->GetProfile()->GetPrefs())) {
     return;
   }
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(window);
   if (!browser_view) return;
-  // Edits preview on the window, so show the Space being edited.
-  if (CanUseSpaces(window) && ActiveSpace(window) != space_id) SwitchSpace(window, space_id);
+  // Edits preview on the window, so show the Space being edited. (Not from the Spaces page: the window stays where it is, and the Space's card shows the preview.)
+  if (show_space && CanUseSpaces(window) && ActiveSpace(window) != space_id) SwitchSpace(window, space_id);
   // Beside the sidebar when no anchor is given.
   views::View* sidebar = browser_view->GetViewByID(kSidebarFacetWashViewId);
   if (!anchor) anchor = sidebar && sidebar->IsDrawn() ? sidebar : browser_view;
   OpenEditor(window, space_id, anchor,
              anchor == browser_view ? views::BubbleBorder::FLOAT : views::BubbleBorder::LEFT_TOP,
-             std::move(on_closed));
+             std::move(on_closed), nullptr, /*fixed_anchor=*/!show_space);
 }
 
 bool SpaceKeepsOwnLook(Profile* profile, const std::string& space_id) {

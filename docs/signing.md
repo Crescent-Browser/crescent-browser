@@ -79,9 +79,9 @@ requirement names the bundle ID and the team instead, so every later build signe
 On the release Mac, package development and QA apps with the team identity:
 
 ```
-python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent Browser <date>.app' \
+python3 tools/package-macos-dev.py --qa --output 'build/qa/Crescent QA <date>.app' \
   --identity "Developer ID Application: Minyu Gao (RKS6P2346W)" --team-id RKS6P2346W
-python3 tools/install-qa-app.py 'build/qa/Crescent Browser <date>.app'
+python3 tools/install-qa-app.py 'build/qa/Crescent QA <date>.app'
 ```
 
 - The first team-signed build asks **once** more (Always Allow); later ones don't. Changing back to ad hoc, to another

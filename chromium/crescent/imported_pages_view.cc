@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/tab_appearance.h"
+#include "base/trace_event/trace_event.h"
 #include "crescent/page_icon.h"
 #include "crescent/browser_import.h"
 #include "crescent/other_device_file_policy.h"
@@ -315,10 +316,12 @@ END_METADATA
 void OpenImportedSplitView(base::WeakPtr<BrowserWindowInterface> window,std::string id) { OpenImportedSplit(std::move(window),std::move(id)); }
 void AppendImportedPages(views::View* parent,BrowserWindowInterface* browser,
     base::RepeatingClosure opened,base::RepeatingClosure closed) {
+  TRACE_EVENT0("views", "Crescent.AppendImportedPages");
+  const auto& library=browser->GetProfile()->GetPrefs()->GetDict(kImportedLibraryPref);
+  // (Before the walk over every tab: a Profile with no imported library, most of them, has nothing to show.)
+  if(library.empty() || !IsValidImportedLibrary(library)) return;
   std::set<std::string> live;
   for(auto* tab:*browser->GetTabStripModel()) live.insert(TabArchiveIdentity(tab->GetContents()));
-  const auto& library=browser->GetProfile()->GetPrefs()->GetDict(kImportedLibraryPref);
-  if(library.empty() || !IsValidImportedLibrary(library)) return;
   auto* browser_view=BrowserView::GetBrowserViewForBrowser(browser);
   const auto page=BuildImportedCatalogPage(library,ActiveSpace(browser),live,
       browser_view?std::max(0,browser_view->GetProperty(kImportedCatalogPage)):0);
@@ -392,6 +395,7 @@ void AppendImportedPages(views::View* parent,BrowserWindowInterface* browser,
   }
 }
 std::set<std::string> PresentedImportedIDs(BrowserWindowInterface* browser) {
+  TRACE_EVENT0("views", "Crescent.PresentedImportedIDs");
   std::set<std::string> ids;
   auto* orientation=tabs::VerticalTabStripStateController::From(browser);
   auto* view=BrowserView::GetBrowserViewForBrowser(browser);

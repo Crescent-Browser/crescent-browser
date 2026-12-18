@@ -21,6 +21,7 @@
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/snapshot_cleanup_policy.h"
 #include "crescent/snapshot_policy.h"
+#include "crescent/boost_store.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -31,6 +32,8 @@ inline constexpr char kObsoleteWebpageTopDragPref[] = "crescent.webpage_top_drag
 // A Space moved to another Profile that the browser has not finished moving (Local State; crescent/space_menu.cc: RepairInterruptedSpaceMoves).
 inline constexpr char kHubInstallationPref[] = "crescent.hub_installation";
 inline constexpr char kPendingHubReleasePref[] = "crescent.pending_hub_release";  // Profile-scoped reservation UUID.
+// Profile-scoped: the account (the service's id) this Profile chose Crescent Cloud for. A setup state of its own: it keeps a Cloud setup going across restarts.
+inline constexpr char kCloudHostedPref[] = "crescent.cloud_hosted";
 inline constexpr char kAccountReplicaPref[] = "crescent.account_replica";
 // Local State: the account (the service's id for it, never the email address) that owns the saved client replica above. Empty for a replica saved before owners were recorded; a
 // later answer for the account whose Hub it is adopts it (cloud_account_policy.h: ReplicaOwner). Switching to another account never deletes the first account's replica.
@@ -55,6 +58,15 @@ inline constexpr char kHubVpnDeclinedPref[] = "crescent.hub_vpn_declined";
 // Ids, names, routes and public records only: never a key, a scalar or a token. Empty when none. While it is not empty the account code stands aside: no answer of the account service is judged
 // by the rules that host, join or forget a Hub (cloud_account.cc), because they would act on a computer that is half way between the two.
 inline constexpr char kHubMovePref[] = "crescent.hub_move";
+// Local State: the move of the Hub to or from Crescent Cloud that is kept on this computer (crescent/hosted_move.h), as {"direction":"upload"|"home","account","stamp","moveId","relationship",
+// "role", "state", ...}. Written before the move starts and removed once nothing of it is left to do here. While it is not empty the other ways this computer changes what it is stand aside.
+// Ids and states only: never a key, a token or a Recovery Kit.
+inline constexpr char kHostedMovePref[] = "crescent.hosted_move";
+// Local State: what is kept about a Crescent Cloud plan that ends, for each account signed in here (crescent/plan_end_engine.h): the account service's last answer as it came, the library's id on
+// Crescent Cloud, and what the move by itself waits for. Computer names and ids, codes and numbers; never a key or a token.
+inline constexpr char kPlanEndPref[] = "crescent.plan_end";
+// Local State: the Hub this computer was before it moved its library to Crescent Cloud, {"folder","account"}: a move back home starts from it. The folder is never deleted.
+inline constexpr char kHostedKeptHubPref[] = "crescent.hosted_kept_hub";
 // Local State: the account (the service's id, never the email) whose Hub Mac removed this Mac and signed it out (mac_sync_policy.h: StepForRemovedMac). While it names the account that signs in
 // again, that sign-in joins the Hub again as a new Mac; it is cleared when that join has begun, or when another account signs in. Empty otherwise.
 inline constexpr char kRemovedByHubPref[] = "crescent.removed_by_hub";
@@ -101,6 +113,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kConfigSyncPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
+  registry->RegisterStringPref(kPlanEndPref, "");
   registry->RegisterStringPref(kAccountReplicaPref, "");
   registry->RegisterStringPref(kAccountReplicaOwnerPref, "");
   registry->RegisterStringPref(kAccountReplicaJoinedPref, "");
@@ -113,9 +126,12 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kHubVpnPref);
   registry->RegisterStringPref(kHubVpnDeclinedPref, "");
   registry->RegisterDictionaryPref(kHubMovePref);
+  registry->RegisterDictionaryPref(kHostedMovePref);
+  registry->RegisterDictionaryPref(kHostedKeptHubPref);
 }
 inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPendingHubReleasePref, "");
+  registry->RegisterStringPref(kCloudHostedPref, "");
   registry->RegisterBooleanPref(kJoinPausedPref, false);
   registry->RegisterBooleanPref(kSignedOutByHubPref, false);
   registry->RegisterBooleanPref(kObsoleteWebpageTopDragPref, false);
@@ -125,6 +141,8 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kImportInPlaceUndoPref);
   registry->RegisterDictionaryPref(kWorkspaceRegistryPref);
   registry->RegisterListPref(kDeadSpacesPref);
+  // Boosts (boost_policy.h): per-site looks of this Profile; never synced, never exported.
+  boost::RegisterBoostPrefs(registry);
   registry->RegisterStringPref(kProfileEmojiPref, "");
   registry->RegisterStringPref(kProfileSyncIdPref, "");
   registry->RegisterBooleanPref(kProfileSpacesRemovedPref, false);

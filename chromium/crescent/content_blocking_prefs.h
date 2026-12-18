@@ -12,12 +12,15 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/content_blocking_policy.h"
+#include "crescent/default_browser_trial_prefs.h"
 
 namespace crescent {
 
 inline void RegisterBlockingLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kBlockAdsAndTrackersPref, true);
   registry->RegisterBooleanPref(kBlockCookieBannersPref, true);
+  // The default-browser trial's record is Local State too, and this is the Local State registration that is already wired into startup.
+  RegisterDefaultBrowserTrialLocalStatePrefs(registry);
 }
 
 inline void RegisterBlockingProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {

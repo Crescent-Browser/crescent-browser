@@ -19,9 +19,28 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/keep_loaded.h"
+#include "crescent/peek.h"
 #include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
 
 namespace crescent {
+
+bool PageMayAskBeforeLeaving(content::WebContents* contents) {
+  if (!contents) return false;
+  // A page can only ask before leaving from a frame that has a beforeunload
+  // handler and has had a user gesture since it loaded (Blink blocks the
+  // prompt otherwise). Many sites register a handler that can never ask, and
+  // unload handlers never ask at all.
+  bool may_ask = false;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (may_ask || !frame->GetSuddenTerminationDisablerState(
+                       blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler))
+      return;
+    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
+    // Without the frame's record, assume it could ask.
+    may_ask = !node || node->HadUserActivation();
+  });
+  return may_ask;
+}
 
 ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
   ResidencyFacts facts;
@@ -55,19 +74,9 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
           contents)) {
     facts.edited = page->HadFormInteraction() || page->HadUserEdits();
   }
-  // A page can only ask before leaving from a frame that has a beforeunload
-  // handler and has had a user gesture since it loaded (Blink blocks the
-  // prompt otherwise). Many sites register a handler that can never ask, and
-  // unload handlers never ask at all.
-  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
-    if (facts.beforeunload || !frame->GetSuddenTerminationDisablerState(
-                                  blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler))
-      return;
-    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
-    // Without the frame's record, assume it could ask.
-    facts.beforeunload = !node || node->HadUserActivation();
-  });
+  facts.beforeunload = PageMayAskBeforeLeaving(contents);
   facts.kept_loaded = IsKeptLoaded(contents);
+  facts.owns_peek = TabOwnsPeek(tab);
   return facts;
 }
 
@@ -90,6 +99,11 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
 
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {
   return ManualUnloadBlock(TabResidencyFacts(tab));
+}
+
+bool MayUnloadOnItsOwn(content::WebContents* contents) {
+  tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  return !tab || !AutomaticUnloadBlock(TabResidencyFacts(tab));
 }
 
 bool UnloadTab(tabs::TabInterface* tab) {

@@ -25,7 +25,7 @@ void Check(bool ok, const std::string& what) {
 using namespace crescent::hub_move;
 
 const FromState kFromStates[] = {FromState::kPrepared, FromState::kFrozen, FromState::kOffered, FromState::kMoved, FromState::kCancelling};
-const ToState kToStates[] = {ToState::kPreparing, ToState::kCopying, ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepted, ToState::kSwapped, ToState::kAbandoned};
+const ToState kToStates[] = {ToState::kPreparing, ToState::kCopying, ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepting, ToState::kAccepted, ToState::kSwapped, ToState::kAbandoned};
 
 std::vector<Account> Accounts() {
   std::vector<Account> all;
@@ -51,13 +51,13 @@ void States() {
 void AOldHub() {
   for (FromState state : kFromStates) {
     for (const Account& account : Accounts()) {
-      for (int bits = 0; bits < 8; ++bits) {
+      for (int bits = 0; bits < 16; ++bits) {
         FromFacts f;
-        f.state = state; f.account = account; f.seq_recorded = bits & 1; f.deadline_passed = bits & 2; f.at_start = bits & 4;
+        f.state = state; f.account = account; f.seq_recorded = bits & 1; f.deadline_passed = bits & 2; f.at_start = bits & 4; f.record_cached = bits & 8;
         const FromAction without_cancel = NextFrom(f, false);
-        const std::string what = std::string(FromName(state)) + (account.answered ? " answered" : " silent") + (account.host ? " host" : "") + (account.client ? " client" : "") + (f.seq_recorded ? " seq" : "") + (f.deadline_passed ? " late" : "");
+        const std::string what = std::string(FromName(state)) + (account.answered ? " answered" : " silent") + (account.host ? " host" : "") + (account.client ? " client" : "") + (f.seq_recorded ? " seq" : "") + (f.record_cached ? " record" : "") + (f.deadline_passed ? " late" : "");
         if (without_cancel == FromAction::kUnfreeze) {
-          Check(state == FromState::kFrozen && !f.seq_recorded, "A unfreezes without a confirmed cancel only when no offer was ever sent: " + what);
+          Check(state == FromState::kFrozen && !f.seq_recorded && !f.record_cached, "A unfreezes without a confirmed cancel only when no offer was ever sent: " + what);
         }
         if (state == FromState::kOffered && !account.answered) Check(without_cancel == FromAction::kNeedsInternet, "an offered Hub with no answer waits and stays frozen: " + what);
         if (state == FromState::kOffered && account.client) Check(without_cancel == FromAction::kDemote, "B accepted: A demotes: " + what);
@@ -243,6 +243,10 @@ void Blockers() {
   Check(FirstBlocker(g) == Blocker::kNoInternet, "nor without the internet");
   g = f; g.joined = false; g.hub_answers = false;
   Check(FirstBlocker(g) == Blocker::kNotJoined, "the first reason is the one told");
+  g.cloud_move = true;
+  Check(FirstBlocker(g) == Blocker::kCloudMove, "a move to or from Crescent Cloud is told before what it may be the cause of");
+  g = f; g.cloud_move = true;
+  Check(FirstBlocker(g) == Blocker::kCloudMove, "and stops a move of the Hub by itself");
 }
 
 void Profiles() {
@@ -276,7 +280,7 @@ void Words() {
   Check(ProgressText(ToState::kPreparing) == "Getting ready…", "getting ready");
   Check(ProgressText(ToState::kCopying, 12, 40) == "Copying saved pages · 12 of 40", "copying");
   Check(ProgressText(ToState::kCopying, 0, 0) == "Getting ready…", "no saved pages: nothing to count");
-  for (ToState s : {ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepted, ToState::kSwapped}) Check(ProgressText(s) == "Moving your Hub…", "moving");
+  for (ToState s : {ToState::kWaiting, ToState::kStaging, ToState::kStaged, ToState::kAccepting, ToState::kAccepted, ToState::kSwapped}) Check(ProgressText(s) == "Moving your Hub…", "moving");
   Check(MayCancel(ToState::kPreparing) && MayCancel(ToState::kCopying) && !MayCancel(ToState::kWaiting) && !MayCancel(ToState::kStaged), "Cancel stays until the freeze starts");
   Check(FailureText("HUB_STOPPED", "Mac mini") == "Mac mini stopped answering. Your Hub did not move.", "A stopped");
   Check(FailureText("MOVE_IN_PROGRESS", "") == "Another computer is becoming your Hub. Try again in a few minutes.", "another move");
@@ -285,6 +289,13 @@ void Words() {
   Check(FailureText("target_hosts", "") == "This computer already hosts another account’s Hub.", "target hosts");
   Check(FailureText("NOT_LEVEL", "Mac mini") == "This computer wasn’t up to date with Mac mini. Your Hub did not move. Try again.", "not level");
   Check(FailureText("OFFLINE", "") == "Finishing the move needs the internet. It continues by itself.", "no internet after the freeze");
+  Check(BlockerText(Blocker::kCloudMove, "Mac mini") == "Your library is moving to or from Crescent Cloud. Try again once that has finished.", "a Cloud move under way");
+  Check(FailureText("HOSTED", "Mac mini") ==
+            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.",
+        "a library that has been on Crescent Cloud goes by way of it");
+  Check(FailureText("HOSTED", "").find("On your Hub, choose Move to Crescent Cloud.") != std::string::npos, "with no name for the Hub");
+  Check(FailureText("UNAVAILABLE", "Mac mini") == "This computer couldn’t check your library with Mac mini just now, so your Hub did not move. Try again in a moment.",
+        "the library could not be checked");
   Check(kHubRowText == "This computer is your Hub.", "the Hub computer's row");
   Check(kHubNoteText == "To move your Hub, open Crescent Browser on the other computer and choose Settings › Account › Make this computer the Hub.", "its note");
   Check(HubMovingText("MacBook Pro") == "Moving your Hub to MacBook Pro…", "while it moves");

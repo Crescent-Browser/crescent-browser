@@ -6,6 +6,7 @@
 #include "crescent/bulk_tabs.h"
 #include "crescent/last_tab_policy.h"
 #include "crescent/sidebar_drop_resolver.h"
+#include <cstdint>
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
@@ -20,6 +21,7 @@ namespace base { class Uuid; }
 namespace sessions::tab_restore { struct Tab; }
 namespace tab_groups { class SavedTabGroup; class TabGroupId; }
 namespace gfx { class Point; }
+namespace ui { class SimpleMenuModel; }
 namespace ui::mojom { enum class MenuSourceType; }
 class BrowserView;
 class Profile;
@@ -64,6 +66,9 @@ std::set<std::string> PresentedImportedIDs(BrowserWindowInterface* browser);
 bool CanCreateDocument(BrowserWindowInterface* browser);
 void CreateDocument(BrowserWindowInterface* browser);
 void EnsureSettingsServices(BrowserWindowInterface* browser);
+// macOS: takes up, once for the browser, what is under way for the library on this Mac: a move of the Hub, a move to or from Crescent Cloud, and what a plan that ends asks of this computer,
+// with the panel that covers the browser for it (plan_end_cover.h). From EnsureSettingsServices, and from a Quick Window, which may be the only window of a start.
+void ResumeLibraryMoves(Profile* profile);
 void EnsureSharedQuotes(BrowserWindowInterface* browser);
 bool CanCopyQuote(BrowserWindowInterface* browser);
 void CopyQuote(BrowserWindowInterface* browser);
@@ -126,9 +131,67 @@ std::vector<ArchiveRecord> ArchiveRecords(BrowserWindowInterface* browser);
 bool ArchiveReady(BrowserWindowInterface* browser);
 void ShowArchive(BrowserWindowInterface* browser);
 void ShowLibrary(BrowserWindowInterface* browser, bool downloads = false);
-enum class LibraryPage { kMedia, kDownloads, kEasels, kSpaces, kBoosts, kArchive, kSnoozed };
+enum class LibraryPage { kMedia, kDownloads, kSpaces, kBoosts, kArchive, kSnoozed };
 void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
+// One row of a Space's pinned section as the sidebar draws it, for the cards of the Library's Spaces page (SpaceOutline).
+struct SpaceOutlineRow {
+  // kToday: a Space's Today tab (a split view is one row); kDivider: the line between the pinned rows and Today, with "↓ Clear" at its end (SpaceTodayOutline).
+  enum class Kind { kFolder, kPin, kPending, kToday, kDivider };
+  Kind kind = Kind::kPin;
+  std::string id;       // a folder's id; a pin's identity (a split view's first page's); a pending imported pin's id; a Today row's first page's handle ("h<n>")
+  std::string list;     // the folder it is in ("" at the top level of the Space)
+  size_t depth = 0;     // 0 at the top level
+  std::u16string title;  // a folder's name, a pin's row text, a split view's panes ("A | B")
+  bool split = false;   // a pinned split view: one row
+  bool ruled = false;   // a folder a sort rule orders (no new place by hand inside it)
+  base::WeakPtr<tabs::TabInterface> tab;  // a pin's (first) page
+  // What the row's page says now, read by the Spaces page (sidebar_row_list.h ReadOutlineFacts), not by SpaceOutline.
+  bool active = false;      // the page is in front of its window
+  std::string address;      // the page's address
+  bool has_icon = false;    // the page has an icon of its own
+  int64_t handle = 0;       // the tab's handle (0: none)
+  int today_count = 0;      // the divider's: how many Today rows come after it
+};
+// A pin's row text now: its page's label, or its pages' joined ("A | B") for a split view. Empty for no tab.
+std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
+// A Space's pinned section of `window`'s Profile, top to bottom as the sidebar draws it (any Space of the Profile, not only the shown one): loose pins and folders
+// interleaved by their saved places (sidebar_outline.h), a folder's contents after its row and one level deeper, a folder in its sort rule's order, a split view as one row,
+// and the imported pins not made yet at the end of the folder they wait in. The pins are those of `window`'s tab strip (a window of `profile`); with no window, none.
+std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// A Space's Today section for its card: the divider, then the Space's tabs that are not pinned in `window`'s strip (a window of `profile`), in the strip's order, a split view as one row and the
+// Space's empty state (its hidden Start Page) not at all. With no window there is no Today to show: nothing at all (no divider either).
+std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id);
+// A Today row's text now (its page's label, or its pages' joined for a split view). Empty for no tab.
+std::u16string SpaceTodayRowTitle(tabs::TabInterface* first);
+// The "x" on a Today row: the page closes into the Archive as the sidebar's close does (a split view as one).
+void CloseTodayRow(tabs::TabInterface* first);
+// Clear on a card's divider: the Space's Today tabs close into the Archive as the sidebar's Clear Today does (kClearTodayCommand), for any Space of `window`'s Profile. The window's own Space runs
+// that command; another Space's tabs are closed the same way, without the blank tab the window keeps for the Space it shows. False when nothing was closed.
+bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id);
+// A Today row or a pin of `window` goes to Space `to_space` of its Profile and lands in Today there: before `before` or after `after` (tabs of that Space in the window that are not pinned; neither
+// at the end of a Today with no other row). A pin is unpinned and leaves its folder; the window that had it in front shows another tab of the Space it left. What to tell the person when it was
+// not moved; empty when it was.
+std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after);
+// A Today tab of `window` is pinned in Space `to_space` of its Profile at a place there (`list` and `before` or `first`, as MovePinToSpaceAt). A split view stays in its section. Same return.
+std::u16string PinTodayTabAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list, const std::string& before, bool first);
+// Puts `tab` (not pinned, already in the Space) in `window`'s Today before `before` or after `after`, as the sidebar's Today drop does. False when it could not (a row that is gone is passed over).
+bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs::TabInterface* before, tabs::TabInterface* after);
+// A pin (`tab`, a split view's first page; `folder` empty) or a folder (`folder`) of Space `space_id`, which sat in `from_list`, moves to a place in a list of the same Space, as a
+// drop in the sidebar does: before `before` (an item of `list`; empty: at the end), or first with `first`. False when it was not moved (it is not there any more, a rule orders the folder).
+bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab, const std::string& folder,
+                   const std::string& from_list, const std::string& list, const std::string& before, bool first);
+// `browser` shows a Space that `left` (tabs of this window) just left: when one of them was in front, the nearest tab of the Space the window shows takes its place (a sleeping one
+// does not), or a new tab does; the window keeps showing its Space. `also_in_space`: for tabs about to close, which are still in the Space (otherwise only tabs the Space no longer
+// holds are looked at).
+void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space = false);
+// A pin (not a split view's) of `window` goes to Space `to_space` of its Profile at a place in it (`list` and `before` or `first`, as PlaceSpaceRow), without the window moving to that
+// Space: the Spaces page stays open. Its Space and folder are set as Move to Space sets them (so sync sees a move), it goes beside its new neighbours, and a window that had it in
+// front shows another tab of the Space it left. What to tell the person when it was not moved; empty when it was.
+std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,
+                                const std::string& before, bool first);
+// The same in every window: a Space's look changed (previewed in the theme editor, saved, or the Profile's theme changed), and the cards of the Spaces page paint with it.
+void RefreshAllLibrarySpaces();
 // Whether `view` is the Library's panel or inside it: a sideways scroll there
 // belongs to the page (the Spaces board), never to the Space swipe.
 bool IsInLibraryPanel(const views::View* view);
@@ -229,6 +292,12 @@ uint8_t TabOpacity(tabs::TabInterface* tab);
 // The New Folder dialog for a given Space (the Space menu).
 void ShowCreateFolderInSpace(BrowserWindowInterface* browser, const std::string& space_id);
 void RefreshFoldersPanel(BrowserWindowInterface* browser);
+// A tab's title, address, icon or load state changed: its row in a folder takes it in place (the folders are looked at again
+// only where the change can move rows).
+void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// Whether the Profile's session is still being restored: the sidebar is brought up to date once when it is done, not once for every
+// tab restored (RefreshSpaces).
+bool SpaceRefreshWaitsForRestore(BrowserWindowInterface* browser);
 std::set<std::string> PresentedFolderIDs(BrowserWindowInterface* browser);
 std::vector<std::pair<std::string, std::u16string>> PinFolderChoices(tabs::TabInterface* tab);
 bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
@@ -237,14 +306,16 @@ bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
 bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& dragged);
 // What a drop of the dragged row onto the middle of `target`'s row would do.
 RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target);
-// The dragged page joins `target`'s row as its last page, in a split view: it
+// The dragged page joins `target`'s row in a split view, just before the row's
+// page `before`, or as the last page when `before` is null or is not (any more)
+// one of the row's pages (crescent::JoinSlotAt picks the place): it
 // becomes pinned or unpinned and takes the folder as that row is, and comes to
 // the front. A pin that joins a row in Today keeps its saved address with its
 // tab. False when the page was not joined. Unless RowJoinFor says kYes nothing
 // is touched; if a model observer closes, moves or adds a page while they are
 // being joined, it stops there and the steps already taken stay (the page may
 // have changed section or folder, or the row's split view be dissolved).
-bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target);
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before = nullptr);
 // Before a pin's row leaves its place to join another row: the folders of its
 // list keep their places without it.
 void LeaveFolderPlaces(tabs::TabInterface* pin);
@@ -257,10 +328,14 @@ void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder);
 // region of the window under the pointer; the zone under `point_in_screen`
 // is highlighted until EndSidebarDrop(). `favorites`: the drag holds a
 // Favorite, which belongs to every Space, so no Space icon takes it.
+struct TabsDropPlan;  // folder_views.cc
 struct SidebarDropTarget {
   std::string folder;
   std::string space;
   std::string join;  // A tab's handle: the drop joins the dragged page to its row.
+  // The handle of the row's page the dragged page goes before; empty: after the row's last page. A page, not a number: another page may close
+  // between the preview and the drop.
+  std::string join_before;
   bool full = false;  // Over a split view of four, which takes nothing: the drop does nothing.
   // The drag is one row (a single page that can join rows, or a pinned split
   // view): while it moves, it is reordered by the pointer (RowSlotAt);
@@ -268,7 +343,22 @@ struct SidebarDropTarget {
   bool by_pointer = false;
   bool joins = false;
   gfx::Rect zone;  // Screen coordinates; the drop must land inside it.
+  // A drag drawn by the line (DropsByLine): where the tabs would be placed, among the pins or in Today (kept as the
+  // sidebar's own drop target, folder_views.cc). Null: no place, or a folder, Space or row above.
+  std::shared_ptr<const TabsDropPlan> plan;
 };
+// Whether a drag of `dragged` shows where it lands by the sidebar's line, as a drag of the pins in folders does, and changes nothing until the
+// drop: tabs of one window's shown Space that are not Favorites or in a tab group. Any other drag is Chromium's own, which moves the tabs as the
+// pointer goes (a Favorite's tile, a page from another window or Space).
+bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged);
+// The line for a drag of tabs that `DropsByLine`: the one insertion line (or the outline round a folder or Space icon, or the row a page joins)
+// at the closest place under `point_in_screen` in the pinned rows, Today and the footer, until EndSidebarDrop(). `region`: the vertical tab
+// strip region. The rows stay where they are; the target says where the drop lands (`plan`, or the folder, Space or row as UpdateSidebarDrop).
+SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in_screen,
+                                 const std::vector<tabs::TabInterface*>& dragged,
+                                 base::FunctionRef<bool(const views::View&)> dragging);
+// The drop of `tabs` at the place `plan` named: they are pinned or unpinned as the place is, then put there, together, in the order they had.
+void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::shared_ptr<const TabsDropPlan> plan);
 // `dragged`: the tabs being dragged; `dragging`: whether a view is one of them
 // (never a target).
 SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point_in_screen, bool favorites,
@@ -342,7 +432,13 @@ bool IsTabDue(tabs::TabInterface* tab);
 int64_t NowMs();
 // The sidebar's Snoozed section, which the pinned container lays out after the pins.
 views::View* SnoozedPinsBlock(views::View* panel);
-// The panel itself: the Spaces on the left, a Space's folders on the right.
+// The tab menu's "Move To" submenu: the Spaces, each opening the places in it (the top level, Today, the
+// last folders used, its folders) and "Remind Me"; "New Space…" and "Find Folder…" below. A real submenu,
+// so the menu opens it on hover and the keys work as for any submenu. Null when there is nowhere to move to.
+// The caller adds it with AddSubMenu and keeps it as long as the menu.
+std::unique_ptr<ui::SimpleMenuModel> MakeMoveToMenu(const std::vector<tabs::TabInterface*>& tabs);
+// "Find Folder…": a panel with the Spaces on the left and a Space's folders on the right, a box that
+// filters them as you type, and the "Remind me" times.
 void ShowMoveToPanel(const std::vector<tabs::TabInterface*>& tabs);
 // Splits of up to four pages (crescent/split_layout.h): `tab` joins the split
 // in front as its last page, when it has room and the tab matches it (same
@@ -392,12 +488,30 @@ std::string ActiveSpace(BrowserWindowInterface* browser);
 std::string SpaceForTab(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
 bool IsTabInActiveSpace(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
 bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id);
+// Which Space the window shows is settled at once; the walk over the tabs and the views that follow it run once per task however
+// many times this is asked (the tab strip tells of every tab, and a click can ask three times).
 void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active = true);
+// The strip's tabs only changed which is selected or in front: the sidebar is not walked again unless the window now shows
+// another Space.
+void RefreshSpacesAfterSelection(BrowserWindowInterface* browser);
 // Skip RefreshSpaces while paused (bulk tab insertion); calls nest. Call
 // RefreshSpaces once after unpausing.
 void PauseSpaceRefresh(bool paused);
 void SetSpaceViewRoot(BrowserView* view, RootTabCollectionNode* root);
 bool IsSpaceViewHidden(const views::View* view);
+// A burst of changes to the sidebar's views (a folder's rows put in, tab views shown and hidden for a Space switch): the tab strip's animating
+// layouts calculate their target again once when the last one of these goes, not for every view that changed (a pass over every tab, about a
+// millisecond each at 600 tabs). They nest. (folder_views.cc)
+class TabLayoutBatch {
+ public:
+  TabLayoutBatch();
+  TabLayoutBatch(const TabLayoutBatch&) = delete;
+  TabLayoutBatch& operator=(const TabLayoutBatch&) = delete;
+  ~TabLayoutBatch();
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 // A tab of `browser` changed (its page, title, loading): refreshes the sidebar when the tab stops or starts
 // being a Space's empty state (crescent/command_bar.h, IsSpaceFiller), which shows no row.
 void OnSpaceTabChanged(BrowserWindowInterface* browser, tabs::TabInterface* tab);

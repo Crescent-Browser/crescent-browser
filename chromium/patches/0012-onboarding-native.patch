@@ -1,0 +1,79 @@
+diff --git a/chrome/browser/infobars/confirm_infobar_creation_allowlist.h b/chrome/browser/infobars/confirm_infobar_creation_allowlist.h
+--- a/chrome/browser/infobars/confirm_infobar_creation_allowlist.h
++++ b/chrome/browser/infobars/confirm_infobar_creation_allowlist.h
+@@ -74,6 +74,7 @@
+   // Burndown List (Remaining Legacy Desktop Delegates):
+   friend class AutomationInfoBarDelegate;
+   friend class CollectedCookiesInfoBarDelegate;
++  friend class CrescentDefaultBrowserTrialInfoBarDelegate;
+   friend class DefaultBrowserInfoBarDelegate;
+   friend class GoogleApiKeysInfoBarDelegate;
+   friend class InfoBarInternalsHandler;
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -373,6 +373,9 @@
+   if (!is_android) {
+     deps += [ "//chrome/browser/ui:browser_tab_strip_tracker" ]
+   }
++  if (!is_android) {
++    deps += [ "//crescent:onboarding_native" ]
++  }
+ }
+ 
+ if (is_win) {
+diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/startup/infobar_utils.cc
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -39,6 +39,7 @@
+ #include "components/os_crypt/async/common/encryptor.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "crescent/default_browser_trial.h"
+ #include "content/public/common/content_switches.h"
+ #include "google_apis/google_api_keys.h"
+ 
+@@ -274,6 +275,9 @@
+   }
+ 
+   MaybeShowOSCryptAsyncAvailabilityInfoBar(browser);
++
++  // Crescent: the "Keep Crescent as your default browser?" bar, once a default-browser trial is over (crescent/default_browser_trial.h).
++  crescent::MaybeShowDefaultBrowserTrialBar(browser, web_contents);
+ 
+ #if BUILDFLAG(IS_WIN)
+   if (auto* startup_launch_manager =
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1079,6 +1079,7 @@
+     # crescent/default_browser.cc closes Chromium's own default-browser prompt.
+     deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+   }
++  deps += [ "//crescent:onboarding_native" ]
+   if (use_aura) {
+     deps += [
+       "//chrome/browser/ui/views:theme_profile_key",
+diff --git a/components/infobars/core/infobar_delegate.h b/components/infobars/core/infobar_delegate.h
+--- a/components/infobars/core/infobar_delegate.h
++++ b/components/infobars/core/infobar_delegate.h
+@@ -218,6 +218,8 @@
+     FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS = 138,
+     PASSWORD_SAVED_INFOBAR_DELEGATE_IOS = 139,
+     CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS = 140,
++    // Crescent values start at 1000 so they never collide with a value Chromium adds later.
++    CRESCENT_DEFAULT_BROWSER_TRIAL_INFOBAR_DELEGATE = 1000,
+   };
+   // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:InfoBarIdentifier)
+ 
+diff --git a/tools/metrics/histograms/metadata/browser/enums.xml b/tools/metrics/histograms/metadata/browser/enums.xml
+--- a/tools/metrics/histograms/metadata/browser/enums.xml
++++ b/tools/metrics/histograms/metadata/browser/enums.xml
+@@ -373,6 +373,7 @@
+   <int value="138" label="FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS"/>
+   <int value="139" label="PASSWORD_SAVED_INFOBAR_DELEGATE_IOS"/>
+   <int value="140" label="CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS"/>
++  <int value="1000" label="CRESCENT_DEFAULT_BROWSER_TRIAL_INFOBAR_DELEGATE"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//components/infobars/core/infobar_delegate.h:InfoBarIdentifier) -->

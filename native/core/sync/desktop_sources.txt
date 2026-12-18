@@ -1,11 +1,13 @@
 # The library sources only a desktop host builds, relative to this directory, beside the ones in sources.txt (which the iOS Swift package reads too): the Hub's
 # half of sync. CMake (this directory's CMakeLists.txt) and the Chromium build read both lists. Standard library only.
 apply.cc
+hosting_move.cc
 desktop.cc
 publisher.cc
 desktop_replica.cc
 record_sync.cc
 record_host.cc
+sweep_report.cc
 theme_sync.cc
 theme_host.cc
 icon_sync.cc

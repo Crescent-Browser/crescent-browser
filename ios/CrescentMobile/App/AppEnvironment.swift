@@ -37,7 +37,7 @@ final class AppEnvironment {
     let siteBlocking: SiteBlocking
     /// Commands from the Share extension waiting to be taken into the model.
     let outbox: Outbox
-    /// Pairing and sync with the desktop's Hub (#65, #67, #68).
+    /// Pairing and sync with the desktop's Hub, and sync through Crescent Cloud.
     let sync: SyncEngine
     /// Keeps the tabs and Spaces in step with what the desktop shares.
     let bridge: SyncBridge
@@ -45,10 +45,18 @@ final class AppEnvironment {
     let account: AccountModel
     /// Links this phone to the computer signed in to the same account, with no QR code (`AccountLink`).
     let accountLink: AccountLink
+    /// Where the account's library is, and joining it when it is on Crescent Cloud.
+    let cloudJoin: CloudJoin
+    /// When the account was last asked where the library is, for a phone that has a Hub.
+    private var askedForTheLibrary = Date.distantPast
+    /// How often the poll asks that; the person coming to the app, or a change of network, asks at once.
+    static let libraryCheckInterval: TimeInterval = 90
     /// Files downloaded from pages, in Documents/Downloads (Settings › Downloads, and the Files app).
     var downloads: DownloadCenter { engine.downloads }
     /// A window is showing the first-launch onboarding (only one does).
     var onboardingShowing = false
+    /// The blocking plan notices already shown in this run of the app: each takes the screen once.
+    @ObservationIgnored var shownPlanBlocks: Set<String> = []
     let network = NetworkMonitor()
     /// Puts back the Hub's files that it lost and this phone still has.
     private(set) var snapshotRepair: SnapshotRepair?
@@ -99,7 +107,7 @@ final class AppEnvironment {
             leftoverSession = account.discardLeftoverSession()
             FreshInstall.clearKeychainLeftovers()
         }
-        let environment = AppEnvironment(account: account)
+        let environment = AppEnvironment(sync: SyncEngine(configuration: .standard(for: account.hostedRealm)), account: account)
         if let leftoverSession { Task { await account.endSession(token: leftoverSession) } }
         UITestHooks.seed(environment.store)
         UITestHooks.applySyncScenario(environment)
@@ -155,13 +163,19 @@ final class AppEnvironment {
         self.snapshots = tabSnapshots ?? TabSnapshots()
         let account = account ?? AccountModel()
         self.account = account
+        let cloudJoin = CloudJoin(account: account, hooks: CloudJoin.Hooks(
+            identity: { [unowned sync] in await sync.hostedIdentity() },
+            join: { [unowned sync] hub, record, membership, expiresAt, owner in
+                await sync.joinHosted(hub, record: record, membership: membership, expiresAt: expiresAt, owner: owner)
+            }))
+        self.cloudJoin = cloudJoin
         let accountLink = AccountLink(account: account, hooks: AccountLink.Hooks(
             isActive: { UIApplication.shared.applicationState == .active },
             syncState: { [unowned sync] in sync.state },
             pairingError: { [unowned sync] in sync.pairingError },
             startPairing: { [unowned sync] code in await sync.startPairing(code: code) },
             cancelPairing: { [unowned sync] in await sync.cancelPairing() },
-            deviceModel: { DeviceName.currentModel() }))
+            deviceModel: { DeviceName.currentModel() }), cloud: cloudJoin)
         self.accountLink = accountLink
         self.snapshotFile = snapshotFile
         self.snapshotFiles = snapshotFiles
@@ -247,7 +261,7 @@ final class AppEnvironment {
         engine.downloads.onEvent = { [weak self] item, event, page in self?.noteDownload(item, event, page: page) }
         // An install from before onboarding existed (it has tabs, or paired) never sees it; a new one records that it has not finished it.
         if !settings.hasOnboardingRecord {
-            let database = SyncEngine.Configuration.standard.directory.appendingPathComponent("core.sqlite")
+            let database = SyncEngine.Configuration.standard(for: account.hostedRealm).directory.appendingPathComponent("core.sqlite")
             settings.onboardingDone = initial != nil || modelWaitsForUnlock || FileManager.default.fileExists(atPath: database.path)
         }
         // The tabs and the agreement with the Hub are one file: a change to either is saved, and the bridge saves at once after each pass (and
@@ -261,9 +275,25 @@ final class AppEnvironment {
         // signing out. The engine reads who is signed in from the account; a new sign-in decides whether the phone keeps its pairing; a phone its computer removed is signed out.
         sync.deviceName = { settings.deviceName }
         sync.accountEmail = { [weak account] in account?.account?.email }
+        sync.hostedRealm = account.hostedRealm
+        sync.signedInOwner = { [weak account] in account?.hostedOwner }
         sync.onRemovedWhileSignedIn = { [weak self] in Task { await self?.accountRemovedByComputer() } }
-        account.onSignedIn = { [weak self] in Task { await self?.accountSignedIn() } }
-        account.onSignedOut = { [weak accountLink] in Task { await accountLink?.signedOut() } }
+        // What a phone whose library moved asks the account for (`SyncEngine.followIfDue`): the receipts, and where its new computer is.
+        sync.publishedReceipts = { [weak account] in
+            guard let account else { return nil }
+            return await HostingReceipts.all { await account.sendSignedIn(method: "GET", path: $0) }
+        }
+        let lookup = ComputerLookup(account: account, deviceModel: { DeviceName.currentModel() })
+        sync.linkedAddresses = { await lookup.addresses(of: $0) }
+        account.onSignedIn = { [weak self] in
+            // (in the same turn as the sign-in, before anything can sync: a computer's pairing waits until this account says where its library is)
+            if let self, let email = self.account.account?.email { self.sync.holdUntilLibraryIsKnown(for: email) }
+            Task { await self?.accountSignedIn() }
+        }
+        account.onSignedOut = { [weak self, weak accountLink] in
+            Task { await accountLink?.signedOut(); await self?.sync.accountChanged() }
+        }
+        account.onIdentityChanged = { [weak self] in Task { await self?.accountIdentified() } }
         // A file no tab, pin or archived tab refers to goes. Not while the saved model is off limits (a newer app's, or one that could not be set
         // aside): then the model in memory is not the person's, and the files are still wanted by the one on disk.
         if persistence, snapshotsMayBePruned { snapshotFiles.prune(keeping: store.captureIDs) }
@@ -450,7 +480,8 @@ final class AppEnvironment {
         poller.start()
     }
 
-    /// While the app is open the phone asks the desktop for news every 15 seconds (see `ForegroundPoller`).
+    /// While the app is open the phone asks the desktop for news every 15 seconds (see `ForegroundPoller`). Crescent Cloud says when there is something
+    /// new, so the engine lets most of these go while it is listening to it.
     private(set) lazy var poller = ForegroundPoller(
         isActive: { UIApplication.shared.applicationState == .active },
         action: { [weak self] in
@@ -466,6 +497,8 @@ final class AppEnvironment {
         // first pages longer than the cap)
         async let prepared: Void = engine.prepare(maxWait: UITestHooks.waitForBlockLists ? .seconds(90) : .seconds(2))
         await sync.start()
+        // (a session an earlier version saved says who by email only: a vault on Crescent Cloud is kept by the account's id)
+        if account.isSignedIn, account.hostedRealm != nil, account.hostedOwner == nil { Task { await account.refresh() } }
         resumeLinkAfterAnEarlierDisconnect()
         await prepared
         await startWithTheModel()
@@ -716,6 +749,7 @@ final class AppEnvironment {
     @discardableResult
     func disconnectFromComputer() async -> Bool {
         accountLink.pause()
+        cloudJoin.reset()
         return await sync.disconnect()
     }
 
@@ -726,11 +760,40 @@ final class AppEnvironment {
         return await disconnectFromComputer()
     }
 
+    /// "Remove this library from this iPhone", for a library on Crescent Cloud, so that the iPhone can sync another account's. Tabs, Spaces and pins stay on the
+    /// iPhone; nothing is deleted on Crescent Cloud. A phone signed in to the library's own account is signed out, or it would ask to join the same one again.
+    func removeLibrary() async {
+        guard sync.mayRemoveLibrary else { return }
+        if account.isSignedIn, !sync.isForAnotherAccount { await account.signOut() }
+        accountLink.pause()
+        cloudJoin.reset()
+        guard await sync.disconnect() else { return }
+        if account.isSignedIn { accountLink.resume() }
+    }
+
+    /// What to say about the account's Crescent Cloud plan, from the last answer of the accounts service. Nothing of it for a phone that holds another
+    /// account's library.
+    var planNotice: PlanNotice? {
+        guard !sync.isForAnotherAccount else { return nil }
+        return PlanNotice.make(account.account?.planEnd, syncsWithComputer: sync.syncsWithComputer)
+    }
+
+    /// Reads the account again, where the plan's end is said, and shows what it says. What was known before is shown first, network or none.
+    func checkPlan() async {
+        showPlanNotice()
+        guard account.isSignedIn, account.hostedRealm != nil else { return }
+        await account.refresh()
+        showPlanNotice()
+    }
+
+    private func showPlanNotice() { windows.compactMap(\.controller).forEach { $0.showPlanBlockIfNeeded() } }
+
     /// A phone the computer removed, or one signed in to another account than its pairing's, joins again as a new one: forget the old identity, then look for the
     /// computer (signed out: once signed in).
     @discardableResult
     func reconnectAsNewPhone() async -> Bool {
         accountLink.pause()
+        cloudJoin.reset()
         guard await sync.disconnect() else { return false }
         accountLink.resume()
         return true
@@ -742,13 +805,70 @@ final class AppEnvironment {
         if account.isSignedIn, accountLink.isPaused, sync.state == .unpaired, !sync.cleanupFailed { accountLink.resume() }
     }
 
-    /// A new sign-in: the phone keeps the pairing it has when it is this account's Hub, and otherwise starts over on this account's.
+    /// A new sign-in: the phone keeps the pairing it has when it is this account's Hub, and otherwise starts over on this account's. It never starts over
+    /// on, or merges with, a library on Crescent Cloud: a computer's pairing is held, and a vault on Crescent Cloud stays with the account that has it.
     func accountSignedIn() async {
         guard let email = account.account?.email else { return }
+        await sync.accountChanged()
+        if sync.holdUntilLibraryIsKnown(for: email) {
+            accountLink.resume()
+            await followLibrary(immediately: true)
+            return
+        }
+        await carryOn(as: email)
+    }
+
+    private func carryOn(as email: String) async {
         switch sync.signedIn(as: email) {
-        case .sameHub: accountLink.resume()
+        case .sameHub, .otherLibrary: accountLink.resume()
         case .startOver: await reconnectAsNewPhone()
         }
+    }
+
+    /// The service said the signed-in account's id, which the session did not have.
+    func accountIdentified() async {
+        if sync.isHosted { await accountSignedIn() } else { await followLibrary(immediately: true); accountLink.tryAgain() }
+    }
+
+    /// Asks the account where its library is, for a phone that already has a Hub: one that left this phone's vault on Crescent Cloud stops the sync, and a
+    /// computer's pairing waits while the account's library is on Crescent Cloud.
+    func followLibrary(immediately: Bool, userAsked: Bool = false) async {
+        guard account.isSignedIn, sync.state != .unpaired else { return }
+        guard account.hostedRealm != nil else {          // (no Crescent Cloud goes with this accounts service: nothing to wait for)
+            if sync.isHeld, let email = account.account?.email { sync.releaseHold(); await carryOn(as: email) }
+            return
+        }
+        guard immediately || Date().timeIntervalSince(askedForTheLibrary) >= Self.libraryCheckInterval else { return }
+        askedForTheLibrary = Date()
+        if account.hostedOwner == nil { await account.refresh() }
+        guard let found = await cloudJoin.locate(), let email = account.account?.email else { return }
+        if sync.isHosted {
+            await sync.accountPlaced(found.place, for: found.owner)
+        } else {
+            switch found.place {
+            case .cloud: sync.holdPairing()
+            case .elsewhere:
+                guard sync.isHeld, let hold = sync.hold else { break }
+                // A pairing held for another account because that account's library was on Crescent Cloud stays held: the library going elsewhere later is no
+                // reason to forget the pairing, and what it has not sent, without being asked.
+                guard !hold.onCloud || sync.hubAccount == nil || sync.hubAccount == hold.account else { break }
+                sync.releaseHold()
+                await carryOn(as: email)
+            case .unknown: break
+            }
+        }
+        // the account says the library is somewhere else: go there, if the move can be checked
+        if await sync.followIfDue(userAsked: userAsked) { await deliver(reason: .manual) }
+    }
+
+    /// This phone's sync is with Crescent Cloud: it holds a library there, or is asking to join one. The screens then do not speak of a computer's Hub.
+    var syncsThroughCrescentCloud: Bool { sync.isHosted || cloudJoin.status != .idle }
+
+    /// Try Again, from the sync status.
+    func lookAgain() {
+        cloudJoin.tryAgain()
+        accountLink.tryAgain()
+        Task { await followLibrary(immediately: true, userAsked: true) }
     }
 
     /// The computer removed this phone while it was signed in: it is signed out of the account (what is on the phone stays), and the Sync and account screens say so
@@ -772,6 +892,11 @@ final class AppEnvironment {
         guard !modelWaitsForUnlock else { return nil }
         if reason == .foreground { engine.nudgeSnapshots(.foreground); Task { await snapshotUploader?.nudge() } }      // (the person may have come back from Settings, or from joining the computer's Wi-Fi)
         if reason == .foreground { accountLink.start() }     // signed in and not paired yet: look for the computer on this account
+        if reason == .foreground { Task { await checkPlan() } }
+        if reason == .foreground || reason == .networkChanged || reason == .userAsked || reason == .poll {
+            // (beside the sync, not before it: a computer on this network must not wait for the internet)
+            Task { await followLibrary(immediately: reason != .poll) }
+        }
         importOutbox()
         await sync.start()
         await bridge.run()
