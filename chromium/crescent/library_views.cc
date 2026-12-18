@@ -11,6 +11,14 @@
 #include "crescent/page_bar.h"
 #include "crescent/download_names.h"
 #include "crescent/download_warning_views.h"
+#include "crescent/download_filter_policy.h"
+#include "crescent/archive_policy.h"
+#include "base/strings/string_util.h"
+#include "crescent/library_profile_observer.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "net/base/mime_util.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/workspace_commands.h"
@@ -200,7 +208,8 @@ constexpr gfx::VectorIcon kLibraryIcon(kLibraryReps, 1, "CrescentLibrary");
 // The move cross on a Space card's footer (Arc's drag handle): an arrow up, down, left and right from the centre.
 constexpr gfx::PathElement kMoveCrossPath[] = {
     gfx::CANVAS_DIMENSIONS, 20,
-    gfx::STROKE, 1.5f,
+    // (a stroke as heavy as the "⋯" beside it is dark: thinner, it read as a disabled control on a dark card)
+    gfx::STROKE, 2.2f,
     // The two lines through the centre,
     gfx::MOVE_TO, 10, 3, gfx::LINE_TO, 10, 17,
     gfx::MOVE_TO, 3, 10, gfx::LINE_TO, 17, 10,
@@ -220,10 +229,27 @@ constexpr gfx::PathElement kArchiveBoxPath[] = {
     gfx::V_LINE_TO, 8, gfx::MOVE_TO, 10, 12, gfx::H_LINE_TO, 14};
 constexpr gfx::VectorIconRep kArchiveBoxReps[] = {{kArchiveBoxPath}};
 constexpr gfx::VectorIcon kArchiveBoxIcon(kArchiveBoxReps, 1, "CrescentArchiveBox");
-// The download with `guid` in the window's own Profile: a private window's
-// downloads are its own.
-Item* FindDownload(Window window, const std::string& guid) {
-  return window ? FindListedDownload(window->GetProfile(), guid) : nullptr;
+// Where a download lives: `profile`, whose manager holds it, and `window`, the window whose list shows it (its dialogs and pages open there). The
+// Downloads page lists every loaded Profile's downloads, so the two can be of different Profiles.
+struct DownloadOwner {
+  Window window;
+  base::WeakPtr<Profile> profile;
+};
+// The download with `guid` in its owner's Profile (a private window's downloads are its own).
+Item* FindDownload(const DownloadOwner& owner, const std::string& guid) {
+  return owner.window && owner.profile ? FindListedDownload(owner.profile.get(), guid) : nullptr;
+}
+// The window that answers a held download's choices (Chromium's popup of that window does): the list's own window for its own Profile's
+// downloads, else the Profile's most recently used window; none when that Profile has no window (the download's choices cannot be pressed).
+Window ChoiceWindow(const DownloadOwner& owner) {
+  if (!owner.window || !owner.profile) return Window();
+  if (owner.window->GetProfile() == owner.profile.get()) return owner.window;
+  Window found;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (window->GetProfile() == owner.profile.get() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL) found = window->GetWeakPtr();
+    return !found;
+  });
+  return found;
 }
 bool HasSafeFile(Item* item) {
   return item && item->GetState() == Item::COMPLETE && !item->IsDangerous() &&
@@ -241,17 +267,26 @@ ListedDownload ReadListed(Item* item) {
   listed.plan = PlanDownloadRow(listed.reading.facts);
   return listed;
 }
+// The file a download's type is read from.
+base::FilePath TypedPath(Item* item) {
+  base::FilePath path = item->GetTargetFilePath();
+  return path.empty() ? item->GetFileNameToReportUser() : path;
+}
 // What a download is, from its file's extension, not the type the server
 // declared (which can call a program an image): it picks the Media tiles and
 // the type filters.
 std::string FileType(Item* item) {
-  base::FilePath path = item->GetTargetFilePath();
-  if (path.empty()) path = item->GetFileNameToReportUser();
   std::string type;
-  return net::GetWellKnownMimeTypeFromFile(path, &type) ? type : std::string();
+  return net::GetWellKnownMimeTypeFromFile(TypedPath(item), &type) ? type : std::string();
 }
-void ConfirmDelete(Window window, std::string guid) {
-  auto* item = FindDownload(window, guid);
+// Its file's extension, lower case, without the dot (the types with no well-known one, as the archives').
+std::string FileExtension(Item* item) {
+  std::string extension = base::ToLowerASCII(base::FilePath(TypedPath(item).FinalExtension()).AsUTF8Unsafe());
+  if (!extension.empty()) extension.erase(0, 1);
+  return extension;
+}
+void ConfirmDelete(DownloadOwner owner, std::string guid) {
+  auto* item = FindDownload(owner, guid);
   if (!HasSafeFile(item)) return;
   const auto path = item->GetFullPath();
   auto dialog = std::make_unique<views::DialogDelegate>();
@@ -265,8 +300,8 @@ void ConfirmDelete(Window window, std::string guid) {
   text->SetMaximumWidth(380);
   text->SetSubpixelRenderingEnabled(false);
   dialog->SetContentsView(std::move(text));
-  dialog->SetAcceptCallback(base::BindOnce([](Window window, std::string guid, base::FilePath path) {
-    auto* current = FindDownload(window, guid);
+  dialog->SetAcceptCallback(base::BindOnce([](DownloadOwner owner, std::string guid, base::FilePath path) {
+    auto* current = FindDownload(owner, guid);
     if (!HasSafeFile(current) || current->GetFullPath() != path) return;
     current->DeleteFile(base::BindOnce([](Window window, bool success) {
       if (success || !window) return;
@@ -277,17 +312,17 @@ void ConfirmDelete(Window window, std::string guid) {
       error->SetContentsView(std::make_unique<views::Label>(u"The file may have moved or its permissions changed."));
       constrained_window::CreateBrowserModalDialogViews(std::move(error),
           window->GetWindow()->GetNativeWindow())->Show();
-    }, window));
-  }, window, guid, path));
+    }, owner.window));
+  }, owner, guid, path));
   constrained_window::CreateBrowserModalDialogViews(std::move(dialog),
-      window->GetWindow()->GetNativeWindow())->Show();
+      owner.window->GetWindow()->GetNativeWindow())->Show();
 }
 // A row's click and its menu's commands, except the warning's choices
 // (crescent/download_warning_views.h).
-void DownloadAction(Window window, std::string guid, int command) {
-  auto* item = FindDownload(window, guid);
+void DownloadAction(DownloadOwner owner, std::string guid, int command) {
+  auto* item = FindDownload(owner, guid);
   if (!item) return;
-  if (command == kDeleteFile) { ConfirmDelete(window, guid); return; }
+  if (command == kDeleteFile) { ConfirmDelete(owner, guid); return; }
   if (command == kRemoveHistory) {
     if (item->GetState() != Item::IN_PROGRESS) item->Remove();
     return;
@@ -336,9 +371,9 @@ void DecodeDownloadImage(base::FilePath path, gfx::Size size, base::OnceCallback
 // at the moment. A held file is only thrown away here.
 class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
  public:
-  DownloadRowMenu(Window window, std::string guid) : window_(window), guid_(std::move(guid)), menu_(this) {}
+  DownloadRowMenu(DownloadOwner owner, std::string guid) : owner_(std::move(owner)), guid_(std::move(guid)), menu_(this) {}
   bool IsCommandIdEnabled(int command) const override {
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (!item) return false;
     if (command == kDeleteFile) return HasSafeFile(item);
     if (command == kRemoveHistory) return item->GetState() != Item::IN_PROGRESS;
@@ -353,21 +388,21 @@ class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMe
   }
   void ExecuteCommand(int command, int) override {
     // Neither a download pointer nor the menu anchor survives this dispatch.
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (command == DownloadCommands::DISCARD && item) {
       const auto listed = ReadListed(item);
       const bool row = listed.plan.row_button && listed.plan.row_button->command == DownloadCommands::DISCARD;
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-          base::BindOnce(&RunDownloadChoice, window_, guid_, listed.reading.facts, DownloadCommands::DISCARD, !row));
+          base::BindOnce(&RunDownloadChoice, ChoiceWindow(owner_), guid_, listed.reading.facts, DownloadCommands::DISCARD, !row));
       return;
     }
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce(&DownloadAction, window_, guid_, command));
+        base::BindOnce(&DownloadAction, owner_, guid_, command));
   }
   void ShowContextMenuForViewImpl(views::View* source_view, const gfx::Point& point,
                                   ui::mojom::MenuSourceType source) override {
     menu_.Clear();
-    auto* item = FindDownload(window_, guid_);
+    auto* item = FindDownload(owner_, guid_);
     if (!item) return;
     const ListedDownload listed = ReadListed(item);
     const DownloadMenu shown = PlanDownloadMenu(listed.reading.facts, listed.plan);
@@ -403,7 +438,7 @@ class DownloadRowMenu : public views::ContextMenuController, public ui::SimpleMe
   }
 
  private:
-  Window window_;
+  DownloadOwner owner_;
   const std::string guid_;
   ui::SimpleMenuModel menu_;
   std::unique_ptr<views::MenuRunner> runner_;
@@ -429,8 +464,8 @@ constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 6 - 10 -
 class RecentDownloadRow : public views::Button {
   METADATA_HEADER(RecentDownloadRow, views::Button)
  public:
-  RecentDownloadRow(Window window, Item* item, const ListedDownload& listed, bool expanded, PressedCallback pressed)
-      : views::Button(std::move(pressed)), menu_(window, item->GetGuid()), name_(DisplayName(item)),
+  RecentDownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool expanded, PressedCallback pressed)
+      : views::Button(std::move(pressed)), menu_(owner, item->GetGuid()), name_(DisplayName(item)),
         held_(listed.plan.held),
         warns_(listed.plan.click == DownloadRowClick::kShowWarning) {
     set_context_menu_controller(&menu_);
@@ -588,10 +623,10 @@ END_METADATA
 class DownloadRow : public LibraryTextButton {
   METADATA_HEADER(DownloadRow, LibraryTextButton)
  public:
-  DownloadRow(Window window, Item* item, const ListedDownload& listed, bool tile, bool expanded,
+  DownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool tile, bool expanded,
               PressedCallback pressed)
       : LibraryTextButton(std::move(pressed), DisplayName(item)),
-        tile_(tile), menu_(window, item->GetGuid()) {
+        tile_(tile), menu_(owner, item->GetGuid()) {
     set_context_menu_controller(&menu_);
     SetFocusBehavior(FocusBehavior::ALWAYS);
     KeepFocusRingInside(this);
@@ -672,9 +707,9 @@ class DownloadEntry : public views::View {
   enum class Kind { kRecent, kLibrary, kTile };
   // The row's click: the download, and what its row showed (crescent/download_choices.h ClickToRun).
   using Clicked = base::RepeatingCallback<void(const std::string& guid, DownloadRowClick shown)>;
-  DownloadEntry(Window window, Item* item, const ListedDownload& listed, Kind kind, bool expanded, Clicked clicked,
+  DownloadEntry(const DownloadOwner& owner, Item* item, const ListedDownload& listed, Kind kind, bool expanded, Clicked clicked,
                 base::RepeatingClosure close_list)
-      : window_(window), guid_(item->GetGuid()), clicked_(std::move(clicked)),
+      : owner_(owner), guid_(item->GetGuid()), clicked_(std::move(clicked)),
         state_(StateOf(item, listed, expanded)) {
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical))
         ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
@@ -683,10 +718,10 @@ class DownloadEntry : public views::View {
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     const auto pressed = base::BindRepeating(&DownloadEntry::Click, base::Unretained(this));
     if (kind == Kind::kRecent) {
-      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(window, item, listed, expanded, pressed));
+      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(owner, item, listed, expanded, pressed));
       row_ = recent_;
     } else {
-      library_ = line->AddChildView(std::make_unique<DownloadRow>(window, item, listed, kind == Kind::kTile,
+      library_ = line->AddChildView(std::make_unique<DownloadRow>(owner, item, listed, kind == Kind::kTile,
                                                                   expanded, pressed));
       row_ = library_;
     }
@@ -699,17 +734,20 @@ class DownloadEntry : public views::View {
       cancel_->SetTooltipText(u"Cancel Download");
     }
     if (kind == Kind::kTile) return;
+    // The choices of a held download go through its own Profile's popup.
+    const Window choices = ChoiceWindow(owner);
     if (listed.plan.row_button) {
-      choices_.push_back(AddChildView(CreateDownloadRowButton(window, guid_, listed.reading, listed.plan)));
+      choices_.push_back(AddChildView(CreateDownloadRowButton(choices, guid_, listed.reading, listed.plan)));
     }
     if (expanded && listed.plan.click == DownloadRowClick::kShowWarning) {
-      warning_ = AddChildView(CreateDownloadWarning(window, guid_, DisplayName(item), listed.reading, listed.plan,
+      warning_ = AddChildView(CreateDownloadWarning(choices, guid_, DisplayName(item), listed.reading, listed.plan,
                                                     std::move(close_list)));
       choices_.push_back(warning_.get());
     }
   }
   void AddedToWidget() override { guard_.Restart(); }
   const std::string& guid() const { return guid_; }
+  const DownloadOwner& owner() const { return owner_; }
   const DownloadEntryState& state() const { return state_; }
   views::View* row() { return row_; }
   views::View* warning() { return warning_; }
@@ -738,9 +776,9 @@ class DownloadEntry : public views::View {
   void Cancel(const ui::Event& event) {
     if (guard_.Ignores(event)) return;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce(&DownloadAction, window_, guid_, int(DownloadCommands::CANCEL)));
+        base::BindOnce(&DownloadAction, owner_, guid_, int(DownloadCommands::CANCEL)));
   }
-  Window window_;
+  const DownloadOwner owner_;
   const std::string guid_;
   const Clicked clicked_;
   const DownloadEntryState state_;
@@ -769,9 +807,72 @@ void ShowAllDownloads(Window window) {
     chrome::ShowDownloads(window.get());  // Not the command, which may open this list.
 }
 
+// One Profile whose downloads a list shows: its manager, and the history the manager's saved downloads come from.
+class ProfileDownloads : public DownloadHistory::Observer {
+ public:
+  explicit ProfileDownloads(Profile* profile)
+      : profile_(profile->GetWeakPtr()), manager_(profile->GetDownloadManager()), key_(profile->GetPath().AsUTF8Unsafe()) {}
+  ~ProfileDownloads() override {
+    if (history_) history_->RemoveObserver(this);
+  }
+  Profile* profile() const { return profile_.get(); }
+  content::DownloadManager* manager() const { return manager_; }
+  // The Profile's directory: what the filter's Profile chips are kept by.
+  const std::string& key() const { return key_; }
+  void Watch(DownloadHistory* history) {
+    history_ = history;
+    if (history_) history_->AddObserver(this);
+  }
+  void OnHistoryQueryComplete() override {
+    // Deleted/moved files aren't persisted as removed in download history.
+    // Recheck only after its items exist, as Chromium's downloads page does.
+    if (manager_) manager_->CheckForHistoryFilesRemoval();
+  }
+  void OnDownloadHistoryDestroyed() override {
+    if (history_) history_->RemoveObserver(this);
+    history_ = nullptr;
+  }
+
+ private:
+  base::WeakPtr<Profile> profile_;
+  raw_ptr<content::DownloadManager> manager_;
+  raw_ptr<DownloadHistory> history_ = nullptr;
+  const std::string key_;
+};
+// The Profiles whose downloads the Downloads page lists: the window's own, and unless that is a private window (whose downloads are its own),
+// every other loaded Profile that is a regular one and not hidden (an import in progress, or one being removed), in the order of the Profile list.
+std::vector<Profile*> DownloadProfiles(Profile* own) {
+  std::vector<Profile*> profiles{own};
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || own->IsOffTheRecord()) return profiles;
+  for (auto* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributesSortedForDisplay()) {
+    Profile* loaded = entry->IsOmitted() ? nullptr : manager->GetProfileByPath(entry->GetPath());
+    if (loaded && loaded != own && loaded->IsRegularProfile()) profiles.push_back(loaded);
+  }
+  return profiles;
+}
+// A Profile's chip in the filter, as the Spaces page's Profile chip shows it: its emoji, then its name (cut when long); `name` is the whole name.
+struct DownloadProfileChip {
+  std::string key;
+  std::u16string text, name;
+  bool operator==(const DownloadProfileChip&) const = default;
+};
+DownloadProfileChip ProfileChipOf(const ProfileDownloads& source) {
+  Profile* profile = source.profile();
+  const std::u16string emoji = base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
+  const std::u16string name = LocalProfileDisplayName(profile);
+  return {source.key(), (emoji.empty() ? u"" : emoji + u" ") + ShortProfileName(name), name};
+}
+class DownloadsView;
+// The Downloads pages alive now: a Library page that is built again in place (the page you are on, chosen again) makes the new view while the old one
+// is still shown, and the new one starts with the filters the old one had.
+std::vector<DownloadsView*>& LiveDownloadPages() {
+  static base::NoDestructor<std::vector<DownloadsView*>> pages;
+  return *pages;
+}
+
 class DownloadsView : public views::View, public views::TextfieldController,
     public content::DownloadManager::Observer, public Item::Observer,
-    public DownloadHistory::Observer, public ui::SimpleMenuModel::Delegate,
     public PictureInPictureOcclusionObserver {
   METADATA_HEADER(DownloadsView, views::View)
  public:
@@ -781,10 +882,19 @@ class DownloadsView : public views::View, public views::TextfieldController,
   DownloadsView(BrowserWindowInterface* browser, bool compact,
                 base::RepeatingClosure entered = {}, base::RepeatingClosure exited = {}, bool media = false,
                 bool newest_last = false, base::RepeatingClosure pin = {}, base::RepeatingClosure close = {})
-      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), newest_last_(newest_last),
-        entered_(entered), exited_(exited), pin_(pin), close_(close),
-        manager_(browser->GetProfile()->GetDownloadManager()), filters_(this) {
+      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), newest_last_(newest_last), page_(!compact && !media),
+        entered_(entered), exited_(exited), pin_(pin), close_(close) {
     SetNotifyEnterExitOnChild(true);
+    if (page_) {
+      // The filters (and whether their panel is open) of the page this one replaces in place stay.
+      for (DownloadsView* old : LiveDownloadPages()) {
+        if (old->window_.get() != browser) continue;
+        filter_ = old->filter_;
+        filters_open_ = old->filters_open_;
+      }
+      LiveDownloadPages().push_back(this);
+      keyboard_ = std::make_unique<LibraryKeyboardWatch>(this);
+    }
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 6));
     layout_ = layout;
@@ -794,7 +904,10 @@ class DownloadsView : public views::View, public views::TextfieldController,
       search_ = header->AddChildView(std::make_unique<LibrarySearchField>());
       header_layout->SetFlexForView(search_,1);
       if(!media_) {
-        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ShowFilters,weak_.GetWeakPtr()),u"Filter",true));
+        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
+        // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
+        filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+        UseLibraryRing(filter_button_,10,keyboard_->GetWeakPtr());
         filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
       }
       search_->GetViewAccessibility().SetName(media_ ? u"Search Media" : u"Search Downloads");
@@ -817,7 +930,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
     auto rows = std::make_unique<views::View>();
     rows->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
-    rows_ = scroll->SetContents(std::move(rows));
+    if (page_) {
+      // The filter panel and the rows share the one scroller.
+      auto content = std::make_unique<views::View>();
+      content->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
+      BuildFilterPanel(content.get());
+      rows_ = content->AddChildView(std::move(rows));
+      scroll->SetContents(std::move(content));
+    } else {
+      rows_ = scroll->SetContents(std::move(rows));
+    }
     scroll_ = AddChildView(std::move(scroll));
     layout->SetFlexForView(scroll_, 1);
     // A warning scrolled into view starts its clock then.
@@ -832,24 +954,31 @@ class DownloadsView : public views::View, public views::TextfieldController,
       // As tall as its rows (the bubble follows them).
       layout->set_minimum_cross_axis_size(kRecentWidth);
     }
-    manager_->AddObserver(this);
-    download::SimpleDownloadManager::DownloadVector items;
-    manager_->GetAllDownloads(&items);
-    for (const auto& item : items) Observe(item.get());
-    // Chromium loads persisted downloads lazily. Subscribe before requesting
-    // history so asynchronous creation notifications populate either surface.
-    if (auto* service = DownloadCoreServiceFactory::GetForBrowserContext(browser->GetProfile())) {
-      service->InitializeHistory(compact ? DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble
-                                         : DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadsPage);
-      history_ = service->GetDownloadHistory();
-      if (history_) history_->AddObserver(this);
+    AddSource(browser->GetProfile());
+    if (page_) {
+      // The Downloads page lists every loaded Profile's downloads: one loaded or unloaded while it is open comes or goes.
+      SyncSources();
+      profile_changes_ = std::make_unique<LibraryProfileObserver>(base::BindRepeating(&DownloadsView::ProfilesChanged, weak_.GetWeakPtr()));
     }
     Rebuild();
   }
   ~DownloadsView() override {
-    if (history_) history_->RemoveObserver(this);
-    for (const auto& item : observed_) item->RemoveObserver(this);
-    if (manager_) manager_->RemoveObserver(this);
+    std::erase(LiveDownloadPages(), this);
+    for (const auto& [item, source] : observed_) item->RemoveObserver(this);
+    for (const auto& source : sources_)
+      if (source->manager()) source->manager()->RemoveObserver(this);
+  }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    if (panel_) panel_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 16), 12));
+  }
+  // Esc folds an open filter panel (before the Library sees it).
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    if (event.key_code() == ui::VKEY_ESCAPE && filters_open_) {
+      SetFiltersOpen(false);
+      return true;
+    }
+    return views::View::OnKeyPressed(event);
   }
   void AddedToWidget() override {
     views::View::AddedToWidget();
@@ -905,20 +1034,15 @@ class DownloadsView : public views::View, public views::TextfieldController,
   void OnMouseEntered(const ui::MouseEvent&) override { if (entered_) entered_.Run(); }
   void OnMouseExited(const ui::MouseEvent&) override { if (exited_) exited_.Run(); }
   void ContentsChanged(views::Textfield*, const std::u16string&) override { Schedule(); }
-  void OnDownloadCreated(content::DownloadManager*, Item* item) override { Observe(item); Schedule(); }
+  void OnDownloadCreated(content::DownloadManager* manager, Item* item) override {
+    if (ProfileDownloads* source = SourceOfManager(manager)) Observe(item, source);
+    Schedule();
+  }
   void OnManagerInitialized() override { Schedule(); }
-  void OnHistoryQueryComplete() override {
-    // Deleted/moved files aren't persisted as removed in download history.
-    // Recheck only after its items exist, as Chromium's downloads page does.
-    if (manager_) manager_->CheckForHistoryFilesRemoval();
-  }
-  void OnDownloadHistoryDestroyed() override {
-    if (history_) history_->RemoveObserver(this);
-    history_ = nullptr;
-  }
-  void ManagerGoingDown(content::DownloadManager*) override {
-    for (const auto& item : observed_) item->RemoveObserver(this);
-    observed_.clear(); manager_ = nullptr; Schedule();
+  // A Profile's manager is shut down with the Profile: its downloads and its chip leave the list.
+  void ManagerGoingDown(content::DownloadManager* manager) override {
+    if (ProfileDownloads* source = SourceOfManager(manager)) RemoveSource(source);
+    Schedule();
   }
   void OnDownloadUpdated(Item* item) override {
     // Keep the accessible row and Cancel button stable during progress events.
@@ -937,19 +1061,75 @@ class DownloadsView : public views::View, public views::TextfieldController,
     observed_.erase(item); item->RemoveObserver(this); Schedule();
   }
   void OnDownloadDestroyed(Item* item) override { observed_.erase(item); Schedule(); }
-  bool IsCommandIdChecked(int command) const override {return filter_==command;}
-  void ExecuteCommand(int command,int) override {filter_=command;Schedule();}
+
  private:
-  void ShowFilters() {
-    if(!GetWidget() || !filter_button_ || (filter_menu_ && filter_menu_->IsRunning())) return;
-    filters_.Clear();
-    const std::array<const char16_t*,5> names={u"All Downloads",u"Images",u"Videos",u"Documents",u"In Progress"};
-    for(int i=0;i<5;++i) filters_.AddCheckItem(i,names[i]);
-    filter_menu_=std::make_unique<views::MenuRunner>(&filters_,views::MenuRunner::CONTEXT_MENU);
-    base::AutoReset<int> menu_scope(&download_menu_depth,download_menu_depth+1);
-    filter_menu_->RunMenuAt(GetWidget(),nullptr,filter_button_->GetBoundsInScreen(),views::MenuAnchorPosition::kTopRight,ui::mojom::MenuSourceType::kMouse);
+  // Starts listing `profile`'s downloads. Chromium loads persisted downloads lazily: subscribe before requesting history so asynchronous
+  // creation notifications populate either surface.
+  void AddSource(Profile* profile) {
+    auto source = std::make_unique<ProfileDownloads>(profile);
+    content::DownloadManager* manager = source->manager();
+    manager->AddObserver(this);
+    download::SimpleDownloadManager::DownloadVector items;
+    manager->GetAllDownloads(&items);
+    for (const auto& item : items) Observe(item.get(), source.get());
+    if (auto* service = DownloadCoreServiceFactory::GetForBrowserContext(profile)) {
+      service->InitializeHistory(compact_ ? DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble
+                                          : DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadsPage);
+      source->Watch(service->GetDownloadHistory());
+    }
+    sources_.push_back(std::move(source));
   }
-  void Observe(Item* item) { if (observed_.insert(item).second) item->AddObserver(this); }
+  // Stops listing a Profile's downloads (its manager is going down, or the Profile is not listed any more).
+  void RemoveSource(ProfileDownloads* source) {
+    std::erase_if(observed_, [&](const auto& entry) {
+      if (entry.second != source) return false;
+      entry.first->RemoveObserver(this);
+      return true;
+    });
+    if (source->manager()) source->manager()->RemoveObserver(this);
+    std::erase_if(sources_, [source](const auto& other) { return other.get() == source; });
+  }
+  ProfileDownloads* SourceOfManager(content::DownloadManager* manager) const {
+    for (const auto& source : sources_)
+      if (source->manager() == manager) return source.get();
+    return nullptr;
+  }
+  // The sources follow the Profiles the page lists (DownloadProfiles); the window's own stays.
+  void SyncSources() {
+    if (!page_ || !window_) return;
+    const std::vector<Profile*> wanted = DownloadProfiles(window_->GetProfile());
+    std::vector<ProfileDownloads*> gone;
+    for (const auto& source : sources_)
+      if (source->profile() != window_->GetProfile() && (!source->profile() || std::ranges::find(wanted, source->profile()) == wanted.end())) gone.push_back(source.get());
+    for (ProfileDownloads* source : gone) RemoveSource(source);
+    for (Profile* profile : wanted) {
+      if (!std::ranges::any_of(sources_, [profile](const auto& source) { return source->profile() == profile; })) AddSource(profile);
+    }
+  }
+  // A Profile came, went or changed (its name, its emoji): the sources and the chips follow, once the change is over.
+  void ProfilesChanged() {
+    if (profiles_queued_) return;
+    profiles_queued_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&DownloadsView::RefreshProfiles, weak_.GetWeakPtr()));
+  }
+  void RefreshProfiles() {
+    profiles_queued_ = false;
+    SyncSources();
+    Schedule();
+  }
+  void Observe(Item* item, ProfileDownloads* source) { if (observed_.emplace(item, source).second) item->AddObserver(this); }
+  // Whether `item` is held for a choice that cannot be pressed here: it is of another Profile that has no window, and its choices go through
+  // that Profile's popup. It is not listed (it is again when the Profile has a window).
+  bool ChoicesOutOfReach(Item* item) const {
+    const DownloadOwner owner = OwnerFor(item);
+    return window_ && owner.profile.get() != window_->GetProfile() && ReadListed(item).plan.held && !ChoiceWindow(owner);
+  }
+  // Who holds `item`: the window of this list and the Profile the download is of.
+  DownloadOwner OwnerFor(Item* item) const {
+    auto it = observed_.find(item);
+    Profile* profile = it != observed_.end() ? it->second->profile() : nullptr;
+    return {window_, profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>()};
+  }
   // Holds back what a floating window lies over (crescent/download_choices.h).
   void Protect() {
     for (auto& [guid, entry] : entries_) {
@@ -961,11 +1141,130 @@ class DownloadsView : public views::View, public views::TextfieldController,
   bool Matches(Item* item) const {
     const auto mime=FileType(item);
     if (media_ && (!HasSafeFile(item) || !(mime.starts_with("image/") || mime.starts_with("video/")))) return false;
-    if((filter_==1 && !mime.starts_with("image/")) || (filter_==2 && !mime.starts_with("video/")) ||
-       (filter_==3 && !(mime.starts_with("text/") || mime=="application/pdf")) ||
-       (filter_==4 && item->GetState()!=Item::IN_PROGRESS)) return false;
+    if (page_) {
+      auto source = observed_.find(item);
+      if (!DownloadFilterKeeps(filter_, source != observed_.end() ? source->second->key() : std::string(), mime, FileExtension(item),
+                               item->GetState() == Item::IN_PROGRESS))
+        return false;
+    }
     return !search_ || base::i18n::ToLower(DisplayName(item)).find(base::i18n::ToLower(search_->GetText())) !=
                            std::u16string::npos;
+  }
+  // The panel that unfolds under the search field (Filter, Done, Esc), as the Archived Tabs page has: a title with Done, and a row of chips
+  // for each question. The chips of "Profiles" follow the Profiles that have downloads (RefreshProfileChips).
+  void BuildFilterPanel(views::View* parent) {
+    panel_ = parent->AddChildView(std::make_unique<views::View>());
+    panel_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(10, 12), 8));
+    panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    panel_->GetViewAccessibility().SetName(u"Filter Downloads");
+    AddLibraryFilterTitle(panel_, u"Filter Downloads", base::BindRepeating(&DownloadsView::FoldFilters, weak_.GetWeakPtr()), keyboard_->GetWeakPtr());
+    profiles_chips_ = AddLibraryFilterSection(panel_, u"Profiles");
+    SetLibraryFilterSectionVisible(profiles_chips_, false);
+    auto* types = AddLibraryFilterSection(panel_, u"File Types");
+    const std::pair<DownloadFileType, const char16_t*> kinds[] = {
+        {DownloadFileType::kImages, u"Images"}, {DownloadFileType::kVideos, u"Videos"}, {DownloadFileType::kAudio, u"Audio"},
+        {DownloadFileType::kDocuments, u"Documents"}, {DownloadFileType::kArchives, u"Archives"}};
+    for (const auto& [type, name] : kinds) {
+      auto* chip = types->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), name, name, filter_.types.contains(type),
+          base::BindRepeating(&DownloadsView::SetTypeChip, weak_.GetWeakPtr(), type)));
+      if (!first_type_chip_) first_type_chip_ = chip;
+    }
+    AddLibraryFilterSection(panel_, u"Status")->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), u"In Progress", u"In Progress", filter_.in_progress,
+        base::BindRepeating(&DownloadsView::SetInProgressChip, weak_.GetWeakPtr())));
+    panel_->SetVisible(filters_open_);
+    UpdateFilterButton();
+  }
+  // The chips of "Profiles": a Profile each (its emoji, then its name), for the Profiles that have downloads among `shown` (which no filter has
+  // taken any from). A chip that stays keeps its view (and the keyboard focus on it) while its name changes; a Profile that came gets a chip, one
+  // that went loses it and leaves the filter. With fewer than two Profiles the row is not there (and no Profile is filtered).
+  void RefreshProfileChips(const std::vector<Item*>& shown) {
+    std::vector<DownloadProfileChip> chips;
+    for (const auto& source : sources_) {
+      if (!source->profile() || !std::ranges::any_of(shown, [&](Item* item) { auto it = observed_.find(item); return it != observed_.end() && it->second == source.get(); })) continue;
+      chips.push_back(ProfileChipOf(*source));
+    }
+    if (chips.size() < 2) chips.clear();
+    std::erase_if(filter_.profiles, [&](const std::string& key) { return !std::ranges::any_of(chips, [&](const DownloadProfileChip& chip) { return chip.key == key; }); });
+    if (chips == profile_chips_) {
+      UpdateFilterButton();
+      return;
+    }
+    profile_chips_ = std::move(chips);
+    views::View* row = profiles_chips_;
+    // The chips of Profiles that are gone go; if one had the keyboard, a control that stays gets it.
+    bool lost_focus = false;
+    for (auto it = profile_views_.begin(); it != profile_views_.end();) {
+      if (std::ranges::any_of(profile_chips_, [&](const DownloadProfileChip& chip) { return chip.key == it->first; })) {
+        ++it;
+        continue;
+      }
+      lost_focus = lost_focus || it->second->HasFocus();
+      // The chip goes when this owner does, after the list stops pointing at it.
+      std::unique_ptr<LibraryFilterChip> gone = row->RemoveChildViewT(it->second.get());
+      it = profile_views_.erase(it);
+    }
+    for (size_t i = 0; i < profile_chips_.size(); ++i) {
+      const DownloadProfileChip& profile = profile_chips_[i];
+      auto found = std::ranges::find(profile_views_, profile.key, &std::pair<std::string, raw_ptr<LibraryFilterChip>>::first);
+      LibraryFilterChip* chip;
+      if (found != profile_views_.end()) {
+        chip = found->second;
+        chip->SetLook(profile.text, profile.name);
+      } else {
+        chip = row->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), profile.text, profile.name, filter_.profiles.contains(profile.key),
+            base::BindRepeating(&DownloadsView::SetProfileChip, weak_.GetWeakPtr(), profile.key)));
+        profile_views_.emplace_back(profile.key, chip);
+      }
+      row->ReorderChildView(chip, i);
+    }
+    SetLibraryFilterSectionVisible(profiles_chips_, !profile_chips_.empty());
+    if (lost_focus && first_type_chip_) first_type_chip_->RequestFocus();
+    UpdateFilterButton();
+  }
+  // The chip the keyboard goes to when the panel opens: the first of the rows shown.
+  views::View* FirstChip() {
+    if (profile_views_.empty() || !profiles_chips_->GetVisible()) return first_type_chip_.get();
+    return profiles_chips_->children().front().get();
+  }
+  void SetProfileChip(std::string key, bool on) {
+    if (on) filter_.profiles.insert(key);
+    else filter_.profiles.erase(key);
+    FilterChanged();
+  }
+  void SetTypeChip(DownloadFileType type, bool on) {
+    if (on) filter_.types.insert(type);
+    else filter_.types.erase(type);
+    FilterChanged();
+  }
+  void SetInProgressChip(bool on) {
+    filter_.in_progress = on;
+    FilterChanged();
+  }
+  void FilterChanged() {
+    UpdateFilterButton();
+    Schedule();
+  }
+  // The Filter button shows the panel (selected while it is open) and, folded, that chips are on (selected, with their number).
+  void UpdateFilterButton() {
+    if (!filter_button_) return;
+    const size_t on = filter_.count();
+    filter_button_->SetText(ArchiveFilterButtonText(on));
+    filter_button_->SetSelected(filters_open_ || on > 0);
+    filter_button_->GetViewAccessibility().SetName(on ? u"Filter Downloads, " + base::NumberToString16(on) + u" on" : u"Filter Downloads");
+    if (filters_open_) filter_button_->GetViewAccessibility().SetIsExpanded();
+    else filter_button_->GetViewAccessibility().SetIsCollapsed();
+  }
+  void ToggleFilters() { SetFiltersOpen(!filters_open_); }
+  void FoldFilters() { SetFiltersOpen(false); }
+  void SetFiltersOpen(bool open) {
+    if (open == filters_open_) return;
+    filters_open_ = open;
+    panel_->SetVisible(open);
+    UpdateFilterButton();
+    InvalidateLayout();
+    // Opened, the keyboard goes into the panel (so Esc reaches this view, also after a click with the mouse); folded, back to the Filter button.
+    if (open) FirstChip()->RequestFocus();
+    else filter_button_->RequestFocus();
   }
   void Schedule() {
     if (queued_) return;
@@ -980,7 +1279,11 @@ class DownloadsView : public views::View, public views::TextfieldController,
         base::BindOnce(&DownloadsView::Clicked, weak_.GetWeakPtr(), guid, shown));
   }
   void Clicked(const std::string& guid, DownloadRowClick shown) {
-    Item* item = FindDownload(window_, guid);
+    // The download's own Profile (the row may have been made again since the click, with the same owner).
+    auto entry = entries_.find(guid);
+    if (entry == entries_.end()) return;
+    const DownloadOwner owner = entry->second->owner();
+    Item* item = FindDownload(owner, guid);
     if (!item) return;
     const ListedDownload listed = ReadListed(item);
     // What the row showed when it was pressed, and only that (the row may be up to a refresh behind the download).
@@ -990,7 +1293,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
       return;
     }
     if (listed.plan.click == DownloadRowClick::kOpen) {
-      DownloadAction(window_, guid, int(DownloadCommands::OPEN_WHEN_COMPLETE));
+      DownloadAction(owner, guid, int(DownloadCommands::OPEN_WHEN_COMPLETE));
       return;
     }
     if (listed.plan.click == DownloadRowClick::kShowDownloadsPage) {
@@ -1023,23 +1326,29 @@ class DownloadsView : public views::View, public views::TextfieldController,
       if (focus && entry->Contains(focus)) focused = guid;
     }
     std::vector<Item*> listed;
-    if (manager_ && window_) {
-      std::vector<Item*> items(observed_.begin(), observed_.end());
+    if (window_) {
+      std::vector<Item*> items;
+      for (const auto& [item, source] : observed_) items.push_back(item);
       std::sort(items.begin(), items.end(), [](Item* a, Item* b) {
         return a->GetStartTime() > b->GetStartTime();
       });
+      std::vector<Item*> shown;
       for (auto* item : items) {
         if (item->IsTransient()) continue;
         if (item->GetState() == Item::CANCELLED) {
           base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-            base::BindOnce([](Window w,std::string guid) {
-              auto* item=FindDownload(w,guid); if(item && item->GetState()==Item::CANCELLED) item->Remove();
-            },window_,item->GetGuid()));
+            base::BindOnce([](DownloadOwner owner,std::string guid) {
+              auto* item=FindDownload(owner,guid); if(item && item->GetState()==Item::CANCELLED) item->Remove();
+            },OwnerFor(item),item->GetGuid()));
           continue;
         }
-        if (!Matches(item)) continue;
-        listed.push_back(item);
+        if (ChoicesOutOfReach(item)) continue;
+        shown.push_back(item);
       }
+      // The Profile chips follow the Profiles that have downloads (before the filter takes some of them).
+      if (page_) RefreshProfileChips(shown);
+      for (auto* item : shown)
+        if (Matches(item)) listed.push_back(item);
     }
     // The hover list: the newest, with every unfinished download
     // (crescent/download_indicator_policy.h).
@@ -1089,7 +1398,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
         entry = it->second;
         rows_->ReorderChildView(entry, position++);
       } else {
-        auto made = std::make_unique<DownloadEntry>(window_, item, read, kind, expanded,
+        auto made = std::make_unique<DownloadEntry>(OwnerFor(item), item, read, kind, expanded,
             base::BindRepeating(&DownloadsView::ClickRow, base::Unretained(this)), close_);
         if (media_) {
           if(count%2==0) {
@@ -1173,19 +1482,23 @@ class DownloadsView : public views::View, public views::TextfieldController,
       if (!WarningClockStarts(entry->state().plan.held, entry->state().facts.offered, entry->GetVisibleBounds().height()) ||
           !shown_warnings_.insert(guid).second)
         continue;
-      if (Item* item = FindDownload(window_, guid)) NoteDownloadWarningShownIn(window_.get(), item);
+      // In front of the person in a window of the Profile the download is of (its popup's clock).
+      if (Item* item = FindDownload(entry->owner(), guid))
+        if (Window popup = ChoiceWindow(entry->owner())) NoteDownloadWarningShownIn(popup.get(), item);
     }
   }
   // A list in a bubble of its own: the hover list, unless it is in the sidebar.
   bool OwnWindow() const { return compact_ && !in_window_; }
   Window window_;
   const bool compact_, media_, newest_last_;
+  const bool page_;  // The Library's Downloads page: no hover list, no Media.
   bool in_window_ = false;  // The hover list shown in the sidebar (ShowInSidebar).
   raw_ptr<views::BoxLayout> layout_ = nullptr;
   base::RepeatingClosure entered_, exited_, pin_, close_;
-  raw_ptr<content::DownloadManager> manager_;
-  raw_ptr<DownloadHistory> history_ = nullptr;
-  std::set<raw_ptr<Item>> observed_;
+  std::vector<std::unique_ptr<ProfileDownloads>> sources_;  // the Profiles listed; the window's own first
+  std::map<raw_ptr<Item>, raw_ptr<ProfileDownloads>> observed_;  // every download listed, and the Profile it is of
+  std::unique_ptr<LibraryProfileObserver> profile_changes_;
+  bool profiles_queued_ = false;
   std::map<std::string,raw_ptr<DownloadEntry>> entries_;
   std::set<std::string> expanded_;        // Rows whose warning is open.
   std::set<std::string> shown_warnings_;  // Held rows already shown.
@@ -1197,10 +1510,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
   raw_ptr<views::View> rows_;
   raw_ptr<views::ScrollView> scroll_ = nullptr;
   base::CallbackListSubscription scrolled_;
-  int filter_=0;
+  // The filter panel: what is on, whether it is unfolded, and its views.
+  DownloadFilter filter_;
+  bool filters_open_ = false;
   raw_ptr<LibraryTextButton> filter_button_=nullptr;
-  ui::SimpleMenuModel filters_;
-  std::unique_ptr<views::MenuRunner> filter_menu_;
+  raw_ptr<views::View> panel_ = nullptr;
+  raw_ptr<LibraryChipWrap> profiles_chips_ = nullptr;         // "Profiles", while more than one Profile has downloads
+  std::vector<DownloadProfileChip> profile_chips_;            // the chips of the Profiles shown
+  std::vector<std::pair<std::string, raw_ptr<LibraryFilterChip>>> profile_views_;
+  raw_ptr<LibraryFilterChip> first_type_chip_ = nullptr;
+  std::unique_ptr<LibraryKeyboardWatch> keyboard_;  // Keys and clicks anywhere in the page: the rings of the filter panel's controls
   bool queued_ = false;
   base::OneShotTimer refresh_, expiry_;
   base::RepeatingTimer coverage_;
@@ -3281,6 +3600,16 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false,base::RepeatingClosure(),SpaceMenuPlacement::kAboveBack);
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
+  // The footer's two icons are drawn in the card's own text colour, as its rows are: they read on a dark Space and on a light one alike (the
+  // window's toolbar colour follows the window's look, not the card's).
+  const auto footer_icons=[](views::LabelButton* handle,views::LabelButton* more,const ThemeTokens& tokens) {
+   const SkColor ink=SkColor(tokens.text),faint=SkColorSetA(tokens.text,90);
+   handle->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,ink,18));
+   handle->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,faint,18));
+   more->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(views::kMoreHorizIcon,ink,16));
+  };
+  footer_icons(handle,more,tokens);
+  card->OnRestyle(base::BindRepeating(footer_icons,base::Unretained(static_cast<views::LabelButton*>(handle)),base::Unretained(static_cast<views::LabelButton*>(more))));
   page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
   page->SetInputs(key,page->InputsStamp(profile,target,id));
   return card;

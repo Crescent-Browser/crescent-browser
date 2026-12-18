@@ -22,6 +22,7 @@
 #include "build/build_config.h"
 #include "crescent/bulk_tabs.h"
 #include "crescent/collapsed_folder_policy.h"
+#include "crescent/download_filter_policy.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/download_names.h"
 #include "crescent/floating_sidebar_policy.h"
@@ -3184,6 +3185,56 @@ void UserFileSave() {
   std::cout << "USER_FILE_SAVE_PASS\n";
 }
 
+// The Downloads page's filter: no chip on in a row does not filter, chips of a row are "or", rows are "and"; the file types by type or extension.
+void DownloadFilterPolicy() {
+  using crescent::DownloadFileType;
+  using crescent::DownloadFilter;
+  using crescent::DownloadFilterKeeps;
+  using crescent::IsDownloadOfType;
+  DownloadFilter none;
+  CHECK_EQ(none.count(), size_t(0));
+  CHECK(DownloadFilterKeeps(none, "/p/one", "", "", false));  // every download stays
+  CHECK(IsDownloadOfType(DownloadFileType::kImages, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kImages, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kVideos, "video/mp4", "mp4"));
+  CHECK(IsDownloadOfType(DownloadFileType::kAudio, "audio/mpeg", "mp3"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kAudio, "video/mp4", "mp4"));
+  // The Documents the old menu had (text and PDF), and the usual office files.
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "text/plain", "txt"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/pdf", "pdf"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/msword", "doc"));
+  CHECK(IsDownloadOfType(DownloadFileType::kDocuments, "application/vnd.oasis.opendocument.text", "odt"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kDocuments, "application/zip", "zip"));
+  // Archives: by type, or by extension for the ones with no well-known type (dmg, pkg, 7z, rar).
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/zip", "zip"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "application/gzip", "gz"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "dmg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "pkg"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "7z"));
+  CHECK(IsDownloadOfType(DownloadFileType::kArchives, "", "rar"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "image/png", "png"));
+  CHECK(!IsDownloadOfType(DownloadFileType::kArchives, "", ""));
+  // A row with chips on keeps what matches any of them; the rows together keep what matches all.
+  DownloadFilter filter;
+  filter.types = {DownloadFileType::kImages, DownloadFileType::kVideos};
+  CHECK_EQ(filter.count(), size_t(2));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "video/mp4", "mp4", false));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "application/pdf", "pdf", false));
+  filter.in_progress = true;
+  CHECK_EQ(filter.count(), size_t(3));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", false));
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  filter.profiles = {"/p/two"};
+  CHECK_EQ(filter.count(), size_t(4));
+  CHECK(!DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(DownloadFilterKeeps(filter, "/p/two", "image/png", "png", true));
+  filter.profiles = {"/p/one", "/p/two"};
+  CHECK(DownloadFilterKeeps(filter, "/p/one", "image/png", "png", true));
+  CHECK(!DownloadFilterKeeps(filter, "/p/three", "image/png", "png", true));
+}
+
 void DownloadNames() {
   using crescent::DownloadDisplayName;
   // A right-to-left override makes "invoice‮fdp.exe" look like a PDF;
@@ -3830,6 +3881,100 @@ void WindowPins() {
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/false), 560);
     CHECK_EQ(crescent::TodayDropBottom(400, 560, /*rows_hidden_below=*/true), 400);
     CHECK_EQ(crescent::TodayDropBottom(400, 380, false), 400);
+    // The line a drag shows among Today's rows (the dragged rows left out): one place for every y, before the first row whose middle is below the
+    // pointer, so a drop lands between any two rows of a long list and not only at its end.
+    {
+      using crescent::InsertionLineFor;
+      using crescent::InsertionSlotAt;
+      std::vector<gfx::Rect> today;
+      for (int i = 0; i < 40; ++i) today.push_back(gfx::Rect(10, 100 + i * 32, 200, 28));  // a long list: 40 rows, 4 px apart
+      CHECK_EQ(InsertionSlotAt(today, 0), 0u);                      // above the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 13), 0u);               // in the top half of the first row
+      CHECK_EQ(InsertionSlotAt(today, 100 + 14), 1u);               // in its bottom half: before the second
+      CHECK_EQ(InsertionSlotAt(today, 100 + 30), 1u);               // in the gap under it
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 5), 20u);     // in the middle of a long list
+      CHECK_EQ(InsertionSlotAt(today, 100 + 20 * 32 + 20), 21u);
+      CHECK_EQ(InsertionSlotAt(today, 100 + 39 * 32 + 20), 40u);    // under the last row's middle: the end
+      CHECK_EQ(InsertionSlotAt(today, 5000), 40u);
+      // Every y has one slot, and the slots only grow as the pointer goes down.
+      size_t last = 0;
+      for (int y = 0; y < 1500; ++y) {
+        const size_t slot = InsertionSlotAt(today, y);
+        CHECK(slot >= last && slot <= today.size());
+        last = slot;
+      }
+      // The line lies just above the row the drop goes before, or just under the last row, with that row's x and width.
+      CHECK((InsertionLineFor(today, 0) == gfx::Rect(10, 95, 200, 8)));
+      CHECK((InsertionLineFor(today, 20) == gfx::Rect(10, 100 + 20 * 32 - 5, 200, 8)));
+      CHECK((InsertionLineFor(today, 40) == gfx::Rect(10, 100 + 39 * 32 + 28 - 3, 200, 8)));
+      CHECK((InsertionLineFor({}, 0) == gfx::Rect()));
+      // Left out the rows being dragged, a gap of their size is between two rows: the drop goes before the row after it.
+      std::vector<gfx::Rect> without = today;
+      without.erase(without.begin() + 5);
+      CHECK_EQ(InsertionSlotAt(without, 100 + 5 * 32 + 10), 5u);
+    }
+    // The rows are found in the order of their views, which is not the order they show in once a tab has been moved (its view stays at the end of the
+    // container's children: a pin dragged out of a folder into Today landed 3 rows below its line, before the row whose view came first). They are put
+    // top to bottom first. Today shows t1 t8 t3 [t7|t9: a split view, two tabs tall] p2 t0; its views are in the order t0 t1 t3 t7|t9 t8 p2.
+    {
+      using crescent::InsertionSlotAt;
+      using crescent::RowOrderByTop;
+      const std::vector<std::string> visual = {"t1", "t8", "t3", "t7|t9", "p2", "t0"};
+      const std::vector<int> heights = {28, 28, 28, 60, 28, 28};
+      std::map<std::string, gfx::Rect> placed;
+      int y_top = 100;
+      for (size_t i = 0; i < visual.size(); ++i) {
+        placed[visual[i]] = gfx::Rect(10, y_top, 200, heights[i]);
+        y_top += heights[i] + 4;
+      }
+      const std::vector<std::string> view_order = {"t0", "t1", "t3", "t7|t9", "t8", "p2"};
+      std::vector<gfx::Rect> in_view_order;
+      for (const std::string& name : view_order) in_view_order.push_back(placed.at(name));
+      const int between_t3_and_split = placed.at("t3").bottom() + 2;
+      // In the order of the views the first row whose middle is below the pointer is t0, which shows last: the drop went before it.
+      CHECK(view_order[InsertionSlotAt(in_view_order, between_t3_and_split)] == "t0");
+      std::vector<gfx::Rect> top_down_rects;
+      std::vector<std::string> sorted_names;
+      for (const size_t which : RowOrderByTop(in_view_order)) {
+        top_down_rects.push_back(in_view_order[which]);
+        sorted_names.push_back(view_order[which]);
+      }
+      CHECK((sorted_names == visual));
+      CHECK(sorted_names[InsertionSlotAt(top_down_rects, between_t3_and_split)] == "t7|t9");
+      CHECK(InsertionSlotAt(top_down_rects, placed.at("t0").bottom() + 10) == visual.size());  // under the last: the end
+      CHECK(RowOrderByTop({}).empty());
+      // Rows with one top keep the order they were found in.
+      CHECK((RowOrderByTop({gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 0, 10, 10)}) == std::vector<size_t>{2, 0, 1}));
+    }
+    // Several rows dragged to one place keep their order: each goes before the same row (or one after another at the end), the first first; to the start
+    // of a list each goes to the very front, so the last first.
+    {
+      using crescent::PlacementOrder;
+      CHECK((PlacementOrder(3, /*first=*/false) == std::vector<size_t>{0, 1, 2}));
+      CHECK((PlacementOrder(3, /*first=*/true) == std::vector<size_t>{2, 1, 0}));
+      CHECK((PlacementOrder(1, true) == std::vector<size_t>{0}));
+      CHECK(PlacementOrder(0, false).empty());
+      // As the list takes them (MoveInOrder puts the item before `place.before`, or at the front): a, c taken out of a b c d to before d, and to the front.
+      using crescent::MoveInOrder;
+      using crescent::RowPlace;
+      using crescent::SourceItem;
+      const auto ids = [](const std::vector<SourceItem>& order) {
+        std::string out;
+        for (const SourceItem& item : order) out += item.id;
+        return out;
+      };
+      const std::vector<SourceItem> list = {{"a", false}, {"b", false}, {"c", false}, {"d", false}};
+      std::vector<SourceItem> now = list;
+      const std::vector<SourceItem> taken = {{"a", false}, {"c", false}};
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "d", false});
+      CHECK(ids(now) == "bacd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), true)) now = MoveInOrder(now, taken[at], RowPlace{"", "", true});
+      CHECK(ids(now) == "acbd");
+      now = list;
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "", false});
+      CHECK(ids(now) == "bdac");
+    }
     // A split torn out from between folders and loose pins: the Space shows Welcome, Research, [Left|Right], p1, p2. The folders are placed before the split's
     // first pane. While the row is dragged the folders leave it (anchored to the pin after it, p1: slot 0); when the pins come back at the head of the
     // window they would then show ABOVE the folders. A drag that took the pins to another window leaves the folders as they were.
@@ -6336,6 +6481,7 @@ int main() {
   PageCapture();
   UserFileSave();
   DownloadNames();
+  DownloadFilterPolicy();
   WindowPins();
   WindowPinsSync();
   PeekSizeAndDim();

@@ -330,6 +330,44 @@ inline int TodayDropBottom(int list_bottom, int footer_top, bool rows_hidden_bel
   return rows_hidden_below ? list_bottom : std::max(list_bottom, footer_top);
 }
 
+// The line a drag shows among a list of rows that stay where they are (Today's): `rows` are the rows that are not being dragged, top to
+// bottom, in screen coordinates. The drop goes before row `slot`, or after the last row (`slot` == rows.size()). The line is the 8 px high
+// hit box of a 2 px line that lies just above row `slot`, or just under the last row; it takes that row's x and width. Nothing to draw (an
+// empty rect) in an empty list.
+inline gfx::Rect InsertionLineFor(const std::vector<gfx::Rect>& rows, size_t slot) {
+  if (rows.empty()) return gfx::Rect();
+  if (slot < rows.size()) return gfx::Rect(rows[slot].x(), rows[slot].y() - 5, rows[slot].width(), 8);
+  return gfx::Rect(rows.back().x(), rows.back().bottom() - 3, rows.back().width(), 8);
+}
+
+// The order of rows top to bottom as they show, from their rects in whatever order the views were found: a view's place among its siblings is not
+// where it shows (a tab moved to another place in Today keeps its view at the end of the container's children, and the layout puts it by the tab
+// strip's order), so a walk of the views finds the rows out of order and the places above (InsertionSlotAt) need them sorted. Returns the indexes
+// of `rects`, topmost first; rects with the same top keep their order.
+inline std::vector<size_t> RowOrderByTop(const std::vector<gfx::Rect>& rects) {
+  std::vector<size_t> order(rects.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&rects](size_t a, size_t b) { return rects[a].y() < rects[b].y(); });
+  return order;
+}
+
+// The place under a pointer at `y` among those rows: before the first row whose middle is below the pointer, else after the last. Rows are
+// about as tall as each other, so between two rows that is the gap the pointer is nearer, and every y has exactly one place.
+inline size_t InsertionSlotAt(const std::vector<gfx::Rect>& rows, int y) {
+  for (size_t i = 0; i < rows.size(); ++i)
+    if (y < rows[i].CenterPoint().y()) return i;
+  return rows.size();
+}
+
+// The order in which `count` dragged rows are put at one place so that they keep the order they had: each goes before the same row (or at the
+// end, one after another), so the first goes first; but when the place is the start of a list (`first`), each goes to the very front, so the last
+// goes first. Indexes into the dragged rows, in the order the moves are made.
+inline std::vector<size_t> PlacementOrder(size_t count, bool first) {
+  std::vector<size_t> order(count);
+  for (size_t i = 0; i < count; ++i) order[i] = first ? count - 1 - i : i;
+  return order;
+}
+
 // What a drag of pinned rows does to the folders placed just before them once it is over (folder_views.cc FinishPinRowDrag). The folders leave the
 // dragged pins while the rows move (they must not follow them), and:
 //  - pins that left the window for another one (`all_here` false: a tear-off, a drop into another window's strip) leave the folders as they were:
