@@ -2,7 +2,7 @@
 // What config-status.json says about the programs Crescent runs for the person (docs/plans/v0.2/files-and-rules.md 0.5, "Status"): one item for each declared
 // program. It is the shape of the hooks section, kept apart from program_rules.h so that the status document (loader.h) can hold it.
 //
-// Nothing declares a program yet (commands that run come with PR 3.4), so the list is empty and the document leaves the key out.
+// The `run` entries and `run` steps of commands.jsonc declare programs; with none declared the list is empty and the document leaves the key out.
 //
 // C++20, standard library only, no exceptions, no file I/O.
 #pragma once

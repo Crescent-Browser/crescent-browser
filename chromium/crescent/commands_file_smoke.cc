@@ -13,14 +13,17 @@
 //     and names the line and column; a live edit and a deleted file change the entries; the merged file is the shipped default overlaid by the user's;
 //   * the file is never written by Crescent (a write is refused, the bytes stay), and a symbolic link is read;
 //   * the example in the brief is a good file, and the shipped default (--shipped-defaults=<path>) parses, sets nothing and has seven good examples in its comments;
-//   * the browser's own start (ConfigService::StartBrowserService) attaches the entries.
+//   * the browser's own start (ConfigService::StartBrowserService) attaches the entries;
+//   * config-status.json lists the programs of commands.jsonc and of live-folders.toml together, whichever of the two files changes.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -34,19 +37,25 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/i18n/icu_util.h"
+#include "base/json/json_reader.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
+#include "base/values.h"
+#include "build/build_config.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/live_folder_file_entries.h"
+#include "crescent/script_runner.h"
 #include "url/gurl.h"
 
 namespace {
@@ -676,47 +685,256 @@ void TheLimits() {
   Check(WaitUntil([&] { return attached.Status()->state == config::FileState::kTooLarge; }), "a file over 1 MiB is not read");
 }
 
-// ---- An open, steps or run entry is read and checked but not run yet: it takes no part in the bar ----
+// ---- An open, steps or run entry is a row of the bar like a url entry: found, planned, and told why it waits ----
 
-void NewKindsAreInert() {
+const char kProgramsOff[] = "Turn on Run my programs in Settings > Advanced";
+
+// The rows of the bar with the words the browser gives an entry that cannot run now: the switch (`refusal`) and the places a path needs.
+std::vector<CommandEntryMatch> WaitingRows(const std::string& typed, const std::string& page, const std::string& refusal, const config::CommandContext& places, bool list_all = false) {
+  crescent::CommandBarEntryContext context;
+  context.actions_scope = list_all;
+  return crescent::CommandBarEntryRows(Entries(), context, W(typed), GURL(page), nullptr, std::string_view(),
+                                       [refusal, places](const config::CommandEntry& entry) { return crescent::CommandEntryWaitText(entry, Entries(), refusal, places); });
+}
+
+crescent::CommandPlanFacts PlanFacts(const std::u16string& title, bool private_window) {
+  crescent::CommandPlanFacts facts;
+  facts.title = title;
+  facts.off_the_record = private_window;
+  facts.entries = &Entries();
+  return facts;
+}
+
+void NewKindsAreRows() {
   World w;
   Write(w.Commands(), R"({"commands": [
     {"id": "user.board", "title": "Team Board", "url": "https://board.example/", "aliases": ["gh"]},
     {"id": "user.split_board", "title": "Board in a split", "open": {"url": "https://board.example/split", "in": "split"}, "aliases": ["zz"]},
     {"id": "user.board_chain", "title": "Board chain", "steps": ["user.board", {"wait_ms": 100}], "aliases": ["yy"]},
-    {"id": "user.board_run", "title": "Board script", "run": ["scripts/board"], "aliases": ["xx"]}]})");
+    {"id": "user.board_run", "title": "Board script", "run": ["scripts/board"], "aliases": ["xx"]},
+    {"id": "user.page_note", "title": "Note Page", "run": ["scripts/note", "{url}", "{title}"], "aliases": ["nn"]},
+    {"id": "user.plain_open", "title": "Plain open", "open": "https://plain.example/{title}", "aliases": ["pp"]},
+    {"id": "user.docs_folder", "title": "Docs folder", "open": {"path": "{path:docs}"}, "aliases": ["df"]},
+    {"id": "user.find_note", "title": "Find Note", "run": ["scripts/find", "{query}"], "aliases": ["fn"]}]})");
   Attached attached(w.Options());
-  Check(Entries().size() == 4 && attached.Status() && attached.Status()->warnings.empty(), "a url, an open, a steps and a run entry are good entries");
-  if (Entries().size() != 4) return;  // nothing below can be read from a shorter list
-  Check(Entries()[0].id == "user.board" && Entries()[1].id == "user.split_board" && Entries()[2].id == "user.board_chain" && Entries()[3].id == "user.board_run",
-        "…all four are kept, in the order they were written");
+  Check(Entries().size() == 8 && attached.Status() && attached.Status()->warnings.empty(), "a url, an open, a steps and a run entry are good entries");
+  if (Entries().size() != 8) return;  // nothing below can be read from a shorter list
   Check(Entries()[1].kind == config::CommandKind::kOpen && Entries()[2].kind == config::CommandKind::kSteps && Entries()[3].kind == config::CommandKind::kRun, "…of their own kinds");
-  // The chain was accepted whole (two steps, the second a wait of 100 ms), and it is waiting to be run, not run.
-  Check(Entries()[2].steps.size() == 2 && Entries()[2].steps[0].kind == config::StepKind::kCommand && Entries()[2].steps[1].kind == config::StepKind::kWait &&
-            Entries()[2].steps[1].wait_ms == 100 && Entries()[2].url.empty() && !config::CommandRunsInBrowser(Entries()[2]),
-        "…and the chain keeps both its steps and is not run by the browser");
+  Check(Entries()[2].steps.size() == 2 && Entries()[2].steps[1].kind == config::StepKind::kWait && Entries()[2].url.empty() && config::CommandRunsInBrowser(Entries()[2]),
+        "…and the chain keeps both its steps and is run by the browser");
 
-  // Nothing is offered for them: not by alias, not by title, not in @actions. A title they share with a url entry does not bring them in.
-  Check(Match("zz").empty() && Match("yy").empty() && Match("xx").empty(), "an open, steps or run entry is not matched by its alias");
-  Check(Ids(Match("board")) == "user.board", "…nor by a word in its title: only the url entry is found");
-  Check(Match("split").empty() && Match("script").empty() && Match("chain").empty(), "…nor by a title of its own");
-  Check(Ids(Match("", "", /*list_all=*/true)) == "user.board", "…nor listed in @actions");
-  Check(Ids(BarRows("board", "")) == "user.board" && Ids(BarRows("", "", false, false, /*actions_scope=*/true)) == "user.board", "the bar's rows are the same: only the url entry");
+  // They are found like any entry: by alias, by title, listed in @actions.
+  Check(Ids(Match("zz")) == "user.split_board" && Ids(Match("yy")) == "user.board_chain" && Ids(Match("xx")) == "user.board_run", "an open, steps or run entry is matched by its alias");
+  const std::string by_title = Ids(Match("board"));
+  for (const char* id : {"user.board", "user.split_board", "user.board_chain", "user.board_run"}) Check(by_title.find(id) != std::string::npos, std::string("…and by a word of its title: ") + id);
+  // An entry that uses the page is offered only on a web page; the others always.
+  Check(Match("", "", /*list_all=*/true).size() == 7 && Match("", "https://example.com/", true).size() == 8, "@actions lists them all, the one that needs a web page only on a web page");
+  Check(Ids(BarRows("", "", false, false, /*actions_scope=*/true)).find("user.board_run") != std::string::npos, "the bar's rows are the same");
+  Check(crescent::CommandEntriesHaveAlias(Entries(), W("zz")) && crescent::CommandEntriesHaveAlias(Entries(), W("yy")) && crescent::CommandEntriesHaveAlias(Entries(), W("xx")),
+        "…and their alias takes a search engine's keyword away, as a url entry's does");
 
-  // Their aliases do not take a search engine's keyword away; a url entry's alias does.
-  Check(crescent::CommandEntriesHaveAlias(Entries(), W("gh")), "a url entry's alias still wins over a search engine's keyword");
-  Check(!crescent::CommandEntriesHaveAlias(Entries(), W("zz")) && !crescent::CommandEntriesHaveAlias(Entries(), W("yy")) && !crescent::CommandEntriesHaveAlias(Entries(), W("xx")),
-        "…and an open, steps or run entry's alias does not hide a keyword");
+  // Return plans each kind.
+  const GURL page("https://example.com/path");
+  const auto plan = [&](size_t index, const std::u16string& text = u"", const std::u16string& title = u"Hello World", bool private_window = false) {
+    return crescent::PlanCommandEntryRun(&Entries()[index], /*runnable=*/true, text, page, PlanFacts(title, private_window));
+  };
+  Check(plan(0).kind == crescent::CommandEntryRun::Kind::kOpen && plan(0).url.spec() == "https://board.example/", "Return on a url entry opens its page");
+  Check(plan(1).kind == crescent::CommandEntryRun::Kind::kPlaced, "…on an open entry that names `in` it has the actions run it");
+  Check(plan(2).kind == crescent::CommandEntryRun::Kind::kSteps, "…on a steps entry it runs the chain");
+  Check(plan(3).kind == crescent::CommandEntryRun::Kind::kRun, "…on a run entry it runs the program");
+  Check(plan(5).kind == crescent::CommandEntryRun::Kind::kOpen && plan(5).url.spec() == "https://plain.example/Hello%20World", "…on an open entry with no place it opens the page, with {title} escaped: " + plan(5).url.spec());
+  Check(plan(5, u"", u"A & B/c").url.spec() == "https://plain.example/A%20%26%20B%2Fc" && plan(5, u"", u"").url.spec() == "https://plain.example/",
+        "…a title that has & and / stays one piece of the path, and an empty title is a value");
+  Check(plan(6).kind == crescent::CommandEntryRun::Kind::kPlaced, "…an open entry with a path has the actions run it");
+  // A private or guest window does not hand the page's text to a program.
+  const crescent::CommandEntryRun private_note = plan(4, u"", u"Hello", /*private_window=*/true);
+  Check(private_note.kind == crescent::CommandEntryRun::Kind::kNothing && private_note.problem == "it is not offered in a private window", "a run that uses {url} and {title} is not run in a private window: " + private_note.problem);
+  const crescent::CommandEntryRun private_open = plan(5, u"", u"Hello", /*private_window=*/true);
+  Check(private_open.kind == crescent::CommandEntryRun::Kind::kOpen && private_open.url.spec() == "https://plain.example/Hello", "…but an open that uses {title} opens its page there: " + private_open.problem);
+  Check(plan(0, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kOpen && plan(2, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kSteps &&
+            plan(3, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kRun && plan(1, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kPlaced,
+        "…while a url entry, a chain of those, a run and an open that use none of it work there as anywhere");
+  Check(BarRows("nn", "https://example.com/", false, /*private_window=*/true).empty() && !BarRows("nn", "https://example.com/", false, false).empty(), "the bar does not offer such an entry in a private window");
+  Check(Ids(BarRows("zz", "", false, true)) == "user.split_board" && Ids(BarRows("board", "", false, true)).find("user.board_run") != std::string::npos, "…and offers every other one");
+  Check(Ids(BarRows("pp", "", false, true)) == "user.plain_open" && Ids(BarRows("pp", "", false, false)) == "user.plain_open", "…an open that uses {title} among them");
+  // A search run: like a template, it waits for text.
+  const std::vector<CommandEntryMatch> needs = Match("fn");
+  Check(needs.size() == 1 && !needs[0].runnable && needs[0].is_template && needs[0].title == u"Find Note: type what to search", "a run that uses {query} says what to type");
+  const std::vector<CommandEntryMatch> typed = Match("fn budget plan");
+  Check(typed.size() == 1 && typed[0].runnable && typed[0].text == u"budget plan" && typed[0].title == u"Find Note: budget plan", "…and runs with the text after its alias");
+  Check(crescent::PlanCommandEntryRun(&Entries()[7], typed[0].runnable, typed[0].text, page, PlanFacts(u"", false)).kind == crescent::CommandEntryRun::Kind::kRun, "…as a run");
+  Check(crescent::PlanCommandEntryRun(&Entries()[7], needs[0].runnable, needs[0].text, page, PlanFacts(u"", false)).kind == crescent::CommandEntryRun::Kind::kNothing, "…and does nothing without");
 
-  // Return on one of them, however the row came to be asked for, runs nothing (and does not ask the bar to close).
-  for (size_t index = 1; index < Entries().size(); ++index) {
-    const crescent::CommandEntryRun run = crescent::PlanCommandEntryRun(&Entries()[index], /*runnable=*/true, u"", GURL("https://example.com/"));
-    // The kind is refused by name, before any address is made: an empty url failing as an address would also run nothing, and would hide a lost guard.
-    Check(run.kind == crescent::CommandEntryRun::Kind::kNothing && !run.url.is_valid() && run.problem == "this version does not run an open, steps or run entry",
-          "Return on " + Entries()[index].id + " runs nothing, because of its kind: " + run.problem);
+  // A row that cannot run says why after its title, and runs nothing.
+  config::CommandContext places;
+  places.home = "/srv/home";
+  places.downloads = "/srv/home/Downloads";
+  places.documents = "/srv/home/Documents";
+  places.desktop = "/srv/home/Desktop";
+  places.config_folder = "/srv/home/.config/crescent";  // scripts/board resolves here; the browser always gives it (command_bar.cc)
+  const std::vector<CommandEntryMatch> off = WaitingRows("xx", "", kProgramsOff, places);
+  Check(off.size() == 1 && !off[0].runnable && off[0].waits == "turn on Run my programs" && off[0].title == u"Board script: turn on Run my programs", "a run says to turn on Run my programs while it is off: " + base::UTF16ToUTF8(off.empty() ? u"" : off[0].title));
+  Check(crescent::PlanCommandEntryRun(&Entries()[3], off[0].runnable, off[0].text, page, PlanFacts(u"", false)).kind == crescent::CommandEntryRun::Kind::kNothing, "…and Return on it runs nothing");
+  const std::vector<CommandEntryMatch> on = WaitingRows("xx", "", "", places);
+  Check(on.size() == 1 && on[0].runnable && on[0].waits.empty() && on[0].title == u"Board script", "…and it is a plain row once programs can run");
+  const std::vector<CommandEntryMatch> platform = WaitingRows("xx", "", "programs run on macOS and Linux for now", places);
+  Check(platform.size() == 1 && platform[0].title == u"Board script: programs run on macOS and Linux for now", "…on Windows it says programs run on macOS and Linux for now");
+  Check(WaitingRows("zz", "", kProgramsOff, places)[0].runnable && WaitingRows("yy", "", kProgramsOff, places)[0].runnable && WaitingRows("gh", "", kProgramsOff, places)[0].runnable,
+        "an open, a chain with no program and a url entry do not wait for the switch");
+  const std::vector<CommandEntryMatch> no_place = WaitingRows("df", "", "", places);
+  Check(no_place.size() == 1 && !no_place[0].runnable && no_place[0].title == u"Docs folder: choose a folder for `docs` on this computer", "a path that names a place this computer lacks waits: " + base::UTF16ToUTF8(no_place.empty() ? u"" : no_place[0].title));
+  places.paths = {{"docs", "/srv/docs"}};
+  Check(WaitingRows("df", "", "", places)[0].runnable, "…and runs once local/paths.toml names it");
+  const std::vector<CommandEntryMatch> note_off = WaitingRows("fn budget", "", kProgramsOff, places);
+  Check(note_off.size() == 1 && !note_off[0].runnable && note_off[0].title == u"Find Note: turn on Run my programs", "a search run that waits says why, not what to type");
+
+  // The row of one entry listed whole (a group of menus.toml) follows the same rules.
+  crescent::CommandMatchOptions options;
+  options.wait_text = [&](const config::CommandEntry& entry) { return crescent::CommandEntryWaitText(entry, Entries(), kProgramsOff, places); };
+  const std::optional<CommandEntryMatch> listed = crescent::CommandEntryListRow(Entries()[3], GURL(), Entries(), options);
+  Check(listed && !listed->runnable && listed->waits == "turn on Run my programs", "a listed row says why it waits");
+  options.off_the_record = true;
+  Check(!crescent::CommandEntryListRow(Entries()[4], page, Entries(), options).has_value() && crescent::CommandEntryListRow(Entries()[3], page, Entries(), options).has_value(),
+        "…and a private window does not list an entry that hands the page's text on");
+
+  // The address of an open page: every value is one piece of it.
+  config::OpenSpec spec;
+  spec.url = "https://site.example/{host}/{query}/{url}/{title}";
+  spec.uses_query = true;
+  spec.uses_page = true;
+  spec.uses_title = true;
+  std::string problem;
+  const GURL filled = crescent::FillOpenSpecURL(spec, u"a b", GURL("https://user:pw@example.com/p?q=1#frag"), u"T #1", &problem);
+  Check(filled.spec() == "https://site.example/example.com/a%20b/https%3A%2F%2Fexample.com%2Fp%3Fq%3D1/T%20%231", "an open's address is filled and escaped: " + filled.spec());
+  Check(!crescent::FillOpenSpecURL(spec, u"", GURL("https://example.com/"), u"T", &problem).is_valid() && problem == "it needs text after its alias", "…with no text it says so: " + problem);
+  Check(!crescent::FillOpenSpecURL(spec, u"x", GURL("chrome://settings/"), u"T", &problem).is_valid() && problem == "it needs the tab to show a web page", "…and with no web page it says so: " + problem);
+}
+
+// ---- The programs config-status.json lists ----
+
+// The item of `programs` for `id`, from the status file; none while there is no such item.
+std::optional<base::DictValue> ProgramStatus(const World& w, const std::string& id) {
+  const std::optional<base::DictValue> status = base::JSONReader::ReadDict(Read(w.Status()), base::JSON_PARSE_RFC);
+  const base::ListValue* programs = status ? status->FindList("programs") : nullptr;
+  if (!programs) return std::nullopt;
+  for (const base::Value& item : *programs) {
+    const base::DictValue* program = item.GetIfDict();
+    const std::string* found = program ? program->FindString("id") : nullptr;
+    if (found && *found == id) return program->Clone();
   }
-  const crescent::CommandEntryRun url_run = crescent::PlanCommandEntryRun(&Entries()[0], true, u"", GURL("https://example.com/"));
-  Check(url_run.kind == crescent::CommandEntryRun::Kind::kOpen && url_run.url.spec() == "https://board.example/", "…while the url entry still opens its page");
+  return std::nullopt;
+}
+
+// Why the status says `id` does not run; "-" while it is not listed, empty when it would run.
+std::string Skipped(const World& w, const std::string& id) {
+  const std::optional<base::DictValue> program = ProgramStatus(w, id);
+  if (!program) return "-";
+  const std::string* skipped = program->FindString("skipped");
+  return skipped ? *skipped : std::string();
+}
+
+// DeclarePrograms: what config-status.json says follows the Run my programs switch and local/paths.toml, asks the disk about the path a run would start, and an answer that
+// comes back late does not replace a newer one.
+void TheDeclaredProgramsFollowTheSwitchAndThePlaces() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  const base::FilePath tools = w.dir.GetPath().AppendASCII("tools");
+  Check(base::CreateDirectory(tools) && base::SetPosixFilePermissions(tools, 0755), "a folder of tools");
+  const base::FilePath note = tools.AppendASCII("note");
+  Check(base::WriteFile(note, "#!/bin/sh\nexit 0\n") && base::SetPosixFilePermissions(note, 0755), "a program in it");
+  Write(w.Commands(), R"({"commands": [{"id": "user.tool", "title": "Tool", "run": ["{path:tools}/note"]}]})");
+  Check(base::SetPosixFilePermissions(w.Config(), 0755) && base::SetPosixFilePermissions(w.Commands(), 0644), "a file only this user writes");
+  Check(base::CreateDirectory(w.Config().AppendASCII("local")), "the local folder");
+  const std::string no_place = "choose a folder for `tools` on this computer";
+  const std::string switch_off = config::kProgramsSwitchMessage;
+
+  crescent::ScriptRunner::Get().SetAllowed(false);
+  {
+    Attached attached(w.Options());
+    Check(WaitUntil([&] { return Skipped(w, "user.tool") == no_place; }), "with no place for `tools` the status says to choose one: " + Skipped(w, "user.tool"));
+
+    // A paths change: the place is named. The switch is still off.
+    Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\ntools = \"" + tools.value() + "\"\n");
+    Check(WaitUntil([&] { return Skipped(w, "user.tool") == switch_off; }), "local/paths.toml names it, and then the switch is what stops it: " + Skipped(w, "user.tool"));
+
+    // A switch change (settings_services.cc declares again when the pref changes). The disk is asked about the resolved path, not the one with {path:tools} in it.
+    crescent::ScriptRunner::Get().SetAllowed(true);
+    CommandFileEntries::Get().DeclarePrograms();
+    Check(WaitUntil([&] { return Skipped(w, "user.tool").empty(); }), "with the switch on the program would run: " + Skipped(w, "user.tool"));
+    const std::optional<base::DictValue> listed = ProgramStatus(w, "user.tool");
+    Check(listed && listed->FindString("program") && *listed->FindString("program") == "{path:tools}/note", "the status gives the program as it is written");
+
+    // A stale answer. The first call looks at the disk on a pool thread; the switch goes off and the second call answers at once. The first one's answer reaches this
+    // thread only when the loop runs, after the second's, and says the program would run: it is dropped.
+    CommandFileEntries::Get().DeclarePrograms();
+    crescent::ScriptRunner::Get().SetAllowed(false);
+    CommandFileEntries::Get().DeclarePrograms();
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    Settle(base::Milliseconds(300));
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    Check(Skipped(w, "user.tool") == switch_off, "an answer that comes after a newer one changes nothing: " + Skipped(w, "user.tool"));
+  }
+  crescent::ScriptRunner::Get().SetAllowed(false);
+#endif
+}
+
+// Every program the status lists, as kind:id, sorted and joined with commas; empty while there is no list.
+std::string ProgramsListed(const World& w) {
+  const std::optional<base::DictValue> status = base::JSONReader::ReadDict(Read(w.Status()), base::JSON_PARSE_RFC);
+  const base::ListValue* programs = status ? status->FindList("programs") : nullptr;
+  if (!programs) return std::string();
+  std::vector<std::string> listed;
+  for (const base::Value& item : *programs) {
+    const base::DictValue* program = item.GetIfDict();
+    const std::string* kind = program ? program->FindString("kind") : nullptr;
+    const std::string* id = program ? program->FindString("id") : nullptr;
+    if (kind && id) listed.push_back(*kind + ":" + *id);
+  }
+  std::ranges::sort(listed);
+  return base::JoinString(listed, ",");
+}
+
+// commands.jsonc and live-folders.toml each declare programs under their own kind: telling one kind leaves the other listed, whichever file changes, with the switch
+// off (the list is told at once) and on (the disk is looked at first, on a pool thread).
+void TheProgramsOfCommandsAndLiveFoldersAreListedTogether() {
+  World w;
+  const base::FilePath live = w.Config().AppendASCII(config::kLiveFoldersFileName);
+  const auto command = [](const std::string& id) { return R"({"id": ")" + id + R"(", "title": "Tool", "run": ["scripts/tool"]})"; };
+  const auto folder = [](const std::string& id) { return "[live." + id + "]\nname = \"Folder\"\nspace = \"Work\"\nrun = [\"scripts/feed\"]\n"; };
+  const auto lists = [&w](const std::string& expected) {
+    const bool found = WaitUntil([&] { return ProgramsListed(w) == expected; });
+    Check(found, "config-status.json lists " + expected + ": " + ProgramsListed(w));
+  };
+  Write(w.Commands(), R"({"commands": [)" + command("user.a") + "]}");
+  Write(live, folder("review"));
+  crescent::ScriptRunner::Get().SetAllowed(false);
+  {
+    crescent::LiveFolderFileEntries& folders = crescent::LiveFolderFileEntries::Get();
+    folders.ResetForTesting();
+    Attached attached(w.Options());
+    folders.Attach(&attached.service);
+    lists("command:user.a,live_folder:review");
+
+    Write(w.Commands(), R"({"commands": [)" + command("user.a") + "," + command("user.b") + "]}");
+    lists("command:user.a,command:user.b,live_folder:review");
+    Write(live, folder("review") + folder("reading"));
+    lists("command:user.a,command:user.b,live_folder:reading,live_folder:review");
+
+    crescent::ScriptRunner::Get().SetAllowed(true);
+    Write(w.Commands(), R"({"commands": [)" + command("user.b") + "]}");
+    lists("command:user.b,live_folder:reading,live_folder:review");
+    Check(Skipped(w, "user.b") != config::kProgramsSwitchMessage, "with the switch on the disk was asked about the command's program: " + Skipped(w, "user.b"));
+
+    Write(w.Commands(), R"({"commands": []})");
+    lists("live_folder:reading,live_folder:review");
+    Write(w.Commands(), R"({"commands": [)" + command("user.a") + "]}");
+    lists("command:user.a,live_folder:reading,live_folder:review");
+    Write(live, "");
+    lists("command:user.a");
+    folders.Detach(&attached.service);
+    folders.ResetForTesting();
+  }
+  crescent::ScriptRunner::Get().SetAllowed(false);
 }
 
 // ---- The brief's examples, the shipped default, the browser's start ----
@@ -738,7 +956,8 @@ void ShippedDefaultSetsNothing() {
   Check(Entries().empty() && CommandFileEntries::Get().warnings().empty(), "no entry, no warning");
   Check(attached.service.status_line().kind == config::StatusLine::Kind::kNoFiles, "the status line says there are no config files yet");
 
-  // The examples in its comments, uncommented, are good entries. url ones still open. open, steps, run and provider are resolved and not run.
+  // The examples in its comments, uncommented, are good entries. url ones open a page; open, steps and run are run by command_actions.h; the provider one is resolved and
+  // not run (the browser runs four of the five kinds).
   std::string examples;
   size_t pos = 0;
   while (pos < shipped.size()) {
@@ -750,24 +969,27 @@ void ShippedDefaultSetsNothing() {
   }
   Write(w.Commands(), "{\"commands\": [\n" + examples + "]}");
   Check(WaitUntil([&] { return Entries().size() == 8; }) && attached.Status()->warnings.empty(), "the examples in the shipped default's comments are eight good entries");
-  Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(Match("board")) == "user.jira" && Ids(Match("archive", "https://example.com/")) == "user.archive",
-        "…and the url ones still open");
+  // "board" is the alias of the Jira example and a word of the title of the split example: the open entry is a row of the bar like any other, so both are found, the alias first.
+  const std::vector<CommandEntryMatch> board = Match("board");
+  Check(Ids(Match("gh crescent")) == "user.github_search" && Ids(board) == "user.jira,user.open_split" && board[0].score == crescent::kCommandBarAliasScore &&
+            Ids(Match("archive", "https://example.com/")) == "user.archive",
+        "…and the url ones still open: " + Ids(board));
   const config::CommandEntry* standup = nullptr;
   for (const config::CommandEntry& entry : Entries()) {
     if (entry.id == "user.standup") standup = &entry;
   }
   Check(standup && standup->kind == config::CommandKind::kSteps && standup->url.empty(), "a steps example is resolved and has no page");
-  const crescent::CommandEntryRun inert = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
-  Check(inert.kind == crescent::CommandEntryRun::Kind::kNothing, "the browser does not run a steps entry yet");
-  // The provider example is resolved too, and the browser neither finds it nor runs it: only a url entry is found and run.
+  const crescent::CommandEntryRun chain_run = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
+  Check(chain_run.kind == crescent::CommandEntryRun::Kind::kSteps, "the browser runs a steps entry");
+  // The provider example is resolved too, and the browser neither finds it nor runs it: it runs a url, an open, a steps and a run entry, and not a provider.
   const config::CommandEntry* issues = nullptr;
   for (const config::CommandEntry& entry : Entries()) {
     if (entry.id == "user.issues") issues = &entry;
   }
-  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsInBrowser(*issues), "a provider example is resolved and is not a url entry");
+  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsInBrowser(*issues), "a provider example is resolved and is not run by the browser");
   Check(Match("issue login").empty() && Match("issues").empty(), "the browser does not offer a provider yet");
   const crescent::CommandEntryRun provider_run = crescent::PlanCommandEntryRun(issues, true, {}, GURL("https://example.com/"));
-  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing, "the browser does not run a provider yet");
+  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing && provider_run.problem == "the browser does not run a provider yet", "the browser does not run a provider yet: " + provider_run.problem);
   // The comment tells what the file says it does: the words in it are the words of the checks.
   for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps", "provider"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);
@@ -829,7 +1051,9 @@ int main(int argc, char** argv) {
   TheFileIsNeverWrittenByCrescent();
   ASymbolicLinkIsRead();
   TheLimits();
-  NewKindsAreInert();
+  NewKindsAreRows();
+  TheDeclaredProgramsFollowTheSwitchAndThePlaces();
+  TheProgramsOfCommandsAndLiveFoldersAreListedTogether();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheEntries();
   printf("commands file: %d checks, %d failures\n", g_checks, g_failures);

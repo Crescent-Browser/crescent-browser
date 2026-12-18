@@ -252,6 +252,15 @@
     "collapsed_folder_policy.h": {
       "provenance": "crescent"
     },
+    "command_actions.cc": {
+      "provenance": "crescent"
+    },
+    "command_actions.h": {
+      "provenance": "crescent"
+    },
+    "command_actions_smoke.cc": {
+      "provenance": "crescent"
+    },
     "command_bar.cc": {
       "provenance": "crescent"
     },
@@ -277,6 +286,12 @@
       "provenance": "crescent"
     },
     "command_file_entries.h": {
+      "provenance": "crescent"
+    },
+    "command_path_mac.h": {
+      "provenance": "crescent"
+    },
+    "command_path_mac.mm": {
       "provenance": "crescent"
     },
     "command_registry.h": {
@@ -483,6 +498,9 @@
       "provenance": "crescent"
     },
     "defaults/migrations/README": {
+      "provenance": "crescent"
+    },
+    "defaults/scripts/README": {
       "provenance": "crescent"
     },
     "defaults/settings.toml": {

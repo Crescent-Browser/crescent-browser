@@ -199,12 +199,14 @@ class WiringTest(unittest.TestCase):
     # ---- entries ----
     def test_a_key_bound_to_an_entry_types_the_word_a_hidden_entry_is_found_by(self):
         run = body_of(self.bar, "RunCommandFileEntry")
-        self.assertIn("PlanCommandEntryKey(*entry, MenuFileEntries::Get().OverrideOf(entry->id), page)", run)
-        self.assertRegex(run, r"plan\.bar_waits_for_text\)\s*\{\s*host->Open\(Mode::kNewTab, \{\}, plan\.prefill")
+        self.assertIn("PlanCommandKeyPress(*entry, MenuFileEntries::Get().OverrideOf(entry->id), ", run)
+        self.assertRegex(run, r"case CommandKeyPress::Kind::kWaitInBar:\s*host->Open\(Mode::kNewTab, \{\}, press\.bar\.prefill")
+        press = body_of(strip_comments((CRESCENT / "command_file_entries.h").read_text()), "PlanCommandKeyPress")
+        self.assertIn("press.bar = PlanCommandEntryKey(entry, over, tab_page);", press)
 
     def test_an_alias_of_a_hidden_entry_still_wins_over_an_engines_keyword(self):
         self.assertIn("CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), word, &MenuFileEntries::Get().resolved())", body_of(self.bar, "CommandBar::KeywordFor"))
-        self.assertIn("&MenuFileEntries::Get().resolved(), bound)", body_of(self.bar, "CommandBar::AppendUserCommandRows"))
+        self.assertIn("&MenuFileEntries::Get().resolved(), bound,", body_of(self.bar, "CommandBar::AppendUserCommandRows"))
 
     # ---- Settings > Shortcuts ----
     def test_a_row_of_shortcuts_is_the_plain_functions_text(self):

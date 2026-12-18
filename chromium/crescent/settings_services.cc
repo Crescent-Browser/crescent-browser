@@ -25,6 +25,7 @@
 #include "crescent/quick_window.h"
 #include "crescent/settings_features.h"
 #include "crescent/settings_shortcuts.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/script_runner.h"
 #include "crescent/workspace_prefs.h"
@@ -411,6 +412,8 @@ class ProgramsSwitchWatch {
   }
   void Changed() {
     ScriptRunner::Get().SetAllowed(local_state_->FindPreference(kProgramsAllowedPref) && local_state_->GetBoolean(kProgramsAllowedPref));
+    // The programs commands.jsonc declares say in config-status.json whether they run: they follow the switch.
+    CommandFileEntries::Get().DeclarePrograms();
     // Turned on, the Live Folders that waited for it run at once.
     LiveProgramsSwitchChanged();
   }

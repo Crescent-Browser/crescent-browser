@@ -320,10 +320,9 @@ class ConfigService {
 
   // ---- Programs ----
   // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
-  // ReportProgramRun. Nothing declares a program yet: commands that run come in PR 3.4, which calls this each time it has read the entries. Safe to call before the first load.
-  void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs);
-  // The same for one kind of program ("live_folder"): the entries of that kind are replaced and the others are left as they are. Whoever declares the programs of one kind
-  // (live-folders.toml's, for Live Folders) calls this and not SetDeclaredPrograms, which replaces all of them. Safe to call before the first load.
+  // ReportProgramRun. Whoever reads a file declares its kind ("command": CommandFileEntries, for the `run` entries and `run` steps of commands.jsonc; "live_folder":
+  // LiveFolderFileEntries, for live-folders.toml), each time it has read the entries: the programs of `kind` are replaced by those of `programs` that are of that kind,
+  // and the others are left as they are. Safe to call before the first load.
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs);
   // The Live Folders a program fills, for config-status.json (`liveFolders`): one item for each folder of each Profile that has one. Safe to call before the first load.
   void SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders);

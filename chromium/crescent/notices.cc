@@ -29,7 +29,7 @@ bool ShowZoomNotice(BrowserWindowInterface* browser, content::WebContents* conte
   return true;
 }
 
-void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text) {
+void ShowTextNotice(BrowserWindowInterface* browser, const std::u16string& text) {
   auto* toasts = browser ? ToastController::From(browser) : nullptr;
   if (!toasts) return;
   if (toasts->UpdateCrescentToast(ToastId::kCrescentCapture, text)) return;

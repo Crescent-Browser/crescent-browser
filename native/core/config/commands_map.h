@@ -25,12 +25,13 @@
 // the row's value must be an http(s) address, and Return opens it); `url` is not written with it. Return's templates may use {query}, {value} and {label}: not the page's
 // {url}, {host} or {title}. The object has `run` (the program, with {query} and nothing else but a leading {path:name}) and the optional `min_chars` (0 to 20, default 1),
 // `timeout_ms` (200 to 10,000, default 2,000), `cache_seconds` (0 to 3,600, default 30) and `max_rows` (1 to 20, default 6). This version reads and checks a provider;
-// it runs nothing, and CommandRunsInBrowser says no. provider_rows.h reads what the program prints, provider_cache.h remembers it.
+// the browser does not run it yet (a later version shows providers in the command bar), and CommandRunsInBrowser says no. provider_rows.h reads what the program
+// prints, provider_cache.h remembers it.
 //
-// `url` is what the browser runs today: an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here, and left with an empty `url`, so the
-// browser's current page opener does nothing with them; CommandRunsInBrowser is the one place that says which kinds the browser runs, and the browser's key
-// bindings, matching, aliases and @actions all ask it. A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step
-// comes with modes, in a later version: it is refused now.
+// `url` is an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here and left with an empty `url`. The browser runs four of the five kinds: `url`,
+// `open`, `steps` and `run` (chromium/crescent/command_actions.h). CommandRunsInBrowser is the one place that says which, and the browser's key bindings, matching,
+// aliases and @actions all ask it. A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step comes with modes, in a
+// later version: it is refused now.
 //
 // Which entries are kept (DecideList in commands_map.cc: one pass for each rule, so it is linear in the size of the file and the same every time):
 //   1. Each entry is read on its own first. An entry with a shape or field error is refused; it holds no id and takes no place.
@@ -116,14 +117,15 @@ struct CommandOrigin {
   std::string refusal;
 };
 
-// What an entry does. kUrl is today's page. The others are resolved and not run by the browser yet. kProvider is an entry with a `provider` object: what Return does with
-// a row is `provider.action`, kept in the entry's own `open`, `steps` and `argv`.
+// What an entry does. kUrl opens a page; kOpen opens a page or a path with a place; kSteps runs a chain; kRun runs a program. The browser runs these four. kProvider is
+// an entry with a `provider` object, which the browser does not run yet: what Return does with a row is `provider.action`, kept in the entry's own `open`, `steps` and
+// `argv`.
 enum class CommandKind { kUrl, kOpen, kSteps, kRun, kProvider };
 
 // Where an open page goes. kTab is the default: where a typed page opens, and the bar's Cmd and Shift choices still apply unless `in` was written.
 enum class OpenIn { kTab, kBackground, kSplit, kWindow };
 
-// When a notice is shown after a run or a chain. The browser does not show it until it runs the entry.
+// When a notice is shown after a run or a chain.
 enum class CommandNotify { kFailure, kAlways, kNever };
 
 // One way to open. A page has `url` set and `path` empty; a file or folder has `path` set and `url` empty.
@@ -261,12 +263,23 @@ struct CommandContext {
 CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr,
                                  const CommandContext* context = nullptr);
 
-// What the browser runs today, from a key and from the command bar: a url entry. This is the one place that says so; PR 3.4 runs the rest and changes it. A provider is
-// not a url entry: no key binds it, and it is found by nothing, until the bar shows providers (PR 3.6).
-inline bool CommandRunsInBrowser(const CommandEntry& entry) { return entry.kind == CommandKind::kUrl; }
+// What the browser runs, from a key and from the command bar: a url, an open, a steps and a run entry. This is the one place that says so; every switch over the kind
+// names all five kinds, so a sixth cannot be added without this being read. An entry that cannot run now (a place this computer does not have, Run my programs turned
+// off, a private window) is still an entry the browser runs: the bar lists it and says why it waits. A provider is not run: no key binds it, and it is found by nothing,
+// until the bar shows providers (a later version).
+inline bool CommandRunsInBrowser(const CommandEntry& entry) {
+  switch (entry.kind) {
+    case CommandKind::kUrl:
+    case CommandKind::kOpen:
+    case CommandKind::kSteps:
+    case CommandKind::kRun: return true;
+    case CommandKind::kProvider: return false;
+  }
+  return false;
+}
 
-// The ids keybindings.toml may name. `runs` are the entries the browser runs. `waits` are entries that read cleanly and are not run yet: a key that names one is
-// read and does nothing, and says so (it is not "no such entry").
+// The ids keybindings.toml may name. `runs` are the entries the browser runs (a url, an open, a steps and a run entry). `waits` is for an entry that reads cleanly and that
+// the browser does not run from a key: a provider, for now. A key that names one is read and does nothing, and says so.
 struct CommandKeyIds {
   std::vector<std::string> runs;
   std::vector<std::string> waits;
@@ -292,9 +305,9 @@ CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::st
 
 // A path argument of a run is checked here, while the file is read, only as it is written: a placeholder that is not a place is stood in for by a word with no
 // separator and no dot, which proves the shape of the path and nothing about the text a placeholder will really bring. An empty {title} turns `{downloads}/..{title}/x`
-// into a real `..`, and `{title}/notes` into `/notes`. Nothing runs yet (the browser runs the rest in PR 3.4), but the contract is fixed here:
+// into a real `..`, and `{title}/notes` into `/notes`. The contract:
 //
-//   The runner MUST validate each filled path argument again, after filling, with the same places check, before it starts a program.
+//   The runner validates each filled path argument again, after filling, with the same places check, before it starts a program (FillRunArguments does it).
 //
 // CheckFilledPathArgument is that check. `written` is the argument as it was written in the file, `filled` is the text the program would be given. It returns the
 // sentence that refuses the argument, or an empty text when it may be given. An argument that is a path as it is written (it starts with a place, `~/` or a full
@@ -305,11 +318,64 @@ CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::st
 // nothing is started with a place left in it. Pass the same `context` the runner fills with.
 //
 // `role` says which argument it is. argv[0] is the program and is checked with kProgram: `scripts/<name>` is a path there, and it may be given as written or as the
-// absolute path it resolves to; a program that is not written as a path is refused. Every other argument is kArgument. The runner calls this for every argument of a
+// absolute path it resolves to; a program that is not written as a path is refused. Every other argument is kArgument. FillRunArguments calls this for every argument of a
 // `run` and of a `run` step, argv[0] included.
 enum class ArgumentRole { kArgument, kProgram };
 std::string CheckFilledPathArgument(std::string_view written, std::string_view filled, const CommandContext* context = nullptr,
                                     ArgumentRole role = ArgumentRole::kArgument);
+
+// What a run is filled with when it runs (docs/plans/v0.2/files-and-rules.md 0.6). A text that is not set is a value the run was not given: a placeholder that needs it
+// refuses the run (it is never left in an argument as written). A text that is set may be empty: an empty {title} is a real value.
+struct RunTexts {
+  std::optional<std::string> query;  // what was typed after the alias
+  std::optional<std::string> url;    // the page's address, without its user name, password and fragment; not set when the tab shows no web page
+  std::optional<std::string> host;
+  std::optional<std::string> title;  // the tab's title
+  std::optional<std::string> space;  // the Space's name
+  std::optional<std::string> date;   // 2026-12-13, local time
+  std::optional<std::string> time;   // 141502, local time
+};
+
+struct FilledRun {
+  bool ok = false;
+  std::vector<std::string> argv;  // each element one argument, as the program gets it; argv[0] is the program as a path
+  std::string problem;            // one sentence for the person when !ok
+};
+
+// Fills the arguments of a `run` or a `run` step (`written` is `CommandEntry::argv` or `CommandStep::argv`) and checks them, so that nothing is started with a place that does
+// not resolve:
+//   * each element is one argument: a value is put inside its element as it is, never split and never escaped, and is cut at its first NUL (FillArguments);
+//   * a `{path:name}` and a folder word are put in as the full path `context` gives them; one it does not give is refused;
+//   * each filled element goes through CheckFilledPathArgument with the same `context` (argv[0] with ArgumentRole::kProgram), the check the file read could only make on the
+//     written text: an empty {title} that turns `{downloads}/..{title}/x` into `..` is refused here;
+//   * an element written with a leading `~/` is given as the full path that was checked (nothing else would expand it), argv[0] included;
+//   * more than kMaxCommandArgs arguments, or an element longer than 4,096 bytes once filled, is refused.
+// `context` must be the one the runner starts the program with (home, downloads, documents, desktop, config_folder and paths).
+FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTexts& texts, const CommandContext& context);
+
+// Whether running this entry would hand the page's address, its host or its tab's title to a program: a `run` (or a provider) whose template uses {url}, {host} or {title},
+// or a chain with such a run step, or with a step that names such an entry (`entries` is the list the step ids are looked up in). A private or guest window does not offer
+// such an entry, and refuses it before anything of it starts (0.7). A `url` entry, an `open` entry and an `open` step are not: they open a page in that window, and work
+// as in any window.
+bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
+
+// A path an `open` entry or step opens (`open.path`, as written): a place, a folder word, `~/` or a full path. Filled and checked as an argument that is a path is: a place
+// that does not resolve, a `..` and a control character refuse it. `path` is the full path to open when ok.
+struct FilledPath {
+  bool ok = false;
+  std::string path;
+  std::string problem;
+};
+FilledPath FillOpenPath(std::string_view written, const CommandContext& context);
+
+// The first place of this entry that `context` cannot resolve now, in one sentence ("choose a folder for `finance` on this computer"), or empty when every place resolves.
+// The service reads commands.jsonc without the places of local/paths.toml, so an entry's `inert` flag only says that it names a place; this says whether the place is
+// there. A chain is judged by its own `open` and `run` steps and by the entries its steps name (`entries`). Texts stand in for the page, so a placeholder never decides it.
+std::string CommandPlaceProblem(const CommandEntry& entry, const std::vector<CommandEntry>& entries, const CommandContext& context);
+
+// Whether running this entry starts a program: a `run`, a chain with a `run` step, or a chain that names a `run` entry. The bar says "turn on Run my programs" for such an
+// entry while the switch is off, and `programs` in config-status.json lists them.
+bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
 
 // The rule for a command's title, shared by every text the person reads from a file or a program: true when `text` has a control character (C0, DEL, C1), a line or
 // paragraph separator or a bidirectional control. A byte that is not UTF-8 counts as a character of its own.

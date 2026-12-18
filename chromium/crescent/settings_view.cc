@@ -3806,7 +3806,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   // Settings > Advanced: "Run my programs" (docs/plans/v0.2/files-and-rules.md 0.5), the one switch for the programs that commands, command-bar providers and Live Folders
   // name (crescent/script_runner.h). It is this computer's own, kept in Local State and never in a file, so that only a person in Crescent's own window can turn it on.
-  // Hooks are not under it. Nothing uses it until commands can run (v0.2 step 3, PR 3.4).
+  // Hooks are not under it. Commands and the Live Folders that a program fills use it today.
   void ProgramsCard() {
     PrefService* local = g_browser_process->local_state();
     if (!local || !local->FindPreference(kProgramsAllowedPref) || browser_->GetProfile()->IsGuestSession()) return;
@@ -3816,7 +3816,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Label(card,
           u"Lets commands, command-bar providers and Live Folders in your config folder start programs you wrote or chose. A program starts only if you or root own it "
           u"and nobody else can change it or the file that names it, it is named in full (nothing is looked up on PATH), and it stops when its time is up. A "
-          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. Only Live Folders use this so far.",
+          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. So far two things use it: commands (run "
+          u"entries, and open paths that start a program) and Live Folders filled by a program.",
           true);
 #if BUILDFLAG(IS_WIN)
     Label(card, u"Programs run on macOS and Linux for now.", true);

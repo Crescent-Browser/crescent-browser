@@ -35,7 +35,7 @@
 // `hidden = true`: it is out of title search, of @actions and of every list, rows that name it included, and a warning says so for each such row. Its keys still work,
 // and so does its alias followed by a space (a key bound to a hidden search entry types that), and `steps` may name it. A row is one more place for a command; the
 // command still shows at the top unless an override hides it. A group is one row in the bar ("Work ›"); Return or Tab enters it and the bar then lists its rows. A row
-// whose command is an entry the browser does not run yet (CommandRunsInBrowser) is kept and is left out of the bar, as a row whose command cannot run here is.
+// whose command is an entry of a kind the browser does not run (CommandRunsInBrowser; a provider, for now) is kept and is left out of the bar, as a row whose command cannot run here is.
 //
 // The first part of every command id (tab, space, split, ...) and `user` and `crescent` are reserved: under them only overrides are allowed, so
 // [menu.tab.done] says "tab.done is not a command; a group of your own cannot be called tab". Under a reserved first part every table whose whole path is a command id,
@@ -99,7 +99,7 @@ struct MenuNode {
   std::vector<std::string> aliases;  // folded (FoldName), each one word, no repeats
   int64_t order = 0;
   std::string parent;  // the group this node is in; empty at the top, and for every override
-  // false: the command is an entry that reads cleanly and that the browser does not run yet (CommandKeyIds::waits). The node is kept, and the bar leaves it out.
+  // false: the command is an entry that reads cleanly and that the browser does not run (CommandKeyIds::waits: a provider, for now). The node is kept, and the bar leaves it out.
   bool runs = true;
   bool operator==(const MenuNode&) const = default;
 };
@@ -110,7 +110,7 @@ enum class MenuDiagnosticKind {
   kNode,    // one table judged on its own: its name, its fields, its title, its command, a first part that is reserved
   kUnder,   // tables under a row, which holds nothing
   kLimit,   // past the limit of nodes
-  kNote,    // the node is kept and something about it is worth saying: a row for an entry the browser does not run yet
+  kNote,    // the node is kept and something about it is worth saying: a row for an entry the browser does not run
   kHidden,  // a row names a command that an override hides, so the row is not shown
   kClash,   // a field of one file and a table of the other have the same name in the same node (CombineMenuFiles)
 };
@@ -144,7 +144,7 @@ struct MenusResolved {
 };
 
 // Reads the merged menus.toml (the shipped default overlaid by the person's file; local/menus.toml already laid over it where the caller reads it).
-// `entry_ids` are the ids of the entries of commands.jsonc that the browser runs; `inert_entry_ids` are entries that read cleanly and that it does not run yet
+// `entry_ids` are the ids of the entries of commands.jsonc that the browser runs; `inert_entry_ids` are entries that read cleanly and that it does not run
 // (CommandKeyIds::waits): a row that names one is kept, with `runs` false and a warning that says why the bar leaves it out. Never fails: whatever is wrong
 // becomes a warning, and the rest still applies. Warnings read: `menu.work: needs a title`, `menu.tab.done: tab.done is not a command; a group of your own cannot be
 // called tab` and `menu."work.standup": write [menu.work.standup] without quotes`.

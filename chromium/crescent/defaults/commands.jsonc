@@ -23,9 +23,9 @@
 //              that Crescent's shipped commands.jsonc defines (they start with "crescent.") to change it; it changes only the keys it names, and every other key of the
 //              shipped entry stays. An id that starts with "crescent." and is not one of the shipped ones is refused. The shipped file may only use ids that start so.
 //   "title"    required. What the command bar shows. Up to 200 bytes.
-//   "url"      one of five ways an entry acts, and the one the browser runs today. The page to open. It must start with https:// or http:// and be at most
+//   "url"      one of five ways an entry acts. The page to open. It must start with https:// or http:// and be at most
 //              2048 bytes. Write a space as %20. An entry has exactly one of "url", "open", "steps", "run" and "provider"; a "provider" may add one of "open", "steps"
-//              or "run" next to it, as what Return does with a row.
+//              or "run" next to it, as what Return does with a row. The browser runs four of the five: "url", "open", "steps" and "run". It does not run "provider" yet.
 //   "aliases"  optional. Up to 3 one-word names. Typing one finds the entry, as it does for Crescent's own actions ("board" finds "Jira Board"): the first word you type
 //              has to be the alias, or the start of it when that start is at least 3 letters ("boa" finds "board", "b" does not). An alias that starts with @ is refused:
 //              the command bar keeps those for @actions, @spaces, @tabs and the rest. An alias is yours: when a search engine has a keyword with the same text, typing it
@@ -48,26 +48,41 @@
 // written. Private windows use these entries as they use Crescent's own actions.
 //
 // "open" is a page with a place, or a file. A string is the page, the same address rules as "url", and {title} is allowed too. An object is
-// { "url", "in", "space" } or { "path" }. "in" is tab (the default), background, split or window; a written "in" wins over Cmd and Shift. "space" is a Space's name.
-// "path" opens a file or folder with the system's app: {path:name}, {home}, {downloads}, {documents}, {desktop}, ~/... or a full path. ".." is never allowed.
-// A {path:name} this computer does not have is kept and waits, with "choose a folder for `name` on this computer".
+// { "url", "in", "space" } or { "path" }. "in" is tab (the default), background, split or window; a written "in" wins over Cmd and Shift. "space" is a Space's name:
+// the window shows that Space, and the page opens in it ("this Profile has no Space named X" when none has that name). "path" opens a file or folder with the system's app:
+// {path:name}, {home}, {downloads}, {documents}, {desktop}, ~/... or a full path. ".." is never allowed. A {path:name} this computer does not have is kept and waits, and
+// the row says "choose a folder for `name` on this computer".
 //
-// "steps" is a list of 1 to 20 steps. A string is a command id (split.create), an action id (split.add_left) or another entry that is not itself steps.
-// An object is { "command", "optional" }, { "open" }, { "run", "wait" } or { "wait_ms" } (50 to 5000). "optional": true may be written on any object step. A step may name an
-// entry written later in the file. A { "mode" } step comes with modes, in a later version: it is refused now. The browser does not run a chain yet: the entry is read
-// and checked, a key that names it is read and does nothing, and it is not found in the command bar.
+// "steps" is a list of 1 to 20 steps, run one after another. A string is a command id (split.create), an action id (split.add_left) or another entry that is not itself
+// steps. An object is { "command", "optional" }, { "open" }, { "run", "wait" } or { "wait_ms" } (50 to 5000). "optional": true may be written on any object step. A step
+// may name an entry written later in the file. A { "mode" } step comes with modes, in a later version: it is refused now. Each step is started on its own, after the one
+// before it, so the window has settled; add a { "wait_ms" } when a command needs longer. A step that fails stops the chain: nothing that already ran is undone, and a
+// notice names the step ("Standup stopped at step 2: ..."). A step with "optional": true that fails does not stop it. A "run" step with "wait": false is started and not
+// waited for. One chain runs in a window at a time ("Standup is still running"), and a chain is stopped after 120 seconds. An "open" step right after a command that made a
+// new tab, such as split.create, fills that tab instead of opening another one.
 //
 // "run" is your own program, with no shell: ["scripts/name", "{url}", "{title}"] or a full path, or {path:name}. A bare name such as "gh" is refused. At most 32
-// arguments. "timeout" is seconds, from 1 to 300, for a "run" entry only, and "notify" is failure (the default), always or never, for a "run" or a "steps" entry. The
-// browser does not start the program yet.
+// arguments. "timeout" is seconds, from 1 to 300 (30 if you leave it out), for a "run" entry only, and "notify" is failure (the default: a notice when it fails), always
+// or never, for a "run" or a "steps" entry. A program runs only while Run my programs is on (Settings > Advanced); the command bar shows an entry that needs it with the
+// words "turn on Run my programs". {query}, {url}, {host} and {title} are text you do not control: quote them in a script, and never pass them to a shell.
+//
+// "sites" holds for every kind, and is checked again when the entry runs, whether a row, a key or a step asked. An "open" path that would start a program (an app or an
+// installer, a file with an execute bit, a script, a location file such as .webloc, on macOS also a Finder alias) opens only while Run my programs is on, in a normal
+// window, and only when nobody else could have changed it or this file (for an app in /Applications or /System/Applications, the folders above that one are not looked
+// at). An alias is checked for what it points at. A .fileloc is never opened, and a .webloc only when it holds a web or mail address. A "run" argument that starts with
+// ~/ is given to the program as the full path.
+//
+// A private or guest window does not offer a "run" entry that uses {url}, {host} or {title}, or a chain with such a "run" step or a step that names such an entry. "url"
+// and "open" entries and "open" steps work there as in a normal window.
 //
 // "provider" is live results: the command bar shows rows that your own program prints while you type after the alias. It needs an alias. It is an object:
 // "provider": { "run": [program, "{query}"], "min_chars", "timeout_ms", "cache_seconds", "max_rows" }, and "run" is the only key it must have. What Return does with a
 // row is written next to "provider", on the same entry, and not inside it: one of "open", "steps" or "run", which may use {value}, {label} and {query}. With none of them,
 // Return opens the row's own address. "provider.run" may use {query} only. A step cannot name a provider. The bar shows these rows in a later version; this version reads
-// the entry, checks it and keeps it, and `crescent config check` says what is wrong with it. See docs/manual/commands.md, "Live results".
+// the entry, checks it and keeps it, and `crescent config check` says what is wrong with it. A key cannot run a provider yet either. See docs/manual/commands.md, "Live results".
 //
-// The examples below are comments: take the // off one to use it. An open, steps, run or provider example is checked by `crescent config check` and is not run by this version.
+// The examples below are comments: take the // off one to use it. An open, steps, run or provider example is checked by `crescent config check`. The browser runs an open,
+// a steps and a run example; it does not run a provider example yet.
 {
   "commands": [
     // Opens a page.
@@ -79,13 +94,13 @@
     // Uses the current page and is offered only on these sites.
     // { "id": "user.archive", "title": "Open in the Web Archive", "url": "https://web.archive.org/web/{url}", "sites": ["example.com"] },
 
-    // A page in a split, in a Space. Checked now; this version does not open it, and the command bar does not offer it yet.
+    // A page in a split, in a Space.
     // { "id": "user.open_split", "title": "Board in a split", "open": { "url": "https://linear.app/acme/board", "in": "split", "space": "Work" } },
 
     // Crescent's own commands, another entry, a short wait. A steps entry cannot name another steps entry.
     // { "id": "user.standup", "title": "Standup", "steps": ["user.jira", "split.create", { "command": "sidebar.toggle", "optional": true }, { "wait_ms": 300 }] },
 
-    // Your own program. scripts/name, a full path, or {path:name}. Not a bare name.
+    // Your own program. scripts/name, a full path, or {path:name}. Not a bare name. It runs only while Run my programs is on.
     // { "id": "user.note", "title": "Add Page to Notes", "run": ["scripts/add-note", "{url}", "{title}"], "timeout": 10, "notify": "always" },
 
     // A file or folder. Name the place in local/paths.toml, or the entry waits.

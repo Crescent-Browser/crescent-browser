@@ -840,15 +840,8 @@ class ConfigService::Worker {
     Publish(std::move(batch), /*status_changed=*/true);
   }
 
-  // The programs the files declare (SetDeclaredPrograms): written to config-status.json with each one's last run. No document is written before the first load; the first
+  // The programs the files declare (SetDeclaredProgramsOfKind): written to config-status.json with each one's last run. No document is written before the first load; the first
   // one carries them.
-  void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
-    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    if (programs == declared_programs_) return;
-    declared_programs_ = std::move(programs);
-    if (status_written_) WriteStatusFile();
-  }
-
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     std::vector<config::ProgramEntry> next;
@@ -858,6 +851,8 @@ class ConfigService::Worker {
     for (config::ProgramEntry& program : programs) {
       if (program.kind == kind) next.push_back(std::move(program));
     }
+    // Always in the order of their kinds, so that telling one kind again changes nothing.
+    std::ranges::stable_sort(next, {}, &config::ProgramEntry::kind);
     if (next == declared_programs_) return;
     declared_programs_ = std::move(next);
     if (status_written_) WriteStatusFile();
@@ -1377,8 +1372,8 @@ class ConfigService::Worker {
   }
 
   // The ids of commands.jsonc's entries, in the two lists keybindings.toml is read with. A key runs an entry only when the browser runs it from a key
-  // (config::CommandRunsInBrowser: a url entry for now). A key that names another entry that reads cleanly is read, says so, and binds nothing, so an open, steps
-  // or run entry is never bound to a key, whatever the file says.
+  // (config::CommandRunsInBrowser: a url, an open, a steps and a run entry; a provider is not run yet). A key that names an entry that reads cleanly and that the
+  // browser does not run is read, says so, and binds nothing.
   config::CommandKeyIds CommandEntryKeyIds() {
     config::CommandKeyIds ids;
     if (const auto& commands = entries_[config::kCommandsFileName].commands) ids = config::KeyIdsOf(commands->entries);
@@ -1733,7 +1728,7 @@ class ConfigService::Worker {
       output.status.more_warnings = resolved.more_warnings;
       keys = std::move(resolved);
     } else if (name == config::kMenusFileName) {
-      // The rows may name an entry of commands.jsonc, read before this file; one the browser does not run yet is kept and left out of the command bar.
+      // The rows may name an entry of commands.jsonc, read before this file; one the browser does not run is kept and left out of the command bar.
       const config::CommandKeyIds key_ids = CommandEntryKeyIds();
       config::MenusResolved resolved = config::ResolveMenus(output.merged, key_ids.runs, key_ids.waits);
       output.status.warnings = resolved.warnings;
@@ -2259,7 +2254,7 @@ class ConfigService::Worker {
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
-  // The programs the files declare (nothing does yet), and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
+  // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
   std::vector<config::ProgramEntry> declared_programs_;
   std::vector<config::LiveFolderStatus> live_folder_statuses_;
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
@@ -2320,11 +2315,6 @@ void ConfigService::SetConfigSyncReport(std::optional<config::ConfigSyncReport> 
 void ConfigService::SetShortcutOverrides(std::vector<config::SettingsKey> overrides) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetShortcutOverrides).WithArgs(std::move(overrides));
-}
-
-void ConfigService::SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::SetDeclaredPrograms).WithArgs(std::move(programs));
 }
 
 void ConfigService::SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {

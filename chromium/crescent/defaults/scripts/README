@@ -1,0 +1,50 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Scripts: programs of your own that your commands and Live Folders run.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. It is only a note: it is never run, and Crescent ships no scripts. Nothing
+# runs until you write a script of your own into scripts/ in your config folder (Settings > Advanced > Open config folder) and name it in an entry of
+# commands.jsonc, or in a table of live-folders.toml (the comments in that file's example say what such a program prints).
+#
+# Where a script goes, in your config folder:
+#
+#   scripts/<name>       one executable file, named in an entry of commands.jsonc as "scripts/<name>"
+#
+# An entry runs it with "run", or as one step of a "steps" list:
+#
+#   { "id": "user.note", "title": "Add a note", "aliases": ["note"], "run": ["scripts/note", "{query}"] }
+#
+# "{query}" is the text typed after the alias. "{url}", "{host}" and "{title}" are the page of the tab in front. Each one is a single argument, whatever it holds.
+# A program is never looked up on PATH: write scripts/<name>, ~/..., a place from local/paths.toml ("{path:name}") or a full path.
+#
+# A script is run directly, with no shell: start it with "#!" and make it executable (chmod +x). It must be yours (or root's), and nobody else may be able to
+# write to it or to any folder above it, up to /. The file that names it (commands.jsonc) must be just as closed. A name that starts with a dot, or ends in ~,
+# .bak, .swp or .disabled, is skipped. A linked script is run as the file it points to, and that file must meet the same rules. A compiled program needs no "#!".
+#
+# {query}, {url}, {host} and {title} are text you do not control: a page can put anything in its title. Always quote "$1"; never eval it or paste it into
+# sh -c, osascript -e or a SQL line.
+#
+# A script runs in your config folder with nothing on its input. Its environment holds only HOME, PATH, LANG, LC_ALL, LC_CTYPE, USER, LOGNAME, SHELL, TMPDIR (those
+# the browser has; on Linux also XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS, DISPLAY, WAYLAND_DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and
+# HYPRLAND_INSTANCE_SIGNATURE), CRESCENT_CONFIG_DIR, CRESCENT_KIND (command or live_folder) and CRESCENT_ID (the entry's id). A Crescent started from the Dock may have a short PATH:
+# use full paths, or set PATH in the script.
+#
+# On macOS a script has none of the permissions you gave Crescent (camera, microphone, screen, files). If it reads or moves a file in a protected folder such as
+# Downloads, Documents or Desktop, macOS asks you about the script's own program, and the command waits for your answer.
+#
+# Nothing runs while Run my programs is off (Settings > Advanced > Programs). It is a setting of the browser, not a line in a file. The command bar shows a
+# command that needs it, with the words "turn on Run my programs".
+#
+# After 30 seconds a script is stopped; an entry can say more or less with "timeout" (1 to 300 seconds). At most four run at once, and 16 more wait. Quitting
+# Crescent stops the ones that are still running.
+#
+# A script that fails changes nothing in the browser. The command bar shows a notice, "<command>: <program> exited with 1" for a "run" entry, and for a "steps"
+# entry, which step it stopped at. What was found, what was skipped and why, and how each one last ended are in config-status.json in the browser's data folder;
+# Settings > Advanced shows a line when one failed or was skipped. "notify" says when you want to be told: "failure" (the default), "always" or "never".
+#
+# Scripts run on macOS and Linux for now.
+#
+# Example: scripts/note, used by the entry above
+#
+#   #!/bin/sh
+#   echo "$(date) $1" >> "$HOME/notes.log"

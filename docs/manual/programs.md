@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**Live Folders use this today.** A Live Folder that a program fills ([Live Folders](live-folders.md)) starts its program under these rules. No command, provider or widget asks for one yet: commands that run come in a later release. The switch and the rules are here now, so you can read them before then.
+**So far two things use this: commands and Live Folders filled by a program.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). Providers and widgets come later.
 
 ## Run my programs
 
@@ -20,6 +20,8 @@ A program starts only if all of these hold:
 * It is owned by you or by root, you can run it, nobody else can write to it or to the folders above it, and it is a script that starts with `#!` or a compiled program. A compiled program (a macOS or Linux binary) does not need `#!`; a text file without it is never handed to a shell. A file in `scripts/` whose name starts with a dot, or ends in `~`, `.bak`, `.swp` or `.disabled`, is skipped. A link (also one to a folder above the program, such as `scripts/` itself) is run as the file it really is, the one Crescent looked at, and that file must meet the same rules.
 
 Crescent looks again just before each start, so a file you fix or break takes effect the next time the program is asked to run.
+
+An `open` path of `commands.jsonc` that would start a program is held to the switch and to the rules above about who can change the file that names it, the file itself and the folders above it. An app in an app folder such as `/Applications` is checked without the folders above that one ([which paths](commands.md#a-path-that-starts-a-program)). A Finder alias is checked for what it points at, and a location file may only name a web page or a mail address ([aliases and location files](commands.md#aliases-and-location-files)).
 
 ## How a program runs
 

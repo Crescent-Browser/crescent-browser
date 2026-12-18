@@ -1182,7 +1182,7 @@ void AFolderLinkPointedElsewhereBetweenTwoRuns() {
       note.resolved = resolved;
       entries.push_back(note);
     }
-    service->SetDeclaredPrograms(entries);
+    service->SetDeclaredProgramsOfKind("command", entries);
   };
   // Whether a run is shown on the entry, in a status written after now: the entry is taken out and put back, so that two statuses are written, and the second is read.
   auto shown_exit = [&](int* exit_out) {
@@ -1552,6 +1552,11 @@ void TheStatus() {
   Check(WaitUntil([&] { return base::PathExists(w.StatusFile()); }), "the status is written");
   Check(Read(w.StatusFile()).find("\"programs\"") == std::string::npos, "nothing declares a program: no `programs` key");
 
+  // Declares exactly these programs: every kind is told, so that a kind the list has none of is emptied. The live_folder ones are told last.
+  auto declare_only = [&](const std::vector<config::ProgramEntry>& programs) {
+    for (const char* kind : {"command", "provider", "live_folder"}) service->SetDeclaredProgramsOfKind(kind, programs);
+  };
+
   // The full path a run of scripts/<name> is made from, as whoever declares the entry finds it (the same check the runner makes).
   auto resolved_of = [&](const std::string& name) { return crescent::HookPathText(crescent::CheckProgram(w.Config(), w.Declared(), "scripts/" + name).path); };
   auto entry = [&](const char* kind, const char* id, const char* file, const char* program, const char* skipped = "") {
@@ -1564,9 +1569,9 @@ void TheStatus() {
     declared.skipped = skipped;
     return declared;
   };
-  service->SetDeclaredPrograms({entry("command", "user.fine", "commands.jsonc", "scripts/fine"), entry("command", "user.fail", "commands.jsonc", "scripts/fail"),
-                                entry("provider", "user.big", "commands.jsonc", "scripts/big"),
-                                entry("live_folder", "user.feed", "live-folders.toml", "scripts/feed", "Turn on Run my programs in Settings > Advanced")});
+  declare_only({entry("command", "user.fine", "commands.jsonc", "scripts/fine"), entry("command", "user.fail", "commands.jsonc", "scripts/fail"),
+                entry("provider", "user.big", "commands.jsonc", "scripts/big"),
+                entry("live_folder", "user.feed", "live-folders.toml", "scripts/feed", "Turn on Run my programs in Settings > Advanced")});
   Check(WaitUntil([&] { return Read(w.StatusFile()).find("user.feed") != std::string::npos; }), "the declared programs are written");
   std::optional<base::DictValue> status = StatusOf(w);
   const base::ListValue* listed = status ? status->FindList("programs") : nullptr;
@@ -1605,7 +1610,7 @@ void TheStatus() {
   // A run of a program nobody declared waits until it is.
   w.Script("later", "echo later");
   Check(w.RunAndWait(w.Command("later")).ok(), "an undeclared program runs");
-  service->SetDeclaredPrograms({entry("command", "user.later", "commands.jsonc", "scripts/later")});
+  declare_only({entry("command", "user.later", "commands.jsonc", "scripts/later")});
   Check(WaitUntil([&] {
           const std::optional<base::DictValue> now = StatusOf(w);
           const base::DictValue* later = now ? Program(*now, "user.later") : nullptr;
@@ -1617,7 +1622,7 @@ void TheStatus() {
   // shared entry's run is not shown on it (nor on an entry of the same file that names another program).
   auto shown = [&](const char* id, const char* file, const char* program) {
     config::ProgramEntry declared = entry("command", id, file, program);
-    service->SetDeclaredPrograms({declared});
+    declare_only({declared});
     std::optional<base::DictValue> now;
     Check(WaitUntil([&] {
             now = StatusOf(w);
@@ -1635,14 +1640,14 @@ void TheStatus() {
   Check(shown("user.fine", "commands.jsonc", "scripts/fine"), "and the first one shows it again");
   config::ProgramEntry moved = entry("command", "user.fine", "commands.jsonc", "scripts/fine");
   moved.resolved += "-elsewhere";
-  service->SetDeclaredPrograms({moved});
+  declare_only({moved});
   Check(WaitUntil([&] {
           const std::optional<base::DictValue> now = StatusOf(w);
           const base::DictValue* item = now ? Program(*now, "user.fine") : nullptr;
           return item && !item->Find("lastRun");
         }),
         "an entry that names the same text but resolves to another file shows no run");
-  service->SetDeclaredPrograms({});
+  declare_only({});
   Check(WaitUntil([&] { return Read(w.StatusFile()).find("\"programs\"") == std::string::npos; }), "an empty list takes the key out again");
   ScriptRunner::Get().Detach(service.get());
   service.reset();

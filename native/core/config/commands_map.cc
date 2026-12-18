@@ -1643,6 +1643,203 @@ std::string CheckFilledPathArgument(std::string_view written, std::string_view f
   return problem.empty() ? std::string("the path does not name a folder on this computer") : problem;
 }
 
+namespace {
+
+// The folders and places `context` gives, as the values a template is filled with. A folder it does not give stays as it was written, and the check refuses it.
+TemplateValues PlaceValues(const CommandContext& context) {
+  TemplateValues values;
+  if (!context.home.empty()) values.home = context.home;
+  if (!context.downloads.empty()) values.downloads = context.downloads;
+  if (!context.documents.empty()) values.documents = context.documents;
+  if (!context.desktop.empty()) values.desktop = context.desktop;
+  const PlaceInputs inputs = InputsOf(&context);
+  for (const auto& named : context.paths) {
+    const ResolvedPlace place = ResolvePlace("{path:" + named.first + "}", inputs, PlaceUse::kPath);
+    if (place.ok) values.paths.emplace_back(named.first, place.path);
+  }
+  return values;
+}
+
+// Why a placeholder of a run has no text to take, or empty when it has one (or is not a text placeholder at all).
+std::string MissingText(PlaceholderKind kind, const RunTexts& texts) {
+  switch (kind) {
+    case PlaceholderKind::kQuery: return texts.query ? std::string() : "it needs text after its alias";
+    case PlaceholderKind::kUrl: return texts.url ? std::string() : "it needs the tab to show a web page";
+    case PlaceholderKind::kHost: return texts.host ? std::string() : "it needs the tab to show a web page";
+    case PlaceholderKind::kTitle: return texts.title ? std::string() : "it has no tab to take a title from";
+    case PlaceholderKind::kSpace: return texts.space ? std::string() : "it has no Space to take a name from";
+    case PlaceholderKind::kDate: return texts.date ? std::string() : "the date is not known";
+    case PlaceholderKind::kTime: return texts.time ? std::string() : "the time is not known";
+    case PlaceholderKind::kValue:
+    case PlaceholderKind::kLabel:
+    case PlaceholderKind::kPath:
+    case PlaceholderKind::kHome:
+    case PlaceholderKind::kDownloads:
+    case PlaceholderKind::kDocuments:
+    case PlaceholderKind::kDesktop:
+    case PlaceholderKind::kSecret: break;
+  }
+  return std::string();
+}
+
+}  // namespace
+
+FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTexts& texts, const CommandContext& context) {
+  FilledRun out;
+  if (written.empty()) {
+    out.problem = "run needs a program";
+    return out;
+  }
+  // A placeholder that needs a text the run was not given refuses the run: it is never left in an argument as it was written.
+  for (const std::string& argument : written) {
+    const TemplateScan scan = ScanTemplate(argument, CommandRunAllow());
+    for (const PlaceholderUse& use : scan.placeholders) {
+      if (std::string missing = MissingText(use.kind, texts); !missing.empty()) {
+        out.problem = std::move(missing);
+        return out;
+      }
+    }
+  }
+  TemplateValues values;
+  values.query = texts.query;
+  values.url = texts.url;
+  values.host = texts.host;
+  values.title = texts.title;
+  values.space = texts.space;
+  values.date = texts.date;
+  values.time = texts.time;
+  // A folder this computer was not given stays as it was written, and the check below refuses it.
+  const TemplateValues places = PlaceValues(context);
+  values.home = places.home;
+  values.downloads = places.downloads;
+  values.documents = places.documents;
+  values.desktop = places.desktop;
+  values.paths = places.paths;
+  FilledArgs filled = FillArguments(written, values, CommandRunAllow());
+  if (!filled.ok) {
+    out.problem = TemplateProblem(filled.kind, filled.name, filled.problem);
+    return out;
+  }
+  for (size_t i = 0; i < written.size() && i < filled.args.size(); ++i) {
+    const ArgumentRole role = i == 0 ? ArgumentRole::kProgram : ArgumentRole::kArgument;
+    std::string problem = CheckFilledPathArgument(written[i], filled.args[i], &context, role);
+    // Nothing after this expands `~/`: there is no shell, and a program's working folder is the config folder. The program is given the full path that was checked.
+    if (problem.empty() && written[i].starts_with("~/")) {
+      filled.args[i] = ResolvePlace(filled.args[i], InputsOf(&context), i == 0 ? PlaceUse::kProgram : PlaceUse::kPath).path;
+      if (filled.args[i].size() > kMaxTemplateArgBytes) problem = "an argument is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
+    }
+    if (!problem.empty()) {
+      out.problem = (i == 0 ? std::string("the program: ") : "argument " + std::to_string(i) + ": ") + problem;
+      return out;
+    }
+  }
+  out.ok = true;
+  out.argv = std::move(filled.args);
+  return out;
+}
+
+namespace {
+
+RunTexts StandInTexts() {
+  RunTexts texts;
+  texts.query = "x";
+  texts.url = "x";
+  texts.host = "x";
+  texts.title = "x";
+  texts.space = "x";
+  texts.date = "x";
+  texts.time = "x";
+  return texts;
+}
+
+// "argument 2: choose a folder ..." and "the program: ..." without what is in front of the sentence.
+std::string WithoutArgumentPrefix(const std::string& problem) {
+  const size_t colon = problem.find(": ");
+  const bool prefixed = problem.rfind("argument ", 0) == 0 || problem.rfind("the program: ", 0) == 0;
+  return prefixed && colon != std::string::npos ? problem.substr(colon + 2) : problem;
+}
+
+std::string PlaceProblemOne(const CommandEntry& entry, const CommandContext& context) {
+  if (entry.kind == CommandKind::kOpen && !entry.open.path.empty()) return FillOpenPath(entry.open.path, context).problem;
+  if (entry.kind == CommandKind::kRun) return WithoutArgumentPrefix(FillRunArguments(entry.argv, StandInTexts(), context).problem);
+  return std::string();
+}
+
+}  // namespace
+
+FilledPath FillOpenPath(std::string_view written, const CommandContext& context) {
+  FilledPath out;
+  const TemplateScan scan = ScanTemplate(written, PathTemplateAllow());
+  if (!scan.problem.empty()) {
+    out.problem = TemplateProblem(scan.kind, scan.name, scan.problem);
+    return out;
+  }
+  const std::string filled = FillTemplate(written, PlaceValues(context));
+  if (std::string problem = CheckFilledPathArgument(written, filled, &context, ArgumentRole::kArgument); !problem.empty()) {
+    out.problem = std::move(problem);
+    return out;
+  }
+  const ResolvedPlace place = ResolvePlace(filled, InputsOf(&context), PlaceUse::kPath);
+  if (!place.ok) {
+    out.problem = PlaceProblem(place, PlaceUse::kPath);
+    return out;
+  }
+  out.ok = true;
+  out.path = place.path;
+  return out;
+}
+
+std::string CommandPlaceProblem(const CommandEntry& entry, const std::vector<CommandEntry>& entries, const CommandContext& context) {
+  if (entry.kind != CommandKind::kSteps) return PlaceProblemOne(entry, context);
+  for (const CommandStep& step : entry.steps) {
+    std::string problem;
+    if (step.kind == StepKind::kOpen && !step.open.path.empty()) {
+      problem = FillOpenPath(step.open.path, context).problem;
+    } else if (step.kind == StepKind::kRun) {
+      problem = WithoutArgumentPrefix(FillRunArguments(step.argv, StandInTexts(), context).problem);
+    } else if (step.kind == StepKind::kCommand) {
+      const auto named = std::find_if(entries.begin(), entries.end(), [&step](const CommandEntry& one) { return one.id == step.command; });
+      if (named != entries.end() && named->kind != CommandKind::kSteps) problem = PlaceProblemOne(*named, context);
+    }
+    if (!problem.empty()) return problem;
+  }
+  return std::string();
+}
+
+bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
+  if (entry.kind == CommandKind::kRun) return true;
+  if (entry.kind != CommandKind::kSteps) return false;
+  for (const CommandStep& step : entry.steps) {
+    if (step.kind == StepKind::kRun) return true;
+    if (step.kind != StepKind::kCommand) continue;
+    const auto named = std::find_if(entries.begin(), entries.end(), [&step](const CommandEntry& one) { return one.id == step.command; });
+    if (named != entries.end() && named->kind == CommandKind::kRun) return true;
+  }
+  return false;
+}
+
+bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
+  // A `run` entry's uses_page and uses_title come from its argument list alone. A provider's come from what its Return does.
+  const auto uses = [](const CommandEntry& one) {
+    return (one.kind == CommandKind::kRun || one.kind == CommandKind::kProvider) && (one.uses_page || one.uses_title);
+  };
+  if (entry.kind != CommandKind::kSteps) return uses(entry);
+  // A chain's own flags say what any of its steps uses, an open among them, so its run steps are read one by one.
+  for (const CommandStep& step : entry.steps) {
+    if (step.kind == StepKind::kRun) {
+      for (const std::string& argument : step.argv) {
+        for (const PlaceholderUse& use : ScanTemplate(argument, CommandRunAllow()).placeholders) {
+          if (use.kind == PlaceholderKind::kUrl || use.kind == PlaceholderKind::kHost || use.kind == PlaceholderKind::kTitle) return true;
+        }
+      }
+    } else if (step.kind == StepKind::kCommand) {
+      const auto named = std::find_if(entries.begin(), entries.end(), [&step](const CommandEntry& one) { return one.id == step.command; });
+      if (named != entries.end() && uses(*named)) return true;
+    }
+  }
+  return false;
+}
+
 std::string FillCommandUrl(std::string_view url_template, std::string_view query, std::string_view page_url, std::string_view host) {
   TemplateValues values;
   values.query = std::string(query);
