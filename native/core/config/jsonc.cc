@@ -30,7 +30,8 @@ class JsoncParser {
       : s_(text),
         max_depth_(std::min(std::max(options.max_depth, 1), kDepthCeiling)),
         max_bytes_(options.max_bytes),
-        max_values_(options.max_values) {}
+        max_values_(options.max_values),
+        array_root_(options.json_array_root) {}
 
   ParseResult Run() {
     ParseResult result;
@@ -134,10 +135,16 @@ class JsoncParser {
       *root = Value::MakeTable();  // an empty file, or only comments
       return true;
     }
-    if (s_[pos_] != '{') return Fail(pos_, "the file must be one { } object, but it starts with " + Describe(pos_));
-    if (!ParseObject(root, 1)) return false;
+    bool list = false;
+    if (array_root_ && s_[pos_] == '[') {
+      list = true;
+      if (!ParseArray(root, 1)) return false;
+    } else {
+      if (s_[pos_] != '{') return Fail(pos_, (array_root_ ? "the file must be one { } object or one [ ] list, but it starts with " : "the file must be one { } object, but it starts with ") + Describe(pos_));
+      if (!ParseObject(root, 1)) return false;
+    }
     if (!SkipBlank()) return false;
-    if (Has()) return Fail(pos_, "unexpected " + Describe(pos_) + " after the closing }");
+    if (Has()) return Fail(pos_, "unexpected " + Describe(pos_) + (list ? " after the closing ]" : " after the closing }"));
     return true;
   }
 
@@ -462,6 +469,7 @@ class JsoncParser {
   int max_depth_;
   size_t max_bytes_;
   size_t max_values_;
+  bool array_root_;
   size_t values_ = 0;
   size_t pos_ = 0;
   size_t bom_ = 0;

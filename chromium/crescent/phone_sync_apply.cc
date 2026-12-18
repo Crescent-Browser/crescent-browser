@@ -38,6 +38,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/last_tab_navigation.h"
+#include "crescent/live_folder_engine.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/space_create_policy.h"
@@ -640,6 +641,7 @@ class Executor {
     }
     ForgetRetainedPin(place.profile, *raw);
     PrefService* prefs = place.profile->GetPrefs();
+    NoteLiveItemRemoved(prefs, *raw);  // removed on the phone: a Live Folder that holds it as an item does not give it back
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
       prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet
@@ -720,6 +722,7 @@ class Executor {
     ForgetRetainedPin(place.profile, *raw);
     ForgetQueuedPinReports(place.profile, *raw);  // (an edit queued just before its window closed would otherwise make the pin the Profile's again)
     PrefService* prefs = place.profile->GetPrefs();
+    NoteLiveItemRemoved(prefs, *raw);  // unpinned on the other computer: placeholders closed here are not the fill's to give back
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
       prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet

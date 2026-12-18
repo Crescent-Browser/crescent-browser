@@ -383,6 +383,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     }
   }
   MarkImportedPins(library, &out);
+  MarkGeneratedPins(folders, &out);
   // A stand-in Space that the person has put a pin or a folder in is theirs for good: the flag goes from the registry now, not only from this snapshot (a pin removed again later does not take the Space back from the Hub).
   for (CollectedSpace& space : out.spaces) {
     if (!space.stand_in || !StandInIsClaimed(out, space) || !prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) continue;

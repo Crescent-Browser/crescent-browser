@@ -1121,6 +1121,7 @@ portable_cpp("config_core") {
     "native/core/config/command_registry_table.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
+    "native/core/config/durations.h",
     "native/core/config/editor.cc",
     "native/core/config/entry_id.h",
     "native/core/config/folder.cc",
@@ -1136,6 +1137,8 @@ portable_cpp("config_core") {
     "native/core/config/layers.cc",
     "native/core/config/links_map.cc",
     "native/core/config/links_map.h",
+    "native/core/config/live_folders_map.cc",
+    "native/core/config/live_folders_map.h",
     "native/core/config/loader.h",
     "native/core/config/menus_map.cc",
     "native/core/config/menus_map.h",
@@ -1196,9 +1199,9 @@ portable_cpp("config_loader_core_smoke") {
 # Hooks (hooks/ in the config folder, hook_*.{h,cc}) are here too: the service lists them, the runner starts them. So is the runner of the programs that commands,
 # providers and Live Folders run (script_runner.*, which shares program_files.* and hook_process.* with the hooks).
 source_set("config_service") {
-  sources = [ "command_file_entries.cc", "command_file_entries.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "menu_file_entries.cc", "menu_file_entries.h", "program_files.cc", "program_files.h", "safe_mode.cc", "safe_mode.h", "script_runner.cc", "script_runner.h", "theme_save.h" ]
+  sources = [ "command_file_entries.cc", "command_file_entries.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "live_folder_engine.cc", "live_folder_engine.h", "live_folder_file_entries.cc", "live_folder_file_entries.h", "live_script_state.cc", "live_script_state.h", "menu_file_entries.cc", "menu_file_entries.h", "program_files.cc", "program_files.h", "safe_mode.cc", "safe_mode.h", "script_runner.cc", "script_runner.h", "theme_save.h" ]
   public_deps = [ ":command_bar_rank", ":config_core", ":menu_bar", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
-  deps = [ ":read_regular_file" ]
+  deps = [ ":read_regular_file", ":workspace_registry" ]  # live_script_state.cc makes folders with the registry's own functions
   if (is_mac) {
     sources += [ "safe_mode_mac.mm" ]
     frameworks = [ "AppKit.framework", "CoreFoundation.framework" ]
@@ -1233,6 +1236,13 @@ executable("menus_file_smoke") {
   testonly = true
   sources = [ "menus_file_smoke.cc" ]
   deps = [ ":config_service", ":menu_bar", ":sidebar_commands", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+# Live Folders that a program fills (live-folders.toml): what a folder holds and says as plain functions, and the engine the browser runs (live_folder_engine.h) with
+# stand-ins for its windows and its program runner.
+executable("live_script_smoke") {
+  testonly = true
+  sources = [ "live_script_smoke.cc", "sidebar_outline.h", "spaces_board_policy.h" ]
+  deps = [ ":config_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("links_file_smoke") {
   testonly = true
@@ -1295,13 +1305,13 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, keybindings.reference.toml, migrations, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
 if (is_mac) {
   bundle_data("crescent_defaults") {
-    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/menus.toml", "defaults/settings.toml" ]
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/settings.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",
@@ -1334,6 +1344,7 @@ if (is_mac) {
       "defaults/agents/skills/crescent/hooks.md",
       "defaults/agents/skills/crescent/keybindings.md",
       "defaults/agents/skills/crescent/links.md",
+      "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
       "defaults/agents/skills/crescent/programs.md",
       "defaults/agents/skills/crescent/settings.md",

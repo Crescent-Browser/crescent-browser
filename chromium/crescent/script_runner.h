@@ -166,6 +166,8 @@ class ScriptRunner {
   // When this returns, no program is being started on an older answer: SetAllowed(false) waits for a start that is in progress, and none begins after it.
   void SetAllowed(bool allowed);
   bool allowed() const { return allowed_; }
+  // Why no program can start now, whatever it is (config::ProgramStartRefusal: the switch, or a system programs do not run on); empty when they can. UI thread.
+  std::string StartRefusal() const;
 
   // The very end of a browser's shutdown (ConfigService::StopBrowserService): as Quit, and then KILL goes at once to the group of every program whose first process has
   // not been reaped (the ones that ignored TERM, and the ones that ended at TERM and left something behind), in every set of groups first, and then each of those leaders is

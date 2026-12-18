@@ -31,6 +31,7 @@
 #include "native/core/config/keybindings_map.h"
 #include "native/core/config/links_map.h"
 #include "native/core/config/loader.h"
+#include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/places.h"
 #include "native/core/config/settings_map.h"
@@ -1221,7 +1222,7 @@ void CheckExample(const Block& block, const std::string& where) {
   const std::string label = where + " line " + std::to_string(block.line);
   std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
   std::string file;
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
     if (Has(first, name)) file = name;
   }
   if (file.empty()) return;  // a shell example, or a fragment
@@ -1245,6 +1246,8 @@ void CheckExample(const Block& block, const std::string& where) {
   } else if (file == "menus.toml") {
     // The entries of commands.jsonc a guide's example may name.
     warnings = config::ResolveMenus(parsed.value, std::vector<std::string>{"user.board", "user.github_search", "user.standup"}, {}).warnings;
+  } else if (file == "live-folders.toml") {
+    warnings = config::ResolveLiveFolders(parsed.value).warnings;
   } else if (file == "crescent.toml") {
     const config::ThemeFile theme = config::ReadThemeFile(body);
     Check(theme.ok, label + ": the theme file is read: " + theme.error);
@@ -2467,6 +2470,73 @@ void MenusFiles(const Sandbox& box) {
   Check(missing_file && missing_file->GetString({"state"}) == "missing" && missing_document.GetInteger({"warningCount"}) == 0, "no menus.toml of the person's: the shipped default alone, which says nothing");
 }
 
+// live-folders.toml (v0.2 step 3, PR 3.8): each table is read on its own, a program that is a place this computer lacks is a warning, and local/live-folders.toml is laid over
+// the shared file by id with each file told about its own tables.
+void LiveFoldersFiles(const Sandbox& box) {
+  g_section = "live folders";
+  const fs::path folder = box.root / "live-folders-files";
+  const std::string review = "[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/prs-to-review\"]\nevery = \"10m\"\nmax_items = 8\n";
+  Write(folder / "live-folders.toml", review);
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a good live-folders.toml");
+  const config::Value document = Json(ok.out, "live folders");
+  const config::Value* file = FileNamed(document, "live-folders.toml");
+  Check(file && file->GetString({"state"}) == "ok", "live-folders.toml is listed and ok");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings");
+  Check(FileNamed(document, "local/live-folders.toml") == nullptr, "a missing local/live-folders.toml is not listed");
+
+  // A table that is wrong is a warning for that table, with the file named; the others still apply.
+  Write(folder / "live-folders.toml", review + "[live.slow]\nname = \"Slow\"\nspace = \"Work\"\nrun = [\"scripts/slow\"]\nevery = \"30s\"\n[live.typo]\nname = \"T\"\nspace = \"Work\"\nrun = [\"scripts/t\"]\nevry = \"10m\"\n");
+  Result warned = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad table is a warning");
+  CheckHas(warned.out, "live-folders.toml", "the file is named");
+  CheckHas(warned.out, "live.slow: every must be from 5m to 24h", "an interval out of range");
+  CheckHas(warned.out, "live.typo: unknown key \"evry\"; use name, space, profile, run, every and max_items", "a misspelled key");
+  Check(warned.out.find("live.review") == std::string::npos, "the good table is not mentioned");
+  Check(Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders warned").GetInteger({"warningCount"}) == 2, "two warnings");
+
+  // A program in a place this computer does not have is a warning (the browser waits for it); a place that is in local/paths.toml is not.
+  Write(folder / "live-folders.toml", "[live.books]\nname = \"Books\"\nspace = \"Work\"\nrun = [\"{path:finance}/books\"]\n");
+  const config::Value waiting = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders waiting");
+  Check(waiting.GetInteger({"warningCount"}) == 1 && HasFileWarning(FileNamed(waiting, "live-folders.toml"), "live.books: "), "a place this computer lacks is said");
+  Write(folder / "local" / "paths.toml", "[paths]\nfinance = \"/Volumes/Work/Finance\"\n");
+  const config::Value placed = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders placed");
+  Check(placed.GetInteger({"warningCount"}) == 0, "a place that local/paths.toml names is not");
+  Write(folder / "local" / "paths.toml", "");
+
+  // local/live-folders.toml is laid over the shared file by id. Each file is told about its own tables only.
+  Write(folder / "live-folders.toml", review);
+  Write(folder / "local" / "live-folders.toml", "[live.review]\nname = \"Review here\"\nspace = \"Work\"\nrun = [\"/opt/tools/prs\"]\nmax_items = 99\n[live.mine]\nname = \"Mine\"\nspace = \"Work\"\nrun = [\"scripts/mine\"]\n");
+  const config::Value local = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders local");
+  const config::Value* local_file = FileNamed(local, "local/live-folders.toml");
+  Check(local_file && local_file->GetString({"state"}) == "ok", "local/live-folders.toml is listed once it exists");
+  Check(HasFileWarning(local_file, "live.review: max_items must be a whole number from 1 to 50"), "the local file is told about its own table");
+  Check(FileWarnings(FileNamed(local, "live-folders.toml")).empty(), "the shared file is not");
+  Check(local.GetInteger({"warningCount"}) == 1, "one warning in all");
+  Write(folder / "local" / "live-folders.toml", "[lvie.mine]\nname = \"Mine\"\n");
+  const config::Value typo = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders local typo");
+  Check(HasFileWarning(FileNamed(typo, "local/live-folders.toml"), "unknown key \"lvie\"; live-folders.toml has [live.<id>] tables only"), "a local typo of the key is the local file's");
+  Write(folder / "local" / "live-folders.toml", "");
+
+  // Safe mode is the browser's: the program reads the folder either way.
+  const Result safe_mode = RunWith(box, {"config", "check", "--json", "--dir", folder.string()}, {{"HOME", box.home.string()}, {"CRESCENT_SAFE_MODE", "1"}}, box.defaults.string());
+  CheckCode(safe_mode.code, 0, "config check with CRESCENT_SAFE_MODE=1");
+  Check(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out == safe_mode.out, "the same answer as without the variable");
+
+  // A table that does not parse makes the file unreadable, and says which line.
+  Write(folder / "live-folders.toml", "[live.review\nname = \"Review\"\n");
+  Result broken = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(broken.code, 1, "a live-folders.toml that does not parse");
+  CheckHas(broken.out, "live-folders.toml", "is named");
+
+  // A missing file: no folders, nothing to say.
+  const fs::path none = box.root / "live-folders-none";
+  Write(none / "settings.toml", "");
+  const config::Value missing_document = Json(RunCli(box, {"config", "check", "--json", "--dir", none.string()}).out, "no live folders file");
+  const config::Value* missing_file = FileNamed(missing_document, "live-folders.toml");
+  Check(missing_file && missing_file->GetString({"state"}) == "missing" && missing_document.GetInteger({"warningCount"}) == 0, "no live-folders.toml of the person's: the shipped default alone, which says nothing");
+}
+
 void LocalFiles(const Sandbox& box) {
   g_section = "local files";
   const fs::path folder = box.root / "local-files";
@@ -2754,6 +2824,7 @@ int main(int argc, char** argv) {
   ConfigCheck(box);
   LocalFiles(box);
   MenusFiles(box);
+  LiveFoldersFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);

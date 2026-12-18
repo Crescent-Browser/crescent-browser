@@ -10,6 +10,7 @@
 #include "crescent/import_materializer.h"
 #include "crescent/keychain_namespace.h"
 #include "crescent/onboarding.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/live_folders.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/folder_registry.h"
@@ -197,9 +198,18 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
                  base::BindRepeating(&CrescentAutoArchive::Run, base::Unretained(this)));
     // Live Folders follow their feeds; each folder refreshes at most every
     // 30 minutes however many windows its Profile has.
-    live_timer_.Start(FROM_HERE, base::Minutes(5), base::BindRepeating(
+    live_timer_.Start(FROM_HERE, base::Minutes(1), base::BindRepeating(
         [](base::WeakPtr<BrowserWindowInterface> browser) {
-          if (browser) crescent::RefreshLiveFolders(browser.get());
+          if (browser) crescent::TickLiveFolders(browser.get());
+        }, browser_));
+    // live-folders.toml: a folder is made soon after the file gains an entry, and its program run; an entry whose program, Space, Profile or number of items changed is run
+    // at once, while a change of its name or of `every` alone runs nothing early. Not inside the config service's own notice.
+    live_file_subscription_ = crescent::LiveFolderFileEntries::Get().Subscribe(base::BindRepeating(
+        [](base::WeakPtr<BrowserWindowInterface> browser) {
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+              base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
+                if (window) crescent::RefreshLiveFolders(window.get());
+              }, browser));
         }, browser_));
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,
         base::BindOnce([](base::WeakPtr<BrowserWindowInterface> browser) {
@@ -332,6 +342,7 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
   PrefChangeRegistrar preferences_;
   base::RepeatingTimer timer_;
   base::RepeatingTimer live_timer_;
+  base::CallbackListSubscription live_file_subscription_;
   base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_observation_{this};
   base::ScopedObservation<ProfileAttributesStorage, ProfileAttributesStorageObserver> attributes_observation_{this};
   base::WeakPtrFactory<CrescentAutoArchive> weak_import_{this};
@@ -400,6 +411,8 @@ class ProgramsSwitchWatch {
   }
   void Changed() {
     ScriptRunner::Get().SetAllowed(local_state_->FindPreference(kProgramsAllowedPref) && local_state_->GetBoolean(kProgramsAllowedPref));
+    // Turned on, the Live Folders that waited for it run at once.
+    LiveProgramsSwitchChanged();
   }
   // The preferences go away with the browser: nothing may start, and the observer lets go of them.
   void Stop() {

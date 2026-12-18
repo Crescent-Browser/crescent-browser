@@ -1,34 +1,46 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/live_folders.h"
 
-#include <algorithm>
 #include <map>
-#include <optional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/invalidate_type.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
 #include "crescent/folder_registry.h"
+#include "crescent/link_file_routes.h"
 #include "crescent/live_feed.h"
+#include "crescent/live_folder_engine.h"
+#include "crescent/live_folder_file_entries.h"
+#include "crescent/live_script_state.h"
+#include "crescent/script_runner.h"
 #include "crescent/space_menu.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -46,14 +58,14 @@
 namespace crescent {
 namespace {
 
+// The browser's side of crescent/live_folder_engine.h: its windows, its Profiles, the network and the program runner. What is done with them is in the engine.
+
 using Window = base::WeakPtr<BrowserWindowInterface>;
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kFeedAddressField);
 
-constexpr char kPlaceholderName[] = "Live Folder";
 constexpr size_t kMaxFeedBytes = 2 * 1024 * 1024;
 constexpr size_t kMaxItems = 25;
-constexpr base::TimeDelta kRefreshInterval = base::Minutes(30);
 
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
     net::DefineNetworkTrafficAnnotation("crescent_live_folder", R"(
@@ -75,20 +87,6 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         policy_exception_justification: "Not implemented."
       })");
 
-// Per-folder refresh bookkeeping, shared by every window of a Profile.
-struct FeedState {
-  base::TimeTicks last;
-  bool running = false;
-  int failures = 0;
-};
-// A feed that could not be read (offline, slow, not a feed) is tried again
-// sooner than the regular interval: 5, 10, then 20 minutes, then every 30.
-constexpr base::TimeDelta kRetryDelay = base::Minutes(5);
-std::map<std::string, FeedState>& Feeds() {
-  static base::NoDestructor<std::map<std::string, FeedState>> feeds;
-  return *feeds;
-}
-
 std::vector<BrowserWindowInterface*> ProfileWindows(Profile* profile) {
   std::vector<BrowserWindowInterface*> windows;
   for (auto* browser : GetAllBrowserWindowInterfaces())
@@ -99,194 +97,206 @@ std::vector<BrowserWindowInterface*> ProfileWindows(Profile* profile) {
   return windows;
 }
 
-void Finish(const std::string& folder, bool ok = true) {
-  auto& state = Feeds()[folder];
-  state.running = false;
-  if (ok) {
-    state.failures = 0;
-    return;
-  }
-  const base::TimeDelta wait = std::min(kRetryDelay * (1 << std::min(state.failures, 3)), kRefreshInterval);
-  ++state.failures;
-  state.last = base::TimeTicks::Now() - kRefreshInterval + wait;
+std::string KeyOf(Profile* profile) { return profile->GetPath().AsUTF8Unsafe(); }
+
+bool CanRunLiveFolders(BrowserWindowInterface* window) {
+  return window && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->GetProfile()->IsOffTheRecord();
 }
 
-// The feed items a Live Folder stored: identity, address and title. (Early
-// builds stored identities only; those items come back with the next fetch.)
-std::vector<SpaceTabSpec> StoredItems(const base::DictValue& folder) {
-  std::vector<SpaceTabSpec> items;
-  const auto* list = folder.FindList(kLiveItemsKey);
-  const auto* id = folder.FindString("id");
-  if (!list || !id) return items;
-  for (const auto& value : *list) {
-    SpaceTabSpec spec;
-    if (value.is_string()) {
-      spec.identity = value.GetString();
-    } else if (const auto* item = value.GetIfDict()) {
-      const auto* identity = item->FindString("id");
-      const auto* url = item->FindString("url");
-      const auto* title = item->FindString("title");
-      if (!identity || !url) continue;
-      spec.identity = *identity;
-      spec.url = *url;
-      if (title) spec.title = *title;
-    } else {
-      continue;
-    }
-    spec.folder = *id;
-    spec.pinned = true;
-    items.push_back(std::move(spec));
-  }
-  return items;
-}
+class ChromeLiveWindow : public LiveFolderWindow {
+ public:
+  explicit ChromeLiveWindow(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) {}
 
-// Gives `window` the folder's items it does not have yet. Every window of a
-// Profile keeps its own unloaded copy of each Live Folder (the items come
-// from the feed, not from the user), so a second window shows them too.
-void FillWindow(BrowserWindowInterface* window, const std::string& space,
-                const std::vector<SpaceTabSpec>& items) {
-  std::set<std::string> present;
-  for (auto* tab : *window->GetTabStripModel()) present.insert(TabArchiveIdentity(tab->GetContents()));
-  std::vector<SpaceTabSpec> missing;
-  for (const auto& item : items) {
-    const GURL url(item.url);
-    if (item.identity.empty() || present.contains(item.identity) || !url.is_valid() ||
-        !url.SchemeIsHTTPOrHTTPS()) {
-      continue;
+  std::vector<LiveTab> Tabs() override {
+    std::vector<LiveTab> tabs;
+    listed_.clear();
+    if (!window_) return tabs;
+    for (auto* tab : *window_->GetTabStripModel()) {
+      content::WebContents* contents = tab->GetContents();
+      // A Favorite is shown in the sidebar's grid, not in the folder it was made in.
+      tabs.push_back({TabArchiveIdentity(contents), IsFavorite(contents) ? std::string() : TabFolder(contents), tab->IsPinned()});
+      listed_.push_back(contents->GetWeakPtr());
     }
-    missing.push_back(item);
-  }
-  AddUnloadedSpaceTabs(window, missing, space);
-}
-
-// Brings the folder's pins in line with the feed in every window of the
-// Profile: new items become unloaded pins, items that left the feed close.
-// The user's own pins stay.
-void ApplyFeed(Window window, std::string folder_id, std::string feed_title, std::vector<FeedItem> items) {
-  Finish(folder_id);
-  if (!window) return;
-  Profile* profile = window->GetProfile();
-  auto* prefs = profile->GetPrefs();
-  if (!HasWritableSidebarFolders(prefs)) return;
-  auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
-  const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);
-  const auto* record = FindSidebarFolder(folders, folder_id);
-  if (!record || !record->FindString(kLiveFeedKey)) return;
-  const std::string space = *record->FindString("space_id");
-  std::set<std::string> previous;
-  // An item already stored keeps its identity whatever the folder's id is now: Delete Space with Move gives a Live Folder a new id in the receiving Space, and an identity derived from the new id
-  // would close every pin and make them again (and bring back an item the person closed).
-  std::map<std::string, std::string> stored_identity;
-  for (const auto& item : StoredItems(*record)) {
-    previous.insert(item.identity);
-    if (!item.url.empty()) stored_identity.emplace(item.url, item.identity);
+    return tabs;
   }
 
-  std::vector<SpaceTabSpec> current;
-  base::ListValue stored;
-  std::set<std::string> current_ids;
-  for (const auto& item : items) {
-    const auto known = stored_identity.find(item.url);
-    const std::string identity = known != stored_identity.end() ? known->second : ImportUUID("live-folder/" + folder_id + "/" + item.url);
-    if (!current_ids.insert(identity).second) continue;
-    SpaceTabSpec spec;
-    spec.identity = identity;
-    spec.url = item.url;
-    spec.title = std::string(base::TruncateUTF8ToByteSize(item.title.empty() ? std::string(GURL(item.url).host()) : item.title, 300));
-    spec.folder = folder_id;
-    spec.pinned = true;
-    stored.Append(base::DictValue().Set("id", spec.identity).Set("url", spec.url).Set("title", spec.title));
-    current.push_back(std::move(spec));
-  }
-  // Items that left the feed close in every window. The Profile stops keeping their pins whether or not a window holds one (window_pins.h): a window may hold only some of the folder's items.
-  for (const std::string& identity : previous)
-    if (!current_ids.contains(identity)) ForgetRetainedPin(profile, identity);
-  std::vector<base::WeakPtr<content::WebContents>> stale;
-  for (auto* browser : ProfileWindows(profile))
-    for (auto* tab : *browser->GetTabStripModel()) {
-      const auto identity = TabArchiveIdentity(tab->GetContents());
-      if (previous.contains(identity) && !current_ids.contains(identity))
-        stale.push_back(tab->GetContents()->GetWeakPtr());
+  void AddPins(const std::vector<LivePin>& pins, const std::string& space_id) override {
+    if (!window_) return;
+    std::vector<SpaceTabSpec> specs;
+    for (const LivePin& pin : pins) {
+      SpaceTabSpec spec;
+      spec.identity = pin.identity;
+      spec.url = pin.url;
+      spec.title = pin.title;
+      spec.folder = pin.folder;
+      spec.pinned = true;
+      specs.push_back(std::move(spec));
     }
-  for (const auto& contents : stale) {
-    if (!contents) continue;
-    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents.get());
-    if (!tab || !tab->GetBrowserWindowInterface()) continue;
+    AddUnloadedSpaceTabs(window_.get(), specs, space_id);
+  }
+
+  void ClosePin(size_t index) override {
+    content::WebContents* contents = Listed(index);
+    auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!tab || !tab->GetBrowserWindowInterface()) return;
     auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
-    const int index = model->GetIndexOfWebContents(contents.get());
-    if (index == TabStripModel::kNoTab) continue;
-    if (tab->IsPinned()) ForgetPinWhenClosed(contents.get());  // also while its page asks whether to leave (window_pins.h)
-    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+    const int at = model->GetIndexOfWebContents(contents);
+    if (at == TabStripModel::kNoTab) return;
+    ForgetPinWhenClosed(contents);  // also while its page asks whether to leave (window_pins.h)
+    model->CloseWebContentsAt(at, TabCloseTypes::CLOSE_NONE);
   }
-  for (auto& value : *folders.FindList("folders")) {
-    auto& folder = value.GetDict();
-    if (*folder.FindString("id") != folder_id) continue;
-    folder.Set(kLiveItemsKey, std::move(stored));
-    break;
+
+  // "Not open yet" is "unloaded" (crescent_stash.h): the pin shows the title it was made with. One the person has opened shows the page's own.
+  bool RetitleUnopened(size_t index, const std::string& title) override {
+    content::WebContents* contents = Listed(index);
+    if (!contents || !IsStashed(contents)) return false;
+    content::NavigationEntry* entry = contents->GetController().GetVisibleEntry();
+    if (!entry) return false;
+    entry->SetTitle(base::UTF8ToUTF16(title));
+    contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TITLE);
+    return true;
   }
-  // A new Live Folder takes the feed's name.
-  if (*record->FindString("name") == kPlaceholderName) {
-    if (const auto name = NormalizeSpaceName(base::UTF8ToUTF16(std::string(base::TruncateUTF8ToByteSize(feed_title, 200))))) {
-      auto renamed = folders.Clone();
-      if (RenameSidebarFolder(renamed, registry, folder_id, *name)) folders = std::move(renamed);
-    }
+
+  void Redraw() override {
+    if (window_) RefreshSpaces(window_.get(), false);
   }
-  if (!IsValidSidebarFolders(folders, registry)) return;
-  prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-  // Only items new to the feed are added: one the user closed stays closed.
-  std::erase_if(current, [&](const SpaceTabSpec& spec) { return previous.contains(spec.identity); });
-  for (auto* browser : ProfileWindows(profile)) FillWindow(browser, space, current);
+
+ private:
+  content::WebContents* Listed(size_t index) const { return index < listed_.size() ? listed_[index].get() : nullptr; }
+
+  Window window_;
+  std::vector<base::WeakPtr<content::WebContents>> listed_;  // the pages Tabs() last gave, in its order
+};
+
+// A feed's items as the folder shows them: the feed's own addresses, the title the feed gave, cut at 300 bytes, or the site's name.
+std::vector<config::LiveItem> FeedItemsToShow(const std::vector<FeedItem>& items) {
+  std::vector<config::LiveItem> shown;
+  for (const auto& item : items) {
+    config::LiveItem next;
+    next.url = item.url;
+    next.title = std::string(base::TruncateUTF8ToByteSize(item.title.empty() ? std::string(GURL(item.url).host()) : item.title, config::kMaxLiveItemTitleBytes));
+    shown.push_back(std::move(next));
+  }
+  return shown;
 }
 
-void Fetched(Window window, std::string folder, std::unique_ptr<network::SimpleURLLoader> loader,
-             std::optional<std::string> body) {
-  if (!body || !window) {
-    Finish(folder, /*ok=*/false);
+using FeedDone = base::OnceCallback<void(std::optional<LiveFeedAnswer>)>;
+
+void Fetched(std::unique_ptr<network::SimpleURLLoader> loader, FeedDone done, std::optional<std::string> body) {
+  if (!body) {
+    std::move(done).Run(std::nullopt);
     return;
   }
   data_decoder::DataDecoder::ParseXmlIsolated(
       *body, data_decoder::mojom::XmlParser::WhitespaceBehavior::kIgnore,
       base::BindOnce(
-          [](Window window, std::string folder, data_decoder::DataDecoder::ValueOrError result) {
-            if (!result.has_value()) {
-              Finish(folder, /*ok=*/false);
-              return;
+          [](FeedDone done, data_decoder::DataDecoder::ValueOrError result) {
+            std::optional<LiveFeedAnswer> answer;
+            // Some other XML reply: the folder keeps its items and tries again.
+            if (result.has_value()) {
+              if (auto feed = ReadFeed(*result, kMaxItems)) answer = LiveFeedAnswer{std::move(feed->title), FeedItemsToShow(feed->items)};
             }
-            auto feed = ReadFeed(*result, kMaxItems);
-            if (!feed) {  // Some other XML reply: the folder keeps its items and tries again.
-              Finish(folder, /*ok=*/false);
-              return;
-            }
-            ApplyFeed(window, folder, std::move(feed->title), std::move(feed->items));
+            std::move(done).Run(std::move(answer));
           },
-          window, folder));
+          std::move(done)));
 }
 
-void RefreshFolder(BrowserWindowInterface* window, const std::string& folder, const GURL& feed, bool force) {
-  auto& state = Feeds()[folder];
-  if (state.running || (!force && !state.last.is_null() && base::TimeTicks::Now() - state.last < kRefreshInterval))
-    return;
-  state.running = true;
-  state.last = base::TimeTicks::Now();
-  auto request = std::make_unique<network::ResourceRequest>();
-  request->url = feed;
-  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-  auto loader = network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
-  loader->SetTimeoutDuration(base::Seconds(30));
-  auto factory = window->GetProfile()->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
-  auto* raw = loader.get();
-  raw->DownloadToString(factory.get(),
-                        base::BindOnce(&Fetched, window->GetWeakPtr(), folder, std::move(loader)),
-                        kMaxFeedBytes);
-}
+class ChromeLiveProfile : public LiveFolderProfile {
+ public:
+  explicit ChromeLiveProfile(Profile* profile) : profile_(profile) {}
 
-bool IsFeedAddress(const GURL& url) {
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) return false;
-  // A real host: a domain name with a dot, an IP address, or localhost.
-  const std::string host(url.host());
-  return url.HostIsIPAddress() || host == "localhost" ||
-         (host.find('.') != std::string::npos && host.find('%') == std::string::npos);
-}
+  std::string Key() override { return KeyOf(profile_); }
+  std::string Name() override { return LinkRouteProfileName(profile_); }
+  bool IsPrivate() override { return profile_->IsOffTheRecord(); }
+  PrefService* Prefs() override { return profile_->GetPrefs(); }
+
+  std::vector<std::unique_ptr<LiveFolderWindow>> Windows() override {
+    std::vector<std::unique_ptr<LiveFolderWindow>> windows;
+    for (auto* browser : ProfileWindows(profile_)) windows.push_back(std::make_unique<ChromeLiveWindow>(browser));
+    return windows;
+  }
+
+  std::vector<LiveKeptPin> KeptPins() override {
+    FlushPinSync();  // a pin moved a moment ago is where it was moved to
+    std::vector<LiveKeptPin> pins;
+    const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(profile_);
+    if (!kept) return pins;
+    for (const RetainedPin& pin : *kept) pins.push_back({pin.identity, pin.url, pin.favorite ? std::string() : pin.folder});
+    return pins;
+  }
+
+  void ForgetPin(const std::string& identity) override { ForgetRetainedPin(profile_, identity); }
+  void UpdatePinTitle(const std::string& identity, const std::string& title) override { UpdateRetainedPinTitle(profile_, identity, title); }
+  std::string IdentityFor(const std::string& text) override { return ImportUUID(text); }
+
+  void FetchFeed(const GURL& address, FeedDone done) override {
+    auto request = std::make_unique<network::ResourceRequest>();
+    request->url = address;
+    request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+    auto loader = network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+    loader->SetTimeoutDuration(base::Seconds(30));
+    auto factory = profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+    auto* raw = loader.get();
+    raw->DownloadToString(factory.get(), base::BindOnce(&Fetched, std::move(loader), std::move(done)), kMaxFeedBytes);
+  }
+
+ private:
+  const raw_ptr<Profile> profile_;
+};
+
+// The one engine of the browser, over the browser itself. It also watches for a Profile's last window closing: its program runs are cancelled then.
+class ChromeLiveFolders : public LiveFolderHost, public BrowserCollectionObserver {
+ public:
+  static ChromeLiveFolders& Get() {
+    static base::NoDestructor<ChromeLiveFolders> folders;  // lives as long as the browser
+    return *folders;
+  }
+
+  LiveFolderEngine& engine() { return engine_; }
+
+  // LiveFolderHost
+  std::vector<std::string> ProfileKeys() override {
+    std::set<std::string> keys;
+    for (auto* browser : GetAllBrowserWindowInterfaces()) {
+      if (CanRunLiveFolders(browser) && CanUseSpaces(browser)) keys.insert(KeyOf(browser->GetProfile()));
+    }
+    return std::vector<std::string>(keys.begin(), keys.end());
+  }
+  std::unique_ptr<LiveFolderProfile> FindProfile(const std::string& key) override {
+    // A private Profile has its own Profile's path: it is never the one found.
+    for (auto* browser : GetAllBrowserWindowInterfaces()) {
+      if (CanRunLiveFolders(browser) && CanUseSpaces(browser) && KeyOf(browser->GetProfile()) == key) {
+        return std::make_unique<ChromeLiveProfile>(browser->GetProfile());
+      }
+    }
+    return nullptr;
+  }
+  uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override {
+    return ScriptRunner::Get().Run(std::move(request), std::move(done));
+  }
+  void CancelProgram(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
+  std::string ProgramsRefusal() override { return ScriptRunner::Get().StartRefusal(); }
+  base::FilePath DeclaringFile() override { return LiveFolderFileEntries::Get().DeclaringFile(); }
+  base::TimeTicks Ticks() override { return base::TimeTicks::Now(); }
+  base::Time Now() override { return base::Time::Now(); }
+  std::string ClockText(base::Time time) override { return LiveClockText(time); }
+
+  // BrowserCollectionObserver
+  void OnBrowserClosed(BrowserWindowInterface* closed) override {
+    if (!CanRunLiveFolders(closed)) return;
+    for (auto* browser : ProfileWindows(closed->GetProfile())) {
+      if (browser != closed) return;
+    }
+    engine_.LastWindowClosed(KeyOf(closed->GetProfile()));
+  }
+
+ private:
+  friend class base::NoDestructor<ChromeLiveFolders>;
+  ChromeLiveFolders() { windows_.Observe(GlobalBrowserCollection::GetInstance()); }
+
+  LiveFolderEngine engine_{this};
+  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> windows_{this};
+};
 
 class NewLiveFolderDelegate : public ui::DialogModelDelegate {
  public:
@@ -300,12 +310,12 @@ class NewLiveFolderDelegate : public ui::DialogModelDelegate {
     if (text.empty() || text.find_first_of(u" \t\n") != std::u16string::npos) return false;
     GURL feed(text);
     if (!feed.is_valid() && !text.empty()) feed = GURL(u"https://" + text);
-    if (!IsFeedAddress(feed)) return false;
+    if (!IsLiveFeedAddress(feed)) return false;
     auto* prefs = window_->GetProfile()->GetPrefs();
     if (!HasWritableSidebarFolders(prefs)) return true;
     const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);
     auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
-    const auto id = CreateSidebarFolder(folders, registry, space_, base::UTF8ToUTF16(std::string(kPlaceholderName)));
+    const auto id = CreateSidebarFolder(folders, registry, space_, base::UTF8ToUTF16(std::string(kLiveFeedPlaceholderName)));
     if (!id) return false;
     for (auto& value : *folders.FindList("folders")) {
       auto& folder = value.GetDict();
@@ -314,8 +324,9 @@ class NewLiveFolderDelegate : public ui::DialogModelDelegate {
       folder.Set(kLiveItemsKey, base::ListValue());
     }
     prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-    RefreshSpaces(window_.get(), false);
-    RefreshFolder(window_.get(), *id, feed, /*force=*/true);
+    ChromeLiveProfile profile(window_->GetProfile());
+    for (const auto& window : profile.Windows()) window->Redraw();
+    ChromeLiveFolders::Get().engine().RefreshNow(profile, *id);
     return true;
   }
 
@@ -349,43 +360,45 @@ void ShowNewLiveFolder(BrowserWindowInterface* window, const std::string& space_
 }
 
 void RefreshLiveFolders(BrowserWindowInterface* window) {
-  if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      window->GetProfile()->IsOffTheRecord()) {
-    return;
-  }
-  auto* prefs = window->GetProfile()->GetPrefs();
-  const auto& folders = prefs->GetDict(kSidebarFoldersPref);
-  const auto* list = folders.FindList("folders");
-  if (!list) return;
-  for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* feed = folder.FindString(kLiveFeedKey);
-    const auto* id = folder.FindString("id");
-    if (feed && id && IsFeedAddress(GURL(*feed))) RefreshFolder(window, *id, GURL(*feed), /*force=*/false);
-  }
+  if (!CanRunLiveFolders(window)) return;
+  ChromeLiveProfile profile(window->GetProfile());
+  ChromeLiveFolders::Get().engine().Refresh(profile);
+}
+
+void TickLiveFolders(BrowserWindowInterface* window) {
+  if (!CanRunLiveFolders(window)) return;
+  ChromeLiveProfile profile(window->GetProfile());
+  ChromeLiveFolders::Get().engine().Tick(profile);
+}
+
+// Posted: the first look comes from the first window's setup, and the engine's refresh must not run in the middle of it.
+void LiveProgramsSwitchChanged() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] { ChromeLiveFolders::Get().engine().SwitchChanged(); }));
+}
+
+void RefreshLiveFolderNow(BrowserWindowInterface* window, const std::string& folder_id) {
+  if (!CanRunLiveFolders(window)) return;
+  ChromeLiveProfile profile(window->GetProfile());
+  ChromeLiveFolders::Get().engine().RefreshNow(profile, folder_id);
+}
+
+void MakeLiveScriptFolder(BrowserWindowInterface* window, const std::string& entry_id) {
+  if (!CanRunLiveFolders(window)) return;
+  ChromeLiveProfile profile(window->GetProfile());
+  ChromeLiveFolders::Get().engine().MakeScriptFolder(profile, entry_id);
+}
+
+LiveFolderNotice NoticeForLiveFolder(BrowserWindowInterface* window, const std::string& folder_id) {
+  if (!window) return LiveFolderNotice();
+  ChromeLiveProfile profile(window->GetProfile());
+  return ChromeLiveFolders::Get().engine().Notice(profile, folder_id);
 }
 
 void FillLiveFolders(BrowserWindowInterface* window) {
-  if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      window->GetProfile()->IsOffTheRecord() || !CanUseSpaces(window)) {
-    return;
-  }
-  const auto& registry = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
-  const auto* list = window->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref).FindList("folders");
-  if (!list) return;
-  for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* space = folder.FindString("space_id");
-    if (!folder.FindString(kLiveFeedKey) || !space || !HasSpaceID(registry, *space)) continue;
-    // A window restored with some of the items keeps the user's closures.
-    const auto items = StoredItems(folder);
-    std::set<std::string> ids;
-    for (const auto& item : items) ids.insert(item.identity);
-    bool has_any = false;
-    for (auto* tab : *window->GetTabStripModel())
-      if (ids.contains(TabArchiveIdentity(tab->GetContents()))) { has_any = true; break; }
-    if (!has_any) FillWindow(window, *space, items);
-  }
+  if (!CanRunLiveFolders(window) || !CanUseSpaces(window)) return;
+  ChromeLiveProfile profile(window->GetProfile());
+  ChromeLiveWindow filled(window);
+  ChromeLiveFolders::Get().engine().Fill(profile, filled);
 }
 
 }  // namespace crescent

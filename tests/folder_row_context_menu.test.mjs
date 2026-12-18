@@ -21,9 +21,11 @@ const row = (() => {
 test('a folder row has no preview and no options button', () => {
   assert.doesNotMatch(row, /Preview folder|Folder options|u"⌕"|u"⋯"/);
   assert.doesNotMatch(folders, /FolderOptionsButton|PreviewAction/);
-  // The row is the title and, when something is due, the pill; nothing else is added to the header.
+  // The row is the title and, when something is due, the pill; a Live Folder that a program fills adds one more thing, a small mark when its program
+  // failed (PR 3.8). Nothing else is added to the header.
   const added = row.match(/header->AddChildView\(/g) ?? [];
-  assert.equal(added.length, 2, 'the title and the due pill');
+  assert.equal(added.length, 3, 'the title, the failure mark of a program-filled Live Folder and the due pill');
+  assert.match(row, /if \(notice\.mark\) \{\s*auto\* mark = header->AddChildView\(/, 'the mark is only drawn when the folder says its program failed');
 });
 
 test('the folder row keeps its accessible name, its expanded or collapsed state and its click', () => {

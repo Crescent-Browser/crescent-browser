@@ -18,6 +18,7 @@
 #include "native/core/cli/commands.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/keybindings_map.h"
 #include "native/core/config/links_map.h"
@@ -198,6 +199,11 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
   } else if (resolved_name == kMenusFileName) {
     // The entries of commands.jsonc come from the file read before this one (the order in main): the rows may name them.
     MenusResolved resolved = ResolveMenus(output.merged, key_ids.runs, key_ids.waits);
+    output.status.warnings = std::move(resolved.warnings);
+    output.status.more_warnings = resolved.more_warnings;
+  } else if (resolved_name == kLiveFoldersFileName) {
+    // Each file says what is wrong with its own tables; a table of local/live-folders.toml that has a shared table's id replaces it, and the shared one is still read.
+    LiveFoldersResolved resolved = ResolveLiveFolders(output.merged, commands);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kPathsFileName) {
@@ -644,7 +650,8 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       if (std::string(known) != kCommandsFileName) order.push_back(known);
     }
     for (const std::string& name : order) {
-      const CommandContext* commands = name == kCommandsFileName ? &command_context : nullptr;
+      // The program of a Live Folder is read like the program of a command: a {path:name} is checked against the places of this computer.
+      const CommandContext* commands = name == kCommandsFileName || name == kLiveFoldersFileName ? &command_context : nullptr;
       LoadedFile loaded = name == kPathsFileName ? std::move(paths_loaded) : LoadFile(name, document.folder, report.defaults_folder, env.os, key_ids, nullptr, commands);
       if (!loaded.fs_problem.empty()) fs_problems.push_back(loaded.fs_problem);
       if (HasLocalOverlay(name)) {

@@ -178,7 +178,7 @@ void Sentences() {
 
 void Names() {
   // The files the folder is read for, and nothing that only looks like one.
-  for (const char* name : {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "rules.toml"}) Check(IsSafeModeFirstName(name), std::string(name) + " is one of the files the folder is read for");
+  for (const char* name : {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "rules.toml", "live-folders.toml"}) Check(IsSafeModeFirstName(name), std::string(name) + " is one of the files the folder is read for");
   for (const char* name : {"", "Settings.toml", "settings.toml.bak", "settings", "themes", "notes.txt", "settings.toml "}) Check(!IsSafeModeFirstName(name), std::string("\"") + name + "\" is not");
   // A short folder: every name, in name order.
   const std::vector<std::string> few = ChooseSkippedNames({"zeta", "settings.toml", "alpha"}, 64);

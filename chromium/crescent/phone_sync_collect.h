@@ -54,6 +54,9 @@ struct CollectedPin {
   bool imported = false;  // an import brought it as a pin (MarkImportedPins)
   // Its snooze (phone_sync_snooze.h: PinSnooze): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time); not set when the browser cannot read it.
   std::optional<int64_t> snooze;
+  // A program of the person's made it, as an item of a Live Folder that a program fills (live-folders.toml; MarkGeneratedPins). It is not published: each computer runs the program itself,
+  // and nothing but the program can say what the items are.
+  bool generated = false;
 };
 // An open Today tab (docs/device-open-tabs.md): a page that is open in a window, not pinned. Its identity is the node id's source, as a pin's is, so a tab that is pinned (Cmd+D) is the same
 // node. Only what is shown to the other computers: the address, the title and the Space; `viewed_ms` (0 for not known) is when it was last in front, for the limits' sake.
@@ -116,6 +119,10 @@ PinCounts CountPins(const std::vector<CollectedPin>& pins);
 // import library (crescent/imported_state.h) brought as a pin or a Favorite, made into a tab yet or not. A page the import brought as a Today tab and the person pinned is
 // the person's, and so is any pin with an identity of its own.
 void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile);
+
+// Marks the pins that a program made: those whose identity is one of the items a Live Folder with a `live_script` holds (kLiveItemsKey of its record in the Profile's sidebar folders) and
+// that are still in that folder, not Favorites, and not on its closed list (kLiveClosedKey). A pin the person moved out of it (also one they moved back), a pin the person made in such a folder, and an item of a feed folder (`live_feed`, which the Hub's other computers can reproduce from the feed as well), are not marked: they are the person's, and sent.
+void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile);
 
 // The id an older build gave the Space it made up for a Profile that had none ("home-<profile>"). Nothing is made up now (AppendProfile); the id is still known, to bind a real Space to it and to leave it on the Hub.
 std::string MadeUpHomeId(const std::string& profile_id);
