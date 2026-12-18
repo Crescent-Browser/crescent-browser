@@ -24,7 +24,7 @@
 // quit is then however long the shutdown takes between Quit and that call, which is short: a program that needs time to clean up should not count on it.
 //
 // Commands call this (command_actions.cc runs a `run` entry and a `run` step). The runner reports each run that started to the config service, which lists the programs
-// in config-status.json (ConfigService::SetDeclaredPrograms and ReportProgramRun).
+// in config-status.json (ConfigService::SetDeclaredProgramsOfKind and ReportProgramRun).
 //
 // Threads: ScriptRunner is used on the UI thread. Every look at the disk is on one blocking sequence of its own, and the watching of the processes on another, so a slow
 // file check never delays another program's time limit, output or Cancel. Callbacks run on the sequence that called Run.

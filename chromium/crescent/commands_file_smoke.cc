@@ -13,12 +13,14 @@
 //     and names the line and column; a live edit and a deleted file change the entries; the merged file is the shipped default overlaid by the user's;
 //   * the file is never written by Crescent (a write is refused, the bytes stay), and a symbolic link is read;
 //   * the example in the brief is a good file, and the shipped default (--shipped-defaults=<path>) parses, sets nothing and has seven good examples in its comments;
-//   * the browser's own start (ConfigService::StartBrowserService) attaches the entries.
+//   * the browser's own start (ConfigService::StartBrowserService) attaches the entries;
+//   * config-status.json lists the programs of commands.jsonc and of live-folders.toml together, whichever of the two files changes.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -52,6 +54,7 @@
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/live_folder_file_entries.h"
 #include "crescent/script_runner.h"
 #include "url/gurl.h"
 
@@ -875,6 +878,65 @@ void TheDeclaredProgramsFollowTheSwitchAndThePlaces() {
 #endif
 }
 
+// Every program the status lists, as kind:id, sorted and joined with commas; empty while there is no list.
+std::string ProgramsListed(const World& w) {
+  const std::optional<base::DictValue> status = base::JSONReader::ReadDict(Read(w.Status()), base::JSON_PARSE_RFC);
+  const base::ListValue* programs = status ? status->FindList("programs") : nullptr;
+  if (!programs) return std::string();
+  std::vector<std::string> listed;
+  for (const base::Value& item : *programs) {
+    const base::DictValue* program = item.GetIfDict();
+    const std::string* kind = program ? program->FindString("kind") : nullptr;
+    const std::string* id = program ? program->FindString("id") : nullptr;
+    if (kind && id) listed.push_back(*kind + ":" + *id);
+  }
+  std::ranges::sort(listed);
+  return base::JoinString(listed, ",");
+}
+
+// commands.jsonc and live-folders.toml each declare programs under their own kind: telling one kind leaves the other listed, whichever file changes, with the switch
+// off (the list is told at once) and on (the disk is looked at first, on a pool thread).
+void TheProgramsOfCommandsAndLiveFoldersAreListedTogether() {
+  World w;
+  const base::FilePath live = w.Config().AppendASCII(config::kLiveFoldersFileName);
+  const auto command = [](const std::string& id) { return R"({"id": ")" + id + R"(", "title": "Tool", "run": ["scripts/tool"]})"; };
+  const auto folder = [](const std::string& id) { return "[live." + id + "]\nname = \"Folder\"\nspace = \"Work\"\nrun = [\"scripts/feed\"]\n"; };
+  const auto lists = [&w](const std::string& expected) {
+    const bool found = WaitUntil([&] { return ProgramsListed(w) == expected; });
+    Check(found, "config-status.json lists " + expected + ": " + ProgramsListed(w));
+  };
+  Write(w.Commands(), R"({"commands": [)" + command("user.a") + "]}");
+  Write(live, folder("review"));
+  crescent::ScriptRunner::Get().SetAllowed(false);
+  {
+    crescent::LiveFolderFileEntries& folders = crescent::LiveFolderFileEntries::Get();
+    folders.ResetForTesting();
+    Attached attached(w.Options());
+    folders.Attach(&attached.service);
+    lists("command:user.a,live_folder:review");
+
+    Write(w.Commands(), R"({"commands": [)" + command("user.a") + "," + command("user.b") + "]}");
+    lists("command:user.a,command:user.b,live_folder:review");
+    Write(live, folder("review") + folder("reading"));
+    lists("command:user.a,command:user.b,live_folder:reading,live_folder:review");
+
+    crescent::ScriptRunner::Get().SetAllowed(true);
+    Write(w.Commands(), R"({"commands": [)" + command("user.b") + "]}");
+    lists("command:user.b,live_folder:reading,live_folder:review");
+    Check(Skipped(w, "user.b") != config::kProgramsSwitchMessage, "with the switch on the disk was asked about the command's program: " + Skipped(w, "user.b"));
+
+    Write(w.Commands(), R"({"commands": []})");
+    lists("live_folder:reading,live_folder:review");
+    Write(w.Commands(), R"({"commands": [)" + command("user.a") + "]}");
+    lists("command:user.a,live_folder:reading,live_folder:review");
+    Write(live, "");
+    lists("command:user.a");
+    folders.Detach(&attached.service);
+    folders.ResetForTesting();
+  }
+  crescent::ScriptRunner::Get().SetAllowed(false);
+}
+
 // ---- The brief's examples, the shipped default, the browser's start ----
 
 void ShippedDefaultSetsNothing() {
@@ -991,6 +1053,7 @@ int main(int argc, char** argv) {
   TheLimits();
   NewKindsAreRows();
   TheDeclaredProgramsFollowTheSwitchAndThePlaces();
+  TheProgramsOfCommandsAndLiveFoldersAreListedTogether();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheEntries();
   printf("commands file: %d checks, %d failures\n", g_checks, g_failures);

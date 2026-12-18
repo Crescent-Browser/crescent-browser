@@ -840,15 +840,8 @@ class ConfigService::Worker {
     Publish(std::move(batch), /*status_changed=*/true);
   }
 
-  // The programs the files declare (SetDeclaredPrograms): written to config-status.json with each one's last run. No document is written before the first load; the first
+  // The programs the files declare (SetDeclaredProgramsOfKind): written to config-status.json with each one's last run. No document is written before the first load; the first
   // one carries them.
-  void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
-    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    if (programs == declared_programs_) return;
-    declared_programs_ = std::move(programs);
-    if (status_written_) WriteStatusFile();
-  }
-
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     std::vector<config::ProgramEntry> next;
@@ -2259,7 +2252,7 @@ class ConfigService::Worker {
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
-  // The programs the files declare (nothing does yet), and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
+  // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
   std::vector<config::ProgramEntry> declared_programs_;
   std::vector<config::LiveFolderStatus> live_folder_statuses_;
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
@@ -2320,11 +2313,6 @@ void ConfigService::SetConfigSyncReport(std::optional<config::ConfigSyncReport> 
 void ConfigService::SetShortcutOverrides(std::vector<config::SettingsKey> overrides) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetShortcutOverrides).WithArgs(std::move(overrides));
-}
-
-void ConfigService::SetDeclaredPrograms(std::vector<config::ProgramEntry> programs) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::SetDeclaredPrograms).WithArgs(std::move(programs));
 }
 
 void ConfigService::SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs) {

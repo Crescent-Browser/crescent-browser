@@ -62,6 +62,11 @@ std::vector<std::string> LookAtPrograms(base::FilePath config_folder, base::File
   return skipped;
 }
 
+// Tells the service the programs of commands.jsonc under their own kind, so that the programs of another file (live-folders.toml's) stay listed.
+void TellDeclared(ConfigService& service, std::vector<config::ProgramEntry> programs) {
+  service.SetDeclaredProgramsOfKind(config::ScriptKindName(config::ScriptKind::kCommand), std::move(programs));
+}
+
 }  // namespace
 
 std::optional<std::string> NormalizeCommandSite(std::string_view text) { return NormalizeRouteSite(base::UTF8ToUTF16(text)); }
@@ -149,7 +154,7 @@ void CommandFileEntries::DeclarePrograms() {
   const uint64_t generation = ++declare_generation_;
   const std::vector<DeclaredProgram> declared = DeclaredProgramsOf(entries_);
   if (declared.empty()) {
-    service_->SetDeclaredPrograms({});
+    TellDeclared(*service_, {});
     return;
   }
   const base::FilePath folder = service_->config_folder();
@@ -162,7 +167,7 @@ void CommandFileEntries::DeclarePrograms() {
   std::vector<std::string> names;
   for (const DeclaredProgram& item : declared) {
     config::ProgramEntry entry;
-    entry.kind = "command";
+    entry.kind = config::ScriptKindName(config::ScriptKind::kCommand);
     entry.id = item.id;
     entry.file = config::kCommandsFileName;
     entry.program = item.program;
@@ -179,7 +184,7 @@ void CommandFileEntries::DeclarePrograms() {
     for (config::ProgramEntry& entry : programs) {
       if (entry.skipped.empty()) entry.skipped = refusal;
     }
-    service_->SetDeclaredPrograms(std::move(programs));
+    TellDeclared(*service_, std::move(programs));
     return;
   }
   const base::FilePath declared_in = folder.AppendASCII(config::kCommandsFileName);
@@ -199,7 +204,7 @@ void CommandFileEntries::DeclarePrograms() {
 void CommandFileEntries::Declared(uint64_t generation, std::vector<config::ProgramEntry> programs) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (generation != declare_generation_ || !service_) return;  // a newer list is on its way, or the service has gone
-  service_->SetDeclaredPrograms(std::move(programs));
+  TellDeclared(*service_, std::move(programs));
 }
 
 bool CommandFileEntries::Apply(const config::CommandsResolved& resolved) {
