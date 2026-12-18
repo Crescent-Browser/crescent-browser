@@ -19,11 +19,14 @@
 
 namespace crescent {
 
-// Which section of a card the pointer is in. The divider belongs to neither: its halves go to the section they are nearer to.
-enum class CardZone { kPinned, kToday };
+// Which section of a card the pointer is in. The divider belongs to neither pinned nor Today: its halves go to the section they are nearer to. The Snoozed section (its header and its rows,
+// which come after the pinned rows and before the divider, as in the sidebar) takes nothing dropped on it.
+enum class CardZone { kPinned, kSnoozed, kToday };
 
+// `snoozed`: the rect of the Snoozed section on screen, from its header's top to its last row's bottom (just the header's when it is folded), when the Space has snoozed pins.
 // `divider`: the divider's rect on screen, when the card has a Today section (a card whose Profile has no window has none: it is all pinned rows).
-inline CardZone CardZoneAt(const std::optional<gfx::Rect>& divider, int y) {
+inline CardZone CardZoneAt(const std::optional<gfx::Rect>& snoozed, const std::optional<gfx::Rect>& divider, int y) {
+  if (snoozed && y >= snoozed->y() && y < snoozed->bottom()) return CardZone::kSnoozed;
   if (!divider) return CardZone::kPinned;
   return y < divider->CenterPoint().y() ? CardZone::kPinned : CardZone::kToday;
 }

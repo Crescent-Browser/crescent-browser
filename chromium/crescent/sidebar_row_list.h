@@ -62,6 +62,9 @@ struct SidebarRowListHooks {
   base::RepeatingCallback<bool(views::View* row, const ui::MouseEvent&)> released;
   // The "x" at the end of a Today row was pressed: its page closes (into the Archive).
   base::RepeatingCallback<void(const SpaceOutlineRow&)> close_row;
+  // The slashed alarm clock at the end of a snoozed row was pressed: its pin wakes. And "Wake All" at the end of the Snoozed header: every pin the card's Space has asleep wakes.
+  base::RepeatingCallback<void(const SpaceOutlineRow&)> wake_row;
+  base::RepeatingClosure wake_all;
 };
 
 // The facts of a pin's row that change while it shows: whether its page is in front, its address, whether it has an icon of its own yet, its tab's
@@ -127,6 +130,12 @@ class SidebarRowView : public views::View {
  private:
   void LoadPinIcon();
   void PaintDivider(gfx::Canvas* canvas);
+  void PaintSnoozeHeader(gfx::Canvas* canvas);
+  void PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end);
+  void ConfigureButton();
+  // What the end button is, besides a pin's "-" and "x" (button_): a snoozed row's wake button, the Snoozed header's "Wake All".
+  enum class EndButton { kNone, kWake, kWakeAll };
+  bool HasEndButton() const { return button_ != PinRowButton::kNone || end_ != EndButton::kNone; }
   void OnIcon(const std::string& icon_key, const gfx::ImageSkia& image);
   void Activate();
 
@@ -142,6 +151,7 @@ class SidebarRowView : public views::View {
   std::optional<gfx::ImageSkia> favicon_;  // the page's own icon, once found; else the globe
   std::string icon_key_;                   // the lookup under way, or done, for favicon_
   PinRowButton button_ = PinRowButton::kNone;
+  EndButton end_ = EndButton::kNone;
   std::u16string elided_;
   int elided_width_ = -1;
   base::CancelableTaskTracker icon_tasks_;
@@ -161,6 +171,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void SetOpenFolders(const std::set<std::string>& open);
   // Reads the facts of every pin's row again (a title, the page in front, an icon); a row that differs is repainted. True when one did.
   bool RefreshFacts();
+  // The time left of every snoozed row read again (a pin's own wake time; the slow tick of the page calls it). True when a row changed.
+  bool RefreshSnoozed();
   // The card's look changed: every row paints with it.
   void SetTokens(const ThemeTokens& tokens);
   const ThemeTokens& tokens() const { return tokens_; }
