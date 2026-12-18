@@ -212,7 +212,7 @@ void Finish(std::string provider_hint, Reply reply, Network network) {
     base::DictValue vpn = VpnDict(provider, recorded ? saved.host : this_mac, this_mac, saved.provider != Provider::kNone, std::nullopt, status);
     if (session.host_turned_off) vpn.Set("declined", true);
     out.Set("vpn", std::move(vpn));
-  } else if (!join.vault.empty()) {
+  } else if (!join.vault.empty() && !join.hosted) {  // Crescent Cloud has no route to set up
     out.Set("role", "client");
     const Provider provider = ParseProvider(join.hub_vpn_provider);
     const bool offers = join.hub_vpn_present && IsRouteAddress(join.hub_vpn_host);
@@ -417,7 +417,7 @@ void Check(const std::string& provider_id, const std::string& typed_address, boo
                                                  base::BindOnce(&CheckHost, generation, provider, typed_address, std::move(reply)));
     return;
   }
-  if (const auto join = DesktopSyncJoin::Get()->view(); !join.vault.empty()) {
+  if (const auto join = DesktopSyncJoin::Get()->view(); !join.vault.empty() && !join.hosted) {
     if (turn_on) ClearDeclined();
     if (!Declined(join.vault)) {
       CheckClient(generation, std::move(reply));
@@ -443,7 +443,7 @@ void TurnOff(Reply reply) {
     return;
   }
   auto* join = DesktopSyncJoin::Get();
-  if (const std::string vault = join->view().vault; !vault.empty()) {
+  if (const std::string vault = join->view().vault; !vault.empty() && !join->view().hosted) {
     // The person's choice outlives this page and this window: Welcome and Settings do not check this Hub's route by themselves again.
     SetDeclined(vault);
     join->ClearVpn();

@@ -12,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 WORKER = ROOT / "chromium/crescent/content_blocking/extension/service_worker.js"
 TEST = ROOT / "tests/content_blocking_worker.test.mjs"
 
+# Not listed: counting a wait for a running check as a round (`if (indexing) { await indexing; rounds += 1; continue; }`): no test can hold enough checks back to back, in order, to use six rounds up.
 # Not listed: removing the `.catch(() => false)` after markUnverified in the failed-pass handler changes nothing, because markUnverified catches everything itself (a guard twice over).
 MUTATIONS = [
     ("the record is believed without looking at what is installed (the bug that was found)",
@@ -67,6 +68,63 @@ MUTATIONS = [
     ("a failed pass is not remembered by the worker that ran it", "        unvouchedHere = true;\n        await markUnverified(", "        await markUnverified("),
     ("a pass that finds its rules installed does not rewrite the record (the recovery vouches with a stale record)", "  await finish(state, {version, groups: next, sites: state.sitesOff}, totals, true);", "  await finish(state, {version, groups: next, sites: state.sitesOff}, totals, call || JSON.stringify(record) !== JSON.stringify(next) || applied.version !== version);"),
     ("the mark is not written when the report cannot be read", "    log('the report could not be read to mark the pass unverified', error);\n  }", "    log('the report could not be read to mark the pass unverified', error);\n    return false;\n  }"),
+    # the hiding index (2026-12-15)
+    ("the index is not taken away before the keys are written", "  await area.remove(HIDING_INDEX_KEY);\n  const fresh = new Set(names);", "  const fresh = new Set(names);"),
+    ("the keys of an older list that are gone are left", "  for (let i = 0; i < stale.length; i += HIDING_CHUNK) await area.remove(stale.slice(i, i + HIDING_CHUNK));", "  void stale;"),
+    ("the list's hash is not part of its version", "(entry && entry.sha256 || '')", "''"),
+    ("the list's sequence is not part of its version", "HIDING_FORMAT + ':' + manifest.sequence + ':'", "HIDING_FORMAT + ':' + 0 + ':'"),
+    ("an index of another format is believed", "index.format === HIDING_FORMAT && index.version === version", "index.version === version"),
+    ("an index of another version is believed", "index.format === HIDING_FORMAT && index.version === version", "index.format === HIDING_FORMAT"),
+    ("a whole list goes in one call", "const HIDING_CHUNK = 1000;", "const HIDING_CHUNK = 1000000;"),
+    ("the tokens are not written", "    if (value) entries[HIDING_TOKEN_PREFIX + token] = value;", "    void value;"),
+    ("noHiding is not written", "h: selectorList(data && data.noHiding)", "h: []"),
+    ("noGeneric is not written", "n: selectorList(data && data.noGeneric)", "n: []"),
+    ("genericAlways is not written", "a: selectorList(data && data.genericAlways)", "a: []"),
+    ("the install event does not see to the index", "reconcileSoon('full'); ensureHidingIndex(); });", "reconcileSoon('full'); });"),
+    ("the start of the browser does not see to the index", "verifyOnce(); ensureHidingIndex(); });", "verifyOnce(); });"),
+    ("a worker's start does not see to the index", "verifyOnce();\nensureHidingIndex();", "verifyOnce();"),
+    ("the list is parsed at every start, whatever the index says", "      if (force || !(await hidingIndexIsCurrent(version))) {", "      await hidingIndexIsCurrent(version);\n      if (true) {"),
+    ("the index is written before its keys instead of being taken away", "  await area.remove(HIDING_INDEX_KEY);\n  const fresh = new Set(names);", "  await area.set({[HIDING_INDEX_KEY]: {format: HIDING_FORMAT, version, sites: 0, tokens: 0}});\n  const fresh = new Set(names);"),
+    ("an index with no generic key is believed", "usableGeneric(stored[HIDING_GENERIC_KEY])\n    && HIDING", "true\n    && HIDING"),
+    ("an index with no exceptions key is believed", "\n    && HIDING_EXCEPTIONS_KEYS.every(key => usableExceptions(stored[key]));", ";"),
+    ("a generic key whose selectors are not strings is believed", "Array.isArray(value[key]) && value[key].every(selector => typeof selector === 'string'))", "Array.isArray(value[key]))"),
+    ("the exceptions are not written", "  for (const key of HIDING_EXCEPTIONS_KEYS) entries[key] = exceptionTable(data, key);\n", ""),
+    ("the exceptions of two domains with the same list are written as one list for all domains", "if (!at.has(text)) { at.set(text, lists.length); lists.push(selectors); }", "if (!at.has('x')) { at.set('x', lists.length); lists.push(selectors); }"),
+    ("the selectors of a domain are not written", "  return selectors.length ? {s: selectors} : undefined;", "  return undefined;"),
+    ("a failed write waits the same short time every time", "INDEX_RETRY_MS[Math.min(failures, INDEX_RETRY_MS.length - 1)]", "INDEX_RETRY_MS[0]"),
+    ("a failed write is not waited for (the wait is forgotten)", "retryAt: Date.now() + INDEX_RETRY_MS[Math.min(", "retryAt: 0 * Date.now() + INDEX_RETRY_MS[Math.min("),
+    ("a page that asks does not see to the index", "repairIfDamaged(host, tokens).catch(error", "Promise.resolve().catch(error"),
+    ("the keys of the page are not read back after it asked", "  if (Object.keys(want).some(key => JSON.stringify(stored[key]) !== JSON.stringify(want[key]))) return true;\n", ""),
+    ("the tokens of a question are not read back", "  for (const token of tokens || []) want[HIDING_TOKEN_PREFIX + token] = tokenValue(data, token);\n", ""),
+    ("a damaged index is not written again when a page that found it asks (it is not forced)", "await ensureHidingIndex(true);", "await ensureHidingIndex(false);"),
+    ("names like constructor are looked up in the list's prototype", "const own = (object, key) => (object && typeof object === 'object' && Object.prototype.hasOwnProperty.call(object, key) && Array.isArray(object[key]) ? object[key] : []);", "const own = (object, key) => (object && object[key]) || [];"),
+    # round 3: the rule for ch:x, the wait kept in the session, concurrent repairs, names like __proto__
+    ("a table whose lists are not lists of strings is believed", "  if (!value.l.every(list => Array.isArray(list) && list.every(selector => typeof selector === 'string'))) return false;\n", ""),
+    ("a reference that is not an integer is believed", "Number.isInteger(value.d[domain]) && value.d[domain] >= 0", "value.d[domain] >= 0"),
+    ("a reference below zero is believed", "value.d[domain] >= 0 && value.d[domain] < value.l.length", "value.d[domain] < value.l.length"),
+    ("a reference past the lists is believed", "&& value.d[domain] >= 0 && value.d[domain] < value.l.length);", "&& value.d[domain] >= 0);"),
+    ("a question does not look at ch:x", "    if (!usableExceptions(table)) return true;\n", "    if (!usableExceptions(table)) return false;\n"),
+    ("the exceptions of a question's domains are not compared to the list", " || JSON.stringify(table.l[table.d[domain]]) !== JSON.stringify(exceptions)) return true;", ") return true;"),
+    ("an entry for a domain that has no exceptions is not damage", "if (exceptions.length === 0 ? has : ", "if (exceptions.length === 0 ? false : "),
+    ("ch:x is compared as a whole (its keys come back sorted)", "    if (!usableExceptions(table)) return true;\n", "    if (!usableExceptions(table) || JSON.stringify(table) !== JSON.stringify(exceptionTable(data, exceptionsKey(domain)))) return true;\n"),
+    ("ch:x is not read for the comparison", "[...Object.keys(want), ...new Set(chain.map(exceptionsKey))]", "Object.keys(want)"),
+    ("the exceptions are keyed in a table that has a prototype", "  const d = Object.create(null);", "  const d = {};"),
+    ("the wait after a failed write is not kept in the session", "    if (record.failures > 0) await chrome.storage.session.set({[HIDING_RETRY_KEY]: record});", "    if (record.failures > 0) void record;"),
+    ("a wait kept for another version of the lists is believed", "record.version === version && Number.isSafeInteger", "Number.isSafeInteger"),
+    ("a worker reads the record again for every question", "  if (retry && retry.version === version) return retry;\n", ""),
+    ("a wait is not cleared by a write that worked", "        if (wait.failures > 0 || wait.retryAt > 0) await keepRetry({version, failures: 0, retryAt: 0});", "        void wait;"),
+    ("a question that finds a wait in the session does not respect it", "      if (Date.now() < wait.retryAt) return;\n", ""),
+    ("a comparison made across a write is believed", "    if (epoch !== writeEpoch) { rounds += 1; continue; }\n", ""),
+    ("a comparison is made while a write is in progress", "    if (indexing) { await indexing; continue; }\n", ""),
+    ("a repair that did not put it right is tried again and again", "    if (!damaged || forced) return;", "    if (!damaged) return;"),
+    ("the damage found is not rewritten at all", "    forced = true;\n    rounds += 1;\n    await ensureHidingIndex(true);", "    forced = true;"),
+    # round 4 (the coordinator's fixes after the third review)
+    ("a check that overlaps a comparison makes it not believed (rounds run out)", "    if (epoch !== writeEpoch) { rounds += 1; continue; }\n", "    if (indexing || epoch !== writeEpoch) { rounds += 1; continue; }\n"),
+    ("a forced rewrite asked for while a check runs is dropped", "    if (force) forceQueued = true;\n", ""),
+    ("the queued forced rewrite is made even after a check that wrote the index", "if (writeEpoch === startEpoch) ensureHidingIndex(true);", "ensureHidingIndex(true);"),
+    ("the count is cleared by a check that finds the index in place", "        if (wait.failures > 0 || wait.retryAt > 0) await keepRetry({version, failures: 0, retryAt: 0});\n      }\n", "      }\n      if (wait.failures > 0 || wait.retryAt > 0) await keepRetry({version, failures: 0, retryAt: 0});\n"),
+    ("a worker that cannot read the manifest replaces the wait kept for the version", "      if (!version) {\n", "      if (false) {\n"),
+    ("a worker that cannot read the manifest does not wait", "retry = {version: '', failures: 0, retryAt: Date.now() + INDEX_RETRY_MS[0]};", "retry = {version: '', failures: 0, retryAt: 0};"),
 ]
 
 def run(source):

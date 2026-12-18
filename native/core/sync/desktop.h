@@ -108,12 +108,21 @@ class DesktopHub {
   //                 once soon after the Hub starts and then about every kFileSweepEverySeconds (publisher.h), only while the Hub serves.
   //   "bonjour"     -> {"ok":true,"txt":{"v","min","max","vh","h"}}  what to advertise as _crescent-hub._tcp (SPEC 10.4)
   //   Moving the Hub (SPEC 8.9; docs/design/hub-switch.md), while a device has asked for it:
-  //   "moveStatus"  -> {"ok":true,"move":{..}|null,"frozen":bool,"head":n}
+  //   "moveStatus"  -> {"ok":true,"move":{..}|null,"frozen":bool,"head":n,"offerMayHaveBeenSent":bool,"hostedHistory":bool,"hosting":""|"HUB_MOVED"|"MOVE_IN_PROGRESS"}: a preparation
+  //                 that expired shows as none. With `offerMayHaveBeenSent` only the account service ends the move; with `hostedHistory` no record is signed or offered.
   //   "moveFreeze"  the Hub is frozen (a device called /v2/hub/move/freeze): send this computer's outbox, apply the journal, store the checkpoint at the head and sign the record
   //                 that hands the Hub to that device -> {"ok":true,"record":{..}}. Stays frozen.
   //   "moveOffered" {"moveId","host"?}  the account service took the offer: the move is "offered" (B sees it); `host` is kept for the new Hub
   //   "moveAbort"   {"moveId"}  the move ends and the Hub is whole again (the host does this only once the account service confirmed its cancel, or before the freeze)
   //   "moveDone"    {"moveId"}  the account service says the other computer is the Hub: the record is kept, the Hub stays frozen for good ("moved")
+  //   Moving the whole Hub to Crescent Cloud (README), this computer the source; `destination` is the base64 transport key of its hosting generation, and every step is
+  //   safe to repeat (hub_server.h):
+  //   "hostingStatus" -> {"ok":true,"state":{..}|null,"head":n,"hostedHistory":bool}
+  //   "hostingUploadIntent" {"moveId","destination"} -> {"ok":true,"intent","membership","checkpoint","files"}   before the preflight
+  //   "hostingFreeze"   {"intent","destination"} -> {"ok":true,"offer"}   after the preflight answered ready: the Hub takes no write from here
+  //   "hostingUploadCopy" -> {"ok":true,"offer","membership","checkpoint","files"}   what a frozen Hub's offer commits to, to go on with an upload after a crash
+  //   "hostingComplete" {"receipt","destination"}   "hostingAbort" {"refusal","destination"}
+  //   While the vault is moving, or has moved, the actions below that are MOVING in a move of the Hub are refused with `hosting`'s code instead.
   //   While a move has frozen the Hub, "pairingCode", "approve", "revoke", "recoveryKit", "command", "purge" and "compact" are MOVING; "sweepFiles" is MOVING from the moment a move is under way.
   //   "confirmKit"  the person has saved the Recovery Kit shown by Open
   //   "recoveryKit" a new Recovery Kit (the old one stops working)
@@ -144,6 +153,18 @@ class DesktopHub {
   // deletes a file, for good, through later moves as well (known limit: after a Hub move, deleted Profiles' saved pages stay on the Hub).
   static Json StageFromReplica(const crescent_crypto* crypto, const crescent_store* replica_store, const crescent_store* device_store, const crescent_store* hub_store,
                                const Json& bootstrap, const std::vector<Json>& moves, int64_t now);
+
+  // A move home from Crescent Cloud: `hub_store` holds the vault Crescent Cloud sent (Hub::HostingReady installed it; it may be open already), and
+  // `device_store`, empty, becomes the Hub device's, from `replica_store`, this computer's hosted replica (only read, unsealed through its wrapper). The replica must
+  // be level with what was installed: the same chain, the same head and a tree that is the checkpoint's (NOT_LEVEL). Edits it has not sent go along in its outbox.
+  // Returns {"ok":true,"scalar":"<base64>","device","head"}; errors: NOT_READY, NOT_LEVEL, BAD_SNAPSHOT, STORES_NOT_EMPTY. Like a Hub made by a move, the new one
+  // is `keepFiles`. A failure leaves `device_store` for the host to throw away; `hub_store` is never written.
+  static Json StageFromHosted(const crescent_crypto* crypto, const crescent_store* replica_store, const crescent_store* device_store, const crescent_store* hub_store);
+  // Whether a store (a Hub's, or a replica's unsealed through its wrapper) shows that its vault has been on Crescent Cloud -> {"ok":true,"hosted":bool,"vault":id or "",
+  // "hubVault":bool,"hosting":bool}. "vault" is the vault the store is of; "hubVault": a Hub store that holds one; "hosting": a Hub store that holds the state of a move to or
+  // from Crescent Cloud. A computer about to take over from another one asks this of each store it has of the vault, before it copies, before it accepts and when it resumes
+  // (SPEC 8.9). A Hub store with no vault but with hosting state or history cannot found a new Hub (Open: STORES_INCONSISTENT): its host sets it aside.
+  static Json HostedHistoryOf(const crescent_crypto* crypto, const crescent_store* store);
 
   // For tests and tools that look inside.
   const DeviceCore* core() const { return core_.get(); }

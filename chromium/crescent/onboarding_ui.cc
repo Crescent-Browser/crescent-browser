@@ -6,6 +6,8 @@
 #include "crescent/file_settings.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/default_browser.h"
+#include "crescent/default_browser_trial.h"
+#include "crescent/default_browser_trial_prefs.h"
 #include "crescent/start_page.h"
 #include "crescent/import_sources.h"
 
@@ -27,6 +29,7 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -34,6 +37,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -79,6 +83,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "crescent/cloud_account.h"
+#include "crescent/cloud_account_policy.h"
 #include "crescent/content_blocking_mirror.h"
 #include "crescent/content_blocking_prefs.h"
 #include "crescent/desktop_sync_join.h"
@@ -292,6 +297,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("cancelSocialAuth", &WelcomeHandler::CancelSocialAuth);
     add("refreshSocialProviders", &WelcomeHandler::RefreshSocialProviders);
     add("accountSetup", &WelcomeHandler::AccountSetup);
+    add("cloudEntitlement", &WelcomeHandler::CloudEntitlement);
+    add("openCloudCheckout", &WelcomeHandler::OpenCloudCheckout);
     add("macSyncChoice", &WelcomeHandler::MacSyncChoice);
     add("pullFacts", &WelcomeHandler::PullFactsMessage);
     add("pullTryAgain", &WelcomeHandler::PullTryAgainMessage);
@@ -319,6 +326,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("setAdsAndTrackers", &WelcomeHandler::SetAdsAndTrackers);
     add("getDefaultBrowser", &WelcomeHandler::GetDefaultBrowser);
     add("setDefaultBrowser", &WelcomeHandler::SetDefaultBrowser);
+    add("localNetworkStatus", &WelcomeHandler::LocalNetworkStatusMessage);
+    add("openLocalNetworkSettings", &WelcomeHandler::OpenLocalNetworkSettingsMessage);
     add("defaultBrowserReturned", &WelcomeHandler::DefaultBrowserReturned);
     add("setOpenAtLogin", &WelcomeHandler::SetOpenAtLogin);
     add("openLoginSettings", &WelcomeHandler::OpenLoginSettings);
@@ -408,6 +417,17 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 #if BUILDFLAG(IS_MAC)
     auto* account = SyncAccount();
     if (!account) return result;
+    result.Set("hosted", account->UsesHostedSync());
+    result.Set("personalHub", account->AccountHasPersonalHub());
+    result.Set("hostedFounder", account->IsHostedFounder());
+    if (const std::string problem = account->HostedProblem(); !problem.empty())
+      result.Set("hostedProblem", std::string(cloud::HostedProblemText(problem)));
+    result.Set("hostedAvailable", account->MayChooseHostedSync());
+    if (account->UsesHostedSync()) {
+      result.Set("recoveryKitAvailable", !account->HostedKit().empty());
+      result.Set("recoveryKitSaved", account->HostedKitSaved());
+      result.Set("hostedRequestCode", account->HostedRequestCode());
+    }
     result.Set("canRelease", account->CanReleasePendingHost());
     result.Set("canReleaseStart", account->CanReleasePendingHost(/*starting_ok=*/true));
     const auto account_view = account->View();
@@ -440,7 +460,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       result.Set("joined", account->ReplicaJoined());
       // What this Mac does with its Hub's library once it has joined (crescent/mac_sync.h): the line under "Your Hub is here." and the one choice for a Profile that has its own library.
       result.Set("macSync", crescent::mac_sync::MacSync::Get()->WelcomeFacts());
-      result.Set("routeAvailable", !replica.vault.empty() && replica.phase != "pairing" &&
+      result.Set("routeAvailable", !replica.hosted && !replica.vault.empty() && replica.phase != "pairing" &&
                                       replica.phase != "paused" && replica.phase != "revoked");
       result.Set("routeVerified", replica.route_verified);
       result.Set("routeError", replica.route_error);
@@ -654,6 +674,51 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(left));
   }
 
+  void CloudEntitlement(const base::ListValue& args) {
+    AllowJavascript();
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    if (account && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      account->HostedEntitlement(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, base::DictValue reply) {
+        if (self) self->Resolve(id, base::Value(std::move(reply)));
+      }, weak_.GetWeakPtr(), args[0].Clone()));
+      return;
+    }
+#endif
+    Resolve(args[0], base::Value(base::DictValue().Set("error", "failed")));
+  }
+
+  void OpenCloudCheckout(const base::ListValue& args) {
+    AllowJavascript();
+    base::DictValue reply;
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    const auto* choice = args.size() == 2 ? args[1].GetIfDict() : nullptr;
+    const auto* plan = choice ? choice->FindString("plan") : nullptr;
+    const auto* interval = choice ? choice->FindString("interval") : nullptr;
+    if (account && plan && interval && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      // The person's default browser (which may be this one): the app never calls the checkout endpoint itself.
+      if (const GURL page = account->HostedCheckoutPage(*plan, *interval); page.is_valid()) {
+        // First: nobody pays for a vault this sign-in could not make.
+        account->CheckComputerSession(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, GURL page, std::string problem) {
+          if (!self) return;
+          base::DictValue answer;
+          if (problem.empty()) {
+            platform_util::OpenExternal(page);
+            answer.Set("opened", true);
+          } else {
+            answer.Set("error", problem);
+          }
+          self->Resolve(id, base::Value(std::move(answer)));
+        }, weak_.GetWeakPtr(), args[0].Clone(), page));
+        return;
+      }
+    }
+#endif
+    if (reply.empty()) reply.Set("error", "failed");
+    Resolve(args[0], base::Value(std::move(reply)));
+  }
+
   void AccountSetup(const base::ListValue& args) {
     AllowJavascript();
     auto reply = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id,
@@ -669,6 +734,39 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     account->Refresh();
     const std::string& action = args[1].GetString();
+    const bool kit_action = action == "copyKit" || action == "confirmKit" || action == "saveKit";
+    if (action == "cloud" || (kit_action && account->UsesHostedSync())) {
+      auto* contents = web_ui()->GetWebContents();
+      if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
+        std::move(reply).Run("unavailable");
+        return;
+      }
+      if (action == "cloud" || action == "confirmKit") {
+        account->OnboardingSetup(action == "cloud" ? "cloud" : "confirmHostedKit", std::move(reply));
+      } else if (action == "copyKit" && !account->HostedKit().empty()) {
+        ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+        writer.MarkAsConfidential();
+        writer.WriteText(base::UTF8ToUTF16(account->HostedKit()));
+        std::move(reply).Run("kitCopied");
+      } else if (action == "saveKit") {
+        phone_sync::SaveRecoveryKitFile(contents, contents->GetTopLevelNativeWindow(),
+            base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
+              if (!self) return {};
+              auto* account = self->SyncAccount();
+              return account ? account->HostedKit() : std::string();
+            }, weak_.GetWeakPtr()),
+            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
+              return self && IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
+            }, weak_.GetWeakPtr()),
+            base::BindOnce([](cloud::CloudAccount::SetupReply reply, phone_sync::KitFileResult result) {
+              std::move(reply).Run(result == phone_sync::KitFileResult::kSaved ? "kitFileSaved"
+                                  : result == phone_sync::KitFileResult::kCancelled ? "recoveryKit" : "kitFileError");
+            }, std::move(reply)));
+      } else {
+        std::move(reply).Run("unavailable");
+      }
+      return;
+    }
     if (action == "copyKit" || action == "confirmKit" || action == "saveKit") {
       if (!account->IsOnboardingHost()) {
         std::move(reply).Run("unavailable");
@@ -753,6 +851,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 #endif
   }
 
+  bool CloudCheckoutAvailable() {
+#if BUILDFLAG(IS_MAC)
+    auto* account = SyncAccount();
+    return account && account->HostedAvailable();
+#else
+    return false;
+#endif
+  }
   bool ImportAvailable() {
     return base::FeatureList::IsEnabled(kBrowserImportPreview) &&
            profile()->IsRegularProfile() &&
@@ -919,6 +1025,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
         .Set("socialAuthAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        // Crescent Cloud is offered only where this browser can sync through it.
+        .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
+        // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
+        .Set("localNetworkStatusAvailable", BUILDFLAG(IS_MAC))
+        .Set("defaultBrowserTrialAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
         .Set("socialProviders", SocialProviderList())
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
@@ -1467,11 +1578,20 @@ class WelcomeHandler : public content::WebUIMessageHandler {
                                          base::Unretained(this)));
     return *default_browser_;
   }
+  // The trial's record, if any (Local State: one per computer, default_browser_trial_prefs.h).
+  std::optional<DefaultBrowserTrial> Trial() const {
+    return g_browser_process ? ReadDefaultBrowserTrial(g_browser_process->local_state(), TrialNowSeconds()) : std::nullopt;
+  }
+  // "default", "trial" (the page's name, with `daysLeft`) or what the check says. A trial only shows while Crescent is the default.
   base::DictValue DefaultBrowserInfo() {
     const auto& status = DefaultBrowser();
     const DefaultBrowserText text = status.Text(DefaultBrowserSurface::kWelcome);
+    const auto trial = Trial();
+    const int64_t now = TrialNowSeconds();
+    const TrialPhase phase = TrialPhaseAt(trial, now);
     return base::DictValue()
-        .Set("state", DefaultBrowserCheckName(status.check()))
+        .Set("state", DefaultBrowserStateName(DefaultBrowserCheckName(status.check()), phase))
+        .Set("daysLeft", phase == TrialPhase::kRunning && status.check() == DefaultBrowserCheck::kDefault ? TrialDaysLeft(trial, now) : 0)
         .Set("detail", DefaultBrowserWelcomeDetail(status.check(), text))
         .Set("offer", text.offer)
         .Set("waiting", status.ask() == DefaultBrowserAsk::kWaiting);
@@ -1479,6 +1599,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void DefaultBrowserChanged() {
     if (!IsJavascriptAllowed() || !default_browser_) return;
     if (default_browser_->check() == DefaultBrowserCheck::kChecking) return;
+    // The request ended and Crescent is not the default (the person said no to macOS's question): there is no trial to count.
+    if (default_browser_->check() == DefaultBrowserCheck::kNotDefault && default_browser_->ask() == DefaultBrowserAsk::kUnchanged && g_browser_process)
+      ClearDefaultBrowserTrial(g_browser_process->local_state());
     for (auto& id : std::exchange(default_browser_waiting_, {}))
       Resolve(id, base::Value(DefaultBrowserInfo()));
     FireWebUIListener("default-browser-changed", DefaultBrowserInfo());
@@ -1492,11 +1615,57 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     Resolve(args[0], base::Value(DefaultBrowserInfo()));
   }
-  // macOS asks the person to confirm; Windows opens its Settings.
+  // macOS asks the person to confirm; Windows opens its Settings. The page may send {mode: "always" | "trial", days}; nothing is "always". With "trial", the
+  // previous default browser and the trial's end are written down first, so that the "Keep Crescent as your default browser?" bar can ask when it is over
+  // (default_browser_trial.h).
   void SetDefaultBrowser(const base::ListValue& args) {
     AllowJavascript();
+    DefaultBrowserMode mode = DefaultBrowserMode::kAlways;
+    int days = kDefaultTrialDays;
+    if (args.size() >= 2 && args[1].is_dict()) {
+      const base::DictValue& request = args[1].GetDict();
+      if (const std::string* word = request.FindString("mode")) mode = ParseDefaultBrowserMode(*word).value_or(DefaultBrowserMode::kAlways);
+      if (const std::optional<int> asked = request.FindInt("days")) days = *asked;
+    }
+#if BUILDFLAG(IS_MAC)
+    if (mode == DefaultBrowserMode::kTrial && profile()->IsRegularProfile() && g_browser_process) {
+      // LaunchServices blocks: look up the current default browser off the UI thread, then record the trial and ask.
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+          base::BindOnce(&CurrentDefaultHttpHandler),
+          base::BindOnce(&WelcomeHandler::StartTrial, weak_.GetWeakPtr(), args[0].Clone(), days));
+      return;
+    }
+#endif
+    // "Always" ends any trial that was running.
+    if (g_browser_process) ClearDefaultBrowserTrial(g_browser_process->local_state());
     DefaultBrowser().MakeDefault();
     Resolve(args[0], base::Value(DefaultBrowserInfo()));
+  }
+  void StartTrial(base::Value id, int days, BrowserHandler previous) {
+    if (!IsJavascriptAllowed() || !g_browser_process) return;
+    PrefService* local_state = g_browser_process->local_state();
+    // Already the default: there is nothing to go back to, so no record (and an earlier record stays as it is).
+    if (previous.bundle_id.empty() || !base::EqualsCaseInsensitiveASCII(previous.bundle_id, OwnBundleId())) {
+      const int64_t now = TrialNowSeconds();
+      WriteDefaultBrowserTrial(local_state, DefaultBrowserTrial{previous.bundle_id, now, now + TrialSecondsFor(days)});
+    }
+    DefaultBrowser().MakeDefault();
+    Resolve(id, base::Value(DefaultBrowserInfo()));
+  }
+
+  // Local Network: the page asks after the person's own "Allow access" press (the first probe makes macOS ask), and again when the window is active again.
+  void LocalNetworkStatusMessage(const base::ListValue& args) {
+    AllowJavascript();
+    ProbeLocalNetwork(base::BindOnce(&WelcomeHandler::LocalNetworkAnswered, weak_.GetWeakPtr(), args[0].Clone()));
+  }
+  void LocalNetworkAnswered(base::Value id, LocalNetworkState state) {
+    if (!IsJavascriptAllowed()) return;
+    Resolve(id, base::Value(base::DictValue().Set("state", LocalNetworkStateName(state))));
+  }
+  void OpenLocalNetworkSettingsMessage(const base::ListValue& args) {
+    AllowJavascript();
+    Resolve(args[0], base::Value(::crescent::OpenLocalNetworkSettings()));
   }
   // The welcome tab's window became active again.
   void DefaultBrowserReturned(const base::ListValue& args) {

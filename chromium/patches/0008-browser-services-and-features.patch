@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
-index 9e1c648dbf..0de9562743 100644
+index 9e1c648dbf..10ff344169 100644
 --- a/chrome/browser/download/BUILD.gn
 +++ b/chrome/browser/download/BUILD.gn
 @@ -183,6 +183,7 @@ source_set("impl") {
@@ -10,11 +10,12 @@ index 9e1c648dbf..0de9562743 100644
      ":status_text_builder_utils",
      "//chrome/browser:browser_process",
      "//chrome/browser:primitives",
-@@ -233,6 +234,7 @@ source_set("impl") {
+@@ -233,6 +234,8 @@ source_set("impl") {
      "//components/strings",
      "//components/supervised_user/core/browser",
      "//components/supervised_user/core/common",
 +    "//crescent:download_names",
++    "//google_apis",
      "//third_party/re2",
      "//ui/base/unowned_user_data",
      "//url",
@@ -84,18 +85,19 @@ index a3c565167c..ee0f7d4983 100644
  }
  
 diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
-index cc9f37a562..fbce917386 100644
+index cc9f37a562..a18f5bf354 100644
 --- a/chrome/browser/download/download_target_determiner.cc
 +++ b/chrome/browser/download/download_target_determiner.cc
-@@ -66,6 +66,7 @@
+@@ -66,6 +66,8 @@
  #include "content/public/browser/plugin_service.h"
  #include "content/public/browser/render_process_host.h"
  #include "content/public/common/webplugininfo.h"
 +#include "crescent/download_names.h"
++#include "crescent/safe_browsing_availability.h"
  #endif
  
  #if BUILDFLAG(IS_WIN)
-@@ -1400,6 +1401,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+@@ -1400,6 +1402,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
      return DownloadFileType::NOT_DANGEROUS;
    }
  
@@ -113,6 +115,55 @@ index cc9f37a562..fbce917386 100644
    // A danger level of ALLOW_ON_USER_GESTURE is used to label potentially
    // dangerous file types that have a high frequency of legitimate use. We would
    // like to avoid prompting for the legitimate cases as much as possible. To
+@@ -1484,10 +1497,23 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
+ 
+ bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+-  if (!base::FeatureList::IsEnabled(
++  // Crescent: a build without a Safe Browsing key can check no file, so a
++  // warning by file type alone would hold every disk image and installer from
++  // a site first visited today, whatever is in it. Those files are saved as
++  // any other; macOS checks them when they are opened (they are quarantined).
++  // With a key, Chromium's own switch decides.
++  if (crescent::SafeBrowsingAvailable() &&
++      !base::FeatureList::IsEnabled(
+           safe_browsing::kSafeBrowsingNoProtectionSuppressWarnings)) {
+     return false;
+   }
++  // A server that calls such a file something else (a disk image sent as a
++  // PDF) keeps its warning: see GetDangerLevel().
++  if (crescent::ContentTypeContradictsFile(
++          download_->GetOriginalMimeType(),
++          GetFileDisplayName().FinalExtension())) {
++    return false;
++  }
+   const PrefService& prefs = *GetProfile()->GetPrefs();
+   if (safe_browsing::GetSafeBrowsingState(prefs) !=
+       safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING) {
+diff --git a/chrome/browser/download/download_ui_safe_browsing_util.cc b/chrome/browser/download/download_ui_safe_browsing_util.cc
+index 58852a0d70..d56b26d615 100644
+--- a/chrome/browser/download/download_ui_safe_browsing_util.cc
++++ b/chrome/browser/download/download_ui_safe_browsing_util.cc
+@@ -12,6 +12,7 @@
+ #include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/core/common/features.h"
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
++#include "crescent/safe_browsing_availability.h"
+ 
+ #if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+ #include "chrome/browser/browser_process.h"
+@@ -61,6 +62,11 @@ bool WasSafeBrowsingVerdictObtained(const download::DownloadItem* item) {
+ 
+ bool ShouldShowWarningForNoSafeBrowsing(Profile* profile) {
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
++  // Crescent: "Turn on Safe Browsing" leads nowhere in a build without a key
++  // for it, so the warning is the one about the file's type.
++  if (!crescent::SafeBrowsingAvailable()) {
++    return false;
++  }
+   return safe_browsing::GetSafeBrowsingState(*profile->GetPrefs()) ==
+          safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING;
+ #else
 diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
 index 743054847d..8e9561d15c 100644
 --- a/chrome/browser/extensions/BUILD.gn
@@ -503,60 +554,67 @@ index 5fa35d2db0..83d49bb474 100644
  
  void ChromeFeatureListCreator::CreateNetworkTimeTracker() {
 diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
-index a54dd26bbf..eb74c3249d 100644
+index a54dd26bbf..a522a0f159 100644
 --- a/chrome/browser/performance_manager/BUILD.gn
 +++ b/chrome/browser/performance_manager/BUILD.gn
-@@ -160,6 +160,7 @@ source_set("impl") {
+@@ -160,6 +160,8 @@ source_set("impl") {
    public_deps = [ ":performance_manager" ]
  
    deps = [
 +    "//crescent:keep_loaded",
++    "//crescent:notices_public",
      "//chrome/browser:browser_process",
      "//chrome/browser/devtools",
      "//chrome/browser/glic",
 diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
-index 8b6838e549..ede93fd9e9 100644
+index 8b6838e549..f20d65dcb5 100644
 --- a/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
 +++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.cc
-@@ -71,6 +71,8 @@ const char* CannotDiscardReasonToString(CannotDiscardReason reason) {
+@@ -71,6 +71,10 @@ const char* CannotDiscardReasonToString(CannotDiscardReason reason) {
        return "Tab is currently shared with Gemini";
      case CannotDiscardReason::kWebApp:
        return "Tab is a web application";
 +    case CannotDiscardReason::kKeptLoaded:
 +      return "Tab is kept loaded";
++    case CannotDiscardReason::kInUse:
++      return "Tab is in use";
    }
    NOTREACHED();
  }
 diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.h b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-index 91527dfe8d..c8fc2e83e5 100644
+index 91527dfe8d..26f57a2c46 100644
 --- a/chrome/browser/performance_manager/policies/cannot_discard_reason.h
 +++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-@@ -41,8 +41,10 @@ enum class CannotDiscardReason {
+@@ -41,8 +41,13 @@ enum class CannotDiscardReason {
    kUserEdits = 27,
    kGlicShared = 28,
    kWebApp = 29,
 +  // Crescent: the user chose Keep Loaded for this tab.
 +  kKeptLoaded = 30,
++  // Crescent: a visible split view, a page that asks before leaving, or a page
++  // with a Peek open over it (crescent/residency.h, MayUnloadOnItsOwn).
++  kInUse = 31,
  
 -  kMaxValue = kWebApp,
-+  kMaxValue = kKeptLoaded,
++  kMaxValue = kInUse,
  };
  // LINT.ThenChange(//tools/metrics/histograms/enums.xml:CannotDiscardReason)
  
 diff --git a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
-index 2210d1a4ee..e2a323ba0e 100644
+index 2210d1a4ee..f728b6b3eb 100644
 --- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
 +++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  
  #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
  
 +#include "crescent/keep_loaded.h"
++#include "crescent/residency.h"
 +
  #include "base/metrics/histogram_functions.h"
  #include "base/strings/strcat.h"
  #include "chrome/browser/glic/public/glic_keyed_service.h"
-@@ -246,6 +248,17 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+@@ -246,6 +249,17 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
      return CanDiscardResult::kDisallowed;
    }
  
@@ -574,6 +632,34 @@ index 2210d1a4ee..e2a323ba0e 100644
    bool is_proactive_or_suggested;
    switch (discard_reason) {
      case DiscardReason::EXTERNAL:
+@@ -411,7 +425,11 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+                                    CanDiscardResult::kProtected);
+     }
+     // Pinning a tab is a strong signal the user wants to keep it.
+-    if (live_state_data->IsPinnedTab()) {
++    // Crescent: pins and Favorites are most of what is open, so when memory is
++    // critically short an idle one may go too. It stays in the sidebar and
++    // loads again when opened; every other protection here still holds.
++    if (live_state_data->IsPinnedTab() &&
++        discard_reason != DiscardReason::URGENT) {
+       add_reason_and_update_result(CannotDiscardReason::kPinnedTab,
+                                    CanDiscardResult::kProtected);
+     }
+@@ -430,6 +448,14 @@ DiscardEligibilityPolicy::CanDiscardWithCustomRecentVisibilityWindow(
+     }
+   }
+ 
++  // Crescent: what Chromium's checks miss (a visible split view, a page that
++  // asks before leaving, a page with a Peek over it).
++  if (const auto contents = page_node->GetWebContents();
++      contents && !crescent::MayUnloadOnItsOwn(contents.get())) {
++    add_reason_and_update_result(CannotDiscardReason::kInUse,
++                                 CanDiscardResult::kProtected);
++  }
++
+   // `HadUserEdits()` is currently a superset of `HadFormInteraction()` but
+   // that may change so check both here (the check is not expensive).
+   if (page_node->HadFormInteraction()) {
 diff --git a/chrome/browser/picture_in_picture/BUILD.gn b/chrome/browser/picture_in_picture/BUILD.gn
 index 04ab831ceb..bc7650742b 100644
 --- a/chrome/browser/picture_in_picture/BUILD.gn
@@ -697,16 +783,17 @@ index e7ccb24e0e..e22279a90b 100644
      ":util",
      "//chrome/browser:browser_process",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 48ac8bb501..f66f30245a 100644
+index 48ac8bb501..ed5676ddd6 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -3,6 +3,13 @@
+@@ -3,6 +3,14 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/prefs/browser_prefs.h"
 +#include "crescent/content_blocking_prefs.h"
 +#include "crescent/workspace_prefs.h"
 +#include "crescent/keychain_namespace.h"
++#include "crescent/memory_defaults.h"
 +#include "crescent/settings_shortcuts.h"
 +#include "crescent/space_row_order_policy.h"
 +#include "crescent/tabs_left_tip_policy.h"
@@ -714,7 +801,7 @@ index 48ac8bb501..f66f30245a 100644
  
  #include <array>
  #include <optional>
-@@ -1782,6 +1789,23 @@ std::string GetCountry() {
+@@ -1782,6 +1790,23 @@ std::string GetCountry() {
  }
  
  void RegisterLocalState(PrefRegistrySimple* registry) {
@@ -738,7 +825,17 @@ index 48ac8bb501..f66f30245a 100644
    // Call outs to individual subsystems that register Local State (browser-wide)
    // prefs en masse. See RegisterProfilePrefs for per-profile prefs. Please
    // keep this list alphabetized.
-@@ -2112,6 +2136,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1895,6 +1920,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+   headless::RegisterPrefs(registry);
+   media_router::RegisterLocalStatePrefs(registry);
+   performance_manager::user_tuning::prefs::RegisterLocalStatePrefs(registry);
++  // Crescent: idle Today tabs unload after six hours, without Chromium's
++  // dotted ring (crescent/memory_defaults.h).
++  crescent::RegisterMemoryDefaults(registry);
+   PerformanceInterventionMetricsReporter::RegisterLocalStatePrefs(registry);
+   RegisterBrowserPrefs(registry);
+   speech::SodaInstaller::RegisterLocalStatePrefs(registry);
+@@ -2112,6 +2140,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -749,7 +846,7 @@ index 48ac8bb501..f66f30245a 100644
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
-@@ -2656,6 +2684,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+@@ -2656,6 +2688,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
  #endif  // BUILDFLAG(IS_ANDROID)
  
    registry->RegisterBooleanPref(prefs::kStaticStorageQuotaEnabled, false);
@@ -759,7 +856,7 @@ index 48ac8bb501..f66f30245a 100644
  }
  
  void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-@@ -3143,6 +3174,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+@@ -3143,6 +3178,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
    CdmPrefServiceHelper::MigrateObsoleteProfilePrefs(profile_prefs);
  #endif  // BUILDFLAG(IS_WIN)
  
@@ -1884,3 +1981,40 @@ index 202abb66b4..82f8535915 100644
    <int value="259" label="0x103 - STILL_ACTIVE."/>
    <int value="1285" label="ERROR_DELAY_LOAD_FAILED"/>
    <int value="1717" label="RPC_S_UNKNOWN_IF"/>
+diff --git a/chrome/common/chrome_isolated_world_ids.h b/chrome/common/chrome_isolated_world_ids.h
+index a095f3c9f5..3c6e1e2b7d 100644
+--- a/chrome/common/chrome_isolated_world_ids.h
++++ b/chrome/common/chrome_isolated_world_ids.h
+@@ -25,6 +25,9 @@ enum ChromeIsolatedWorldIDs {
+   // Isolated world ID for Chrome Actor.
+   ISOLATED_WORLD_ID_ACTOR,
+ 
++  // Crescent: Boosts' stylesheets and scripts (crescent/boost_engine.h).
++  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,
++
+ #if BUILDFLAG(IS_MAC)
+   // Isolated world ID for AppleScript.
+   ISOLATED_WORLD_ID_APPLESCRIPT,
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java b/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
+index de075fe..28ed66a 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
+@@ -25,6 +25,7 @@ import java.lang.annotation.RetentionPolicy;
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_CHROME_INTERNAL,
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_AUTOFILL_CUSTOM_FORM_CONTROLS,
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_ACTOR,
++    ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_CRESCENT_BOOSTS,
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_UNUSED_MAC,
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_UNUSED_EXTENSIONS
+ })
+@@ -37,7 +38,8 @@ public @interface ChromeIsolatedWorldIds {
+     int ISOLATED_WORLD_ID_AUTOFILL_CUSTOM_FORM_CONTROLS =
+             IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 4;
+     int ISOLATED_WORLD_ID_ACTOR = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 5;
+-    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
+-    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 7;
++    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
++    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 7;
++    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 8;
+ }
+ // LINT.ThenChange(//chrome/common/chrome_isolated_world_ids.h)

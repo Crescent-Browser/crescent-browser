@@ -25,16 +25,34 @@ Json HubClient::Call(const std::string& method, const std::string& target, const
   return Signed(method, target, body ? CanonicalJson(*body) : std::string(), nullptr);
 }
 
-Json HubClient::Signed(const std::string& method, const std::string& target, std::string body, std::string* raw) {
-  Json out = Json::MakeObject();
+HttpRequest HubClient::MakeSignedRequest(const std::string& method, const std::string& target, std::string body) {
   HttpRequest req;
-  req.method = method; req.target = target;
+  req.method = method; req.target = route_prefix_ + target;
   req.body = std::move(body);
   RequestParts parts;
-  parts.method = method; parts.path = target; parts.body = ToBytes(req.body); parts.timestamp = clock_(); parts.nonce = Base64(crypto_->Random(16)); parts.device = core_->device_id();
+  parts.method = method; parts.path = req.target; parts.body = ToBytes(req.body); parts.timestamp = clock_(); parts.nonce = Base64(crypto_->Random(16)); parts.device = core_->device_id();
   const std::string signature = SignRequest(*crypto_, core_->key_handle(), parts);
   req.headers["Crescent-Protocol"] = "2"; req.headers["Crescent-Device"] = parts.device; req.headers["Crescent-Timestamp"] = std::to_string(parts.timestamp);
   req.headers["Crescent-Nonce"] = parts.nonce; req.headers["Crescent-Signature"] = signature;
+  return req;
+}
+
+bool HostedWatchRequest::VerifyUpgrade(const Crypto& crypto, int status,
+                                       const std::string& hub_signature) const {
+  const auto proof = request.headers.find("Crescent-Signature");
+  return status == 101 && proof != request.headers.end() &&
+         VerifyResponse(crypto, hub_key, ResponseParts{proof->second, status, {}}, hub_signature);
+}
+
+std::optional<HostedWatchRequest> HubClient::PrepareHostedWatch() {
+  if (route_prefix_.empty() || hub_key_.empty()) return std::nullopt;
+  return HostedWatchRequest{MakeSignedRequest("GET", "/v2/watch", {}), hub_key_};
+}
+
+Json HubClient::Signed(const std::string& method, const std::string& target, std::string body, std::string* raw) {
+  Json out = Json::MakeObject();
+  HttpRequest req = MakeSignedRequest(method, target, std::move(body));
+  const std::string& signature = req.headers.at("Crescent-Signature");
   HttpResponse res = transport_(req);
   if (res.status == 0) { out.Set("status", 0); out.Set("error", "UNAVAILABLE"); return out; }
   // a file answer over the largest file a Hub keeps is refused before anything reads it, its signature included
@@ -164,6 +182,16 @@ Json HubClient::BootstrapNow() {
   const Json* body = answer.Get("body");
   if (!body || !body->is_object()) return Unanswered(answer, "bootstrap");
   if (IntOf(answer, "status") != 200) return Fail(StrOf(*body, "error").empty() ? "UNAVAILABLE" : StrOf(*body, "error"), "bootstrap");
+  const Json* head = body->Get("head");
+  if (!head || !head->is_int() || head->as_int() < 0) return Fail("UNAVAILABLE", "the bootstrap has no valid journal head");
+  if (head->as_int() < core_->cursor()) return Fail("HUB_MISMATCH", "the Hub's journal is older than this device's");
+  const Json* after = body->Get("after");
+  const Json* snapshot = body->Get("snapshot");
+  const bool has_snapshot = snapshot && !snapshot->is_null();
+  const Json* up_to = has_snapshot ? snapshot->Get("upTo") : nullptr;
+  if (!after || !after->is_int() || after->as_int() < core_->cursor() || after->as_int() > head->as_int() ||
+      (has_snapshot ? !up_to || !up_to->is_int() || up_to->as_int() != after->as_int() : after->as_int() != 0))
+    return Fail("UNAVAILABLE", "the bootstrap checkpoint disagrees with the journal head or cursor");
   Json b = *body;
   b.Set("ok", true);
   const Json done = core_->Bootstrap(b);
@@ -228,25 +256,30 @@ Json HubClient::Sync(bool push) {
       }
       const Json* entries = body->Get("entries");
       const Json* head = body->Get("head");
-      if (!entries || !entries->is_array() || !head || !head->is_int()) return Fail("UNAVAILABLE", "the answer to a pull is not well formed");
+      if (!entries || !entries->is_array() || !head || !head->is_int() || head->as_int() < 0) return Fail("UNAVAILABLE", "the answer to a pull is not well formed");
+      if (head->as_int() < core_->cursor()) return Fail("HUB_MISMATCH", "the Hub's journal is older than this device's");
       if (entries->items().empty()) {
-        if (acked_ < core_->cursor()) AckCursor();  // an acknowledgment that was lost is sent again
+        if (head->as_int() != core_->cursor()) return Fail("UNAVAILABLE", "the Hub returned no entries before its head");
         caught_up = true;  // nothing after our cursor (a page always holds at least one entry): the Hub has nothing more for us
         break;
       }
+      if (entries->items().size() > static_cast<uint64_t>(head->as_int() - core_->cursor()))
+        return Fail("UNAVAILABLE", "the Hub returned entries beyond its head");
       Json in = Json::MakeObject();
       in.Set("entries", *entries);
       const Json got = core_->ApplyJournal(in);
       if (!IsOk(got)) return got;
       applied += IntOf(got, "applied");
-      AckCursor();
       if (!got.Get("blocked")->is_null()) {  // an entry this version cannot read or verify: report it and send nothing
+        if (acked_ < core_->cursor()) AckCursor();
         result.Set("blocked", *got.Get("blocked"));
         result.Set("ok", true); result.Set("complete", false); result.Set("sent", sent); result.Set("applied", applied);
         return result;
       }
       if (core_->cursor() >= head->as_int()) caught_up = true;
     }
+    // The cursor is durable after ApplyJournal. One receipt covers every page in this round.
+    if (acked_ < core_->cursor()) AckCursor();
     if (!caught_up) break;  // the page budget ran out before the head: report incomplete, send nothing yet
     if (!push) {
       drained = true;  // a pull only: the outbox is not looked at
@@ -294,7 +327,12 @@ Json HubClient::Watch(int wait_seconds) {
     return Fail(error.empty() ? "UNAVAILABLE" : error, "watch");
   }
   const Json* entries = body->Get("entries");
-  if (!entries || !entries->is_array()) return Fail("UNAVAILABLE", "the answer to a watch is not well formed");
+  const Json* head = body->Get("head");
+  if (!entries || !entries->is_array() || !head || !head->is_int() || head->as_int() < 0)
+    return Fail("UNAVAILABLE", "the answer to a watch is not well formed");
+  if (head->as_int() < core_->cursor()) return Fail("HUB_MISMATCH", "the Hub's journal is older than this device's");
+  if (entries->items().empty() != (head->as_int() == core_->cursor()))
+    return Fail("UNAVAILABLE", "the watch entries disagree with the journal head");
   r.Set("ok", true); r.Set("changed", !entries->items().empty());
   return r;
 }

@@ -8,6 +8,8 @@
 #include "ui/gfx/geometry/vector2d_conversions.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "base/no_destructor.h"
+#include "crescent/memory_relief.h"
+#include "ui/views/widget/widget.h"
 
 #include <algorithm>
 #include <string_view>
@@ -16,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -36,7 +39,11 @@
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/cloud_account.h"
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
+#include "crescent/hosted_move.h"
+#include "crescent/hosted_move_text.h"
 #include "crescent/mac_sync.h"
+#include "crescent/plan_end.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/workspace_commands.h"
 #include "base/task/single_thread_task_runner.h"
@@ -290,11 +297,23 @@ std::vector<FrameBlend::Fill> FrameBlendFills(BrowserView* browser_view, const T
   return fills;
 }
 
+class SidebarFacetWash;
+// Every window's backdrop, for giving back the hidden windows' (below).
+std::set<SidebarFacetWash*>& LiveFacetWashes() {
+  static base::NoDestructor<std::set<SidebarFacetWash*>> washes;
+  return *washes;
+}
+// The Mac is short of memory (crescent/memory_relief.h): windows that are not on screen drop their backdrop picture. It is
+// drawn again when the window paints next.
+bool ReleaseHiddenBackdrops();
+
 class SidebarFacetWash : public views::View, public views::ViewObserver, public gfx::AnimationDelegate {
   METADATA_HEADER(SidebarFacetWash, views::View)
 
  public:
   explicit SidebarFacetWash(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()) {
+    LiveFacetWashes().insert(this);
+    RegisterMemoryRelief(ReliefKind::kBackdropCaches, base::BindRepeating(&ReleaseHiddenBackdrops));
     fade_.SetSlideDuration(base::Milliseconds(240));
     fade_.SetTweenType(gfx::Tween::EASE_OUT);
     SetID(kSidebarFacetWashViewId);
@@ -304,6 +323,22 @@ class SidebarFacetWash : public views::View, public views::ViewObserver, public 
     GetViewAccessibility().SetIsIgnored(true);
     ObserveThemePrefs(preferences_, browser->GetProfile(),
                       base::BindRepeating(&SidebarFacetWash::LookChanged, base::Unretained(this)));
+  }
+
+  ~SidebarFacetWash() override { LiveFacetWashes().erase(this); }
+
+  // The window is not on screen: drops the backdrop picture and a swipe's blend picture. A hidden window paints nothing,
+  // and both are drawn again when it paints next. A swipe's blend state does not hold this up (a window hidden mid-swipe
+  // may keep it for good); only a fade does, which lasts 240 ms and reads the old look while it runs: false, asked again
+  // soon.
+  bool ReleaseCacheIfHidden() {
+    const views::Widget* widget = GetWidget();
+    if (widget && widget->IsVisible()) return true;
+    if (fade_.is_animating()) return false;
+    cache_ = gfx::ImageSkia();
+    cache_size_ = gfx::Size();
+    blend_ = gfx::ImageSkia();
+    return true;
   }
 
   // views::View:
@@ -503,10 +538,18 @@ class SidebarFacetWash : public views::View, public views::ViewObserver, public 
 BEGIN_METADATA(SidebarFacetWash)
 END_METADATA
 
+bool ReleaseHiddenBackdrops() {
+  bool done = true;
+  for (SidebarFacetWash* wash : LiveFacetWashes()) {
+    if (!wash->ReleaseCacheIfHidden()) done = false;
+  }
+  return done;
+}
+
 // The sidebar's header, beside the traffic lights: the button that hides it.
 // Back, forward, reload and the address are in the page bars.
 // The sync status: a cloud and one short word beside the sidebar toggle, quieter than the toggle (the secondary text colour, small, no fill but a faint hover). From the Profile's real state: this Mac's connection to the Hub
-// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
+// (MacSync, DesktopSyncJoin), whether this Mac is the Hub (CloudAccount), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends, waits for the person (HostedMove, PlanEnd). A click opens Settings > Account; the tooltip and the accessible name say it in a sentence (crescent/sync_status_policy.h).
 SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   using Phase = mac_sync::View::Phase;
   switch (phase) {
@@ -535,10 +578,15 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   facts.removed = view.error == "DEVICE_REVOKED";
   facts.profile_linked = sync->IsLinkedProfile(profile);
   const auto join = DesktopSyncJoin::Get()->view();
+  facts.cloud = join.hosted;
   facts.paused = join.phase == "paused";
   facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
   Profile* account_profile = sync->AccountProfile();
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
+  const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
+  facts.move = hosted_move::NeedFor(move.state, move.problem);
+  facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
+  if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
   return facts;
 }
 
@@ -595,6 +643,9 @@ class SyncStatusButton : public views::Button {
     const auto changed = base::BindRepeating(&SyncStatusButton::Changed, weak_.GetWeakPtr());
     mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
     join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
+    move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
+    plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
+    follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
     Update();
@@ -655,7 +706,7 @@ class SyncStatusButton : public views::Button {
   base::WeakPtr<BrowserWindowInterface> browser_;
   SyncStatus status_;
   bool queued_ = false;
-  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_;
+  base::CallbackListSubscription mac_subscription_, join_subscription_, account_subscription_, move_subscription_, plan_subscription_, follow_subscription_;
   base::WeakPtrFactory<SyncStatusButton> weak_{this};
 };
 BEGIN_METADATA(SyncStatusButton)

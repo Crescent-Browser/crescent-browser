@@ -64,6 +64,40 @@ inline ArchiveReason EntryArchiveReason(const sessions::tab_restore::Entry& entr
   if (reason == "manual") return ArchiveReason::kManual;
   return ArchiveReason::kUnknown;
 }
+// What the Archived Tabs filter panel has switched on (Library, Archived Tabs). Each section is a set of toggle chips:
+// within a section the chips are alternatives (any one of them matches), between sections both must match, and a
+// section with no chip on filters nothing.
+struct ArchiveFilter {
+  bool auto_closed = false;      // "How was the tab closed?": Auto-Closed
+  bool manually_closed = false;  //                            Manually Closed
+  std::set<std::string> spaces;  // "Where was the tab?": the ids of the Spaces on
+  bool quick_window = false;     //                      Quick Window
+  bool reason_on() const { return auto_closed || manually_closed; }
+  bool place_on() const { return !spaces.empty() || quick_window; }
+  // How many chips are on: what the Filter button shows while the panel is folded.
+  size_t count() const { return (auto_closed ? 1u : 0u) + (manually_closed ? 1u : 0u) + spaces.size() + (quick_window ? 1u : 0u); }
+  bool operator==(const ArchiveFilter&) const = default;
+};
+// Whether a page closed as `reason`, in Space `space`, `from_quick_window` when a Quick Window closed it, stays in the
+// list. A record with no reason ("Earlier record") is kept only while no reason chip is on. A page a Quick Window closed
+// is filed under the Space the main window showed, so it also matches that Space's chip.
+inline bool ArchiveFilterKeeps(const ArchiveFilter& filter, ArchiveReason reason, std::string_view space,
+                               bool from_quick_window) {
+  if (filter.reason_on() && !((filter.auto_closed && reason == ArchiveReason::kAutomatic) ||
+                              (filter.manually_closed && reason == ArchiveReason::kManual)))
+    return false;
+  if (filter.place_on() && !((filter.quick_window && from_quick_window) || filter.spaces.contains(std::string(space))))
+    return false;
+  return true;
+}
+// The Filter button's text: its name, and how many chips are on once there are any.
+inline std::u16string ArchiveFilterButtonText(size_t chips_on) {
+  return chips_on == 0 ? u"Filter" : u"Filter · " + base::NumberToString16(chips_on);
+}
+// Spaces left in the filter that the Profile no longer has go (no chip shows them, so nothing could switch them off).
+inline void PruneArchiveFilterSpaces(ArchiveFilter& filter, base::FunctionRef<bool(const std::string&)> has_space) {
+  std::erase_if(filter.spaces, [&](const std::string& id) { return !has_space(id); });
+}
 // Whether the name a closed tab's data carries is only the title an import
 // brought a Today page as (crescent/imported_state.h IsImportTitleName).
 using ImportTitleCheck = base::FunctionRef<bool(const std::string& id, const std::string& name)>;

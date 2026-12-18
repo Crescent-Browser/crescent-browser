@@ -3,6 +3,8 @@
 
 #include <utility>
 
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+
 #include "base/command_line.h"
 #include "base/files/file.h"
 #include "base/files/file_enumerator.h"
@@ -16,11 +18,14 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "base/uuid.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/cloud_account.h"
 #include "crescent/cloud_account_policy.h"
+#include "crescent/hosted_follow_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include "build/build_config.h"
@@ -135,7 +140,7 @@ DesktopSyncJoin* DesktopSyncJoin::Get() {
 #if BUILDFLAG(IS_MAC)
 DesktopSyncJoin::DesktopSyncJoin()
     : runner_(base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
       worker_(nullptr, base::OnTaskRunnerDeleter(runner_)) {}
 DesktopSyncJoin::~DesktopSyncJoin() = default;
@@ -144,7 +149,8 @@ base::CallbackListSubscription DesktopSyncJoin::Subscribe(base::RepeatingClosure
   return callbacks_.Add(std::move(callback));
 }
 
-bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, const std::string& account_id) {
+bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, const std::string& account_id,
+    scoped_refptr<HostedNetwork> hosted) {
   if (!base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_) return false;
   auto* prefs = g_browser_process->local_state();
   const std::string key = cloud::ReplicaSlotKey(account_id);
@@ -160,6 +166,8 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
     saved = ref.slot.relationship;
   }
   if (!saved.empty() && saved != relationship) return false;
+  if (const auto slot = cloud::ReadSlot(prefs->GetDict(kAccountReplicasPref), key);
+      slot && !hosted_follow::MayOpen(slot->follow, launched_ && slot_key_ == key && account_relationship_ == relationship)) return false;
   // Switching accounts: whatever another account's pairing was running is closed first (kept on disk), and this account's opens.
   if (launched_ && (slot_key_ != key || folder_ != folder)) CloseActive();
   if ((!account_relationship_.empty() && account_relationship_ != relationship &&
@@ -167,9 +175,13 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
   if (account_relationship_.empty() && saved.empty() && launched_ &&
       (view_.busy || !view_.vault.empty() || view_.phase == "pairing" || view_.phase == "paused"))
     return false;
+  if (launched_ && !!hosted_ != !!hosted) return false;
+  if (hosted && QaEnabled()) return false;
   if (ref.kind == cloud::SlotKind::kLegacyOwn || ref.kind == cloud::SlotKind::kLegacyAdoptable) cloud::AdoptLegacy(prefs, ref.slot);
   account_relationship_ = relationship;
   account_owner_ = account_id;
+  hosted_ = std::move(hosted);
+  view_.hosted = !!hosted_;
   slot_key_ = key;
   folder_ = folder;
   if (!launched_) {
@@ -178,6 +190,10 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
   }
   StartIfEnabled();
   return true;
+}
+
+void DesktopSyncJoin::WarnBeforeFolderUse(const base::FilePath& folder) {
+  if (before_folder_use_) runner_->PostTask(FROM_HERE, base::BindOnce(before_folder_use_, folder));
 }
 
 void DesktopSyncJoin::CloseActive() {
@@ -195,6 +211,8 @@ void DesktopSyncJoin::CloseActive() {
   vpn_clear_waiting_ = false;  // (it was for the pairing that closed)
   account_relationship_.clear();
   account_owner_.clear();
+  hosted_.reset();
+  if (hosted_done_) std::move(hosted_done_).Run(kNotReady);
   slot_key_.clear();
   folder_ = cloud::kLegacyClientFolder;
   launched_ = false;
@@ -224,6 +242,10 @@ void DesktopSyncJoin::ReleaseAccount(const std::string& account_id) {
   mac_sync::MacSync::Get()->ForgetBeforeSignOut(base::BindOnce(&DesktopSyncJoin::CloseForSignOut, weak_.GetWeakPtr(), key));
 }
 
+void DesktopSyncJoin::CloseForFollow(const std::string& account_id) {
+  if (launched_ && !forgetting_ && !signing_out_ && !slot_key_.empty() && cloud::ReplicaSlotKey(account_id) == slot_key_) CloseActive();
+}
+
 void DesktopSyncJoin::CloseForSignOut(const std::string& key) {
   signing_out_ = false;
   if (key.empty() || key != slot_key_) return;  // (the pairing it was for is no longer this one: signed in again, or it was closed meanwhile)
@@ -249,6 +271,26 @@ void DesktopSyncJoin::RecordPairing() {
   cloud::SaveSlot(prefs, slot);
 }
 
+void DesktopSyncJoin::RecordHostedPull(bool caught_up) {
+  if (!view_.hosted || shut_down_) return;
+  const auto reach = caught_up ? View::Reach::kAnswering : View::Reach::kSilent;
+  const bool changed = view_.reach != reach;
+  view_.last_pull_succeeded = caught_up;
+  view_.reach = reach;
+  if (caught_up) RecordReached();
+  if (changed) {
+    // Posted: the caller is in the middle of a round.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce([](base::WeakPtr<DesktopSyncJoin> self) {
+          if (self) self->callbacks_.Notify();
+        }, weak_.GetWeakPtr()));
+  }
+}
+
+GURL DesktopSyncJoin::hosted_origin() const {
+  return hosted_ && view_.hosted ? hosted_->origin() : GURL();
+}
+
 // The Hub answered: when is kept (at most once a minute) so that "last reached" survives a restart.
 void DesktopSyncJoin::RecordReached() {
   const double now = cloud::NowSeconds();
@@ -265,7 +307,7 @@ void DesktopSyncJoin::ForgetAccountReplica(const std::string& account_id, base::
   // Only this account's own pairing (its slot, or the legacy one recorded as its own) is ever forgotten here; another account's is never judged by this account's answer.
   const cloud::SlotRef ref = cloud::AccountSlot(prefs, account_id, "");
   // The isolated manual QA enrollment is its own surface; an account answer never resets it.
-  if (QaEnabled() || forgetting_ || shut_down_ || user_data.empty() ||
+  if (QaEnabled() || forgetting_ || shut_down_ || user_data.empty() || cloud::CloudAccount::HostedMoveUnderWay() ||
       (ref.kind != cloud::SlotKind::kOwn && ref.kind != cloud::SlotKind::kLegacyOwn)) {
     std::move(done).Run(false);
     return;
@@ -279,6 +321,7 @@ void DesktopSyncJoin::ForgetAccountReplica(const std::string& account_id, base::
     // This pairing is the one open: whatever is running for it ends before its folder goes (CloseActive's store release runs on the same sequence as the deletion below).
     CloseActive();
   }
+  WarnBeforeFolderUse(user_data.AppendASCII(folder));
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce([](base::FilePath client) { return base::DeletePathRecursively(client); },
@@ -308,7 +351,7 @@ void DesktopSyncJoin::RetireRevokedAccountReplica(const std::string& account_id,
   const bool qa = QaEnabled();
   const cloud::SlotRef ref = qa ? cloud::SlotRef() : cloud::AccountSlot(prefs, account_id, "");
   const bool mine = qa ? (launched_ && view_.phase == "revoked") : (IsRevokedFor(account_id) && (ref.kind == cloud::SlotKind::kOwn || ref.kind == cloud::SlotKind::kLegacyOwn));
-  if (forgetting_ || shut_down_ || user_data.empty() || view_.busy || !mine) {
+  if (forgetting_ || shut_down_ || user_data.empty() || view_.busy || !mine || cloud::CloudAccount::HostedMoveUnderWay()) {
     std::move(done).Run(false);
     return;
   }
@@ -361,6 +404,7 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
     if (!pairs.empty()) relink_text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
   }
   CloseActive();  // the store is released on the replica's own sequence, before the move below runs on it
+  WarnBeforeFolderUse(UserDataDirectory().AppendASCII(folder));
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
@@ -427,6 +471,7 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
   const std::string folder = cloud::IsMine(ref.kind) ? ref.slot.folder : cloud::ReplicaSlotFolder(key);
   forgetting_ = true;  // (the loop that follows this pairing rests while its folder moves; PostToReplica refuses once it is set)
   if (launched_ && (slot_key_ == key || folder_ == folder)) CloseActive();  // the store is released on the replica's own sequence, before the move below runs on it
+  WarnBeforeFolderUse(user_data.AppendASCII(folder));
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce([](base::FilePath root, std::string folder, std::string stamp) {
@@ -534,6 +579,19 @@ void DesktopSyncJoin::Pair(std::string code) {
 #else
   Act(Request{.action = Action::kPair, .code = std::move(code)});
 #endif
+}
+
+void DesktopSyncJoin::HostedAction(std::string action, std::string arguments,
+                                  base::OnceCallback<void(std::string)> done) {
+  if (!hosted_ || hosted_done_ || !launched_ || shut_down_ || view_.busy ||
+      view_.phase == "hostData" || view_.phase == "relationshipMismatch" ||
+      view_.phase == "unavailable") {
+    std::move(done).Run(kNotReady);
+    return;
+  }
+  hosted_done_ = std::move(done);
+  Act(Request{.action = Action::kHosted, .hosted_action = std::move(action),
+              .hosted_arguments = std::move(arguments)});
 }
 
 void DesktopSyncJoin::CheckApproval() { Act(Request{.action = Action::kApproval}); }
@@ -653,7 +711,8 @@ void DesktopSyncJoin::OnEncryptor(Request request,
   const auto dir = root.AppendASCII(folder_);
   if (!worker_) {
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
-    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_));
+    WarnBeforeFolderUse(dir);
+    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_));
   }
   const Action action = request.action;
   runner_->PostTaskAndReplyWithResult(
@@ -692,6 +751,9 @@ void DesktopSyncJoin::OnEncryptor(Request request,
             break;
           case Action::kPair:
             outcome = service->Pair(request.code, request.device_name.empty() ? std::string("Crescent Browser on Mac") : request.device_name);
+            break;
+          case Action::kHosted:
+            outcome = service->Hosted(request.hosted_action, request.hosted_arguments);
             break;
           case Action::kApproval:
             outcome = service->CheckApproval();
@@ -761,8 +823,12 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
     view_.host = ReadField(*replica, "host");
     view_.bonjour_hint = ReadField(*replica, "bonjourHint");
     view_.hub_device = ReadField(*replica, "hubDevice");
+    view_.hub_public_key = ReadField(*replica, "hubPublicKey");
     view_.port = replica->FindInt("port").value_or(0);
     view_.route_verified = replica->FindBool("routeVerified").value_or(false);
+    view_.hosted_founder = replica->FindBool("hostedFounder").value_or(false);
+    view_.hosted_recovery_saved = replica->FindBool("hostedRecoverySaved").value_or(false);
+    view_.hosted_stopped = ReadField(*replica, "stopped");
     view_.vpn_verified = replica->FindBool("vpnVerified").value_or(false);
     view_.vpn_host = ReadField(*replica, "vpnHost");
     view_.vpn_port = replica->FindInt("vpnPort").value_or(0);
@@ -817,7 +883,7 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
   // Whose it is: the pairing is written to THIS ACCOUNT's slot, so only that account's answers may call it dead later. Written only for a relationship this Mac is really
   // joining for that account.
   if (!account_relationship_.empty() && view_.error.empty() &&
-      (view_.phase == "pairing" || !view_.vault.empty())) {
+      (view_.phase == "pairing" || !view_.vault.empty() || (view_.hosted && action == Action::kHosted))) {
     RecordPairing();
   }
   // The first full pull is done (the replica's durable flag, not this run's last answer): remembered for this relationship, so that a reloaded Welcome page or a restarted
@@ -867,6 +933,7 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
     return;
   }
   callbacks_.Notify();
+  if (action == Action::kHosted && hosted_done_) std::move(hosted_done_).Run(std::move(result));
   if (action == Action::kVpn && vpn_done_) {
     const bool ok = outcome && outcome->FindBool("ok").value_or(false);
     if (ok) {

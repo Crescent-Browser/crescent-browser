@@ -25,6 +25,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
+#include "crescent/memory_relief.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/task/thread_pool.h"
@@ -536,6 +537,17 @@ std::string SpacePictureKey(const base::FilePath& profile, const std::string& sp
 // A picture is a sidebar's lists at screen scale, a few megabytes.
 constexpr size_t kMaxSpacePictures = 8;
 
+class SwipeHandler;
+// Every window's pager, so the pictures are given back only while none of them is using them.
+std::set<SwipeHandler*>& LiveSwipeHandlers() {
+  static base::NoDestructor<std::set<SwipeHandler*>> handlers;
+  return *handlers;
+}
+// The Mac is short of memory (crescent/memory_relief.h): the pictures kept for swipes go, and are taken again the next
+// time a window arrives at a Space. False, to be asked again soon, while a swipe, a slide or a picture being taken is
+// using them.
+bool ReleaseSpacePictures();
+
 PictureRect ToPictureRect(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
 gfx::Rect ToGfxRect(const PictureRect& rect) { return gfx::Rect(rect.x, rect.y, rect.width, rect.height); }
 
@@ -579,7 +591,28 @@ END_METADATA
 class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
  public:
   explicit SwipeHandler(BrowserWindowInterface* browser)
-      : window_(browser->GetWeakPtr()) {}
+      : window_(browser->GetWeakPtr()) {
+    LiveSwipeHandlers().insert(this);
+    RegisterMemoryRelief(ReliefKind::kSpacePictures, base::BindRepeating(&ReleaseSpacePictures));
+  }
+  ~SwipeHandler() override { LiveSwipeHandlers().erase(this); }
+
+  // Whether a swipe, a slide, a slide-in or an animation of this window is running, from its state right now.
+  bool GestureRunning() const {
+    return tracking_ || animation_.is_animating() || click_offset_.has_value() || incoming_;
+  }
+
+  // Destroys the neighbour view when it is idle and not on screen: its picture holds the bitmaps the map's pictures share,
+  // and a hidden layer does not repaint, so emptying it would leave the last paint record (with the images) in the view's
+  // paint cache. The next swipe makes it again (ShowNeighbour). A visible one, or one of a window mid-gesture, stays: it
+  // keeps its own references to the images it draws, and goes on a later signal. Never waits and never reports busy.
+  void DropPictureView() {
+    auto* clip = clip_.view();
+    if (!clip || !SpaceClipMayBeDestroyed(clip->GetVisible(), GestureRunning())) return;
+    if (clip->parent()) clip->parent()->RemoveChildViewT(clip);  // Takes the picture with it; both trackers go null.
+    neighbour_ = 0;
+    unplaced_ = 0;
+  }
 
   static SwipeHandler* ForWindow(BrowserWindowInterface* window);
 
@@ -608,8 +641,14 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 
   void SupersedeIconSelection() { SupersedeSpaceIconSelection(pending_icon_); }
 
-  // A picture of this window's Space as it is now, unless the last one is still right.
-  void TakePicture(base::OnceClosure done) { Capture(std::move(done)); }
+  // A picture of this window's Space as it is now, unless the last one is still right. Returns what gives up on the
+  // picture being taken when the caller stops waiting for it (empty when nothing is taken): its bitmaps go at
+  // once and its result is thrown away if it arrives late.
+  base::OnceClosure TakePicture(base::OnceClosure done) {
+    const std::shared_ptr<CaptureJob> job = Capture(std::move(done));
+    if (!job) return base::OnceClosure();
+    return base::BindOnce([](std::shared_ptr<CaptureJob> given_up) { AbandonCapture(*given_up); }, job);
+  }
 
   void CancelIconSlide() {
     if (!click_offset_) return;
@@ -902,11 +941,22 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     int remaining = 0;
     bool valid = true;
     bool finished = false;
+    bool abandoned = false;  // Nobody waits for it any more: it holds no bitmaps and is not stored if it ends.
     std::vector<base::OnceClosure> waiters;
   };
+  // Gives up on a picture that has not ended: its bitmaps go at once, a result that comes later is not read, and what
+  // waits for it is told now (the waiters are run at most once, whoever runs them).
+  static void AbandonCapture(CaptureJob& job) {
+    if (job.finished || job.abandoned) return;
+    job.abandoned = true;
+    job.picture.parts.clear();
+    for (auto& waiter : std::exchange(job.waiters, {}))
+      if (waiter) std::move(waiter).Run();
+  }
+
   static void FinishCapture(const std::shared_ptr<CaptureJob>& finished_job) {
     finished_job->finished = true;
-    if (finished_job->valid && !finished_job->picture.parts.empty()) {
+    if (finished_job->valid && !finished_job->abandoned && !finished_job->picture.parts.empty()) {
       static uint64_t taken = 0;
       finished_job->picture.taken = ++taken;
       auto& pictures = SpacePictures();
@@ -916,6 +966,10 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
         }));
       }
       pictures[finished_job->key] = std::move(finished_job->picture);
+    } else {
+      // Not stored (a part failed, nobody waits any more, or nothing was drawn): the parts that did arrive go now, not
+      // when the job is next replaced.
+      finished_job->picture.parts.clear();
     }
     for (auto& waiter : std::exchange(finished_job->waiters, {}))
       if (waiter) std::move(waiter).Run();
@@ -923,14 +977,15 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 
   // Pictures of this Space's lists: the pinned list below the Favorites (they stay put) and the Today list, as far as
   // each shows now. Skipped when the last picture of this Space is still right (same tabs, scroll and size), so a swipe
-  // starts without a readback. `done` runs once it is stored, at once when nothing is taken.
-  void Capture(base::OnceClosure done = base::OnceClosure()) {
+  // starts without a readback. `done` runs once it is stored, at once when nothing is taken. Returns the picture being
+  // taken, null when none is.
+  std::shared_ptr<CaptureJob> Capture(base::OnceClosure done = base::OnceClosure()) {
     auto* sidebar = Sidebar();
     auto* strip = sidebar ? Strip() : nullptr;
     const Lists lists = strip && window_ ? CurrentLists() : Lists();
     if (!lists.valid) {
       if (done) std::move(done).Run();
-      return;
+      return nullptr;
     }
     const std::string key = SpacePictureKey(window_->GetProfile()->GetPath(), ActiveSpace(window_.get()));
     const uint64_t signature = Signature();
@@ -939,11 +994,11 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
         PictureIsFresh(existing->second.signature, signature,
                        PictureFitsSidebar(existing->second.sidebar_width, existing->second.scale, sidebar->width(), lists.scale))) {
       if (done) std::move(done).Run();
-      return;
+      return nullptr;
     }
-    if (job_ && !job_->finished && job_->key == key && job_->picture.signature == signature) {
+    if (job_ && !job_->finished && !job_->abandoned && job_->key == key && job_->picture.signature == signature) {
       if (done) job_->waiters.push_back(std::move(done));
-      return;
+      return job_;
     }
     auto job = std::make_shared<CaptureJob>();
     job->key = key;
@@ -952,6 +1007,11 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     job->picture.signature = signature;
     if (done) job->waiters.push_back(std::move(done));
     job_ = job;
+    // Every picture has a bounded life: one that has not ended by then is given up on, whoever asked for it.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce([](std::weak_ptr<CaptureJob> late) { if (auto pending = late.lock()) AbandonCapture(*pending); }, std::weak_ptr<CaptureJob>(job)),
+        base::Milliseconds(kPictureLifeMs));
     struct Request {
       raw_ptr<views::View> contents;
       PictureCopyPlan plan;  // The area in the contents' coordinates, DIP.
@@ -976,19 +1036,21 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     job->remaining = static_cast<int>(requests.size());
     if (requests.empty()) {
       FinishCapture(job);
-      return;
+      return nullptr;  // Already over: nothing to give up on.
     }
     for (const Request& item : requests) {
       auto request = std::make_unique<viz::CopyOutputRequest>(
           viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
           base::BindOnce(
               [](std::shared_ptr<CaptureJob> work, gfx::Rect stored, float scale, std::unique_ptr<viz::CopyOutputResult> result) {
-                auto scoped = result->ScopedAccessSkBitmap();
-                const SkBitmap bitmap = scoped.GetOutScopedBitmap();
-                if (bitmap.readyToDraw() && CopyHasRequestedSize(bitmap.width(), bitmap.height(), scale, ToPictureRect(stored))) {
-                  work->picture.parts.push_back({gfx::ImageSkia::CreateFromBitmap(bitmap, scale), stored});
-                } else {
-                  work->valid = false;  // Empty (the window hid) or not the size asked for: no picture rather than a wrong one.
+                if (!work->abandoned) {  // A picture given up on keeps no bitmaps.
+                  auto scoped = result->ScopedAccessSkBitmap();
+                  const SkBitmap bitmap = scoped.GetOutScopedBitmap();
+                  if (bitmap.readyToDraw() && CopyHasRequestedSize(bitmap.width(), bitmap.height(), scale, ToPictureRect(stored))) {
+                    work->picture.parts.push_back({gfx::ImageSkia::CreateFromBitmap(bitmap, scale), stored});
+                  } else {
+                    work->valid = false;  // Empty (the window hid) or not the size asked for: no picture rather than a wrong one.
+                  }
                 }
                 if (--work->remaining > 0) return;
                 FinishCapture(work);
@@ -999,6 +1061,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
       request->set_result_task_runner(base::SequencedTaskRunner::GetCurrentDefault());
       item.contents->layer()->RequestCopyOfOutput(std::move(request));
     }
+    return job;
   }
 
   // The bottom of the Favorites (and their empty card) in the pinned list.
@@ -1086,6 +1149,12 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
       painter->SetBoundsRect(gfx::Rect(placement->area.origin() - placement->clip.OffsetFromOrigin(), placement->area.size()));
       clip->SetVisible(true);
       neighbour_ = direction;
+    }
+    // A swipe turned back into a direction whose picture didn't fit: the other direction's picture must not be moved
+    // over to this side.
+    if (direction && direction == unplaced_) {
+      HideNeighbour();
+      return;
     }
     if (!direction || !neighbour_ || !clip || !picture_.view()) {
       if (!direction && clip) clip->SetVisible(false);
@@ -1197,6 +1266,9 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   }
 
   void Shift(double offset) {
+    // At rest nothing is shown beside the content, whatever else stops this early (a window or strip that is gone must
+    // not leave a neighbour's picture visible).
+    if (offset == 0) HideNeighbour();
     if (!window_ || base::i18n::IsRTL()) return;
     auto* strip = Strip();
     if (!strip) return;
@@ -1367,6 +1439,16 @@ class SidebarSwipe : public views::View, public views::ViewObserver {
 BEGIN_METADATA(SidebarSwipe)
 END_METADATA
 
+// Gives back what is safe to give back and never waits, so it never answers busy. Two limits, accepted: a swipe running
+// during a release may find no picture for a direction until the gesture ends (the content still slides, only the
+// preview picture is missing); and a picture that finishes after a release fills the map again until the next signal.
+bool ReleaseSpacePictures() {
+  // A clip that is drawing keeps its own references to its images, so emptying the map blanks nothing on screen.
+  SpacePictures().clear();
+  for (SwipeHandler* handler : LiveSwipeHandlers()) handler->DropPictureView();
+  return true;
+}
+
 SwipeHandler* SwipeHandler::ForWindow(BrowserWindowInterface* window) {
   auto* view = BrowserView::GetBrowserViewForBrowser(window);
   if (view && view->crescent_sidebar()) {
@@ -1388,9 +1470,19 @@ void CaptureBeforeHide(BrowserWindowInterface* source, std::shared_ptr<SwitchTra
     if (*pending) std::move(*pending).Run();
   };
   // The time out is armed before the capture's own work (its signature hashes every tab's title and walks the rows'
-  // geometry), so the wait counts from the start of that work, not from its end.
+  // geometry), so the wait counts from the start of that work, not from its end. On the time out the hand-off moves on and
+  // the picture is given up on: a hidden window may never get its frame, and a picture nobody waits for must not keep its
+  // bitmaps. The give-up is filled in below, before the posted task can run on this thread.
+  auto give_up = std::make_shared<base::OnceClosure>();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, base::BindOnce(run, once), base::Milliseconds(kHidePictureWaitMs));
+      FROM_HERE,
+      base::BindOnce(
+          [](std::shared_ptr<base::OnceClosure> pending, std::shared_ptr<base::OnceClosure> abandon) {
+            if (*pending) std::move(*pending).Run();
+            if (*abandon) std::move(*abandon).Run();
+          },
+          once, give_up),
+      base::Milliseconds(kHidePictureWaitMs));
   TraceSwitch("capture-start", trace.get());
   // "capture-requested" is when the capture's own work on this thread ended: the signature and the rows' walk. A picture that
   // is still fresh (or none to take) runs `done` inline, from inside TakePicture, and that continuation shows the target and
@@ -1401,7 +1493,7 @@ void CaptureBeforeHide(BrowserWindowInterface* source, std::shared_ptr<SwitchTra
     *requested = true;
     TraceSwitch("capture-requested", trace.get());
   };
-  pager->TakePicture(base::BindOnce(
+  *give_up = pager->TakePicture(base::BindOnce(
       [](decltype(note_requested) note, decltype(run) finish, std::shared_ptr<bool> requested, std::shared_ptr<SwitchTrace> trace,
          std::shared_ptr<base::OnceClosure> pending) {
         note(requested, trace);

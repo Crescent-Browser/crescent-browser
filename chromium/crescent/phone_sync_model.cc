@@ -253,6 +253,25 @@ DeviceLabels ParseDeviceLabels(std::string_view text) {
   return labels;
 }
 
+DeviceLabels WithTreeLabels(DeviceLabels kept, std::string_view tree) {
+  const std::optional<base::DictValue> answer = Parse(tree);
+  const base::DictValue* rows = answer ? answer->FindDictByDottedPath("state.collections.devices") : nullptr;
+  if (!rows) return kept;
+  base::DictValue held;
+  for (const auto [id, row] : *rows) {
+    const base::DictValue* value = row.is_dict() ? row.GetDict().FindDict("value") : nullptr;
+    if (value) held.Set(id, value->Clone());
+  }
+  // Read as a list of this Hub is, so that a name from the vault is cleaned the same way.
+  for (auto& [id, said] : ParseDeviceLabels(base::WriteJson(held).value_or("{}"))) {
+    if (said.name.empty()) continue;
+    const auto had = kept.find(id);
+    said.joined = had == kept.end() ? NextJoinedNumber(kept) : had->second.joined;
+    kept[id] = std::move(said);
+  }
+  return kept;
+}
+
 int NextJoinedNumber(const DeviceLabels& labels) {
   int highest = 0;
   for (const auto& entry : labels) highest = std::max(highest, entry.second.joined);

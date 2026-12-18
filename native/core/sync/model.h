@@ -34,6 +34,10 @@ struct Node {
   int64_t size = 0;      // the node's share of State::bytes (SPEC 6.8); not serialized
 };
 
+// The sealed file a node names: its capture's hash (SPEC 6.9), "" when it has none. A node names a file in this one way (SPEC 8.8), so the desktop Hub's sweep and a member's report to the
+// hosted vault both read it here; a new way to name one has to raise the reader version.
+std::string NamedFile(const Node& node);
+
 struct CollectionRecord {
   Json value;
   std::string scope;  // "", "all" or "phones"

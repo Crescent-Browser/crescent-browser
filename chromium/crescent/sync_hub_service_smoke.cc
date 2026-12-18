@@ -21,6 +21,7 @@
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/process/launch.h"
@@ -29,6 +30,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_service.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
@@ -184,6 +186,45 @@ size_t CountRows(crescent::SyncSqliteStore& file, const char* space) {
   t->scan(t->user, space, reinterpret_cast<const uint8_t*>(""), 0,
           [](void* ctx, const uint8_t*, size_t, const uint8_t*, size_t) { ++*static_cast<size_t*>(ctx); return 0; }, &count);
   return count;
+}
+
+// The files a Hub takes up from the Hub kept beside it: linked rather than copied, and neither folder can change what the other holds.
+void LinkedFiles() {
+  g_scenario = "linked files";
+  base::ScopedTempDir temp;
+  Check(temp.CreateUniqueTempDir(), "temp dir");
+  const base::FilePath from = temp.GetPath().AppendASCII("kept"), to = temp.GetPath().AppendASCII("taken");
+  crescent::SyncBlobStore kept(from), taken(to);
+  const std::string a(64, 'a'), b(64, 'b'), c(64, 'c');
+  const auto bytes = [](const std::string& text) { return std::vector<uint8_t>(text.begin(), text.end()); };
+  const auto inode = [](const base::FilePath& file) {
+    struct stat info = {};
+    return stat(file.value().c_str(), &info) == 0 ? info.st_ino : 0;
+  };
+  Check(kept.Put(a, bytes("first")) && kept.Put(b, bytes("second")) && kept.Put(c, bytes("third")), "three files");
+  Check(base::WriteFile(from.AppendASCII("half-written.tmp"), "x"), "and a stray one");
+  // A file marked unchangeable cannot be linked.
+  Check(chflags(from.AppendASCII(c).value().c_str(), UF_IMMUTABLE) == 0, "one that will not link");
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up");
+  Check(chflags(from.AppendASCII(c).value().c_str(), 0) == 0, "unmarked");
+  Check(taken.Get(a) == bytes("first") && taken.Get(b) == bytes("second") && taken.Get(c) == bytes("third"), "every file is there");
+  Check(inode(from.AppendASCII(a)) == inode(to.AppendASCII(a)) && inode(from.AppendASCII(b)) == inode(to.AppendASCII(b)), "once on the disk");
+  Check(inode(from.AppendASCII(c)) != inode(to.AppendASCII(c)), "copied where it cannot be linked");
+  Check(!base::PathExists(to.AppendASCII("half-written.tmp")), "only files under a hash's name");
+  // Done again over what is there, as after a crash part way: nothing is written into a shared file.
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up again");
+  Check(kept.Get(a) == bytes("first") && taken.Get(a) == bytes("first") && kept.Get(c) == bytes("third"), "the same files");
+  // A link left under a file's name is taken away, never written through.
+  const base::FilePath elsewhere = temp.GetPath().AppendASCII("elsewhere");
+  std::string outside;
+  Check(base::WriteFile(elsewhere, "untouched") && base::DeleteFile(to.AppendASCII(a)) && base::CreateSymbolicLink(elsewhere, to.AppendASCII(a)), "a link in the way");
+  Check(crescent::SyncBlobStore::LinkFiles(from, to), "taken up over it");
+  Check(base::ReadFileToString(elsewhere, &outside) && outside == "untouched" && taken.Get(a) == bytes("first"), "what it pointed to is as it was");
+  Check(taken.Put(a, bytes("replaced")) && taken.Delete(b), "one replaced and one removed here");
+  Check(kept.Get(a) == bytes("first") && kept.Get(b) == bytes("second"), "the kept folder is as it was");
+  Check(kept.Put(c, bytes("changed")) && kept.Delete(a), "and the other way round");
+  Check(taken.Get(a) == bytes("replaced") && taken.Get(c) == bytes("third"), "this folder is as it was");
+  Check(crescent::SyncBlobStore::LinkFiles(temp.GetPath().AppendASCII("none"), to.AppendASCII("empty")), "no folder, no files");
 }
 
 void FirstRunAndSecretsAtRest() {
@@ -513,6 +554,45 @@ void RefusalsRatherThanGuesses() {
   Check(no_dir.Start() == -1 && no_dir.last_error() == "BAD_CONFIG", "no directory is a refusal");
 }
 
+// A `Crescent Sync/` that holds nothing but the traces of a move to or from Crescent Cloud, and no vault, would refuse every new Hub: it is set aside whole and a new one is founded. A Hub
+// with a vault is left where it is, whatever traces it keeps.
+void HostedTracesDoNotBlockANewHub() {
+  g_scenario = "hosted traces with no vault";
+  base::ScopedTempDir temp;
+  Check(temp.CreateUniqueTempDir(), "temp dir");
+  const base::FilePath dir = temp.GetPath().AppendASCII("Crescent Sync");
+  Check(base::CreateDirectory(dir) && base::WriteFile(dir.AppendASCII("marker"), "kept"), "a folder");
+  const auto trace = [&dir] {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(dir.AppendASCII("hub.sqlite")), "open the Hub file");
+    const crescent_store* t = raw.table();
+    Check(t->begin(t->user) == 0 && t->put(t->user, "hub.hosting", reinterpret_cast<const uint8_t*>("history"), 7, reinterpret_cast<const uint8_t*>("true"), 4) == 0 && t->commit(t->user) == 0,
+          "it says the vault was on Crescent Cloud");
+  };
+  trace();
+  Encryptor keychain = os_crypt_async::GetTestEncryptorForTesting();
+  Prompts prompts;
+  const auto set_aside = [&temp] {
+    std::vector<base::FilePath> found;
+    base::FileEnumerator folders(temp.GetPath(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES, "Crescent Set Aside Hub *");
+    for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) found.push_back(folder);
+    return found;
+  };
+  {
+    auto service = MakeService(dir, keychain, &prompts);
+    Check(service->Start() > 0 && S(Parse(service->open_result()), "state") == "founded", "a new Hub is founded: " + service->last_error());
+  }
+  Check(set_aside().size() == 1 && base::PathExists(set_aside()[0].AppendASCII("marker")) && base::PathExists(set_aside()[0].AppendASCII("hub.sqlite")) &&
+            !base::PathExists(dir.AppendASCII("marker")),
+        "and the old folder is set aside whole, nothing of it deleted");
+  trace();
+  {
+    auto service = MakeService(dir, keychain, &prompts);
+    Check(service->Start() > 0 && S(Parse(service->open_result()), "state") == "opened", "a Hub with a vault is opened where it is: " + service->last_error());
+  }
+  Check(set_aside().size() == 1, "and is not set aside");
+}
+
 #if BUILDFLAG(IS_MAC)
 // Runs dns-sd for `seconds` and returns what it printed.
 std::string DnsSd(const std::vector<std::string>& arguments, int seconds) {
@@ -706,10 +786,12 @@ void CallsFromManyThreadsAndStop() {
 int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
+  LinkedFiles();
   FirstRunAndSecretsAtRest();
   PhoneSyncRestartRevoke();
   FrozenHubStaysFrozen();
   RefusalsRatherThanGuesses();
+  HostedTracesDoNotBlockANewHub();
   RoutesAndBonjour();
   CallsFromManyThreadsAndStop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

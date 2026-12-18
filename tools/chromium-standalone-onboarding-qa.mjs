@@ -270,8 +270,29 @@ try {
     };
     window.crescentWelcome.show(1);
   })()`);
-  const accountStep = n => until(() => account('window.crescentWelcome.step === ' + n), 'Missing account route step ' + n);
+  // The checklist (step 16) stands between a Hub choice and what follows it. Waiting for any other step presses its Continue (a second time when
+  // the first only warned that a needed row is off), so the walk below goes on; assertChecklist checks the checklist itself where it matters.
+  const pressChecklistContinue = `(() => { const go = document.getElementById('check-continue'); go.click();
+    if (window.crescentWelcome.step === 16 && !document.getElementById('check-warning').hidden) go.click(); })()`;
+  const accountStep = n => until(async () => {
+    if (n !== 16 && await account('window.crescentWelcome.step === 16')) await account(pressChecklistContinue);
+    return account('window.crescentWelcome.step === ' + n);
+  }, 'Missing account route step ' + n);
   const accountClick = selector => account(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const checklistRows = {
+    host: ['defaultBrowser', 'login', 'notifications'], other: ['defaultBrowser', 'login', 'notifications'],
+    cloud: ['defaultBrowser', 'cloudHub', 'login', 'notifications'], local: ['defaultBrowser', 'notifications'],
+  };
+  const assertChecklist = async kind => {
+    await accountStep(16);
+    assert.equal(await account('window.crescentWelcome.checklist.kind'), kind, 'The wrong checklist for this Hub choice');
+    // Local network access appears only in a browser that answers it (and only for the Hub choices that need it).
+    const rows = await account("[...document.querySelectorAll('#checklist [data-row]')].map(row => row.dataset.row).filter(row => row !== 'localNetwork')");
+    assert.deepEqual(rows, checklistRows[kind], 'The checklist rows for ' + kind);
+    assert.ok(await account("document.querySelector('#checklist .check-hero [data-check]') !== null || document.querySelector('[data-row=defaultBrowser] .pill')"),
+      'The default browser comes first, as the hero row');
+    assert.ok(await account("!document.getElementById('showcase').hidden"), 'The checklist shows its pictures on the right');
+  };
   const accountMessage = value => until(
     () => account(`document.getElementById('setup-email-status').textContent.includes(${JSON.stringify(value)})`),
     'Expected account feedback was missing');
@@ -545,7 +566,8 @@ try {
   await account("qaAccount.state = 'choose'");
   await accountClick('#setup-retry');
   await accountStep(9);
-  assert.ok(await account("document.querySelector('.hub-cloud').matches(':disabled')"));
+  // Crescent Cloud is a real option (selectable, labelled Paid) and the two own-Mac options say they are Free.
+  assert.ok(await account("!document.querySelector('.hub-cloud').matches(':disabled') && document.getElementById('setup-cloud-tag').textContent === 'Paid' && document.getElementById('setup-host-tag').textContent === 'Free'"));
   assert.equal(await account("document.getElementById('hub-local').textContent"), 'Use without multi-device sync');
   assert.ok(await account("document.getElementById('intro').hidden && !document.getElementById('sync-tour').hidden"), 'Step 9 lost its sync mode switch');
   const tourChoice = id => `#sync-tour button[data-slide="${id}"]`;
@@ -583,7 +605,7 @@ try {
     await assertPacketsMoving(`Selected ${id} packets should move automatically`);
     await shot('hub-preview-' + id, interrupted.sessionId);
   }
-  assert.match(await account("document.getElementById('tour-title').textContent"), /Coming soon/);
+  assert.equal(await account("document.getElementById('tour-title').textContent"), 'Crescent Cloud');
   const routeCopy = "document.getElementById('tour-copy').textContent";
   const bothRoutes = /same Wi-Fi or through a personal VPN such as Tailscale/;
   for (const [id, expected] of [['setup-host', 'This Mac · Hub'], ['setup-other', 'Other Mac · Hub'], ['hub-cloud-preview', 'Cloud Hub']]) {
@@ -741,6 +763,7 @@ try {
   await accountClick('#kit-copy');
   await until(() => account("!document.getElementById('kit-continue').disabled"), 'Kit did not become confirmable');
   await accountClick('#kit-continue');
+  await assertChecklist('host');
   await accountStep(2);
   assert.ok(await account("qaAccount.calls.some(([name, action]) => name === 'accountSetup' && action === 'confirmKit')"));
 
@@ -813,6 +836,7 @@ try {
   await exitsAt('choose', false);
   await account("qaAccount.beforeLocal = qaAccount.calls.length");
   await accountClick('#hub-local');
+  await assertChecklist('local');
   await accountStep(2);
   assert.deepEqual(await account("qaAccount.calls.slice(qaAccount.beforeLocal).filter(([n]) => n === 'accountSetup').map(([, a]) => a)"), ['local']);
   await exitsAt('hostError', true);
@@ -916,6 +940,7 @@ try {
   await accountStep(9);
   // Also reconcile a release when the user explicitly chose to wait.
   await accountClick('#setup-other');
+  await assertChecklist('other');
   await accountStep(12);
   await account("qaAccount.state='waiting'");
   await accountClick('#other-hub-check');
@@ -1436,6 +1461,9 @@ try {
       'The Mac setup page must extend behind the native window controls');
   }
   await click('#setup-continue');
+  await step(16);
+  await click('#check-continue');
+  if (await evaluate("window.crescentWelcome.step === 16 && !document.getElementById('check-warning').hidden")) await click('#check-continue');
   await step(2);
   await click('[data-action="skip-import"]');
   await step(5);

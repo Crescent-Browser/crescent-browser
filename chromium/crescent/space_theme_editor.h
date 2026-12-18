@@ -43,8 +43,11 @@ std::unique_ptr<views::View> CreateProfileThemeLevel(Profile* profile, bool grai
 //  - a texture panel (Theme, Smooth, Facets, Dots, Ripples, and None where the theme's file names one) with live tiles;
 //  - Undo (⌘Z, 40 steps; a drag is one step), Shuffle (a new look in one
 //    step) and Use Profile theme (crescent/look_history.h).
+// `show_space` false (a Space's card on the Library's Spaces page): the window is not moved to the Space first, and the editor stays at `anchor` even when that is in
+// another window than `window` (a Space of another Profile, edited from the window that shows the Library); the preview shows on the card (SpaceThemeTokens) and,
+// when the window shows the Space, in the window.
 void ShowSpaceThemeEditor(BrowserWindowInterface* window, const std::string& space_id,
-                          views::View* anchor, base::OnceClosure on_closed = {});
+                          views::View* anchor, base::OnceClosure on_closed = {}, bool show_space = true);
 
 // Whether a Space of `profile` keeps its own look (rather than following the
 // Profile's theme), and returning it to the Profile's theme (the Space menu's

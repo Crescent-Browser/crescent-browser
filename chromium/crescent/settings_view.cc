@@ -84,6 +84,13 @@
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
+#include "crescent/hosted_follow.h"
+#include "crescent/hosted_move.h"
+#include "crescent/hosted_move_text.h"
+#include "crescent/plan_end.h"
+#include "crescent/plan_end_cover.h"
+#include "crescent/plan_end_gate.h"
+#include "crescent/plan_end_text.h"
 #include "crescent/hub_move.h"
 #include "crescent/mac_sync.h"
 #include "crescent/mass_removal_policy.h"
@@ -94,6 +101,7 @@
 #include "chrome/browser/sessions/session_restore.h"
 #include "crescent/profile_restoring.h"
 #include "ui/base/ime/text_input_type.h"
+#include "ui/views/controls/progress_bar.h"
 #endif
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "chrome/browser/ui/zoom/chrome_zoom_level_prefs.h"
@@ -531,6 +539,153 @@ class SettingsRow : public views::View {
 };
 BEGIN_METADATA(SettingsRow)
 END_METADATA
+
+#if BUILDFLAG(IS_MAC)
+// The card of a move of the whole library to or from Crescent Cloud. Built once and then changed where it is, so that progress neither flickers nor moves the page,
+// and the focus stays on the button it is on. What it says and which buttons show is decided in hosted_move_text.h (CardFor); this only lays it out.
+class HostedMoveCard : public SettingsGroup {
+  METADATA_HEADER(HostedMoveCard, SettingsGroup)
+ public:
+  using Button = crescent::hosted_move::Button;
+  using Press = base::RepeatingCallback<void(Button)>;
+
+  explicit HostedMoveCard(const Press& press) {
+    GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    head_ = AddChildView(std::make_unique<SettingsRow>(true, std::u16string()));
+    status_ = head_->AddSubtitle(std::u16string());
+    status_->SetEnabledColor(kText);
+    advice_ = head_->AddSubtitle(std::u16string());
+    head_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    views::FocusRing::Install(head_);
+
+    bar_row_ = AddChildView(std::make_unique<SettingsRow>(false, std::u16string()));
+    views::View* copying = Column(bar_row_);
+    bar_ = copying->AddChildView(std::make_unique<views::ProgressBar>());
+    bar_->SetPreferredHeight(4);
+    bar_->SetForegroundColor(kAccent);
+    bar_->SetBackgroundColor(kButton);
+    bar_->GetViewAccessibility().SetName(u"Move progress");
+    count_ = Line(copying, kMuted);
+
+    // The new Recovery Kit, as phone sync's card shows one: the code, the download at its end, and the two buttons under them.
+    kit_row_ = AddChildView(std::make_unique<SettingsRow>(false, std::u16string()));
+    views::View* kit = Column(kit_row_);
+    code_ = kit->AddChildView(std::make_unique<views::Label>());
+    StyleLabel(code_, kText, 1);
+    code_->SetSelectable(true);
+    code_->GetViewAccessibility().SetName(u"Recovery Kit");
+    Line(kit, kMuted)->SetText(base::UTF8ToUTF16(crescent::hosted_move::kKitText));
+    kit_note_ = Line(kit, kText);
+    auto* download = kit_row_->AddChildView(std::make_unique<views::ImageButton>(base::BindRepeating(press, Button::kSaveKit)));
+    download->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(vector_icons::kDownloadIcon, kText, 18));
+    download->SetPreferredSize(gfx::Size(32, 32));
+    download->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+    download->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+    const std::u16string save = base::UTF8ToUTF16(crescent::hosted_move::ButtonText(Button::kSaveKit));
+    download->GetViewAccessibility().SetName(save);
+    download->SetTooltipText(save);
+    download->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+    views::FocusRing::Install(download);
+    buttons_.push_back({Button::kSaveKit, download});
+
+    kit_buttons_ = AddChildView(std::make_unique<SettingsRow>(true, std::u16string()));
+    AddButton(kit_buttons_, Button::kCopyKit, press);
+    AddButton(kit_buttons_, Button::kKitSaved, press);
+    actions_ = AddChildView(std::make_unique<SettingsRow>(true, std::u16string()));
+    for (Button button : {Button::kAccountPage, Button::kRetry, Button::kCancel, Button::kDismiss}) AddButton(actions_, button, press);
+  }
+
+  // Changes the card to say this. `kit` is the new Recovery Kit, held in memory only; `note` says how copying or saving it went.
+  void Show(const crescent::hosted_move::Card& card, const std::u16string& kit, const std::u16string& note) {
+    views::View* const focused = Focused();
+    const std::u16string title = base::UTF8ToUTF16(card.title);
+    head_->title()->SetText(title);
+    GetViewAccessibility().SetName(title);
+    SetLine(status_, base::UTF8ToUTF16(card.status));
+    head_->GetViewAccessibility().SetName(base::UTF8ToUTF16(card.advice.empty() ? card.status : card.status + " " + card.advice));
+    SetLine(advice_, base::UTF8ToUTF16(card.advice));
+    bar_row_->SetVisible(card.progress);
+    bar_->SetValue(card.fraction);
+    SetLine(count_, base::UTF8ToUTF16(card.progress_text));
+    kit_row_->SetVisible(card.kit);
+    code_->SetText(card.kit ? kit : std::u16string());
+    SetLine(kit_note_, card.kit ? note : std::u16string());
+    // With no button to hold the focus, the card's first row takes it.
+    head_->SetFocusBehavior(card.buttons.empty() ? views::View::FocusBehavior::ALWAYS : views::View::FocusBehavior::NEVER);
+    bool kit_actions = false, actions = false;
+    for (auto& [button, view] : buttons_) {
+      const bool shown = std::ranges::find(card.buttons, button) != card.buttons.end();
+      view->SetVisible(shown);
+      if (button == Button::kCopyKit || button == Button::kKitSaved) kit_actions |= shown;
+      else if (button != Button::kSaveKit) actions |= shown;
+    }
+    kit_buttons_->SetVisible(kit_actions);
+    actions_->SetVisible(actions);
+    PreferredSizeChanged();
+    // The button that had the focus may be gone with the state it belonged to.
+    if (focused && !focused->IsDrawn()) TakeFocus(std::nullopt);
+  }
+
+  bool HasFocusWithin() { return Focused() != nullptr; }
+  std::optional<Button> FocusedButton() {
+    views::View* const focused = Focused();
+    for (const auto& [button, view] : buttons_) {
+      if (view.get() == focused) return button;
+    }
+    return std::nullopt;
+  }
+  // The focus to `wanted` if it is showing, else to the first button that is, else to the card's first row.
+  void TakeFocus(std::optional<Button> wanted) {
+    views::View* to = nullptr;
+    for (const auto& [button, view] : buttons_) {
+      if (!view->IsDrawn()) continue;
+      if (!to) to = view;
+      if (wanted && button == *wanted) {
+        to = view;
+        break;
+      }
+    }
+    if (!to) to = head_;
+    to->RequestFocus();
+  }
+
+ private:
+  views::View* Focused() {
+    views::FocusManager* const manager = GetFocusManager();
+    views::View* const focused = manager ? manager->GetFocusedView() : nullptr;
+    return focused && Contains(focused) ? focused : nullptr;
+  }
+  static views::View* Column(SettingsRow* row) {
+    auto* column = row->AddChildView(std::make_unique<views::View>());
+    column->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
+    row->SetFlexView(column);
+    return column;
+  }
+  static views::Label* Line(views::View* column, SkColor color) {
+    auto* label = column->AddChildView(std::make_unique<views::Label>());
+    StyleLabel(label, color, -2);
+    return label;
+  }
+  static void SetLine(views::Label* label, const std::u16string& text) {
+    label->SetText(text);
+    label->SetVisible(!text.empty());
+  }
+  void AddButton(views::View* row, Button button, const Press& press) {
+    const std::u16string text = base::UTF8ToUTF16(crescent::hosted_move::ButtonText(button));
+    auto* view = row->AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(press, button), text));
+    StyleButton(view);
+    view->GetViewAccessibility().SetName(text);
+    buttons_.push_back({button, view});
+  }
+
+  raw_ptr<SettingsRow> head_ = nullptr, bar_row_ = nullptr, kit_row_ = nullptr, kit_buttons_ = nullptr, actions_ = nullptr;
+  raw_ptr<views::Label> status_ = nullptr, advice_ = nullptr, count_ = nullptr, code_ = nullptr, kit_note_ = nullptr;
+  raw_ptr<views::ProgressBar> bar_ = nullptr;
+  std::vector<std::pair<Button, raw_ptr<views::View>>> buttons_;
+};
+BEGIN_METADATA(HostedMoveCard)
+END_METADATA
+#endif
 
 // A row that is itself a button: its title, optional text at the end, and a "›" when it leads to another page.
 class SettingsNavRow : public views::Button {
@@ -3376,6 +3531,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     default_button_ = nullptr;
     last_header_ = nullptr;
     theme_section_ = nullptr;
+#if BUILDFLAG(IS_MAC)
+    // A page drawn again keeps the focus on the move's card.
+    const bool move_focused = hosted_move_wants_focus_ || (hosted_move_card_ && hosted_move_card_->HasFocusWithin());
+    const std::optional<crescent::hosted_move::Button> move_button = hosted_move_card_ ? hosted_move_card_->FocusedButton() : std::nullopt;
+    hosted_move_card_ = nullptr;
+#endif
     body_->RemoveAllChildViews();
     switch (section) {
       case kPageGeneral: GeneralPage(); break;
@@ -3394,6 +3555,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     InvalidateLayout();
     if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
     if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
+#if BUILDFLAG(IS_MAC)
+    if (move_focused && hosted_move_card_) {
+      hosted_move_wants_focus_ = false;
+      hosted_move_card_->TakeFocus(move_button);
+    }
+#endif
   }
   void GoBack() {
     if (history_index_ == 0) return;
@@ -3500,9 +3667,21 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void AccountPage() {
     CloudAccountCard();
     vpn_card_mode_ = VpnCardMode::kNone;
+#if BUILDFLAG(IS_MAC)
+    // While the whole library is being moved its card stands in place of the sync cards: what they offer would collide with the move.
+    if (!HostedMoveCards()) {
+      // What a Crescent Cloud plan that ends asks comes first. It has its own ways to move the library, so the offer of a move stays away while there is such a plan.
+      const bool plan = PlanEndCard();
+      PhoneSyncCard();
+      if (!plan) HostedMoveOfferCard();
+      VpnCard();
+      ThemeSyncCard();
+    }
+#else
     PhoneSyncCard();
     VpnCard();
     ThemeSyncCard();
+#endif
     Header(u"Profile");
     Action(Card(), u"Your browsing Profile", u"Manage Profile…", Page("manageProfile"));
     Label(body_, u"Browse with local Profiles. Cookies and site storage stay on this device.", true);
@@ -3870,15 +4049,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       account->Refresh();
     }
     const cloud::AccountView state = account->View();
-    auto call = [&](void (cloud::CloudAccount::*method)()) {
-      return base::BindRepeating(
-          [](base::WeakPtr<SettingsView> view, void (cloud::CloudAccount::*method)()) {
-            if (!view || !view->browser_) return;
-            if (auto* account = cloud::CloudAccount::ForProfile(view->browser_->GetProfile()))
-              (account->*method)();
-          },
-          weak_.GetWeakPtr(), method);
-    };
     using Kind = cloud::AccountView::Kind;
     switch (state.kind) {
       case Kind::kLoading:
@@ -3895,11 +4065,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
             if (main_view.kind == Kind::kSignedIn) Label(card, main_view.name.empty() ? main_view.email : main_view.name + u" · " + main_view.email, false);
           }
           if (line == crescent::mac_sync::ProfileAccountLine::kNotSynced) {
-            Label(card, u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with your Hub.", true);
+            Label(card, DesktopSyncJoin::Get()->view().hosted
+                            ? u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with Crescent Cloud."
+                            : u"This Profile uses the account signed in on this Mac, but its Spaces, folders and pins are not kept in step with your Hub.", true);
           } else if (main && main->IsOnboardingHost()) {
             Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your phones and Macs through the account signed in on this Mac. Cookies and site data never sync.", true);
           } else {
-            Label(card, u"This Profile’s Spaces, folders and pins are kept in step with your Hub through the account signed in on this Mac. Cookies and site data never sync.", true);
+            Label(card, DesktopSyncJoin::Get()->view().hosted
+                            ? u"This Profile’s Spaces, folders and pins are kept in step with Crescent Cloud through the account signed in on this Mac. Cookies and site data never sync."
+                            : u"This Profile’s Spaces, folders and pins are kept in step with your Hub through the account signed in on this Mac. Cookies and site data never sync.", true);
           }
           break;
         }
@@ -3915,13 +4089,30 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           Note(card, blocked);
         } else {
           Action(card, u"Signed in on this device", u"Sign Out",
-                 call(&cloud::CloudAccount::SignOut));
+                 base::BindRepeating(&SettingsView::SignOutOfAccount, weak_.GetWeakPtr()));
         }
         break;
       case Kind::kSigningOut:
         Label(card, u"Signing out…", true);
         break;
     }
+  }
+  void SignOutOfAccount() {
+    if (!browser_) return;
+    auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
+    if (!account) return;
+#if BUILDFLAG(IS_MAC)
+    // A person who signs out during a move of their library is told first what that does to it.
+    const auto& move = crescent::hosted_move::HostedMove::Get()->view();
+    if (GetWidget() && (cloud::CloudAccount::HostedMoveUnderWay() || crescent::hosted_move::CardStandsAlone(move.state, move.can_dismiss))) {
+      AskFirst(crescent::hosted_move::ConfirmSignOut(move.direction), base::BindOnce([](base::WeakPtr<SettingsView> self) {
+        if (!self || !self->browser_) return;
+        if (auto* leaving = cloud::CloudAccount::ForProfile(self->browser_->GetProfile())) leaving->SignOut();
+      }, weak_.GetWeakPtr()));
+      return;
+    }
+#endif
+    account->SignOut();
   }
   // Settings > Account when this Profile is signed out: Apple, Google and Microsoft sign-in, as Welcome has them (the same native sign-in, CloudAccount::SocialAuth; the same words,
   // cloud_account_policy.h), then Sign in with email, which opens Welcome. Only the providers the account service offers are shown. The sign-in is this Profile's: the account is the one of this
@@ -4144,6 +4335,316 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     QueueSelect(kPageAccount);
   }
 
+  // ---- Moving the whole library to or from Crescent Cloud (crescent/hosted_move.h). Every sentence and choice of button is hosted_move_text.h's. ----
+  // The card of a move under way or just over. True while it stands in place of the page's other sync cards.
+  bool HostedMoveCards() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return false;
+    auto* move = crescent::hosted_move::HostedMove::Get();
+    if (!hosted_move_subscription_) {
+      hosted_move_subscription_ = move->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const auto& state = move->view();
+    if (const auto card = crescent::hosted_move::CardFor(crescent::plan_end::MoveFactsOf(state))) {
+      Header(u"Your library");
+      hosted_move_card_ = body_->AddChildView(std::make_unique<HostedMoveCard>(base::BindRepeating(&SettingsView::OnHostedMoveButton, weak_.GetWeakPtr())));
+      ShowHostedMove(*card);
+    }
+    hosted_move_page_ = HostedMovePage();
+    return crescent::hosted_move::CardStandsAlone(state.state, state.can_dismiss);
+  }
+  void ShowHostedMove(const crescent::hosted_move::Card& card) {
+    const auto& state = crescent::hosted_move::HostedMove::Get()->view();
+    if (!card.kit) hosted_move_kit_note_.clear();
+    hosted_move_card_->Show(card, base::UTF8ToUTF16(state.kit_code), hosted_move_kit_note_);
+    // Spoken when the move comes to something else: not for each file or each new figure of free space, and never the Kit.
+    const std::string now = card.title + "\n" + card.status + "\n" + state.problem;
+    if (!hosted_move_said_.empty() && now != hosted_move_said_)
+      hosted_move_card_->GetViewAccessibility().AnnouncePolitely(base::UTF8ToUTF16(card.title + ". " + card.status + " " + card.advice));
+    hosted_move_said_ = now;
+  }
+  // Everything on the account page around the move's card: whether there is one, whether it stands alone, and what the account's card says.
+  std::u16string HostedMovePage() {
+    const auto& state = crescent::hosted_move::HostedMove::Get()->view();
+    std::u16string page = base::NumberToString16(state.state == "idle" ? 0 : crescent::hosted_move::CardStandsAlone(state.state, state.can_dismiss) ? 1 : 2);
+    if (auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile())) {
+      const cloud::AccountView view = account->View();
+      for (const std::u16string& part : {base::NumberToString16(static_cast<int>(view.kind)), view.name, view.email, view.message, account->SignOutBlockedText(),
+                                         base::UTF8ToUTF16(social_provider_), social_status_, base::NumberToString16(social_cancelling_ ? 1 : 0),
+                                         base::NumberToString16(account->SocialProviders().size())}) {
+        page += u'\n';
+        page += part;
+      }
+    }
+    return page;
+  }
+  // True when all that may have changed is what a card standing alone says: it is changed where it is, and the focus, the selection and the place in the page stay.
+  bool UpdateHostedMoveInPlace() {
+    if (!hosted_move_card_) return false;
+    const auto& state = crescent::hosted_move::HostedMove::Get()->view();
+    if (!crescent::hosted_move::CardStandsAlone(state.state, state.can_dismiss) || HostedMovePage() != hosted_move_page_) return false;
+    const auto card = crescent::hosted_move::CardFor(crescent::plan_end::MoveFactsOf(state));
+    if (!card) return false;
+    ShowHostedMove(*card);
+    return true;
+  }
+  void OnHostedMoveButton(crescent::hosted_move::Button button) {
+    using Button = crescent::hosted_move::Button;
+    auto* move = crescent::hosted_move::HostedMove::Get();
+    switch (button) {
+      case Button::kRetry: move->Retry(); break;
+      case Button::kCancel: move->Cancel(); break;
+      case Button::kDismiss: move->Dismiss(); break;
+      case Button::kKitSaved: move->KitSaved(); break;
+      case Button::kAccountPage: OpenAccountPage(); break;
+      case Button::kCopyKit: CopyHostedMoveKit(); break;
+      case Button::kSaveKit: SaveHostedMoveKit(); break;
+    }
+  }
+  void OpenAccountPage() { platform_util::OpenExternal(cloud::CloudAccount::ServiceOrigin()); }
+  void CopyHostedMoveKit() {
+    const std::string kit = crescent::hosted_move::HostedMove::Get()->view().kit_code;
+    if (kit.empty()) return;
+    {
+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+      writer.MarkAsConfidential();
+      writer.WriteText(base::UTF8ToUTF16(kit));
+    }
+    hosted_move_kit_note_ = u"Recovery Kit copied.";
+    QueueSelect(kPageAccount);
+  }
+  void SaveHostedMoveKit() {
+    if (!browser_ || !GetWidget()) return;
+    phone_sync::SaveRecoveryKitFile(browser_->GetTabStripModel()->GetActiveWebContents(), GetWidget()->GetNativeWindow(),
+        base::BindRepeating([] { return crescent::hosted_move::HostedMove::Get()->view().kit_code; }),
+        base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount; }, weak_.GetWeakPtr()),
+        base::BindOnce([](base::WeakPtr<SettingsView> self, phone_sync::KitFileResult result) {
+          if (!self || result == phone_sync::KitFileResult::kCancelled) return;
+          self->hosted_move_kit_note_ = result == phone_sync::KitFileResult::kSaved ? u"Recovery Kit file saved."
+                                                                                    : u"Couldn’t save the Recovery Kit file. Try again.";
+          self->QueueSelect(kPageAccount);
+        }, weak_.GetWeakPtr()));
+  }
+  // What a Crescent Cloud plan that ends asks of the person, or says of where the library went (crescent/plan_end_text.h), and the list of computers to choose from in its place.
+  // True when the account has such a plan, so that the page offers no other move of the library.
+  bool PlanEndCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return false;
+    auto* plan = crescent::plan_end::PlanEnd::Get();
+    if (!plan_end_subscription_) {
+      plan_end_subscription_ = plan->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        // (The service says more than the card does: only a card that would differ is drawn again, so the focus and the place in the page stay.)
+        if (!view || view->section_ != kPageAccount) return;
+        std::string page = view->PlanEndPage();
+        if (page == view->plan_end_page_) return;
+        view->plan_end_page_ = std::move(page);  // drawn once for a change, also while the move’s card stands in this one’s place
+        view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    plan_end_page_ = PlanEndPage();
+    // The service speaks for the account signed in; a window with none has nothing to say of its plan. (A case QA shows is drawn for any.)
+    if (!plan->shown()) {
+      auto* account = SyncAccount();
+      if (!account || account->View().kind != cloud::AccountView::Kind::kSignedIn) return false;
+    }
+    const crescent::plan_end::Facts facts = crescent::plan_end::ScreenFacts();
+    const bool has_plan = facts.view.signed_in && facts.view.known && !facts.view.phase.empty() && facts.view.phase != "none";
+    if (facts.view.unreachable || facts.view.phase == "none") plan_end_list_ = false;  // nothing can be chosen then
+    const auto card = crescent::plan_end::SettingsFor(facts);
+    if (plan_end_list_) {
+      PlanEndList(facts);
+      return true;
+    }
+    if (!card) return has_plan;
+    Header(u"Crescent Cloud plan");
+    auto* group = Card();
+    for (const std::string& line : card->lines) Label(group, base::UTF8ToUTF16(line));
+    if (!plan_end_chosen_.empty() && (plan->shown() || (facts.view.target && facts.view.target->id == plan_end_chosen_)))
+      Note(group, base::UTF8ToUTF16(crescent::plan_end::ChosenText(plan_end_chosen_name_)));
+    if (!card->note.empty()) Note(group, base::UTF8ToUTF16(card->note));
+    if (!card->buttons.empty()) {
+      auto* row = Row(group, u"");
+      for (const crescent::plan_end::Button& button : card->buttons)
+        AddPlainButton(row, base::UTF8ToUTF16(button.label), base::BindRepeating(&SettingsView::OnPlanEndButton, weak_.GetWeakPtr(), button.action));
+    }
+    return has_plan;
+  }
+  void PlanEndList(const crescent::plan_end::Facts& facts) {
+    const crescent::plan_end::ComputerList list = crescent::plan_end::ListFor(facts);
+    Header(base::UTF8ToUTF16(list.title));
+    auto* group = Card();
+    if (!list.empty.empty()) Label(group, base::UTF8ToUTF16(list.empty));
+    for (const crescent::plan_end::ComputerRow& computer : list.rows) {
+      const std::u16string name = base::UTF8ToUTF16(computer.name);
+      const std::u16string choose = base::UTF8ToUTF16(crescent::plan_end::kChooseRow);
+      auto* button = Action(group, name, choose, base::BindRepeating(&SettingsView::ChoosePlanEndComputer, weak_.GetWeakPtr(), computer.id, computer.name),
+                            choose + u" " + name + u", " + base::UTF8ToUTF16(computer.detail));
+      if (auto* row = views::AsViewClass<SettingsRow>(button->parent())) row->AddSubtitle(base::UTF8ToUTF16(computer.detail));
+    }
+    if (!facts.view.error.empty()) Note(group, base::UTF8ToUTF16(crescent::plan_end::CodeText(facts.view.error, facts.view)));
+    AddPlainButton(Row(group, u""), base::UTF8ToUTF16(crescent::plan_end::kBack), base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      if (!self) return;
+      self->plan_end_list_ = false;
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr()));
+  }
+  // What the card or the list in its place says now, to tell whether it must be drawn again.
+  std::string PlanEndPage() {
+    const crescent::plan_end::Facts facts = crescent::plan_end::ScreenFacts();
+    std::string page = facts.view.phase + "\n" + facts.view.error + "\n";
+    if (const auto card = crescent::plan_end::SettingsFor(facts)) {
+      for (const std::string& line : card->lines) page += line + "\n";
+      page += card->note + "\n";
+      for (const crescent::plan_end::Button& button : card->buttons) page += button.label + "\n";
+    }
+    if (plan_end_list_)
+      for (const crescent::plan_end::ComputerRow& computer : crescent::plan_end::ListFor(facts).rows) page += computer.id + computer.name + computer.detail + "\n";
+    return page;
+  }
+  void OnPlanEndButton(crescent::plan_end::Action action) {
+    using Action = crescent::plan_end::Action;
+    auto* plan = crescent::plan_end::PlanEnd::Get();
+    plan_end_chosen_.clear();
+    switch (action) {
+      case Action::kChoose:
+        plan_end_list_ = true;
+        QueueSelect(kPageAccount);
+        break;
+      case Action::kClaim: plan->Claim(PlanEndDone()); break;
+      case Action::kSpaceRetry: plan->SpaceCheck(/*later=*/false, PlanEndDone()); break;
+      case Action::kLater: plan->SpaceCheck(/*later=*/true, PlanEndDone()); break;
+      case Action::kResume: plan->ResumePlan(PlanEndDone()); break;
+      case Action::kCancelPlan:
+        AskFirst(crescent::plan_end::ConfirmCancel(crescent::plan_end::ScreenFacts()), base::BindOnce(&SettingsView::CancelCrescentPlan, weak_.GetWeakPtr()));
+        break;
+      case Action::kCancelAgain: CancelCrescentPlan(); break;
+      case Action::kRead: plan->Read(); break;
+      case Action::kAccountPage: OpenAccountPage(); break;
+      case Action::kSignOut: plan->SignOut(); break;
+      // The move's own buttons are on its card, and on the panel that covers the browser.
+      case Action::kMoveRetry:
+      case Action::kSaveKit:
+      case Action::kCopyKit:
+      case Action::kKitSaved:
+      case Action::kCancelMove: break;
+    }
+  }
+  void CancelCrescentPlan() { crescent::plan_end::PlanEnd::Get()->CancelPlan(PlanEndDone()); }
+  // The card is drawn again when a choice has had its answer: what became of it is in the view.
+  crescent::plan_end::PlanEnd::Done PlanEndDone() {
+    return base::BindOnce([](base::WeakPtr<SettingsView> self, std::string) {
+      if (self) self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr());
+  }
+  void ChoosePlanEndComputer(const std::string& computer, const std::string& name) {
+    crescent::plan_end::PlanEnd::Get()->Retarget(computer, base::BindOnce([](base::WeakPtr<SettingsView> self, std::string id, std::string chosen, std::string code) {
+      if (!self) return;
+      // "changed": someone else chose a moment ago, so the list stays, with that said on it.
+      if (code != "changed") self->plan_end_list_ = false;
+      if (code.empty()) {
+        self->plan_end_chosen_ = id;
+        self->plan_end_chosen_name_ = chosen;
+      }
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr(), computer, name));
+  }
+  // The offer to start a move, under the sync card: only one that can start, or what stands in its way.
+  void HostedMoveOfferCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return;
+    const std::string qa = crescent::hosted_move::HostedMove::Get()->view().qa_offer;
+    const auto offer = crescent::hosted_move::OfferFor(qa.empty() ? HostedMoveOfferFacts()
+                                                                  : crescent::hosted_move::QaOfferFacts(qa).value_or(crescent::hosted_move::OfferFacts()));
+    if (!offer) return;
+    Header(u"Move your library");
+    auto* card = Card();
+    const std::u16string text = base::UTF8ToUTF16(offer->text);
+    if (offer->move) {
+      auto* button = Action(card, text, base::UTF8ToUTF16(crescent::hosted_move::MoveButtonText(offer->direction)),
+                            base::BindRepeating(&SettingsView::ConfirmHostedMove, weak_.GetWeakPtr(), offer->direction));
+      button->SetEnabled(!hosted_move_starting_);
+    } else if (offer->account_page || offer->check_again) {
+      auto* row = Row(card, text);
+      if (offer->account_page) {
+        AddPlainButton(row, base::UTF8ToUTF16(crescent::hosted_move::ButtonText(crescent::hosted_move::Button::kAccountPage)),
+                       base::BindRepeating(&SettingsView::OpenAccountPage, weak_.GetWeakPtr()));
+      }
+      if (offer->check_again) {
+        AddPlainButton(row, base::UTF8ToUTF16(crescent::hosted_move::ButtonText(crescent::hosted_move::Button::kRetry)),
+                       base::BindRepeating(&SettingsView::CheckCloudPlanAgain, weak_.GetWeakPtr()));
+      }
+    } else {
+      Note(card, text);
+    }
+    if (!hosted_move_refused_.empty()) Note(card, hosted_move_refused_);
+  }
+  crescent::hosted_move::OfferFacts HostedMoveOfferFacts() {
+    crescent::hosted_move::OfferFacts facts;
+    auto* account = SyncAccount();
+    if (!account || account->View().kind != cloud::AccountView::Kind::kSignedIn) return facts;
+    facts.signed_in = true;
+    facts.several_accounts = !cloud::CloudAccount::SignedInProfilesShareOneAccount();
+    facts.cloud_available = account->HostedAvailable();
+    facts.hub_here = account->HostsHubHere();
+    facts.cloud_computer = !facts.hub_here && account->UsesHostedSync() && account->ReplicaJoined();
+    facts.hub_move = cloud::CloudAccount::HubMoveUnderWay();
+    facts.move_kept = cloud::CloudAccount::HostedMoveUnderWay();
+    const phone_sync::View host = phone_sync::PhoneSync::Get()->view();
+    facts.hub_running = host.kind == phone_sync::View::Kind::kOn;
+    facts.kit_unsaved = !host.kit.empty() || !host.recovery_kit_saved;
+    if (facts.hub_here && facts.cloud_available) {
+      AskCloudPlan(account);
+      facts.plan = cloud_plan_;
+    }
+    return facts;
+  }
+  // What the accounts service says of this account's Crescent Cloud access: asked once for a Settings window, and again when the person asks.
+  void AskCloudPlan(cloud::CloudAccount* account) {
+    const std::u16string who = account->View().email;
+    if (cloud_plan_for_ == who) return;
+    cloud_plan_for_ = who;
+    cloud_plan_ = crescent::hosted_move::CloudPlan::kUnknown;
+    account->HostedEntitlement(base::BindOnce([](base::WeakPtr<SettingsView> self, std::u16string asked, base::DictValue reply) {
+      if (!self || self->cloud_plan_for_ != asked) return;
+      const std::string* state = reply.FindString("state");
+      const std::string* error = reply.FindString("error");
+      self->cloud_plan_ = crescent::hosted_move::CloudPlanFrom(state ? *state : std::string(), error ? *error : std::string());
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr(), who));
+  }
+  void CheckCloudPlanAgain() {
+    cloud_plan_for_.reset();
+    QueueSelect(kPageAccount);
+  }
+  // A question with the sentences of `confirm`; `yes` runs only when the person says so.
+  void AskFirst(const crescent::hosted_move::Confirm& confirm, base::OnceClosure yes) {
+    if (!GetWidget()) return;
+    ui::DialogModel::Builder builder;
+    builder.SetTitle(base::UTF8ToUTF16(confirm.title));
+    for (const std::string& line : confirm.lines) builder.AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(line)));
+    builder.AddOkButton(std::move(yes), ui::DialogModel::Button::Params().SetLabel(base::UTF8ToUTF16(confirm.button)))
+        .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(base::UTF8ToUTF16(confirm.cancel)));
+    constrained_window::ShowBrowserModal(builder.Build(), GetWidget()->GetNativeWindow());
+  }
+  void ConfirmHostedMove(const std::string& direction) {
+    if (hosted_move_starting_) return;
+    hosted_move_refused_.clear();
+    AskFirst(crescent::hosted_move::ConfirmMove(direction), base::BindOnce(&SettingsView::StartHostedMove, weak_.GetWeakPtr(), direction));
+  }
+  void StartHostedMove(const std::string& direction) {
+    hosted_move_starting_ = true;
+    hosted_move_wants_focus_ = true;  // the card takes the focus the move button had
+    auto done = base::BindOnce([](base::WeakPtr<SettingsView> self, std::string refused) {
+      if (!self) return;
+      self->hosted_move_starting_ = false;
+      self->hosted_move_refused_ = base::UTF8ToUTF16(crescent::hosted_move::StartRefusedText(refused));
+      if (!refused.empty()) self->hosted_move_wants_focus_ = false;
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr());
+    auto* move = crescent::hosted_move::HostedMove::Get();
+    if (direction == "upload") move->StartUpload(std::move(done));
+    else move->StartHome(/*choice_version=*/0, std::move(done));
+  }
+
   // What this Mac does with its Hub's library once it has joined (crescent/mac_sync.h): one line for where it is, the one choice for a Profile with its own library, and Sync now.
   void MacSyncRows(views::View* card) {
     MacSyncStatusRows(card);
@@ -4152,28 +4653,31 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     using Phase = crescent::mac_sync::View::Phase;
     if (view.phase == Phase::kOff || view.phase == Phase::kWaiting) return;
     ShareRows(card);  // this computer's open tabs go to the Hub like the Hub computer's do
+    const bool cloud_sync = DesktopSyncJoin::Get()->view().hosted;
+    // Who holds the library, in the words of a sentence.
+    const std::string holder = cloud_sync ? "Crescent Cloud" : "your Hub";
     // What the person is told and keeps until they dismiss it (a Space that went because another device deleted it, a Profile the Hub deleted).
     for (const auto& notice : view.notices) {
       Action(card, base::UTF8ToUTF16(notice.text), u"Dismiss",
              base::BindRepeating([](std::string id) { crescent::mac_sync::MacSync::Get()->DismissNotice(id); }, notice.id));
     }
     // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
-    HeldRows(card, view.held, view.hub_name.empty() ? "your Hub" : view.hub_name, view.hub_name.empty() ? "your Hub" : view.hub_name, /*on_hub_mac=*/false,
+    HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name, view.hub_name.empty() ? holder : view.hub_name, /*on_hub_mac=*/false,
              base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(direction, profile, remove); }));
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
-      Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on your Hub, not on this Mac"), u"Add",
+      Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
              base::BindRepeating([](std::string remote, base::WeakPtr<BrowserWindowInterface> window) { crescent::mac_sync::MacSync::Get()->AddHubProfile(remote, window); },
                                  profile.id, browser_));
     }
-    for (const std::string& name : view.waiting_profiles) Note(card, base::UTF8ToUTF16(name + " · opens with your Hub’s library"));
+    for (const std::string& name : view.waiting_profiles) Note(card, base::UTF8ToUTF16(name + " · opens with " + (cloud_sync ? "your library" : "your Hub’s library")));
     // A Profile that syncs but is not getting everything: said here, never "Up to date" (crescent/unplaced_policy.h).
     for (const auto& unplaced : view.unplaced) {
-      Note(card, base::UTF8ToUTF16(crescent::mac_sync::UnplacedText(unplaced.name, unplaced.count, "your Hub")));
+      Note(card, base::UTF8ToUTF16(crescent::mac_sync::UnplacedText(unplaced.name, unplaced.count, holder)));
     }
     // A Profile whose send was refused rests a few minutes and is tried again; the others sync as usual.
     for (const std::string& name : view.refused) {
-      Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to your Hub just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
+      Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to " + holder + " just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
     }
   }
 
@@ -4186,30 +4690,35 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     using Phase = crescent::mac_sync::View::Phase;
     const auto view = sync->view();
-    const std::u16string hub = view.hub_name.empty() ? u"your Hub Mac" : base::UTF8ToUTF16(view.hub_name);
+    const bool hosted = DesktopSyncJoin::Get()->view().hosted;
+    const std::u16string hub = hosted ? u"Crescent Cloud"
+        : view.hub_name.empty() ? u"your Hub Mac" : base::UTF8ToUTF16(view.hub_name);
     auto plural = [](int n, const char16_t* one, const char16_t* many) { return base::NumberToString16(n) + u" " + (n == 1 ? one : many); };
     auto sync_now = [&] {
-      Action(card, u"Ask your Hub for what is new, and send what changed on this Mac.", u"Sync now",
+      Action(card, hosted ? u"Ask Crescent Cloud for what is new, and send what changed on this Mac."
+                          : u"Ask your Hub for what is new, and send what changed on this Mac.", u"Sync now",
              base::BindRepeating([] { crescent::mac_sync::MacSync::Get()->SyncNowAsked(); }));
     };
     switch (view.phase) {
       case Phase::kOff:
         return;
       case Phase::kWaiting:
-        Note(card, u"Waiting for your Hub’s first answer.");
+        Note(card, hosted ? u"Waiting for Crescent Cloud’s first answer." : u"Waiting for your Hub’s first answer.");
         return;
       case Phase::kUpdateHub:
-        Note(card, u"Update Crescent Browser on your Hub Mac to sync this Mac.");
+        Note(card, hosted ? u"Update Crescent Browser on your first Mac to sync this Mac." : u"Update Crescent Browser on your Hub Mac to sync this Mac.");
         return;
       case Phase::kChoose:
         Label(card, u"This Mac already has Spaces and pins.");
         Action(card, u"Your " + plural(view.own_spaces, u"Space", u"Spaces") + u" and " + plural(view.own_pins, u"pin", u"pins") +
-                         u" join the ones on your Hub and appear on your other devices. Nothing is removed.",
-               u"Add this Mac’s Spaces to my Hub",
+                         (hosted ? u" join the ones in Crescent Cloud and appear on your other devices. Nothing is removed."
+                                 : u" join the ones on your Hub and appear on your other devices. Nothing is removed."),
+               hosted ? u"Add this Mac’s Spaces to Crescent Cloud" : u"Add this Mac’s Spaces to my Hub",
                base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
                  crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kMerge, window);
                }, browser_));
-        Action(card, u"Your Hub’s library opens in a new Profile. This one stays as it is and does not sync.", u"Keep them on this Mac only",
+        Action(card, hosted ? u"Your Crescent Cloud library opens in a new Profile. This one stays as it is and does not sync."
+                            : u"Your Hub’s library opens in a new Profile. This one stays as it is and does not sync.", u"Keep them on this Mac only",
                base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> window) {
                  crescent::mac_sync::MacSync::Get()->Choose(crescent::mac_sync::Choice::kKeep, window);
                }, browser_));
@@ -4232,24 +4741,29 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         // (a Mac the system will not let onto the local network says how to allow it, once: nothing searches again by itself)
         if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
         else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
-        else Note(card, u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
+        else if (!HostedFollow::Get()->view().waiting)  // (a library that moved has its own sentence at the top of the card: FollowWaitingRow)
+          Note(card, hosted ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries." : u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
         sync_now();
         return;
       case Phase::kNeedsWindow:
-        Note(card, u"Opens with your Hub’s library. Open a window of the linked Profile to bring it in.");
+        Note(card, hosted ? u"Opens with your Crescent Cloud library. Open a window of the linked Profile to bring it in."
+                          : u"Opens with your Hub’s library. Open a window of the linked Profile to bring it in.");
         return;
       case Phase::kError:
         if (view.error == "DEVICE_REVOKED") {
           // The Hub Mac removed this Mac from its device list: nothing here is removed, and nothing more is sent or brought in.
-          Note(card, base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
+          Note(card, hosted ? std::u16string(u"This Mac was removed from your Crescent Cloud library. Everything on this Mac stays as it is, and nothing more is sent.")
+                            : base::UTF8ToUTF16(crescent::mac_sync::kRemovedByHubText));
           return;
         }
         if (view.error == "PROFILE_MISSING") {
-          Note(card, u"The Profile your Hub Mac syncs from is not on your Hub (it may have been deleted there). Nothing was changed on this Mac.");
+          Note(card, hosted ? u"The Profile your first Mac syncs from is not in Crescent Cloud (it may have been deleted there). Nothing was changed on this Mac."
+                            : u"The Profile your Hub Mac syncs from is not on your Hub (it may have been deleted there). Nothing was changed on this Mac.");
           return;
         }
         if (view.error.rfind("EXPORT_FAILED", 0) == 0) {
-          Note(card, u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into your Hub. Free some disk space or open a window of the Profile, then press Sync now.");
+          Note(card, hosted ? u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into Crescent Cloud. Free some disk space or open a window of the Profile, then press Sync now."
+                            : u"This Mac’s Spaces and pins could not be saved to a file before joining, so nothing was merged into your Hub. Free some disk space or open a window of the Profile, then press Sync now.");
           sync_now();
           return;
         }
@@ -4274,11 +4788,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }, weak_.GetWeakPtr()));
     }
     join->StartIfEnabled();
+    FollowWaitingRow(card);
     auto state = join->view();
     const bool qa = DesktopSyncJoin::QaEnabled();
     // (A Mac the Hub removed says so in words below, never by its code.)
     // (A Hub that cannot be reached says so in words below, "Your Hub isn’t answering…", never by its code; found on a real Mac while the Hub Mac was quit, 2026-12-06.)
-    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != state.route_error)
+    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != "HUB_MOVED" &&
+        state.error != state.route_error)
       Note(card, u"Sync error: " + base::UTF8ToUTF16(state.error));
     auto action = [&](std::u16string description, std::u16string text, void (DesktopSyncJoin::*method)()) {
       Action(card, description, text, base::BindRepeating(method, base::Unretained(join)));
@@ -4396,6 +4912,88 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (qa) action(u"Keep the relationship on this Mac.", u"Pause connection", &DesktopSyncJoin::Disconnect);
   }
 #endif
+#if BUILDFLAG(IS_MAC)
+  // A computer has the library and this Mac cannot reach it yet (hosted_follow.h): the one sentence for that, with Try Again, in place of what would be said about the old place.
+  bool FollowWaitingRow(views::View* card) {
+    if (!follow_subscription_) {
+      follow_subscription_ = HostedFollow::Get()->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const HostedFollow::View& follow = HostedFollow::Get()->view();
+    if (!follow.waiting) return false;
+    Action(card, base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer)), base::UTF8ToUTF16(std::string(hosted_follow::kTryAgainText)),
+           base::BindRepeating([] { HostedFollow::Get()->Asked(); }));
+    return true;
+  }
+  // Settings > Account on a Mac that syncs through Crescent Cloud: how it stands, what stopped it, and the computers asking to join.
+  void HostedCard(views::View* card, cloud::CloudAccount* hosted) {
+    auto* join = DesktopSyncJoin::Get();
+    if (!join_subscription_) {
+      join_subscription_ = join->Subscribe(base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+        if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
+      }, weak_.GetWeakPtr()));
+    }
+    const auto replica = join->view();
+    const std::string problem = hosted->HostedProblem();
+    if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
+    const bool waiting = FollowWaitingRow(card);
+    auto open_setup = [&](const char16_t* description) {
+      Action(card, description, u"Open setup", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+               if (browser) ShowCrescentWelcome(browser.get());
+             }, browser_));
+    };
+    if (hosted->IsHostedFounder() && !hosted->HostedKitSaved()) {
+      open_setup(u"Save your Recovery Kit to finish setting up sync. Without it, losing every device loses your library.");
+    } else if (!hosted->HostedRequestCode().empty()) {
+      Note(card, u"Waiting for approval. On your first Mac, open Settings > Account and approve this Mac with code " +
+                     base::UTF8ToUTF16(hosted->HostedRequestCode()) + u".");
+    } else if (hosted->ReplicaJoined()) {
+      if (problem.empty() && !waiting) {
+        Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
+                           crescent::mac_sync::MacSync::Get()->view().phase == crescent::mac_sync::View::Phase::kHubSilent
+                       ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries."
+                       : u"Your encrypted library syncs over the internet.");
+      }
+      MacSyncRows(card);
+      if (hosted->MayAddHostedProfile(browser_->GetProfile())) {
+        if (!hosted_profile_status_.empty()) Note(card, hosted_profile_status_);
+        Action(card, u"Sync this Profile’s Spaces, folders, pins and Today tabs", u"Sync this Profile",
+               base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+                 if (!self) return;
+                 auto* account = self->SyncAccount();
+                 if (!account) return;
+                 account->AddHostedProfile(self->browser_->GetProfile(),
+                     base::BindOnce([](base::WeakPtr<SettingsView> self, std::string result) {
+                       if (!self) return;
+                       self->hosted_profile_status_ = result == "profileQueued"
+                           ? u"Profile setup is queued. Try again when Crescent Cloud is reachable."
+                           : result == "profileLinked" ? u"This Profile is linked."
+                           : result == "profileConflict" ? u"This Profile already has a saved connection."
+                           : u"Crescent Cloud couldn’t link this Profile. Try again.";
+                       self->QueueSelect(kPageAccount);
+                     }, self));
+               }, weak_.GetWeakPtr()));
+      }
+    } else if (problem.empty()) {
+      Note(card, u"Waiting for the first Crescent Cloud sync.");
+    }
+    for (const auto& request : hosted->HostedApprovals()) {
+      Action(card, u"A computer is asking to join. Approve it only if it shows the code " + base::UTF8ToUTF16(request.code) + u".", u"Approve",
+             base::BindRepeating([](base::WeakPtr<SettingsView> self, const std::string& id) {
+               if (self) {
+                 if (auto* account = self->SyncAccount()) account->ApproveHostedDevice(id);
+               }
+             }, weak_.GetWeakPtr(), request.id));
+    }
+    Action(card, u"Check Crescent Cloud and connected devices", u"Check now",
+           base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+             if (self) {
+               if (auto* account = self->SyncAccount()) account->CheckSetupNow();
+             }
+           }, weak_.GetWeakPtr()));
+  }
+#endif
   // Whether the Phone sync card offers Turn Off. Not on a Mac that hosts an account's Hub: the Hub is every device's source of truth, and turning it off stops it for all of them (owner decision
   // 2026-12-06, mac_sync_policy.h: OffersTurnOff). A Mac with no account's Hub on it (phone sync turned on by hand, nobody signed in) keeps it.
   bool OffersPhoneSyncTurnOff() const {
@@ -4418,6 +5016,19 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if BUILDFLAG(IS_MAC)
     auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
     {
+      auto* hosted = SyncAccount();
+      if (hosted && hosted->UsesHostedSync()) {
+        Header(u"Crescent Cloud");
+        HostedCard(Card(), hosted);
+        return;
+      }
+      if (account && account->MayChooseHostedSync()) {
+        Header(u"Crescent Cloud");
+        Action(Card(), u"Sync your encrypted library from anywhere", u"Open setup",
+               base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
+                 if (browser) ShowCrescentWelcome(browser.get());
+               }, browser_));
+      }
       crescent::mac_sync::SyncCardFacts facts;
       facts.qa = DesktopSyncJoin::QaEnabled();
       // This Mac's sync belongs to the account's own Profile: a window of another Profile of this Mac (an added one) has the same answers.
@@ -4830,7 +5441,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         base::BindOnce(&SettingsView::Refresh, weak_.GetWeakPtr(), section));
   }
   void Refresh(size_t section) {
-    if (section == section_) Select(section, sub_, /*record=*/false);
+    if (section != section_) return;
+#if BUILDFLAG(IS_MAC)
+    // While a move's card stands alone, its progress changes nothing but the card.
+    if (section == kPageAccount && UpdateHostedMoveInPlace()) return;
+#endif
+    Select(section, sub_, /*record=*/false);
   }
   // Goes to a page (or the page below it): a sidebar item, or a row that opens one.
   void QueueGo(size_t section) { QueueGoSub(section, 0); }
@@ -4891,6 +5507,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   bool social_cancelling_ = false;
   std::u16string social_status_;
   base::CallbackListSubscription phone_sync_subscription_;
+#if BUILDFLAG(IS_MAC)
+  std::u16string hosted_profile_status_;
+#endif
   base::DictValue vpn_state_;  // the last answer of crescent/hub_routes.h, of the SAVED route, shown by VpnCard
   bool vpn_requested_ = false;
   bool vpn_requested_as_host_ = false;  // the role the last request was made in (VpnCard asks again when it changed)
@@ -4912,8 +5531,25 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription join_subscription_;
   base::CallbackListSubscription mac_sync_subscription_;
   base::CallbackListSubscription hub_move_subscription_;
+  base::CallbackListSubscription follow_subscription_;
   base::CallbackListSubscription theme_sync_subscription_;
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
+#if BUILDFLAG(IS_MAC)
+  base::CallbackListSubscription hosted_move_subscription_;
+  raw_ptr<HostedMoveCard> hosted_move_card_ = nullptr;  // while the account page shows one
+  std::u16string hosted_move_page_;      // what stood around it when the page was drawn (HostedMovePage)
+  std::string hosted_move_said_;         // what of it a screen reader was last told
+  std::u16string hosted_move_kit_note_;  // how copying or saving the new Recovery Kit went
+  std::u16string hosted_move_refused_;   // why the last start did not start
+  bool hosted_move_starting_ = false;
+  bool hosted_move_wants_focus_ = false;
+  crescent::hosted_move::CloudPlan cloud_plan_ = crescent::hosted_move::CloudPlan::kUnknown;
+  std::optional<std::u16string> cloud_plan_for_;  // whose access was asked
+  base::CallbackListSubscription plan_end_subscription_;
+  std::string plan_end_page_;                           // what the plan's card said when the page was drawn (PlanEndPage)
+  bool plan_end_list_ = false;                          // the list of computers stands in the card's place
+  std::string plan_end_chosen_, plan_end_chosen_name_;  // the computer just chosen from it
+#endif
   views::ViewTracker join_code_;
   views::ViewTracker join_route_;
   std::u16string join_route_text_;  // what was typed in the Hub address field, kept across page rebuilds
@@ -4990,6 +5626,10 @@ class SettingsNativeWidgetMac : public views::NativeWidgetMac {
 #endif
 bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate) {
   if (!browser || browser->GetProfile()->IsOffTheRecord()) return false;
+#if BUILDFLAG(IS_MAC)
+  // While a plan that ended covers the browser, nothing opens over the panel; "true", or Chromium's own settings page would open in a tab instead. (The app menu's Settings… is no command.)
+  if (crescent::plan_end::Blocked()) return true;
+#endif
   auto* owner = BrowserView::GetBrowserViewForBrowser(browser);
   if (!owner) return false;
   if (!owner->GetProperty(kSettingsWindow))

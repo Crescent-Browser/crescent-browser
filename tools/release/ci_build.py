@@ -28,7 +28,7 @@ and the release is then started again (neither has run on a runner).
 
 `--release` builds the production identity (com.crescentbrowser.macos, docs/identifiers.md) instead of the development one
 the patches set, and `product --version` writes the release version into the app. A macOS build without `--release` also
-keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one of releases and local builds. Everything
+keeps its data in its own directory (`Crescent CI Test`), not the `Crescent` one that only releases use. Everything
 except `args` and `check-identity` changes the machine (deletes preinstalled software, writes .cache), so it refuses to run
 outside GitHub Actions.
 """
@@ -71,9 +71,11 @@ DEVELOPMENT_ID = 'com.crescentbrowser.macos.dev'
 PRODUCTION_ID = 'com.crescentbrowser.macos'
 BRANDING = 'chrome/app/theme/chromium/BRANDING'
 APP_PLIST = 'chrome/app/app-Info.plist'
-# The app's data is in ~/Library/Application Support/<CrProductDirName>. `Crescent` (patch 0002) belongs to releases and
-# locally packaged apps, whose installs hold real data there; a test build made here keeps its data apart.
+# The app's data is in ~/Library/Application Support/<CrProductDirName>. `Crescent` belongs to releases alone, whose installs hold
+# real data there; patch 0002 sets `Crescent Dev` for raw development builds (a tree patched by the older patch says `Crescent`,
+# which is still accepted), and a test build made here keeps its data apart in `Crescent CI Test`.
 DATA_DIRECTORY = 'Crescent'
+DEVELOPMENT_DATA_DIRECTORY = 'Crescent Dev'
 TEST_DATA_DIRECTORY = 'Crescent CI Test'
 IDENTITY = 'Developer ID Application: Minyu Gao (RKS6P2346W)'
 MIN_XCODE = 27  # the pinned Chromium was built and tested here with Xcode 27 (the macOS 27 SDK)
@@ -214,8 +216,8 @@ def app_plist_text(text, release):
     """chrome/app/app-Info.plist with the data directory of a release or of a test build."""
     entry = re.compile(r'(<key>CrProductDirName</key>\s*<string>)([^<]*)(</string>)')
     found = [match.group(2) for match in entry.finditer(text)]
-    if len(found) != 1 or found[0] not in (DATA_DIRECTORY, TEST_DATA_DIRECTORY):
-        raise BuildError(f'{APP_PLIST} must set CrProductDirName once, to {DATA_DIRECTORY} (patch 0002); found {found}.')
+    if len(found) != 1 or found[0] not in (DEVELOPMENT_DATA_DIRECTORY, DATA_DIRECTORY, TEST_DATA_DIRECTORY):
+        raise BuildError(f'{APP_PLIST} must set CrProductDirName once, to {DEVELOPMENT_DATA_DIRECTORY} (patch 0002); found {found}.')
     wanted = DATA_DIRECTORY if release else TEST_DATA_DIRECTORY
     return entry.sub(lambda match: match.group(1) + wanted + match.group(3), text)
 
@@ -835,15 +837,21 @@ def check_app_version(version):
         raise BuildError('The app version is MAJOR.MINOR.PATCH.')
 
 
-def set_app_version(app, version):
+def set_app_version(app, version, update_build=None):
     """Write the release version into the app's own Info.plist (Finder and the release checks read it). Chromium finds its
-    framework by the version it was built with, so the framework and helpers keep the Chromium version."""
+    framework by the version it was built with, so the framework and helpers keep the Chromium version. `update_build` is the
+    release's update-manifest build number: it goes in as CrescentUpdateBuild (an integer), which the in-app updater reads as the
+    installed build; the signature on the app covers it."""
     check_app_version(version)
+    if update_build is not None and (isinstance(update_build, bool) or not isinstance(update_build, int) or update_build < 1):
+        raise BuildError('The update build number is a positive integer.')
     path = Path(app) / 'Contents/Info.plist'
     info = plistlib.loads(path.read_bytes())
     if info.get('CFBundleIdentifier') != PRODUCTION_ID:
         raise BuildError(f'Only a release build ({PRODUCTION_ID}) gets a release version; this app is {info.get("CFBundleIdentifier")}.')
     info['CFBundleShortVersionString'] = version
+    if update_build is not None:
+        info['CrescentUpdateBuild'] = update_build
     path.write_bytes(plistlib.dumps(info))
 
 
@@ -863,7 +871,7 @@ def file_record(path):
     return {'file': Path(path).name, 'size': Path(path).stat().st_size, 'sha256': digest.hexdigest()}
 
 
-def collect_product(name, out, destination, source=None, version=None, info=None):
+def collect_product(name, out, destination, source=None, version=None, info=None, update_build=None):
     """What the packaging job needs, in `destination`: the app (macOS, as a tar that keeps its links), mini_installer.exe
     (Windows) or the Linux files and icon (as a tar), plus args.gn and build.json: `info` with the digests of the other
     two, which the packaging job checks before it signs (assemble.py check-build)."""
@@ -874,7 +882,7 @@ def collect_product(name, out, destination, source=None, version=None, info=None
         if not app.is_dir():
             raise BuildError(f'{app} was not built.')
         if version:
-            set_app_version(app, version)
+            set_app_version(app, version, update_build)
         payload = destination / 'crescent-macos-arm64-app.tar'
         with tarfile.open(payload, 'w', format=tarfile.PAX_FORMAT) as tar:
             tar.add(app, arcname=APP)
@@ -911,7 +919,9 @@ def command_product(args):
             'chromiumRevision': pin['revision'], 'version': args.version or None}
     if args.version and not args.release:
         raise BuildError('--version is for a release build (--release).')
-    names = collect_product(args.platform, SOURCE / OUT_NAME, args.out_dir, SOURCE, args.version, info)
+    if args.update_build and not args.version:
+        raise BuildError('--update-build goes with --version.')
+    names = collect_product(args.platform, SOURCE / OUT_NAME, args.out_dir, SOURCE, args.version, info, args.update_build)
     log('Product: ' + ', '.join(names))
 
 
@@ -962,6 +972,7 @@ def main(argv=None):
     sub = command('product', release=True)
     sub.add_argument('--out-dir', required=True)
     sub.add_argument('--version')
+    sub.add_argument('--update-build', type=int, help='the release\'s update-manifest build number (macOS: written as CrescentUpdateBuild)')
     sub = command('check-identity', platform=False)
     sub.add_argument('--keychain', required=True)
     sub.add_argument('--identity', required=True)

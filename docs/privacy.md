@@ -37,8 +37,12 @@ is false. In that case:
   choices and explains why.
 - The stored `safebrowsing.enabled` value is not changed. If a key is supplied at
   run time (`GOOGLE_API_KEY`), protection follows the user's choice again.
-- Local download warnings for risky file types still apply. They come from the
-  file type policy that ships with the browser.
+- A download is not held for its file type alone (disk images, installers,
+  scripts). Without Safe Browsing nothing can check such a file, so the warning
+  only said that it could not be verified. On macOS the file is quarantined and
+  Gatekeeper checks it when it is opened. Still held: a file whose server calls
+  it something else (a disk image sent as a PDF), a download over an unencrypted
+  connection, and whatever a download policy blocks.
 
 Status: verified on the packaged QA app (see Verification).
 
@@ -169,6 +173,11 @@ the accounts service carries a one-time pairing code between them, so whoever
 controls the account, or the service, can add a device. The Phone sync card
 says which phone joined, with Remove.
 
+A signed-in phone also reads its account each time the app is opened, which says
+where a Crescent Cloud plan stands. After its library has moved, it reads the
+published records of the move, and, when the library went to a computer, may ask
+to be linked again only to learn that computer's addresses.
+
 | | |
 | --- | --- |
 | Endpoint | `https://accounts.crescentbrowser.com/api/auth/*` and `/api/link`, plus `/api/hub-setup` for signed-in Mac setup (dev and local origins only with `--crescent-accounts-origin`) |
@@ -183,12 +192,32 @@ hosting type, opaque relationship ID, a hash of the personal host’s installati
 and flags for Hub readiness and initial setup completion. The browser stores its installation
 identifier in Local State. Signing in on another Mac starts a short-lived device-link request
 to the registered personal Hub. Import contents stay on the computers. Account deletion removes
-the registration. Managed hosting is reserved for Crescent Cloud and is unavailable in this build.
+the registration. For an account that chooses Crescent Cloud, see "Crescent Cloud hosted sync" below.
 
 Sign Out revokes this device's session on the server and always deletes the
 local token, even when offline. Implementation: `chromium/crescent/cloud_account*`
 and `cloud_session_store.*`; the protocol is the device authorization grant
 (RFC 8628), as documented by the Crescent Cloud accounts service.
+
+## Crescent Cloud hosted sync
+
+Only for a signed-in macOS Profile whose person chose Crescent Cloud (a paid plan), or whose account's library is already there.
+Verified by the native core tests, the policy smokes and an interop run against the sync Worker under local workerd; **not verified**
+in a running build.
+
+| | |
+| --- | --- |
+| Accounts endpoints | Added to the row above: `GET`/`POST /api/hosted-hub`, `/api/hosted-hub/enroll*` and, while Welcome waits for a plan, `GET /api/billing` and `get-session`, and before checkout one `POST /api/hub-setup` that changes nothing (it asks whether this sign-in can set up a vault). Checkout is a page opened in the default browser; the app never calls the checkout endpoint. |
+| Sync endpoint | `https://sync.crescentbrowser.com` for the production accounts service, `https://sync-dev.crescentbrowser.com` for the development one. No other origin; a local accounts server has none. |
+| Annotation | `crescent_hosted_sync`, pinned to those two hosts by the network policy. |
+| Socket | A WebSocket to the same host says "something changed", so the Mac need not ask often. It is opened with `NSURLSession`, **not** Chromium's network stack: the request policy, NetLog and Chromium's proxy and DNS settings do not apply to it (the system's do). The code refuses any other host, follows no redirect, and uses no cookies or stored credentials. |
+| When | While the Profile is signed in: a journal pull every 30 s without the socket and every 5 min with it (a ping every 45 s), one at once after a change on either side, and the account's vault and waiting approvals about once a minute. A paused or lapsed plan refuses writes; unsent changes stay on the Mac. |
+| Sent to sync | Requests signed by this computer's own key (never the account token, no cookies): the vault ID, the device ID and public keys in the membership records, and end-to-end encrypted changes. The service can see sizes, times and the network address. |
+| Sent to accounts | For the first computer: the signed founding record (public), a signature tying it to the account and this installation, and the installation identifier. For a joining computer: its public key and a random number; the approving computer answers with membership records, whose vault key is wrapped for the new device only. The account token alone never joins a computer: a computer already in the vault has to approve it, showing the same code. |
+| A move of the library | Only after the person confirms one, or by itself when their plan ends (below). To accounts: `POST /api/hosted-hub/move` and `GET /api/hosted-hub/handover`, with the move's ID, the library's ID and public keys and signatures. To sync: the encrypted library itself, and signed requests about the move. |
+| A library another computer moved | This Mac follows it by itself. To accounts: the `POST /api/hub-setup` lookup, `GET /api/hosted-hub/handover` and, when the computer that has the library is not found on the local network, `/api/link` (a request for that computer's addresses, as a joining Mac makes). On the local network: one Bonjour look for that computer. |
+| A plan that ends | A signed-in Mac tells the accounts service that it exists (`PUT /api/computers/this`): its name as other devices see it, its platform, and the ID and size of the library it syncs through Crescent Cloud, if any. Sent when one of these changes; signing out takes the Mac off the list (`DELETE`). It asks `GET /api/plan-end` every 15 minutes (every minute while an ended plan covers the browser), and when a window comes to the front, at most once a minute. Before a plan's library comes to this Mac it also sends how much disk space is needed and free (`POST /api/plan-end/space`). Choosing a computer, ending a plan or keeping it are `POST`s to the same address, sent only when the person chooses them. |
+| Stored | The vault key, device key and Recovery Kit (until saved) sealed with OSCrypt in the account's own client folder; the Cloud choice (an account ID) in the Profile's prefs. Production and development state do not open for each other. |
 
 ## Components
 
@@ -205,7 +234,7 @@ PDF raises nothing.
 | PKI metadata (CT log list, pinning) | CT enforcement | Keep (security; required by CT) |
 | Certificate error assistant | Better certificate-error pages | Keep (security) |
 | Safety tips | Look-alike address warnings | Keep (anti-phishing) |
-| File type policies | Download danger levels | Keep (used without Safe Browsing) |
+| File type policies | Download danger levels | Keep (they say which files count as risky when a server mislabels one, and which never open by themselves) |
 | Origin trials | Google's switch for experimental web features | Keep (safety) |
 | Zxcvbn data | Local password strength | Keep |
 | Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |

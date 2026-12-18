@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace crescent {
 
@@ -18,6 +21,10 @@ inline constexpr int kSpacesBoardInset = 12;   // Each side of the cards.
 inline constexpr int kSpacesCardMax = 224;
 inline constexpr int kSpacesCardMin = 184;
 inline constexpr int kSpacesCardGap = 18;
+// A card narrower than this shows its Profile chip as the Profile's emoji (or first letter) alone: the Space's name keeps the room (its header has the Space's icon, the chip and the brush
+// round it, which leave the name about 24 pt at the narrowest card). The chip's full name is its tooltip and its accessible name either way.
+inline constexpr int kSpacesCardChipCompactBelow = 212;
+inline constexpr bool SpaceCardChipCompact(int card_width) { return card_width < kSpacesCardChipCompactBelow; }
 inline constexpr int kSpacesAddWidth = 34;     // The + (New Space) button.
 inline constexpr int kSpacesAddGap = 18;       // Between the cards' board and the +.
 // The web page keeps at least this much beside the Spaces page.
@@ -79,6 +86,35 @@ inline int SpacesPageAllocation(int preferred, int client_width, int reserved, i
 // page's width less the margin on both sides, so the + stays on screen.
 inline int FloatingCardWidth(int preferred, int page_width) {
   return std::clamp(preferred, 0, std::max(0, page_width - kSpacesFloatingMargin));
+}
+
+
+// A refresh of the Spaces page: which of its cards are made again. The page is built whole when the cards on it are not the cards it should have (a
+// Space or a Profile came or went, or the order changed): `whole`. Otherwise only the cards whose signature (what the card shows) changed are made
+// again, in `changed` (indices), and the others, with their scroll and keyboard focus, stay as they are.
+struct CardRefreshPlan {
+  bool whole = false;
+  std::vector<size_t> changed;
+};
+inline CardRefreshPlan PlanCardRefresh(const std::vector<std::string>& shown_keys, const std::vector<std::string>& now_keys,
+                                       const std::vector<std::string>& shown_signatures,
+                                       const std::vector<std::string>& now_signatures) {
+  CardRefreshPlan plan;
+  if (shown_keys != now_keys || shown_signatures.size() != shown_keys.size() || now_signatures.size() != now_keys.size()) {
+    plan.whole = true;
+    return plan;
+  }
+  for (size_t i = 0; i < now_signatures.size(); ++i)
+    if (shown_signatures[i] != now_signatures[i]) plan.changed.push_back(i);
+  return plan;
+}
+// Whether a control the page tracks for the keyboard ("pin:<card key>/<identity>#0", "title:<card key>") belongs to the card with `card_key`
+// ("<Profile>/<Space>"); another card's key that merely starts with it ("<Profile>/<Space>2") does not.
+inline bool SpaceCardOwnsKey(std::string_view tracked, std::string_view card_key) {
+  const size_t colon = tracked.find(':');
+  if (colon == std::string_view::npos) return false;
+  const std::string_view rest = tracked.substr(colon + 1);
+  return rest == card_key || (rest.size() > card_key.size() && rest.starts_with(card_key) && rest[card_key.size()] == '/');
 }
 
 }  // namespace crescent

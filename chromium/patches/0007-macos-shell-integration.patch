@@ -2,11 +2,12 @@ diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controlle
 index 8b7977f105..b54a088a02 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -3,6 +3,14 @@
+@@ -3,6 +3,15 @@
  // found in the LICENSE file.
  
  #import "chrome/browser/app_controller_mac.h"
 +#include "crescent/first_pull_gate.h"
++#include "crescent/plan_end_gate.h"
 +#include "crescent/default_keys.h"
 +#include "crescent/window_pins.h"
 +#include "crescent/settings_shortcuts.h"
@@ -17,7 +18,7 @@ index 8b7977f105..b54a088a02 100644
  
  #include <AppKit/AppKit.h>
  #include <dispatch/dispatch.h>
-@@ -1126,6 +1134,7 @@
+@@ -1126,6 +1135,7 @@
  }
  
  - (void)windowDidBecomeMain:(NSNotification*)notify {
@@ -25,7 +26,7 @@ index 8b7977f105..b54a088a02 100644
    BrowserWindowInterface* browser =
        GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(
            gfx::NativeWindow([notify object]));
-@@ -1620,6 +1629,8 @@
+@@ -1620,6 +1630,8 @@
          // current tab should not open if there's a window- or app-modal dialog.
          case IDC_OPEN_FILE:
          case IDC_NEW_TAB:
@@ -34,7 +35,7 @@ index 8b7977f105..b54a088a02 100644
          case IDC_FOCUS_LOCATION:
          case IDC_FOCUS_SEARCH:
          case IDC_SHOW_HISTORY:
-@@ -1681,6 +1692,20 @@
+@@ -1681,6 +1693,27 @@
      return;
    }
  
@@ -42,6 +43,13 @@ index 8b7977f105..b54a088a02 100644
 +  // command makes none (New Tab and New Window wait for the reveal). This is
 +  // first, before a command is forwarded to a window that exists hidden.
 +  if (crescent::FirstPullSwallowCommand(static_cast<int>(
++          [sender respondsToSelector:@selector(tag)] ? [sender tag] : 0))) {
++    return;
++  }
++
++  // Crescent: while a plan that ended covers the browser, only leaving and
++  // the window commands are done (crescent/plan_end_gate.h).
++  if (crescent::plan_end::SwallowAppCommand(static_cast<int>(
 +          [sender respondsToSelector:@selector(tag)] ? [sender tag] : 0))) {
 +    return;
 +  }
@@ -55,7 +63,7 @@ index 8b7977f105..b54a088a02 100644
    // Handle the case where we're dispatching a command from a sender that's in a
    // browser window. This means that the command came from a background window
    // and is getting here because the foreground window is not a browser window.
-@@ -1745,23 +1770,42 @@
+@@ -1745,23 +1778,42 @@
    }
  
    NSInteger tag = [sender tag];
@@ -100,7 +108,7 @@ index 8b7977f105..b54a088a02 100644
      case IDC_FOCUS_SEARCH:
        chrome::ExecuteCommand(ActivateOrCreateBrowser(profile),
                               IDC_FOCUS_SEARCH);
-@@ -1858,6 +1902,12 @@
+@@ -1858,6 +1910,12 @@
                      hasVisibleWindows:(BOOL)hasVisibleWindows {
    // If the browser is currently trying to quit, don't do anything and return NO
    // to prevent AppKit from doing anything.
@@ -113,7 +121,7 @@ index 8b7977f105..b54a088a02 100644
    if (browser_shutdown::IsTryingToQuit())
      return NO;
  
-@@ -1925,6 +1975,9 @@
+@@ -1925,6 +1983,9 @@
            if (!profile) {
              return;
            }
@@ -123,7 +131,7 @@ index 8b7977f105..b54a088a02 100644
            CreateBrowser(profile);
          }),
          app_controller_mac::kShowProfilePickerOnFailure);
-@@ -1945,6 +1998,8 @@
+@@ -1945,6 +2006,8 @@
    _menuState->UpdateCommandEnabled(IDC_CLEAR_BROWSING_DATA, true);
    _menuState->UpdateCommandEnabled(IDC_RESTORE_TAB, false);
    _menuState->UpdateCommandEnabled(IDC_FOCUS_LOCATION, true);
@@ -132,7 +140,7 @@ index 8b7977f105..b54a088a02 100644
    _menuState->UpdateCommandEnabled(IDC_FOCUS_SEARCH, true);
    _menuState->UpdateCommandEnabled(IDC_SHOW_BOOKMARK_MANAGER, true);
    _menuState->UpdateCommandEnabled(IDC_SHOW_HISTORY, true);
-@@ -2422,6 +2477,9 @@
+@@ -2422,6 +2485,9 @@
  
  // Updates menu items in the File menu to match the main window.
  - (void)updateMenuItemKeyEquivalents {
@@ -142,7 +150,7 @@ index 8b7977f105..b54a088a02 100644
    // If the browser window has tabs, assign ⇧⌘W to "Close Window"
    // and ⌘W to "Close Tab", otherwise hide the "Close Tab" item and
    // assign ⌘W to "Close Window".
-@@ -2646,8 +2704,17 @@
+@@ -2646,8 +2712,17 @@
    [AppController.sharedController setLastProfile:profile];
  }
  
@@ -161,7 +169,7 @@ index 8b7977f105..b54a088a02 100644
    if (!profile)
      return;  // No suitable profile to open the URLs, do nothing.
    // Prefer a regular (non-incognito) profile
-@@ -2655,6 +2722,18 @@
+@@ -2655,6 +2730,18 @@
      profile = ProfileManager::MaybeForceOffTheRecordMode(
          profile->GetOriginalProfile());
    }
@@ -180,7 +188,7 @@ index 8b7977f105..b54a088a02 100644
    // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
    // window, not in PWA/app windows which cannot accept new tabs.
    BrowserWindowInterface* browser =
-@@ -2835,7 +2914,9 @@
+@@ -2835,7 +2922,9 @@
    if (session_id.is_valid()) {
      service->RestoreEntryById(context, session_id,
                                ui::mojom::WindowOpenDisposition::kUnknown);
@@ -492,18 +500,29 @@ index f097095ce6..96f77e21de 100644
  }
  
 diff --git a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
-index d60c0876ab..0f77b2793d 100644
+index d60c0876ab..5e388698dc 100644
 --- a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
 +++ b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,8 @@
  #include "base/check.h"
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/global_keyboard_shortcuts_mac.h"
++#include "crescent/plan_end_gate.h"
 +#include "crescent/sidebar_commands.h"
  #include "components/input/native_web_keyboard_event.h"
  #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
  #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
-@@ -99,6 +100,9 @@
+@@ -65,6 +67,9 @@
+ 
+ - (ui::PerformKeyEquivalentResult)prePerformKeyEquivalent:(NSEvent*)event
+                                                    window:(NSWindow*)window {
++  // Crescent: while a plan that ended covers the browser, a key equivalent is the main menu's alone, an extension's shortcut too (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) return ui::PerformKeyEquivalentResult::kPassToMainMenu;
++
+   // TODO(erikchen): Detect symbolic hot keys, and force control to be passed
+   // back to AppKit so that it can handle it correctly.
+   // https://crbug.com/40578102.
+@@ -99,6 +104,9 @@
    // Ignore new tab/window events if |event| is a key repeat to prevent
    // users from accidentally opening too many empty tabs or windows.
    if (event.isARepeat && (result.chrome_command == IDC_NEW_TAB ||
@@ -513,7 +532,7 @@ index d60c0876ab..0f77b2793d 100644
                            result.chrome_command == IDC_NEW_WINDOW ||
                            result.chrome_command == IDC_NEW_INCOGNITO_WINDOW)) {
      return ui::PerformKeyEquivalentResult::kDrop;
-@@ -152,6 +156,10 @@
+@@ -152,6 +160,10 @@
  
    CommandForKeyEventResult result = CommandForKeyEvent(event);
  
@@ -909,7 +928,7 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/brows
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -66,6 +66,9 @@
+@@ -67,6 +67,9 @@
  #include "base/task/single_thread_task_runner.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
@@ -919,7 +938,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
-@@ -1709,6 +1712,14 @@
+@@ -1710,6 +1713,14 @@
      return;
    }
  
@@ -934,7 +953,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1774,6 +1785,14 @@
+@@ -1775,6 +1786,14 @@
      return;
    }
  
@@ -949,7 +968,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::ShowInactive, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1835,6 +1854,14 @@
+@@ -1836,6 +1855,14 @@
      return;
    }
  

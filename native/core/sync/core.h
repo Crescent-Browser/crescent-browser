@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,6 +33,19 @@ constexpr int64_t kPairingKeepMs = 24LL * 60 * 60 * 1000;  // how long a finishe
 // delivered (core.pending). The other spaces hold ids, public records and sealed bytes.
 constexpr const char* kSecretSpaces[] = {"core.keys", "core.meta", "core.state", "core.pending"};
 
+// What a member that reports the hosted vault's sweep keeps of the journal entries it applies (SPEC 8.8, the reporter's duties; sweep_report.h). The core tells it which nodes
+// each entry created or changed and has it saved inside the transaction that saves the cursor, so neither is ever kept without the other, and nothing is acknowledged before both are.
+class EntryRecord {
+ public:
+  virtual ~EntryRecord() = default;
+  // A node of the confirmed tree that the entry at `seq` created or changed, as that change left it.
+  virtual void Changed(const Node& node, int64_t seq) = 0;
+  // Every entry after `after` up to `through` has been applied, and Changed was told what each did.
+  virtual void Applied(int64_t after, int64_t through) = 0;
+  // Inside the store transaction that saves `cursor` in the journal `journal` names (a vault at one place; a move changes it). Throws to undo the whole save.
+  virtual void Save(Store& store, const std::string& journal, int64_t cursor) = 0;
+};
+
 class DeviceCore {
  public:
   // Loads what an earlier run stored (an empty store is a new device). The tables must outlive the object.
@@ -39,6 +53,11 @@ class DeviceCore {
   ~DeviceCore();
   DeviceCore(const DeviceCore&) = delete;
   DeviceCore& operator=(const DeviceCore&) = delete;
+
+  // The record of what entries name, for a host that reports the hosted vault's sweep; it must outlive the core. Without one nothing is kept.
+  void set_record(EntryRecord* record) { record_ = record; }
+  // Which journal the cursor is a position in: the vault, and the moves of it this device has followed.
+  std::string JournalName() const;
 
   // Which key handle is this device's key. The public key must match the one stored (KEY_MISMATCH otherwise).
   Json SetDeviceKey(uint64_t handle, const Bytes& public_key);
@@ -67,6 +86,13 @@ class DeviceCore {
   int64_t hub_move_index() const { return hub_move_index_; }
   const std::string& hub_move_hash() const { return hub_move_hash_; }
   bool rebase_after_move() const { return rebase_after_move_; }
+
+  // ---- moving the whole Hub (README, "Moving the whole Hub to Crescent Cloud and back") ----
+  // A device that follows a Hub, after the vault moved to Crescent Cloud or to a computer: `receipts` are the vault's (an array, oldest first; they may start before the
+  // ones this device saw) and `membership` the chain, which must extend the one this device knows (none: that very chain). They are verified from the Hub key this device pinned (hosting_transfer.h:
+  // FollowHostingPin); then, in ONE store transaction, the chain, the pin and the position. The commands waiting stay queued and go to the new Hub.
+  // {"ok":true,"moved":false} when there is nothing to change, else {"ok":true,"moved":true,"to":"cloud"|"computer","hubPublicKey":..,"index":n}; an error changes nothing.
+  Json AcceptHostingMove(const Json& receipts, const std::vector<Json>& membership);
 
   // ---- commands and delivery (SPEC 7) ----
   // {"id"?,"actor","cause"?,"at"?,"ops"} -> {"ok":true,"commandId","deviceSeq","existing"?}
@@ -113,6 +139,8 @@ class DeviceCore {
   // ---- pairing, phone side ----
   Json PairingMakeRequest(const std::string& qr_text, const std::string& device_name, const std::string& platform);
   Json PairingAccept(const Json& response);
+  // Initial enrollment on a hosted Hub. The caller verifies the hosted transport before installing the signed membership.
+  Json AcceptHostedMembership(const Json& args);
   // ---- restore ----
   Json RestoreWithKit(const std::string& kit, const Json& backup);
 
@@ -136,12 +164,18 @@ class DeviceCore {
   // with the outbox row. Both records must be in this same device store.
   struct CaptureReceipt { const char* space; std::string key; Json value; };
   Json CommandWithReceipt(const Json& command, const CaptureReceipt* receipt);
+  // AcceptHostingMove for a computer: `pinned` is the key its relationship holds (the founder of a vault made at the service holds none in the core), and `also` gives
+  // the rows to commit with the new pin, from the answer. It may throw to refuse, with nothing changed.
+  Json FollowHosting(const Bytes& pinned, const Json& receipts, const std::vector<Json>& membership,
+                     const std::function<std::vector<CaptureReceipt>(const Json& answer)>& also);
   struct PendingEntry { Json command; int64_t base_seq = 0; Json envelope; bool delivered = false; };
   struct PairSession { Bytes secret; int64_t expires = 0; int attempts = 0; std::string bound_device; std::string pairing_id; };
   struct Joiner { std::string device, name, platform; Bytes public_key; std::string state; Json response; Json staged; int64_t at = 0; };
 
   void Load();
-  void Save(const CaptureReceipt* receipt = nullptr);                       // the whole device state, one transaction
+  void Save(const CaptureReceipt* receipt = nullptr, const std::vector<CaptureReceipt>* rows = nullptr);  // the whole device state, one transaction
+  // Takes a longer chain that was checked to extend the known one: its keys, a waiting change it holds, this device's revocation.
+  void Adopt(const std::vector<Json>& membership);
   void Reload();                     // drop memory, read the store again (after a failed save)
   void BuildReplica(const Json& state, int64_t cursor, int64_t floor);
   Json Fail(const std::string& code, const std::string& message) const;
@@ -164,14 +198,18 @@ class DeviceCore {
 
   Crypto crypto_;
   Store store_;
+  EntryRecord* record_ = nullptr;
   KeyPair key_;
   bool has_key_ = false;
   std::string device_id_, vault_, role_ = "none";
   Bytes stored_public_;
   Bytes hub_public_;
+  bool hosted_hub_ = false;
   int64_t hub_move_index_ = 0;               // the last hub.move this device accepted, or made the Hub of (SPEC 8.9)
   std::string hub_move_hash_;
   bool rebase_after_move_ = false;           // a move placed the Hub below this device's cursor: bootstrap from the Hub and send this device's state as a union
+  int64_t hosting_index_ = 0;                // the last receipt of a move of the whole Hub this device followed
+  std::string hosting_hash_;
   std::vector<Json> records_;                // the known chain
   size_t k_ = 0;                             // membership entries consumed from the journal stream
   std::optional<Chain> state_;               // the chain after k_ records

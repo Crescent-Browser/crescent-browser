@@ -91,6 +91,11 @@ targets:
     platform: iOS
     sources:
       - path: CrescentMobileTests
+      # The stand-ins for Crescent Cloud and for a library that moves, shared with the package's own tests.
+      - path: Packages/CrescentCore/Tests/CrescentCoreTests/HostedSupport.swift
+        group: CoreTestSupport
+      - path: Packages/CrescentCore/Tests/CrescentCoreTests/HostingSupport.swift
+        group: CoreTestSupport
       - path: ../tests/fixtures/address-intent.json
         buildPhase: resources
     dependencies:

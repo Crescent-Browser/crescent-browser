@@ -42,6 +42,7 @@ jobs:
       commit: ${{ inputs.commit || github.sha }}
       release: ${{ inputs.tag != '' }}
       version: ${{ inputs.version }}
+      build: ${{ inputs.build }}
 
   package:
     name: Sign, notarize and stage

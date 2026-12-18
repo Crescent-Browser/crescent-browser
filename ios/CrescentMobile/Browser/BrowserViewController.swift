@@ -627,10 +627,12 @@ final class BrowserViewController: UIViewController {
         // A snapshot only this phone has says so: where it waits to be copied, why it cannot be (the computer's room is full), or that nothing keeps it elsewhere.
         var note: String?
         if !capture.isOnHub {
+            let onCloud = environment.sync.isHosted
             switch environment.snapshotUploader?.waitingStatus(of: node) {
-            case .storageFull?: note = "Your computer’s snapshot storage is full. This snapshot stays on this iPhone."
-            case .failed?: note = "This snapshot couldn’t be copied to your computer."
-            case .waiting?: note = "Waiting to copy to your computer"
+            case .storageFull?: note = onCloud ? "Your Crescent Cloud storage is full. This snapshot stays on this iPhone."
+                : "Your computer’s snapshot storage is full. This snapshot stays on this iPhone."
+            case .failed?: note = "This snapshot couldn’t be copied to \(onCloud ? "Crescent Cloud" : "your computer")."
+            case .waiting?: note = "Waiting to copy to \(onCloud ? "Crescent Cloud" : "your computer")"
             case nil: note = environment.sync.state == .unpaired ? "Saved on this iPhone." : nil
             }
         }
@@ -708,6 +710,7 @@ final class BrowserViewController: UIViewController {
         if let id = state.activeNodeID, mountedNodeIDs == [id], let session = engine.existingSession(for: id) {
             if session.isSnapshot, session.snapshotState != .shown {
                 content = AnyView(SnapshotNoticeView(state: session.snapshotState, lastReached: engine.snapshotWorld.lastReached,
+                                                     onCloud: engine.snapshotWorld.onCrescentCloud,
                                                      onAction: { [weak self] action in self?.perform(action, forSnapshot: id) },
                                                      onOpenLive: { [weak self] in self?.openLivePage(of: id) },
                                                      onDelete: { [weak self] in self?.deleteSnapshotTab(id) }))
@@ -1571,6 +1574,24 @@ final class BrowserViewController: UIViewController {
         }
         #endif
         presentOnboardingIfNeeded()
+        showPlanBlockIfNeeded()
+    }
+
+    /// The screen for a Crescent Cloud plan that stopped sync, once in a run of the app for each thing it says. It can be put away (browsing needs no sync),
+    /// and it goes by itself when there is no longer anything to say.
+    func showPlanBlockIfNeeded() {
+        let notice = environment.planNotice.flatMap { $0.blocking ? $0 : nil }
+        if let shown = presentedViewController as? PlanBlockController {
+            if notice?.id != shown.notice.id { shown.dismiss(animated: true) { [weak self] in self?.showPlanBlockIfNeeded() } }
+            return
+        }
+        guard let notice, view.window != nil, presentedViewController == nil, !environment.onboardingShowing,
+              !environment.shownPlanBlocks.contains(notice.id) else { return }
+        environment.shownPlanBlocks.insert(notice.id)
+        let host = PlanBlockController(notice: notice) { [weak self] in self?.dismiss(animated: true) }
+        host.modalPresentationStyle = traitCollection.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
+        host.isModalInPresentation = true
+        present(host, animated: true)
     }
 
     /// The first launch shows onboarding once, in one window, over the browser (so finishing it lands on a ready start page).
