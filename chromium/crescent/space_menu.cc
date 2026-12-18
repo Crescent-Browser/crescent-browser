@@ -3046,7 +3046,7 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
   }
 
   // Only the Profile list (the menu's "Set Profile ▸" submenu, with New Profile…) as a menu of its own, from the Profile chip of a Space's card on the Spaces page:
-  // below the chip, its right edge the menu's. Its items are the Space menu's own (ExecuteCommand), so a choice moves the Space exactly as there.
+  // its top-left corner at the chip's. Its items are the Space menu's own (ExecuteCommand), so a choice moves the Space exactly as there.
   void RunProfileList(views::View* anchor) {
     views::Widget* widget = anchor ? anchor->GetWidget() : nullptr;
     if (!widget) {
@@ -3058,7 +3058,9 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     runner_ = std::make_unique<views::MenuRunner>(&profiles_, views::MenuRunner::HAS_MNEMONICS,
                                                   base::BindRepeating(&SpaceMenu::Closed, weak_.GetWeakPtr()));
     const base::WeakPtr<SpaceMenu> alive = weak_.GetWeakPtr();
-    runner_->RunMenuAt(widget, nullptr, anchor->GetBoundsInScreen(), views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kMouse);
+    // The menu's top-left corner is at the chip's (an empty anchor at that point: the menu opens over the chip, as a pop-up button's does, rather than under it).
+    runner_->RunMenuAt(widget, nullptr, gfx::Rect(anchor->GetBoundsInScreen().origin(), gfx::Size()), views::MenuAnchorPosition::kTopLeft,
+                       ui::mojom::MenuSourceType::kMouse);
     if (alive && !alive->runner_->IsRunning()) alive->Closed();
   }
 

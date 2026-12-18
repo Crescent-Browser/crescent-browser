@@ -124,6 +124,9 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/events/event_handler.h"
+#include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/box_layout.h"
@@ -1246,6 +1249,15 @@ class ArchiveEntryButton : public LibraryTextButton {
 };
 BEGIN_METADATA(ArchiveEntryButton)
 END_METADATA
+// Whether `view`, a control of the Archive's filters, shows its focus ring: while it has the keyboard and the keyboard is in use in its Archive
+// (ArchiveView::keyboard_rings), as a page's :focus-visible. A click moves the keyboard into the panel or back to the Filter button without a ring.
+bool ArchiveRingShown(const views::View* view);
+// The focus ring of `button` follows ArchiveRingShown and has its shape (`radius`; none: a pill).
+void UseArchiveRing(views::Button* button, std::optional<int> radius) {
+  if (radius) views::InstallRoundRectHighlightPathGenerator(button, gfx::Insets(), *radius);
+  else views::InstallPillHighlightPathGenerator(button);
+  if (views::FocusRing* ring = views::FocusRing::Get(button)) ring->SetHasFocusPredicate(base::BindRepeating(&ArchiveRingShown));
+}
 // One toggle chip of the Archived Tabs filter panel: a rounded pill that is filled while it is on. A focusable toggle
 // button (Space switches it, and Return, which Views leaves out on macOS) whose accessible name is `name`, pressed state included.
 class ArchiveFilterChip : public views::LabelButton {
@@ -1257,6 +1269,7 @@ class ArchiveFilterChip : public views::LabelButton {
     SetTextSubpixelRenderingEnabled(false);
     SetFocusBehavior(FocusBehavior::ALWAYS);
     SetInstallFocusRingOnFocus(true);
+    UseArchiveRing(this, std::nullopt);
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     SetElideBehavior(gfx::ELIDE_TAIL);
     SetTooltipText(name);
@@ -1393,6 +1406,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
       filters_open_ = old->filters_open_;
     }
     LiveArchiveViews().push_back(this);
+    AddPreTargetHandler(&input_watch_);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 8));
     auto* header=AddChildView(std::make_unique<views::View>());
@@ -1403,6 +1417,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
     // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
     filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+    UseArchiveRing(filter_button_, 10);
     filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
     search_->SetPlaceholderText(u"Search Archive…");
     search_->GetViewAccessibility().SetName(u"Search Archive");
@@ -1437,11 +1452,14 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     Rebuild();
   }
   ~ArchiveView() override {
+    RemovePreTargetHandler(&input_watch_);
     std::erase(LiveArchiveViews(), this);
     if (service_) service_->RemoveObserver(this);
     for (const NotUsedArchive& other : others_)
       if (other.service) other.service->RemoveObserver(this);
   }
+  // Whether the keyboard is in use here: a key was pressed in this view since its last click (ArchiveRingShown).
+  bool keyboard_rings() const { return keyboard_rings_; }
   void ContentsChanged(views::Textfield*, const std::u16string&) override { Schedule(); }
   void TabRestoreServiceChanged(sessions::TabRestoreService*) override { Schedule(); }
   void TabRestoreServiceLoaded(sessions::TabRestoreService*) override {
@@ -1541,6 +1559,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     title_layout->SetFlexForView(title, 1);
     auto* done = title_row->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&ArchiveView::FoldFilters, weak_.GetWeakPtr()), u"Done"));
     done->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+    UseArchiveRing(done, 10);
     const auto section = [this](const std::u16string& question) {
       auto* label = panel_->AddChildView(std::make_unique<views::Label>(question));
       label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
@@ -1943,10 +1962,40 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   raw_ptr<views::View> rows_;
   bool queued_ = false;
   size_t total_shown_ = 0;
+  // Keys and clicks anywhere in the view, before the control they go to: a key shows the ring of the control that has the keyboard, a click hides it.
+  class InputWatch : public ui::EventHandler {
+   public:
+    explicit InputWatch(ArchiveView* view) : view_(view) {}
+    void OnKeyEvent(ui::KeyEvent* event) override {
+      if (event->type() == ui::EventType::kKeyPressed) view_->SetKeyboardRings(true);
+    }
+    void OnMouseEvent(ui::MouseEvent* event) override {
+      if (event->type() == ui::EventType::kMousePressed) view_->SetKeyboardRings(false);
+    }
+
+   private:
+    raw_ptr<ArchiveView> view_;
+  };
+  void SetKeyboardRings(bool on) {
+    if (keyboard_rings_ == on) return;
+    keyboard_rings_ = on;
+    views::FocusManager* focus = GetFocusManager();
+    views::View* focused = focus ? focus->GetFocusedView() : nullptr;
+    if (focused && Contains(focused))
+      if (views::FocusRing* ring = views::FocusRing::Get(focused)) ring->Refresh();
+  }
+  bool keyboard_rings_ = false;
+  InputWatch input_watch_{this};
   base::WeakPtrFactory<ArchiveView> weak_{this};
 };
 BEGIN_METADATA(ArchiveView)
 END_METADATA
+bool ArchiveRingShown(const views::View* view) {
+  if (!view->HasFocus()) return false;
+  for (const views::View* up = view->parent(); up; up = up->parent())
+    if (const auto* archive = views::AsViewClass<ArchiveView>(up)) return archive->keyboard_rings();
+  return true;
+}
 }
 bool ReopenClosedHere(BrowserWindowInterface* browser) {
   // First, whatever the window can use the Archive for: when this returns false the browser's own reopen reads the same closed-tab

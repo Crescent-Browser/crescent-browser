@@ -42,7 +42,7 @@ void ShowSpaceMenu(BrowserWindowInterface* window, const base::FilePath& profile
                    bool context_menu, base::RepeatingClosure on_closed = {},
                    SpaceMenuPlacement placement = SpaceMenuPlacement::kBelow);
 
-// The Profile list of the Space menu's "Set Profile ▸" (every Profile, the Space's own checked, New Profile…) as a menu of its own, below `anchor` (a Profile chip, as on
+// The Profile list of the Space menu's "Set Profile ▸" (every Profile, the Space's own checked, New Profile…) as a menu of its own, its top-left corner at `anchor`'s (a Profile chip, as on
 // a Space's card on the Spaces page). A choice does what the Space menu's does: moves the Space to that Profile, with its refusals and notes, or asks for a new Profile.
 void ShowSpaceProfileMenu(BrowserWindowInterface* window, const base::FilePath& profile, const std::string& space_id,
                           views::View* anchor, base::RepeatingClosure on_closed = {});
