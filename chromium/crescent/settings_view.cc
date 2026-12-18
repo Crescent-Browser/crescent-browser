@@ -3817,7 +3817,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           u"Lets commands, command-bar providers and Live Folders in your config folder start programs you wrote or chose. A program starts only if you or root own it "
           u"and nobody else can change it or the file that names it, it is named in full (nothing is looked up on PATH), and it stops when its time is up. A "
           u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. So far two things use it: commands (run "
-          u"entries, and open paths that start a program) and Live Folders filled by a program.",
+          u"entries, command-bar providers, and open paths that start a program) and Live Folders filled by a program.",
           true);
 #if BUILDFLAG(IS_WIN)
     Label(card, u"Programs run on macOS and Linux for now.", true);

@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Command-bar ranking for Crescent rows; synthetic data only, no browser UI.
 #include <iostream>
+#include <limits>
 
 #include "crescent/command_bar_scope.h"
 #include <vector>
@@ -76,6 +77,23 @@ int main() {
   CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kSplitView, true, true) == CommandBarOpenPlace::kSplitView);
 
   std::cout << "COMMAND_BAR_RANKING_PASS\n";
+
+  // A provider's rows lead, in its program's order: row i scores the template-with-text score less i, and every other result goes below the last row, however high an
+  // autocomplete match says it is. The entry a key was bound to keeps the highest score there is.
+  CHECK_EQ(kCommandBarProviderScore, kCommandBarNameStartScore + 100);
+  CHECK_EQ(CommandBarScoreBelowProvider(2000, 0), 2000);
+  CHECK_EQ(CommandBarScoreBelowProvider(2000, 1), kCommandBarProviderScore - 1);
+  CHECK_EQ(CommandBarScoreBelowProvider(2000, 3), kCommandBarProviderScore - 3);
+  CHECK_EQ(CommandBarScoreBelowProvider(900, 3), 900);
+  CHECK_EQ(CommandBarScoreBelowProvider(std::numeric_limits<int>::max(), 3), std::numeric_limits<int>::max());
+  {
+    // Two history rows (one above any provider row), then three rows of a provider.
+    std::vector<int> found = {2000, 1300};
+    for (int& score : found) score = CommandBarScoreBelowProvider(score, 3);
+    for (int row = 0; row < 3; ++row) found.push_back(kCommandBarProviderScore - row);
+    CHECK((CommandBarMergeOrder(found, 8) == std::vector<size_t>{2, 3, 4, 0, 1}));
+    CHECK((CommandBarMergeOrder(found, 2) == std::vector<size_t>{2, 3}));
+  }
 
   // Catalog commands also match by the initials of their name.
   CHECK(CommandBarInitials(u"Show / Hide Sidebar") == u"shs");

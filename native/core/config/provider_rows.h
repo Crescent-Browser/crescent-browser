@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // What a command-bar provider prints (docs/plans/v0.2/files-and-rules.md, item b): rows of text, one on each line, read here and checked against the limits. The program
 // is a person's own (commands_map.h's `provider.run`); this reads what it printed and decides which lines become rows. It starts nothing and shows nothing: the browser
-// half (a later version) runs the program, calls this, and draws the rows.
+// (chromium/crescent/command_providers.h) runs the program, calls this, and draws the rows.
 //
 // The output is UTF-8, one row for each line (LF or CRLF):
 //

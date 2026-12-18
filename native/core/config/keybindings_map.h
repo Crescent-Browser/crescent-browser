@@ -142,7 +142,7 @@ struct KeybindingsResolved {
 };
 
 // `text` is keybindings.toml as last read cleanly (empty: no file). `entry_ids` are the ids of commands.jsonc's entries a key runs. `inert_entry_ids` are the ids of
-// entries that read cleanly and that the browser does not run from a key (CommandKeyIds::waits: a provider, for now): a line that names one is not an error and not "no such entry"; it is
+// entries that read cleanly and that no key runs (CommandKeyIds::waits: a provider): a line that names one is not an error and not "no such entry"; it is
 // not a binding, so the key does nothing and keeps whatever it did before, and the line says so.
 KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {});
 

@@ -324,8 +324,8 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
       } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
         binding.target = KeyTarget::kEntry;
       } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
-        // The entry is there, and the browser does not run it from a key (a provider, for now). The line is read, says so, and binds nothing.
-        warnings.Add(line, Quoted(id) + " is an entry this version does not run from a key, so this line is not used");
+        // The entry is there, and no key runs it (a provider). The line is read, says so, and binds nothing.
+        warnings.Add(line, Quoted(id) + " is a provider, which runs only after its alias in the command bar, so this line is not used");
         continue;
       } else if (id.starts_with("user.") || id.starts_with("crescent.")) {
         warnings.Add(line, "commands.jsonc has no entry " + Quoted(id));

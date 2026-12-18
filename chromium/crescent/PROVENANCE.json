@@ -294,6 +294,15 @@
     "command_path_mac.mm": {
       "provenance": "crescent"
     },
+    "command_providers.cc": {
+      "provenance": "crescent"
+    },
+    "command_providers.h": {
+      "provenance": "crescent"
+    },
+    "command_providers_smoke.cc": {
+      "provenance": "crescent"
+    },
     "command_registry.h": {
       "provenance": "crescent"
     },

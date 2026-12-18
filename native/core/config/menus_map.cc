@@ -442,7 +442,7 @@ class Reader {
     if (!node.runs) {
       std::vector<std::string> path = where.path;
       path.push_back(key);
-      Warn(std::move(path), ShownText(node.command) + " is an entry the browser does not run yet, so the command bar leaves this row out", MenuDiagnosticKind::kNote);
+      Warn(std::move(path), ShownText(node.command) + " is a provider, which runs only after its alias in the command bar, so this row is left out", MenuDiagnosticKind::kNote);
     }
     Built built;
     built.node = std::move(node);

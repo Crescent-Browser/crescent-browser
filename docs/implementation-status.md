@@ -5639,3 +5639,28 @@ Library, Boosts (formerly a disabled placeholder) is now a page, and Library, Ea
 **Cannot be retried:** other platforms (there is nothing to ask); a Keychain item whose key changed or was deleted; the rest of Chromium (cookies, passwords) keeps its own refused Encryptor until the next launch; a launch-time start never prompts by design.
 
 Checked by `keychain_retry_smoke` (the rule, no Chromium: `tools/check-policy-smokes.sh`), and with a real "refused" key ring then an "allowed" one (`keychain_test_encryptors.h`) in `sync_hub_service_smoke` (a first run refused three times, then started; an existing Hub refused is unreadable and byte for byte unchanged, then opened), `sync_sealed_store_smoke` and `cloud_account_smoke`; the words by `phone_sync_smoke`. **Not checked live:** the real macOS prompt on a Mac whose first prompt was closed, and a launch after the person chose Always Allow.
+
+## Command-bar providers: the rows (2026-12-19, v0.2 step 3, PR 3.6)
+
+**What exists:** a `provider` entry of `commands.jsonc` runs the person's program with what is typed after its alias, and the command bar lists the rows it prints.
+
+- **Which text asks.** The first word is an alias of the entry (its own or `menus.toml`'s), exactly, then a space, then at least `min_chars` characters (`CommandProviderAsked`, `command_file_entries.h`). The entry is offered on that page (`sites`, private window) and can run now. Anything less shows the entry's own row, "<Title>: type what to search", or the reason it cannot run.
+- **Asking** (`command_providers.{h,cc}`). `CommandProviders::Query` starts the program 150 ms after the last change and not while an input method is composing, cancels the run in progress when the query changes, drops a late answer, and keeps answers in `ProviderCache`. Every change of `commands.jsonc` or `local/paths.toml` drops them all. The program is filled with `FillRunArguments` and started by `ScriptRunner` as `ScriptKind::kProvider`; `ParseProviderRows` reads it. The runner and the clock are behind `CommandProvidersPlatform`.
+- **The bar** (`command_bar.cc`, list scope only: not a pane's bar, not `@tabs`, `@spaces` or `@actions`). One row "<Title>: searching…", then the rows or "<Title>: no answer". Row *i* scores `kCommandBarNameStartScore + 100 - i`; other results' scores are held below the last row (`CommandBarScoreBelowProvider`). A selection the person moved stays on its row when rows arrive.
+- **Return.** `PlanCommandEntryRun` with the row (`CommandPlanFacts::row`): a bare value opens; `open`, `run` and `steps` are filled with `{value}`, `{label}` and `{query}` and run as `ProviderReturnEntry` through `CommandActions`, so the rules for those kinds apply.
+- **Status.** Each provider's program is declared in `config-status.json` with kind `provider`, and its runs are reported by the runner. A query the runner was told to stop is not reported.
+- **Core.** `CommandRunsInBrowser` is now `CommandRunsFromKey` (false for a provider). `FillRunArguments` takes `{value}` and `{label}`; `ProviderReturnEntry` and `ProviderChoice` are new; `CommandPlaceProblem`, `CommandRunsProgram` and `CommandGivesPageTextToProgram` answer for a provider. A key or a `menus.toml` row for a provider stays inert and says it runs only after its alias.
+- **Runner.** A provider run that was told to stop and has ended gives its queue place back at once, so the next query does not wait the 5 seconds until the group is killed. Its group is still killed then, and a program that ignores `TERM` counts until it ends.
+
+**Where the design text says less or differs:**
+
+* `Query` returns what can be shown at once and calls back later, and takes the window's places, privacy and composing state with it.
+* The design drops late answers by the bar's `generation_`; each field counts its own queries instead, because the bar's number moves on every rebuild of the list.
+* Answers asked for in a private or guest window are not remembered.
+* The "searching…" and "no answer" rows lead like rows. A provider that prints no rows shows nothing.
+* A value or query that starts with `/` or `~/` is not passed to a program as a whole argument (the rule that a placeholder may not make a path); for a query this shows "no answer".
+* With **Run my programs** turned off after rows are on screen, Return on a row that only opens a page still opens it; no program starts.
+
+**Checked.** ctest (`commands_map_test`, `keybindings_map_test`, `menus_map_test`, `cli_test`). Chromium smokes written or extended: `command_providers_smoke` (new: fake runner and clock), `command_actions_smoke`, `commands_file_smoke`, `command_bar_smoke`, `script_runner_smoke`, `file_keybindings_smoke`, `menus_file_smoke`.
+
+**Not done / not run:** the Chromium code and its smokes are not built or run yet. Nothing has been tried in a running browser: the rows, the selection when rows arrive, composing, and the icons. Windows runs no programs.

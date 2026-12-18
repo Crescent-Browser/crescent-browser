@@ -20,7 +20,7 @@
 //   * a notice about a path or a program that was refused says why before it names it, with long paths shortened, and behind a link or an alias it says what is
 //     pointed at;
 //   * a chain with such a path is refused before its first step;
-//   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
+//   * a provider is not run without a row of its list (command_providers_smoke runs rows), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
 // Each test ends with the number of checks and failures, as the other smokes do.
 #include <stdio.h>
@@ -641,19 +641,19 @@ void WhatIsRefusedBeforeAnythingStarts(base::test::TaskEnvironment& env) {
   Check(!Start(actions, host, "user.docs").empty(), "a window that is gone runs nothing");
 }
 
-// ---- A provider is not run ----
+// ---- A provider runs from its rows only ----
 
-// The browser runs four of the five kinds: a url, an open, a steps and a run entry. A provider (live rows in the bar) comes in a later version, so the runner refuses one
-// before anything starts, and a step that names one (the core already refuses that when the file is read; the file can change while the chain is waiting) is told so.
-void AProviderIsNotRun(base::test::TaskEnvironment& env) {
+// A provider runs what Return does with a row of its list, so without a row the runner refuses it before anything starts, and a step that names one (the core already
+// refuses that when the file is read; the file can change while the chain is waiting) is told so.
+void AProviderRunsFromARowOnly(base::test::TaskEnvironment& env) {
   CommandActions actions;
   auto host = HostWith(R"({"commands": [
     {"id": "user.issues", "title": "Issues", "aliases": ["is"], "provider": {"run": ["scripts/issues", "{query}"]}},
     {"id": "user.chain", "title": "Chain", "steps": ["split.create", {"open": "https://after.example/"}]}]})");
-  Check(host->entries.size() == 2 && host->entries[0].kind == config::CommandKind::kProvider && !config::CommandRunsInBrowser(host->entries[0]), "a provider reads cleanly and the browser does not run it");
+  Check(host->entries.size() == 2 && host->entries[0].kind == config::CommandKind::kProvider && !config::CommandRunsFromKey(host->entries[0]), "a provider reads cleanly and no key runs it");
   std::string refused = Start(actions, host, "user.issues", nullptr, nullptr, u"login");
-  Check(refused == "Issues: the browser does not run a provider yet" && host->notices.size() == 1 && host->notices[0] == refused && host->log.empty() && host->requests.empty(),
-        "Return on a provider starts nothing and says why: " + refused);
+  Check(refused == "Issues: a provider runs only from a row of its list" && host->notices.size() == 1 && host->notices[0] == refused && host->log.empty() && host->requests.empty(),
+        "a provider with no row starts nothing and says why: " + refused);
   Check(actions.running_for_testing() == 0, "…and nothing is left running");
   // A chain whose step names the provider (the entry's id was written into the step after the file was read).
   host->notices.clear();
@@ -1399,7 +1399,7 @@ int main(int argc, char** argv) {
   TheNoticeFollowsNotify(env);
   AProgramThatIsNotWaitedForSaysSoWhenItFails(env);
   WhatIsRefusedBeforeAnythingStarts(env);
-  AProviderIsNotRun(env);
+  AProviderRunsFromARowOnly(env);
   TheWindowGoingAwayEndsAChain(env);
   AnOpenThatFollowsACommandIsToldSo(env);
   APlainOpenEntryKeepsTheBarsChoice(env);

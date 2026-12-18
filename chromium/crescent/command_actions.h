@@ -2,6 +2,9 @@
 // Runs the entries of commands.jsonc that act: `open`, `steps` and `run` (docs/plans/v0.2/files-and-rules.md, "Commands that act"; PR 3.4). The command bar and a key
 // both end here (command_bar.cc: RunCommandEntry), and so does a step that names another entry.
 //
+// A row chosen in a provider's list comes here too, with the row (CommandRunRequest::row). The provider's Return action then runs as an entry of its own kind
+// (config::ProviderReturnEntry), under every rule below, with {value}, {label} and {query} filled from the row.
+//
 // What this file holds is the runner of the steps, with no window in it: everything that touches a browser window, a tab, a Space or the disk goes through
 // CommandActionsHost, which command_bar.cc implements for a real window and command_actions_smoke.cc fakes. So the order of the steps, what stops a chain, the time
 // limit and the notices are tested without a browser.
@@ -33,6 +36,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -130,6 +134,7 @@ struct CommandRunRequest {
   config::CommandEntry entry;  // a copy: the file may change while a chain runs
   std::u16string text;         // what was typed after the alias
   CommandBarDestination destination = CommandBarDestination::kDefault;
+  std::optional<config::ProviderChoice> row;  // a provider entry only: the row chosen in its list; `text` is then the row's query
 };
 
 // How a run that started ended. `step` is the 1-based step that stopped a chain, 0 otherwise.
@@ -145,9 +150,10 @@ std::string CommandFailedText(const std::string& title, const std::string& reaso
 std::string CommandNotOfferedText(const std::string& title);  // "Standup is not offered in a private window"
 
 // Runs an entry of commands.jsonc in this window: the bar and a key both end here. Defined in command_bar.cc, which knows the window; returns empty when the entry started,
-// else the sentence that refused it (a notice has been shown). `text` is what was typed after the alias; `destination` is the bar's Cmd and Shift choice.
+// else the sentence that refused it (a notice has been shown). `text` is what was typed after the alias; `destination` is the bar's Cmd and Shift choice. `row` is the row
+// chosen in a provider's list.
 std::string RunCommandEntry(BrowserWindowInterface* browser, const config::CommandEntry& entry, std::u16string_view text,
-                            CommandBarDestination destination = CommandBarDestination::kDefault);
+                            CommandBarDestination destination = CommandBarDestination::kDefault, std::optional<config::ProviderChoice> row = std::nullopt);
 
 class CommandActions {
  public:
@@ -187,6 +193,7 @@ class CommandActions {
     std::shared_ptr<CommandActionsHost> host;
     config::CommandEntry entry;
     std::u16string text;
+    std::optional<config::ProviderChoice> row;
     CommandBarDestination destination = CommandBarDestination::kDefault;
     bool chain = false;  // a `steps` entry: the one-chain-at-a-time rule, the 120 seconds and "stopped at step N" are its
     std::vector<Step> steps;

@@ -112,6 +112,7 @@
 #include "crescent/command_bar_scope.h"
 #include "crescent/command_actions.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/command_providers.h"
 #include "crescent/command_registry.h"
 #include "crescent/folder_registry.h"
 #include "crescent/link_file_routes.h"
@@ -277,6 +278,9 @@ struct Row {
   std::string user_id;       // kAction from commands.jsonc: the entry's id
   std::u16string user_text;  // ... and, for a template, the text typed after its alias
   bool runnable = true;      // ... false: Return does nothing (a template with no text yet)
+  // A row of a provider's list (kProviderRowAction): `user_id` is its entry, `user_text` the query its program was asked, and these the row's own two fields.
+  std::string provider_value;
+  std::string provider_label;
   // A split view is one result (crescent/split_row_policy.h): each page's icon and title, side by side; `title` joins the titles.
   std::vector<ui::ImageModel> split_icons;
   std::vector<std::u16string> split_titles;
@@ -301,6 +305,8 @@ constexpr int kGuideAction = -2151;
 constexpr int kUserCommandAction = -2152;
 // The one line of a menu group that holds nothing here: Return on it does nothing.
 constexpr int kMenuNoteAction = -2153;
+// A row a provider's program printed, or what stands for it while there is none ("searching…", "no answer"): crescent/command_providers.h.
+constexpr int kProviderRowAction = -2154;
 
 const std::array<ActionSpec, 12>& Actions() {
   static const std::array<ActionSpec, 12> actions{{
@@ -632,6 +638,23 @@ gfx::FontList Font(int size, gfx::Font::Weight weight = gfx::Font::Weight::NORMA
 
 ui::ImageModel Icon(const gfx::VectorIcon& icon) {
   return ui::ImageModel::FromVectorIcon(icon, Palette().icon, kStyle.icon_size);
+}
+
+// The bar's row for one row of a provider. Its detail shows the address when the value is one, then what the program says about the row.
+Row ProviderResultRow(const ProviderBarRow& found, const std::string& entry_id) {
+  Row row;
+  row.kind = RowKind::kAction;
+  row.command = kProviderRowAction;
+  row.title = found.title;
+  row.detail = Joined(found.address.is_valid() ? DisplayURL(found.address) : std::u16string(), found.subtitle);
+  if (row.detail.empty()) row.detail = u"Command";
+  row.icon = Icon(found.address.is_valid() ? kOpenInNewIcon : vector_icons::kSearchIcon);
+  row.user_id = entry_id;
+  row.user_text = base::UTF8ToUTF16(found.choice.query);
+  row.provider_value = found.choice.value;
+  row.provider_label = found.choice.label;
+  row.runnable = found.runnable;
+  return row;
 }
 
 ui::ImageModel TabIcon(tabs::TabInterface* tab) {
@@ -1140,6 +1163,12 @@ class CommandBar : public AutocompleteController::Observer,
   views::View* AnchorView();
   void UpdateWidth();
   void StartQuery(bool prevent_inline);
+  // The bar shows the rows of a provider in its own list only: not in a scope, and not in a split pane's bar, which offers no entry.
+  bool ShowsProviderRows() const { return scope_ == BarScope::kNone && mode_ != Mode::kSplitPane && mode_ != Mode::kNeighbourPane; }
+  // Asks the provider the typed text names, or drops the one that was asked (crescent/command_providers.h).
+  void UpdateProviderQuery();
+  // A provider's answer came in: the list is made again, and a selection the person moved stays on its row.
+  void OnProviderRows();
   void BuildRows();
   void AppendZeroStateRows(std::vector<Row>* rows);
   void AppendTypedRows(std::vector<Row>* rows);
@@ -1260,6 +1289,7 @@ class CommandBar : public AutocompleteController::Observer,
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   base::CallbackListSubscription entries_subscription_;
   base::CallbackListSubscription menus_subscription_;
+  ProviderSession provider_session_{&CommandProviders::Get()};
   base::WeakPtrFactory<CommandBar> weak_{this};
 };
 
@@ -1547,9 +1577,49 @@ void CommandBar::UpdateWidth() {
   }
 }
 
+void CommandBar::UpdateProviderQuery() {
+  if (!browser_ || closing_) return;
+  CommandMatchOptions options = EntryMatchOptions(browser_.get());
+  options.provider_rows = ShowsProviderRows() && !IsZeroState();
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  const config::MenusResolved* menus = &MenuFileEntries::Get().resolved();
+  std::u16string query;
+  const config::CommandEntry* entry = CommandProviderAsked(CommandFileEntries::Get().entries(), user_text_, CommandPageURL(active ? PageURL(active) : GURL()), menus,
+                                                           options, &query);
+  const std::u16string title = entry ? MenuShownName(MenuOverride(menus, entry->id), base::UTF8ToUTF16(entry->title)) : std::u16string();
+  ProviderContext context;
+  context.places = CommandPlaces(browser_.get());
+  context.private_window = options.off_the_record;
+  // No program starts while an input method composes text in the field.
+  context.composing = base::BindRepeating([](base::WeakPtr<CommandBar> bar) { return bar && bar->field_ && bar->field_->IsIMEComposing(); }, weak_.GetWeakPtr());
+  provider_session_.Update(entry, title, query, std::move(context), base::BindRepeating(&CommandBar::OnProviderRows, weak_.GetWeakPtr()));
+}
+
+void CommandBar::OnProviderRows() {
+  if (closing_ || !field_ || !list_) return;
+  std::u16string title;
+  std::u16string detail;
+  const bool chosen = user_moved_ && selected_ >= 0 && selected_ < static_cast<int>(rows_.size());
+  if (chosen) {
+    title = rows_[selected_].title;
+    detail = rows_[selected_].detail;
+  }
+  BuildRows();
+  // Rows that arrive move what is under a selection: one the person moved stays on the row it was on, so Return does not run another.
+  if (chosen) {
+    for (size_t i = 0; i < rows_.size(); ++i) {
+      if (rows_[i].title != title || rows_[i].detail != detail) continue;
+      Select(static_cast<int>(i), /*announce=*/false);
+      break;
+    }
+  }
+  MaybeInlineAutocomplete();
+}
+
 void CommandBar::StartQuery(bool prevent_inline) {
   if (!autocomplete_ || closing_) return;
   prevent_inline_ = prevent_inline;
+  UpdateProviderQuery();
   const auto page = PageClassification();
   if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions || scope_ == BarScope::kMenu) {
     autocomplete_->Stop(AutocompleteStopReason::kClobbered);
@@ -1874,7 +1944,8 @@ void CommandBar::AppendUserCommandRows(std::u16string_view query, std::vector<Ro
   auto* active = browser_->GetTabStripModel()->GetActiveTab();
   const CommandBarEntryContext context{.pane = mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane,
                                        .off_the_record = browser_->GetProfile()->IsOffTheRecord(),
-                                       .actions_scope = scope_ == BarScope::kActions};
+                                       .actions_scope = scope_ == BarScope::kActions,
+                                       .provider_rows = ShowsProviderRows()};
   // The entry the key was bound to (while the first word typed is still its word) comes back with the highest score (kCommandBarBoundEntryScore), so the cut of ActionRows
   // keeps it and the merge in AppendTypedRows puts it first.
   const std::string bound = CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_);
@@ -2205,6 +2276,13 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   for (size_t i = 0; i < places.size(); ++i) {
     candidates.push_back(std::move(places[i]));
     scores.push_back(place_scores[i]);
+  }
+  // A provider's rows, in its program's order, lead; the bar's own results fill the list below them.
+  const std::vector<ProviderBarRow> provided = ShowsProviderRows() ? provider_session_.Rows() : std::vector<ProviderBarRow>();
+  for (int& score : scores) score = CommandBarScoreBelowProvider(score, provided.size());
+  for (const ProviderBarRow& found : provided) {
+    candidates.push_back(ProviderResultRow(found, provider_session_.entry_id()));
+    scores.push_back(found.score);
   }
   for (size_t index : CommandBarMergeOrderKeeping(scores, max_rows_, reserved))
     rows->push_back(std::move(candidates[index]));
@@ -2636,7 +2714,8 @@ CommandBarDestination CommandBar::Destination() const {
 void CommandBar::UpdateDestinationHints() {
   const auto hint = CommandBarDestinationHint(Destination());
   for (size_t i = 0; i < row_views_.size() && i < rows_.size(); ++i) {
-    const bool navigates = rows_[i].kind == RowKind::kMatch || (rows_[i].kind == RowKind::kAction && rows_[i].command == kUserCommandAction && rows_[i].runnable);
+    const bool entry_row = rows_[i].kind == RowKind::kAction && (rows_[i].command == kUserCommandAction || rows_[i].command == kProviderRowAction);
+    const bool navigates = rows_[i].kind == RowKind::kMatch || (entry_row && rows_[i].runnable);
     row_views_[i]->SetHint(
         static_cast<int>(i) == selected_ && navigates && !hint.empty() ? std::u16string(hint)
                                                                         : rows_[i].hint,
@@ -2765,7 +2844,7 @@ void CommandBar::RunRow(int index) {
       return;
     case RowKind::kAction:
       if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
-      if (row.command == kUserCommandAction) {
+      if (row.command == kUserCommandAction || row.command == kProviderRowAction) {
         RunUserCommand(row);
       } else {
         RunAction(row.command, row.left);
@@ -2989,6 +3068,7 @@ void CommandBar::RunUserCommand(const Row& row) {
   facts.title = active ? active->GetContents()->GetTitle() : std::u16string();
   facts.off_the_record = browser->GetProfile()->IsOffTheRecord();
   facts.entries = &CommandFileEntries::Get().entries();
+  if (row.command == kProviderRowAction) facts.row = config::ProviderChoice{row.provider_value, row.provider_label, base::UTF16ToUTF8(row.user_text)};
   const CommandEntryRun run = PlanCommandEntryRun(entry, row.runnable, row.user_text, active ? PageURL(active) : GURL(), facts);
   switch (run.kind) {
     case CommandEntryRun::Kind::kNothing:
@@ -3011,10 +3091,11 @@ void CommandBar::RunUserCommand(const Row& row) {
       Close(/*committed=*/false);
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(
-                         [](base::WeakPtr<BrowserWindowInterface> window, config::CommandEntry entry, std::u16string text, CommandBarDestination destination) {
-                           if (window && IsNormalWindow(window.get())) RunCommandEntry(window.get(), entry, text, destination);
+                         [](base::WeakPtr<BrowserWindowInterface> window, config::CommandEntry entry, std::u16string text, CommandBarDestination destination,
+                            std::optional<config::ProviderChoice> picked) {
+                           if (window && IsNormalWindow(window.get())) RunCommandEntry(window.get(), entry, text, destination, std::move(picked));
                          },
-                         window, std::move(chosen), std::move(typed), destination));
+                         window, std::move(chosen), std::move(typed), destination, std::move(facts.row)));
       return;
     }
   }
@@ -3027,6 +3108,7 @@ void CommandBar::RunUserCommand(const Row& row) {
 
 void CommandBar::OnCommandEntriesChanged() {
   if (closing_ || !field_ || !list_) return;
+  UpdateProviderQuery();
   BuildRows();
 }
 
@@ -3110,6 +3192,7 @@ void CommandBar::Close(bool committed) {
   committed_ |= committed;
   favicon_tracker_.TryCancelAll();
   if (autocomplete_) autocomplete_->Stop(AutocompleteStopReason::kInteraction);
+  provider_session_.Reset();
   if (widget_ && !widget_destroying_ && !widget_->IsClosed()) widget_->Hide();
   DiscardBlankPane();
   host_->Retire(this);
@@ -3613,12 +3696,14 @@ class WindowCommandHost final : public CommandActionsHost {
 
 }  // namespace
 
-std::string RunCommandEntry(BrowserWindowInterface* browser, const config::CommandEntry& entry, std::u16string_view text, CommandBarDestination destination) {
+std::string RunCommandEntry(BrowserWindowInterface* browser, const config::CommandEntry& entry, std::u16string_view text, CommandBarDestination destination,
+                            std::optional<config::ProviderChoice> row) {
   if (!IsNormalWindow(browser)) return "the window is closed";
   CommandRunRequest request;
   request.entry = entry;
   request.text = std::u16string(text);
   request.destination = destination;
+  request.row = std::move(row);
   return CommandActions::Get().Run(std::make_shared<WindowCommandHost>(browser), std::move(request));
 }
 

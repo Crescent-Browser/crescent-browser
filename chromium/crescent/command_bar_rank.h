@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -25,6 +26,16 @@ inline constexpr int kCommandBarURLSubstringScore = 950;
 inline constexpr int kCommandBarAliasScore = 1150;
 inline constexpr int kCommandBarActionPrefixScore = 1240;  // < verbatim search 1300
 inline constexpr int kCommandBarActionWordScore = 1150;
+
+// Row i of a command-bar provider's list scores this less i, as a template with its text does (crescent/command_providers.h).
+inline constexpr int kCommandBarProviderScore = kCommandBarNameStartScore + 100;
+
+// The score another result of the bar gets while `rows` rows of a provider are listed: below the last of them, so the provider's rows lead and the bar's own results
+// fill the list below. The highest score there is (the entry a key was bound to) keeps its lead.
+inline int CommandBarScoreBelowProvider(int score, size_t rows) {
+  if (rows == 0 || score == std::numeric_limits<int>::max()) return score;
+  return std::min(score, kCommandBarProviderScore - static_cast<int>(rows));
+}
 
 inline std::u16string CommandBarFold(std::u16string_view text) {
   std::u16string trimmed;

@@ -1188,7 +1188,7 @@ CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::st
 
 CommandKeyIds KeyIdsOf(const std::vector<CommandEntry>& entries) {
   CommandKeyIds ids;
-  for (const CommandEntry& entry : entries) (CommandRunsInBrowser(entry) ? ids.runs : ids.waits).push_back(entry.id);
+  for (const CommandEntry& entry : entries) (CommandRunsFromKey(entry) ? ids.runs : ids.waits).push_back(entry.id);
   return ids;
 }
 
@@ -1670,8 +1670,8 @@ std::string MissingText(PlaceholderKind kind, const RunTexts& texts) {
     case PlaceholderKind::kSpace: return texts.space ? std::string() : "it has no Space to take a name from";
     case PlaceholderKind::kDate: return texts.date ? std::string() : "the date is not known";
     case PlaceholderKind::kTime: return texts.time ? std::string() : "the time is not known";
-    case PlaceholderKind::kValue:
-    case PlaceholderKind::kLabel:
+    case PlaceholderKind::kValue: return texts.value ? std::string() : "it needs a row from a provider";
+    case PlaceholderKind::kLabel: return texts.label ? std::string() : "it needs a row from a provider";
     case PlaceholderKind::kPath:
     case PlaceholderKind::kHome:
     case PlaceholderKind::kDownloads:
@@ -1680,6 +1680,15 @@ std::string MissingText(PlaceholderKind kind, const RunTexts& texts) {
     case PlaceholderKind::kSecret: break;
   }
   return std::string();
+}
+
+// What FillRunArguments may fill: a run's placeholders, and the row's {value} and {label}. Which of them a written argument may hold was judged when the file was read
+// (ReadArgv); a text that was not given refuses the run (MissingText).
+TemplateAllow FilledRunAllow() {
+  TemplateAllow allow = CommandRunAllow();
+  allow.value = true;
+  allow.label = true;
+  return allow;
 }
 
 }  // namespace
@@ -1692,7 +1701,7 @@ FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTex
   }
   // A placeholder that needs a text the run was not given refuses the run: it is never left in an argument as it was written.
   for (const std::string& argument : written) {
-    const TemplateScan scan = ScanTemplate(argument, CommandRunAllow());
+    const TemplateScan scan = ScanTemplate(argument, FilledRunAllow());
     for (const PlaceholderUse& use : scan.placeholders) {
       if (std::string missing = MissingText(use.kind, texts); !missing.empty()) {
         out.problem = std::move(missing);
@@ -1708,6 +1717,8 @@ FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTex
   values.space = texts.space;
   values.date = texts.date;
   values.time = texts.time;
+  values.value = texts.value;
+  values.label = texts.label;
   // A folder this computer was not given stays as it was written, and the check below refuses it.
   const TemplateValues places = PlaceValues(context);
   values.home = places.home;
@@ -1715,7 +1726,7 @@ FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTex
   values.documents = places.documents;
   values.desktop = places.desktop;
   values.paths = places.paths;
-  FilledArgs filled = FillArguments(written, values, CommandRunAllow());
+  FilledArgs filled = FillArguments(written, values, FilledRunAllow());
   if (!filled.ok) {
     out.problem = TemplateProblem(filled.kind, filled.name, filled.problem);
     return out;
@@ -1749,6 +1760,8 @@ RunTexts StandInTexts() {
   texts.space = "x";
   texts.date = "x";
   texts.time = "x";
+  texts.value = "x";
+  texts.label = "x";
   return texts;
 }
 
@@ -1789,7 +1802,24 @@ FilledPath FillOpenPath(std::string_view written, const CommandContext& context)
   return out;
 }
 
+CommandEntry ProviderReturnEntry(const CommandEntry& entry) {
+  CommandEntry out = entry;
+  if (entry.kind != CommandKind::kProvider) return out;
+  switch (entry.provider.action) {
+    case ProviderAction::kOpenAddress: break;
+    case ProviderAction::kOpen: out.kind = CommandKind::kOpen; break;
+    case ProviderAction::kRun: out.kind = CommandKind::kRun; break;
+    case ProviderAction::kSteps: out.kind = CommandKind::kSteps; break;
+  }
+  return out;
+}
+
 std::string CommandPlaceProblem(const CommandEntry& entry, const std::vector<CommandEntry>& entries, const CommandContext& context) {
+  if (entry.kind == CommandKind::kProvider) {
+    std::string problem = WithoutArgumentPrefix(FillRunArguments(entry.provider.argv, StandInTexts(), context).problem);
+    if (!problem.empty() || entry.provider.action == ProviderAction::kOpenAddress) return problem;
+    return CommandPlaceProblem(ProviderReturnEntry(entry), entries, context);
+  }
   if (entry.kind != CommandKind::kSteps) return PlaceProblemOne(entry, context);
   for (const CommandStep& step : entry.steps) {
     std::string problem;
@@ -1807,7 +1837,7 @@ std::string CommandPlaceProblem(const CommandEntry& entry, const std::vector<Com
 }
 
 bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
-  if (entry.kind == CommandKind::kRun) return true;
+  if (entry.kind == CommandKind::kRun || entry.kind == CommandKind::kProvider) return true;
   if (entry.kind != CommandKind::kSteps) return false;
   for (const CommandStep& step : entry.steps) {
     if (step.kind == StepKind::kRun) return true;
@@ -1819,10 +1849,11 @@ bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntr
 }
 
 bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
-  // A `run` entry's uses_page and uses_title come from its argument list alone. A provider's come from what its Return does.
-  const auto uses = [](const CommandEntry& one) {
-    return (one.kind == CommandKind::kRun || one.kind == CommandKind::kProvider) && (one.uses_page || one.uses_title);
-  };
+  if (entry.kind == CommandKind::kProvider) {
+    return entry.provider.action != ProviderAction::kOpenAddress && CommandGivesPageTextToProgram(ProviderReturnEntry(entry), entries);
+  }
+  // A `run` entry's uses_page and uses_title come from its argument list alone.
+  const auto uses = [](const CommandEntry& one) { return one.kind == CommandKind::kRun && (one.uses_page || one.uses_title); };
   if (entry.kind != CommandKind::kSteps) return uses(entry);
   // A chain's own flags say what any of its steps uses, an open among them, so its run steps are read one by one.
   for (const CommandStep& step : entry.steps) {

@@ -31,20 +31,23 @@ constexpr config::Os ThisOs() {
 }
 
 struct DeclaredProgram {
+  config::ScriptKind kind = config::ScriptKind::kCommand;
   std::string id;
   std::string program;  // argv[0] as written
 };
 
 // The programs the entries declare, each once: a `run` entry, and each `run` step of a chain under the chain's id. A step that names a `run` entry runs that entry's program,
-// which is declared with the entry.
+// which is declared with the entry. A provider declares its own program as a provider's, and what its Return runs as a command's.
 std::vector<DeclaredProgram> DeclaredProgramsOf(const std::vector<config::CommandEntry>& entries) {
   std::vector<DeclaredProgram> found;
-  const auto add = [&found](const std::string& id, const std::vector<std::string>& argv) {
+  const auto add = [&found](const std::string& id, const std::vector<std::string>& argv, config::ScriptKind kind = config::ScriptKind::kCommand) {
     if (argv.empty()) return;
-    const bool known = std::ranges::any_of(found, [&](const DeclaredProgram& have) { return have.id == id && have.program == argv.front(); });
-    if (!known) found.push_back({id, argv.front()});
+    const bool known = std::ranges::any_of(found, [&](const DeclaredProgram& have) { return have.kind == kind && have.id == id && have.program == argv.front(); });
+    if (!known) found.push_back({kind, id, argv.front()});
   };
-  for (const config::CommandEntry& entry : entries) {
+  for (const config::CommandEntry& written : entries) {
+    if (written.kind == config::CommandKind::kProvider) add(written.id, written.provider.argv, config::ScriptKind::kProvider);
+    const config::CommandEntry entry = config::ProviderReturnEntry(written);
     if (entry.kind == config::CommandKind::kRun) add(entry.id, entry.argv);
     if (entry.kind != config::CommandKind::kSteps) continue;
     for (const config::CommandStep& step : entry.steps) {
@@ -62,9 +65,16 @@ std::vector<std::string> LookAtPrograms(base::FilePath config_folder, base::File
   return skipped;
 }
 
-// Tells the service the programs of commands.jsonc under their own kind, so that the programs of another file (live-folders.toml's) stay listed.
+// Tells the service the programs of commands.jsonc under their own two kinds, so that the programs of another file (live-folders.toml's) stay listed. Both kinds are told
+// each time, so that a kind whose last program has gone is cleared.
 void TellDeclared(ConfigService& service, std::vector<config::ProgramEntry> programs) {
-  service.SetDeclaredProgramsOfKind(config::ScriptKindName(config::ScriptKind::kCommand), std::move(programs));
+  for (const config::ScriptKind kind : {config::ScriptKind::kCommand, config::ScriptKind::kProvider}) {
+    std::vector<config::ProgramEntry> of_kind;
+    for (const config::ProgramEntry& entry : programs) {
+      if (entry.kind == config::ScriptKindName(kind)) of_kind.push_back(entry);
+    }
+    service.SetDeclaredProgramsOfKind(config::ScriptKindName(kind), std::move(of_kind));
+  }
 }
 
 }  // namespace
@@ -125,6 +135,11 @@ base::CallbackListSubscription CommandFileEntries::Subscribe(base::RepeatingClos
   return subscribers_.Add(std::move(callback));
 }
 
+base::CallbackListSubscription CommandFileEntries::SubscribeFiles(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return file_subscribers_.Add(std::move(callback));
+}
+
 void CommandFileEntries::LogRefusedOnce(const std::string& id, const std::string& problem) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::string key = id + "\n" + problem;
@@ -135,6 +150,7 @@ void CommandFileEntries::LogRefusedOnce(const std::string& id, const std::string
 
 void CommandFileEntries::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (file == config::kPathsFileName || file == config::kCommandsFileName) file_subscribers_.Notify();
   // local/paths.toml decides where a `{path:name}` program is, so a change of it changes what the programs resolve to.
   if (file == config::kPathsFileName && service_) DeclarePrograms();
   if (file != config::kCommandsFileName || !service_) return;
@@ -167,7 +183,7 @@ void CommandFileEntries::DeclarePrograms() {
   std::vector<std::string> names;
   for (const DeclaredProgram& item : declared) {
     config::ProgramEntry entry;
-    entry.kind = config::ScriptKindName(config::ScriptKind::kCommand);
+    entry.kind = config::ScriptKindName(item.kind);
     entry.id = item.id;
     entry.file = config::kCommandsFileName;
     entry.program = item.program;

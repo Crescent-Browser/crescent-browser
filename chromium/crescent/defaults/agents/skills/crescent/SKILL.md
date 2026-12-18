@@ -33,7 +33,7 @@ Decide what kind of change it is, then read the guide for that file.
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
-| A program that a command or a Live Folder runs (providers and widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |
+| A program that a command, a provider or a Live Folder runs (widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |
 
 **Anything else is not supported yet.** Say so plainly, and say what the nearest supported thing is, if there is one. Do not reach for a workaround: do not edit Crescent's preferences or `Local State`, do not write browser policies, do not patch the app, and do not add an extension to fake it.
 

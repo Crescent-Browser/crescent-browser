@@ -35,11 +35,16 @@ std::u16string ToUtf16(const std::string& text) {
   return base::UTF8ToUTF16(text);
 }
 
-// What a run is filled with (0.6), from the window as it is now and what was typed.
-config::RunTexts TextsOf(const std::u16string& typed, const CommandWindowFacts& facts) {
+// What a run is filled with (0.6), from the window as it is now, what was typed, and the row chosen in a provider's list.
+config::RunTexts TextsOf(const std::u16string& typed, const CommandWindowFacts& facts, const std::optional<config::ProviderChoice>& row) {
   config::RunTexts texts;
-  // Set only when something was typed: an empty one would fill {query} with nothing, and a chain step that needs text would start its program with an empty argument.
-  if (!typed.empty()) texts.query = base::UTF16ToUTF8(typed);
+  // Set only when something was typed: an empty one would fill {query} with nothing, and a chain step that needs text would start its program with an empty argument. A
+  // provider's row came from a query that may be empty (min_chars 0), and that is a value.
+  if (!typed.empty() || row) texts.query = base::UTF16ToUTF8(typed);
+  if (row) {
+    texts.value = row->value;
+    texts.label = row->label;
+  }
   const GURL page = CommandPageURL(facts.page);
   if (page.is_valid()) {
     texts.url = CommandPageAddress(page);
@@ -252,7 +257,7 @@ CommandActions::Step CommandActions::StepOfEntry(const config::CommandEntry& ent
     case config::CommandKind::kSteps:
       break;  // a chain is never a step: the caller does not pass one
     case config::CommandKind::kProvider:
-      break;  // the browser does not run a provider, so no caller passes one
+      break;  // never a step: Run passes its Return action as an entry of its own kind, and a step that names a provider is refused
   }
   return step;
 }
@@ -318,7 +323,9 @@ bool CommandActions::Busy(uint64_t window, std::string* title) const {
 
 std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, CommandRunRequest request, base::OnceCallback<void(CommandRunOutcome)> done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const config::CommandEntry& entry = request.entry;
+  // A provider runs from a row of its list only, and what runs is its Return action, as an entry of that kind: the rules below are then asked about exactly that.
+  config::CommandEntry acted = config::ProviderReturnEntry(request.entry);
+  const config::CommandEntry& entry = acted;
   const CommandWindowFacts facts = host->Facts();
   if (!facts.alive) return "the window is closed";
   const auto refuse = [&host](std::string why) {
@@ -326,7 +333,13 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
     return why;
   };
   const std::vector<config::CommandEntry>& entries = host->Entries();
-  if (!config::CommandRunsInBrowser(entry)) return refuse(CommandFailedText(entry.title, "the browser does not run a provider yet"));
+  if (request.entry.kind == config::CommandKind::kProvider) {
+    // A Return that only opens the row's address (kOpenAddress) has nothing to run here: the bar opens it.
+    if (!request.row || entry.kind == config::CommandKind::kProvider) return refuse(CommandFailedText(entry.title, "a provider runs only from a row of its list"));
+    request.text = ToUtf16(request.row->query);
+  } else {
+    request.row.reset();
+  }
   // 0.7: a private or guest window does not hand the page's address, host or title to a program. Refused here, so that nothing of a chain has run before its program step.
   if (facts.private_window && config::CommandGivesPageTextToProgram(entry, entries)) return refuse(CommandNotOfferedText(entry.title));
   // The `sites` of a chain and of a program, against the tab as it is now, whatever asked: a row found on another page, a key, a step. A chain's are looked at once, here
@@ -334,7 +347,7 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   if (entry.kind == config::CommandKind::kSteps || entry.kind == config::CommandKind::kRun) {
     if (!CommandSiteAllows(entry.sites, CommandPageURL(facts.page))) return refuse(CommandFailedText(entry.title, kCommandNotOnItsSites));
   }
-  if (entry.uses_query && request.text.empty()) return refuse(CommandFailedText(entry.title, "it needs text after its alias"));
+  if (entry.uses_query && request.text.empty() && !request.row) return refuse(CommandFailedText(entry.title, "it needs text after its alias"));
   if (entry.kind == config::CommandKind::kSteps) {
     std::string running_title;
     if (Busy(host->WindowId(), &running_title)) return refuse(running_title + " is still running");
@@ -351,8 +364,9 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   if (!ResolveSteps(entry, entries, &job.steps, &problem)) return refuse(CommandFailedText(entry.title, problem));
   job.id = ++last_job_;
   job.host = std::move(host);
-  job.entry = std::move(request.entry);
+  job.entry = std::move(acted);
   job.text = std::move(request.text);
+  job.row = std::move(request.row);
   job.destination = request.destination;
   job.chain = job.entry.kind == config::CommandKind::kSteps;
   job.started = base::TimeTicks::Now();
@@ -479,7 +493,7 @@ std::string CommandActions::DoProgram(Job& job, const Step& step) {
   const CommandWindowFacts facts = job.host->Facts();
   // A step that names a `run` entry is held to that entry's sites, against the tab as it is when the step runs.
   if (std::string not_here = CommandPageProblem(/*uses_page=*/false, step.sites, CommandPageURL(facts.page)); !not_here.empty()) return not_here;
-  const config::FilledRun filled = config::FillRunArguments(step.argv, TextsOf(job.text, facts), job.host->Places());
+  const config::FilledRun filled = config::FillRunArguments(step.argv, TextsOf(job.text, facts, job.row), job.host->Places());
   if (!filled.ok) return filled.problem;
   ScriptRequest request;
   request.kind = ScriptKind::kCommand;
@@ -534,7 +548,7 @@ std::string CommandActions::DoOpen(Job& job, const Step& step) {
     return OpenAndWait(job, request);
   }
   std::string problem;
-  request.url = FillOpenSpecURL(step.open, job.text, facts.page, base::UTF8ToUTF16(facts.title), &problem);
+  request.url = FillOpenSpecURL(step.open, job.text, facts.page, base::UTF8ToUTF16(facts.title), &problem, job.row ? &*job.row : nullptr);
   if (!request.url.is_valid()) return problem;
   return OpenAndWait(job, request);
 }

@@ -299,7 +299,7 @@ void EveryKindOfEntryIsBound() {
   }
   Check(resolved->warnings.empty(), "…and nothing is said against any of them");
   Check(resolved->entries[2].id == "user.chain" && resolved->entries[2].kind == config::CommandKind::kSteps && resolved->entries[2].steps.size() == 2 &&
-            resolved->entries[2].steps[1].kind == config::StepKind::kWait && resolved->entries[2].steps[1].wait_ms == 100 && config::CommandRunsInBrowser(resolved->entries[2]),
+            resolved->entries[2].steps[1].kind == config::StepKind::kWait && resolved->entries[2].steps[1].wait_ms == 100 && config::CommandRunsFromKey(resolved->entries[2]),
         "…the chain was accepted whole, and the browser runs it");
   Check(WaitUntil([&] { return crescent::ActiveFileKeymap().targets.size() == 4; }), "the file is read and applied: all four keys are bound");
   const crescent::FileKeymap keymap = crescent::ActiveFileKeymap();
@@ -318,8 +318,8 @@ void EveryKindOfEntryIsBound() {
     ran.clear();
     Check(bound.command && crescent::DispatchKeybindingTarget(*bound.command, actions) && ran == std::vector<std::string>{key.id}, std::string(key.chord) + ": and runs the entry " + key.id);
   }
-  // The keys were resolved against these entries, so the file has nothing to say about them: no "is not a url entry", and no "does not run from a key" (only a provider waits).
-  Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("does not run from a key") == std::string::npos && world.Status().find("has no entry") == std::string::npos,
+  // The keys were resolved against these entries, so the file has nothing to say about them: no "is not a url entry", and no "runs only after its alias" (only a provider waits).
+  Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("runs only after its alias") == std::string::npos && world.Status().find("has no entry") == std::string::npos,
         "config-status.json does not say that an entry is not run by a key, or that it does not exist");
   service.reset();
 }

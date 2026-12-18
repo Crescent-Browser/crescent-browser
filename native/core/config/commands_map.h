@@ -24,13 +24,12 @@
 // and show what it prints as rows. It takes at least one alias, and at most one of `open`, `run` and `steps` for what Return does with a chosen row (with none of them,
 // the row's value must be an http(s) address, and Return opens it); `url` is not written with it. Return's templates may use {query}, {value} and {label}: not the page's
 // {url}, {host} or {title}. The object has `run` (the program, with {query} and nothing else but a leading {path:name}) and the optional `min_chars` (0 to 20, default 1),
-// `timeout_ms` (200 to 10,000, default 2,000), `cache_seconds` (0 to 3,600, default 30) and `max_rows` (1 to 20, default 6). This version reads and checks a provider;
-// the browser does not run it yet (a later version shows providers in the command bar), and CommandRunsInBrowser says no. provider_rows.h reads what the program
-// prints, provider_cache.h remembers it.
+// `timeout_ms` (200 to 10,000, default 2,000), `cache_seconds` (0 to 3,600, default 30) and `max_rows` (1 to 20, default 6). The command bar runs it once the alias, a
+// space and at least `min_chars` characters are typed (chromium/crescent/command_providers.h). provider_rows.h reads what the program prints, provider_cache.h remembers
+// it.
 //
-// `url` is an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here and left with an empty `url`. The browser runs four of the five kinds: `url`,
-// `open`, `steps` and `run` (chromium/crescent/command_actions.h). CommandRunsInBrowser is the one place that says which, and the browser's key bindings, matching,
-// aliases and @actions all ask it. A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step comes with modes, in a
+// `url` is an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here and left with an empty `url`. The browser runs all five kinds
+// (chromium/crescent/command_actions.h); a key and a menu row run four of them, not a provider (CommandRunsFromKey). A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step comes with modes, in a
 // later version: it is refused now.
 //
 // Which entries are kept (DecideList in commands_map.cc: one pass for each rule, so it is linear in the size of the file and the same every time):
@@ -117,8 +116,8 @@ struct CommandOrigin {
   std::string refusal;
 };
 
-// What an entry does. kUrl opens a page; kOpen opens a page or a path with a place; kSteps runs a chain; kRun runs a program. The browser runs these four. kProvider is
-// an entry with a `provider` object, which the browser does not run yet: what Return does with a row is `provider.action`, kept in the entry's own `open`, `steps` and
+// What an entry does. kUrl opens a page; kOpen opens a page or a path with a place; kSteps runs a chain; kRun runs a program. kProvider is an entry with a `provider`
+// object: its program prints the rows of a list in the command bar, and what Return does with a row is `provider.action`, kept in the entry's own `open`, `steps` and
 // `argv`.
 enum class CommandKind { kUrl, kOpen, kSteps, kRun, kProvider };
 
@@ -263,11 +262,10 @@ struct CommandContext {
 CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr,
                                  const CommandContext* context = nullptr);
 
-// What the browser runs, from a key and from the command bar: a url, an open, a steps and a run entry. This is the one place that says so; every switch over the kind
-// names all five kinds, so a sixth cannot be added without this being read. An entry that cannot run now (a place this computer does not have, Run my programs turned
-// off, a private window) is still an entry the browser runs: the bar lists it and says why it waits. A provider is not run: no key binds it, and it is found by nothing,
-// until the bar shows providers (a later version).
-inline bool CommandRunsInBrowser(const CommandEntry& entry) {
+// Which entries a key and a row of menus.toml run: a url, an open, a steps and a run entry. This is the one place that says so; every switch over the kind names all five
+// kinds, so a sixth cannot be added without this being read. An entry that cannot run now (a place this computer does not have, Run my programs turned off, a private
+// window) is still one of these: the bar lists it and says why it waits. A provider is not: it works from the command bar only, after its alias, on the text typed there.
+inline bool CommandRunsFromKey(const CommandEntry& entry) {
   switch (entry.kind) {
     case CommandKind::kUrl:
     case CommandKind::kOpen:
@@ -278,8 +276,8 @@ inline bool CommandRunsInBrowser(const CommandEntry& entry) {
   return false;
 }
 
-// The ids keybindings.toml may name. `runs` are the entries the browser runs (a url, an open, a steps and a run entry). `waits` is for an entry that reads cleanly and that
-// the browser does not run from a key: a provider, for now. A key that names one is read and does nothing, and says so.
+// The ids keybindings.toml and menus.toml may name. `runs` are the entries a key runs (CommandRunsFromKey). `waits` is for an entry that reads cleanly and that no key runs:
+// a provider. A key or a menu row that names one is read and does nothing, and says so.
 struct CommandKeyIds {
   std::vector<std::string> runs;
   std::vector<std::string> waits;
@@ -334,7 +332,20 @@ struct RunTexts {
   std::optional<std::string> space;  // the Space's name
   std::optional<std::string> date;   // 2026-12-13, local time
   std::optional<std::string> time;   // 141502, local time
+  std::optional<std::string> value;  // the value of the row a person chose in a provider's list
+  std::optional<std::string> label;  // that row's label
 };
+
+// The row a person chose in a provider's list, and the text its program was asked with: what Return's `open`, `run` and `steps` fill {value}, {label} and {query} with.
+struct ProviderChoice {
+  std::string value;
+  std::string label;
+  std::string query;  // may be empty (min_chars 0)
+};
+
+// A provider's Return action as an entry of its own kind (open, run or steps), with everything else of the provider entry: what runs when a row is chosen, and what the
+// rules for programs, places and private windows are asked about. An entry that is not a provider, or has no Return action (kOpenAddress), comes back as it is.
+CommandEntry ProviderReturnEntry(const CommandEntry& entry);
 
 struct FilledRun {
   bool ok = false;
@@ -353,10 +364,10 @@ struct FilledRun {
 // `context` must be the one the runner starts the program with (home, downloads, documents, desktop, config_folder and paths).
 FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTexts& texts, const CommandContext& context);
 
-// Whether running this entry would hand the page's address, its host or its tab's title to a program: a `run` (or a provider) whose template uses {url}, {host} or {title},
-// or a chain with such a run step, or with a step that names such an entry (`entries` is the list the step ids are looked up in). A private or guest window does not offer
-// such an entry, and refuses it before anything of it starts (0.7). A `url` entry, an `open` entry and an `open` step are not: they open a page in that window, and work
-// as in any window.
+// Whether running this entry would hand the page's address, its host or its tab's title to a program: a `run` whose template uses {url}, {host} or {title}, or a chain
+// with such a run step, or with a step that names such an entry (`entries` is the list the step ids are looked up in). A provider is judged by what its Return does
+// (ProviderReturnEntry): its program is given {query} and no more. A private or guest window does not offer such an entry, and refuses it before anything of it starts
+// (0.7). A `url` entry, an `open` entry and an `open` step are not: they open a page in that window, and work as in any window.
 bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
 
 // A path an `open` entry or step opens (`open.path`, as written): a place, a folder word, `~/` or a full path. Filled and checked as an argument that is a path is: a place
@@ -370,11 +381,12 @@ FilledPath FillOpenPath(std::string_view written, const CommandContext& context)
 
 // The first place of this entry that `context` cannot resolve now, in one sentence ("choose a folder for `finance` on this computer"), or empty when every place resolves.
 // The service reads commands.jsonc without the places of local/paths.toml, so an entry's `inert` flag only says that it names a place; this says whether the place is
-// there. A chain is judged by its own `open` and `run` steps and by the entries its steps name (`entries`). Texts stand in for the page, so a placeholder never decides it.
+// there. A chain is judged by its own `open` and `run` steps and by the entries its steps name (`entries`). A provider is judged by its own program and then by what its
+// Return does. Texts stand in for the page and the row, so a placeholder never decides it.
 std::string CommandPlaceProblem(const CommandEntry& entry, const std::vector<CommandEntry>& entries, const CommandContext& context);
 
-// Whether running this entry starts a program: a `run`, a chain with a `run` step, or a chain that names a `run` entry. The bar says "turn on Run my programs" for such an
-// entry while the switch is off, and `programs` in config-status.json lists them.
+// Whether running this entry starts a program: a `run`, a chain with a `run` step, a chain that names a `run` entry, or a provider (its rows come from a program). The bar
+// says "turn on Run my programs" for such an entry while the switch is off.
 bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
 
 // The rule for a command's title, shared by every text the person reads from a file or a program: true when `text` has a control character (C0, DEL, C1), a line or

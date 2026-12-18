@@ -5,7 +5,7 @@
 
 Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps`, `run` and `provider`. A `provider` may add one of `open`, `steps` or `run` next to it, on the same entry, as what Return does with a row. Optional keys are `aliases`, `sites`, `timeout` (a `run` entry, or a provider whose Return is a `run`) and `notify` (a `run` or a `steps` entry, or a provider whose Return is one of them). An entry that has a `timeout` and does not run a program, or has a `notify` and does not run a program or steps, is refused.
 
-There are five kinds. The browser runs four: `url`, `open`, `steps` and `run`. It does not run `provider` entries yet; a later version shows them in the command bar.
+There are five kinds: `url`, `open`, `steps`, `run` and `provider`. The first four are rows of the command bar that Return runs. A `provider` lists, as you type, what your own program prints ([Live results](#live-results-providers)).
 
 In the command bar a `url` entry opens its page, as any page typed in the bar does. An `open`, a `steps` and a `run` entry show up in `@actions` and are found by their title or alias like the others, with the word "Command" beside them. Return runs the entry. A key in `keybindings.toml` that names one runs it the same way. See [Keyboard shortcuts](keybindings.md#your-own-commands). `crescent config check` reads and checks all five kinds.
 
@@ -17,9 +17,9 @@ An entry that cannot run yet is shown with the reason after its title, for examp
 
 ## Private and guest windows
 
-A private or guest window never hands the page's address, host or title to a program. It does not offer a `run` entry whose arguments use `{url}`, `{host}` or `{title}`. Nor does it offer a chain that has such a `run` step, or a step that names such an entry: nothing of that chain runs, and a key says "Note is not offered in a private window". Everything else works as in a normal window. That includes a `url` or `open` entry and an `open` step that use `{url}`, `{host}` or `{title}`, since they only open a page in that window.
+A private or guest window never hands the page's address, host or title to a program. It does not offer a `run` entry whose arguments use `{url}`, `{host}` or `{title}`. Nor does it offer a chain that has such a `run` step, or a step that names such an entry: nothing of that chain runs, and a key says "Note is not offered in a private window". Everything else works as in a normal window. That includes a `url` or `open` entry and an `open` step that use `{url}`, `{host}` or `{title}`, since they only open a page in that window. It includes a `provider` too: its program gets only what you typed. The one exception is a provider whose Return is `steps` that name an entry which hands the page to a program.
 
-An entry with a `provider` object is a [provider](#live-results-providers). It has no `url`, and at most one of `open`, `steps` and `run`, written next to `provider` and not inside it. This version reads and checks it, and does not run it: the command bar does not offer it (an alias or a title of a provider finds nothing, `@actions` does not list it, and its alias does not take a search engine's keyword away). A key that names a provider in `keybindings.toml` is read and does nothing, and the check and `config-status.json` say so.
+An entry with a `provider` object is a [provider](#live-results-providers). It has no `url`, and at most one of `open`, `steps` and `run`, written next to `provider` and not inside it. It runs only after its alias in the command bar. A key that names a provider in `keybindings.toml` is read and does nothing, and so does a row of it in `menus.toml`; the check and `config-status.json` say so.
 
 Your ids start with `user.`. An id that starts with `crescent.` is only for changing an entry Crescent ships. Settings never writes this file.
 
@@ -175,8 +175,6 @@ The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that 
 
 A provider fills the command bar with rows as you type. You write a small program. Crescent runs it with what you typed, and shows what it prints.
 
-**This version only reads and checks a provider.** The command bar does not show its rows yet; they come in a later version. `crescent config check` says what is wrong with the entry, as it does for any other.
-
 ```jsonc
 // commands.jsonc
 {
@@ -188,7 +186,20 @@ A provider fills the command bar with rows as you type. You write a small progra
 }
 ```
 
-Type `issues`, a space, and what to look for. The first word must be the alias, exactly. A provider needs at least one alias.
+Type `issues`, a space, and what to look for. The first word must be the alias, exactly, in any case. A provider needs at least one alias. An alias of yours wins over a search engine's keyword with the same text.
+
+**What the bar shows.**
+
+* Type part of the title or the alias, and the bar finds one row, "Issues: type what to search". Return on it does nothing.
+* After the alias, a space and at least `min_chars` characters, the program's rows lead the list, in the order it printed them. Crescent's own results fill the list below.
+* While the program runs, one row says "Issues: searching…". Return on it does nothing. The bar never waits for your program: you can go on typing, or pick another row.
+* When the program fails, takes too long or prints too much, the row says "Issues: no answer". It is not remembered, so the program is asked again the next time.
+* When the program prints no rows, nothing is shown for it.
+* Each row shows its subtitle, and its address when the value is one. Return runs what the entry says for that row (below).
+* With **Run my programs** off, or on a system where programs do not run, no program starts, and the entry's row says why: "Issues: turn on Run my programs".
+* A provider with `sites` shows nothing on other pages.
+* No program starts while an input method is still composing what you type.
+* The rows show in the command bar itself, not in the bar of a new Split View pane and not inside `@tabs`, `@spaces` or `@actions`.
 
 **The `provider` object.**
 
@@ -201,6 +212,8 @@ Type `issues`, a space, and what to look for. The first word must be the alias, 
 | `max_rows` | 6 | 1 to 20 |
 
 **What Return does with a row.** Write at most one of `open`, `run` and `steps`, next to `provider` on the same entry (as in the example above), not inside it. They may use `{value}` (the row's value), `{label}` (its label) and `{query}` (what you typed). They may not use the page's `{url}`, `{host}` or `{title}`. `{value}` may not be written in the part of an address between `//` and the first `/`. A provider has no `url`: write the page as `open`. With none of the three, Return opens the row's value, so the value must be an `http` or `https` address with no user name or password.
+
+Return runs as the same `open`, `run` or `steps` of an entry of that kind does. The sites, **Run my programs**, the places, private windows, `notify` and the notices all apply. A program that is given `{value}`, `{label}` or `{query}` gets each as one argument. If one of them starts with `/` or `~/` and would be a whole argument, it is not passed on: a placeholder may not turn an argument into a path. A value may start with `-`.
 
 A provider that has `steps` is checked as a `steps` entry is, and a step may name only Crescent's commands or a `url`, `open` or `run` entry.
 
@@ -222,7 +235,7 @@ The subtitle is optional. A line with no TAB is a row whose value is its label. 
 | label or value | not empty, and not only spaces | the line is dropped |
 | value, when there is no `open`, `run` or `steps` | an `http` or `https` address with `//` after the scheme, a host (a name, or an IPv6 address in brackets), an optional `:port`, no user name or password, no space | the line is dropped |
 
-A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, and one run at a time for each provider. It is stopped when you type again, or after `timeout_ms`. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: a change to any part of it, or any change to `commands.jsonc`, makes them be asked for again. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
+A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, one run at a time for each provider and two in all. It is stopped when you type again, or after `timeout_ms`. A program that ignores the stop is ended 5 seconds later, and counts against the two until then. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: any change to `commands.jsonc` or `local/paths.toml` makes them be asked for again. A private or guest window remembers nothing. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
 
 **An example program.** Save it as `scripts/issues` in your config folder, and run `chmod +x scripts/issues`.
 
@@ -239,7 +252,7 @@ gh issue list --repo acme/app --state open --search "$query" --limit 10 \
 # If it cannot find gh, write gh's full path above.
 ```
 
-**What you type goes to your program.** That is how a provider works: the text after the alias is one argument of the program. It may start with `-`. Pass it on as an argument, as `--search "$query"` does above. Never put it into a command line that a shell reads again, or into `eval`. A row is only text: its label can say something its value does not, so the value is what opens.
+**What you type after the alias goes to your program**, also in a private or guest window. That is how a provider works: the text is one argument of the program. It may start with `-`. Pass it on as an argument, as `--search "$query"` does above. Never put it into a command line that a shell reads again, or into `eval`. A row is only text: its label can say something its value does not, and the value is what opens. A query that starts with `/` or `~/`, given to the program as a whole argument, starts nothing and shows "no answer".
 
 ## Your own menus
 
