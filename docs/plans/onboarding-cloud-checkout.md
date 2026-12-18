@@ -155,7 +155,7 @@ none to copy the kit:
 - **Continue** downloads the kit first if none was written yet, then confirms it (`confirmKit`) and goes on to Import. The kit is
   never confirmed unless a file was written: a failed download shows the problem, stays on this step and sends no `confirmKit`.
   A kit that was written but whose confirmation failed stays on this step, and the next Continue only confirms.
-- **I changed my mind — just use this Mac** (`#kit-undo`; also `#hub-undo` on the Hub choices) is one click: it gives the Hub setup back
+- **I changed my mind — just use this Mac (no sync)** (`#kit-undo`; also `#hub-undo` on the Hub choices) is one click: it gives the Hub setup back
   (`release`) and goes on as Just this Mac to Import (`local`). It stays until Continue has confirmed the kit. If the release fails, it says so
   and keeps the button; a release that is still pending offers "Try again". (It was "Undo Hub setup" and "Retry undo".)
 - **Back** goes to step 9 ("How will you use Crescent?"), never to the page that says "This Mac hosts your Hub".

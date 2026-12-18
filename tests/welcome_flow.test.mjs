@@ -649,7 +649,7 @@ test('opening “On several devices” scrolls it to the top of the page’s scr
 const KIT_REPLY = {state: 'recoveryKit', recoveryKitAvailable: true, canRelease: true};
 const KIT_DOWNLOADED = {state: 'kitDownloaded', kitFile: 'Crescent Recovery Kit.txt', kitFolder: 'Downloads', recoveryKitAvailable: true, canRelease: true};
 const KIT_CONFIRMED = {state: 'host', recoveryKitSaved: true, recoveryKitAvailable: true, canRelease: false};
-const UNDO = 'I changed my mind — just use this Mac';
+const UNDO = 'I changed my mind — just use this Mac (no sync)';
 const actionsSent = page => page.messages('accountSetup').map(m => m.args[0]);
 // The Mac claims its Hub and lands on the Recovery Kit step; from then on every look at the account says the Hub is held.
 async function atKit(replies = {}) {
@@ -760,7 +760,7 @@ test('a kit that was written but not confirmed keeps the person on the step; the
   assert.equal(page.step, 2);
 });
 
-// ---- I changed my mind — just use this Mac ----
+// ---- I changed my mind — just use this Mac (no sync) ----
 for (const [where, button] of [['the Recovery Kit step', 'kit-undo'], ['the Hub choices', 'hub-undo']]) {
   test(`“${UNDO}” on ${where} gives the Hub setup back and goes straight on to Import, in one click`, async () => {
     const page = await atKit();

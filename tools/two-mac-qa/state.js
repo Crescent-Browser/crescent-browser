@@ -12,7 +12,7 @@
     message: (step?.querySelector('[role=status]')?.textContent || '').slice(0, 140),
     hostLabel: document.getElementById('setup-host-label')?.textContent,
     hubUndo: visibility('hub-undo'),
-    // The Recovery Kit step: Download Recovery Kit, where the file went (Show in Finder), and "I changed my mind — just use this Mac".
+    // The Recovery Kit step: Download Recovery Kit, where the file went (Show in Finder), and "I changed my mind — just use this Mac (no sync)".
     kitSave: visibility('kit-save'),
     kitSaved: visibility('kit-saved'),
     kitUndo: visibility('kit-undo'),

@@ -5,7 +5,7 @@
 // The way through Welcome (2026-12-18): page 1 only signs in, page 2 is "How will you use Crescent?" ("Just this Mac", or "On several devices" with a slider and the plan cards that
 // fit: Self-host (free), Cloud, Cloud Plus), then Import (no checklist page between), Appearance, Favorites and Privacy, whose first switch is "Make Crescent your default browser" and whose
 // button is Finish: it plays "You’re all set." and the window closes. The Recovery Kit step has one Download Recovery Kit button (the file goes to the download folder, no panel) and Continue
-// downloads, confirms and goes on to Import; "I changed my mind — just use this Mac" gives the Hub setup back and goes straight on to Import.
+// downloads, confirms and goes on to Import; "I changed my mind — just use this Mac (no sync)" gives the Hub setup back and goes straight on to Import.
 // The first launch fakes the browser's answers inside the page (qaAccount, and the route and Hub fakes of tools/welcome-route-checks.mjs and tools/welcome-hub-checks.mjs); the second launch
 // signs in for real against the fixture accounts service of tools/welcome-fake-accounts.mjs (127.0.0.1 only) and walks the real Welcome window to its end.
 import assert from 'node:assert/strict';
@@ -783,8 +783,8 @@ try {
   assert.deepEqual(await account(loaderCalls), ['retryStart']);
   assert.equal(await account("document.getElementById('title-13').textContent"), 'Starting your Personal Hub…');
   await account("qaAccount.state = 'recoveryKit'; delete qaAccount.startResult; delete qaAccount.retryResult");
-  // The Recovery Kit step never offers Use just this Mac (only "I changed my mind — just use this Mac", when allowed).
-  const UNDO_TEXT = 'I changed my mind — just use this Mac';
+  // The Recovery Kit step never offers Use just this Mac (only "I changed my mind — just use this Mac (no sync)", when allowed).
+  const UNDO_TEXT = 'I changed my mind — just use this Mac (no sync)';
   const kitNoLocalOnly = `(() => {
     const step = document.querySelector('.step[data-step="10"]');
     return [!step.hidden, /without multi-device sync|just this Mac/i.test(step.textContent),
@@ -858,7 +858,7 @@ try {
   await accountClick('#kit-continue');
   await assertImportNext();
 
-  // "I changed my mind — just use this Mac": one click gives the unconfirmed Hub setup back and goes straight on to Import (no stop on page 2, no second question).
+  // "I changed my mind — just use this Mac (no sync)": one click gives the unconfirmed Hub setup back and goes straight on to Import (no stop on page 2, no second question).
   await account("qaAccount.canRelease = true; qaAccount.learnedRelease = true; qaAccount.state = 'recoveryKit'; window.crescentWelcome.show(10)");
   await until(() => account("!document.getElementById('kit-undo').hidden"), 'Pending host could not undo');
   assert.equal(await account("document.getElementById('kit-undo').textContent.trim()"), UNDO_TEXT);
@@ -1034,7 +1034,7 @@ try {
   await accountStep(9);
   await account("qaAccount.state='waitingForKit';window.crescentWelcome.show(9)");
   await accountStep(11);
-  assert.match(await account("document.getElementById('client-message').textContent"), /I changed my mind — just use this Mac/);
+  assert.match(await account("document.getElementById('client-message').textContent"), /I changed my mind — just use this Mac (no sync)/);
   await account("qaAccount.state='connecting'");
   await accountClick('#client-retry');
   await until(() => account("document.getElementById('title-11').textContent === 'Connecting to your Hub.'"), 'Connection status was stale');

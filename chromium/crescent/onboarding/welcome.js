@@ -1381,7 +1381,7 @@
     releaseFailed: 'Crescent Browser couldn’t safely stop this Hub. Check its status and try again.',
     initialized: 'This Mac hosts your Personal Hub. Your other Macs and phones sync with it, so keep Crescent Browser open here. Phone sync and your VPN address are in Settings › Account.',
     waiting: 'Crescent Browser is waiting for your existing Hub.',
-    waitingForKit: 'On the other Mac, choose Continue on its Recovery Kit step to start syncing, or choose “I changed my mind — just use this Mac” to free the reservation.',
+    waitingForKit: 'On the other Mac, choose Continue on its Recovery Kit step to start syncing, or choose “I changed my mind — just use this Mac (no sync)” to free the reservation.',
     connecting: 'Crescent Browser is connecting to your existing Hub over Wi-Fi or your tailnet.',
     invitationEnded: 'The invitation expired before this Mac could connect. Check again to request a new invitation.',
     hubOffline: 'Crescent Browser couldn’t reach your Hub to connect this Mac.',
@@ -2001,13 +2001,13 @@
     $('hub-local').hidden = !oldHubChoice;
     $('hub-local-hint').textContent = 'Your Spaces, pins and Today tabs stay on this Mac. You can add devices later in Settings.';
     $('hub-local-hint').hidden = $('hub-local').hidden;
-    // "I changed my mind — just use this Mac": where the Hub setup can be given back and there is no Just this Mac card to do it (the Hub is waiting to start, or the last give-back failed).
+    // "I changed my mind — just use this Mac (no sync)": where the Hub setup can be given back and there is no Just this Mac card to do it (the Hub is waiting to start, or the last give-back failed).
     $('hub-undo').hidden = !canReleaseHub || mode === 'choose';
     $('hub-undo').textContent = setupState === 'releasePending' ? 'Try again' : UNDO_HUB_TEXT;
     $('hub-retry').hidden = !(['unavailable', 'releaseFailed'].includes(setupState) || (noHubConflict && noHubRetry));
     $('hub-signout').hidden = !devicesRefused() || signOutHidden;
   }
-  const UNDO_HUB_TEXT = 'I changed my mind — just use this Mac';
+  const UNDO_HUB_TEXT = 'I changed my mind — just use this Mac (no sync)';
 
   function requestSetup(control, action, ...args) {
     return queueSetup({control, action, args, step: state.step, thenLocal: control.dataset.releaseFirst === 'true'});

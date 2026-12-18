@@ -3,7 +3,7 @@
 // A Mac that hosts a Personal Hub is quit during onboarding and opened again on the same Profile:
 //   - the Hub is FINISHED (the Recovery Kit was saved here, the service says setup is done): the Hub starts by itself, Welcome never shows the
 //     Hub choices or the Recovery Kit again and resumes at Import, and nothing but a lookup is sent (no claim, no "start" from a click);
-//   - the Hub is NOT finished (the kit was never confirmed): Welcome shows the Hub choices with "Start my Personal Hub" and "I changed my mind — just use this Mac", and the Hub is
+//   - the Hub is NOT finished (the kit was never confirmed): Welcome shows the Hub choices with "Start my Personal Hub" and "I changed my mind — just use this Mac (no sync)", and the Hub is
 //     NOT started by itself.
 //   - F4/F6: the account's reservation is removed while Welcome is on Import (a notice, nothing moved); this Mac uses its earlier Hub again (the same Hub files, said once),
 //     or, with another Mac hosting now, retires it (parked whole, never deleted) before connecting;
@@ -359,7 +359,7 @@ try {
   await launch(unfinished);
   await until(async () => (await step()) === 9, 'the Hub choices for an unfinished host');
   await until(() => page("document.getElementById('setup-host-label').textContent === 'Start my Personal Hub' && !document.getElementById('hub-undo').hidden"),
-    'Start my Personal Hub and “I changed my mind — just use this Mac”');
+    'Start my Personal Hub and “I changed my mind — just use this Mac (no sync)”');
   assert.equal(await page("document.getElementById('setup-host').dataset.accountAction"), 'resumeHost');
   await pause(3000);  // a start would reach the loader by itself within a second or two
   assert.equal(await step(), 9, 'An unfinished Hub was started without a click');

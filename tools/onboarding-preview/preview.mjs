@@ -385,7 +385,7 @@ try {
   await press('[data-plan-card="free"] [data-plan-go]');
   await until("crescentWelcome.step === 10", 'the Recovery Kit step');
   assert.equal(await text('#title-10'), 'Choose how your other devices sync securely.');
-  assert.deepEqual(await page("[...document.querySelectorAll('.step[data-step=\"10\"] .foot button')].filter(b => !b.hidden).map(b => b.textContent.trim())"), ['← Back', 'I changed my mind — just use this Mac', 'Download Recovery Kit', 'Continue']);
+  assert.deepEqual(await page("[...document.querySelectorAll('.step[data-step=\"10\"] .foot button')].filter(b => !b.hidden).map(b => b.textContent.trim())"), ['← Back', 'I changed my mind — just use this Mac (no sync)', 'Download Recovery Kit', 'Continue']);
   assert.equal(await page("!!document.getElementById('kit-copy')"), false, 'No copy button');
   assert.ok(await visible('[data-route=lan]') && (await text('#route-switch-host')) === 'Reach this Hub away from home', 'The Wi-Fi row and the away-from-home switch stay');
   assert.ok(!(await visible('#kit-saved')), 'Nothing is saved yet');
@@ -407,7 +407,7 @@ try {
   assert.equal(await text('#kit-saved-text'), 'Saved to Downloads › Crescent Recovery Kit.txt');
   assert.equal(await text('#kit-show'), 'Show in Finder');
   assert.deepEqual((await calls('accountSetup')).map(c => c[1]).filter(a => a !== 'lookup'), ['downloadKit'], 'Downloading only downloads (no confirm, no release)');
-  assert.ok(await visible('#kit-undo') && (await text('#kit-undo')) === 'I changed my mind — just use this Mac', 'The way out stays after downloading');
+  assert.ok(await visible('#kit-undo') && (await text('#kit-undo')) === 'I changed my mind — just use this Mac (no sync)', 'The way out stays after downloading');
   assert.ok(await page("document.getElementById('kit-continue').dataset.saved === 'false'"), 'Downloading did not confirm the kit');
   assert.deepEqual(await overflowing(), []);
   await shot('18-kit-downloaded');
@@ -425,7 +425,7 @@ try {
   await press('[data-plan-card="free"] [data-plan-go]');
   await until("crescentWelcome.step === 10", 'the kit again');
   assert.equal((await calls('accountSetup')).filter(c => c[1] === 'claim').length, 0, 'A second claim was sent');
-  // "I changed my mind — just use this Mac": release, then local, then Import — one click.
+  // "I changed my mind — just use this Mac (no sync)": release, then local, then Import — one click.
   await page("__scenario.calls.length = 0");
   await click('#kit-undo');
   await until("crescentWelcome.step === 2", 'Import after “I changed my mind”');
