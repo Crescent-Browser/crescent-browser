@@ -3870,7 +3870,7 @@ void WindowPins() {
       CHECK((PlacementOrder(3, /*first=*/true) == std::vector<size_t>{2, 1, 0}));
       CHECK((PlacementOrder(1, true) == std::vector<size_t>{0}));
       CHECK(PlacementOrder(0, false).empty());
-      // As the list takes them (MoveInOrder puts the item before `place.before`, or at the front): a, c dragged out of a b c d to before d, and to the front.
+      // As the list takes them (MoveInOrder puts the item before `place.before`, or at the front): a, c taken out of a b c d to before d, and to the front.
       using crescent::MoveInOrder;
       using crescent::RowPlace;
       using crescent::SourceItem;
@@ -3881,14 +3881,14 @@ void WindowPins() {
       };
       const std::vector<SourceItem> list = {{"a", false}, {"b", false}, {"c", false}, {"d", false}};
       std::vector<SourceItem> now = list;
-      const std::vector<SourceItem> dragged = {{"a", false}, {"c", false}};
-      for (const size_t at : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[at], RowPlace{"", "d", false});
+      const std::vector<SourceItem> taken = {{"a", false}, {"c", false}};
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "d", false});
       CHECK(ids(now) == "bacd");
       now = list;
-      for (const size_t at : PlacementOrder(dragged.size(), true)) now = MoveInOrder(now, dragged[at], RowPlace{"", "", true});
+      for (const size_t at : PlacementOrder(taken.size(), true)) now = MoveInOrder(now, taken[at], RowPlace{"", "", true});
       CHECK(ids(now) == "acbd");
       now = list;
-      for (const size_t at : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[at], RowPlace{"", "", false});
+      for (const size_t at : PlacementOrder(taken.size(), false)) now = MoveInOrder(now, taken[at], RowPlace{"", "", false});
       CHECK(ids(now) == "bdac");
     }
     // A split torn out from between folders and loose pins: the Space shows Welcome, Research, [Left|Right], p1, p2. The folders are placed before the split's
