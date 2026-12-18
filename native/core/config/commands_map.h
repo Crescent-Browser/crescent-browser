@@ -380,6 +380,22 @@ bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntr
 // The rule for a command's title, shared by every text the person reads from a file or a program: true when `text` has a control character (C0, DEL, C1), a line or
 // paragraph separator or a bidirectional control. A byte that is not UTF-8 counts as a character of its own.
 bool HasControlLikeCharacter(std::string_view text);
+
+// A program's name as another file writes it (a Live Folder's `run`: argv[0], trimmed by the caller), judged by the decision a command's `run` makes for its program: it is
+// scripts/<name>, a place, ~/ or a full path (never a bare name looked up on PATH), with no `..`, no control character and at most kMaxTemplateArgBytes bytes. An unknown
+// {path:name} is not a mistake: the entry waits (`inert`, with the sentence in `status`). With `context->check_places` it is also in `warn`. A folder word or ~/ whose folder
+// `context` does not give is valid as written.
+struct ProgramNameRead {
+  bool ok = false;
+  std::string problem;  // when !ok
+  std::string warn;     // the entry stays, and this is said when the places are being checked
+  bool local_only = false;
+  bool inert = false;
+  std::string inert_code;
+  std::string status;
+};
+ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* context = nullptr);
+
 // The text rules a title and an alias follow. commands.jsonc reads its own with them, and so does menus.toml (menus_map.h), so a title that one file takes the other takes.
 //   TrimTitleText      the text without the ASCII white space and the no-break and other Unicode spaces at both ends
 //   HasControlCharacter  a C0 or C1 control, a line or paragraph separator, or a bidirectional control (which could make a text read in another order)

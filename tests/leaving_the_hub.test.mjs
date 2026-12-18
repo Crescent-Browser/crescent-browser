@@ -31,7 +31,7 @@ const jsText = (source, key) => {
   return match[1].replace(/\\'/g, "'");
 };
 
-test('a Mac joining an account that has a Hub has no "Use without multi-device sync" and no stopped state', () => {
+test('a Mac joining an account that has a Hub has no way on without it and no stopped state', () => {
   for (const gone of ['client-local', 'client-connect', 'client-local-hint', 'setup-rejoin']) {
     assert.ok(!html.includes(gone) && !js.includes(gone), `${gone} is still in Welcome`);
   }
@@ -41,8 +41,11 @@ test('a Mac joining an account that has a Hub has no "Use without multi-device s
   assert.ok(!onboardingUi.includes('skipJoin') && !account.includes('skipJoin'), 'skipJoin is still accepted natively');
   // The other way forward is signing out; the account without a Hub keeps its own choice.
   assert.match(html, /id="client-signout"[^>]*data-action="sign-out"[^>]*>Sign out of this account</);
-  assert.match(html, /id="hub-local"[^>]*>Use without multi-device sync</);
-  assert.match(html, /id="hub-start-local"[^>]*>Use without multi-device sync</);
+  // Page 1 only signs in: no way on without the account is offered there. Just this Mac is a choice on page 2 (and on the Hub start page, which it always leaves).
+  assert.ok(!html.includes('Use without multi-device sync') && !js.includes('Use without multi-device sync'), 'the old local-only wording is still in Welcome');
+  assert.match(html, /id="hub-local"[^>]*>Use just this Mac</);
+  assert.match(html, /id="hub-start-local"[^>]*>Use just this Mac</);
+  assert.match(html, /id="use-local"[^>]*data-action="browse-local"/);
 });
 
 test('a joined Mac has no Stop syncing this Mac and no JoinPaused', () => {
@@ -123,8 +126,8 @@ test('a Hub that an earlier build turned off starts again at launch', () => {
   assert.match(start, /StartsHubAtLaunch\(/);
   assert.match(start, /kHubOwnerPref/);
   assert.match(start, /kVaultFile/);
-  // The start of a resumed Hub writes the mark again, as a Turn On does.
-  assert.match(start, /Begin\(\/\*turned_on_by_person=\*\/\*start == Start::kResume\)/);
+  // The start of a resumed Hub writes the mark again, as a Turn On does. It is made at launch, with nobody waiting, so it asks the Keychain nothing of its own (keychain_retry_policy.h).
+  assert.match(start, /Begin\(\/\*turned_on_by_person=\*\/\*start == Start::kResume, keychain_retry::Ask::kQuietly\)/);
   assert.match(phoneSync, /constexpr char kVaultFile\[\] = "hub\.sqlite";/);
 });
 

@@ -168,6 +168,24 @@ std::string BuildProgramsJson(const std::vector<ProgramEntry>& programs) {
   return out;
 }
 
+std::string BuildLiveFoldersJson(const std::vector<LiveFolderStatus>& folders) {
+  if (folders.empty()) return "[]";
+  std::string out = "[";
+  for (size_t i = 0; i < folders.size(); ++i) {
+    const LiveFolderStatus& folder = folders[i];
+    out += i == 0 ? "\n    {" : ",\n    {";
+    out += "\"id\": " + JsonString(folder.id);
+    if (!folder.profile.empty()) out += ", \"profile\": " + JsonString(folder.profile);
+    if (!folder.last_run.empty()) out += ", \"lastRun\": " + JsonString(folder.last_run);
+    if (!folder.last_ok.empty()) out += ", \"lastOk\": " + JsonString(folder.last_ok);
+    out += ", \"items\": " + std::to_string(folder.items) + ", \"skipped\": " + std::to_string(folder.skipped);
+    if (!folder.problem.empty()) out += ", \"problem\": " + JsonString(folder.problem);
+    out += "}";
+  }
+  out += "\n  ]";
+  return out;
+}
+
 std::string BuildStatusJson(const StatusDocument& document) {
   std::string out = "{\n  \"version\": " + std::to_string(kStatusVersion) + ",\n  \"folder\": ";
   if (document.folder.empty()) {
@@ -214,6 +232,7 @@ std::string BuildStatusJson(const StatusDocument& document) {
   out += document.files.empty() ? "]" : "\n  ]";
   if (document.hooks.has_value()) out += ",\n  \"hooks\": " + BuildHooksJson(*document.hooks);
   if (!document.programs.empty()) out += ",\n  \"programs\": " + BuildProgramsJson(document.programs);
+  if (!document.live_folders.empty()) out += ",\n  \"liveFolders\": " + BuildLiveFoldersJson(document.live_folders);
   if (!document.migrations.empty()) out += ",\n  \"migrations\": " + BuildMigrationsJson(document.migrations);
   if (!document.themes.empty()) out += ",\n  \"themes\": " + BuildThemesJson(document.themes);
   if (document.theme_sync.has_value()) out += ",\n  \"themeSync\": " + BuildThemeSyncJson(*document.theme_sync);

@@ -1,10 +1,10 @@
 # Copyright 2026 Crescent Authors. MIT License.
 #
-# Scripts: programs of your own that your commands run.
+# Scripts: programs of your own that your commands and Live Folders run.
 #
 # This file belongs to Crescent Browser and is replaced every time Crescent is updated. It is only a note: it is never run, and Crescent ships no scripts. Nothing
 # runs until you write a script of your own into scripts/ in your config folder (Settings > Advanced > Open config folder) and name it in an entry of
-# commands.jsonc.
+# commands.jsonc, or in a table of live-folders.toml (the comments in that file's example say what such a program prints).
 #
 # Where a script goes, in your config folder:
 #
@@ -26,7 +26,7 @@
 #
 # A script runs in your config folder with nothing on its input. Its environment holds only HOME, PATH, LANG, LC_ALL, LC_CTYPE, USER, LOGNAME, SHELL, TMPDIR (those
 # the browser has; on Linux also XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS, DISPLAY, WAYLAND_DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and
-# HYPRLAND_INSTANCE_SIGNATURE), CRESCENT_CONFIG_DIR, CRESCENT_KIND (command) and CRESCENT_ID (the entry's id). A Crescent started from the Dock may have a short PATH:
+# HYPRLAND_INSTANCE_SIGNATURE), CRESCENT_CONFIG_DIR, CRESCENT_KIND (command or live_folder) and CRESCENT_ID (the entry's id). A Crescent started from the Dock may have a short PATH:
 # use full paths, or set PATH in the script.
 #
 # On macOS a script has none of the permissions you gave Crescent (camera, microphone, screen, files). If it reads or moves a file in a protected folder such as

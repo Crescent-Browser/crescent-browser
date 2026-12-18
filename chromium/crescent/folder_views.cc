@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "crescent/boost_views.h"
+#include "crescent/live_folders.h"
+#include "crescent/live_script_state.h"
 #include "crescent/safe_mode.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/subtle_scroll.h"
@@ -34,8 +36,11 @@
 #include "crescent/sidebar_keys.h"
 #include "crescent/residency.h"
 #include "crescent/snooze_policy.h"
+#include "crescent/spaces_snoozed_policy.h"
 #include "crescent/snooze_icon.h"
 #include "crescent/all_snoozed_policy.h"
+#include "crescent/pinned_divider_policy.h"
+#include "ui/views/controls/separator.h"
 #include "crescent/snooze_row_indicator.h"
 #include "ui/views/controls/button/image_button.h"
 #include "base/timer/timer.h"
@@ -608,6 +613,8 @@ constexpr int kSortRuleBase = 10;   // 10–16, in kFolderSorts order
 constexpr int kFoldersAboveCommand = 17;
 constexpr int kApplySortCommand = 18;
 constexpr int kKeepOrderCommand = 19;
+// "Refresh Now" of a Live Folder (a feed's, or one a program fills).
+constexpr int kRefreshNowCommand = 5;
 
 // A folder's menu: the one definition, opened as the context menu of the folder's row (right-click, Control-click, the
 // context-menu key, or a screen reader's "show menu"). The folder row has no buttons, as in Arc.
@@ -617,6 +624,7 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
       : window_(browser->GetWeakPtr()), folder_(std::move(id)), menu_(this), sort_menu_(this) {
     menu_.AddItem(1, u"Move Folder…");
     menu_.AddItem(2, u"Rename Folder…");
+    if (IsLiveFolder(browser, folder_)) menu_.AddItem(kRefreshNowCommand, u"Refresh Now");
     // Sort: a rule for what this folder shows, kept apart from the order you dragged.
     int command = kSortRuleBase;
     for (const FolderSort sort : kFolderSorts) {
@@ -641,7 +649,7 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
   }
   bool IsCommandIdEnabled(int command) const override {
     const bool sort_command = command >= kSortRuleBase && command <= kKeepOrderCommand;
-    if (!(command >= 1 && command <= 4) && !sort_command) return false;
+    if (!(command >= 1 && command <= kRefreshNowCommand) && !sort_command) return false;
     if (!window_ || !CanUseFolders(window_.get())) return false;
     auto* prefs = window_->GetProfile()->GetPrefs();
     if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder_, ActiveSpace(window_.get())))
@@ -703,10 +711,16 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
           if (!window) return;
           if (command == 1) ShowMoveFolder(window.get(), folder);
           else if (command == 2) ShowRenameFolder(window.get(), folder);
+          else if (command == kRefreshNowCommand) RefreshLiveFolderNow(window.get(), folder);
           else ConfirmDeleteFolder(window.get(), folder);
         }, window_, folder_, command));
   }
  private:
+  // A folder of a feed, or one that a program fills.
+  static bool IsLiveFolder(BrowserWindowInterface* browser, const std::string& folder) {
+    const base::DictValue* record = FindSidebarFolder(browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), folder);
+    return record && (record->FindString(kLiveFeedKey) || LiveScriptIdOf(*record));
+  }
   void Release() {
     if (std::exchange(held_, false)) {
       SidebarMenuClosed();
@@ -1268,7 +1282,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     return views::LabelButton::OnMousePressed(event);
   }
   bool OnMouseDragged(const ui::MouseEvent& event) override {
-    if (!in_snoozed_ && tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) {
+    // A snoozed row is dragged out like any pinned row (its drop wakes it, ApplyRowDrop); nothing is dropped into the section.
+    if (tab_ && drag_.Dragged(this, tab_.get(), std::string(), event)) {
       UnmarkPress();
       return true;
     }
@@ -1929,6 +1944,116 @@ class FavoritesHint : public views::View {
 BEGIN_METADATA(FavoritesHint)
 END_METADATA
 
+// The Snoozed section's header, a line like the one between the pinned tabs and Today (crescent/tab_strip_buttons.cc, TodayClearLine): the
+// "Snoozed N" fold button at the start, the line after it, and "Wake All" at the right end while the pointer or the keyboard is on the row (the
+// same rule as "↓ Clear": crescent/pinned_divider_policy.h, WakeAllShown). The label takes the place the line's start has on Today's, so the
+// section costs one row and not two. "Wake All" is hidden, and so out of the keyboard's order, until the pointer comes or the header has the
+// focus: Tab then reaches it.
+class SnoozedHeaderBar : public views::View, public views::ViewObserver {
+  METADATA_HEADER(SnoozedHeaderBar, views::View)
+
+ public:
+  SnoozedHeaderBar(views::Button::PressedCallback fold, const std::u16string& label, const std::u16string& fold_name, size_t count,
+                   base::RepeatingClosure wake_all)
+      : count_(static_cast<int>(count)), wake_all_pressed_(std::move(wake_all)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    // The pointer moving from the row onto the button is still on the row.
+    SetNotifyEnterExitOnChild(true);
+    fold_ = AddChildView(std::make_unique<views::LabelButton>(std::move(fold), label));
+    fold_->SetTextSubpixelRenderingEnabled(false);
+    fold_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    fold_->SetMinSize(gfx::Size(0, 28));
+    fold_->GetViewAccessibility().SetName(fold_name);
+    // The line is the tab strip's own (the same colour, one pixel), between the label and the button.
+    line_ = AddChildView(std::make_unique<views::Separator>());
+    line_->SetColorId(kColorTabDividerFrameActive);
+    line_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 2, 0, 4));
+    layout->SetFlexForView(line_, 1);
+    wake_all_ = AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&SnoozedHeaderBar::WakeAllPressed, base::Unretained(this)), u"Wake All"));
+    wake_all_->SetTextSubpixelRenderingEnabled(false);
+    wake_all_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    wake_all_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 6)));
+    wake_all_->SetEnabledTextColors(ui::ColorVariant(kColorTabForegroundInactiveFrameActive));
+    wake_all_->GetViewAccessibility().SetName(u"Wake all snoozed tabs");
+    wake_all_->SetTooltipText(u"Wake all snoozed tabs");
+    wake_all_->SetVisible(false);
+    fold_->AddObserver(this);
+    wake_all_->AddObserver(this);
+  }
+  ~SnoozedHeaderBar() override {
+    if (fold_) fold_->RemoveObserver(this);
+    if (wake_all_) wake_all_->RemoveObserver(this);
+  }
+  views::LabelButton* fold() const { return fold_; }
+  views::LabelButton* wake_all() const { return wake_all_; }
+
+  void OnMouseEntered(const ui::MouseEvent& event) override {
+    views::View::OnMouseEntered(event);
+    hovered_ = true;
+    Update();
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    views::View::OnMouseExited(event);
+    hovered_ = false;
+    Update();
+  }
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    views::View::OnBoundsChanged(previous_bounds);
+    // The room for the button comes and goes with the width.
+    if (previous_bounds.width() != width()) Update();
+  }
+  // views::ViewObserver: the keyboard on the header or on the button counts as on the row. After the focus change has settled: the
+  // button is focused as the header is blurred.
+  void OnViewFocused(views::View*) override { Update(); }
+  void OnViewBlurred(views::View*) override {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&SnoozedHeaderBar::Update, weak_.GetWeakPtr()));
+  }
+  void OnViewIsDeleting(views::View* observed_view) override {
+    observed_view->RemoveObserver(this);
+    if (observed_view == fold_) fold_ = nullptr;
+    if (observed_view == wake_all_) wake_all_ = nullptr;
+  }
+
+ private:
+  void Update() {
+    if (!fold_ || !wake_all_) return;
+    const bool keyboard = fold_->HasFocus() || wake_all_->HasFocus();
+    const bool shown = WakeAllShown(hovered_, keyboard, count_, width());
+    if (wake_all_->GetVisible() != shown) wake_all_->SetVisible(shown);
+  }
+  void WakeAllPressed(const ui::Event&) {
+    if (wake_all_pressed_) wake_all_pressed_.Run();
+  }
+
+  const int count_;
+  base::RepeatingClosure wake_all_pressed_;
+  raw_ptr<views::LabelButton> fold_ = nullptr;
+  raw_ptr<views::Separator> line_ = nullptr;
+  raw_ptr<views::LabelButton> wake_all_ = nullptr;
+  bool hovered_ = false;
+  base::WeakPtrFactory<SnoozedHeaderBar> weak_{this};
+};
+BEGIN_METADATA(SnoozedHeaderBar)
+END_METADATA
+
+// Wake All: every pin of the window's shown Space that is asleep wakes by the same call each row's own wake uses (WakeTab), and goes back to
+// the pinned rows (its folder) where a wake puts it. The sidebar is rebuilt once.
+void WakeAllSnoozed(base::WeakPtr<BrowserWindowInterface> window) {
+  if (!window) return;
+  std::vector<base::WeakPtr<tabs::TabInterface>> asleep;
+  for (auto* tab : *window->GetTabStripModel())
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && IsTabInActiveSpace(window.get(), tab) && IsTabAsleep(tab))
+      asleep.push_back(tab->GetWeakPtr());
+  PauseSpaceRefresh(true);
+  for (const auto& weak : asleep)
+    if (weak && IsTabAsleep(weak.get())) WakeTab(weak.get());
+  PauseSpaceRefresh(false);
+  RefreshSpaces(window.get(), false);
+}
+
 class CrescentFolderPanel : public views::View, public views::ViewObserver, public TabStripModelObserver {
   METADATA_HEADER(CrescentFolderPanel, views::View)
   using FolderPins = std::map<std::string, std::vector<tabs::TabInterface*>>;
@@ -2424,6 +2549,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
              ":S" + FolderSortId(ReadFolderSort(*folder)) + (ReadFoldersFirst(*folder) ? "f" : "m");
       const auto placement = ReadOutlinePlacement(*folder);
       key += ":" + placement.before_pin.value_or("~") + ":" + base::NumberToString(placement.slot.value_or(-1));
+      // A Live Folder's header shows its program's last failure (the mark) or why it stopped updating (the tooltip): a run that changes them draws the folder again.
+      if (const LiveFolderNotice notice = NoticeForLiveFolder(browser, id); notice.mark || !notice.tooltip.empty())
+        key += (notice.mark ? ":!" : ":?") + base::UTF16ToUTF8(notice.tooltip);
       if (const auto it = kept_tabs.find(id); it != kept_tabs.end())
         for (const int32_t tab : it->second) key += ":k" + base::NumberToString(tab);
       if (const auto it = pins.find(id); it != pins.end()) for (auto* tab : it->second) {
@@ -2595,32 +2723,13 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       block->SetVisible(false);
       return true;
     }
-    // The header folds the section; the alarm at its right opens All Snoozed (crescent/all_snoozed_policy.h), the Library's list of every pin
-    // asleep, in every Space.
-    auto* bar = block->AddChildView(std::make_unique<views::View>());
-    auto* bar_layout = bar->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
-    bar_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-    auto* header = bar->AddChildView(std::make_unique<views::LabelButton>(
+    // The header folds the section and is a line like Today's with "Wake All" at its right end (SnoozedHeaderBar). All Snoozed, the Library's
+    // list of every pin asleep in every Space, is opened from the Library, the command bar and the Space menu, not from here.
+    block->AddChildView(std::make_unique<SnoozedHeaderBar>(
         base::BindRepeating(&CrescentFolderPanel::ToggleSnoozedSection, weak_.GetWeakPtr()),
-        (snoozed_collapsed_ ? u"▸ Snoozed  " : u"▾ Snoozed  ") + base::NumberToString16(order.size())));
-    header->SetTextSubpixelRenderingEnabled(false);
-    header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    header->SetMinSize(gfx::Size(0, 28));
-    header->GetViewAccessibility().SetName(u"Snoozed tabs, " + base::NumberToString16(order.size()));
-    bar_layout->SetFlexForView(header, 1);
-    auto* all = bar->AddChildView(std::make_unique<views::ImageButton>(base::BindRepeating(
-        [](base::WeakPtr<BrowserWindowInterface> window) {
-          // After the click has returned: opening the panel replaces the sidebar's content, this button with it.
-          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-              FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) { if (window) ShowAllSnoozed(window.get()); }, window));
-        },
-        browser->GetWeakPtr())));
-    all->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(kAlarmIcon, kColorTabForegroundInactiveFrameActive, 16));
-    all->SetPreferredSize(gfx::Size(28, 28));
-    all->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-    all->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
-    all->GetViewAccessibility().SetName(u"All Snoozed");
-    all->SetTooltipText(u"All Snoozed");
+        (snoozed_collapsed_ ? u"▸ Snoozed  " : u"▾ Snoozed  ") + base::NumberToString16(order.size()),
+        u"Snoozed tabs, " + base::NumberToString16(order.size()), order.size(),
+        base::BindRepeating(&WakeAllSnoozed, browser->GetWeakPtr())));
     if (!snoozed_collapsed_) {
       for (const auto& item : order) {
         auto* tab = by_id[item.id];
@@ -2813,6 +2922,23 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       title->SetMinSize(gfx::Size(0, RowHeight()));
       title->SetTooltipText(name);
       layout->SetFlexForView(title, 1);
+      // A Live Folder that a program fills says when its program failed (a small mark beside the name), and when the file no longer has its entry (the folder's own tooltip).
+      const LiveFolderNotice notice = NoticeForLiveFolder(browser, id);
+      if (notice.mark) {
+        auto* mark = header->AddChildView(std::make_unique<views::Label>(u"!"));
+        mark->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2).DeriveWithWeight(gfx::Font::Weight::BOLD));
+        mark->SetEnabledColor(ui::kColorSysOnError);
+        mark->SetAutoColorReadabilityEnabled(false);
+        mark->SetSubpixelRenderingEnabled(false);
+        mark->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(1, 6)));
+        mark->SetBackground(views::CreateRoundedRectBackground(ui::kColorSysError, 9));
+        mark->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(8, 4, 8, 2));
+        mark->SetTooltipText(notice.tooltip);
+        mark->GetViewAccessibility().SetRole(ax::mojom::Role::kImage);
+        mark->GetViewAccessibility().SetName(notice.tooltip);
+      } else if (!notice.tooltip.empty()) {
+        title->SetTooltipText(name + u"\n" + notice.tooltip);
+      }
       if (const size_t due = DueInFolder(children, pins, id); due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));
@@ -3990,6 +4116,71 @@ views::ViewTracker& ShownDropIndicator() {
   return *tracker;
 }
 
+// The dragged row's own preview and the join preview (kJoin, kFull) are never shown together: over a row's middle the row is drawn as the drop would
+// leave it, with the dragged page in it, so a copy of the dragged row under the pointer would only show a sliver of itself round the preview. A tab
+// drag draws the strip's own views, dragged, under the pointer: while the join preview shows they are made transparent (their layer's opacity, which
+// no layout reads) and made as they were when the pointer leaves the join zone, at the drop and when the drag is cancelled (EndSidebarDrop). Which
+// views they are is read once per drag, the first time it joins. The switch follows the preview's own, so it flaps as little as the preview does.
+struct HeldDragPreview {
+  explicit HeldDragPreview(views::View* view) { tracker.SetView(view); }
+  views::ViewTracker tracker;
+  float opacity = 1.f;
+  bool hidden_by_us = false;
+};
+struct DragPreviews {
+  bool collected = false;
+  std::vector<std::unique_ptr<HeldDragPreview>> views;
+};
+DragPreviews& HeldDragPreviews() {
+  static base::NoDestructor<DragPreviews> previews;
+  return *previews;
+}
+
+// The dragged views under `view` (a row holds none: it is not searched).
+void CollectDraggedViews(views::View* view, base::FunctionRef<bool(const views::View&)> dragging, std::vector<views::View*>& out) {
+  for (views::View* child : view->children()) {
+    if (dragging(*child)) {
+      out.push_back(child);
+      continue;
+    }
+    if (views::IsViewClass<TabView>(child) || views::IsViewClass<FolderPinButton>(child) || views::IsViewClass<SidebarDropIndicator>(child)) continue;
+    CollectDraggedViews(child, dragging, out);
+  }
+}
+
+// Shows or hides the views a tab drag draws under the pointer, without any change of layout.
+void SetDraggedPreviewHidden(views::View* region, base::FunctionRef<bool(const views::View&)> dragging, bool hidden) {
+  DragPreviews& previews = HeldDragPreviews();
+  if (!hidden && previews.views.empty()) return;
+  if (hidden && !previews.collected && region) {
+    previews.collected = true;
+    std::vector<views::View*> found;
+    CollectDraggedViews(region, dragging, found);
+    for (views::View* view : found) previews.views.push_back(std::make_unique<HeldDragPreview>(view));
+  }
+  for (const auto& held : previews.views) {
+    views::View* view = held->tracker.view();
+    ui::Layer* layer = view ? view->layer() : nullptr;
+    if (!layer) continue;
+    if (hidden && layer->opacity() > 0.f) {
+      held->opacity = layer->opacity();
+      held->hidden_by_us = true;
+      layer->SetOpacity(0.f);
+    } else if (!hidden && held->hidden_by_us) {
+      held->hidden_by_us = false;
+      layer->SetOpacity(held->opacity);
+    }
+  }
+}
+
+// The drag is over (dropped or cancelled): the views are as they were, and the next drag reads them again.
+void ReleaseDraggedPreviews() {
+  SetDraggedPreviewHidden(nullptr, [](const views::View&) { return false; }, /*hidden=*/false);
+  DragPreviews& previews = HeldDragPreviews();
+  previews.views.clear();
+  previews.collected = false;
+}
+
 // A folder's group: its header row holds the folder's title.
 bool IsFolderGroup(const views::View* view) {
   if (view->children().empty()) return false;
@@ -4303,6 +4494,7 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
     }
   }
   ShowDropIndicator(region, chosen ? &zones[*chosen] : nullptr, browser, &mark);
+  SetDraggedPreviewHidden(region, dragging, chosen.has_value() && (zones[*chosen].kind == SidebarDropKind::kJoin || zones[*chosen].kind == SidebarDropKind::kFull));
   if (!chosen) return target;
   const SidebarDropZone& zone = zones[*chosen];
   switch (zone.kind) {
@@ -4318,6 +4510,7 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 void EndSidebarDrop() {
   if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
   ShownDropIndicator().SetView(nullptr);
+  ReleaseDraggedPreviews();
 }
 
 // Row drags (study D1, part 2): a folder's pin or a folder itself, lifted
@@ -4337,7 +4530,7 @@ class SidebarRowGhost : public views::View {
   SidebarRowGhost(const ui::ImageModel& icon, const std::u16string& text) {
     SetPaintToLayer();
     layer()->SetFillsBoundsOpaquely(false);
-    layer()->SetOpacity(0.94f);
+    layer()->SetOpacity(kShownOpacity);
     SetCanProcessEventsWithinSubtree(false);
     SetProperty(views::kViewIgnoredByLayoutKey, true);
     GetViewAccessibility().SetIsIgnored(true);
@@ -4363,6 +4556,8 @@ class SidebarRowGhost : public views::View {
     SchedulePaint();
     return resized;
   }
+  // The copy is not shown while the join preview shows the row with the dragged page in it (over the row's middle); it is as it was after.
+  void SetPreviewHidden(bool hidden) { layer()->SetOpacity(hidden ? 0.f : kShownOpacity); }
   int GetCardHeight() const {
     return RowHeight() + (reason_->GetVisible() ? kRowDragReasonHeight - 2 : 0);
   }
@@ -4391,6 +4586,7 @@ class SidebarRowGhost : public views::View {
   }
 
  private:
+  static constexpr float kShownOpacity = 0.94f;
   raw_ptr<views::ImageView> icon_;
   raw_ptr<views::Label> label_;
   raw_ptr<views::Label> reason_;
@@ -4813,6 +5009,8 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
   // A split view moves as one row among the pinned rows, and nowhere else.
   if (tab && tab->IsSplit() && target.kind != RowDragTarget::Kind::kPlace) return;
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  // A snoozed row dragged out wakes where it is dropped: the same change as its own wake (a due pin loses its label too, as opening it does).
+  if (contents && SnoozeUntil(contents) != 0) WakeTab(tab);
   switch (target.kind) {
     case RowDragTarget::Kind::kNone:
       return;
@@ -5000,6 +5198,12 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
   };
   // Today's rows win where the pinned list's bounds reach over them.
   if (auto found = today_target(/*rows_only=*/true)) return *found;
+  // The Snoozed section takes no drop: a tab sleeps by its menu and a time, never by where it was put. No line shows over it and a release there
+  // does nothing (the ghost says why).
+  if (views::View* snoozed = SnoozedPinsBlock(panel); snoozed && snoozed->IsDrawn() && ShownInScreen(snoozed).Contains(point)) {
+    target.refusal = std::u16string(kSnoozedDropRefusal);
+    return target;
+  }
   // The pinned outline.
   if (container) {
     const gfx::Rect area = ShownInScreen(container);
@@ -5250,6 +5454,8 @@ class SidebarRowDrag : public ui::EventObserver {
     // in the indicator, not on the copy too.
     const bool full = target_.outline && target_.outline->kind == SidebarDropKind::kFull;
     if (ghost->SetReason(full ? std::u16string() : target_.refusal)) MoveGhost();
+    // Over a row's middle the join preview shows the row with the dragged page in it: the copy is not shown with it.
+    ghost->SetPreviewHidden(target_.kind == RowDragTarget::Kind::kJoin && target_.outline.has_value());
     ShowRowDragTarget(region, target_, browser);
   }
 
@@ -5577,12 +5783,15 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
   views::View* panel = sidebar ? sidebar->GetViewByID(kFoldersPanelID) : nullptr;
   if (!browser || !panel) {
     ShowDropIndicator(region, nullptr, browser);
+    SetDraggedPreviewHidden(region, dragging, false);
     return out;
   }
   RowDragSubject subject;
   subject.pages = dragged;
   const RowDragTarget target = ResolveRowDragTarget(browser, sidebar, panel, subject, dragging, point_in_screen);
   ShowRowDragTarget(region, target, browser);
+  // Over a row's middle the join preview shows the row with the dragged page in it: the tabs drawn under the pointer are not shown with it.
+  SetDraggedPreviewHidden(region, dragging, target.kind == RowDragTarget::Kind::kJoin && target.outline.has_value());
   using Kind = RowDragTarget::Kind;
   switch (target.kind) {
     case Kind::kSpace:
@@ -5907,6 +6116,78 @@ std::u16string SpaceTodayRowTitle(tabs::TabInterface* first) {
     for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) titles.push_back(TodayLabel(page));
   if (titles.empty()) titles.push_back(TodayLabel(first));
   return JoinSplitTitles(titles);
+}
+
+std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || !window || space_id.empty() || profile->IsOffTheRecord() || window->GetProfile() != profile || !CanUseFolders(window)) return out;
+  if (!HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), space_id)) return out;
+  // As the sidebar's Snoozed section lists them: the sleeping pins of the Space, not Favorites, soonest first.
+  std::vector<SnoozedTab> order;
+  std::map<std::string, tabs::TabInterface*> by_id;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || !IsTabAsleep(tab) || SpaceForTab(window, tab) != space_id) continue;
+    const std::string id = TabArchiveIdentity(tab->GetContents());
+    by_id[id] = tab;
+    order.push_back({id, PinLabel(tab), SnoozeUntil(tab->GetContents())});
+  }
+  if (order.empty()) return out;
+  SortSnoozed(order);
+  SpaceOutlineRow header;
+  header.kind = SpaceOutlineRow::Kind::kSnoozeHeader;
+  header.id = kSnoozedSectionId;
+  header.title = u"Snoozed";
+  header.snoozed_count = static_cast<int>(order.size());
+  out.push_back(std::move(header));
+  const int64_t now = NowMs();
+  for (const SnoozedTab& item : order) {
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kSnoozed;
+    row.id = item.id;
+    row.title = item.title;
+    row.tab = by_id[item.id]->GetWeakPtr();
+    row.snooze_until_ms = item.until_ms;
+    row.chip = SnoozeChipText(item.until_ms, now);
+    out.push_back(std::move(row));
+  }
+  return out;
+}
+
+bool RefreshSnoozedRow(SpaceOutlineRow& row) {
+  if (row.kind != SpaceOutlineRow::Kind::kSnoozed || !row.tab || !IsTabAsleep(row.tab.get())) return false;
+  const int64_t until = SnoozeUntil(row.tab->GetContents());
+  const std::u16string chip = SnoozeChipText(until, NowMs());
+  std::u16string title = PinLabel(row.tab.get());
+  bool changed = false;
+  if (until != row.snooze_until_ms) {
+    row.snooze_until_ms = until;
+    changed = true;
+  }
+  if (chip != row.chip) {
+    row.chip = chip;
+    changed = true;
+  }
+  if (!title.empty() && title != row.title) {
+    row.title = std::move(title);
+    changed = true;
+  }
+  return changed;
+}
+
+size_t WakeSpaceSnoozed(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || space_id.empty() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return 0;
+  // Captured first: each wake refreshes the Spaces, and the strip is not walked while it changes.
+  std::vector<base::WeakPtr<tabs::TabInterface>> sleeping;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel())
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && IsTabAsleep(tab) && SpaceForTab(window, tab) == space_id) sleeping.push_back(tab->GetWeakPtr());
+  size_t woke = 0;
+  for (const auto& tab : sleeping) {
+    // As the sidebar's wake button does it (it looks again right before: another window may have woken the pin).
+    if (!tab || !IsTabAsleep(tab.get())) continue;
+    WakeTab(tab.get());
+    ++woke;
+  }
+  return woke;
 }
 
 std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowInterface* window, const std::string& space_id) {

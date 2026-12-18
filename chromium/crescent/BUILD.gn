@@ -283,7 +283,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
@@ -506,6 +506,39 @@ executable("keychain_namespace_smoke") {
   sources = [ "keychain_namespace_smoke.cc" ]
   deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
 }
+# Asking the Keychain again when the person chooses Try again (keychain_retry_policy.h is the rule, pure; keychain_retry.cc gives it Chromium's OSCryptAsync). Chromium asks once at
+# launch and keeps the answer for the whole run; this hands out that answer for work nobody is waiting on and asks again, once, for work a person is waiting on. It is compiled into
+# //chrome/browser/ui/views/frame:browser_view (it uses the browser process), like cloud_account.cc.
+source_set("keychain_retry") {
+  sources = [ "keychain_retry.cc", "keychain_retry.h", "keychain_retry_policy.h" ]
+  public_deps = [
+    "//base",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/common",
+  ]
+  if (is_mac) {
+    deps = [
+      "//chrome/common:chrome_features",
+      "//chrome/common:constants",
+      "//components/os_crypt/async/browser:keychain_key_provider",
+    ]
+  }
+}
+# What a macOS Keychain gives the browser's Encryptor when it refuses and when it allows, for the smokes that check a Try again.
+source_set("keychain_test_encryptors") {
+  testonly = true
+  sources = [ "keychain_test_encryptors.cc", "keychain_test_encryptors.h" ]
+  public_deps = [
+    "//base",
+    "//components/os_crypt/async/browser:test_support",
+    "//components/os_crypt/async/common",
+  ]
+}
+# The rule alone: who is told what, how often the Keychain is asked (once for a click, never in a loop), which answer is kept. Pure, no Chromium types.
+executable("keychain_retry_smoke") {
+  testonly = true
+  sources = [ "keychain_retry_policy.h", "keychain_retry_smoke.cc" ]
+}
 # Snapshots on the desktop: the pure rules (addresses, refusals, space, the index).
 executable("snapshot_policy_smoke") {
   testonly = true
@@ -552,7 +585,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -561,7 +594,7 @@ executable("sidebar_policy_smoke") {
 # network side (cloud_account.cc) is compiled into
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("cloud_account_policy") {
-  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h" ]
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h", "keychain_retry_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
 source_set("cloud_session_store") {
@@ -575,6 +608,7 @@ executable("cloud_account_smoke") {
   deps = [
     ":cloud_account_policy",
     ":cloud_session_store",
+    ":keychain_test_encryptors",
     "//base",
     "//components/os_crypt/async/browser:test_support",
     "//crypto",
@@ -1048,6 +1082,16 @@ executable("hosted_move_text_smoke") {
   testonly = true
   sources = [ "hosted_move_text_smoke.cc", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
 }
+# What the chip beside the sidebar toggle shows (nothing, the sync status, or the Hub indicator "Hub · 3 devices") and how the devices connected to a Hub are counted (sync_status_policy.h, hub_presence_policy.h), pure.
+executable("hub_chip_smoke") {
+  testonly = true
+  sources = [ "hub_chip_smoke.cc", "hub_presence_policy.h", "sync_status_policy.h" ]
+}
+# Where the "Sidebar appearance" popover goes over the Welcome window (its left half, never the right), when its header gives up its mode switch (theme_popover_policy.h), and when its scroll hint shows and nudges (scroll_hint_policy.h), pure.
+executable("theme_popover_smoke") {
+  testonly = true
+  sources = [ "theme_popover_smoke.cc", "theme_popover_policy.h", "scroll_hint_policy.h" ]
+}
 # What the screens say when a Crescent Cloud plan ends: the panel that covers the browser, the Settings card and the sidebar (plan_end_text.h), pure.
 executable("plan_end_text_smoke") {
   testonly = true
@@ -1121,6 +1165,7 @@ portable_cpp("config_core") {
     "native/core/config/command_registry_table.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
+    "native/core/config/durations.h",
     "native/core/config/editor.cc",
     "native/core/config/entry_id.h",
     "native/core/config/folder.cc",
@@ -1136,6 +1181,8 @@ portable_cpp("config_core") {
     "native/core/config/layers.cc",
     "native/core/config/links_map.cc",
     "native/core/config/links_map.h",
+    "native/core/config/live_folders_map.cc",
+    "native/core/config/live_folders_map.h",
     "native/core/config/loader.h",
     "native/core/config/menus_map.cc",
     "native/core/config/menus_map.h",
@@ -1197,9 +1244,9 @@ portable_cpp("config_loader_core_smoke") {
 # providers and Live Folders run (script_runner.*, which shares program_files.* and hook_process.* with the hooks), and the steps of commands.jsonc's entries
 # (command_actions.*, which asks a window for what it opens and runs through an interface the smoke fakes).
 source_set("config_service") {
-  sources = [ "command_actions.cc", "command_actions.h", "command_file_entries.cc", "command_file_entries.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "menu_file_entries.cc", "menu_file_entries.h", "program_files.cc", "program_files.h", "safe_mode.cc", "safe_mode.h", "script_runner.cc", "script_runner.h", "theme_save.h" ]
+  sources = [ "command_actions.cc", "command_actions.h", "command_file_entries.cc", "command_file_entries.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "live_folder_engine.cc", "live_folder_engine.h", "live_folder_file_entries.cc", "live_folder_file_entries.h", "live_script_state.cc", "live_script_state.h", "menu_file_entries.cc", "menu_file_entries.h", "program_files.cc", "program_files.h", "safe_mode.cc", "safe_mode.h", "script_runner.cc", "script_runner.h", "theme_save.h" ]
   public_deps = [ ":command_bar_rank", ":config_core", ":menu_bar", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
-  deps = [ ":read_regular_file" ]
+  deps = [ ":read_regular_file", ":workspace_registry" ]  # live_script_state.cc makes folders with the registry's own functions
   if (is_mac) {
     sources += [ "command_path_mac.h", "command_path_mac.mm", "safe_mode_mac.mm" ]
     frameworks = [ "AppKit.framework", "CoreFoundation.framework", "Foundation.framework", "UniformTypeIdentifiers.framework" ]
@@ -1242,6 +1289,13 @@ executable("menus_file_smoke") {
   testonly = true
   sources = [ "menus_file_smoke.cc" ]
   deps = [ ":config_service", ":menu_bar", ":sidebar_commands", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+}
+# Live Folders that a program fills (live-folders.toml): what a folder holds and says as plain functions, and the engine the browser runs (live_folder_engine.h) with
+# stand-ins for its windows and its program runner.
+executable("live_script_smoke") {
+  testonly = true
+  sources = [ "live_script_smoke.cc", "sidebar_outline.h", "spaces_board_policy.h" ]
+  deps = [ ":config_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("links_file_smoke") {
   testonly = true
@@ -1304,13 +1358,13 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, keybindings.reference.toml, migrations, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
 if (is_mac) {
   bundle_data("crescent_defaults") {
-    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/menus.toml", "defaults/settings.toml" ]
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/settings.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",
@@ -1349,6 +1403,7 @@ if (is_mac) {
       "defaults/agents/skills/crescent/hooks.md",
       "defaults/agents/skills/crescent/keybindings.md",
       "defaults/agents/skills/crescent/links.md",
+      "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
       "defaults/agents/skills/crescent/programs.md",
       "defaults/agents/skills/crescent/settings.md",
@@ -1784,6 +1839,7 @@ executable("sync_sealed_store_smoke") {
   testonly = true
   sources = [ "sync_sealed_store_smoke.cc" ]
   deps = [
+    ":keychain_test_encryptors",
     ":sync_crypto",
     ":sync_sealed_store",
     ":sync_sqlite_store",
@@ -1799,6 +1855,7 @@ if (is_posix) {
     testonly = true
     sources = [ "sync_hub_service_smoke.cc" ]
     deps = [
+      ":keychain_test_encryptors",
       ":sync_blob_store",
       ":sync_crypto",
       ":sync_hub_service",
@@ -1870,9 +1927,12 @@ group("sync_core_smokes") {
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
     ":hosted_follow_smoke",
+    ":keychain_retry_smoke",
     ":plan_end_smoke",
     ":plan_end_text_smoke",
     ":hosted_move_text_smoke",
+    ":hub_chip_smoke",
+    ":theme_popover_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",

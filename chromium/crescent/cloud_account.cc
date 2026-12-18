@@ -12,6 +12,7 @@
 #include "components/prefs/pref_service.h"
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_follow.h"
+#include "crescent/keychain_retry.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
@@ -59,6 +60,9 @@ namespace crescent::cloud {
 namespace {
 
 const char kUserDataKey[] = "crescent.cloud_account";
+
+// Said next to a session that could not be sealed (Store); taken back when a later try saves it.
+constexpr char16_t kSessionNotSavedText[] = u"Secure storage isn’t available, so you’ll need to sign in again next time.";
 
 #if BUILDFLAG(IS_MAC)
 constexpr char kHostedHubPath[] = "/api/hosted-hub";
@@ -200,6 +204,8 @@ CloudAccount::CloudAccount(Profile* profile)
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {
   LiveAccounts().insert(this);
+  // The Keychain gave a key later in this run (the person chose Try again somewhere): a session that could not be saved is saved now.
+  usable_encryptor_subscription_ = keychain_retry::OnUsableEncryptor(base::BindRepeating(&CloudAccount::RetryUnsavedSession, weak_.GetWeakPtr()));
 }
 
 CloudAccount::~CloudAccount() {
@@ -387,27 +393,17 @@ void CloudAccount::Notify() {
 }
 
 void CloudAccount::WithEncryptor(
+    keychain_retry::Ask ask,
     base::OnceCallback<void(const os_crypt_async::Encryptor&)> task) {
-  if (encryptor_) {
-    std::move(task).Run(*encryptor_);
-    return;
-  }
-  waiting_for_encryptor_.push_back(base::BindOnce(
-      [](base::WeakPtr<CloudAccount> account,
-         base::OnceCallback<void(const os_crypt_async::Encryptor&)> task) {
-        if (account && account->encryptor_) std::move(task).Run(*account->encryptor_);
-      },
-      weak_.GetWeakPtr(), std::move(task)));
-  if (encryptor_requested_) return;
-  encryptor_requested_ = true;
-  g_browser_process->os_crypt_async()->GetInstance(
-      base::BindOnce(&CloudAccount::OnEncryptor, weak_.GetWeakPtr()));
-}
-
-void CloudAccount::OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor) {
-  encryptor_ = std::move(encryptor);
-  auto waiting = std::move(waiting_for_encryptor_);
-  for (auto& task : waiting) std::move(task).Run();
+  // Not kept in this object: a refusal of the Keychain is not remembered here for the rest of the run (keychain_retry_policy.h), so each use asks for the Encryptor again.
+  keychain_retry::GetEncryptor(
+      g_browser_process->os_crypt_async(), ask,
+      base::BindOnce(
+          [](base::WeakPtr<CloudAccount> account, base::OnceCallback<void(const os_crypt_async::Encryptor&)> task,
+             scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+            if (account && encryptor) std::move(task).Run(*encryptor);
+          },
+          weak_.GetWeakPtr(), std::move(task)));
 }
 
 void CloudAccount::Refresh() {
@@ -432,7 +428,8 @@ void CloudAccount::OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed)
     OnLoaded(std::nullopt);
     return;
   }
-  WithEncryptor(base::BindOnce(
+  // Reading what an earlier run saved: at a launch, nobody is waiting for a prompt.
+  WithEncryptor(keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<CloudAccount> account, std::vector<uint8_t> bytes,
          const os_crypt_async::Encryptor& encryptor) {
         if (account) account->OnLoaded(OpenSession(encryptor, bytes));
@@ -478,6 +475,8 @@ void CloudAccount::OnSession(int status, std::string body) {
         session_->email = info.email;
         if (!info.id.empty()) session_->account_id = info.id;
         Store();
+      } else if (session_unsaved_) {
+        Store();  // not saved yet: tried again at each check, and the words come back if it still cannot be
       }
       RecordAccount();
       break;
@@ -749,7 +748,7 @@ void CloudAccount::SetSignedIn(StoredSession session) {
   }
   RecordAccount();
   WatchJoinForRemoval();
-  Store();
+  Store(keychain_retry::Ask::kAgain);  // a sign-in is the person's action: a Keychain that refused the browser is asked again for it
 }
 
 std::u16string CloudAccount::SignOutBlockedText() const {
@@ -845,9 +844,9 @@ void CloudAccount::OnSignedOut(bool removed, int status, std::string body) {
   Notify();
 }
 
-void CloudAccount::Store() {
+void CloudAccount::Store(keychain_retry::Ask ask) {
   if (!session_) return;
-  WithEncryptor(base::BindOnce(
+  WithEncryptor(ask, base::BindOnce(
       [](base::WeakPtr<CloudAccount> account, const std::string& token,
          const os_crypt_async::Encryptor& encryptor) {
         // Sign-out removes the saved session even while the keychain is busy.
@@ -856,11 +855,17 @@ void CloudAccount::Store() {
         std::optional<std::vector<uint8_t>> sealed =
             SealSession(encryptor, *account->session_);
         if (!sealed) {
-          // No OS-protected storage: keep the session in memory only.
-          account->message_ =
-              u"Secure storage isn’t available, so you’ll need to sign in again next time.";
+          // No OS-protected storage right now: the session is kept in memory only, says so, and is saved by a later try (RetryUnsavedSession, the next session check, a new sign-in).
+          account->session_unsaved_ = true;
+          account->message_ = kSessionNotSavedText;
           account->Notify();
           return;
+        }
+        // Saved: the words that said it was not are taken back.
+        account->session_unsaved_ = false;
+        if (account->message_ == kSessionNotSavedText) {
+          account->message_.clear();
+          account->Notify();
         }
         account->file_runner_->PostTask(
             FROM_HERE, base::BindOnce(
@@ -872,7 +877,13 @@ void CloudAccount::Store() {
       weak_.GetWeakPtr(), session_->token));
 }
 
+void CloudAccount::RetryUnsavedSession() {
+  if (!session_unsaved_ || phase_ != Phase::kSignedIn || !session_ || sign_out_failed_) return;
+  Store(keychain_retry::Ask::kQuietly);
+}
+
 void CloudAccount::Forget() {
+  session_unsaved_ = false;
   profile_->GetPrefs()->ClearPref(kJoinPausedPref);
   join_subscription_ = {};
   plan_end_loader_.reset();
@@ -2273,6 +2284,12 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
       std::move(done).Run("releasePending");
       return;
     }
+    // An email-and-password sign-in is not a computer's own session, and only that makes a Hub: the service refuses it 403 (computer_session_required, installation_required). That is
+    // not "can't reach the account" and waiting cannot change it, and it says nothing new about the account, so what the lookup found stays (it may still go on with just this Mac).
+    if (ComputerSessionAnswer(status, ErrorCode(body)) == "computerSession") {
+      std::move(done).Run("computerSession");
+      return;
+    }
     if (status != 0 && status < 500) setup_owner_ = setup_unclaimed_ = setup_local_ = false;
 #if BUILDFLAG(IS_MAC)
     if ((status == 0 || status >= 500) && action == "lookup" && SignedInCount() == 1 &&
@@ -2439,11 +2456,13 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     // "Use this Mac as my Hub" while this Mac still holds the Hub it hosted before: that same Hub is brought back for the account (its vault, phones and Recovery Kit are as they
     // were), not a new one, and the page says so.
     if (action == "claim") reused_old_hub_ = old_hub_on_disk_;
+    // "Use this Mac as my Hub", "Start my Personal Hub" and the loader's Try again are the person's clicks: if the Keychain refused the browser, macOS is asked again for each (TurnOn).
     if (action == "claim" || action == "resumeHost") hub->TurnOn();
-    // A finished Hub on this Mac that is not running (Crescent was reopened during onboarding, where no browser window starts it) starts by itself.
+    // A finished Hub on this Mac that is not running (Crescent was reopened during onboarding, where no browser window starts it) starts by itself: nobody clicked, so it never asks the Keychain anew
+    // (this look is repeated every few seconds).
     else if (ShouldResumeFinishedHub(hub->view().kind == phone_sync::View::Kind::kOff, setup_ready_, setup_initialized_,
                                      profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref)))
-      hub->TurnOn();
+      hub->TurnOnQuietly();
     StartLinking();
     const auto state = hub->view();
     std::move(done).Run(state.kind == phone_sync::View::Kind::kError ? "hostError"

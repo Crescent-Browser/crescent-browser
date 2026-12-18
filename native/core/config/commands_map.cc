@@ -1055,6 +1055,19 @@ Decided DecideList(const std::vector<Slot>& slots) {
 }  // namespace
 
 bool HasControlLikeCharacter(std::string_view text) { return HasControlLike(text); }
+ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* context) {
+  const ActionRead place = DecidePlace(program, PlaceUse::kProgram, context);
+  ProgramNameRead read;
+  read.ok = place.ok;
+  read.problem = place.problem;
+  read.warn = place.warn;
+  read.local_only = place.local_only;
+  read.inert = place.inert;
+  read.inert_code = place.inert_code;
+  read.status = place.status;
+  return read;
+}
+
 // The text rules a title and an alias follow, for every file that has them (menus.toml reads its titles and aliases with the same ones).
 std::string_view TrimTitleText(std::string_view text) { return TrimUnicode(text); }
 bool HasControlCharacter(std::string_view text) { return HasControlLike(text); }

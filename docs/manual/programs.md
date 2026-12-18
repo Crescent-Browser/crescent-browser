@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**Only commands use this so far.** A `run` entry of `commands.jsonc`, and a `run` step of a `steps` entry, start a program ([Commands](commands.md#run)). Providers, Live Folders and widgets come later.
+**Commands and Live Folders use this today.** A `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)) and a Live Folder that a program fills ([Live Folders](live-folders.md)) start a program under these rules. An `open` path that would start a program needs the same switch. Providers and widgets come later.
 
 ## Run my programs
 
@@ -41,11 +41,11 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 | --- | --- | --- | --- | --- |
 | Command | 30 seconds (the entry's `timeout`, 1 to 300 seconds) | the last 64 KiB | 4 | the 5th waits; 16 can wait, then the next is refused |
 | Provider | 2 seconds (200 ms to 10 s) | the first 64 KiB | 1 for each provider, 2 in all | a newer query replaces the one that waits |
-| Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") |
+| Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") and asked for again a minute later, which is not a failure |
 | Widget | 10 seconds | the first 8 KiB | 2 | the next tick is skipped |
 
 A provider, Live Folder or widget that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
 
 ## What `config-status.json` says
 
-When entries name programs, `config-status.json` has a `programs` list: for each its `kind`, `id`, `file` and `program`, why it is skipped (`skipped`), and how it last ended (`lastRun`: the time, the exit code or the words "timed out", "printed more than 64 KiB" or "the program's end could not be read", and the last line of its error output). A run is shown only on the entry that names the same file on the disk as the run did, with every link followed: if `scripts/` is a link that you point at another folder, the new program does not show the old one's run. With nothing declared the list is not there.
+When entries name programs, `config-status.json` has a `programs` list (a Live Folder's program is there with the kind `live_folder`, and `liveFolders` says how each folder did): for each its `kind`, `id`, `file` and `program`, why it is skipped (`skipped`), and how it last ended (`lastRun`: the time, the exit code or the words "timed out", "printed more than 64 KiB" or "the program's end could not be read", and the last line of its error output). A run is shown only on the entry that names the same file on the disk as the run did, with every link followed: if `scripts/` is a link that you point at another folder, the new program does not show the old one's run. With nothing declared the list is not there.

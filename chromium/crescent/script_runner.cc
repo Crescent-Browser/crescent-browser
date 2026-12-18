@@ -619,6 +619,11 @@ void ScriptRunner::SetAllowed(bool allowed) {
   if (groups_) groups_->SetAllowed(allowed);
 }
 
+std::string ScriptRunner::StartRefusal() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return config::ProgramStartRefusal(ThisOs(), allowed_);
+}
+
 uint64_t ScriptRunner::Run(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t run = ++last_run_;

@@ -31,8 +31,8 @@ test('a card\'s rows are the pinned rows, then the divider and the Space\'s Toda
   assert.match(today, /last_split == split\) continue;/, 'a split view is one row');
   assert.match(today, /row\.id = "h" \+ base::NumberToString\(tab->GetHandle\(\)\.raw_value\(\)\)/, 'a row is named by its tab\'s handle');
   assert.match(today, /out\.front\(\)\.today_count = rows;/, 'the divider knows whether there is anything to clear');
-  assert.match(commands, /enum class Kind \{ kFolder, kPin, kPending, kToday, kDivider \}/);
-  assert.match(read('sidebar_outline_model.h'), /enum class OutlineKind \{ kFolder, kPin, kPending, kToday, kDivider \}/);
+  assert.match(commands, /enum class Kind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed \}/);
+  assert.match(read('sidebar_outline_model.h'), /enum class OutlineKind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed \}/);
 });
 
 test('the divider is the sidebar\'s: a line, "↓ Clear" at its end while the pointer is on it, only with Today tabs; Clear archives as the sidebar\'s Clear Today does', () => {
@@ -63,8 +63,8 @@ test('a Today row is a pin row\'s look: icon and title, an "x" while the pointer
   const close = folders.slice(folders.indexOf('void CloseTodayRow('), folders.indexOf('bool ClearSpaceToday('));
   assert.match(close, /CloseSplitView\(first, SplitClose::kArchive\)/, 'a split view goes to the Archive as one');
   assert.match(close, /CLOSE_USER_GESTURE \| TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB/);
-  assert.match(views, /case SpaceOutlineRow::Kind::kPin:\n  case SpaceOutlineRow::Kind::kToday:\n   ShowPinOfCard\(s,w,row\.tab,id\);/, 'a click shows the Space and the tab, as a pin\'s does');
-  assert.match(rowList, /\(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday\) \|\| !RefreshOutlinePin\(row\)/, 'a Today tab\'s title repaints its row');
+  assert.match(views, /case SpaceOutlineRow::Kind::kPin:\n  case SpaceOutlineRow::Kind::kToday:\n  case SpaceOutlineRow::Kind::kSnoozed:\n   \/\/ [^\n]*\n   ShowPinOfCard\(s,w,row\.tab,id\);/, 'a click shows the Space and the tab, as a pin\'s does');
+  assert.match(rowList, /\(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday && row\.kind != SpaceOutlineRow::Kind::kSnoozed\) \|\| !RefreshOutlinePin\(row\)/, 'a Today tab\'s title repaints its row');
 });
 
 test('the card scrolls pinned rows and Today together: one list, rows of their own heights', () => {
@@ -75,7 +75,8 @@ test('the card scrolls pinned rows and Today together: one list, rows of their o
 
 test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s halves, Today by the sidebar\'s slot and line over the rows that stay, sorted by where they show', () => {
   const target = views.slice(views.indexOf('SpacesPage::BoardTarget SpacesPage::ResolveRowTarget('), views.indexOf('void SpacesPage::ShowRowTarget()'));
-  assert.match(target, /CardZoneAt\(divider,point\.y\(\)\)==CardZone::kPinned/);
+  assert.match(target, /CardZoneAt\(snoozed,divider,point\.y\(\)\)/);
+  assert.match(target, /zone==CardZone::kPinned/);
   assert.match(target, /drop=ResolveRowDrop\(rows,point,area\)/, 'the pinned rows: the sidebar\'s own rule');
   assert.match(target, /const TodaySlot at=TodaySlotAt\(today_rects,point\.y\(\)\)/, 'Today: the slot among the rows that stay');
   assert.match(target, /TodayInsertionLine\(at\.sorted,at\.slot,\*divider\)/, 'and its line');

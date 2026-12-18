@@ -18,7 +18,11 @@ namespace views { class View; class Widget; }
 
 namespace crescent {
 
-// The same controls, editing the Profile defaults before a Space or browser window exists.
+// The same controls, editing the Profile defaults before a Space or browser window exists: Welcome's "Sidebar appearance" popover. A bubble over the LEFT half
+// of the window `parent` (vertically centred on it, inside the screen), never over its right half, which shows the look being edited. One header row holds the
+// title, the light / dark / system switch, Shuffle, Undo and Done; the rest scrolls under it (crescent/theme_popover_policy.h), with a chevron and a fade over its bottom edge
+// while there is more below (crescent/scroll_hint_policy.h). Not modal: Done, Escape or a click
+// elsewhere closes it, saving the look, and `on_closed` runs then (at once if there is no window to open it over, or the Profile's theme cannot be written).
 void ShowProfileThemeEditor(Profile* profile, gfx::NativeWindow parent, base::OnceClosure on_closed);
 
 // The colours of the Profile's theme, in a bubble pointing at `anchor` (screen coordinates) of the Settings window: the editor's colour field, one to three

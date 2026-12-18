@@ -47,6 +47,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crescent/live_folder_engine.h"
 #include "crescent/space_menu.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/workspace_commands.h"
@@ -910,6 +911,8 @@ void FlushNotes() {
       SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(source->GetTitle()) : std::string());
     } else {
       SnapshotRemove(profile, truth.identity);
+      // The person unpinned it: a Live Folder that holds it as an item does not give it back (crescent/live_folder_engine.h).
+      NoteLiveItemRemoved(profile->GetPrefs(), truth.identity);
     }
     ScheduleSnapshot(profile);
 
@@ -1493,6 +1496,8 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
         base::BindOnce([] {
           looking_soon = false;
           RefreshSnoozedTabs();
+          // The Library's Spaces page lists each Space's snoozed pins on its card.
+          RefreshSpacesSnoozed();
         }),
         base::Milliseconds(250));
   }

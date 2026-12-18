@@ -55,6 +55,7 @@
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/loader.h>
+#include <native/core/config/live_folders_map.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/program_rules.h>
 #include <native/core/config/theme_files.h>
@@ -321,6 +322,11 @@ class ConfigService {
   // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
   // ReportProgramRun. CommandFileEntries::DeclarePrograms calls this each time it has read the entries (the `run` entries and `run` steps of commands.jsonc). Safe to call before the first load.
   void SetDeclaredPrograms(std::vector<config::ProgramEntry> programs);
+  // The same for one kind of program ("live_folder"): the entries of that kind are replaced and the others are left as they are. Whoever declares the programs of one kind
+  // (live-folders.toml's, for Live Folders) calls this and not SetDeclaredPrograms, which replaces all of them. Safe to call before the first load.
+  void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs);
+  // The Live Folders a program fills, for config-status.json (`liveFolders`): one item for each folder of each Profile that has one. Safe to call before the first load.
+  void SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders);
   // A program ended (or could not be started). The runner (crescent/script_runner.h) tells this. The run is shown on the entry that declares that very program (same
   // kind, id, declaring file and the real path of the program, every link followed, which is worked out for the entry when the status is written: config::LastRunIsOf), so a
   // `local/` entry that replaces a shared one with another program, or a `scripts/` link that was pointed at another folder, does not show the other program's run. A run
@@ -339,6 +345,11 @@ class ConfigService {
   // with the file's value. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no menus.
   // local/menus.toml is read by `crescent config check` and not here yet, as local/commands.jsonc is not.
   const config::MenusResolved* menus_resolved() const { return menus_.has_value() ? &*menus_ : nullptr; }
+
+  // live-folders.toml as the file sequence resolved it (config::ResolveLiveFolders, once for each change of the file), delivered with the file's value. Null before the first
+  // load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares none. local/live-folders.toml is read by
+  // `crescent config check` and not here yet, as local/menus.toml is not.
+  const config::LiveFoldersResolved* live_folders_resolved() const { return live_folders_.has_value() ? &*live_folders_ : nullptr; }
 
   // Tests only: the platform watcher on the target of this file's symbolic link reports an error, as the system can. The folder's watcher must go on, and the
   // target's is made again by the next reload.
@@ -369,6 +380,7 @@ class ConfigService {
   std::optional<config::CommandsResolved> commands_;
   std::optional<config::KeybindingsResolved> keys_;
   std::optional<config::MenusResolved> menus_;
+  std::optional<config::LiveFoldersResolved> live_folders_;
   config::HooksStatus hooks_;
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;

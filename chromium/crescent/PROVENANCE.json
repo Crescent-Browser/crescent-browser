@@ -491,6 +491,9 @@
     "defaults/links.toml": {
       "provenance": "crescent"
     },
+    "defaults/live-folders.toml": {
+      "provenance": "crescent"
+    },
     "defaults/menus.toml": {
       "provenance": "crescent"
     },
@@ -739,6 +742,9 @@
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },
+    "hub_chip_smoke.cc": {
+      "provenance": "crescent"
+    },
     "hub_link_policy.h": {
       "provenance": "crescent"
     },
@@ -764,6 +770,15 @@
       "provenance": "crescent"
     },
     "hub_move_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_presence.h": {
+      "provenance": "crescent"
+    },
+    "hub_presence_policy.h": {
+      "provenance": "crescent"
+    },
+    "hub_presence_read.h": {
       "provenance": "crescent"
     },
     "hub_rediscovery.cc": {
@@ -865,10 +880,28 @@
     "keychain_namespace_smoke.cc": {
       "provenance": "crescent"
     },
+    "keychain_retry.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_retry.h": {
+      "provenance": "crescent"
+    },
+    "keychain_retry_policy.h": {
+      "provenance": "crescent"
+    },
+    "keychain_retry_smoke.cc": {
+      "provenance": "crescent"
+    },
     "keychain_startup.h": {
       "provenance": "crescent"
     },
     "keychain_startup_mac.mm": {
+      "provenance": "crescent"
+    },
+    "keychain_test_encryptors.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_test_encryptors.h": {
       "provenance": "crescent"
     },
     "last_tab_navigation.cc": {
@@ -919,10 +952,31 @@
     "live_feed.h": {
       "provenance": "crescent"
     },
+    "live_folder_engine.cc": {
+      "provenance": "crescent"
+    },
+    "live_folder_engine.h": {
+      "provenance": "crescent"
+    },
+    "live_folder_file_entries.cc": {
+      "provenance": "crescent"
+    },
+    "live_folder_file_entries.h": {
+      "provenance": "crescent"
+    },
     "live_folders.cc": {
       "provenance": "crescent"
     },
     "live_folders.h": {
+      "provenance": "crescent"
+    },
+    "live_script_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "live_script_state.cc": {
+      "provenance": "crescent"
+    },
+    "live_script_state.h": {
       "provenance": "crescent"
     },
     "login_database.cc": {
@@ -1482,6 +1536,9 @@
     "recovery_kit_file.h": {
       "provenance": "crescent"
     },
+    "recovery_kit_name.h": {
+      "provenance": "crescent"
+    },
     "replica_slots.h": {
       "provenance": "crescent"
     },
@@ -1537,6 +1594,9 @@
       "provenance": "crescent"
     },
     "script_runner_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "scroll_hint_policy.h": {
       "provenance": "crescent"
     },
     "settings_actions.h": {
@@ -1879,6 +1939,9 @@
     "spaces_page_policy.h": {
       "provenance": "crescent"
     },
+    "spaces_snoozed_policy.h": {
+      "provenance": "crescent"
+    },
     "spaces_today_policy.h": {
       "provenance": "crescent"
     },
@@ -2078,6 +2141,12 @@
       "provenance": "crescent"
     },
     "theme_oracle_values.h": {
+      "provenance": "crescent"
+    },
+    "theme_popover_policy.h": {
+      "provenance": "crescent"
+    },
+    "theme_popover_smoke.cc": {
       "provenance": "crescent"
     },
     "theme_save.h": {

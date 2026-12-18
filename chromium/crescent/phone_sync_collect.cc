@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <utility>
 #include <string_view>
 
 #include "base/hash/hash.h"
@@ -15,6 +16,7 @@
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "base/values.h"
+#include "crescent/live_folders.h"
 #include "crescent/onboarding.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
@@ -84,6 +86,40 @@ void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile)
   }
   for (CollectedPin& pin : profile->pins) {
     pin.imported = brought.contains(pin.identity);
+  }
+}
+
+void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile) {
+  std::set<std::pair<std::string, std::string>> generated;  // (the folder, the item's identity)
+  const base::ListValue* list = folders.FindList("folders");
+  if (list) {
+    for (const base::Value& value : *list) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* script = record ? record->FindString(kLiveScriptKey) : nullptr;
+      const base::ListValue* items = record && script && !script->empty() ? record->FindList(kLiveItemsKey) : nullptr;
+      const std::string* folder = items ? record->FindString("id") : nullptr;
+      if (!folder) {
+        continue;
+      }
+      // An item the person closed is theirs where they still have a pin of it: one they took out and put back into the folder is published.
+      std::set<std::string> closed;
+      if (const base::ListValue* taken = record->FindList(kLiveClosedKey)) {
+        for (const base::Value& entry : *taken) {
+          if (entry.is_string()) closed.insert(entry.GetString());
+        }
+      }
+      for (const base::Value& item : *items) {
+        // An item is {id, url, title}; early builds stored the identity alone.
+        const std::string* identity = item.is_string() ? &item.GetString() : (item.is_dict() ? item.GetDict().FindString("id") : nullptr);
+        if (identity && !identity->empty() && !closed.contains(*identity)) {
+          generated.emplace(*folder, *identity);
+        }
+      }
+    }
+  }
+  for (CollectedPin& pin : profile->pins) {
+    // Only while it is a pin in that folder and not closed: moved out of it, or made a Favorite, it is the person's.
+    pin.generated = !pin.favorite && generated.contains({pin.folder, pin.identity});
   }
 }
 
@@ -429,6 +465,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     const CollectedPin& pin = profile.pins[i];
     const std::string_view url = pin.url;
     if (url.substr(0, url.find_first_of("?#")) == kGuideURL) continue;
+    if (pin.generated) continue;  // an item of a Live Folder that a program fills: each computer runs the program itself
     if (pin.identity.empty() || !pin_ids.insert(pin.identity).second || (no_space && !pin.favorite)) {
       continue;
     }

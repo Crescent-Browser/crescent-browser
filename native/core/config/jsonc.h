@@ -12,7 +12,8 @@
 //   * an empty file, or one holding only white space and comments, which is an empty object (so a blank file a person just created is fine).
 // What it refuses, with the line and column of the problem (1-based, in characters; a line ends at LF, CRLF or a lone CR): text that is not valid UTF-8, a comment
 // or a string that is never closed, a raw control character in a string, a lone surrogate, a number with a leading zero, a duplicate key in one object,
-// nesting deeper than ParseOptions::max_depth, more than ParseOptions::max_values values, anything after the closing brace, and a file whose top level is not an object.
+// nesting deeper than ParseOptions::max_depth, more than ParseOptions::max_values values, anything after the closing brace, and a file whose top level is not an object
+// (with ParseOptions::json_array_root on, an object or one [ ] list: a program's answer may be either, live_folders_map.h).
 //
 // Mapping to Value: an object is a table (keys in the order written), an array is an array, a string is a string, a number without a fraction or exponent that fits in
 // 64 bits is an integer and any other number is a float (one too large for a double is refused), true and false are booleans. `null` has no Value: an object member
@@ -28,7 +29,8 @@
 
 namespace crescent::config {
 
-// ParseOptions::max_bytes (default 1 MiB), max_depth (default 64) and max_values (default 100,000) apply as for TOML. A top-level `{` is depth 1.
+// ParseOptions::max_bytes (default 1 MiB), max_depth (default 64) and max_values (default 100,000) apply as for TOML. A top-level `{` or `[` is depth 1. With
+// json_array_root, a top-level list is read as a list and `value` is that array; an empty text or only comments is still an empty object.
 ParseResult ParseJsonc(std::string_view text, const ParseOptions& options = ParseOptions());
 
 }  // namespace crescent::config

@@ -1,6 +1,6 @@
 # Programs that Crescent runs
 
-Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Only commands ask for one so far**: a `run` entry of `commands.jsonc`, and a `run` step of a `steps` entry ([commands.md](commands.md)). Providers, Live Folders and widgets come later: do not write one that you say will run.
+Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Only commands and Live Folders ask for one so far**: a `run` entry of `commands.jsonc` and a `run` step of a `steps` entry ([commands.md](commands.md)), and a Live Folder that a program fills ([live-folders.md](live-folders.md)). An `open` path that would start a program needs the same switch. Providers and widgets come later: do not write one that you say will run.
 
 This page is for what you may tell the person, and what you must never do.
 
@@ -37,6 +37,6 @@ A provider, Live Folder or widget that prints more than it keeps fails with "pri
 
 ## Seeing what happened
 
-`config-status.json` has a `programs` list once an entry names a program: its kind, id, file and program, why it is skipped, and how it last ended. It is left out when nothing is declared. `crescent config check` does not run or look at programs.
+`config-status.json` has a `programs` list once an entry names a program (a Live Folder's is there with the kind `live_folder`; `liveFolders` says how each folder did): its kind, id, file and program, why it is skipped, and how it last ended. It is left out when nothing is declared. `crescent config check` does not run or look at programs.
 
 The full manual page is `docs/manual/programs.md` in Crescent's source.

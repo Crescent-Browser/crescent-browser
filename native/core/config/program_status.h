@@ -56,4 +56,21 @@ bool LastRunIsOf(const ProgramLastRun& last, const ProgramEntry& entry);
 // The value of "programs": an array, one item for each entry, indented to sit in the status document.
 std::string BuildProgramsJson(const std::vector<ProgramEntry>& programs);
 
+// One Live Folder that a person's program fills (live_folders_map.h), as config-status.json tells it under "liveFolders". The program itself is also listed in "programs"
+// with kind "live_folder", which has the exit code and the last line it wrote to stderr; this says what came of the run.
+struct LiveFolderStatus {
+  std::string id;          // the entry's id: "review" for [live.review]
+  std::string profile;     // the name of the Profile the folder is in (the same entry may fill a folder in each Profile that has the Space); empty for an entry with no Profile to speak of
+  std::string last_run;    // when the program last ended (ISO 8601); empty when it has not run
+  std::string last_ok;     // when a run last gave a list the folder was filled from; empty when none did
+  int items = 0;           // how many items the folder was last filled with
+  int skipped = 0;         // how many items of that last answer were left out because they were not a page address
+  std::string problem;     // why the folder does not update ("no Space named Work in this Profile"); empty when it does
+  bool operator==(const LiveFolderStatus&) const = default;
+};
+
+// The value of "liveFolders": an array, one item for each entry, indented to sit in the status document. "lastRun" and "lastOk" are left out when empty, "profile" and
+// "problem" likewise.
+std::string BuildLiveFoldersJson(const std::vector<LiveFolderStatus>& folders);
+
 }  // namespace crescent::config

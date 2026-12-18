@@ -20,6 +20,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
+#include "crescent/keychain_retry_policy.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
 
@@ -224,6 +225,9 @@ class DesktopSyncJoin {
     std::string device_name{};  // kPair: what the Hub Mac's device list calls this Mac
     uint32_t interface_index = 0;  // kFind: the interface the address was found on
     std::function<bool(const std::function<void()>&)> guard{};  // kFind: whether the look that found the address is still the current one, and the commit made under that question (asked on the worker)
+    // kAgain: a person asked for this step (a pairing code typed, an address checked, Resume), so a Keychain that refused the browser is asked again for it (keychain_retry.h). The pulls and checks
+    // that repeat on timers never ask: a refusal would be asked about again and again.
+    keychain_retry::Ask ask = keychain_retry::Ask::kQuietly;
   };
 
   DesktopSyncJoin();
@@ -256,6 +260,7 @@ class DesktopSyncJoin {
 #if BUILDFLAG(IS_MAC)
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
+  bool worker_can_seal_ = false;  // the worker was made with an Encryptor that holds a key: a worker made without one is made again as soon as one can be had
   std::shared_ptr<std::atomic<bool>> cancelled_;
   base::RepeatingCallback<void(const base::FilePath&)> before_folder_use_;
   base::CallbackListSubscription on_terminating_;

@@ -9,6 +9,7 @@
 #include "crescent/snapshot_store.h"
 #include "crescent/space_menu.h"
 #include "crescent/all_snoozed_policy.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/snoozed_tab_policy.h"
 #include "crescent/closing_groups.h"
 #include "chrome/common/webui_url_constants.h"
@@ -2158,6 +2159,9 @@ struct SleepingPins {
   std::vector<AllSnoozedRow> rows;
   size_t profiles = 0;  // how many Profiles the person has
   size_t listed = 0;    // how many of them have a window the panel looked in
+  // What the page's filter panel offers: a chip for each listed Profile and for each Space of those Profiles (the Space's icon and name as the Space bar shows them).
+  std::vector<AllSnoozedChip> profile_chips;
+  std::vector<AllSnoozedSpaceOption> space_options;
 };
 
 std::u16string SleepingTitle(tabs::TabInterface* tab) {
@@ -2170,16 +2174,15 @@ std::u16string SleepingTitle(tabs::TabInterface* tab) {
   return emoji.empty() ? title : emoji + u" " + title;
 }
 
-// A Space's name, "" for one the registry does not know.
-std::u16string SpaceNameIn(const base::DictValue& registry, const std::string& id) {
+// A Space's record in the registry, null for one the registry does not know.
+const base::DictValue* SpaceRecordIn(const base::DictValue& registry, const std::string& id) {
   if (const auto* spaces = registry.FindList("spaces")) {
     for (const auto& value : *spaces) {
       const auto* record = value.GetIfDict();
-      if (record && record->FindString("id") && *record->FindString("id") == id && record->FindString("name"))
-        return base::UTF8ToUTF16(*record->FindString("name"));
+      if (record && record->FindString("id") && *record->FindString("id") == id && record->FindString("name")) return record;
     }
   }
-  return {};
+  return nullptr;
 }
 
 // How many Profiles the person has: the picker's list, less those that are being deleted or never kept.
@@ -2201,8 +2204,22 @@ SleepingPins GatherSleepingPins() {
         !CanUseSpaces(window))
       return true;
     Profile* profile = window->GetProfile();
-    looked_in.insert(profile);
+    const bool first_window = looked_in.insert(profile).second;
     const auto& prefs_dict = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+    // The Profile's chip and the chips of its Spaces, once for however many windows it has (a Space still being created has no chip yet).
+    if (first_window) {
+      const std::string key = profile->GetPath().BaseName().AsUTF8Unsafe();
+      const std::u16string emoji = base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
+      const std::u16string name = LocalProfileDisplayName(profile);
+      out.profile_chips.push_back({key, (emoji.empty() ? u"" : emoji + u" ") + ShortProfileName(name), name});
+      if (IsValidWorkspaceRegistry(prefs_dict) && prefs_dict.FindList("spaces")) {
+        for (const auto& value : *prefs_dict.FindList("spaces")) {
+          const auto& record = value.GetDict();
+          if (IsDraftSpaceRecord(record)) continue;
+          out.space_options.push_back({key, *record.FindString("id"), name, base::UTF8ToUTF16(*record.FindString("name")), SpaceIcon(record)});
+        }
+      }
+    }
     const auto folders = IndexSidebarFolders(profile->GetPrefs()->GetDict(kSidebarFoldersPref));
     for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
       if (!tab->IsPinned() || tab->IsSplit() || IsFavorite(tab->GetContents()) || !IsTabAsleep(tab)) continue;
@@ -2213,7 +2230,11 @@ SleepingPins GatherSleepingPins() {
       pin.line.title = SleepingTitle(tab);
       pin.line.until_ms = SnoozeUntil(tab->GetContents());
       pin.space = SpaceForTab(window, tab);
-      pin.line.space = SpaceNameIn(prefs_dict, pin.space);
+      pin.line.space_id = pin.space;
+      if (const base::DictValue* record = SpaceRecordIn(prefs_dict, pin.space)) {
+        pin.line.space = base::UTF8ToUTF16(*record->FindString("name"));
+        pin.line.space_icon = SpaceIcon(*record);
+      }
       // The folders it is in, outermost first.
       std::vector<std::u16string> path;
       std::string folder = TabFolder(tab->GetContents());
@@ -2472,8 +2493,17 @@ class SleepingRow : public LibraryTextButton, public views::ContextMenuControlle
 BEGIN_METADATA(SleepingRow)
 END_METADATA
 
-// The panel's list, as the Library's page (no hooks) or as the body of the tab strip's Snoozed card (hooks: the card closes on a row action and stays while a row's menu is open).
-class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate, public BrowserCollectionObserver {
+class AllSnoozedView;
+// The Snoozed pages alive now: a Library page that is built again in place (the page you are on, chosen again) makes the new view while the old one is still shown, and the new one starts with the
+// filters the old one had, and its panel open or folded as it was.
+std::vector<AllSnoozedView*>& LiveSnoozedPages() {
+  static base::NoDestructor<std::vector<AllSnoozedView*>> pages;
+  return *pages;
+}
+
+// The panel's list, as the Library's page (no hooks) or as the body of the tab strip's Snoozed card (hooks: the card closes on a row action and stays while a row's menu is open). The page has a
+// search field and a filter panel at its top, as the Archived Tabs page has; the card has neither.
+class AllSnoozedView : public views::View, public views::TextfieldController, public ui::SimpleMenuModel::Delegate, public BrowserCollectionObserver {
   METADATA_HEADER(AllSnoozedView, views::View)
  public:
   static constexpr int kCardWidth = 380;
@@ -2490,6 +2520,27 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
       title->SetEnabledColor(kColorToolbarButtonIcon);
       title->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(6, 6, 2, 6)));
       title->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
+      // The filters (and whether their panel is open) of the view this one replaces in place stay.
+      for (AllSnoozedView* old : LiveSnoozedPages()) {
+        if (old->window_.get() != browser) continue;
+        filter_ = old->filter_;
+        filters_open_ = old->filters_open_;
+      }
+      LiveSnoozedPages().push_back(this);
+      keyboard_ = std::make_unique<LibraryKeyboardWatch>(this);
+      auto* header = AddChildView(std::make_unique<views::View>());
+      auto* header_layout = header->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
+      search_ = header->AddChildView(std::make_unique<LibrarySearchField>());
+      search_->SetFontList(gfx::FontList().DeriveWithSizeDelta(2));
+      header_layout->SetFlexForView(search_, 1);
+      filter_button_ = header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&AllSnoozedView::ToggleFilters, weak_.GetWeakPtr()), ArchiveFilterButtonText(0)));
+      // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
+      filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+      UseLibraryRing(filter_button_, 10, keyboard_->GetWeakPtr());
+      filter_button_->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon, kColorToolbarButtonIcon, 18));
+      search_->SetPlaceholderText(AllSnoozedSearchPlaceholder());
+      search_->GetViewAccessibility().SetName(AllSnoozedSearchName());
+      search_->set_controller(this);
     }
     auto scroll = std::make_unique<views::ScrollView>();
     crescent::UseSubtleScrollBars(scroll.get());
@@ -2499,13 +2550,37 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
     else scroll->ClipHeightTo(0, 2000);
     auto rows = std::make_unique<views::View>();
     rows->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 6));
-    rows_ = scroll->SetContents(std::move(rows));
+    if (hooks_) {
+      rows_ = scroll->SetContents(std::move(rows));
+    } else {
+      // The filter panel and the rows share the one scroller, so many Space chips can never take the page from the results.
+      auto content = std::make_unique<views::View>();
+      content->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
+      BuildFilterPanel(content.get());
+      rows_ = content->AddChildView(std::move(rows));
+      scroll->SetContents(std::move(content));
+    }
     layout->SetFlexForView(AddChildView(std::move(scroll)), 1);
     // The times left count down and a pin comes due while the panel is open, and another window may have changed one.
     tick_.Start(FROM_HERE, base::Seconds(20), base::BindRepeating(&AllSnoozedView::Tick, base::Unretained(this)));
     // A window that closes takes its copies of the pins with it, and the copy that won the tie may be among them: the rows look again as soon as it is gone, not at the next tick.
     if (GlobalBrowserCollection* browsers = GlobalBrowserCollection::GetInstance()) browsers_observation_.Observe(browsers);
     Rebuild();
+  }
+  ~AllSnoozedView() override { std::erase(LiveSnoozedPages(), this); }
+  // views::TextfieldController: what is typed in the search field is applied to the list found last.
+  void ContentsChanged(views::Textfield*, const std::u16string&) override { Refilter(); }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    if (panel_) panel_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 16), 12));
+  }
+  // Esc folds an open filter panel (before the Library sees it).
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    if (event.key_code() == ui::VKEY_ESCAPE && filters_open_) {
+      SetFiltersOpen(false);
+      return true;
+    }
+    return views::View::OnKeyPressed(event);
   }
   // BrowserCollectionObserver
   void OnBrowserClosed(BrowserWindowInterface*) override { Schedule(); }
@@ -2638,8 +2713,31 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
   // that has the keyboard keeps it) but takes the pins it found, for the copy of a pin that won the tie in the last pass may be in a window that has closed since: a row acts on the pin of the pass it
   // was last looked at. The rows hold only their index in the list, so the list is what is replaced.
   void Look(SleepingPins now) {
-    std::string signature = SleepingSignature(now);
+    if (!hooks_) RefreshChips(now);
+    std::vector<bool> kept = KeptRows(now);
+    std::string signature = SleepingSignature(now) + "\x1d" + AllSnoozedKeptSignature(kept);
+    kept_ = std::move(kept);
     if (shown_.Look(std::move(now), std::move(signature))) BuildRows();
+  }
+  // Which of the rows of `found` the search and the chips of the filter panel keep (all of them on the card, which has neither). The Wakes chips are cut at the midnights of now.
+  std::vector<bool> KeptRows(const SleepingPins& found) const {
+    std::vector<bool> kept(found.rows.size(), true);
+    if (hooks_) return kept;
+    const int64_t now_ms = NowMs();
+    const AllSnoozedDayEdges edges = AllSnoozedEdgesAt(now_ms);
+    const std::u16string_view query = search_ ? search_->GetText() : std::u16string_view();
+    for (size_t i = 0; i < found.rows.size(); ++i) {
+      const SleepingPin& pin = found.pins[found.rows[i].pin];
+      kept[i] = AllSnoozedFilterKeeps(filter_, pin.line, AllSnoozedWakeOf(pin.line.until_ms, now_ms, edges)) &&
+                AllSnoozedSearchKeeps(query, pin.line.title, base::UTF8ToUTF16(DisplaySpec(pin.address)));
+    }
+    return kept;
+  }
+  // The search or a chip changed: the rows of the list found last are made again with what is kept now, and the list counts as shown with it (a look that finds the same list leaves them alone).
+  void Refilter() {
+    kept_ = KeptRows(shown_.found);
+    shown_.signature = SleepingSignature(shown_.found) + "\x1d" + AllSnoozedKeptSignature(kept_);
+    BuildRows();
   }
   // The rows of the list found last (shown_.found), made new.
   void BuildRows() {
@@ -2663,9 +2761,17 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
       detail->SetEnabledColor(kColorToolbarButtonIcon);
       empty->GetViewAccessibility().SetName(AllSnoozedEmptyTitle() + u". " + AllSnoozedEmptyDetail());
     }
+    // Pins are asleep but the search and the chips keep none of them.
+    if (!shown_.found.rows.empty() && !std::ranges::any_of(kept_, [](bool one) { return one; })) {
+      auto* none = rows_->AddChildView(std::make_unique<views::Label>(AllSnoozedNoMatch()));
+      none->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      none->SetSubpixelRenderingEnabled(false);
+      none->SetEnabledColor(kColorToolbarButtonIcon);
+      none->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(8, 10, 8, 10)));
+    }
     for (size_t i = 0; i < shown_.found.rows.size(); ++i) {
       const SleepingPin& pin = shown_.found.pins[shown_.found.rows[i].pin];
-      if (!pin.profile) continue;
+      if (!pin.profile || i >= kept_.size() || !kept_[i]) continue;
       rows_->AddChildView(std::make_unique<SleepingRow>(
           pin.profile.get(), i,
           base::BindRepeating(
@@ -2692,6 +2798,108 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
     }
     InvalidateLayout();
     if (hooks_ && hooks_->resized) hooks_->resized.Run();
+  }
+
+  // ---- The page's filter panel (the Archived Tabs page's, with the rows Profiles, Spaces and Wakes) ----
+  // The panel that unfolds under the search field (Filter, Done, Esc): a title with Done, and a row of chips for each question. The chips of Profiles and Spaces follow what the list found
+  // (RefreshChips); the Wakes chips are always the same four.
+  void BuildFilterPanel(views::View* parent) {
+    panel_ = parent->AddChildView(std::make_unique<views::View>());
+    panel_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(10, 12), 8));
+    panel_->GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    panel_->GetViewAccessibility().SetName(AllSnoozedFilterName());
+    AddLibraryFilterTitle(panel_, AllSnoozedFilterName(), base::BindRepeating(&AllSnoozedView::FoldFilters, weak_.GetWeakPtr()), keyboard_->GetWeakPtr());
+    profile_row_ = AddLibraryFilterSection(panel_, u"Profiles");
+    SetLibraryFilterSectionVisible(profile_row_, false);
+    space_row_ = AddLibraryFilterSection(panel_, u"Spaces");
+    SetLibraryFilterSectionVisible(space_row_, false);
+    wake_row_ = AddLibraryFilterSection(panel_, u"Wakes");
+    for (const AllSnoozedWake wake : kAllSnoozedWakes) {
+      const std::u16string words = AllSnoozedWakeWords(wake);
+      wake_row_->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), words, words, filter_.wakes.contains(wake),
+          base::BindRepeating(&AllSnoozedView::SetWakeChip, weak_.GetWeakPtr(), wake)));
+    }
+    panel_->SetVisible(filters_open_);
+    UpdateFilterButton();
+  }
+  // Makes the chips of `row` the `chips`, each on when the filter says so. The chips are made again only when what they say changed (a pass that finds the same Profiles and Spaces leaves them, and the
+  // keyboard on one of them, alone); if one that had the keyboard is gone, the first chip of the panel gets it.
+  void SetChips(LibraryChipWrap* row, std::vector<AllSnoozedChip>& shown, std::vector<AllSnoozedChip> chips, const std::set<std::string>& on, bool profiles) {
+    if (chips == shown) return;
+    bool had_focus = false;
+    for (const auto& child : row->children()) had_focus = had_focus || child->HasFocus();
+    row->RemoveAllChildViews();
+    shown = std::move(chips);
+    for (const AllSnoozedChip& chip : shown) {
+      row->AddChildView(std::make_unique<LibraryFilterChip>(keyboard_->GetWeakPtr(), chip.text, chip.name, on.contains(chip.key),
+          base::BindRepeating(profiles ? &AllSnoozedView::SetProfileChip : &AllSnoozedView::SetSpaceChip, weak_.GetWeakPtr(), chip.key)));
+    }
+    if (had_focus && FirstChip()) FirstChip()->RequestFocus();
+  }
+  // The chips of Profiles and Spaces for the list found: the Profiles row only when more than one Profile is listed. A chip that is no longer offered leaves the filter.
+  void RefreshChips(const SleepingPins& found) {
+    if (!panel_) return;
+    std::vector<AllSnoozedChip> profiles = AllSnoozedShowsProfileRow(found.listed) ? found.profile_chips : std::vector<AllSnoozedChip>();
+    std::vector<AllSnoozedChip> spaces = AllSnoozedSpaceChips(found.space_options, found.profiles);
+    std::set<std::string> profile_keys, space_keys;
+    for (const auto& chip : profiles) profile_keys.insert(chip.key);
+    for (const auto& chip : spaces) space_keys.insert(chip.key);
+    AllSnoozedPruneFilter(filter_, profile_keys, space_keys);
+    SetChips(profile_row_, profile_chips_, std::move(profiles), filter_.profiles, /*profiles=*/true);
+    SetChips(space_row_, space_chips_, std::move(spaces), filter_.spaces, /*profiles=*/false);
+    SetLibraryFilterSectionVisible(profile_row_, !profile_chips_.empty());
+    SetLibraryFilterSectionVisible(space_row_, !space_chips_.empty());
+    UpdateFilterButton();
+  }
+  // The chip the keyboard goes to when the panel opens: the first of the rows shown.
+  views::View* FirstChip() {
+    for (LibraryChipWrap* row : {profile_row_.get(), space_row_.get(), wake_row_.get()})
+      if (row && row->GetVisible() && !row->children().empty()) return row->children().front().get();
+    return nullptr;
+  }
+  void SetProfileChip(std::string key, bool on) {
+    if (on) filter_.profiles.insert(key);
+    else filter_.profiles.erase(key);
+    FilterChanged();
+  }
+  void SetSpaceChip(std::string key, bool on) {
+    if (on) filter_.spaces.insert(key);
+    else filter_.spaces.erase(key);
+    FilterChanged();
+  }
+  void SetWakeChip(AllSnoozedWake wake, bool on) {
+    if (on) filter_.wakes.insert(wake);
+    else filter_.wakes.erase(wake);
+    FilterChanged();
+  }
+  void FilterChanged() {
+    UpdateFilterButton();
+    Refilter();
+  }
+  // The Filter button shows the panel (selected while it is open) and, folded, that chips are on (selected, with their number).
+  void UpdateFilterButton() {
+    if (!filter_button_) return;
+    const size_t on = filter_.count();
+    filter_button_->SetText(ArchiveFilterButtonText(on));
+    filter_button_->SetSelected(filters_open_ || on > 0);
+    filter_button_->GetViewAccessibility().SetName(on ? AllSnoozedFilterName() + u", " + base::NumberToString16(on) + u" on" : AllSnoozedFilterName());
+    if (filters_open_) filter_button_->GetViewAccessibility().SetIsExpanded();
+    else filter_button_->GetViewAccessibility().SetIsCollapsed();
+  }
+  void ToggleFilters() { SetFiltersOpen(!filters_open_); }
+  void FoldFilters() { SetFiltersOpen(false); }
+  void SetFiltersOpen(bool open) {
+    if (open == filters_open_) return;
+    filters_open_ = open;
+    panel_->SetVisible(open);
+    UpdateFilterButton();
+    InvalidateLayout();
+    // Opened, the keyboard goes into the panel (so Esc reaches this view, also after a click with the mouse); folded, back to the Filter button.
+    if (open) {
+      if (views::View* first = FirstChip()) first->RequestFocus();
+    } else {
+      filter_button_->RequestFocus();
+    }
   }
 
   void ShowMenu(size_t index, const gfx::Point& point, ui::mojom::MenuSourceType source) {
@@ -2727,6 +2935,17 @@ class AllSnoozedView : public views::View, public ui::SimpleMenuModel::Delegate,
   std::optional<SnoozedCardHooks> hooks_;
   raw_ptr<views::View> rows_;
   AllSnoozedShown<SleepingPins> shown_;
+  // Which rows of shown_.found the search and the chips keep (the page's; the card keeps all).
+  std::vector<bool> kept_;
+  // The page's search field and filter panel: what is on, whether it is unfolded, and its views. Keys and clicks anywhere in the page show or hide the rings of the panel's controls.
+  AllSnoozedFilter filter_;
+  bool filters_open_ = false;
+  std::unique_ptr<LibraryKeyboardWatch> keyboard_;
+  raw_ptr<LibrarySearchField> search_ = nullptr;
+  raw_ptr<LibraryTextButton> filter_button_ = nullptr;
+  raw_ptr<views::View> panel_ = nullptr;
+  raw_ptr<LibraryChipWrap> profile_row_ = nullptr, space_row_ = nullptr, wake_row_ = nullptr;
+  std::vector<AllSnoozedChip> profile_chips_, space_chips_;  // the chips the rows show
   base::RepeatingTimer tick_;
   bool queued_ = false;
   size_t menu_for_ = static_cast<size_t>(-1);
