@@ -16,10 +16,12 @@ const PLAN_NAMES = {free: 'Self-host (free)', cloud: 'Cloud', 'cloud-plus': 'Clo
 const NOT_OFFERED = 'This accounts server doesn’t offer Crescent Cloud.';
 export const FREE_TEXT = 'Syncs your devices from this Mac, over Wi\u2011Fi or your VPN.';
 
-const text = (h, selector) => h.page(`(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`);
-const shown = (h, selector) => h.page(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return !!e && !e.closest('[hidden]') && !!e.getClientRects().length; })()`);
+// A value written into a script the page runs: JSON, with the characters that could end a script or a line in it escaped too.
+const literal = value => JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+const text = (h, selector) => h.page(`(document.querySelector(${literal(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`);
+const shown = (h, selector) => h.page(`(() => { const e = document.querySelector(${literal(selector)}); return !!e && !e.closest('[hidden]') && !!e.getClientRects().length; })()`);
 const shownCards = h => h.page(`[...document.querySelectorAll('#plan-cards [data-plan-card]')].filter(c => !c.hidden && !!c.getClientRects().length).map(c => c.dataset.planCard)`);
-const slide = (h, count) => h.page(`(() => { const r = document.getElementById('device-count'); r.value = ${JSON.stringify(String(count))}; r.dispatchEvent(new Event('input', {bubbles: true})); })()`);
+const slide = (h, count) => h.page(`(() => { const r = document.getElementById('device-count'); r.value = ${literal(String(count))}; r.dispatchEvent(new Event('input', {bubbles: true})); })()`);
 const deviceText = count => count >= 10 ? '10 or more devices' : `${count} devices`;
 // The picture of the devices: its caption, and how many tiles it draws (this Mac or the cloud in the middle, the other devices round it, one "+" place when there are more than six).
 const picture = h => h.page(`(() => ({
@@ -33,7 +35,7 @@ const picture = h => h.page(`(() => ({
 const tilesFor = (count, cloud) => 1 + Math.min(6, cloud ? count : count - 1);
 const point = async (h, selector) => {
   // The cards are one per row, so the one pointed at may be below the fold: bring it into view first, as a person would scroll to it.
-  const at = await h.page(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block: 'nearest', behavior: 'instant'}); const r = e.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
+  const at = await h.page(`(() => { const e = document.querySelector(${literal(selector)}); e.scrollIntoView({block: 'nearest', behavior: 'instant'}); const r = e.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
   await h.mouse(at.x, at.y);
 };
 async function openDevices(h) {
@@ -185,15 +187,15 @@ export async function checkPlanCards(h) {
   assert.deepEqual(await shownCards(h), ['free', 'cloud', 'cloud-plus']);
   for (const id of ['free', 'cloud', 'cloud-plus']) {
     assert.equal(await text(h, card(id, '.plan-card-name')), PLAN_NAMES[id]);
-    assert.equal(await h.page(`document.querySelectorAll(${JSON.stringify(card(id, 'button'))}).length`), 1, `${id} has one button`);
+    assert.equal(await h.page(`document.querySelectorAll(${literal(card(id, 'button'))}).length`), 1, `${id} has one button`);
   }
   // Tall cards side by side: one row, left to right, the same width and top, each inside the list, none overlapping.
   const boxes = await h.page(`[...document.querySelectorAll('#plan-cards [data-plan-card]')].filter(c => !c.hidden).map(c => { const r = c.getBoundingClientRect(); return {id: c.dataset.planCard, left: Math.round(r.left), width: Math.round(r.width), top: Math.round(r.top), bottom: Math.round(r.bottom)}; })`);
   const list = await h.page(`(() => { const r = document.getElementById('plan-cards').getBoundingClientRect(); return {left: Math.round(r.left), width: Math.round(r.width)}; })()`);
   assert.equal(boxes.length, 3);
   for (const [i, box] of boxes.entries()) {
-    assert.ok(box.left >= list.left - 1 && box.left + box.width <= list.left + list.width + 1, `${box.id}: the card is outside the list (${JSON.stringify(box)} in ${JSON.stringify(list)})`);
-    assert.ok(box.bottom - box.top > box.width, `${box.id}: the card is not taller than it is wide (${JSON.stringify(box)})`);
+    assert.ok(box.left >= list.left - 1 && box.left + box.width <= list.left + list.width + 1, `${box.id}: the card is outside the list (${literal(box)} in ${literal(list)})`);
+    assert.ok(box.bottom - box.top > box.width, `${box.id}: the card is not taller than it is wide (${literal(box)})`);
     if (i > 0) {
       assert.equal(box.top, boxes[i - 1].top, `${box.id}: the card is not on the same row as ${boxes[i - 1].id}`);
       assert.ok(Math.abs(box.width - boxes[i - 1].width) <= 1, `${box.id}: the cards are not the same width`);
@@ -203,7 +205,7 @@ export async function checkPlanCards(h) {
   // Free: this Mac keeps your devices in sync, and its one button goes on.
   assert.equal(await text(h, card('free', '.plan-card-text')), FREE_TEXT);
   assert.equal(await text(h, card('free', '[data-plan-go]')), 'Continue free');
-  assert.ok(await h.page(`!document.querySelector(${JSON.stringify(card('free', '[data-plan-go]'))}).disabled`), 'Continue free is disabled');
+  assert.ok(await h.page(`!document.querySelector(${literal(card('free', '[data-plan-go]'))}).disabled`), 'Continue free is disabled');
   assert.ok(!(await shown(h, card('free', '[data-price]'))), 'Free has a price line');
   // Crescent Cloud and Cloud Plus: what they cover and what they cost.
   assert.equal(await text(h, card('cloud', '.plan-card-line')), 'Up to 2 devices · 1 GB');
@@ -223,15 +225,15 @@ export async function checkPlanCards(h) {
       assert.equal(await text(h, go), 'Continue to payment →', `${id}: the button text`);
       assert.equal(await h.page(`(document.querySelector('#plan-cards [data-plan-card="${id}"]')?.textContent.match(/coming soon|later update/i) ?? null)`), null, `${id}: a coming-soon line`);
       if (!open) {
-        assert.ok(await h.page(`document.querySelector(${JSON.stringify(go)}).disabled`), `${id}: the button can be pressed while the accounts server has no Cloud`);
+        assert.ok(await h.page(`document.querySelector(${literal(go)}).disabled`), `${id}: the button can be pressed while the accounts server has no Cloud`);
         assert.equal(await text(h, card(id, '.plan-card-note')), NOT_OFFERED, `${id}: the note`);
         // A disabled button goes nowhere, even when it is clicked or Enter is pressed on its card.
         const before = await h.page('crescentWelcome.step');
-        await h.page(`document.querySelector(${JSON.stringify(go)}).click()`);
+        await h.page(`document.querySelector(${literal(go)}).click()`);
         await h.pause(150);
         assert.equal(await h.page('crescentWelcome.step'), before, `${id}: a press on the disabled button moved the page`);
       } else {
-        assert.ok(await h.page(`!document.querySelector(${JSON.stringify(go)}).disabled`), `${id}: Continue to payment is disabled`);
+        assert.ok(await h.page(`!document.querySelector(${literal(go)}).disabled`), `${id}: Continue to payment is disabled`);
         assert.notEqual(await text(h, card(id, '.plan-card-note')), NOT_OFFERED, `${id}: the note says the accounts server has no Cloud`);
       }
     }
@@ -239,7 +241,7 @@ export async function checkPlanCards(h) {
   await cloudCards(given);
   for (const open of [!given, given]) {
     await h.page(`crescentWelcome.server.cloudCheckoutAvailable = ${open}; crescentWelcome.show(9)`);
-    await h.until(async () => (await h.page(`document.querySelector(${JSON.stringify(card('cloud', '[data-plan-go]'))}).disabled`)) === !open, `The page did not follow Cloud checkout being ${open ? 'open' : 'closed'}`);
+    await h.until(async () => (await h.page(`document.querySelector(${literal(card('cloud', '[data-plan-go]'))}).disabled`)) === !open, `The page did not follow Cloud checkout being ${open ? 'open' : 'closed'}`);
     await openDevices(h);
     await cloudCards(open);
     // (Self-host does not depend on it.)

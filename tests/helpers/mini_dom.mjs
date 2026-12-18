@@ -12,6 +12,7 @@ export const onboardingDir = join(here, '..', '..', 'chromium', 'crescent', 'onb
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const RAW = new Set(['script', 'style']);
+const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'"};
 const camel = name => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 const kebab = name => name.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
 
@@ -304,7 +305,8 @@ export function parseHtml(html, document) {
     }
     const next = html.indexOf('<', i + 1);
     const end = next < 0 ? html.length : next;
-    const text = html.slice(i, end).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    // One pass, so that "&amp;lt;" reads "&lt;" and is never unescaped twice.
+    const text = html.slice(i, end).replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ENTITIES[name]);
     if (text.trim() || current().localName !== 'html') current().append(new Text(text));
     i = end;
   }
