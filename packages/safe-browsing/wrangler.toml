@@ -1,0 +1,64 @@
+# Crescent's Safe Browsing proxy (README.md). Secrets, set with `wrangler secret put`:
+#   WEB_RISK_API_KEY  a Google Cloud API key limited to the Web Risk API, from the project whose
+#                     billing pays for hashes.search.
+name = "crescent-safe-browsing"
+account_id = "5975a9db83099549c9d31ca7b4acf474"
+main = "src/index.mjs"
+compatibility_date = "2026-07-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+# Billed hashes.search calls allowed per UTC day ($50 per 1,000): 1,000 is at most $50 a day.
+DAILY_HASH_SEARCH_BUDGET = "1000"
+
+[[routes]]
+pattern = "safebrowsing.crescentbrowser.com"
+custom_domain = true
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "SafeBrowsingLedger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SafeBrowsingLedger"]
+
+# Lookups that would reach Web Risk, per client address and minute.
+[[ratelimits]]
+name = "HASH_LOOKUPS"
+namespace_id = "4101"
+simple = { limit = 60, period = 60 }
+
+[env.dev]
+name = "crescent-safe-browsing-dev"
+account_id = "5975a9db83099549c9d31ca7b4acf474"
+workers_dev = false
+preview_urls = false
+
+[env.dev.observability]
+enabled = false
+
+[env.dev.vars]
+DAILY_HASH_SEARCH_BUDGET = "100"
+
+[[env.dev.routes]]
+pattern = "safebrowsing-dev.crescentbrowser.com"
+custom_domain = true
+
+[[env.dev.durable_objects.bindings]]
+name = "LEDGER"
+class_name = "SafeBrowsingLedger"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SafeBrowsingLedger"]
+
+[[env.dev.ratelimits]]
+name = "HASH_LOOKUPS"
+namespace_id = "4102"
+simple = { limit = 60, period = 60 }

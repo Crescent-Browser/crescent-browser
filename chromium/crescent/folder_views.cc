@@ -126,7 +126,6 @@
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view_utils.h"
 #include <iterator>
-#include "base/no_destructor.h"
 #include "crescent/prism_views.h"
 #include "ui/compositor/layer.h"
 #include "crescent/themes.h"
@@ -139,6 +138,8 @@
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+#include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
+#include "chrome/browser/ui/views/tabs/hovercard/hover_card_update_type.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
@@ -2736,9 +2737,11 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         auto* row = block->AddChildView(std::make_unique<FolderPinButton>(browser, tab, item.title));
         row->SetSnoozeIndicator(SnoozeChipText(item.until_ms, now), /*sleeping=*/true);
         if (tab == focused_pin.get()) row->RestoreSnoozedFocus(on_wake_button);
+        // Where the pin wakes to: the folder's name under the row. A pin that wakes to the top level has no second line.
         const std::string folder = TabFolder(tab->GetContents());
-        const std::u16string home = folder.empty() ? u"Top level" : SidebarFolderPath(folders, folder);
-        auto* where = block->AddChildView(std::make_unique<views::Label>(home.empty() ? u"Top level" : home));
+        const std::u16string home = folder.empty() ? std::u16string() : SidebarFolderPath(folders, folder);
+        if (home.empty()) continue;
+        auto* where = block->AddChildView(std::make_unique<views::Label>(home));
         where->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
         where->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
         where->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -5145,11 +5148,13 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
   const auto today_target = [&](bool rows_only) -> std::optional<RowDragTarget> {
     if (!today) return std::nullopt;
     gfx::Rect area = today->GetBoundsInScreen();
+    const gfx::Rect today_bounds = area;  // (for the line of an empty Today: no taller than that line)
     // Only what shows of Today: its rows run on below the footer when the list is scrolled, and a row hidden there takes no drop.
     views::ScrollView* const list = ScrollAncestor(today);
     std::vector<TodayRow> rows;
     AppendTodayRows(today, rows, dragging);
     SortTodayRows(rows);
+    const bool no_rows = rows.empty();  // (not just none in view: a list scrolled past its rows has no line)
     bool hidden_below = false;
     if (list) {
       const gfx::Rect shown = list->GetBoundsInScreen();
@@ -5194,6 +5199,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
     if (slot < rows.size()) found.before = rows[slot].first->GetWeakPtr();
     else if (!rows.empty()) found.after = rows.back().last->GetWeakPtr();
     if (!rows.empty()) found.line = InsertionLineFor(rects, slot);
+    else if (no_rows) found.line = EmptyTodayLine(today_bounds);
     return found;
   };
   // Today's rows win where the pinned list's bounds reach over them.
@@ -5404,6 +5410,8 @@ class SidebarRowDrag : public ui::EventObserver {
     source_.SetView(row);
     region_.SetView(region);
     panel_.SetView(panel);
+    // No tab hover card while the row is dragged (a folder pin, a folder or a snoozed row: the ghost is drawn over the rows).
+    hover_hold_ = HoldHoverCardsForDrag(region);
     panel->HoldRows();
     const auto& image = source->GetImageModel(views::Button::STATE_NORMAL);
     auto* ghost = region->AddChildView(std::make_unique<SidebarRowGhost>(image ? *image : ui::ImageModel(), text));
@@ -5512,6 +5520,7 @@ class SidebarRowDrag : public ui::EventObserver {
   base::RepeatingTimer scroll_timer_;
   int scroll_step_ = 0;
   std::unique_ptr<views::EventMonitor> keys_;
+  std::unique_ptr<HoverCardDragScope> hover_hold_;
   bool created_layer_ = false;
   bool canceled_ = false;
   bool lands_in_favorites_ = false;  // The posted drop lets the Favorites area go.
@@ -5682,6 +5691,22 @@ void FinishPinRowDrag(PinRowDrag drag, bool moved_away, bool called_off) {
   }
 }
 
+HoverCardGate& SidebarHoverCards() {
+  static HoverCardGate gate;
+  return gate;
+}
+
+std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window) {
+  auto scope = std::make_unique<HoverCardDragScope>();
+  views::Widget* widget = in_window ? in_window->GetWidget() : nullptr;
+  BrowserView* browser_view = widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow()) : nullptr;
+  VerticalTabStripRegionView* sidebar = browser_view ? browser_view->crescent_sidebar() : nullptr;
+  // The card that shows, or waits to open (the same call cancels the timer): the scope keeps the next ones from being asked for.
+  if (TabHoverCardController* controller = sidebar ? sidebar->GetHoverCardController() : nullptr)
+    controller->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+  return scope;
+}
+
 void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favorite,
                      const std::vector<tabs::TabInterface*>& dragged) {
   views::Widget* widget = region ? region->GetWidget() : nullptr;
@@ -5700,10 +5725,7 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
     std::vector<TodayRow> rows;
     AppendTodayRows(today, rows, [](const views::View&) { return false; });
     SortTodayRows(rows);
-    const gfx::Rect area = today->GetBoundsInScreen();
-    const gfx::Rect first = rows.empty() ? gfx::Rect(area.x() + 8, area.y() + 4, std::max(0, area.width() - 16), 0)
-                                         : rows.front().rect;
-    ShowDropLine(region, gfx::Rect(first.x(), first.y() - 5, first.width(), 8), browser);
+    ShowDropLine(region, rows.empty() ? EmptyTodayLine(today->GetBoundsInScreen()) : InsertionLineFor({rows.front().rect}, 0), browser);
     return;
   }
   if (!container) return;

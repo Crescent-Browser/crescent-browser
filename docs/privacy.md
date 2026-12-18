@@ -25,24 +25,39 @@ not fetch one.
 
 ## Safe Browsing
 
-Safe Browsing needs a Google API key for list updates, real-time lookups and
-download checks. Crescent builds carry none, so `crescent::SafeBrowsingAvailable()`
-is false. In that case:
+Where Safe Browsing's lists come from decides what it does
+(`crescent/safe_browsing_availability.h`):
 
-- `IsSafeBrowsingEnabled()` and `GetSafeBrowsingState()` report off. The Safe
+- **Crescent's proxy** (`packages/safe-browsing`, [plan](plans/safe-browsing.md)):
+  list updates and hash lookups (Chromium's v4 protocol) go to Crescent's
+  server, which answers from Google Cloud Web Risk. The browser sends no Google
+  key; Google sees only the proxy, and only 4-byte hash prefixes; the proxy
+  logs nothing and keeps only shared per-prefix answers. Standard protection
+  only: pages and download addresses are checked against the malware, phishing
+  and unwanted-software lists. `GoogleSafeBrowsingServicesAvailable()` is false,
+  so Enhanced protection, extended reporting, download and File System Access
+  pings, password-reuse pings and the phishing classifier stay off, and
+  Settings offers Standard and None with a description of the proxy. Chosen by
+  `--crescent-safe-browsing-proxy=<prefix>` (the production or dev proxy, or
+  one on this computer for tests); builds use the production proxy by default
+  once `kSafeBrowsingProxyLive` is set, which it is not yet.
+- **A Google key at run time** (`GOOGLE_API_KEY`, development only):
+  Chromium's own Safe Browsing, unchanged.
+- **Neither** (today's builds): `crescent::SafeBrowsingAvailable()` is false.
+  `IsSafeBrowsingEnabled()` and `GetSafeBrowsingState()` report off. The Safe
   Browsing service, download protection pings, SCT auditing, the generated
   settings pref and Safety Check all see the real state. Nothing is sent to a
-  Safe Browsing service.
-- Settings > Privacy and Security > Security hides the Standard and Enhanced
-  choices and explains why.
-- The stored `safebrowsing.enabled` value is not changed. If a key is supplied at
-  run time (`GOOGLE_API_KEY`), protection follows the user's choice again.
-- A download is not held for its file type alone (disk images, installers,
-  scripts). Without Safe Browsing nothing can check such a file, so the warning
-  only said that it could not be verified. On macOS the file is quarantined and
-  Gatekeeper checks it when it is opened. Still held: a file whose server calls
-  it something else (a disk image sent as a PDF), a download over an unencrypted
-  connection, and whatever a download policy blocks.
+  Safe Browsing service. Settings hides the protection choices and explains
+  why. The stored `safebrowsing.enabled` value is not changed.
+
+In every case but Google's own services, a download is not held for its file
+type alone (disk images, installers, scripts): only Google's download checks
+could clear such a warning, so it only said that the file could not be
+verified. On macOS the file is quarantined and Gatekeeper checks it when it is
+opened. Still held: a file whose server calls it something else (a disk image
+sent as a PDF), a download over an unencrypted connection, whatever a download
+policy blocks, and, with the proxy, a download from an address on the malware
+list.
 
 Status: verified on the packaged QA app (see Verification).
 
@@ -139,7 +154,8 @@ redirect):
     manifests, translation, Live Folders; or
   - a reviewed service: component updates, extension updates and Web Store
     installs, content verification, push messaging, spellcheck dictionaries,
-    and Safe Browsing lists (which only run when a key is configured).
+    and Safe Browsing lists (which only run when a key is configured; with
+    Crescent's proxy they go to Crescent's server, not to Google).
 - Crescent's own first-party endpoint is pinned the other way round: requests
   with the `crescent_cloud_accounts` annotation carry an account token, so they
   pass only to the Crescent Cloud accounts service (see Crescent Cloud account
