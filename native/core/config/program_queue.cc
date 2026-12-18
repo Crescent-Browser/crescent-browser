@@ -24,7 +24,7 @@ bool ProgramQueue::CanStart(ScriptKind kind, std::string_view key) const {
   if (running(kind) >= limits.at_once_all) return false;
   if (kind != ScriptKind::kProvider) return true;
   const size_t of_this_provider = static_cast<size_t>(
-      std::ranges::count_if(running_, [&](const auto& entry) { return entry.second.kind == ScriptKind::kProvider && entry.second.key == key; }));
+      std::ranges::count_if(running_, [&](const auto& entry) { return entry.second.kind == ScriptKind::kProvider && !entry.second.released && entry.second.key == key; }));
   return of_this_provider < limits.at_once;
 }
 
@@ -80,6 +80,10 @@ std::optional<uint64_t> ProgramQueue::Next() {
     return run;
   }
   return std::nullopt;
+}
+
+void ProgramQueue::Release(uint64_t run) {
+  if (const auto found = running_.find(run); found != running_.end()) found->second.released = true;
 }
 
 void ProgramQueue::Done(uint64_t run) { running_.erase(run); }

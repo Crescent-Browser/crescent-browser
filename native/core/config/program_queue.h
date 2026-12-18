@@ -3,7 +3,8 @@
 // asks this for every request and for every run that ends; it starts nothing itself.
 //
 //   command      4 at once; 16 wait; the 17th waiting is refused
-//   provider     1 at once for each provider, 2 in all; a provider's new query replaces the one of its own that waits
+//   provider     1 at once for each provider, 2 in all; a provider's new query replaces the one of its own that waits. A run that was told to stop and whose first
+//                process has ended is released: its provider may start the next one, and it is one of the 2 until it is Done
 //   live folder  1 at once; the others queue (at most kMaxWaitingLiveFolderRuns, so that a script that is never done does not collect refreshes for ever)
 //   widget       2 at once; the next tick is skipped
 //
@@ -52,6 +53,9 @@ class ProgramQueue {
   ProgramAdmitted Add(uint64_t run, ScriptKind kind, std::string_view key);
   // The run that waits longest and may start now, which the queue then counts as running.
   std::optional<uint64_t> Next();
+  // A provider's run that was told to stop, whose first process has ended while others of its group still run: it no longer counts as its provider's one run, so that
+  // provider's next query may start; it still counts among the providers' total until Done. Nothing for a run that does not run.
+  void Release(uint64_t run);
   // A run that was handed out or admitted to start has ended (or never started).
   void Done(uint64_t run);
   // Takes a run out, whether it waits or runs. True when it was known.
@@ -71,6 +75,7 @@ class ProgramQueue {
     uint64_t run = 0;
     ScriptKind kind = ScriptKind::kCommand;
     std::string key;  // the provider's id; empty for the others
+    bool released = false;  // Release: it counts for its kind, not for its provider
   };
   bool CanStart(ScriptKind kind, std::string_view key) const;
 

@@ -46,6 +46,8 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 
 A provider, Live Folder or widget that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
 
+A provider run that is stopped because you typed again does not hold back the next query of the same provider. It still counts among the 2 while any process it started is running, up to the 5 seconds after which it is ended.
+
 ## What `config-status.json` says
 
 When entries name programs, `config-status.json` has a `programs` list (a Live Folder's program is there with the kind `live_folder`, and `liveFolders` says how each folder did): for each its `kind`, `id`, `file` and `program`, why it is skipped (`skipped`), and how it last ended (`lastRun`: the time, the exit code or the words "timed out", "printed more than 64 KiB" or "the program's end could not be read", and the last line of its error output). A run is shown only on the entry that names the same file on the disk as the run did, with every link followed: if `scripts/` is a link that you point at another folder, the new program does not show the old one's run. With nothing declared the list is not there.

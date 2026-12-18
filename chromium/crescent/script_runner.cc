@@ -227,9 +227,9 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   // Tests only (ScriptRunner::PlacesHeldForTesting).
   void AskPlaces(base::OnceCallback<void(size_t)> answer) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    // A provider that gave its place back early (Poll) still has a group to be killed, and is counted until that is gone.
-    const size_t released = static_cast<size_t>(std::ranges::count_if(running_, [](const auto& entry) { return entry.second->released; }));
-    std::move(answer).Run(queue_.running() + queue_.waiting() + released);
+    // A provider whose group was seen empty before its KILL time (Poll) is out of the queue and its leader not reaped yet: it is counted until that is done.
+    const size_t kept = static_cast<size_t>(std::ranges::count_if(running_, [this](const auto& entry) { return !queue_.Runs(entry.first); }));
+    std::move(answer).Run(queue_.running() + queue_.waiting() + kept);
   }
 
   void Cancel(uint64_t run) {
@@ -264,7 +264,6 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   enum class Why { kNone, kTimeout, kOverLimit, kCancelled, kQuit };
   struct Running {
     ScriptKind kind = ScriptKind::kCommand;
-    bool released = false;  // a provider that was told to stop and has ended: its place in the queue is given back, its group is still kept
     std::unique_ptr<HookProcess> process;
     base::TimeTicks started;
     base::TimeTicks terminated;  // null until TERM was sent
@@ -431,11 +430,11 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
         if (!running->terminated.is_null() && !running->killed && now - running->terminated >= running->kill_grace) Kill(run, *running, now);
         continue;
       }
-      // A provider that was told to stop and has ended gives its place back now: the next query of the same provider must not wait for the KILL time. Its group is still
-      // kept and killed at that time.
-      if (running->kind == ScriptKind::kProvider && !running->terminated.is_null() && !running->released) {
-        running->released = true;
-        queue_.Done(run);
+      // A provider that was told to stop and has ended: its own place is free now, so its next query does not wait for the KILL time. While other processes of its group
+      // still run, it stays one of the two providers that run at once; once there are none, or the group is killed, it is not. The group is kept and killed all the same.
+      if (running->kind == ScriptKind::kProvider && !running->terminated.is_null() && queue_.Runs(run)) {
+        queue_.Release(run);
+        if (!running->process->OthersInGroup()) queue_.Done(run);
       }
       // The first process has ended.
       if (running->process->Forgotten()) {

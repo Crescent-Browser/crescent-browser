@@ -16,8 +16,9 @@
 //
 // When a program is told to stop (its time is up, it printed too much, Cancel, Quit), its whole process group is kept until the KILL time, even if its first process
 // ended at once: whatever it started and left running is killed then, and the group's place in the limits stays taken until then. The result of the run is told as soon
-// as its first process has ended. A provider is the one exception to the place: it gives it back as soon as its first process has ended, since each keystroke cancels the
-// query before it and the next one must not wait five seconds; one that ignores TERM keeps its place until it is killed. A program that ends on its own is left as it ended. Whoever sent the TERM, from whatever thread (Quit sends it from the UI thread), it is
+// as its first process has ended. A provider is the one exception: each keystroke cancels the query before it, so once the first process of a stopped run has ended, that
+// provider may start its next one (config::ProgramQueue::Release). The stopped run stays one of the two providers that run at once until no other process of its group is
+// left, or the group is killed; so a program that ignores TERM counts until then. A program that ends on its own is left as it ended. Whoever sent the TERM, from whatever thread (Quit sends it from the UI thread), it is
 // noted on the process before it goes (HookProcess::TermSent), so a leader that ends at it is never taken for one that ended on its own.
 //
 // A browser that is shutting down no longer runs delayed tasks, so the KILL of a program that ignored TERM cannot be left to the runner's timer: KillLeftovers, called
@@ -182,7 +183,7 @@ class ScriptRunner {
 
   // Tests only: how many places the runner holds, told on this sequence once the runner's own sequence has looked: the runs that wait, the ones whose files are being
   // looked at, and the ones whose process group is not gone yet (a group that is kept to its KILL time holds its place until then, also after a Quit and a Start; a
-  // provider's group is counted here until it is gone, though its place in the limits is free). A smoke
+  // stopped provider's group that has nothing running any more gives its place in the limits back, and is counted here until its leader is reaped). A smoke
   // begins each test when this is 0, so that what an earlier test left cannot change a limit. 0 for a runner that was never started.
   void PlacesHeldForTesting(base::OnceCallback<void(size_t)> answer);
   // Tests only: whether this runner still owns a process group (a leader that is not reaped and not forgotten), in the current set of groups or in an earlier one.
