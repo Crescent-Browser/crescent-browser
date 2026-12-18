@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Make Crescent's product-name string files from upstream's, by rule, instead of by hand-merged patch.
 
-Patch 0003 changes three Chromium string files: every user-visible "Chromium" becomes "Crescent". Done once by hand, it
+Patch 0003 changes four Chromium string files: every user-visible "Chromium" becomes "Crescent" (and the Safe Browsing
+warning pages, which say "Chrome" outright, are reworded: REWORDED). Done once by hand, it
 conflicts on nearly every Chromium milestone (49 conflict blocks in two files at 160), because upstream edits the strings
 around those lines all the time. The change is mechanical, so this tool makes it by rule and the rebase tool regenerates
 those files from the new upstream instead of merging them.
@@ -36,12 +37,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ('chrome/app/chromium_strings.grd', 'chrome/app/settings_chromium_strings.grdp',
-         'components/components_chromium_strings.grd')
+         'components/components_chromium_strings.grd', 'components/security_interstitials_strings.grdp')
 KEEP_MESSAGES = frozenset({'IDS_CHROMIUM_SHORCUT_DESCRIPTION'})
 REWORDED = {
     # Safe Browsing's download checks are not built in: nobody turned them off.
     'IDS_BLOCK_DOWNLOAD_REASON_UNVERIFIED_NO_SAFE_BROWSING':
         "Crescent blocked this download because it can't check this file, and files like it can harm your computer",
+    # The Safe Browsing warning pages (security_interstitials_strings.grdp) name "Chrome" outright, in every Chromium build.
+    # They say Crescent, and name Google's list with the notice Web Risk's terms ask for wherever a warning is shown
+    # (attribution, and that the list can't be guaranteed complete or error-free; docs/plans/safe-browsing.md).
+    'IDS_MALWARE_V3_PRIMARY_PARAGRAPH':
+        'Attackers on the site you tried visiting might install harmful software that steals or deletes things like your passwords, photos, messages, or credit card numbers. Crescent strongly recommends going back to safety. This warning is based on Google\'s list of unsafe sites, which can\'t be guaranteed to be complete or error-free. <ph name="BEGIN_LEARN_MORE_LINK">&lt;a href="#" id="learn-more-link"&gt;</ph>Learn more about this warning<ph name="END_LEARN_MORE_LINK">&lt;/a&gt;</ph>',
+    'IDS_MALWARE_V3_EXPLANATION_PARAGRAPH':
+        'Google Safe Browsing <ph name="BEGIN_LINK">&lt;a href="#" id="diagnostic-link"&gt;</ph>recently found malware<ph name="END_LINK">&lt;/a&gt;</ph> on the site you tried visiting. Google works to provide the most accurate and up-to-date information about unsafe sites, but can\'t guarantee that it\'s complete and error-free: some risky sites may not be identified, and some safe sites may be identified in error.',
+    'IDS_HARMFUL_V3_PRIMARY_PARAGRAPH':
+        'Attackers on the site you tried visiting might trick you into installing harmful software that affects the way you browse — for example, by changing your homepage or showing you extra ads on sites you visit. Crescent strongly recommends going back to safety to avoid harm. This warning is based on Google\'s list of unsafe sites, which can\'t be guaranteed to be complete or error-free. <ph name="BEGIN_LEARN_MORE_LINK">&lt;a href="#" id="learn-more-link"&gt;</ph>Learn more about this warning<ph name="END_LEARN_MORE_LINK">&lt;/a&gt;</ph>',
+    'IDS_HARMFUL_V3_EXPLANATION_PARAGRAPH':
+        'Google Safe Browsing recently <ph name="BEGIN_LINK">&lt;a href="#" id="diagnostic-link"&gt;</ph>found harmful software<ph name="END_LINK">&lt;/a&gt;</ph> on the site you tried visiting. Google works to provide the most accurate and up-to-date information about unsafe sites, but can\'t guarantee that it\'s complete and error-free: some risky sites may not be identified, and some safe sites may be identified in error.',
+    'IDS_PHISHING_V4_PRIMARY_PARAGRAPH':
+        'Attackers on the site you tried visiting might trick you into installing software or revealing things like your passwords, phone, or credit card numbers. Crescent strongly recommends going back to safety. This warning is based on Google\'s list of unsafe sites, which can\'t be guaranteed to be complete or error-free. <ph name="BEGIN_LEARN_MORE_LINK">&lt;a href="#" id="learn-more-link"&gt;</ph>Learn more about this warning<ph name="END_LEARN_MORE_LINK">&lt;/a&gt;</ph>',
+    'IDS_PHISHING_V4_EXPLANATION_PARAGRAPH':
+        'Google Safe Browsing <ph name="BEGIN_LINK">&lt;a href="#" id="diagnostic-link"&gt;</ph>recently found phishing<ph name="END_LINK">&lt;/a&gt;</ph> on the site you tried visiting. Phishing sites pretend to be other sites to trick you. Google works to provide the most accurate and up-to-date information about unsafe sites, but can\'t guarantee that it\'s complete and error-free: some risky sites may not be identified, and some safe sites may be identified in error.<ph name="NEW_LINE">&lt;br/&gt;&lt;br/&gt;</ph>Even sites that are normally safe are sometimes compromised by attackers. <ph name="BEGIN_ERROR_LINK">&lt;a href="#" id="report-error-link"&gt;</ph>Let us know<ph name="END_ERROR_LINK">&lt;/a&gt;</ph> if you think there\'s been a mistake and that this site doesn\'t pose a danger.',
+    'IDS_SAFE_BROWSING_ENHANCED_PROTECTION_MESSAGE':
+        '<ph name="BEGIN_ENHANCED_PROTECTION_LINK">&lt;a href="#" id="enhanced-protection-link"&gt;</ph>Turn on enhanced protection<ph name="END_ENHANCED_PROTECTION_LINK">&lt;/a&gt;</ph> to get Crescent\'s highest level of security',
 }
 PHRASES = {'in Mac menu bar': 'in the menu bar'}
 NAME = re.compile(r'Chromium(?! Authors)')

@@ -11,7 +11,8 @@
 // - block the download from the listed address, both as a link the page opens (the warning page) and as a link with the download attribute
 //   (the download's own address check: kept back as dangerous), and save the one beside it (a disk image from a site met a moment ago,
 //   kept as #21 left it);
-// - not offer Enhanced protection on the warning page, as Settings doesn't with the proxy;
+// - not offer Enhanced protection on the warning page, as Settings doesn't with the proxy, nor name Chrome; and name Google's list with
+//   the notice that it can't be guaranteed (Web Risk's terms);
 // - ask the proxy to confirm only prefixes that matched, and nothing else of Google's: every other host resolves to nothing, and the
 //   browser's own requests are recorded in a NetLog that must name no Safe Browsing host of Google's.
 import assert from 'node:assert/strict';
@@ -138,7 +139,7 @@ async function pageText(sessionId) {
   let last = '';
   for (let i = 0; i < 60; ++i) {
     // A new tab is a complete about:blank for a moment before its page arrives.
-    const {result} = await client.send('Runtime.evaluate', {expression: '[location.href === "about:blank", document.readyState + "|" + document.title + "|" + (document.body?.innerText ?? "").slice(0, 400)]', returnByValue: true}, sessionId).catch(() => ({result: {}}));
+    const {result} = await client.send('Runtime.evaluate', {expression: '[location.href === "about:blank", document.readyState + "|" + document.title + "|" + (document.body?.innerText ?? "").slice(0, 2000)]', returnByValue: true}, sessionId).catch(() => ({result: {}}));
     const [blank, text] = result.value ?? [true, ''];
     last = text;
     if (!blank && last.startsWith('complete|')) return last;
@@ -198,6 +199,8 @@ try {
   assert.equal(report.goodDownload, 'saved', 'the download beside it is saved');
   assert.notEqual(report.badDownloadByAttribute, 'saved', 'the download from the listed address is not saved when the link asks to download it');
   assert.doesNotMatch(report.listedPage, /enhanced protection/i, 'the warning page offers no Enhanced protection');
+  assert.doesNotMatch(report.listedPage, /\bChrome\b/, 'the warning page does not name Chrome');
+  assert.match(report.listedPage, /Google's list of unsafe sites, which can't be guaranteed/, 'the warning page names Google\'s list and says it can\'t be guaranteed (Web Risk terms)');
   assert.ok(calls.requests.length > 0 && calls.requests.every(r => !r.key), 'no key is sent to the proxy');
   assert.ok(calls.search.length >= 2, 'the matching prefixes were confirmed');
   const searched = new Set(calls.search.map(s => s.prefix));
